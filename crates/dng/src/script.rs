@@ -755,13 +755,19 @@ mod l2b_tests {
             timeout_s: t,
             memory_mb: m,
         };
-        let run = |name: &str, src: &str, l| {
+        let build = |name: &str, src: &str| {
             let out = tmp.join(format!("{name}{exe}"));
             toolchain::compile_c(src, &out, host, false, &env, &[]).unwrap();
+            out
+        };
+        let run = |name: &str, src: &str, l| {
+            let out = build(name, src);
             toolchain::run_script_limited(&out, &tmp, &[], &[], &[], l).unwrap()
         };
+        // time only the run: a cold zig cache on CI makes the compile alone take tens of seconds
+        let spin_exe = build("spin", spin);
         let t0 = std::time::Instant::now();
-        let r = run("spin", spin, lim(1, 0));
+        let r = toolchain::run_script_limited(&spin_exe, &tmp, &[], &[], &[], lim(1, 0)).unwrap();
         assert!(r.timed_out && r.code != 0);
         assert!(t0.elapsed().as_secs() < 30);
         let r = run("hog", hog, lim(0, 64));
