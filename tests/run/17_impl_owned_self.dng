@@ -1,0 +1,10 @@
+struct Counter:
+    value: int
+
+impl Counter:
+    fn take(owned self) -> int:
+        return self.value
+
+fn main():
+    let c = Counter(value=11)
+    print(c.take())

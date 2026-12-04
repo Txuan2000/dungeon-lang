@@ -1,0 +1,15 @@
+fn sign(n: int) -> int:
+    if n < 0:
+        -1
+    elif n == 0:
+        0
+    else:
+        1
+
+fn main():
+    let x = 6.0
+    let y = 3.14159
+    print(f"{x} {y}")
+    print(sign(-5))
+    print(sign(0))
+    print(sign(5))

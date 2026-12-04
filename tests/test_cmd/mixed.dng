@@ -1,0 +1,11 @@
+@test
+fn first_pass():
+    assert(true)
+
+@test
+fn second_pass():
+    assert(1 + 1 == 2, "math")
+
+@test
+fn third_fail():
+    assert_eq(1 + 1, 3)

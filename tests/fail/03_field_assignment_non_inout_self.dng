@@ -1,0 +1,12 @@
+# expect-error-line: 8
+# hint: inout self
+struct Counter:
+    value: int
+
+impl Counter:
+    fn bump(self):
+        self.value += 1
+
+fn main():
+    let counter = Counter(value=0)
+    counter.bump()

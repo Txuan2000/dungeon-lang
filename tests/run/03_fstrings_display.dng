@@ -1,0 +1,19 @@
+struct Point:
+    x: int
+    y: int
+
+enum Choice:
+    Pick(int)
+    Done
+
+fn main():
+    let i = 6
+    let f = 3.14159
+    let s = "x"
+    let b = true
+    let c = 'z'
+    let p = Point(x=1, y=2)
+    let e = Pick(7)
+    let xs = [1, 2]
+    let pair = (10, "ten")
+    print(f"{i} {f} {s} {b} {c} {p} {e} {xs} {pair}")

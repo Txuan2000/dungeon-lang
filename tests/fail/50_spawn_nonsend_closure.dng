@@ -1,0 +1,13 @@
+# expect-error-line: 12
+# hint: không thỏa `Send`
+import std.thread
+
+fn make(n: int) -> fn(int) -> int:
+    return fn(x: int): x + n
+
+fn main():
+    let g = make(1)
+    let f = fn(): g(1)
+    thread.scope(fn(s):
+        s.spawn(f)
+    )

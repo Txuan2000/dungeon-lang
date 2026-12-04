@@ -1,0 +1,11 @@
+[package]
+name = "dng-cgen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dng-ir = { path = "../dng-ir" }
+
+[dev-dependencies]
+dng-front = { path = "../dng-front" }
+dng-ast = { path = "../dng-ast" }

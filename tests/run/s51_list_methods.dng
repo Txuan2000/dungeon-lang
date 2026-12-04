@@ -1,0 +1,70 @@
+struct P:
+    name: str
+    age: int
+
+fn main():
+    var xs = [5, 2, 9, 1, 5, 6]
+    let orig = xs
+    xs.sort()
+    print(xs)
+    print(orig)
+    var alias = orig
+    alias.sort()
+    alias.reverse()
+    print(alias)
+    print(orig)
+    var strs = ["pear", "apple", "fig"]
+    strs.sort()
+    print(strs)
+    var fl = [2.5, -1.0, 0.0]
+    fl.sort()
+    print(fl)
+    var none: list[int] = []
+    none.sort()
+    none.reverse()
+    print(none)
+
+    var ps = [P(name="a", age=30), P(name="b", age=20), P(name="c", age=30), P(name="d", age=20)]
+    ps.sort_by(fn(l: P, r: P): l.age - r.age)
+    for p in ps:
+        print(p.name)
+    var desc = [3, 1, 2]
+    desc.sort_by(fn(l: int, r: int): r - l)
+    print(desc)
+
+    print(xs.contains(9))
+    print(xs.contains(7))
+    print(strs.contains("fig"))
+    match xs.index_of(5):
+        Some(i) =>
+            print(f"index_of 5 = {i}")
+        None =>
+            print("none")
+    match xs.index_of(42):
+        Some(i) =>
+            print(f"index_of 42 = {i}")
+        None =>
+            print("none")
+
+    var a = [1, 2]
+    a.extend([3, 4])
+    a.extend(none)
+    print(a)
+    print(a.map(fn(x): x * x))
+    print(a.map(fn(x): f"<{x}>"))
+    print(a.filter(fn(x): x % 2 == 0))
+    print(a.reduce(0, fn(acc, x): acc + x))
+    print(a.reduce("", fn(acc, x): acc + f"{x};"))
+    print(a.any(fn(x): x > 3))
+    print(a.any(fn(x): x > 4))
+    print(a.all(fn(x): x > 0))
+    print(a.all(fn(x): x > 1))
+    let k = 10
+    print(a.map(fn(x): x + k))
+    var r = [1, 2, 3, 4]
+    r.reverse()
+    print(r)
+    var names = ["b", "a"]
+    names.reverse()
+    print(names)
+    print(["x", "y"].join("/"))

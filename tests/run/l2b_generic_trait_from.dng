@@ -1,0 +1,48 @@
+trait From[T]:
+    fn from(x: T) -> Self
+
+trait Conv[T]:
+    fn conv(self) -> T
+
+struct Meters:
+    v: int
+
+impl From[int] for Meters:
+    fn from(x: int) -> Meters:
+        return Meters(v=x)
+
+impl From[str] for Meters:
+    fn from(x: str) -> Self:
+        return Meters(v=x.len())
+
+impl Conv[int] for Meters:
+    fn conv(self) -> int:
+        return self.v
+
+impl Conv[str] for Meters:
+    fn conv(self) -> str:
+        return f"{self.v}m"
+
+fn make[U: From[int]](n: int) -> U:
+    return U.from(n * 2)
+
+fn make_s[U: From[str]](s: str) -> U:
+    return U.from(s)
+
+fn as_int[C: Conv[int]](c: C) -> int:
+    return c.conv() + 1
+
+fn as_str[C: Conv[str]](c: C) -> str:
+    return c.conv()
+
+fn main():
+    let a = Meters.from(5)
+    let b = Meters.from("abcd")
+    print(a.v)
+    print(b.v)
+    let c: Meters = make(21)
+    print(c.v)
+    let d = make_s[Meters]("xyz")
+    print(d.v)
+    print(as_int(a))
+    print(as_str(a))

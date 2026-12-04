@@ -1,0 +1,12 @@
+fn lookup(xs: list[int], i: int) -> Option[int]:
+    if i >= 0 and i < xs.len():
+        return Some(xs.at(i))
+    return None
+
+fn main():
+    match lookup([4, 5, 6], 1):
+        Some(v) => print(v)
+        None => print("none")
+    match lookup([4, 5, 6], 9):
+        Some(v) => print(v)
+        None => print("none")

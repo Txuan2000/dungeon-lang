@@ -1,0 +1,16 @@
+fn main():
+    var d = {"a": 1, "b": 2}
+    print(d)
+    print(d["a"])
+    d["a"] += 1
+    d["c"] = 3
+    d.insert("b", 20)
+    print(d)
+    print(d.get("b"))
+    print(d.contains("a"))
+    print(d.remove("a"))
+    print(d)
+    print(d.len())
+    print(d.is_empty())
+    let empty: dict[str, int] = {}
+    print(empty.is_empty())

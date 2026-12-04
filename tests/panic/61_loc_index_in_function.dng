@@ -1,0 +1,7 @@
+# expect-panic: .dng:4:5
+fn third(xs: list[int]) -> int:
+    print("looking")
+    return xs[2]
+
+fn main():
+    print(third([1, 2]))

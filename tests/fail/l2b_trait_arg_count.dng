@@ -1,0 +1,14 @@
+# expect-error-line: 9
+# hint: tham số kiểu
+trait From[T]:
+    fn from(x: T) -> Self
+
+struct Meters:
+    v: int
+
+impl From for Meters:
+    fn from(x: int) -> Meters:
+        return Meters(v=x)
+
+fn main():
+    print(1)

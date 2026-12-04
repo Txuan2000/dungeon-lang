@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: tham số
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn main():
+    print(add(1))

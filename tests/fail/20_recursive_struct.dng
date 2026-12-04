@@ -1,0 +1,7 @@
+# expect-error-line: 5
+# hint: kích thước vô hạn
+struct Node:
+    value: int
+    next: Node
+fn main():
+    print(1)

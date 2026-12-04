@@ -1,0 +1,1395 @@
+//! `dng.toml` (`[package]`, `[c-deps]`), `dng.lock` and the `import c` header callback
+//! (DESIGN.md "Giai đoạn 3 — FFI C"). Downloading, building and translate-c go through
+//! `toolchain.rs`; this module only reads/writes project files.
+
+use crate::script;
+use crate::toolchain;
+use crate::Target;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use toml::{Table, Value};
+
+pub struct Manifest {
+    pub name: String,
+    pub c_deps: Vec<CDep>,
+    /// Target os the manifest was read for (passed to build scripts).
+    pub os: String,
+    /// `[build] script = "gen.dng"`: project-level script, permissions in `[permissions.build]`.
+    pub build_script: Option<String>,
+    /// `[permissions.<c-dep name | build>]` (S11): what that dep's script may do.
+    pub permissions: BTreeMap<String, Perms>,
+    pub host_deps: HostDeps,
+    /// `timeout` / `memory` of `[permissions.<name>]` (S11), by script name.
+    pub limits: BTreeMap<String, toolchain::Limits>,
+}
+
+/// What a build script may touch; paths are relative to the dep root.
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct Perms {
+    pub read: Vec<String>,
+    pub write: Vec<String>,
+    pub env: Vec<String>,
+}
+
+/// `[host-deps]`: headers/libs of the HOST system. Using it ends cross-compiling (spec §11).
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct HostDeps {
+    pub system: Vec<String>,
+    pub include: Vec<String>,
+    pub libs: Vec<String>,
+    pub lib_dirs: Vec<String>,
+}
+
+impl HostDeps {
+    pub fn is_empty(&self) -> bool {
+        *self == HostDeps::default()
+    }
+}
+
+/// `system = [...]` names → libraries to link (headers come from the host's default dirs).
+const SYSTEM_LIBS: &[(&str, &[&str])] = &[
+    ("x11", &["X11"]),
+    ("xrandr", &["Xrandr"]),
+    ("xi", &["Xi"]),
+    ("xinerama", &["Xinerama"]),
+    ("xcursor", &["Xcursor"]),
+    ("gl", &["GL"]),
+    ("m", &["m"]),
+    ("dl", &["dl"]),
+    ("pthread", &["pthread"]),
+    ("rt", &["rt"]),
+];
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum Source {
+    Url { url: String, sha256: Option<String> },
+    Path(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct CDep {
+    pub name: String,
+    pub source: Source,
+    pub include: Vec<String>,
+    /// Absolute `[host-deps]` include dirs: searched AFTER the compiler's own system headers (`-idirafter`),
+    /// so the host's glibc headers never shadow zig's.
+    pub host_include: Vec<String>,
+    pub sources: Vec<String>,
+    pub defines: Vec<String>,
+    pub libs: Vec<String>,
+    /// `script = "gen.dng"` (relative to the dep root): run by dng before the dep is compiled.
+    pub script: Option<String>,
+}
+
+const OSES: [&str; 4] = ["linux", "windows", "macos", "wasi"];
+
+pub fn valid_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Relative path that cannot leave its root: only normal components (and `.`).
+pub fn safe_rel(s: &str) -> bool {
+    !s.is_empty()
+        && Path::new(s)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+fn c_ident(s: &str) -> bool {
+    s.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// `NAME` or `NAME=VALUE`; VALUE is a plain token (no spaces/quotes), S11.
+fn valid_define(s: &str) -> bool {
+    let (name, value) = s.split_once('=').unwrap_or((s, "x"));
+    c_ident(name)
+        && !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c))
+}
+
+fn valid_lib(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c))
+}
+
+fn unknown(key: &str, ctx: &str, allowed: &str) -> String {
+    format!("dng.toml: khóa `{key}` không hợp lệ trong {ctx} (chỉ cho phép: {allowed})")
+}
+
+fn table<'a>(v: &'a Value, ctx: &str) -> Result<&'a Table, String> {
+    v.as_table()
+        .ok_or_else(|| format!("dng.toml: {ctx} phải là một bảng"))
+}
+
+fn string(v: &Value, ctx: &str) -> Result<String, String> {
+    v.as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("dng.toml: `{ctx}` phải là chuỗi"))
+}
+
+/// Reads dng.toml for target os `os` (the per-os sub-tables of other oses are validated, not merged).
+pub fn parse_manifest(text: &str, os: &str) -> Result<Manifest, String> {
+    let t: Table = text.parse().map_err(|e| format!("dng.toml: {e}"))?;
+    let mut name = None;
+    let mut c_deps = vec![];
+    let (mut build_script, mut permissions, mut host_deps) =
+        (None, BTreeMap::new(), HostDeps::default());
+    let mut limits = BTreeMap::new();
+    for (k, v) in &t {
+        match k.as_str() {
+            "package" => {
+                for (k, v) in table(v, "[package]")? {
+                    let s = string(v, &format!("package.{k}"))?;
+                    match k.as_str() {
+                        "name" => name = Some(s),
+                        "version" => {}
+                        _ => return Err(unknown(k, "[package]", "name, version")),
+                    }
+                }
+            }
+            "deps" => {
+                if !table(v, "[deps]")?.is_empty() {
+                    eprintln!("cảnh báo: dng.toml: [deps] chưa được hỗ trợ (giai đoạn 5), bỏ qua");
+                }
+            }
+            "c-deps" => {
+                for (dep, v) in table(v, "[c-deps]")? {
+                    c_deps.push(parse_cdep(dep, table(v, &format!("[c-deps.{dep}]"))?, os)?);
+                }
+            }
+            "build" => {
+                for (k, v) in table(v, "[build]")? {
+                    match k.as_str() {
+                        "script" => build_script = Some(script_path(v, "build.script")?),
+                        _ => return Err(unknown(k, "[build]", "script")),
+                    }
+                }
+            }
+            "permissions" => {
+                for (dep, v) in table(v, "[permissions]")? {
+                    let (p, l) = parse_perms(dep, v)?;
+                    permissions.insert(dep.clone(), p);
+                    limits.insert(dep.clone(), l);
+                }
+            }
+            "host-deps" => {
+                let t = table(v, "[host-deps]")?;
+                if t.is_empty() {
+                    return Err(unknown(
+                        "(rỗng)",
+                        "dng.toml",
+                        "[host-deps] cần ít nhất một khóa: system, include, libs, lib_dirs",
+                    ));
+                }
+                host_deps = parse_host_deps(t, os)?
+            }
+            _ => {
+                return Err(unknown(
+                    k,
+                    "dng.toml",
+                    "package, deps, c-deps, build, permissions, host-deps",
+                ))
+            }
+        }
+    }
+    let name = name.ok_or("dng.toml: thiếu `name` trong [package]")?;
+    if !valid_name(&name) {
+        return Err(format!(
+            "dng.toml: tên gói `{name}` không hợp lệ (chỉ dùng chữ, số, `_`, `-`)"
+        ));
+    }
+    // S11: a script needs an explicit grant, and a grant needs a script.
+    let mut scripts: Vec<&str> = c_deps
+        .iter()
+        .filter(|d| d.script.is_some())
+        .map(|d| d.name.as_str())
+        .collect();
+    if build_script.is_some() {
+        if c_deps.iter().any(|d| d.name == "build") {
+            return Err("dng.toml: tên c-dep `build` dành riêng cho [build]".into());
+        }
+        scripts.push("build");
+    }
+    for n in &scripts {
+        if !permissions.contains_key(*n) {
+            return Err(format!(
+                "dng.toml: `{n}` có script nhưng thiếu [permissions.{n}]: gói chạy script lúc build phải được cấp quyền (S11)"
+            ));
+        }
+    }
+    if let Some(n) = permissions.keys().find(|k| !scripts.contains(&k.as_str())) {
+        return Err(format!(
+            "dng.toml: [permissions.{n}] không ứng với c-dep nào có `script` (hoặc [build])"
+        ));
+    }
+    Ok(Manifest {
+        name,
+        c_deps,
+        os: os.to_string(),
+        build_script,
+        permissions,
+        host_deps,
+        limits,
+    })
+}
+
+fn script_path(v: &Value, ctx: &str) -> Result<String, String> {
+    let s = string(v, ctx)?;
+    if !safe_rel(&s) || !s.ends_with(".dng") {
+        return Err(format!(
+            "dng.toml: `{ctx}` phải là đường dẫn tương đối tới file .dng, không chứa `..`"
+        ));
+    }
+    Ok(s)
+}
+
+fn str_list(v: &Value, ctx: &str, ok: fn(&str) -> bool, what: &str) -> Result<Vec<String>, String> {
+    let arr = v
+        .as_array()
+        .ok_or_else(|| format!("dng.toml: {ctx} phải là danh sách chuỗi"))?;
+    arr.iter()
+        .map(|i| match i.as_str() {
+            Some(s) if ok(s) => Ok(s.to_string()),
+            Some(s) => Err(format!(
+                "dng.toml: {ctx} có giá trị không hợp lệ `{s}` ({what})"
+            )),
+            None => Err(format!("dng.toml: {ctx} phải là danh sách chuỗi")),
+        })
+        .collect()
+}
+
+fn parse_perms(dep: &str, v: &Value) -> Result<(Perms, toolchain::Limits), String> {
+    let ctx = format!("[permissions.{dep}]");
+    let mut p = Perms::default();
+    let mut l = toolchain::Limits {
+        timeout_s: DEFAULT_TIMEOUT_S,
+        memory_mb: DEFAULT_MEMORY_MB,
+    };
+    for (k, v) in table(v, &ctx)? {
+        let c = format!("{ctx}: `{k}`");
+        match k.as_str() {
+            "read" => p.read = str_list(v, &c, safe_rel, "đường dẫn tương đối, không `..`")?,
+            "write" => p.write = str_list(v, &c, safe_rel, "đường dẫn tương đối, không `..`")?,
+            "env" => p.env = str_list(v, &c, c_ident, "tên biến môi trường")?,
+            "timeout" => l.timeout_s = limit(v, &c, "giây")?,
+            "memory" => l.memory_mb = limit(v, &c, "MB")?,
+            _ => return Err(unknown(k, &ctx, "read, write, env, timeout, memory")),
+        }
+    }
+    Ok((p, l))
+}
+
+/// Default limits of a build script process; `[permissions.x] timeout = <s>`, `memory = <MB>` override.
+const DEFAULT_TIMEOUT_S: u64 = 60;
+const DEFAULT_MEMORY_MB: u64 = 1024;
+
+fn limit(v: &Value, ctx: &str, unit: &str) -> Result<u64, String> {
+    match v.as_integer() {
+        Some(n) if (1..=1_000_000).contains(&n) => Ok(n as u64),
+        _ => Err(format!("dng.toml: {ctx} phải là số nguyên dương ({unit})")),
+    }
+}
+
+/// A host path: absolute, no control characters.
+fn host_path(s: &str) -> bool {
+    (s.starts_with('/') || Path::new(s).is_absolute()) && !s.chars().any(char::is_control)
+}
+
+fn parse_host_deps(t: &Table, os: &str) -> Result<HostDeps, String> {
+    let mut h = HostDeps::default();
+    // `[host-deps.linux]` etc.: validated always, merged only for the target os (like c-deps).
+    let (common, per_os): (Vec<_>, Vec<_>) =
+        t.iter().partition(|(k, _)| !OSES.contains(&k.as_str()));
+    for (k, v) in common.into_iter().chain(per_os) {
+        let c = format!("[host-deps]: `{k}`");
+        match k.as_str() {
+            o if OSES.contains(&o) => {
+                let sub = parse_host_deps(table(v, &format!("[host-deps.{o}]"))?, "")?;
+                if o == os {
+                    h.system.extend(sub.system);
+                    h.include.extend(sub.include);
+                    h.libs.extend(sub.libs);
+                    h.lib_dirs.extend(sub.lib_dirs);
+                }
+            }
+            "system" => {
+                let names: Vec<_> = SYSTEM_LIBS.iter().map(|(n, _)| *n).collect();
+                h.system = str_list(v, &c, |s| SYSTEM_LIBS.iter().any(|(n, _)| *n == s), "")
+                    .map_err(|e| format!("{e}; tên hợp lệ: {}", names.join(", ")))?
+            }
+            "include" => h.include = str_list(v, &c, host_path, "đường dẫn tuyệt đối của host")?,
+            "lib_dirs" => h.lib_dirs = str_list(v, &c, host_path, "đường dẫn tuyệt đối của host")?,
+            "libs" => h.libs = str_list(v, &c, valid_lib, "chỉ tên thư viện, vd. `X11`")?,
+            _ => return Err(unknown(k, "[host-deps]", "system, include, libs, lib_dirs")),
+        }
+    }
+    Ok(h)
+}
+
+/// Build/run/test for `target`: `[host-deps]` ties the project to the machine running dng.
+/// Warns once per build; refuses a target other than `host`.
+pub fn check_host_deps(m: &Manifest, target: &str, host: &str) -> Result<(), String> {
+    if m.host_deps.is_empty() {
+        return Ok(());
+    }
+    if target != host {
+        return Err(format!(
+            "project dùng [host-deps]: không còn cross-compile được (target `{target}` khác host `{host}`)"
+        ));
+    }
+    eprintln!("cảnh báo: project dùng [host-deps]: không còn cross-compile được");
+    Ok(())
+}
+
+fn parse_cdep(name: &str, t: &Table, os: &str) -> Result<CDep, String> {
+    let ctx = format!("[c-deps.{name}]");
+    if !valid_name(name) {
+        return Err(format!("dng.toml: tên c-dep `{name}` không hợp lệ"));
+    }
+    let mut d = empty_dep(name);
+    let (mut url, mut sha, mut path, mut git, mut tag) = (None, None, None, None, None);
+    // Common keys first, then the os sub-tables, so their lists append after the common ones.
+    let (common, per_os): (Vec<_>, Vec<_>) =
+        t.iter().partition(|(k, _)| !OSES.contains(&k.as_str()));
+    for (k, v) in common.into_iter().chain(per_os) {
+        match k.as_str() {
+            "url" => url = Some(string(v, &format!("c-deps.{name}.url"))?),
+            "sha256" => sha = Some(string(v, &format!("c-deps.{name}.sha256"))?.to_lowercase()),
+            "path" => path = Some(string(v, &format!("c-deps.{name}.path"))?),
+            "git" => git = Some(string(v, &format!("c-deps.{name}.git"))?),
+            "tag" => tag = Some(string(v, &format!("c-deps.{name}.tag"))?),
+            "script" => d.script = Some(script_path(v, &format!("c-deps.{name}.script"))?),
+            o if OSES.contains(&o) => {
+                let sub_ctx = format!("[c-deps.{name}.{o}]");
+                let mut sub = empty_dep(name);
+                for (k, v) in table(v, &sub_ctx)? {
+                    add_list(&mut sub, k, v, &sub_ctx)?;
+                }
+                if o == os {
+                    d.include.extend(sub.include);
+                    d.sources.extend(sub.sources);
+                    d.defines.extend(sub.defines);
+                    d.libs.extend(sub.libs);
+                }
+            }
+            _ => add_list(&mut d, k, v, &ctx)?,
+        }
+    }
+    let url = match (url, git, tag) {
+        (u, None, None) => u,
+        (None, Some(g), Some(t)) => Some(git_archive(&g, &t).ok_or_else(|| {
+            format!(
+                "dng.toml: {ctx}: `git` chỉ hỗ trợ https://(github.com|gitlab.com|codeberg.org|git.sr.ht)/<chủ>/<repo> và `tag` chỉ gồm chữ, số, `.`, `_`, `-`"
+            )
+        })?),
+        _ => {
+            return Err(format!(
+                "dng.toml: {ctx}: `git` cần đi kèm `tag` và không dùng cùng `url`"
+            ))
+        }
+    };
+    d.source = match (url, path) {
+        (Some(url), None) => {
+            let path_part = url.split(['?', '#']).next().unwrap_or("");
+            if !url.starts_with("https://") {
+                return Err(format!("dng.toml: {ctx}: `url` phải dùng https://"));
+            }
+            if ![".tar.gz", ".tgz", ".zip"]
+                .iter()
+                .any(|e| path_part.ends_with(e))
+            {
+                return Err(format!(
+                    "dng.toml: {ctx}: `url` phải trỏ tới file .tar.gz, .tgz hoặc .zip"
+                ));
+            }
+            if let Some(s) = &sha {
+                if s.len() != 64 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(format!("dng.toml: {ctx}: `sha256` phải là 64 ký tự hex"));
+                }
+            }
+            Source::Url { url, sha256: sha }
+        }
+        (None, Some(p)) => {
+            if sha.is_some() {
+                return Err(format!("dng.toml: {ctx}: `sha256` chỉ dùng với `url`"));
+            }
+            if !safe_rel(&p) {
+                return Err(format!(
+                    "dng.toml: {ctx}: `path` phải là đường dẫn tương đối nằm trong project"
+                ));
+            }
+            Source::Path(p)
+        }
+        _ => {
+            return Err(format!(
+                "dng.toml: {ctx}: cần đúng một trong `url` hoặc `path`"
+            ))
+        }
+    };
+    Ok(d)
+}
+
+/// `git = "https://<host>/o/r"` + `tag = "x"` → the host's tag tarball URL. Hosts: github.com,
+/// gitlab.com, codeberg.org, git.sr.ht (owner `~user`); any other host → None.
+fn git_archive(git: &str, tag: &str) -> Option<String> {
+    let rest = git.strip_prefix("https://")?;
+    let (host, repo) = rest.split_once('/')?;
+    let repo = repo.trim_end_matches('/').trim_end_matches(".git");
+    let token = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('.')
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    let (owner, name) = repo.split_once('/')?;
+    let o = if host == "git.sr.ht" {
+        owner.strip_prefix('~')?
+    } else {
+        owner
+    };
+    if !(token(o) && token(name) && token(tag) && !tag.contains("..")) {
+        return None;
+    }
+    Some(match host {
+        "github.com" => format!("https://{host}/{owner}/{name}/archive/refs/tags/{tag}.tar.gz"),
+        "gitlab.com" => {
+            format!("https://{host}/{owner}/{name}/-/archive/{tag}/{name}-{tag}.tar.gz")
+        }
+        "codeberg.org" | "git.sr.ht" => {
+            format!("https://{host}/{owner}/{name}/archive/{tag}.tar.gz")
+        }
+        _ => return None,
+    })
+}
+
+fn empty_dep(name: &str) -> CDep {
+    CDep {
+        name: name.to_string(),
+        source: Source::Path(String::new()),
+        include: vec![],
+        host_include: vec![],
+        sources: vec![],
+        defines: vec![],
+        libs: vec![],
+        script: None,
+    }
+}
+
+fn add_list(d: &mut CDep, key: &str, v: &Value, ctx: &str) -> Result<(), String> {
+    let (list, check, what): (&mut Vec<String>, fn(&str) -> bool, &str) =
+        match key {
+            "include" => (
+                &mut d.include,
+                safe_rel,
+                "đường dẫn tương đối không chứa `..`",
+            ),
+            "sources" => (
+                &mut d.sources,
+                safe_rel,
+                "đường dẫn tương đối không chứa `..`",
+            ),
+            "defines" => (&mut d.defines, valid_define, "NAME hoặc NAME=VALUE"),
+            "libs" => (&mut d.libs, valid_lib, "chỉ tên thư viện, vd. `gdi32`"),
+            _ => return Err(unknown(
+                key,
+                ctx,
+                "url, sha256, git, tag, path, script, include, sources, defines, libs, linux, windows, macos, wasi",
+            )),
+        };
+    let arr = v
+        .as_array()
+        .ok_or_else(|| format!("dng.toml: {ctx}: `{key}` phải là danh sách chuỗi"))?;
+    for item in arr {
+        let s = item
+            .as_str()
+            .ok_or_else(|| format!("dng.toml: {ctx}: `{key}` phải là danh sách chuỗi"))?;
+        if !check(s) {
+            return Err(format!(
+                "dng.toml: {ctx}: `{key}` có giá trị không hợp lệ `{s}` ({what})"
+            ));
+        }
+        list.push(s.to_string());
+    }
+    Ok(())
+}
+
+/// dng.lock: c-dep name → (url, sha256).
+pub type Lock = BTreeMap<String, (String, String)>;
+
+pub fn parse_lock(text: &str) -> Result<Lock, String> {
+    let t: Table = text.parse().map_err(|e| format!("dng.lock: {e}"))?;
+    let mut lock = Lock::new();
+    let Some(deps) = t.get("c-deps") else {
+        return Ok(lock);
+    };
+    let bad = || "dng.lock bị hỏng; xóa file và build lại để tạo lại".to_string();
+    for (name, v) in deps.as_table().ok_or_else(bad)? {
+        let field = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let (Some(url), Some(sha)) = (field("url"), field("sha256")) else {
+            return Err(bad());
+        };
+        lock.insert(name.clone(), (url, sha));
+    }
+    Ok(lock)
+}
+
+pub fn render_lock(lock: &Lock) -> String {
+    let mut s = String::from("# dng.lock — sinh tự động bởi dng, đừng sửa tay.\n");
+    for (name, (url, sha)) in lock {
+        s += &format!(
+            "\n[c-deps.{name}]\nurl = {}\nsha256 = {}\n",
+            Value::from(url.as_str()),
+            Value::from(sha.as_str())
+        );
+    }
+    s
+}
+
+/// Records a url dep with a known hash in `<root>/dng.lock` (`dng add`); no download.
+pub fn lock_dep(root: &Path, dep: &CDep) -> Result<(), String> {
+    let Source::Url {
+        url,
+        sha256: Some(sha),
+    } = &dep.source
+    else {
+        return Ok(());
+    };
+    let path = root.join("dng.lock");
+    let mut lock = match fs::read_to_string(&path) {
+        Ok(t) => parse_lock(&t)?,
+        Err(_) => Lock::new(),
+    };
+    lock.insert(dep.name.clone(), (url.clone(), sha.clone()));
+    fs::write(&path, render_lock(&lock)).map_err(|e| format!("không ghi được dng.lock: {e}"))
+}
+
+/// `dng add`: built-in c-deps, as the exact dng.toml text appended (name, table).
+pub const CATALOG: &[(&str, &str)] = &[
+    (
+        "raylib",
+        r#"# raylib 5.5, bản desktop (GLFW). Đã build thử bằng zig cc trên windows-x64.
+[c-deps.raylib]
+url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
+sha256 = "aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e"
+include = ["src", "src/external/glfw/include"]
+sources = [
+    "src/rcore.c",
+    "src/rshapes.c",
+    "src/rtextures.c",
+    "src/rtext.c",
+    "src/rmodels.c",
+    "src/raudio.c",
+    "src/utils.c",
+]
+defines = ["PLATFORM_DESKTOP", "GRAPHICS_API_OPENGL_33", "_GNU_SOURCE", "GL_SILENCE_DEPRECATION=199309L"]
+
+[c-deps.raylib.windows]
+sources = ["src/rglfw.c"]
+libs = ["opengl32", "gdi32", "winmm"]
+"#,
+    ),
+    (
+        "sqlite",
+        r#"# SQLite 3.54.1 (amalgamation). import c "sqlite3.h"
+[c-deps.sqlite]
+url = "https://sqlite.org/2026/sqlite-amalgamation-3540100.zip"
+sha256 = "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9"
+include = ["."]
+sources = ["sqlite3.c"]
+defines = ["SQLITE_OMIT_LOAD_EXTENSION"]
+"#,
+    ),
+];
+
+/// The hash a url dep must have: manifest wins, else the lock entry for the same url.
+fn expected_sha(
+    dep: &CDep,
+    url: &str,
+    manifest_sha: &Option<String>,
+    lock: &Lock,
+) -> Option<String> {
+    manifest_sha.clone().or_else(|| {
+        lock.get(&dep.name)
+            .filter(|(u, _)| u == url)
+            .map(|(_, s)| s.clone())
+    })
+}
+
+/// A c-dep with its source tree on disk.
+pub struct Resolved {
+    pub dep: CDep,
+    pub root: PathBuf,
+    /// Archive sha256 (url deps) or a hash of every file under the dir (path deps); part of object keys.
+    pub id: String,
+}
+
+/// Makes every c-dep's sources available: downloads (S10: verify, lock, TOFU) unless `offline`,
+/// where a url dep must already be in the cache. Updates `<root>/dng.lock` when not offline.
+pub fn resolve(m: &Manifest, root: &Path, offline: bool) -> Result<Vec<Resolved>, String> {
+    let lock_path = root.join("dng.lock");
+    let old = match fs::read_to_string(&lock_path) {
+        Ok(t) => parse_lock(&t)?,
+        Err(_) => Lock::new(),
+    };
+    let mut lock = Lock::new();
+    let mut out = vec![];
+    if let (Some(s), false) = (&m.build_script, offline) {
+        script::run(&script::Job::new("build", s, root, m)?)?;
+    }
+    for dep in &m.c_deps {
+        let (dir, id) = match &dep.source {
+            Source::Path(p) => {
+                let dir = root.join(p);
+                if !dir.is_dir() {
+                    return Err(format!("c-dep `{}`: không thấy thư mục `{p}`", dep.name));
+                }
+                if !offline {
+                    run_dep_script(m, dep, &dir)?; // before hashing: its outputs are part of the key
+                }
+                let id = hash_c_tree(&dir)?;
+                (dir, id)
+            }
+            Source::Url { url, sha256 } => {
+                let expected = expected_sha(dep, url, sha256, &old);
+                if offline {
+                    let sha = expected.ok_or_else(|| {
+                        format!("c-dep `{}` chưa được tải; chạy `dng build` trước", dep.name)
+                    })?;
+                    let dir = toolchain::src_cache_dir(&sha)?;
+                    if !dir.is_dir() {
+                        return Err(format!(
+                            "c-dep `{}` chưa được tải; chạy `dng build` trước",
+                            dep.name
+                        ));
+                    }
+                    (dir, sha)
+                } else {
+                    if expected.is_none() {
+                        eprintln!(
+                            "cảnh báo: c-dep `{}` không có sha256 trong dng.toml hay dng.lock; \
+                             tin lần đầu (TOFU) và ghi hash vào dng.lock",
+                            dep.name
+                        );
+                    }
+                    let (dir, sha) = toolchain::fetch_source(url, expected.as_deref())?;
+                    lock.insert(dep.name.clone(), (url.clone(), sha.clone()));
+                    (dir, sha)
+                }
+            }
+        };
+        // A script on a url dep writes into a per-project copy of the sources (never the shared
+        // source cache); the id covers the script and everything it generated.
+        let (dir, id) = match (&dep.script, &dep.source) {
+            (Some(s), Source::Url { .. }) => {
+                let staged = root.join("build").join("c-deps").join(format!(
+                    "{}-{}",
+                    dep.name,
+                    &id[..id.len().min(12)]
+                ));
+                if !offline {
+                    stage_tree(&dir, &staged)?;
+                    run_dep_script(m, dep, &staged)?;
+                }
+                if staged.is_dir() {
+                    let src = fs::read(staged.join(s)).unwrap_or_default();
+                    let tree = hash_c_tree(&staged)?;
+                    let id = toolchain::hex(&Sha256::digest(
+                        [id.as_bytes(), &[0], &src, &[0], tree.as_bytes()].concat(),
+                    ));
+                    (staged, id)
+                } else {
+                    (dir, id) // offline (LSP) and not built yet: the pristine archive
+                }
+            }
+            _ => (dir, id),
+        };
+        out.push(Resolved {
+            dep: dep.clone(),
+            root: dir,
+            id,
+        });
+    }
+    if !offline && lock != old {
+        fs::write(&lock_path, render_lock(&lock))
+            .map_err(|e| format!("không ghi được dng.lock: {e}"))?;
+    }
+    Ok(out)
+}
+
+/// Fresh recursive copy of `src` at `dst` (files and dirs only: archives never contain others).
+fn stage_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    fn copy(src: &Path, dst: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(dst)?;
+        for e in fs::read_dir(src)? {
+            let e = e?;
+            let to = dst.join(e.file_name());
+            if e.file_type()?.is_dir() {
+                copy(&e.path(), &to)?;
+            } else {
+                fs::copy(e.path(), to)?;
+            }
+        }
+        Ok(())
+    }
+    let _ = fs::remove_dir_all(dst);
+    copy(src, dst).map_err(|e| {
+        format!(
+            "không chép được {} sang {}: {e}",
+            src.display(),
+            dst.display()
+        )
+    })
+}
+
+/// Runs the dep's `script` (if any) with its `[permissions.<dep>]` grant.
+fn run_dep_script(m: &Manifest, dep: &CDep, dir: &Path) -> Result<(), String> {
+    match &dep.script {
+        Some(s) => script::run(&script::Job::new(&dep.name, s, dir, m)?),
+        None => Ok(()),
+    }
+}
+
+/// What `import c` sees and what the final link needs.
+pub struct CEnv {
+    pub include: Vec<PathBuf>,
+    pub defines: Vec<String>,
+    pub libs: Vec<String>,
+    /// `-L` dirs, only from `[host-deps]`.
+    pub lib_dirs: Vec<PathBuf>,
+    /// The `[host-deps]` entries of `include` (flagged `-idirafter`).
+    pub host_include: Vec<PathBuf>,
+}
+
+impl CEnv {
+    /// `base`: dir of the main file (single-file mode) or the project root.
+    pub fn new(base: &Path, deps: &[Resolved]) -> CEnv {
+        let mut env = CEnv {
+            include: vec![base.to_path_buf()],
+            defines: vec![],
+            libs: vec![],
+            lib_dirs: vec![],
+            host_include: vec![],
+        };
+        for r in deps {
+            env.include
+                .extend(r.dep.include.iter().map(|i| r.root.join(i)));
+            env.defines.extend(r.dep.defines.iter().cloned());
+            env.libs.extend(r.dep.libs.iter().cloned());
+        }
+        env
+    }
+
+    /// `-I` flags; the `[host-deps]` dirs as `-idirafter` (after zig's own libc headers).
+    pub fn include_args(&self) -> Vec<String> {
+        let mut a = vec![];
+        for i in &self.include {
+            if self.host_include.contains(i) {
+                a.extend(["-idirafter".to_string(), i.display().to_string()]);
+            } else {
+                a.push(format!("-I{}", i.display()));
+            }
+        }
+        a
+    }
+
+    /// Adds the host's headers and libraries from `[host-deps]` (spec §11).
+    pub fn with_host(mut self, h: &HostDeps) -> CEnv {
+        for i in h.include.iter().map(PathBuf::from) {
+            if !self.include.contains(&i) {
+                self.include.push(i.clone());
+                self.host_include.push(i);
+            }
+        }
+        self.lib_dirs.extend(h.lib_dirs.iter().map(PathBuf::from));
+        self.libs.extend(h.libs.iter().cloned());
+        for s in &h.system {
+            let libs = SYSTEM_LIBS
+                .iter()
+                .find(|(n, _)| n == s)
+                .map_or(&[][..], |(_, l)| l);
+            self.libs.extend(libs.iter().map(|l| l.to_string()));
+        }
+        self
+    }
+}
+
+/// `import c "<header>"`: translate-c the header and the empty baseline, then dng-cbind.
+/// `download`: allowed to install zig (false in the LSP).
+pub fn binding(
+    env: &CEnv,
+    target: &Target,
+    header: &str,
+    download: bool,
+) -> Result<dng_cbind::Binding, String> {
+    if !safe_rel(header)
+        || !header
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+    {
+        return Err(format!("tên header C không hợp lệ: `{header}`"));
+    }
+    let zig = toolchain::find_zig(download)?;
+    // A header found in the project/c-dep include dirs: bind only what its own files declare.
+    let found = env
+        .include
+        .iter()
+        .map(|i| i.join(header))
+        .find(|p| p.is_file());
+    let (only, key) = match found {
+        Some(p) => {
+            let (idents, key) = project_headers(&p, &env.include)?;
+            (Some(idents), key)
+        }
+        None => (None, String::new()),
+    };
+    let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key)?;
+    let baseline = toolchain::translate_c(&zig, target, env, None, "")?;
+    let opts = dng_cbind::Opts {
+        header,
+        c_long_bits: if matches!(target.os, "windows" | "wasi") {
+            32
+        } else {
+            64
+        },
+        ptr_bits: if target.arch == "wasm32" { 32 } else { 64 },
+        only: only.as_ref(),
+    };
+    Ok(dng_cbind::generate(&zig_src, &baseline, &opts))
+}
+
+/// `header` and every `#include "..."` it pulls in (recursively) that resolves next to the
+/// including file or in `include` dirs. Returns (identifiers in those files, hash of contents).
+fn project_headers(
+    header: &Path,
+    include: &[PathBuf],
+) -> Result<(HashSet<String>, String), String> {
+    let mut seen = HashSet::new();
+    let mut todo = vec![header.to_path_buf()];
+    let (mut idents, mut h) = (HashSet::new(), Sha256::new());
+    while let Some(p) = todo.pop() {
+        let canon = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+        if !seen.insert(canon) {
+            continue;
+        }
+        let bytes = fs::read(&p).map_err(|e| format!("không đọc được {}: {e}", p.display()))?;
+        h.update(&bytes);
+        h.update([0]);
+        let text = String::from_utf8_lossy(&bytes);
+        let dir = p.parent().unwrap_or(Path::new(""));
+        for line in text.lines() {
+            let Some(rest) = line.trim_start().strip_prefix('#') else {
+                continue;
+            };
+            let Some(rest) = rest.trim_start().strip_prefix("include") else {
+                continue;
+            };
+            let Some(name) = rest
+                .trim()
+                .strip_prefix('"')
+                .and_then(|r| r.split('"').next())
+            else {
+                continue; // <system> header
+            };
+            // `..` is allowed only while the resolved file stays inside an include root.
+            let rel = Path::new(name).components().all(|c| {
+                matches!(
+                    c,
+                    Component::Normal(_) | Component::CurDir | Component::ParentDir
+                )
+            });
+            if rel {
+                let next = std::iter::once(dir)
+                    .chain(include.iter().map(PathBuf::as_path))
+                    .map(|d| d.join(name))
+                    .filter(|f| f.is_file())
+                    .find(|f| {
+                        safe_rel(name)
+                            || fs::canonicalize(f).is_ok_and(|c| {
+                                include
+                                    .iter()
+                                    .filter_map(|r| fs::canonicalize(r).ok())
+                                    .any(|r| c.starts_with(r))
+                            })
+                    });
+                todo.extend(next);
+            }
+        }
+        c_idents(&text, &mut idents);
+    }
+    Ok((idents, toolchain::hex(&h.finalize())))
+}
+
+/// Identifiers of C source text, skipping comments and string/char literals.
+fn c_idents(src: &str, out: &mut HashSet<String>) {
+    let b = src.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if b[i..].starts_with(b"//") {
+            i += b[i..]
+                .iter()
+                .position(|&c| c == b'\n')
+                .unwrap_or(b.len() - i);
+        } else if b[i..].starts_with(b"/*") {
+            i += b[i + 2..]
+                .windows(2)
+                .position(|w| w == b"*/")
+                .map_or(b.len() - i, |p| p + 4);
+        } else if c == b'"' || c == b'\'' {
+            i += 1;
+            while i < b.len() && b[i] != c && b[i] != b'\n' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            out.insert(src[start..i].to_string());
+        } else if c.is_ascii_digit() {
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.') {
+                i += 1; // `1e5f`, `0x1Fu` are not identifiers
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Hash of every file under `dir` (path deps have no archive hash; this keys their objects).
+fn hash_c_tree(dir: &Path) -> Result<String, String> {
+    fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for e in fs::read_dir(dir)? {
+            let p = e?.path();
+            if p.is_dir() {
+                walk(&p, files)?;
+            } else {
+                files.push(p); // any file: .inc/.def/data files can be #included too
+            }
+        }
+        Ok(())
+    }
+    let mut files = vec![];
+    walk(dir, &mut files).map_err(|e| format!("không đọc được {}: {e}", dir.display()))?;
+    files.sort();
+    let mut h = Sha256::new();
+    for f in files {
+        h.update(
+            f.strip_prefix(dir)
+                .unwrap_or(&f)
+                .to_string_lossy()
+                .as_bytes(),
+        );
+        h.update([0]);
+        h.update(fs::read(&f).map_err(|e| format!("không đọc được {}: {e}", f.display()))?);
+    }
+    Ok(toolchain::hex(&h.finalize()))
+}
+
+/// LSP view of `import c` for `file`: never downloads or builds; url deps must be cached.
+pub fn offline_env(file: &Path, target: &Target) -> Result<CEnv, String> {
+    let Some(root) = project_root(file) else {
+        return Ok(CEnv::new(file.parent().unwrap_or(Path::new(".")), &[]));
+    };
+    let text = fs::read_to_string(root.join("dng.toml")).map_err(|e| format!("dng.toml: {e}"))?;
+    let m = parse_manifest(&text, target.os)?;
+    let deps = resolve(&m, &root, true)?;
+    Ok(CEnv::new(&root, &deps))
+}
+
+/// Finds the project (dir with dng.toml) at or above `file`'s directory.
+pub fn project_root(file: &Path) -> Option<PathBuf> {
+    file.parent()?
+        .ancestors()
+        .find(|d| d.join("dng.toml").is_file())
+        .map(Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RAYLIB: &str = r#"
+[package]
+name = "g"
+version = "0.1.0"
+
+[c-deps.raylib]
+url = "https://example.com/raylib.tar.gz"
+include = ["src"]
+sources = ["src/rcore.c"]
+defines = ["PLATFORM_DESKTOP", "GL_SILENCE_DEPRECATION=199309L"]
+
+[c-deps.raylib.windows]
+sources = ["src/rglfw.c"]
+libs = ["opengl32", "gdi32"]
+
+[c-deps.raylib.linux]
+sources = ["src/rglfw.c", "src/x.c"]
+libs = ["X11"]
+
+[c-deps.mylib]
+path = "csrc"
+include = ["."]
+"#;
+
+    #[test]
+    fn manifest_os_merge() {
+        let m = parse_manifest(RAYLIB, "windows").unwrap();
+        assert_eq!(m.name, "g");
+        let r = &m.c_deps.iter().find(|d| d.name == "raylib").unwrap();
+        assert_eq!(r.sources, ["src/rcore.c", "src/rglfw.c"]);
+        assert_eq!(r.libs, ["opengl32", "gdi32"]);
+        assert_eq!(r.defines.len(), 2);
+        let m = parse_manifest(RAYLIB, "linux").unwrap();
+        let r = &m.c_deps.iter().find(|d| d.name == "raylib").unwrap();
+        assert_eq!(r.sources, ["src/rcore.c", "src/rglfw.c", "src/x.c"]);
+        assert_eq!(r.libs, ["X11"]);
+        let m = parse_manifest(RAYLIB, "wasi").unwrap();
+        let r = &m.c_deps.iter().find(|d| d.name == "raylib").unwrap();
+        assert_eq!(r.sources, ["src/rcore.c"]);
+        assert!(r.libs.is_empty());
+        let my = m.c_deps.iter().find(|d| d.name == "mylib").unwrap();
+        assert_eq!(my.source, Source::Path("csrc".into()));
+    }
+
+    #[test]
+    fn manifest_rejects() {
+        let base = "[package]\nname = \"g\"\n";
+        let dep = |body: &str| parse_manifest(&format!("{base}[c-deps.x]\n{body}\n"), "linux");
+        assert!(parse_manifest("[package]\nname = \"../evil\"\n", "linux").is_err());
+        assert!(parse_manifest("[deps]\nname = \"x\"\n", "linux").is_err());
+        assert!(parse_manifest(&format!("{base}edition = \"x\"\n"), "linux").is_err());
+        assert!(parse_manifest(&format!("{base}[host-deps]\n"), "linux").is_err());
+        assert!(dep("url = \"http://a/b.tar.gz\"").is_err());
+        assert!(dep("url = \"https://a/b.exe\"").is_err());
+        assert!(dep("git = \"https://a/b\"").is_err());
+        assert!(dep("path = \"../up\"").is_err());
+        assert!(dep("path = \"/abs\"").is_err());
+        assert!(dep("path = \"a\"\nsources = [\"a/../../x.c\"]").is_err());
+        assert!(dep("path = \"a\"\ndefines = [\"X Y\"]").is_err());
+        assert!(dep("path = \"a\"\ndefines = [\"X=\\\"s\\\"\"]").is_err());
+        assert!(dep("path = \"a\"\ndefines = [\"-O3\"]").is_err());
+        assert!(dep("path = \"a\"\nlibs = [\"-lfoo\"]").is_err());
+        assert!(dep("path = \"a\"\ncflags = [\"-O3\"]").is_err());
+        assert!(dep("path = \"a\"\n[c-deps.x.windows]\nurl = \"https://a/b.zip\"").is_err());
+        assert!(dep("path = \"a\"\n[c-deps.x.beos]\nlibs = []").is_err());
+        assert!(dep("url = \"https://a/b.zip\"\npath = \"a\"").is_err());
+        assert!(dep("url = \"https://a/b.zip\"\nsha256 = \"abc\"").is_err());
+        assert!(dep("path = \"a\"\ndefines = [\"A=1\", \"_B\"]\nlibs = [\"gdi32\"]").is_ok());
+        let ok = parse_manifest(
+            "[package]\nname    = \"first_game\" # x\nversion = \"0.1.0\"\n[deps]\n",
+            "linux",
+        );
+        assert_eq!(ok.unwrap().name, "first_game");
+    }
+
+    #[test]
+    fn lock_roundtrip_and_expected() {
+        let mut lock = Lock::new();
+        lock.insert(
+            "raylib".into(),
+            ("https://a/b.tar.gz".into(), "ab".repeat(32)),
+        );
+        let back = parse_lock(&render_lock(&lock)).unwrap();
+        assert_eq!(back, lock);
+        assert!(parse_lock("[c-deps.x]\nurl = 1\n").is_err());
+        let m = parse_manifest(RAYLIB, "linux").unwrap();
+        let d = &m.c_deps.iter().find(|d| d.name == "raylib").unwrap();
+        assert_eq!(
+            expected_sha(d, "https://a/b.tar.gz", &None, &lock),
+            Some("ab".repeat(32))
+        );
+        // lock for another url does not count; manifest hash wins
+        assert_eq!(expected_sha(d, "https://other.zip", &None, &lock), None);
+        assert_eq!(
+            expected_sha(d, "https://a/b.tar.gz", &Some("cd".into()), &lock),
+            Some("cd".into())
+        );
+    }
+
+    #[test]
+    fn git_hosts() {
+        let a = git_archive;
+        assert_eq!(
+            a("https://gitlab.com/o/r.git", "v1.2").unwrap(),
+            "https://gitlab.com/o/r/-/archive/v1.2/r-v1.2.tar.gz"
+        );
+        assert_eq!(
+            a("https://codeberg.org/o/r/", "1").unwrap(),
+            "https://codeberg.org/o/r/archive/1.tar.gz"
+        );
+        assert_eq!(
+            a("https://git.sr.ht/~o/r", "1").unwrap(),
+            "https://git.sr.ht/~o/r/archive/1.tar.gz"
+        );
+        assert_eq!(
+            a("https://github.com/o/r", "1").unwrap(),
+            "https://github.com/o/r/archive/refs/tags/1.tar.gz"
+        );
+        assert!(a("https://git.sr.ht/o/r", "1").is_none()); // sr.ht owners start with ~
+        assert!(a("https://github.com/~o/r", "1").is_none());
+        assert!(a("https://bitbucket.org/o/r", "1").is_none());
+        assert!(a("http://gitlab.com/o/r", "1").is_none());
+        assert!(a("https://gitlab.com/o/r", "a/b").is_none());
+        assert!(a("https://evil.com/github.com/o/r", "1").is_none());
+    }
+
+    #[test]
+    fn git_source() {
+        let dep = |body: &str| {
+            parse_manifest(
+                &format!("[package]\nname = \"g\"\n[c-deps.x]\n{body}\n"),
+                "linux",
+            )
+            .map(|m| m.c_deps[0].source.clone())
+        };
+        assert_eq!(
+            dep("git = \"https://github.com/raysan5/raylib\"\ntag = \"5.5\"").unwrap(),
+            Source::Url {
+                url: "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz".into(),
+                sha256: None
+            }
+        );
+        assert!(dep("git = \"https://github.com/o/r.git\"\ntag = \"v1.0-rc_2\"").is_ok());
+        // gitlab.com used to be rejected here; it is now a supported host (see git_hosts).
+        assert!(dep("git = \"https://gitlab.com/o/r\"\ntag = \"v1\"").is_ok());
+        assert!(dep("git = \"https://github.com/o/r\"").is_err());
+        assert!(dep("git = \"https://github.com/o/r\"\ntag = \"../x\"").is_err());
+        assert!(dep("git = \"https://github.com/o/../r\"\ntag = \"v1\"").is_err());
+        assert!(
+            dep("git = \"https://github.com/o/r\"\ntag = \"v1\"\nurl = \"https://a/b.zip\"")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn project_header_idents() {
+        let dir = std::env::temp_dir().join(format!("dng-hdr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("inc/sub")).unwrap();
+        fs::write(
+            dir.join("a.h"),
+            "#include <stdio.h>\n#include \"sub/b.h\"\n#include \"../x.h\"\n// fake_fn\n\
+             /* other_fn */ int a_fn(char *s); /* \"q\" */\n#define A_STR \"no_ident\"\n#define N 1e5f\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("inc/sub/b.h"),
+            "#include \"a.h\"\ntypedef struct B { int x; } B;\n",
+        )
+        .unwrap();
+        // `../x.h` from the project root resolves outside every include root: not followed
+        fs::write(
+            dir.join("../dng-outside.h"),
+            "int outside_fn(void);
+",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("inc/o.h"),
+            "#include \"../../dng-outside.h\"
+",
+        )
+        .unwrap();
+        // `../c.h` from inc/sub stays inside `dir`: followed
+        fs::write(
+            dir.join("inc/sub/d.h"),
+            "#include \"../c.h\"
+",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("inc/c.h"),
+            "int c_fn(void);
+",
+        )
+        .unwrap();
+        let include = [dir.clone(), dir.join("inc")];
+        let (ids, _) = project_headers(&dir.join("inc/sub/d.h"), &include).unwrap();
+        assert!(ids.contains("c_fn"));
+        let (ids, _) = project_headers(&dir.join("inc/o.h"), &include).unwrap();
+        assert!(!ids.contains("outside_fn"));
+        let _ = fs::remove_file(dir.join("../dng-outside.h"));
+        let (ids, key) = project_headers(&dir.join("a.h"), &include).unwrap();
+        for want in ["a_fn", "A_STR", "B", "x", "include", "stdio", "N"] {
+            assert!(ids.contains(want), "{want}");
+        }
+        for not in ["fake_fn", "other_fn", "no_ident", "q", "e5f"] {
+            assert!(!ids.contains(not), "{not}");
+        }
+        // editing a sub-header changes the translate-c cache key
+        fs::write(dir.join("inc/sub/b.h"), "typedef struct B { int y; } B;\n").unwrap();
+        assert_ne!(project_headers(&dir.join("a.h"), &include).unwrap().1, key);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn path_dep_hash_covers_every_file() {
+        let dir = std::env::temp_dir().join(format!("dng_hash_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/table.inc"), "1\n").unwrap();
+        let a = hash_c_tree(&dir).unwrap();
+        fs::write(dir.join("sub/table.inc"), "2\n").unwrap();
+        assert_ne!(hash_c_tree(&dir).unwrap(), a);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paths() {
+        assert!(safe_rel("src/x.c") && safe_rel(".") && safe_rel("./a"));
+        assert!(!safe_rel("") && !safe_rel("..") && !safe_rel("a/../b") && !safe_rel("/etc"));
+        #[cfg(windows)]
+        assert!(!safe_rel("C:\\x") && !safe_rel("C:x") && !safe_rel("a\\..\\b"));
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    const BASE: &str =
+        "[package]\nname = \"g\"\n\n[c-deps.gen]\npath = \"c\"\nscript = \"gen.dng\"\n";
+
+    #[test]
+    fn script_needs_a_grant() {
+        let e = parse_manifest(BASE, "linux").err().unwrap();
+        assert!(e.contains("thiếu [permissions.gen]"), "{e}");
+        let ok = format!(
+            "{BASE}\n[permissions.gen]\nread = [\"src\"]\nwrite = [\"gen\"]\nenv = [\"TARGET_OS\"]\n"
+        );
+        let m = parse_manifest(&ok, "linux").unwrap();
+        assert_eq!(m.c_deps[0].script.as_deref(), Some("gen.dng"));
+        assert_eq!(m.permissions["gen"].write, ["gen"]);
+        assert_eq!(m.os, "linux");
+    }
+
+    #[test]
+    fn bad_grants_and_scripts() {
+        let bad = |extra: &str| {
+            parse_manifest(&format!("{BASE}\n[permissions.gen]\n{extra}\n"), "linux")
+                .err()
+                .unwrap_or_default()
+        };
+        assert!(bad("read = [\"../x\"]").contains("không hợp lệ"));
+        assert!(bad("write = [\"/abs\"]").contains("không hợp lệ"));
+        assert!(bad("env = [\"A-B\"]").contains("không hợp lệ"));
+        assert!(bad("net = []").contains("không hợp lệ"));
+        let e = parse_manifest(
+            "[package]\nname = \"g\"\n[permissions.zzz]\nread = []\n",
+            "linux",
+        );
+        assert!(e.err().unwrap().contains("[permissions.zzz]"));
+        let e = parse_manifest(&BASE.replace("gen.dng", "../gen.dng"), "linux");
+        assert!(e.err().unwrap().contains("script"));
+    }
+
+    #[test]
+    fn project_level_build_script() {
+        let t = "[package]\nname = \"g\"\n[build]\nscript = \"tools/gen.dng\"\n";
+        assert!(parse_manifest(t, "linux")
+            .err()
+            .unwrap()
+            .contains("[permissions.build]"));
+        let m = parse_manifest(
+            &format!("{t}[permissions.build]\nwrite = [\"gen\"]\n"),
+            "linux",
+        )
+        .unwrap();
+        assert_eq!(m.build_script.as_deref(), Some("tools/gen.dng"));
+    }
+
+    #[test]
+    fn host_deps_manifest_and_cross_check() {
+        let t = "[package]\nname = \"g\"\n[host-deps]\nsystem = [\"x11\", \"gl\"]\ninclude = [\"/usr/include\"]\nlibs = [\"m\"]\nlib_dirs = [\"/usr/lib\"]\n";
+        let m = parse_manifest(t, "linux").unwrap();
+        let env = CEnv::new(Path::new("/p"), &[]).with_host(&m.host_deps);
+        assert_eq!(env.libs, ["m", "X11", "GL"]);
+        assert!(env.include.contains(&PathBuf::from("/usr/include")));
+        assert_eq!(env.lib_dirs, [PathBuf::from("/usr/lib")]);
+        assert!(check_host_deps(&m, "linux-x64", "linux-x64").is_ok());
+        let e = check_host_deps(&m, "windows-x64", "linux-x64").unwrap_err();
+        assert!(e.contains("không còn cross-compile được"), "{e}");
+        let none = parse_manifest("[package]\nname = \"g\"\n", "linux").unwrap();
+        assert!(check_host_deps(&none, "wasm32", "linux-x64").is_ok());
+        assert!(parse_manifest(
+            "[package]\nname = \"g\"\n[host-deps]\ninclude = [\"rel\"]\n",
+            "linux"
+        )
+        .is_err());
+        assert!(parse_manifest(
+            "[package]\nname = \"g\"\n[host-deps]\nsystem = [\"nope\"]\n",
+            "linux"
+        )
+        .is_err());
+    }
+}
+
+#[cfg(test)]
+mod l2b_tests {
+    use super::*;
+
+    #[test]
+    fn host_deps_per_os_tables() {
+        let t = "[package]\nname = \"g\"\n[host-deps]\nlibs = [\"m\"]\n[host-deps.linux]\nsystem = [\"x11\"]\ninclude = [\"/usr/include\"]\n[host-deps.windows]\nlibs = [\"ws2_32\"]\n";
+        let l = parse_manifest(t, "linux").unwrap().host_deps;
+        assert_eq!(
+            (l.libs.as_slice(), l.system.as_slice()),
+            (&["m".to_string()][..], &["x11".to_string()][..])
+        );
+        assert_eq!(l.include, ["/usr/include"]);
+        let w = parse_manifest(t, "windows").unwrap().host_deps;
+        assert_eq!(w.libs, ["m", "ws2_32"]);
+        assert!(w.system.is_empty() && w.include.is_empty());
+        // only another os's table: no host-deps at all here, but its content is still validated
+        let only = "[package]\nname = \"g\"\n[host-deps.linux]\nsystem = [\"x11\"]\n";
+        assert!(parse_manifest(only, "windows")
+            .unwrap()
+            .host_deps
+            .is_empty());
+        let bad = "[package]\nname = \"g\"\n[host-deps.linux]\nsystem = [\"nope\"]\n";
+        assert!(parse_manifest(bad, "windows").is_err());
+    }
+
+    #[test]
+    fn host_include_is_idirafter() {
+        let h = HostDeps {
+            include: vec!["/usr/include".into()],
+            ..HostDeps::default()
+        };
+        let env = CEnv::new(Path::new("/p"), &[]).with_host(&h);
+        let a = env.include_args();
+        assert_eq!(a[a.len() - 2..], ["-idirafter", "/usr/include"]);
+        assert!(a[0].starts_with("-I"));
+    }
+
+    #[test]
+    fn script_limits_parse() {
+        let t = |p: &str| {
+            format!(
+                "[package]\nname = \"g\"\n[build]\nscript = \"s.dng\"\n[permissions.build]\n{p}\n"
+            )
+        };
+        let l = parse_manifest(&t(""), "linux").unwrap().limits["build"];
+        assert_eq!((l.timeout_s, l.memory_mb), (60, 1024));
+        let l = parse_manifest(&t("timeout = 5\nmemory = 128"), "linux")
+            .unwrap()
+            .limits["build"];
+        assert_eq!((l.timeout_s, l.memory_mb), (5, 128));
+        for bad in ["timeout = 0", "memory = \"1\"", "timeout = -3"] {
+            assert!(parse_manifest(&t(bad), "linux").is_err(), "{bad}");
+        }
+    }
+}

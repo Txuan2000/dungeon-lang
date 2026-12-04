@@ -1,0 +1,46 @@
+trait From[T]:
+    fn from(x: T) -> Self
+
+trait Combine[A, B]:
+    fn combine(self, a: A, b: B) -> str
+
+struct Wrap[T]:
+    v: T
+
+impl From[T] for Wrap[T]:
+    fn from(x: T) -> Self:
+        return Wrap(v=x)
+
+struct P:
+    n: int
+
+impl Combine[int, str] for P:
+    fn combine(self, a: int, b: str) -> str:
+        return f"{self.n}:{a}:{b}"
+
+impl Combine[str, str] for P:
+    fn combine(self, a: str, b: str) -> str:
+        return f"{self.n}-{a}-{b}"
+
+fn both[C: Combine[int, str] + Combine[str, str]](c: C) -> str:
+    let x = c.combine(1, "a")
+    let y = c.combine("x", "y")
+    return x + " " + y
+
+fn wrap_all[W: From[int]](xs: list[int]) -> list[W]:
+    var out: list[W] = []
+    for x in xs:
+        out.push(W.from(x))
+    return out
+
+fn main():
+    let w = Wrap.from(7)
+    print(w.v)
+    let w2: Wrap[str] = Wrap.from("hi")
+    print(w2.v)
+    let p = P(n=3)
+    print(p.combine(5, "z"))
+    print(p.combine("q", "r"))
+    print(both(p))
+    let ws: list[Wrap[int]] = wrap_all([1, 2])
+    print(ws.len())

@@ -1,0 +1,6 @@
+test first_pass ... ok
+test second_pass ... ok
+test third_fail ... LỖI
+    panic: assert_eq thất bại: 2 != 3
+      tại tests/test_cmd/mixed.dng:11:5
+kết quả: 2 đạt, 1 lỗi

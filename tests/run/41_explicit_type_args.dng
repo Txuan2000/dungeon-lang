@@ -1,0 +1,5 @@
+fn pick[T](first: T, second: T) -> T:
+    return first
+
+fn main():
+    print(pick[int](12, 34))

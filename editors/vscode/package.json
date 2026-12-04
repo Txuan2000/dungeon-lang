@@ -1,0 +1,77 @@
+{
+    "name": "dungeon-lang",
+    "displayName": "Dungeon",
+    "description": "Language support for Dungeon (.dng) files.",
+    "version": "0.2.0",
+    "main": "./extension.js",
+    "activationEvents": [
+        "onLanguage:dungeon"
+    ],
+    "publisher": "local",
+    "license": "MIT",
+    "repository": "https://github.com/example/dungeon-lang",
+    "engines": {
+        "vscode": "^1.80.0"
+    },
+    "categories": [
+        "Programming Languages"
+    ],
+    "dependencies": {
+        "vscode-languageclient": "^9.0.1"
+    },
+    "contributes": {
+        "languages": [
+            {
+                "id": "dungeon",
+                "aliases": [
+                    "Dungeon",
+                    "dungeon"
+                ],
+                "extensions": [
+                    ".dng"
+                ],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "dungeon",
+                "scopeName": "source.dungeon",
+                "path": "./syntaxes/dungeon.tmLanguage.json"
+            }
+        ],
+        "configurationDefaults": {
+            "[dungeon]": {
+                "editor.tabSize": 4,
+                "editor.insertSpaces": true,
+                "editor.detectIndentation": false
+            }
+        },
+        "configuration": {
+            "title": "Dungeon",
+            "properties": {
+                "dungeon.serverPath": {
+                    "type": "string",
+                    "default": "dng",
+                    "description": "Đường dẫn đến tệp thực thi máy chủ ngôn ngữ Dungeon."
+                },
+                "dungeon.trace.server": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "messages",
+                        "verbose"
+                    ],
+                    "default": "off",
+                    "description": "Mức độ ghi nhật ký giao tiếp giữa máy khách và máy chủ Dungeon."
+                }
+            }
+        },
+        "commands": [
+            {
+                "command": "dungeon.restartServer",
+                "title": "Dungeon: Restart Language Server"
+            }
+        ]
+    }
+}

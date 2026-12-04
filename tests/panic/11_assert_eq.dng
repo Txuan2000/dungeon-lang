@@ -1,0 +1,3 @@
+# expect-panic: assert_eq thất bại: 2 != 3
+fn main():
+    assert_eq(1 + 1, 3)

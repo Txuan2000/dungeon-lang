@@ -1,0 +1,15 @@
+enum ParseError:
+    Bad(str)
+
+fn parse(n: int) -> Result[int, ParseError]:
+    if n > 0:
+        return Ok(n)
+    return Err(Bad("negative"))
+
+fn main():
+    match parse(8):
+        Ok(v) => print(v)
+        Err(e) => print(e)
+    match parse(-1):
+        Ok(v) => print(v)
+        Err(e) => print(e)

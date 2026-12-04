@@ -1,0 +1,16 @@
+fn main():
+    let text = "  dng cat  "
+    let trimmed = text.trim()
+    let words = trimmed.split(" ")
+    let lines = "a\nb".lines()
+    let chars = trimmed.chars()
+    print(trimmed.len())
+    print(trimmed.at(0))
+    print(trimmed.slice(0, 3))
+    print(words.len())
+    print(lines.len())
+    print(chars)
+    print(trimmed.contains("cat"))
+    print(trimmed.starts_with("dng"))
+    print(trimmed.ends_with("cat"))
+    print("42".parse_int())

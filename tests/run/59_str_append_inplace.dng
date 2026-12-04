@@ -1,0 +1,46 @@
+fn grow(s: str) -> str:
+    var t = s
+    t += "!"
+    return t
+
+fn main():
+    var s = ""
+    for i in range(40):
+        s += "ab"
+    print(s.len())
+    # aliases never observe later appends
+    var a = "xyz"
+    a += "0123456789abcdef"
+    let b = a
+    let view = a.slice(0, 3)
+    a += "A"
+    print(b)
+    print(view)
+    print(a)
+    var c = b
+    c += "B"
+    a += "C"
+    print(b)
+    print(c)
+    print(a)
+    print(grow(b))
+    print(b)
+    # s = s + x and s += s
+    var d = "q"
+    for i in range(5):
+        d = d + d
+    print(d.len())
+    var e = "héllo"
+    e += " wörld"
+    let f = e + "1"
+    let g = e + "2"
+    print(e)
+    print(f)
+    print(g)
+    # a slice of a uniquely owned buffer, appended to
+    var h = "abcdefghijklmnopqrstuvwxyz"
+    h += "0123456789"
+    var w = h.slice(0, 5)
+    w += "-"
+    print(w)
+    print(h)

@@ -1,0 +1,14 @@
+fn helper() -> int:
+    return 1 + 1
+
+@test
+fn assert_basic():
+    assert(true)
+
+@test
+fn assert_message():
+    assert(helper() == 2, "helper")
+
+@test
+fn assert_eq_pass():
+    assert_eq(helper(), 2)

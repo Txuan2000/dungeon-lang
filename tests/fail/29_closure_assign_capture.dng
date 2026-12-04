@@ -1,0 +1,11 @@
+# expect-error-line: 10
+# hint: closure chỉ được đọc biến
+
+fn apply(f: fn()):
+    f()
+
+fn main():
+    var x = 1
+    apply(fn():
+        x += 1
+    )

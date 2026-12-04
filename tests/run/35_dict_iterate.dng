@@ -1,0 +1,14 @@
+fn main():
+    var words = {"c": 3, "a": 1, "b": 2}
+    for k in words:
+        print(k)
+    print(words.keys())
+    print(words.values())
+    var numbers = {20: "twenty", 10: "ten"}
+    for k in numbers:
+        print(k)
+    print(numbers.keys())
+    var chars = {'z': 26, 'a': 1}
+    for k in chars:
+        print(k)
+    print(chars.keys())

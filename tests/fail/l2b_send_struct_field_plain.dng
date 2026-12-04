@@ -1,0 +1,14 @@
+# expect-error-line: 11
+# hint: Send
+import std.thread
+
+struct Job:
+    run: fn() -> int
+
+fn main():
+    let j = Job(run=fn(): 1)
+    let r = thread.scope(fn(s):
+        let a = s.spawn(j.run)
+        return a.join()
+    )
+    print(r)

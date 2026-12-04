@@ -1,0 +1,201 @@
+# binding sinh tự động từ "small.h" bởi zig translate-c 0.17.1 — không sửa tay
+
+@c_type("Vec2")
+struct Vec2:
+    x: f32
+    y: f32
+
+@c_type("Size")
+struct Size:
+    w: i32
+    h: i32
+
+@c_type("struct Tagged")
+struct Tagged:
+    d: float
+
+@c_type("Handle")
+struct Handle
+
+@c_type("struct Db")
+struct Db
+
+@c_type("Ints")
+struct Ints:
+    c: u8
+    sc: i8
+    uc: u8
+    s: i16
+    us: u16
+    i: i32
+    ui: u32
+    l: i32
+    ul: u32
+    ll: i64
+    ull: u64
+    i8: i8
+    u16: u16
+    i32: i32
+    u64: u64
+    sz: u64
+    pd: i64
+    b: bool
+    f: f32
+    d: float
+
+@c_type("Mixed")
+@c_partial
+struct Mixed:
+    count: i32
+    data: array[f32, 4]
+    pts: ptr[Vec2]
+    name: ptr[u8]
+
+@c_type("union U")
+@c_union
+struct U:
+    i: i32
+    f: f32
+
+@c_type("OnlyArr")
+struct OnlyArr:
+    a: array[i32, 2]
+
+@c_type("Matrix")
+struct Matrix:
+    m: array[f32, 16]
+
+@c_type("Rig")
+struct Rig:
+    mats: array[Matrix, 2]
+    tag: array[u8, 32]
+    grid: array[array[Vec2, 2], 3]
+    ptrs: array[ptr[i32], 2]
+    sz: array[Size, 2]
+
+@c_type("Num")
+@c_union
+struct Num:
+    i: i32
+    f: f32
+
+@c_type("HasNum")
+struct HasNum:
+    n: Num
+    k: i32
+
+@c_type("FILE")
+struct FILE
+
+@c_type("Sys")
+struct Sys:
+    fd: i32
+    size: Size
+
+@extern("init")
+fn init(width: i32, height: i32, title: str)
+
+@extern("get_name")
+fn get_name(id: i32) -> ptr[u8]
+
+@extern("dup_name")
+fn dup_name(s: str) -> ptr[u8]
+
+@extern("is_ready")
+fn is_ready() -> bool
+
+@extern("move_vec")
+fn move_vec(v: inout Vec2, by: ptr[Vec2])
+
+@extern("use_size")
+fn use_size(s: Size, out: inout Size)
+
+@extern("alloc")
+fn alloc(n: u64) -> ptr[u8]
+
+@extern("take_handle")
+fn take_handle(h: ptr[Handle])
+
+@extern("db_open")
+fn db_open(path: str) -> ptr[Db]
+
+@extern("db_close")
+fn db_close(db: ptr[Db]) -> i32
+
+@extern("list_names")
+fn list_names(names: ptr[ptr[u8]], count: i32)
+
+@extern("set_cb")
+fn set_cb(cb: fn(i32))
+
+@extern("log_msg")
+@c_varargs
+fn log_msg(level: i32, fmt: str)
+
+@extern("params")
+fn params(type: i32, in_: i32, self_: f32)
+
+@extern("ulong_fn")
+fn ulong_fn(a: i32, b: i64, c: u64) -> u32
+
+@extern("get_key")
+fn get_key() -> u32
+
+@extern("get_kind")
+fn get_kind(f: u32) -> i32
+
+@extern("use_mixed")
+fn use_mixed(m: inout Mixed)
+
+@extern("bytes")
+fn bytes() -> ptr[u8]
+
+@extern("small_ret")
+fn small_ret(a: i16, b: u32, c: i64) -> i8
+
+@extern("unnamed")
+fn unnamed(arg0: i32, arg1: f32)
+
+@extern("take_union")
+fn take_union(u: U)
+
+@extern("ustr")
+fn ustr(s: str) -> ptr[u8]
+
+@extern("const_void")
+fn const_void(p: ptr[u8]) -> ptr[u8]
+
+@extern("use_rig")
+fn use_rig(r: inout Rig)
+
+@extern("use_num")
+fn use_num(n: Num)
+
+@extern("on_event")
+fn on_event(cb: fn(i32, ptr[u8]))
+
+@extern("sort_with")
+fn sort_with(cmp: fn(ptr[u8], ptr[u8]) -> i32, items: inout Vec2, n: i32) -> i32
+
+@extern("set_audio")
+fn set_audio(h: i32, cb: fn(ptr[u8], u32))
+
+@extern("log_to")
+fn log_to(f: ptr[FILE], msg: str)
+
+@extern("use_sys")
+fn use_sys(s: inout Sys)
+
+const RED: i32 = 0
+const GREEN: i32 = 1
+const NEG: i32 = -3
+const FLAG_A: i32 = 1
+const FLAG_B: i32 = 4
+const MAX_X: i32 = 42
+const NEG_ONE: i32 = -1
+const PI_F: f32 = 3.14159
+const E_D: float = 2.718
+const NAME: str = "abc"
+const ORIGIN: Vec2 = Vec2(x=1.0, y=2.0)
+const ORIGIN2: Vec2 = Vec2(x=3.0, y=-4.5)
+const HEXV: i32 = 255

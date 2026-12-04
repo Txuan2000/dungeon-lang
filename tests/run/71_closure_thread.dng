@@ -1,0 +1,18 @@
+# a stored closure crosses thread.spawn (Send: every capture is Send)
+import std.thread
+
+fn main():
+    let base = [1, 2, 3]
+    let total = fn(): base.len() + 1
+    let r = thread.scope(fn(s):
+        let a = s.spawn(total)
+        let b = s.spawn(fn(): total() + 10)
+        return a.join() + b.join()
+    )
+    print(r)
+    let sq = fn(x: int): x * x
+    let (tx, rx) = thread.channel[int]()
+    thread.scope(fn(s):
+        s.spawn(fn(): tx.send(sq(7)))
+    )
+    print(rx.recv())

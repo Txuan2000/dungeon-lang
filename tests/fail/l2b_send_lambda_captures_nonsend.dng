@@ -1,0 +1,7 @@
+# expect-error-line: 4
+# hint: Send
+fn wrap(g: owned fn(int) -> int) -> fn(int) -> int + Send:
+    return fn(x: int): g(x)
+
+fn main():
+    print(1)

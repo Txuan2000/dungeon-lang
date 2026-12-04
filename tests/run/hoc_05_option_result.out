@@ -1,0 +1,5 @@
+chẵn đầu tiên: 6
+None
+Ok(42)
+Err("không phải số: abc")
+Err("tuổi âm")

@@ -1,0 +1,13 @@
+fn main():
+    var xs = [2, 4]
+    xs.push(6)
+    xs.insert(1, 3)
+    let middle = xs.remove(1)
+    print(xs.len())
+    print(xs.at(1))
+    print(middle)
+    match xs.pop():
+        Some(v) => print(v)
+        None => print("none")
+    xs.clear()
+    print(xs.is_empty())

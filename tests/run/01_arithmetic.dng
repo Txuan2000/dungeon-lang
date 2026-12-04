@@ -1,0 +1,5 @@
+fn main():
+    let a = 2 + 3 * 4
+    let b = (2 + 3) * 4
+    let c = 20 / 5 - 1
+    print(f"{a} {b} {c}")

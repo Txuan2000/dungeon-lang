@@ -1,0 +1,117 @@
+@export_python
+fn fast_sum(xs: list[float]) -> float:
+    var total = 0.0
+    for x in xs:
+        total += x
+    return total
+
+@export_python
+fn shout(s: str) -> str:
+    return "<" + s + ">"
+
+@export_python
+fn fib(n: int) -> int:
+    var a = 0
+    var b = 1
+    for i in range(n):
+        let t = a + b
+        a = b
+        b = t
+    return a
+
+@export_python
+fn evens(xs: list[int]) -> list[int]:
+    var out: list[int] = []
+    for x in xs:
+        if x % 2 == 0:
+            out.push(x)
+    return out
+
+@export_python
+fn is_even(n: int) -> bool:
+    return n % 2 == 0
+
+@export_python
+fn join_words(words: list[str]) -> list[str]:
+    var out: list[str] = []
+    for w in words:
+        out.push(w + w)
+    return out
+
+@export_python
+fn greet(name: str):
+    print(f"xin chào {name}")
+
+@export_python
+fn boom(n: int) -> int:
+    return 10 / n
+
+struct Point:
+    x: int
+    y: float
+
+struct Player:
+    name: str
+    pos: Point
+    tags: list[str]
+    score: Option[int]
+
+@export_python
+fn count_vals(d: dict[str, int]) -> int:
+    var total = 0
+    for k in d.keys():
+        total += d[k]
+    return total
+
+@export_python
+fn invert(d: dict[int, str]) -> dict[str, int]:
+    var out: dict[str, int] = {}
+    for k in d.keys():
+        out.insert(d[k], k)
+    return out
+
+@export_python
+fn swap(t: (int, str)) -> (str, int):
+    return (t.1, t.0)
+
+@export_python
+fn grid(g: list[list[int]]) -> list[list[int]]:
+    var out: list[list[int]] = []
+    for row in g:
+        var r: list[int] = []
+        for x in row:
+            r.push(x * 2)
+        out.push(r)
+    return out
+
+@export_python
+fn half(n: int) -> Option[int]:
+    if n % 2 == 0:
+        return Some(n / 2)
+    return None
+
+@export_python
+fn maybe_len(s: Option[str]) -> int:
+    match s:
+        Some(v) => return v.len()
+        None => return -1
+    return 0
+
+@export_python
+fn bump(p: Player) -> Player:
+    var q = Player(name=p.name + "!", pos=Point(x=p.pos.x + 1, y=p.pos.y * 2.0), tags=p.tags, score=None)
+    q.tags.push("bumped")
+    return q
+
+@export_python
+fn mk(name: str) -> Player:
+    return Player(name=name, pos=Point(x=1, y=2.5), tags=["a", "b"], score=Some(7))
+
+@export_python
+fn crash(xs: list[str], d: dict[str, list[int]], n: int) -> list[str]:
+    var out: list[str] = []
+    for x in xs:
+        out.push(x + x)
+    var copy = d
+    let t = out.len() + 10 / n
+    return out

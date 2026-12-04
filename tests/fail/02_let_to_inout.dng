@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: inout
+fn add(v: inout int, n: int):
+    v += n
+
+fn main():
+    let n = 1
+    add(n, 2)

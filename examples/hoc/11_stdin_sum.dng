@@ -1,0 +1,14 @@
+# Đọc stdin từng dòng: cộng các số, bỏ qua dòng không phải số
+import std.io
+
+fn main():
+    var total = 0
+    var bad = 0
+    while true:
+        match io.read_line():
+            None => break
+            Some(line) =>
+                match line.trim().parse_int():
+                    Some(n) => total += n
+                    None => bad += 1
+    print(f"tổng = {total}, dòng lỗi = {bad}")

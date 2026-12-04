@@ -1,0 +1,5 @@
+# expect-panic: tràn số nguyên
+fn main():
+    let x: u8 = 255
+    let y = x + x
+    print(y)

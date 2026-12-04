@@ -1,0 +1,25 @@
+# inout, owned và ngữ nghĩa giá trị
+struct Inventory:
+    items: list[str]
+
+fn count(inv: Inventory) -> int:
+    return inv.items.len()
+
+fn add_item(inv: inout Inventory, item: str):
+    inv.items.push(item)
+
+fn consume(inv: owned Inventory) -> list[str]:
+    return inv.items
+
+fn main():
+    var bag = Inventory(items=[])
+    add_item(bag, "kiếm")
+    add_item(bag, "khiên")
+    print(count(bag))
+
+    var copy = bag
+    add_item(copy, "mũ")
+    print(count(bag), count(copy))
+
+    let items = consume(bag)
+    print(items)

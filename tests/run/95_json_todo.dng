@@ -1,0 +1,62 @@
+# A todo list stored as JSON: build, serialise, parse back, mark an item done, serialise again.
+import std.json
+
+struct Todo:
+    id: int
+    title: str
+    done: bool
+
+fn to_json(items: list[Todo]) -> json.Value:
+    var arr: list[json.Value] = []
+    for t in items:
+        var o: dict[str, json.Value] = {}
+        o["id"] = json.Value.Num(t.id.to_float())
+        o["title"] = json.Value.Str(t.title)
+        o["done"] = json.Value.Bool(t.done)
+        arr.push(json.Value.Obj(o))
+    return json.Value.Arr(arr)
+
+fn from_json(v: json.Value) -> Option[list[Todo]]:
+    var out: list[Todo] = []
+    match v:
+        json.Value.Arr(items) =>
+            for item in items:
+                match item:
+                    json.Value.Obj(o) =>
+                        if not (o.contains("id") and o.contains("title") and o.contains("done")):
+                            return None
+                        match (o["id"], o["title"], o["done"]):
+                            (json.Value.Num(id), json.Value.Str(title), json.Value.Bool(done)) =>
+                                out.push(Todo(id=id.to_int(), title=title, done=done))
+                            _ => return None
+                    _ => return None
+        _ => return None
+    return Some(out)
+
+fn main():
+    var items = [Todo(id=1, title="write std.json", done=true), Todo(id=2, title="say \"hi\"\nto the dungeon", done=false)]
+    let text = json.to_str(to_json(items))
+    print(text)
+    match json.parse(text):
+        Err(e) => print(json.describe(e))
+        Ok(v) =>
+            match from_json(v):
+                None => print("unexpected shape")
+                Some(back) =>
+                    var loaded = back
+                    var n = 0
+                    for t in loaded:
+                        if not t.done:
+                            n += 1
+                    print(f"{loaded.len()} items, {n} open")
+                    loaded[1].done = true
+                    print(json.to_str(to_json(loaded)))
+    match json.parse("[{\"id\": 1, \"title\": \"x\"}]"):
+        Ok(v) =>
+            match from_json(v):
+                None => print("missing field -> None")
+                Some(_) => print("?")
+        Err(e) => print(json.describe(e))
+    match json.parse("[{\"id\": 1,}]"):
+        Ok(_) => print("?")
+        Err(e) => print(json.describe(e))

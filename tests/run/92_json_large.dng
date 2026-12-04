@@ -1,0 +1,19 @@
+import std.json
+
+# ~1 MB document: parse + re-serialise must be fast enough for a plain sanity check (the harness has a timeout)
+fn main():
+    var doc = "["
+    for i in range(16000):
+        if i > 0:
+            doc += ","
+        doc += f"{{\"id\":{i},\"name\":\"item {i}\",\"tags\":[\"a\",\"b\\n\"],\"ok\":true,\"v\":{i}.5,\"n\":null}}"
+    doc += "]"
+    print(doc.len() > 1000000)
+    match json.parse(doc):
+        Ok(v) =>
+            let again = json.to_str(v)
+            print(again == doc)
+            match v:
+                json.Value.Arr(items) => print(items.len())
+                _ => print("not an array")
+        Err(e) => print(json.describe(e))

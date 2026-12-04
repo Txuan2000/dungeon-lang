@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: không in được
+fn main():
+    let t = (1, fn(x: int): x)
+    print(t)

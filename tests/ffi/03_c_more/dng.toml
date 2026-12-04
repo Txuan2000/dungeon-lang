@@ -1,0 +1,8 @@
+[package]
+name = "ffi_c_more"
+version = "0.1.0"
+
+[c-deps.more]
+path = "csrc"
+include = ["."]
+sources = ["more.c"]

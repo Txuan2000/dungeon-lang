@@ -1,0 +1,40 @@
+# fs, path, os và json
+import std.fs
+import std.json
+import std.os
+import std.path
+
+fn save_and_load(file: str) -> Result[str, fs.Error]:
+    fs.write_text(file, "dòng một\n")?
+    fs.append_text(file, "dòng hai\n")?
+    return fs.read_text(file)
+
+fn main():
+    print(os.args().len())
+    let file = "hoc_demo.tmp"
+    match save_and_load(file):
+        Ok(text) => print(text.lines())
+        Err(_) => print("không ghi được file")
+    print(fs.exists(file))
+    fs.remove(file)
+    print(fs.exists(file))
+    match fs.read_text("khong_co_file.txt"):
+        Ok(_) => print("?")
+        Err(fs.Error.NotFound(p)) => print(f"không thấy {p}")
+        Err(fs.Error.Io(msg)) => print(msg)
+    print(path.join("a", "b.tar.gz"), path.file_name("a/b.tar.gz"), path.extension("a/b.tar.gz"))
+
+    match json.parse("{\"ten\": \"Lan\", \"tuoi\": 20, \"tags\": [1, true, null]}"):
+        Err(e) => print(json.describe(e))
+        Ok(v) =>
+            match v:
+                json.Value.Obj(o) =>
+                    print(o.keys())
+                    match o["ten"]:
+                        json.Value.Str(s) => print(s)
+                        _ => print("?")
+                _ => print("không phải object")
+            print(json.to_str(v))
+    match json.parse("[1,]"):
+        Ok(_) => print("?")
+        Err(e) => print(json.describe(e))

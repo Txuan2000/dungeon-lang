@@ -1,0 +1,26 @@
+# Closure: map, filter, reduce, sort_by; closure bắt biến
+struct Item:
+    name: str
+    price: int
+
+fn apply_twice(f: fn(int) -> int, x: int) -> int:
+    return f(f(x))
+
+fn make_adder(n: int) -> fn(int) -> int:
+    return fn(x: int): x + n
+
+fn main():
+    let nums = [1, 2, 3, 4, 5, 6]
+    let doubled = nums.map(fn(x): x * 2)
+    let limit = 8
+    let big = doubled.filter(fn(x): x > limit)
+    let sum = nums.reduce(0, fn(acc, x): acc + x)
+    print(doubled, big, sum)
+    print(nums.any(fn(x): x > 5), nums.all(fn(x): x > 1))
+    var items = [Item(name="kiếm", price=30), Item(name="khiên", price=20), Item(name="mũ", price=25)]
+    items.sort_by(fn(a, b): a.price - b.price)
+    for it in items:
+        print(it.name, it.price)
+    print(apply_twice(fn(x): x * 3, 2))
+    let add5 = make_adder(5)
+    print(add5(10))

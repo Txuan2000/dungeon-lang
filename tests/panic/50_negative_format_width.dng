@@ -1,0 +1,4 @@
+# expect-panic: độ rộng định dạng không được âm: -3
+fn main():
+    let w = 0 - 3
+    print(f"{5:>{w}}")

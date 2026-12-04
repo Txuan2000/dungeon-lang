@@ -1,0 +1,10 @@
+# expect-error-line: 10
+# hint: ghi rõ
+enum First:
+    Shared
+
+enum Second:
+    Shared
+
+fn main():
+    let x = Shared

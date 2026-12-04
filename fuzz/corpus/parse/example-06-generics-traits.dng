@@ -1,0 +1,30 @@
+# Generic với ngoặc vuông, trait và impl (đề xuất)
+trait Area:
+    fn area(self) -> float
+
+enum Shape:
+    Circle(float)
+    Rect(float, float)
+
+impl Area for Shape:
+    fn area(self) -> float:
+        match self:
+            Circle(r) => return 3.14159 * r * r
+            Rect(w, h) => return w * h
+
+fn largest[T: Area](shapes: list[T]) -> Option[float]:
+    var best: Option[float] = None
+    for s in shapes:
+        let a = s.area()
+        match best:
+            Some(b) =>
+                if a > b:
+                    best = Some(a)
+            None => best = Some(a)
+    return best
+
+fn main():
+    let shapes = [Circle(1.0), Rect(2.0, 3.0)]
+    match largest(shapes):
+        Some(a) => print(f"Lớn nhất: {a}")
+        None => print("Không có hình nào")

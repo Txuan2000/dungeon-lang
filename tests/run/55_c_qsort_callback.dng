@@ -1,0 +1,22 @@
+import c "stdlib.h"
+
+@safe
+fn by_value(a: ptr[u8], b: ptr[u8]) -> i32:
+    unsafe:
+        let x = a.cast[i32]().read()
+        let y = b.cast[i32]().read()
+        if x < y:
+            return -1
+        if x > y:
+            return 1
+        return 0
+
+@safe
+fn sort_i32(xs: inout list[i32]):
+    unsafe:
+        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, by_value)
+
+fn main():
+    var xs: list[i32] = [5, 3, 9, 1, 7]
+    sort_i32(xs)
+    print(xs)

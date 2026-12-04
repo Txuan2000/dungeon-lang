@@ -1,0 +1,12 @@
+# expect-error-line: 8
+# hint: speak
+trait Speaker:
+    fn speak(self) -> str
+    fn name(self) -> str
+struct Silent:
+    label: str
+impl Speaker for Silent:
+    fn name(self) -> str:
+        return self.label
+fn main():
+    print(1)

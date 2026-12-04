@@ -1,0 +1,9 @@
+You are working in the Dungeon programming language compiler repo (current directory; Rust workspace, crates/*). Read README.md, DESIGN.md (all sections; it is the implementation contract) and docs/dungeon-ai-harness/spec/language-reference.md first. Other developers are editing other parts of the repo AT THE SAME TIME: edit ONLY the files listed as yours below; if you believe something outside them must change, describe it in your final summary instead of editing it.
+
+General rules:
+- Rust 2021, no new crates.io dependencies unless the task says so. Keep code small and in the style of the surrounding code; no features beyond the task.
+- Vietnamese for user-facing messages (errors, CLI output), English for code comments.
+- Files must use LF line endings (never CRLF).
+- Dungeon syntax facts: numeric casts are methods (`x.to_i32()`, `x.to_int()`), there is no `x as T`; params `name: inout T`; lambdas only as direct arguments.
+- If you are allowed to run `cargo`, use `CARGO_TARGET_DIR=target/copilot-<task>` and make `cargo test -p <your crates>`, `cargo clippy -p <your crates> --all-targets -- -D warnings` and `cargo fmt -p <your crates> --check` pass before finishing. If you cannot run commands, be extra careful with types and APIs you call — read their definitions.
+- Finish with a summary: files changed, what works, what you could not verify, open questions.

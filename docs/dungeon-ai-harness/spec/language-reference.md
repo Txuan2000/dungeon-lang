@@ -1,0 +1,492 @@
+# Dungeon — tham chiếu ngôn ngữ cho AI
+
+Phiên bản đặc tả: khớp compiler 0.1.0. Mục ghi **(đề xuất)** là chưa chốt.
+
+## 1. Tệp và cấu trúc
+
+- File nguồn: `.dng`, mã hóa UTF-8. Điểm vào: `fn main():`.
+- Chú thích: `#` đến hết dòng.
+- Khối lệnh: dòng mở khối kết thúc bằng `:`, thân thụt vào 4 dấu cách.
+- Không có `;`, không có `{ }` cho khối lệnh.
+- Project: `dng.toml` (do người viết), `dng.lock` (do `dng` sinh).
+
+## 2. Từ khóa
+
+```
+fn  let  var  return  struct  enum  trait  impl  for  in  while  break  continue
+if  elif  else  match  when  import  as  unsafe  inout  owned  ref  async  await
+and  or  not  true  false
+```
+
+`if/elif/else`, `for`, `while`, `and/or/not`, `impl ... for`, `trait`: **(đề xuất)** theo kiểu Python.
+
+## 3. Biến
+
+```dng
+let x = 10          # bất biến (mặc định)
+var count = 0       # thay đổi được
+count += 1
+let name: str = "Dung"   # ghi kiểu khi muốn
+```
+
+Biến phải được gán trước khi dùng. Không có biến chưa khởi tạo.
+
+## 4. Kiểu
+
+| Nhóm | Kiểu |
+| --- | --- |
+| Số nguyên | `int` (64-bit), `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64` |
+| Số thực | `float` (64-bit), `f32` |
+| Khác | `bool`, `char`, `str` (UTF-8) |
+| Tập hợp | `list[T]`, `dict[K, V]`, tuple `(A, B)` |
+| Lựa chọn | `Option[T]` = `Some(x)` / `None` |
+| Lỗi | `Result[T, E]` = `Ok(x)` / `Err(e)` |
+| Chia sẻ | `Rc[T]`, `Arc[T]` (luôn tường minh) |
+| FFI | `ptr[T]` — chỉ dereference trong `unsafe:` |
+
+Generic dùng ngoặc vuông: `list[int]`, `fn max[T: Ord](a: T, b: T) -> T:`.
+Tràn số nguyên gây panic ở cả debug và release; muốn quay vòng dùng `wrapping_add` v.v.
+
+## 5. Hàm
+
+```dng
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn greet(name: str):
+    print(f"Xin chào {name}")
+```
+
+- Kiểu tham số bắt buộc; `-> T` bắt buộc khi có giá trị trả về.
+- Trong thân hàm, kiểu được suy luận.
+- Lambda: `fn(x): x * 2` hoặc khối `fn(s):` + thân thụt lề. Tham số lambda có thể bỏ kiểu.
+  Lambda không thoát: chỉ viết trực tiếp làm đối số cho tham số kiểu `fn(A) -> R`; tham số kiểu `fn`
+  chỉ được gọi hoặc truyền thẳng tiếp cho tham số kiểu `fn` khác. Biến bắt từ phạm vi ngoài là mượn
+  chỉ đọc. Ví dụ higher-order `map`/`filter`:
+
+```dng
+fn map[T, U](xs: list[T], f: fn(T) -> U) -> list[U]:
+    var result: list[U] = []
+    for x in xs:
+        result.push(f(x))
+    return result
+
+fn filter[T](xs: list[T], keep: fn(T) -> bool) -> list[T]:
+    var result: list[T] = []
+    for x in xs:
+        if keep(x):
+            result.push(x)
+    return result
+
+let doubled = map([1, 2, 3], fn(x): x * 2)
+let cutoff = 0
+let positive = filter([1, -2, 3], fn(x): x > cutoff)
+```
+
+- Gọi có tên tham số: `Player(name="Dung", hp=10)`.
+
+## 6. Ownership — quy ước tham số
+
+| Viết | Tương đương Rust | Ý nghĩa |
+| --- | --- | --- |
+| `p: Player` | `&Player` | Mượn chỉ đọc (mặc định) |
+| `p: inout Player` | `&mut Player` | Mượn để sửa; độc quyền trong lúc gọi |
+| `p: owned Player` | `Player` | Nhận quyền sở hữu (move) |
+
+Phía gọi không viết thêm ký hiệu: `heal(hero, 5)`. Biến truyền vào `inout` phải là `var`.
+
+Quy tắc:
+
+- Dùng biến sau khi đã move (truyền vào `owned`) là lỗi biên dịch.
+- Struct thường không chứa reference. Ngoại lệ: `ref struct`.
+- Hàm có đúng một tham số mượn được phép trả về reference vào tham số đó;
+  compiler tự suy luận. KHÔNG BAO GIỜ có cú pháp lifetime.
+- Bộ nhớ giải phóng khi biến ra khỏi phạm vi (RAII). Không có GC.
+
+### ref struct
+
+```dng
+ref struct Tokens:
+    src: str          # reference vào chuỗi của người gọi, không copy
+    pos: int
+```
+
+`ref struct` chỉ sống trên stack: không lưu vào struct thường, không đưa vào `list`,
+không chuyển sang thread khác.
+
+## 7. Struct, enum, trait
+
+```dng
+struct Player:
+    name: str
+    hp: int
+
+enum Shape:
+    Circle(float)
+    Rect(float, float)
+    Empty
+
+trait Area:
+    fn area(self) -> float
+
+impl Area for Shape:
+    fn area(self) -> float:
+        match self:
+            Circle(r) => 3.14159 * r * r
+            Rect(w, h) => w * h
+            Empty => 0.0
+```
+
+Phương thức nằm trong `impl Type:` hoặc `impl Trait for Type:` **(đề xuất)**;
+`self` mượn đọc, `inout self` mượn sửa, `owned self` nhận quyền sở hữu.
+
+## 8. Điều khiển luồng
+
+```dng
+if hp <= 0:
+    print("thua")
+elif hp < 10:
+    print("yếu")
+else:
+    print("ổn")
+
+for item in items:
+    print(item)
+
+while running:
+    tick()
+```
+
+`match` phải phủ mọi trường hợp; mỗi nhánh dạng `Pattern => biểu_thức`
+hoặc `Pattern =>` rồi khối thụt lề. `_` là nhánh mặc định.
+
+## 9. Lỗi
+
+```dng
+fn load(path: str) -> Result[str, fs.Error]:
+    let data = fs.read_text(path)?
+    return Ok(data)
+```
+
+`?` trả lỗi lên hàm gọi. Không có exception. `panic("...")` chỉ dùng cho lỗi lập trình.
+
+## 10. Biên dịch có điều kiện
+
+```dng
+when os == "linux":
+    fn open(path: str) -> Result[File, Error]:
+        return syscall.openat(path)
+when os == "windows":
+    fn open(path: str) -> Result[File, Error]:
+        return win32.CreateFileW(path)
+```
+
+`when` được đánh giá lúc biên dịch. Biến có sẵn: `os`, `arch`.
+
+## 11. Concurrency
+
+```dng
+import std.thread
+
+fn sum_parallel(xs: list[int]) -> int:
+    let left = xs.slice(0, 2)
+    let right = xs.slice(2, xs.len())
+    let total = thread.scope(fn(s):
+        let a = s.spawn(fn(): sum(left))
+        let b = s.spawn(fn(): sum(right))
+        return a.join() + b.join()
+    )
+    return total
+
+let (tx, rx) = thread.channel[str]()
+tx.send("xong")
+let message = rx.recv()
+let next = rx.try_recv()
+```
+
+- `thread.scope(body)` chạy body, đợi mọi thread được `spawn` trong scope kết thúc rồi trả kết quả.
+  `spawn` trả handle; `join()` đợi và lấy kết quả.
+- `thread.channel[T]()` tạo kênh FIFO không giới hạn; `send(v)` gửi và move giá trị,
+  `recv()` đợi dữ liệu, `try_recv()` trả `Option[T]` ngay lập tức.
+- `Send`/`Sync` là tính chất ngầm. Kiểu có chúng trừ khi chứa `ptr[T]`, `ref struct`,
+  `thread.Scope`, `thread.JoinHandle` hoặc kiểu `fn`. Dữ liệu qua thread và kiểu phần tử kênh
+  phải thỏa `Send`/`Sync`. Biến lambda `spawn` bắt phải khai báo ngoài lời gọi `thread.scope(...)`;
+  capture chỉ đọc, không thể sửa dữ liệu từ thread.
+- `std.thread` không có trên target `wasm32`.
+- `async fn` / `await` (giai đoạn 5); không có green thread / goroutine.
+
+## 12. Import và FFI
+
+```dng
+import std.fs                 # thư viện chuẩn
+import c "raylib.h"           # tự sinh binding từ header C (mặc định unsafe)
+import rust "mycrate"         # qua header do cbindgen sinh
+import py "numpy" as np       # cần [host-deps] python
+
+@export_python
+fn fast_sum(xs: list[float]) -> float:
+    var total = 0.0
+    for x in xs:
+        total += x
+    return total
+```
+
+Thuộc tính: `@export_python`, `@safe` (wrapper an toàn quanh FFI), `@unchecked` (tắt kiểm tra tràn trong một hàm).
+
+### Import C
+
+`import c "x.h"` nạp một binding C được sinh từ header. Không có alias, các tên binding
+dùng trực tiếp trong module; không để trùng tên cục bộ.
+
+```dng
+import c "raylib.h"
+InitWindow(800, 450, "Game")
+
+import c "raylib.h" as rl
+rl.InitWindow(800, 450, "Game")
+let color = rl.RAYWHITE
+```
+
+Binding C ánh xạ kiểu theo bảng ngắn sau:
+
+| C | Dungeon | Ghi chú |
+| --- | --- | --- |
+| `int`, `unsigned int` | `i32`, `u32` | Giá trị `int` biến phải ép `x.to_i32()` |
+| `short` / `long long` | `i16` / `i64` | Theo quy tắc ánh xạ width C |
+| `float` / `double` | `f32` / `float` | Ép biến bằng `x.to_f32()` khi tham số yêu cầu |
+| `bool` | `bool` | |
+| struct C | struct có `@c_type("TênC")` | Tạo bằng named argument |
+| `const char*` / `char*` | tham số `str`; kết quả trả pointer | |
+| con trỏ C | `ptr[T]` | Đọc ghi chỉ trong `unsafe:` |
+
+### ptr[T]
+
+`ptr[T]` là kiểu con trỏ. `p.is_null()` an toàn; `p.read()`, `p.write(v)`,
+`p.offset(n)`, và `p.to_str()` với `ptr[u8]` đều unsafe. `xs.as_ptr()` trên
+`list[T]` cũng unsafe. `null_ptr()` an toàn và có thể suy kiểu từ ngữ cảnh:
+
+```dng
+let p: ptr[i32] = null_ptr()
+let n = p.is_null()
+```
+
+## 13. unsafe
+
+```dng
+fn first_byte(p: ptr[u8]) -> u8:
+    unsafe:
+        return p.read()
+```
+
+Mọi lời gọi binding C đều phải nằm trong khối `unsafe:`. Một hàm có khối `unsafe:`:
+phải khai báo `@safe` nếu hàm đó được game/business logic gọi bình thường. `@safe`
+cho biết hàm đã tự kiểm tra điều kiện an toàn xung quanh thao tác unsafe.
+
+```dng
+import c "raylib.h" as rl
+
+@safe
+fn init_window(width: i32, height: i32):
+    unsafe:
+        rl.InitWindow(width, height, "Game")
+```
+
+Hàm có `unsafe:` nhưng không `@safe` chỉ được gọi trong khối `unsafe:`. `@safe`
+không cho phép bỏ `unsafe:`; nó chỉ che việc unsafe ở ranh giới wrapper an toàn.
+
+Hoàn thiện FFI (cú pháp riêng của dng, đặc tả chưa quy định):
+
+- Mảng cố định `array[T, N]` (field mảng của struct C, hoặc biến): literal `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong
+  đợi là mảng, `a[i]` có kiểm biên, `a.len()`, `for x in a:`, `a.to_str()` cho `array[u8, N]`.
+- Union C (`@c_union` trong binding): tạo bằng đúng một field `Num(i=7)`, ghi field an toàn, đọc field
+  trong `unsafe:`, hiển thị `Num(..)`.
+- Hàm C varargs (`@c_varargs`): thêm đối số số, bool, `ptr`, `str` sau tham số cố định.
+- Callback: tham số `fn(A) -> R` của hàm C nhận **tên** một hàm top-level có đúng kiểu (không lambda).
+- `p.cast[U]()` đổi kiểu con trỏ (unsafe), ví dụ đọc `i32` từ `ptr[u8]` của `void*`.
+
+```dng
+import c "stdlib.h"
+
+@safe
+fn by_value(a: ptr[u8], b: ptr[u8]) -> i32:
+    unsafe:
+        return a.cast[i32]().read() - b.cast[i32]().read()
+
+@safe
+fn sort_i32(xs: inout list[i32]):
+    unsafe:
+        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, by_value)
+```
+
+`ptr[T]` thêm các thao tác: `p.read() -> T`, `p.write(v)`, `p.offset(n) -> ptr[T]`,
+`p.to_str() -> str` cho `ptr[u8]`, và `xs.as_ptr() -> ptr[T]`. Các thao tác này
+ngoại trừ `is_null()` đều unsafe.
+
+## 14. Chuỗi
+
+`"..."` UTF-8; f-string `f"{name}: {hp}"` kiểm tra lúc biên dịch.
+
+## 15. dng.toml
+
+```toml
+[package]
+name    = "first_game"
+version = "0.1.0"
+
+[deps]
+json = "1.2"
+
+[c-deps.raylib]
+url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
+sha256 = "..."       # tùy chọn: có thì build kiểm tra hash
+# path = "csrc"      # thay cho url cho mã nguồn C cục bộ
+include = ["src"]
+sources = ["src/rcore.c", "src/rshapes.c"]
+defines = ["PLATFORM_DESKTOP_GLFW", "GRAPHICS_API_OPENGL_33"]
+libs = ["m"]
+
+[c-deps.raylib.windows]
+sources = ["src/rglfw.c"]
+libs = ["opengl32", "gdi32", "winmm"]
+
+[host-deps]       # project không còn cross-compile được
+python = ">=3.10"
+```
+
+Gói không được chạy code tùy ý lúc build (không có `build.rs`).
+
+Mỗi mục `[c-deps.<name>]` mô tả một dependency C: `url` lấy mã nguồn nén qua HTTPS,
+`sha256` kiểm tra nội dung nếu được khai báo, `path` dùng mã nguồn cục bộ thay cho
+`url`. `include` là thư mục header tương đối, `sources` là file C cần biên dịch,
+`defines` là macro dạng `NAME` hoặc `NAME=VALUE`, `libs` là tên thư viện nối link.
+Trong `[c-deps.<name>]`, có thể dùng `git = "https://github.com/o/r"` cùng `tag = "x"`
+thay cho `url`; chỉ hỗ trợ GitHub (`github.com`).
+
+Các bảng con theo hệ điều hành bổ sung hoặc cộng cấu hình cho phần chung:
+`[c-deps.<name>.linux]`, `[c-deps.<name>.windows]`,
+`[c-deps.<name>.macos]`, `[c-deps.<name>.wasi]`.
+
+## 16. Lệnh CLI
+
+`dng new` · `dng run` · `dng build [--release] [--target X]` · `dng test` · `dng fmt` ·
+`dng add` · `dng targets` · `dng lsp` · `dng audit`
+
+`dng add raylib` và `dng add sqlite` thêm cấu hình C dependency có sẵn. `dng build --deny-unsafe`
+và `dng run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`.
+
+### Kiểm thử
+
+Đánh dấu hàm không tham số, không trả giá trị bằng `@test`. Dùng `assert(cond)`,
+`assert(cond, msg)` và `assert_eq(a, b)`. Chạy `dng test [file] [lọc]`; mỗi test được chạy riêng,
+in `test <tên> ... ok` hoặc `test <tên> ... LỖI` (stderr thụt vào 4 dấu cách), rồi tổng kết
+`kết quả: N đạt, M lỗi`.
+
+### Định dạng
+
+`dng fmt` áp dụng một kiểu định dạng duy nhất; `dng fmt --check` chỉ kiểm tra và thoát lỗi nếu
+có file cần định dạng.
+
+Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64`, `windows-arm64`,
+`macos-arm64`, `macos-x64`, `wasm32`, `js` (sau).
+
+## Hàm và method có sẵn (đã cài đặt)
+
+| Gọi | Kiểu | IR |
+| --- | --- | --- |
+| `print(a, b, ...)` | mọi kiểu, cách nhau 1 dấu cách, xuống dòng | Format + PrintStr |
+| `panic(msg: str)` | → never | Builtin Panic |
+| `range(n)`, `range(a, b)` | chỉ trong `for` | hạ thành vòng lặp |
+| `s.len() s.at(i) s.slice(a,b) s.lines() s.split(sep) s.trim() s.parse_int() s.contains(x) s.starts_with(x) s.ends_with(x) s.chars()` | str | Builtin Str* |
+| `xs.len() xs.is_empty() xs.at(i) xs.slice(a, b) xs.push(x) xs.pop() xs.remove(i) xs.insert(i,x) xs.clear()` + `xs[i]`, `xs[i] = v` | list (`at` = clone phần tử; `slice` sao chép đoạn `[a, b)`; `push/pop/remove/insert/clear` cần `inout`) | Builtin List* / Place::Index |
+| `x.to_int() to_i8..to_i64 to_u8..to_u64 to_float() to_f32() to_char()` | chuyển kiểu số có kiểm tra | Cast |
+| `x.wrapping_add(y) wrapping_sub wrapping_mul` | số nguyên | Bin Wrap* |
+| `x.abs()`, `f.sqrt()` | số | IntAbs / FloatAbs / FloatSqrt |
+| `c.is_digit() c.is_alpha() c.is_space() c.to_int()` | char | Char* / Cast |
+
+## Ngữ nghĩa giá trị
+
+Gán tạo bản sao độc lập về mặt ngữ nghĩa. Truyền nguyên một biến cục bộ vào tham số
+`owned` sẽ move biến đó; `return` một biến cục bộ sở hữu cũng move biến đó.
+
+## 17. Dict, định dạng chuỗi và kiểu generic
+
+### Dict
+
+`dict[K, V]` là bảng ánh xạ giữ thứ tự chèn. Literal dùng `{khóa: giá_trị, ...}`; `{}` cần suy
+kiểu từ ngữ cảnh. Dấu ngoặc nhọn trong biểu thức không mở khối lệnh.
+
+```dng
+var scores = {"Lan": 10, "Minh": 8}
+scores["Lan"] += 1
+scores["Dung"] = 7
+scores.insert("Minh", 9)
+print(scores["Lan"])
+print(scores.get("Minh"))
+print(scores.contains("Dung"))
+print(scores.remove("Lan"))
+print(scores.keys())
+print(scores.values())
+```
+
+Khóa chỉ được là kiểu nguyên, `bool`, `char` hoặc `str`; kiểu khác như `list` là lỗi kiểu. Dict có
+value semantics: sao chép dict tạo giá trị độc lập; gán giá trị mới không làm thay đổi bản sao khác.
+`d[k]` trả bản sao của giá trị, khóa không tồn tại gây panic `khóa không tồn tại: <khóa>`.
+`d[k] = v` chèn hoặc thay giá trị; thay khóa đã có không đổi vị trí của khóa. `insert`, `remove` và
+`clear` cần `inout`. `get(k)` trả `Option[V]`; `remove(k)` cũng trả `Option[V]` và giữ thứ tự các
+khóa còn lại. `keys()` và `values()` trả list theo thứ tự chèn. `len()`, `is_empty()` và `contains(k)`
+là thao tác đọc. In dict dùng dạng `{"a": 1, "b": 2}`; giá trị chuỗi bên trong composite được đặt
+trong dấu nháy. `for k in d:` duyệt khóa theo thứ tự chèn và đóng băng dict trong vòng lặp.
+
+### F-string có format spec và chuỗi nhiều dòng
+
+`f"{expr:spec}"` chấp nhận `spec` dạng `[[fill]align][0][width][.precision][type]`. `align` là
+`<` (trái), `>` (phải), `^` (giữa); `fill` là ký tự đệm tùy chọn. Cờ `0` đệm số bằng số 0 sau dấu
+âm. `width` là độ rộng tối thiểu tính theo ký tự Unicode. `precision` chỉ dùng cho float, là số chữ
+số sau dấu chấm; `type` chỉ dùng cho số nguyên: `x` (hex thường), `X` (hex hoa), `b` (nhị phân).
+Spec không hợp kiểu là lỗi biên dịch. Mặc định số căn phải, kiểu khác căn trái.
+
+```dng
+print(f"|{7:>5}| {7:*^9} {-42:05}")
+print(f"{3.14159:.2} {255:X} {-10:b}")
+```
+
+Chuỗi `"""..."""` giữ nguyên xuống dòng; thêm tiền tố `f` để nội suy trong chuỗi nhiều dòng:
+
+```dng
+let name = "An"
+print(f"""Xin chào {name}
+Tạm biệt {name}""")
+```
+
+### Trait mặc định, impl generic và tham số kiểu tường minh
+
+Method có thân trong `trait` là method mặc định. `impl Trait for Type` có thể bỏ qua method mặc định;
+method được định nghĩa lại trong impl sẽ ghi đè thân mặc định. Method không có thân là bắt buộc và
+mọi impl phải cung cấp method đó.
+
+Impl cho kiểu generic khai báo các tham số kiểu bằng định danh trần:
+
+```dng
+struct Stack[T]:
+    items: list[T]
+
+impl Stack[T]:
+    fn push(inout self, value: T):
+        self.items.push(value)
+```
+
+Mọi định danh kiểu mới trong `impl Type[A, B]:` là tham số generic ngầm của impl, không có bound;
+bound có thể khai báo trên method. Lời gọi hàm có thể chỉ rõ tham số kiểu bằng `name[T, ...](args)`,
+ví dụ `pick[int](1, 2)`.
+
+Trong thân generic, method được gọi trên `T` phải thuộc trait nằm trong bound của `T`; không suy
+luận bound từ các kiểu cụ thể được truyền vào. Các phép `<`, `<=`, `>`, `>=` cần `Ord`; `==` và `!=`
+cần `Eq` (`Ord` bao gồm `Eq`). Vi phạm được báo tại chỗ dùng trong thân generic; thêm bound tương
+ứng vào `T`.
+
+### Kiểu đệ quy
+
+Struct hoặc enum không được chứa chính nó theo giá trị, trực tiếp hoặc gián tiếp qua struct, enum,
+tuple hay `Option`; kiểu như vậy có kích thước vô hạn và lỗi được báo tại field/variant gây đệ quy.
+`list` và `dict` ngắt đệ quy vì lưu phần tử gián tiếp. Đặt phần đệ quy trong `list[Node]` hoặc dùng
+chỉ số/handle.

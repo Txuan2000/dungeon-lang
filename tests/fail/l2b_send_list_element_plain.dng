@@ -1,0 +1,11 @@
+# expect-error-line: 8
+# hint: Send
+import std.thread
+
+fn main():
+    let fs = [fn(): 1, fn(): 2]
+    let r = thread.scope(fn(s):
+        let a = s.spawn(fs[0])
+        return a.join()
+    )
+    print(r)

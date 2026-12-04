@@ -1,0 +1,28 @@
+1:1 mong đợi một giá trị nhưng dữ liệu đã hết
+1:4 mong đợi một giá trị nhưng dữ liệu đã hết
+1:6 mảng chưa đóng (thiếu `]`)
+2:5 ký tự không mong đợi, cần một giá trị JSON
+1:6 mong đợi dấu `:` sau khóa
+2:7 ký tự không mong đợi, cần một giá trị JSON
+1:2 mong đợi khóa dạng chuỗi
+1:9 mong đợi `,` hoặc `}`
+1:4 mong đợi `,` hoặc `]`
+1:1 ký tự không mong đợi, cần một giá trị JSON
+1:1 ký tự không mong đợi, cần một giá trị JSON
+1:2 còn dữ liệu thừa sau giá trị JSON
+1:2 số cần có chữ số
+1:3 cần chữ số sau dấu chấm thập phân
+1:3 cần chữ số trong phần mũ
+1:4 cần chữ số trong phần mũ
+1:5 chuỗi chưa đóng (thiếu dấu ")
+1:4 dấu escape không hợp lệ
+1:2 \u phải theo sau bởi 4 chữ số hex
+1:2 nửa đầu của cặp surrogate thiếu nửa sau
+1:2 nửa đầu của cặp surrogate thiếu nửa sau
+1:2 nửa sau của cặp surrogate đứng một mình
+1:3 ký tự điều khiển trong chuỗi phải viết dạng \uXXXX
+1:5 còn dữ liệu thừa sau giá trị JSON
+3:7 ký tự không mong đợi, cần một giá trị JSON
+1:1 ký tự không mong đợi, cần một giá trị JSON
+1:7 ký tự không mong đợi, cần một giá trị JSON
+JSON lỗi ở dòng 1, cột 7: ký tự không mong đợi, cần một giá trị JSON

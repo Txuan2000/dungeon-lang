@@ -1,0 +1,4 @@
+# expect-error-line: 4
+# hint: precision
+fn main():
+    print(f"{7:.2}")

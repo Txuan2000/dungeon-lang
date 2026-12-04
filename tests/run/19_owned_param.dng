@@ -1,0 +1,9 @@
+struct Gift:
+    name: str
+
+fn consume(g: owned Gift) -> str:
+    return g.name
+
+fn main():
+    let gift = Gift(name="book")
+    print(consume(gift))

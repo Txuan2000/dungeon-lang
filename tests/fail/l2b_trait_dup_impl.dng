@@ -1,0 +1,17 @@
+# expect-error-line: 12
+# hint: đã được impl
+trait From[T]:
+    fn from(x: T) -> Self
+
+struct Meters:
+    v: int
+
+impl From[int] for Meters:
+    fn from(x: int) -> Meters:
+        return Meters(v=x)
+impl From[int] for Meters:
+    fn from(x: int) -> Meters:
+        return Meters(v=x + 1)
+
+fn main():
+    print(1)

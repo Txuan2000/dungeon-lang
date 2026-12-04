@@ -1,0 +1,11 @@
+fn main():
+    var i = 0
+    var total = 0
+    while i < 8:
+        i += 1
+        if i == 3:
+            continue
+        if i == 6:
+            break
+        total += i
+    print(total)

@@ -1,0 +1,7 @@
+# expect-error-line: 5
+# hint: kích thước vô hạn
+enum Tree:
+    Leaf(int)
+    Branch(Option[Tree])
+fn main():
+    print(1)

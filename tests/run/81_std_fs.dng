@@ -1,0 +1,74 @@
+import std.fs
+import std.path
+import std.time
+
+fn io_tag(m: str, p: str) -> str:
+    let good = m.starts_with(p + ": ") and m.len() > p.len() + 2
+    return f"io {good}"
+
+# "ok", "not-found" or "io" (message checks: not-found = the path, io = "path: reason")
+fn tag(r: Result[bool, fs.Error], p: str) -> str:
+    match r:
+        Ok(v) => return "ok"
+        Err(fs.Error.NotFound(m)) => return f"not-found {m == p}"
+        Err(fs.Error.Io(m)) => return io_tag(m, p)
+
+fn text(p: str) -> str:
+    match fs.read_text(p):
+        Ok(s) => return s
+        Err(e) => return "<error>"
+
+fn names(p: str) -> list[str]:
+    match fs.list_dir(p):
+        Ok(xs) => return xs
+        Err(e) => return ["<error>"]
+
+fn rm_tree(p: str):
+    if fs.is_dir(p):
+        for n in names(p):
+            rm_tree(path.join(p, n))
+    fs.remove(p)
+
+fn main():
+    let root = f"std_fs_test_thư_mục_{time.unix_ms()}"
+    let deep = path.join(root, "a/b/ç")
+    print(tag(fs.create_dir_all(deep), deep), tag(fs.create_dir_all(deep), deep), tag(fs.create_dir_all(root + "/"), root))
+    print(fs.is_dir(deep), fs.exists(deep), fs.is_dir(root + "/nope"), fs.exists(root + "/nope"))
+
+    let f1 = path.join(root, "tệp.txt")
+    print(tag(fs.write_text(f1, "Xin chào\n"), f1), fs.exists(f1), fs.is_dir(f1))
+    print(tag(fs.append_text(f1, "dòng hai\n"), f1), text(f1).lines())
+    print(tag(fs.write_text(f1, "mới"), f1), text(f1))
+    let miss = path.join(root, "none/x.txt")
+    print(tag(fs.write_text(miss, "x"), miss), tag(fs.append_text(miss, "x"), miss))
+    let ap = path.join(root, "new.log")
+    print(tag(fs.append_text(ap, "1"), ap), tag(fs.append_text(ap, "2"), ap), text(ap))
+
+    for n in ["b.txt", "a.txt", "Z.txt", "é.txt"]:
+        fs.write_text(path.join(root, n), n)
+    print(names(root))
+    print(names(deep).len(), tag(fs.write_text(f1, ""), f1))
+    let nd = path.join(root, "missing_dir")
+    match fs.list_dir(nd):
+        Ok(xs) => print("listed?")
+        Err(fs.Error.NotFound(m)) => print("not-found", m == nd)
+        Err(fs.Error.Io(m)) => print("io?")
+    match fs.list_dir(f1):
+        Ok(xs) => print("listed?")
+        Err(fs.Error.NotFound(m)) => print("not-found?")
+        Err(fs.Error.Io(m)) => print("io", m.starts_with(f1 + ": "))
+
+    let b = path.join(root, "b.txt")
+    let c = path.join(root, "c.txt")
+    let a = path.join(root, "a.txt")
+    print(tag(fs.rename(b, c), b), fs.exists(b), fs.exists(c))
+    print(tag(fs.rename(b, c), b))
+    print(tag(fs.rename(a, c), a), text(c), fs.exists(a))
+    let moved = path.join(deep, "é.txt")
+    print(tag(fs.rename(path.join(root, "é.txt"), moved), moved), text(moved))
+
+    print(tag(fs.remove(c), c), fs.exists(c), tag(fs.remove(c), c))
+    let top = path.join(root, "a")
+    print(tag(fs.remove(top), top).starts_with("io"))
+    rm_tree(root)
+    print(fs.exists(root), tag(fs.remove(root), root))

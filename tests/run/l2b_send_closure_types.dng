@@ -1,0 +1,24 @@
+import std.thread
+
+struct Job:
+    name: str
+    run: fn() -> int + Send
+
+fn make(n: int) -> fn() -> int + Send:
+    return fn(): n * 2
+
+fn main():
+    let fs: list[fn() -> int + Send] = [make(1), make(2), fn(): 40]
+    let job = Job(name="j", run=make(5))
+    let k = 100
+    let local = fn(): k + 1
+    let total = thread.scope(fn(s):
+        let a = s.spawn(fs[0])
+        let b = s.spawn(fs[1])
+        let c = s.spawn(fs[2])
+        let d = s.spawn(job.run)
+        let e = s.spawn(make(7))
+        let f = s.spawn(local)
+        return a.join() + b.join() + c.join() + d.join() + e.join() + f.join()
+    )
+    print(total)

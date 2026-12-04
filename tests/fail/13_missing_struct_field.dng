@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: thiếu field
+struct Player:
+    name: str
+    hp: int
+
+fn main():
+    let p = Player(name="Dung")

@@ -1,0 +1,47 @@
+import std.json
+
+fn show(src: str):
+    match json.parse(src):
+        Ok(v) =>
+            let a = json.to_str(v)
+            print(a)
+            match json.parse(a):
+                Ok(w) => print(json.to_str(w) == a)
+                Err(e) => print(json.describe(e))
+        Err(e) => print(json.describe(e))
+
+fn main():
+    show("null")
+    show("  true ")
+    show("false")
+    show("0")
+    show("-12")
+    show("3.25")
+    show("1e3")
+    show("-2.5E-2")
+    show("[]")
+    show("{}")
+    show("[1, 2, 3]")
+    show("{\"b\": 1, \"a\": 2, \"c\": [true, null, {\"x\": \"y\"}]}")
+    show("{\"k\": 1, \"k\": 2}")
+    show("\"plain\"")
+    show("\"tab\\there\\nnew \\\"q\\\" back\\\\slash \\/\"")
+    show("\"\\u00e9\\u4e2d\\u0041\"")
+    show("\"\\ud83d\\ude00 smile\"")
+    show("\"\\u0001\\u001f\"")
+    show("\"héllo wörld 中文 😀\"")
+    show("[[[[[]]]], [[], [[]]]]")
+    show("\n{\n  \"a\" : [ 1 ,\n 2 ] ,\n  \"b\" : { }\n}\n")
+    match json.parse("{\"name\": \"dungeon\", \"tags\": [\"a\", \"b\"], \"n\": 2}"):
+        Ok(v) =>
+            match v:
+                json.Value.Obj(d) =>
+                    print(d.len())
+                    print(d.keys())
+                    match d["n"]:
+                        json.Value.Num(x) => print(x + 0.5)
+                        _ => print("not a number")
+                _ => print("not an object")
+        Err(e) => print(json.describe(e))
+    let built = json.Value.Arr([json.Value.Num(1.0), json.Value.Str("a\"b"), json.Value.Null, json.Value.Bool(false)])
+    print(json.to_str(built))

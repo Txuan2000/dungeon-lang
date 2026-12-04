@@ -1,0 +1,46 @@
+null
+true
+true
+true
+false
+true
+0
+true
+-12
+true
+3.25
+true
+1000
+true
+-0.025
+true
+[]
+true
+{}
+true
+[1,2,3]
+true
+{"b":1,"a":2,"c":[true,null,{"x":"y"}]}
+true
+{"k":2}
+true
+"plain"
+true
+"tab\there\nnew \"q\" back\\slash /"
+true
+"é中A"
+true
+"😀 smile"
+true
+"\u0001\u001f"
+true
+"héllo wörld 中文 😀"
+true
+[[[[[]]]],[[],[[]]]]
+true
+{"a":[1,2],"b":{}}
+true
+3
+["name", "tags", "n"]
+2.5
+[1,"a\"b",null,false]

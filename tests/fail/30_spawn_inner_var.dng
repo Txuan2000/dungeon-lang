@@ -1,0 +1,11 @@
+# expect-error-line: 9
+# hint: khai báo
+import std.thread
+
+fn main():
+    thread.scope(fn(s):
+        let x = 7
+        s.spawn(fn():
+            print(x)
+        )
+    )

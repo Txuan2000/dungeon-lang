@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: không in được giá trị kiểu `fn(int) -> int`
+fn make(n: int) -> fn(int) -> int:
+    return fn(x: int): x + n
+
+fn main():
+    let g = make(1)
+    print(g)

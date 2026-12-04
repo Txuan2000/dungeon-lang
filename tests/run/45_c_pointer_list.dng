@@ -1,0 +1,15 @@
+import c "stdlib.h"
+
+@safe
+fn pointer_values() -> int:
+    var xs: list[i32] = [10, 20, 30]
+    unsafe:
+        let p = xs.as_ptr()
+        let first = p.read()
+        let middle = p.offset(1).read()
+        p.offset(2).write(40)
+        let last = p.offset(2).read()
+        return abs(last).to_int() + first.to_int() + middle.to_int()
+
+fn main():
+    print(pointer_values())

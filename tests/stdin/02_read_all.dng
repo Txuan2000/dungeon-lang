@@ -1,0 +1,16 @@
+import std.io
+
+fn main():
+    match io.read_line():
+        Some(header) => print("header:", header)
+        None => print("no header")
+    let rest = io.read_all()
+    let rows = rest.lines()
+    print(rows.len())
+    var total = 0
+    for r in rows:
+        match r.trim().parse_int():
+            Some(v) => total = total + v
+            None => print("skip:", r)
+    print("total", total)
+    print(io.read_all() == "")

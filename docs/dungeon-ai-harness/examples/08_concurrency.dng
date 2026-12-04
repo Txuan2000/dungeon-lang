@@ -1,0 +1,24 @@
+# thread.scope (mượn biến của hàm cha), channel
+import std.thread
+
+fn sum(xs: list[int]) -> int:
+    var total = 0
+    for x in xs:
+        total += x
+    return total
+
+fn sum_parallel(xs: list[int]) -> int:
+    let (left, right) = xs.split_half()
+    return thread.scope(fn(s):
+        let a = s.spawn(fn(): sum(left))
+        let b = s.spawn(fn(): sum(right))
+        return a.join() + b.join()
+    )
+
+fn main():
+    let (tx, rx) = thread.channel[str]()
+    thread.scope(fn(s):
+        s.spawn(fn(): tx.send("xong"))
+        print(rx.recv())
+    )
+    print(sum_parallel([1, 2, 3, 4, 5, 6]))

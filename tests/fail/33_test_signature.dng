@@ -1,0 +1,9 @@
+# expect-error-line: 5
+# hint: @test
+
+@test
+fn bad(x: int):
+    assert(x > 0)
+
+fn main():
+    print("not run")

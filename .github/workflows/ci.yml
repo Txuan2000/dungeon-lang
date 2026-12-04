@@ -1,0 +1,191 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: bash scripts/check_host_access.sh
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo
+            ~/.dng/toolchain
+          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+      - run: cargo build --workspace
+      - run: cargo test --workspace
+      - shell: bash
+        run: bash tests/run_all.sh target/debug/dng
+
+  cross:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo
+            ~/.dng/toolchain
+          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+      - run: cargo build --workspace
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+      - name: Build every target
+        shell: bash
+        run: |
+          set -e
+          mkdir -p build
+          dng=target/debug/dng
+          "$dng" targets
+          while read -r target _; do
+            "$dng" build --release --target "$target" -o "build/$target/01_arithmetic" tests/run/01_arithmetic.dng
+          done < <("$dng" targets)
+      - name: Run Linux ARM64 under QEMU
+        run: qemu-aarch64 ./build/linux-arm64/01_arithmetic > linux-arm64.stdout
+      - name: Compare Linux ARM64 stdout
+        run: cmp linux-arm64.stdout tests/run/01_arithmetic.out
+
+  # Spec §13 phase 4: the static musl dng alone in an empty FROM scratch image (no CA bundle, no /tmp, no
+  # /etc) builds for linux-x64 and linux-arm64, downloading the pinned zig itself. Verified locally in WSL.
+  scratch:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools qemu-user-static
+      - run: bash scripts/check_scratch.sh
+
+  repro:
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo
+            ~/.dng/toolchain
+          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+      - run: cargo build --workspace
+      - shell: bash
+        env:
+          DNG_REPRO_OUT: repro-hashes-${{ runner.os }}.txt
+        run: bash scripts/check_reproducible.sh target/debug/dng
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repro-hashes-${{ runner.os }}
+          path: repro-hashes-${{ runner.os }}.txt
+
+  # This job compares reproducibility infrastructure that is not yet fully complete.
+  repro-compare:
+    needs: repro
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: repro-hashes-*
+          path: repro-hashes
+          merge-multiple: true
+      - name: Compare Linux and Windows hash files byte-for-byte
+        shell: bash
+        run: |
+          set -e
+          diff -u repro-hashes/repro-hashes-Linux.txt repro-hashes/repro-hashes-Windows.txt
+
+  # S19: fuzz the lexer and parser (libFuzzer needs nightly; Linux only).
+  fuzz:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - name: Fuzz each target for 60s
+        working-directory: fuzz
+        run: |
+          set -e
+          for t in parse parse_indent; do
+            cargo +nightly fuzz run "$t" corpus/parse -- -max_total_time=60
+          done
+
+  sanitize:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo
+            ~/.dng/toolchain
+          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+      - name: Build dng
+        run: cargo build -p dng
+      - name: Run every program with sanitizers
+        shell: bash
+        run: |
+          set -uo pipefail
+          dng="$PWD/target/debug/dng"
+          tmp_dir="$RUNNER_TEMP/dng-sanitize"
+          mkdir -p "$tmp_dir"
+          failed=0
+          for file in tests/run/*.dng; do
+            name="${file##*/}"
+            stem="${name%.dng}"
+            cfile="$tmp_dir/$stem.c"
+            executable="$tmp_dir/$stem"
+            actual="$tmp_dir/$stem.stdout"
+            if ! "$dng" emit-c "$file" > "$tmp_dir/$stem.generated.c"; then
+              echo "FAIL emit-c $file"
+              failed=1
+              continue
+            fi
+            printf '#define DNG_ALLOC_CHECK 1\n' > "$cfile"
+            cat "$tmp_dir/$stem.generated.c" >> "$cfile"
+            if ! gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g \
+              "$cfile" -o "$executable"; then
+              echo "FAIL compile $file"
+              failed=1
+              continue
+            fi
+            if ! ASAN_OPTIONS=detect_leaks=1 "$executable" > "$actual"; then
+              echo "FAIL run $file"
+              failed=1
+              continue
+            fi
+            if ! cmp -s "$actual" "${file%.dng}.out"; then
+              echo "FAIL stdout $file"
+              failed=1
+              continue
+            fi
+            echo "PASS $file"
+          done
+          exit "$failed"

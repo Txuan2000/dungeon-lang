@@ -1,0 +1,1599 @@
+//! The ONLY module allowed to touch the host: `Command`, `env::var*`, the home dir and the
+//! network (DESIGN.md "Build (dng)", spec N2/N4/S10). Every child we spawn for a build runs
+//! with `env_clear()`.
+
+use crate::cdeps::{safe_rel, CEnv, Resolved};
+use crate::Target;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+pub const ZIG_VERSION: &str = "0.17.1";
+
+struct ZigDist {
+    host: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+    size: u64,
+}
+
+// Official `shasum`/`size` from https://ziglang.org/download/index.json (release 2026-11-02).
+const ZIG_DISTS: &[ZigDist] = &[
+    ZigDist {
+        host: "x86_64-windows",
+        url: "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
+        sha256: "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
+        size: 100343666,
+    },
+    ZigDist {
+        host: "aarch64-windows",
+        url: "https://ziglang.org/download/0.17.1/zig-aarch64-windows-0.17.1.zip",
+        sha256: "4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15",
+        size: 96063469,
+    },
+    ZigDist {
+        host: "x86_64-linux",
+        url: "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+        sha256: "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+        size: 57411036,
+    },
+    ZigDist {
+        host: "aarch64-linux",
+        url: "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
+        sha256: "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+        size: 52977364,
+    },
+    ZigDist {
+        host: "x86_64-macos",
+        url: "https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz",
+        sha256: "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
+        size: 59496824,
+    },
+    ZigDist {
+        host: "aarch64-macos",
+        url: "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+        sha256: "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+        size: 54001240,
+    },
+];
+
+const MARKER: &str = ".dng-sha256";
+
+/// `~/.dng`; when the home dir is unknown or not writable (empty containers, read-only HOME)
+/// `./.dng-cache` under the current directory. HOME is the only input, decided once per process.
+fn dng_home() -> Result<PathBuf, String> {
+    static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        #[allow(deprecated)] // fixed on Windows since Rust 1.85; avoids a crate for one call
+        let home = std::env::home_dir().map(|h| h.join(".dng"));
+        let writable = |d: &Path| {
+            fs::create_dir_all(d).is_ok() && {
+                let probe = d.join(format!(".w-{}", std::process::id()));
+                let ok = fs::write(&probe, b"").is_ok();
+                let _ = fs::remove_file(&probe);
+                ok
+            }
+        };
+        match home {
+            Some(h) if writable(&h) => Ok(h),
+            _ => std::env::current_dir()
+                .map(|c| c.join(".dng-cache"))
+                .map_err(|e| format!("không xác định được thư mục cache: {e}")),
+        }
+    })
+    .clone()
+}
+
+fn host_key() -> String {
+    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn zig_exe(dir: &Path) -> PathBuf {
+    dir.join(if cfg!(windows) { "zig.exe" } else { "zig" })
+}
+
+fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
+    let dist = ZIG_DISTS
+        .iter()
+        .find(|d| d.host == host_key())
+        .ok_or_else(|| format!("chưa có zig ghim sẵn cho máy host `{}`", host_key()))?;
+    let dir = dng_home()?
+        .join("toolchain")
+        .join(format!("zig-{ZIG_VERSION}"));
+    Ok((dist, dir))
+}
+
+fn zig_installed(dist: &ZigDist, d: &Path) -> bool {
+    fs::read_to_string(d.join(MARKER)).is_ok_and(|m| m.trim() == dist.sha256)
+        && zig_exe(d).is_file()
+}
+
+/// The pinned zig; `download = false` (LSP) never touches the network.
+pub fn find_zig(download: bool) -> Result<PathBuf, String> {
+    if download {
+        return ensure_zig();
+    }
+    let (dist, dir) = zig_dist()?;
+    if zig_installed(dist, &dir) {
+        Ok(zig_exe(&dir))
+    } else {
+        Err("chưa cài zig; chạy `dng toolchain install` hoặc `dng build` một lần".into())
+    }
+}
+
+/// Returns the pinned zig binary, downloading + verifying + installing it on first use.
+pub fn ensure_zig() -> Result<PathBuf, String> {
+    let (dist, dir) = zig_dist()?;
+    let root = dir.parent().unwrap_or(&dir).to_path_buf();
+    if zig_installed(dist, &dir) {
+        return Ok(zig_exe(&dir));
+    }
+    let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
+    fs::create_dir_all(&root).map_err(|e| io("không tạo được ~/.dng/toolchain", e))?;
+    let tmp = root.join(format!(".tmp-zig-{ZIG_VERSION}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).map_err(|e| io("không tạo được thư mục tạm", e))?;
+    let res = install(dist, &tmp, &dir);
+    let _ = fs::remove_dir_all(&tmp);
+    res?;
+    if !zig_installed(dist, &dir) {
+        return Err(format!(
+            "cài zig xong nhưng không thấy {}",
+            zig_exe(&dir).display()
+        ));
+    }
+    Ok(zig_exe(&dir))
+}
+
+fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
+    eprintln!(
+        "đang tải zig {ZIG_VERSION} ({} MB)...",
+        dist.size / 1_000_000
+    );
+    let archive = tmp.join("archive");
+    let actual = download(dist.url, &archive, Some(dist.size))?;
+    // S10: verify BEFORE extracting anything.
+    if actual != dist.sha256 {
+        return Err(format!(
+            "SHA-256 của zig không khớp, dừng lại (có thể file bị giả mạo)\n  mong đợi: {}\n  nhận được: {actual}",
+            dist.sha256
+        ));
+    }
+    eprintln!("đã kiểm tra SHA-256, đang giải nén...");
+    let out = tmp.join("x");
+    let f = fs::File::open(&archive).map_err(|e| e.to_string())?;
+    if dist.url.ends_with(".zip") {
+        zip::ZipArchive::new(f)
+            .and_then(|mut z| z.extract(&out))
+            .map_err(|e| format!("giải nén zig thất bại: {e}"))?;
+    } else {
+        // shortcut: xz is decoded to a temp .tar file first (~300 MB disk), stream it if that hurts.
+        let tar_path = tmp.join("archive.tar");
+        let mut tar_file = fs::File::create(&tar_path).map_err(|e| e.to_string())?;
+        lzma_rs::xz_decompress(&mut std::io::BufReader::new(f), &mut tar_file)
+            .map_err(|e| format!("giải nén xz thất bại: {e:?}"))?;
+        drop(tar_file);
+        let tf = fs::File::open(&tar_path).map_err(|e| e.to_string())?;
+        tar::Archive::new(tf)
+            .unpack(&out)
+            .map_err(|e| format!("giải nén tar thất bại: {e}"))?;
+    }
+    // Archives contain exactly one top-level dir `zig-<host>-<ver>/`.
+    let inner = fs::read_dir(&out)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .find(|e| e.path().is_dir())
+        .ok_or("file nén zig không có thư mục gốc")?
+        .path();
+    fs::write(inner.join(MARKER), dist.sha256).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(dir); // stale/partial install without a valid marker
+    if let Err(e) = fs::rename(&inner, dir) {
+        // Another dng process may have finished first; ensure_zig re-checks the marker.
+        if !dir.join(MARKER).is_file() {
+            return Err(format!("không đổi tên được thư mục zig: {e}"));
+        }
+    }
+    eprintln!("đã cài zig {ZIG_VERSION} vào {}", dir.display());
+    Ok(())
+}
+
+/// Streams `url` (https only) into `dest`; returns the SHA-256 hex of the bytes.
+fn download(url: &str, dest: &Path, size: Option<u64>) -> Result<String, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .build()
+        .into();
+    let mut resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("tải {url} thất bại: {e}"))?;
+    let total = size.or_else(|| resp.body().content_length());
+    let mut reader = resp.body_mut().as_reader();
+    let mut file = fs::File::create(dest).map_err(|e| format!("không ghi được file tạm: {e}"))?;
+    let mut hasher = Sha256::new();
+    let (mut buf, mut got, mut last_pct) = (vec![0u8; 1 << 16], 0u64, 0u64);
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("lỗi khi tải {url}: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("không ghi được file tạm: {e}"))?;
+        got += n as u64;
+        if let Some(total) = total {
+            let pct = got * 100 / total.max(1);
+            if pct >= last_pct + 10 {
+                last_pct = pct - pct % 10;
+                eprintln!("  {last_pct}%");
+            }
+        }
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+/// `~/.dng/cache/src/<sha256>`: extracted c-dep sources (may not exist yet).
+pub fn src_cache_dir(sha256: &str) -> Result<PathBuf, String> {
+    Ok(dng_home()?.join("cache").join("src").join(sha256))
+}
+
+/// Downloads a c-dep archive, checks it against `expected` BEFORE extracting (S10), and
+/// extracts it (single top-level dir stripped). Returns (source dir, actual sha256).
+pub fn fetch_source(url: &str, expected: Option<&str>) -> Result<(PathBuf, String), String> {
+    if let Some(sha) = expected {
+        let dir = src_cache_dir(sha)?;
+        if dir.is_dir() {
+            return Ok((dir, sha.to_string()));
+        }
+    }
+    let root = dng_home()?.join("cache").join("src");
+    let tmp = root.join(format!(".tmp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
+    let res = (|| {
+        eprintln!("đang tải {url}...");
+        let archive = tmp.join("archive");
+        let actual = download(url, &archive, None)?;
+        if let Some(e) = expected.filter(|e| *e != actual) {
+            return Err(format!(
+                "SHA-256 của {url} không khớp, dừng lại (có thể file bị giả mạo)\n  mong đợi: {e}\n  nhận được: {actual}"
+            ));
+        }
+        let dest = root.join(&actual);
+        if !dest.is_dir() {
+            let x = tmp.join("x");
+            extract(&archive, url, &x)?;
+            let mut top = fs::read_dir(&x)
+                .map_err(|e| e.to_string())?
+                .filter_map(|e| e.ok());
+            let inner = match (top.next(), top.next()) {
+                (Some(only), None) if only.path().is_dir() => only.path(),
+                _ => x,
+            };
+            if let Err(e) = fs::rename(&inner, &dest) {
+                if !dest.is_dir() {
+                    return Err(format!("không đổi tên được thư mục nguồn: {e}"));
+                }
+            }
+        }
+        Ok((dest, actual))
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    res
+}
+
+/// Extracts .tar.gz/.tgz/.zip into `out`, refusing any entry that could land outside it
+/// (`..`, absolute paths, symlinks/hardlinks/devices).
+fn extract(archive: &Path, url: &str, out: &Path) -> Result<(), String> {
+    let f = fs::File::open(archive).map_err(|e| e.to_string())?;
+    let unsafe_entry = |name: &str| format!("file nén chứa mục không an toàn `{name}`, dừng lại");
+    let io = |e: std::io::Error| format!("giải nén thất bại: {e}");
+    let write = |rel: &Path, r: &mut dyn Read| -> Result<(), String> {
+        let p = out.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(io)?;
+        }
+        let mut f = fs::File::create(&p).map_err(io)?;
+        std::io::copy(r, &mut f).map_err(io)?;
+        Ok(())
+    };
+    if url.split(['?', '#']).next().unwrap_or("").ends_with(".zip") {
+        let zerr = |e: zip::result::ZipError| format!("giải nén zip thất bại: {e}");
+        let mut z = zip::ZipArchive::new(f).map_err(zerr)?;
+        for i in 0..z.len() {
+            let mut e = z.by_index(i).map_err(zerr)?;
+            let name = e.name().map_err(zerr)?.into_owned();
+            if !safe_rel(&name) || e.is_symlink() {
+                return Err(unsafe_entry(&name));
+            }
+            if e.is_dir() {
+                fs::create_dir_all(out.join(&name)).map_err(io)?;
+            } else {
+                write(Path::new(&name), &mut e)?;
+            }
+        }
+        return Ok(());
+    }
+    let mut a = tar::Archive::new(flate2::read::GzDecoder::new(f));
+    for e in a.entries().map_err(io)? {
+        let mut e = e.map_err(io)?;
+        let kind = e.header().entry_type();
+        if kind.is_pax_global_extensions() {
+            continue; // GitHub archives carry the commit id here
+        }
+        let path = e.path().map_err(io)?.into_owned();
+        let name = path.to_string_lossy().into_owned();
+        if !safe_rel(&name) {
+            return Err(unsafe_entry(&name));
+        }
+        if kind.is_dir() {
+            fs::create_dir_all(out.join(&path)).map_err(io)?;
+        } else if kind.is_file() || kind.is_contiguous() {
+            write(&path, &mut e)?;
+        } else {
+            return Err(unsafe_entry(&name));
+        }
+    }
+    Ok(())
+}
+
+/// Compiles every c-dep source to a cached object (in parallel); returns all object paths.
+pub fn build_objects(
+    deps: &[Resolved],
+    target: &Target,
+    release: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let jobs: Vec<_> = deps
+        .iter()
+        .flat_map(|r| r.dep.sources.iter().map(move |s| (r, s)))
+        .collect();
+    if jobs.is_empty() {
+        return Ok(vec![]);
+    }
+    let zig = ensure_zig()?;
+    let obj_dir = dng_home()?.join("cache").join("obj");
+    fs::create_dir_all(&obj_dir)
+        .map_err(|e| format!("không tạo được {}: {e}", obj_dir.display()))?;
+    let (mut objs, mut todo) = (vec![], vec![]);
+    for (r, src) in jobs {
+        let content = fs::read(r.root.join(src))
+            .map_err(|e| format!("c-dep `{}`: không đọc được `{src}`: {e}", r.dep.name))?;
+        let mut h = Sha256::new();
+        let release_s = release.to_string();
+        // "h1": objects are built with the S16 flags (PIC for the linux -pie link).
+        let head = [ZIG_VERSION, "h2", target.triple, &release_s, &r.id, src];
+        let flags = r
+            .dep
+            .defines
+            .iter()
+            .chain(&r.dep.include)
+            .chain(&r.dep.host_include)
+            .map(String::as_str);
+        for part in head.into_iter().chain(["--"]).chain(flags) {
+            h.update(part);
+            h.update([0]);
+        }
+        h.update(&content);
+        let obj = obj_dir.join(format!("{}.o", &hex(&h.finalize())[..32]));
+        if !obj.is_file() {
+            todo.push((r, src, obj.clone()));
+        }
+        objs.push(obj);
+    }
+    if !todo.is_empty() {
+        eprintln!("đang biên dịch {} file C của c-deps...", todo.len());
+    }
+    let next = AtomicUsize::new(0);
+    let errors = Mutex::new(vec![]);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(todo.len()) {
+            s.spawn(|| {
+                while let Some((r, src, obj)) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(e) = compile_obj(&zig, r, src, obj, target, release) {
+                        errors.lock().unwrap().push(e);
+                    }
+                }
+            });
+        }
+    });
+    let errors = errors.into_inner().unwrap();
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    Ok(objs)
+}
+
+fn compile_obj(
+    zig: &Path,
+    r: &Resolved,
+    src: &str,
+    obj: &Path,
+    target: &Target,
+    release: bool,
+) -> Result<(), String> {
+    let tmp = obj.with_extension(format!("{}.tmp", std::process::id()));
+    let mut cmd = zig_command(zig)?;
+    // cwd-relative names (N3). Third-party C often has benign UB that zig cc's debug UBSan traps on.
+    cmd.current_dir(&r.root).args([
+        "cc",
+        "-c",
+        if release { "-O2" } else { "-O0" },
+        "-fno-sanitize=undefined",
+        "-target",
+        target.triple,
+    ]);
+    cmd.args(hardening(target, false));
+    for i in &r.dep.host_include {
+        cmd.args(["-idirafter", i]);
+    }
+    cmd.args(r.dep.include.iter().map(|i| format!("-I{i}")));
+    cmd.args(r.dep.defines.iter().map(|d| format!("-D{d}")));
+    cmd.arg("-o").arg(&tmp).arg(src);
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+    if !out.status.success() {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "c-dep `{}`: biên dịch `{src}` thất bại ({}):\n{}{}",
+            r.dep.name,
+            target.triple,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    fs::rename(&tmp, obj).map_err(|e| format!("không ghi được {}: {e}", obj.display()))
+}
+
+/// `zig translate-c` of `#include "<header>"` (or of an empty header: the baseline), cached by
+/// hash(zig, target, include dirs, defines, header name, `content_key`). `content_key` must
+/// cover the contents of the header and of every project sub-header it pulls in.
+pub fn translate_c(
+    zig: &Path,
+    target: &Target,
+    env: &CEnv,
+    header: Option<&str>,
+    content_key: &str,
+) -> Result<String, String> {
+    let mut h = Sha256::new();
+    h.update(format!(
+        "{ZIG_VERSION}\0{}\0{}\0",
+        target.triple,
+        header.unwrap_or("")
+    ));
+    for i in &env.include {
+        h.update(i.to_string_lossy().as_bytes());
+        h.update([0]);
+    }
+    for d in &env.defines {
+        h.update(d);
+        h.update([1]);
+    }
+    h.update(content_key);
+    let key = hex(&h.finalize());
+    let cache = dng_home()?.join("cache");
+    let dir = cache.join("cbind").join(&key[..32]);
+    let out_file = dir.join("out.zig");
+    if let Ok(s) = fs::read_to_string(&out_file) {
+        return Ok(s);
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    let wrapper = header.map_or(String::new(), |hd| format!("#include \"{hd}\"\n"));
+    fs::write(dir.join("wrapper.h"), wrapper)
+        .map_err(|e| format!("không ghi được wrapper.h: {e}"))?;
+    let marker = cache.join(format!("translate-c-{ZIG_VERSION}.ok"));
+    if !marker.is_file() {
+        eprintln!("đang chuẩn bị translate-c lần đầu (khoảng 1 phút)...");
+    }
+    let mut cmd = zig_command(zig)?;
+    cmd.current_dir(&dir)
+        .args(["translate-c", "-lc", "-target", target.triple]);
+    cmd.args(env.include_args());
+    cmd.args(env.defines.iter().map(|d| format!("-D{d}")));
+    let out = cmd
+        .arg("wrapper.h")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "không dịch được header C `{}`:\n{}",
+            header.unwrap_or("<rỗng>"),
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        ));
+    }
+    let _ = fs::write(&marker, "");
+    let s = String::from_utf8(out.stdout).map_err(|_| "translate-c trả về không phải UTF-8")?;
+    let tmp = dir.join(format!("out.{}.tmp", std::process::id()));
+    if fs::write(&tmp, &s).is_ok() {
+        let _ = fs::rename(&tmp, &out_file);
+    }
+    Ok(s)
+}
+
+/// Fresh `zig` command: empty environment plus only the cache dirs (N2).
+fn zig_command(zig: &Path) -> Result<Command, String> {
+    let cache = dng_home()?.join("cache").join("zig");
+    let mut cmd = Command::new(zig);
+    cmd.env_clear()
+        .env("ZIG_GLOBAL_CACHE_DIR", &cache)
+        .env("ZIG_LOCAL_CACHE_DIR", &cache);
+    Ok(cmd)
+}
+
+/// Compiles one C translation unit and links it with the c-dep `objects` and `env.libs` into an
+/// executable for `target` with the pinned `zig cc`. The single place that links.
+pub fn compile_c(
+    c_src: &str,
+    out_exe: &Path,
+    target: &Target,
+    release: bool,
+    env: &CEnv,
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    link_c(c_src, out_exe, target, release, env, objects, false)
+}
+
+/// Like `compile_c` but links a CPython extension module (shared library, stable ABI). Python
+/// symbols stay undefined (resolved by the interpreter); on Windows they resolve through an
+/// import library for `python3.dll` made here with `zig dlltool` from `dng_cgen::PY_FUNCS`.
+pub fn compile_python(
+    c_src: &str,
+    out: &Path,
+    target: &Target,
+    release: bool,
+    env: &CEnv,
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    link_c(c_src, out, target, release, env, objects, true)
+}
+
+/// Import library source for `python3.dll`: exactly the symbols the glue uses.
+fn python3_def() -> String {
+    let mut d = String::from("LIBRARY python3.dll\nEXPORTS\n");
+    for f in dng_cgen::PY_FUNCS {
+        d.push_str(&format!("{f}\n"));
+    }
+    for v in dng_cgen::PY_DATA {
+        d.push_str(&format!("{v} DATA\n"));
+    }
+    d
+}
+
+fn link_c(
+    c_src: &str,
+    out_exe: &Path,
+    target: &Target,
+    release: bool,
+    env: &CEnv,
+    objects: &[PathBuf],
+    python: bool,
+) -> Result<(), String> {
+    let zig = ensure_zig()?;
+    // A CPython extension must load into a normal (glibc) interpreter, not carry its own static musl.
+    let glibc = format!("{}-linux-gnu", target.arch);
+    let triple = if python && target.os == "linux" {
+        glibc.as_str()
+    } else {
+        target.triple
+    };
+    let mut h = Sha256::new();
+    h.update(format!("{ZIG_VERSION}\0{triple}\0{release}\0{python}\0"));
+    for p in env.include.iter().chain(objects) {
+        h.update(p.to_string_lossy().as_bytes());
+        h.update([0]);
+    }
+    for l in &env.libs {
+        h.update(l);
+        h.update([1]);
+    }
+    for d in &env.lib_dirs {
+        h.update(d.to_string_lossy().as_bytes());
+        h.update([2]);
+    }
+    h.update(c_src);
+    let key = hex(&h.finalize());
+    // shortcut: two dng processes building the very same input at once share this dir; add a lock if that happens.
+    let dir = dng_home()?.join("cache").join("build").join(&key[..32]);
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    fs::write(dir.join("main.c"), c_src).map_err(|e| format!("không ghi được main.c: {e}"))?;
+    let tmp_out = "out.bin";
+    let _ = fs::remove_file(dir.join(tmp_out));
+    let mut cmd = zig_command(&zig)?;
+    // cwd-relative names so no absolute path ends up in the binary (N3).
+    cmd.current_dir(&dir)
+        .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv"]);
+    // -s in debug too: zig's libc objects carry DWARF with absolute ~/.dng paths and the Windows
+    // PDB gets a fresh GUID per link, both of which break N3. Debug the C via `dng emit-c` instead.
+    // Debug keeps zig's default UBSan; its source locations would embed the absolute zig lib
+    // include path, so keep only the file name.
+    cmd.args([
+        if release { "-O3" } else { "-O0" },
+        "-s",
+        "-fsanitize-undefined-strip-path-components=-1",
+    ]);
+    if target.os == "windows" {
+        cmd.arg("-Wl,-Brepro"); // PE TimeDateStamp from content hash, not the clock (zig only does this for release)
+    }
+    for flag in hardening(target, true) {
+        match (python, *flag) {
+            (true, "-pie") => {}
+            (true, "-fPIE") => {
+                cmd.arg("-fPIC");
+            }
+            _ => {
+                cmd.arg(flag);
+            }
+        }
+    }
+    if python {
+        cmd.arg("-shared");
+        match target.os {
+            "windows" => {
+                fs::write(dir.join("python3.def"), python3_def())
+                    .map_err(|e| format!("không ghi được python3.def: {e}"))?;
+                let m = if target.arch == "aarch64" {
+                    "arm64"
+                } else {
+                    "i386:x86-64"
+                };
+                let mut dll = zig_command(&zig)?;
+                let o = dll
+                    .current_dir(&dir)
+                    .args(["dlltool", "-d", "python3.def", "-l", "python3.lib", "-m", m])
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| format!("không chạy được zig dlltool: {e}"))?;
+                if !o.status.success() {
+                    return Err(format!(
+                        "zig dlltool thất bại ({}).\n{}{}",
+                        target.triple,
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    ));
+                }
+            }
+            "macos" => {
+                cmd.args(["-fPIC", "-Wl,-undefined,dynamic_lookup"]);
+            }
+            _ => {
+                cmd.arg("-fPIC");
+            }
+        }
+    }
+    cmd.args(env.include_args());
+    if triple.contains("-linux-gnu") {
+        cmd.arg("-pthread"); // glibc < 2.34 keeps pthread_* in libpthread; the thread runtime needs it
+    }
+    cmd.args(["-target", triple, "-o", tmp_out, "main.c"]);
+    if python && target.os == "windows" {
+        cmd.arg("python3.lib");
+    }
+    cmd.args(objects);
+    cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
+    cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+    if !out.status.success() && !objects.is_empty() {
+        return Err(format!(
+            "build/link với c-deps thất bại ({}); kiểm tra `libs` trong dng.toml.\n{}{}",
+            triple,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    if !out.status.success() {
+        return Err(format!(
+            "mã C sinh ra không biên dịch được bằng zig cc ({}).\n\
+             Đây là lỗi nội bộ (bug) của dng, không phải lỗi trong code của bạn — hãy báo lại kèm file {}.\n{}{}",
+            target.triple,
+            dir.join("main.c").display(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+    }
+    fs::copy(dir.join(tmp_out), out_exe)
+        .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+    Ok(())
+}
+
+/// Cranelift debug backend (`--backend clif`): `helper_c` (runtime + per-type helpers + wrappers)
+/// is compiled by zig once per distinct content into `~/.dng/cache/clif/<hash>.o`; the user
+/// object comes from `dng-clif`; zig only links the two.
+pub const HELPER_FAILED: &str = "biên dịch đơn vị helper";
+
+pub fn link_clif(
+    user_obj: &[u8],
+    helper_c: &str,
+    out_exe: &Path,
+    target: &Target,
+    env: &CEnv,
+    headers: &[String],
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    let zig = ensure_zig()?;
+    let mut h = Sha256::new();
+    h.update(format!("{ZIG_VERSION}\0{}\0", target.triple));
+    h.update(helper_c);
+    // `import c`: the helper includes the headers, so their content and search path are inputs.
+    for i in &env.include {
+        h.update(i.to_string_lossy().as_bytes());
+        h.update([0]);
+    }
+    for hd in headers {
+        for i in &env.include {
+            if let Ok(b) = fs::read(i.join(hd)) {
+                h.update(&b);
+            }
+        }
+    }
+    let key = hex(&h.finalize())[..32].to_string();
+    let dir = dng_home()?.join("cache").join("clif");
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    let helper_o = dir.join(format!("{key}.o"));
+    let run = |mut cmd: Command, what: &str| -> Result<(), String> {
+        let out = cmd
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "{what} thất bại ({}); đây là lỗi nội bộ của backend clif.
+{}{}",
+            target.triple,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    };
+    if !helper_o.exists() {
+        fs::write(dir.join(format!("{key}.c")), helper_c)
+            .map_err(|e| format!("không ghi được {key}.c: {e}"))?;
+        let tmp = format!("{key}.tmp{}.o", std::process::id());
+        let mut cmd = zig_command(&zig)?;
+        cmd.current_dir(&dir)
+            .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv", "-O0"])
+            .args(["-fno-sanitize=undefined", "-c", "-target", target.triple])
+            .args(hardening(target, false))
+            .args(env.include_args())
+            .args(["-o", &tmp, &format!("{key}.c")]);
+        run(cmd, HELPER_FAILED)?;
+        // A concurrent dng may have produced the same object meanwhile; its content is identical.
+        if let Err(e) = fs::rename(dir.join(&tmp), &helper_o) {
+            let _ = fs::remove_file(dir.join(&tmp));
+            if !helper_o.exists() {
+                return Err(format!("không ghi được {}: {e}", helper_o.display()));
+            }
+        }
+    }
+    // No env switch here: builds must not depend on the host environment (N2); a linker error
+    // already falls back to the zig link below.
+    // System libraries (`libs`) need zig's library search; c-dep objects go through `dng-link`.
+    if target.os == "linux" && target.arch == "x86_64" && env.libs.is_empty() {
+        // The helper object is the same -fPIE one the zig link uses (only PC32/PLT32/GOTPCREL
+        // relocations, which dng-link supports), so the cache is shared.
+        match own_link(&zig, &helper_o, user_obj, objects, out_exe) {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
+        }
+    }
+    let mut h = Sha256::new();
+    h.update(&key);
+    h.update(user_obj);
+    for p in objects {
+        h.update(p.to_string_lossy().as_bytes()); // content-addressed names (build_objects)
+        h.update([0]);
+    }
+    for l in &env.libs {
+        h.update(l);
+        h.update([1]);
+    }
+    for d in &env.lib_dirs {
+        h.update(d.to_string_lossy().as_bytes());
+        h.update([2]);
+    }
+    let lk = hex(&h.finalize())[..32].to_string();
+    let ldir = dng_home()?
+        .join("cache")
+        .join("build")
+        .join(format!("clif-{lk}"));
+    fs::create_dir_all(&ldir).map_err(|e| format!("không tạo được {}: {e}", ldir.display()))?;
+    fs::write(ldir.join("user.o"), user_obj).map_err(|e| format!("không ghi được user.o: {e}"))?;
+    let mut cmd = zig_command(&zig)?;
+    cmd.current_dir(&ldir)
+        .args(["cc", "-O0", "-s", "-target", target.triple]);
+    if target.os == "windows" {
+        cmd.arg("-Wl,-Brepro");
+    }
+    cmd.args(hardening(target, true))
+        .args(["-o", "out.bin", "user.o"])
+        .arg(&helper_o)
+        .args(objects);
+    cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
+    cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+    run(cmd, "link")?;
+    if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+    }
+    fs::copy(ldir.join("out.bin"), out_exe)
+        .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+    Ok(())
+}
+
+/// musl's static libc pieces for x86_64-linux, copied once per zig version out of zig's own cache:
+/// `zig build-exe --verbose-link` of a trivial program prints the exact crt1.o / libc.a /
+/// libzigc.a / libcompiler_rt.a it links.
+fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
+    const FILES: [&str; 4] = ["rcrt1.o", "libc.a", "libzigc.a", "libcompiler_rt.a"];
+    let clif = dng_home()?.join("cache").join("clif");
+    let dir = clif.join(format!("libc-pie-{ZIG_VERSION}-x86_64-linux-musl"));
+    if FILES.iter().all(|f| dir.join(f).exists()) {
+        return Ok(dir);
+    }
+    let tmp = clif.join(format!("libc.tmp{}", std::process::id()));
+    fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
+    fs::write(tmp.join("t.c"), "int main(void){return 0;}\n").map_err(|e| e.to_string())?;
+    let out = zig_command(zig)?
+        .current_dir(&tmp)
+        .args([
+            "build-exe",
+            "t.c",
+            "-lc",
+            "-target",
+            "x86_64-linux-musl",
+            "-static",
+            "-fPIE",
+        ])
+        .args(["-O", "ReleaseFast", "--verbose-link", "-femit-bin=t.out"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("không chạy được zig: {e}"))?;
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let res = (|| {
+        if !out.status.success() {
+            return Err(format!("zig build-exe thất bại: {text}"));
+        }
+        let line = text
+            .lines()
+            .find(|l| l.contains("ld.lld"))
+            .ok_or("không thấy dòng ld.lld")?;
+        for f in FILES {
+            let p = line
+                .split_whitespace()
+                .find(|t| t.ends_with(f))
+                .ok_or(format!("zig không link {f}"))?;
+            fs::copy(tmp.join(p), tmp.join(f)).map_err(|e| format!("không chép {p}: {e}"))?;
+        }
+        let _ = fs::remove_file(tmp.join("t.c"));
+        let _ = fs::remove_file(tmp.join("t.out"));
+        fs::remove_dir_all(&dir).ok();
+        fs::rename(&tmp, &dir).map_err(|e| e.to_string())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    res.map(|()| dir)
+}
+
+/// Links user object + helper object + musl with `dng-link` into `out_exe` (static-PIE ET_DYN).
+fn own_link(
+    zig: &Path,
+    helper_o: &Path,
+    user_obj: &[u8],
+    objects: &[PathBuf],
+    out_exe: &Path,
+) -> Result<(), String> {
+    let dir = libc_dir(zig)?;
+    let rd = |p: &Path, name: &str| {
+        fs::read(p)
+            .map(|data| dng_link::Input {
+                name: name.into(),
+                data,
+            })
+            .map_err(|e| format!("không đọc được {}: {e}", p.display()))
+    };
+    let mut inputs = vec![
+        rd(&dir.join("rcrt1.o"), "rcrt1.o")?,
+        dng_link::Input {
+            name: "user.o".into(),
+            data: user_obj.to_vec(),
+        },
+        rd(helper_o, "helper.o")?,
+    ];
+    for (i, o) in objects.iter().enumerate() {
+        inputs.push(rd(o, &format!("cdep{i}.o"))?);
+    }
+    for f in ["libc.a", "libzigc.a", "libcompiler_rt.a"] {
+        inputs.push(rd(&dir.join(f), f)?);
+    }
+    let exe = dng_link::link_static_pie_x86_64(&inputs, "_start")?;
+    if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+    }
+    fs::write(out_exe, exe).map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(out_exe, fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// S16 flags, debug and release alike. With musl, `-fPIE -pie` gives a static-pie (ET_DYN, no
+/// PT_INTERP). macOS is PIE by default; wasm has no such features.
+fn hardening(target: &Target, link: bool) -> &'static [&'static str] {
+    match (target.os, link) {
+        ("linux", true) => &[
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            "-Wl,-z,noexecstack",
+            "-fstack-protector-strong",
+        ],
+        ("linux", false) => &["-fPIE", "-fstack-protector-strong"],
+        ("windows", true) => &[
+            "-Wl,--dynamicbase,--nxcompat,--high-entropy-va",
+            "-fstack-protector-strong",
+        ],
+        ("windows" | "macos", _) => &["-fstack-protector-strong"],
+        _ => &[],
+    }
+}
+
+/// Scratch dir of a build script (its generated sources and executable), keyed by `key`.
+pub fn script_dir(key: &str) -> Result<PathBuf, String> {
+    let dir = dng_home()?.join("cache").join("script").join(&key[..32]);
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Limits of a build script process (S11): `0` = unlimited.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    pub timeout_s: u64,
+    pub memory_mb: u64,
+}
+
+pub struct ScriptRun {
+    pub code: i32,
+    pub out: String,
+    pub err: String,
+    pub timed_out: bool,
+}
+
+/// Memory cap for the child: Windows Job Object (per-process commit), Linux `RLIMIT_AS`.
+/// shortcut: other unix (macOS) have no reliable address-space rlimit, so no memory cap there.
+#[cfg(windows)]
+mod memcap {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    struct Basic {
+        per_process_time: i64,
+        per_job_time: i64,
+        flags: u32,
+        min_ws: usize,
+        max_ws: usize,
+        active: u32,
+        affinity: usize,
+        priority: u32,
+        scheduling: u32,
+    }
+    #[repr(C)]
+    struct Extended {
+        basic: Basic,
+        io: [u64; 6],
+        process_memory: usize,
+        job_memory: usize,
+        peak_process: usize,
+        peak_job: usize,
+    }
+    extern "system" {
+        fn CreateJobObjectW(attr: *mut c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(
+            job: *mut c_void,
+            class: i32,
+            info: *mut c_void,
+            len: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    /// Keeps the job open; closing it kills whatever is still inside (KILL_ON_JOB_CLOSE).
+    pub struct Job(*mut c_void);
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    pub fn apply(child: &std::process::Child, mb: u64) -> Result<Job, String> {
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if job.is_null() {
+                return Err("không tạo được Job Object".into());
+            }
+            let job = Job(job);
+            let mut e: Extended = std::mem::zeroed();
+            e.basic.flags = 0x100 | 0x2000; // PROCESS_MEMORY | KILL_ON_JOB_CLOSE
+            e.process_memory = (mb as usize).saturating_mul(1 << 20);
+            let size = std::mem::size_of::<Extended>() as u32;
+            if SetInformationJobObject(job.0, 9, (&raw mut e).cast(), size) == 0
+                || AssignProcessToJobObject(job.0, child.as_raw_handle().cast()) == 0
+            {
+                return Err("không áp được giới hạn bộ nhớ (Job Object)".into());
+            }
+            Ok(job)
+        }
+    }
+}
+
+/// Runs a build script executable (S11) under `limits`: cwd = `cwd`, stdin closed, empty
+/// environment plus only the `granted` variables (`extra` values win over the host's). Past the
+/// timeout the process is killed (`timed_out`).
+pub fn run_script_limited(
+    exe: &Path,
+    cwd: &Path,
+    args: &[String],
+    granted: &[String],
+    extra: &[(&str, &str)],
+    limits: Limits,
+) -> Result<ScriptRun, String> {
+    let mut cmd = Command::new(exe);
+    cmd.env_clear().current_dir(cwd).args(args);
+    for name in granted {
+        let value = match extra.iter().find(|(k, _)| k == name) {
+            Some((_, v)) => Some(std::ffi::OsString::from(v)),
+            None => std::env::var_os(name),
+        };
+        if let Some(v) = value {
+            cmd.env(name, v);
+        }
+    }
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    if limits.memory_mb > 0 {
+        use std::os::unix::process::CommandExt;
+        #[repr(C)]
+        struct Rlimit {
+            cur: u64,
+            max: u64,
+        }
+        extern "C" {
+            fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
+        }
+        let bytes = limits.memory_mb.saturating_mul(1 << 20);
+        // SAFETY: setrlimit is async-signal-safe and touches no memory of ours.
+        unsafe {
+            cmd.pre_exec(move || {
+                let r = Rlimit {
+                    cur: bytes,
+                    max: bytes,
+                };
+                if setrlimit(9, &r) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
+    if limits.memory_mb > 0 {
+        eprintln!("cảnh báo: giới hạn bộ nhớ của script chưa hỗ trợ trên hệ này, bỏ qua");
+    }
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("không chạy được {}: {e}", exe.display()))?;
+    #[cfg(windows)]
+    let _job = if limits.memory_mb > 0 {
+        match memcap::apply(&child, limits.memory_mb) {
+            Ok(j) => Some(j),
+            Err(e) => {
+                let _ = child.kill();
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
+    fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            let _ = r.read_to_end(&mut b);
+            String::from_utf8_lossy(&b).into_owned()
+        })
+    }
+    let out = drain(child.stdout.take().unwrap());
+    let err = drain(child.stderr.take().unwrap());
+    let deadline = (limits.timeout_s > 0)
+        .then(|| std::time::Instant::now() + std::time::Duration::from_secs(limits.timeout_s));
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(s) => break s,
+            None if deadline.is_some_and(|d| std::time::Instant::now() >= d) => {
+                timed_out = true;
+                let _ = child.kill();
+                break child.wait().map_err(|e| e.to_string())?;
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    };
+    Ok(ScriptRun {
+        code: status.code().unwrap_or(1),
+        out: out.join().unwrap_or_default(),
+        err: err.join().unwrap_or_default(),
+        timed_out,
+    })
+}
+
+/// Unlimited `run_script_limited`. Returns (exit code, stdout, stderr).
+#[cfg(test)]
+pub fn run_script(
+    exe: &Path,
+    cwd: &Path,
+    args: &[String],
+    granted: &[String],
+    extra: &[(&str, &str)],
+) -> Result<(i32, String, String), String> {
+    let r = run_script_limited(
+        exe,
+        cwd,
+        args,
+        granted,
+        extra,
+        Limits {
+            timeout_s: 0,
+            memory_mb: 0,
+        },
+    )?;
+    Ok((r.code, r.out, r.err))
+}
+
+/// `dng test`: runs test number `index` of a test executable (stdout discarded, as cargo does).
+/// Returns (passed, stderr).
+pub fn run_test(path: &Path, index: usize) -> Result<(bool, String), String> {
+    let out = Command::new(path)
+        .arg(index.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .output()
+        .map_err(|e| format!("không chạy được {}: {e}", path.display()))?;
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    Ok((out.status.success(), err))
+}
+
+/// `dng run --target js`: runs the emitted file with `node` (stdio and env inherited, like `run_exe`).
+pub fn run_node(js: &Path, args: &[String]) -> Result<i32, String> {
+    let status = Command::new("node")
+        .arg(js)
+        .args(args)
+        .status()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "không tìm thấy `node` trong PATH; cài Node.js để chạy đích js (hoặc dùng `dng build --target js`)".to_string(),
+            _ => format!("không chạy được node: {e}"),
+        })?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Runs the user's program with inherited stdio and environment (it is their program, not a
+/// build step, so N2's env_clear does not apply). Returns its exit code.
+pub fn run_exe(path: &Path, args: &[String]) -> Result<i32, String> {
+    let status = Command::new(path)
+        .args(args)
+        .status()
+        .map_err(|e| format!("không chạy được {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return Ok(128 + sig);
+        }
+    }
+    Ok(status.code().unwrap_or(1))
+}
+
+const REGISTRY: &str = "https://registry.npmjs.org";
+const MAX_PKG: u64 = 200 * 1024 * 1024;
+
+fn get_bytes(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let mut resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("tải {url} thất bại: {e}"))?;
+    resp.body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(|e| format!("lỗi khi tải {url}: {e}"))
+}
+
+fn old_path(exe: &Path) -> PathBuf {
+    let mut s = exe.as_os_str().to_owned();
+    s.push(".old");
+    s.into()
+}
+
+/// Removes the `<exe>.old` left by a Windows self-update (called at start-up, errors ignored).
+pub fn cleanup_old_exe() {
+    if cfg!(windows) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = fs::remove_file(old_path(&exe));
+        }
+    }
+}
+
+/// `dng self-update [--check]` against the real npm registry (https only).
+pub fn self_update(check_only: bool) -> Result<(), String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("không xác định được dng đang chạy: {e}"))?;
+    let key = crate::release::PUBLIC_KEY_HEX;
+    self_update_from(
+        REGISTRY,
+        true,
+        key,
+        &exe,
+        env!("CARGO_PKG_VERSION"),
+        check_only,
+    )
+}
+
+/// S14: version check -> download -> sha512 integrity -> Ed25519 signature -> replace `exe`.
+/// Nothing is written unless every check passed. `https_only = false` is for tests only
+/// (no env var or flag reaches it in release code).
+fn self_update_from(
+    base: &str,
+    https_only: bool,
+    pub_hex: &str,
+    exe: &Path,
+    current: &str,
+    check_only: bool,
+) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(https_only)
+        .build()
+        .into();
+    let url = format!(
+        "{base}/@dungeon2k/dng-{}/latest",
+        crate::release::platform()?
+    );
+    let meta: serde_json::Value = serde_json::from_slice(&get_bytes(&agent, &url, 1 << 20)?)
+        .map_err(|e| format!("trả lời của registry không phải JSON: {e}"))?;
+    let field = |v: Option<&serde_json::Value>, what: &str| {
+        v.and_then(|v| v.as_str())
+            .map(String::from)
+            .ok_or(format!("registry thiếu `{what}`"))
+    };
+    let latest = field(meta.get("version"), "version")?;
+    if !crate::release::is_newer(&latest, current)? {
+        println!("dng {current} đã là bản mới nhất");
+        return Ok(());
+    }
+    println!("có bản mới: {latest} (đang chạy {current})");
+    if check_only {
+        return Ok(());
+    }
+    let tarball = field(meta.pointer("/dist/tarball"), "dist.tarball")?;
+    let integrity = field(meta.pointer("/dist/integrity"), "dist.integrity")?;
+    eprintln!("đang tải {tarball}...");
+    let tgz = get_bytes(&agent, &tarball, MAX_PKG)?;
+    let bin = crate::release::open_package(&tgz, &integrity, pub_hex)?;
+    eprintln!("đã kiểm tra checksum và chữ ký số, đang thay binary...");
+    replace_exe(exe, &bin).map_err(|e| format!("không thay được {}: {e}", exe.display()))?;
+    println!("đã cập nhật dng lên {latest}");
+    Ok(())
+}
+
+fn replace_exe(exe: &Path, bin: &[u8]) -> std::io::Result<()> {
+    if cfg!(windows) {
+        // A running exe can be renamed but not overwritten; `<exe>.old` is deleted on the next start.
+        let old = old_path(exe);
+        let _ = fs::remove_file(&old);
+        fs::rename(exe, &old)?;
+        if let Err(e) = fs::write(exe, bin) {
+            let _ = fs::remove_file(exe);
+            let _ = fs::rename(&old, exe);
+            return Err(e);
+        }
+        return Ok(());
+    }
+    let mut tmp = exe.as_os_str().to_owned();
+    tmp.push(format!(".new{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, bin)?;
+    #[cfg(unix)]
+    fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    fs::rename(&tmp, exe).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tgz(entries: &[(&str, tar::EntryType)]) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(vec![], Default::default());
+        let mut b = tar::Builder::new(gz);
+        for (name, kind) in entries {
+            let mut h = tar::Header::new_gnu();
+            // raw name bytes: `set_path` itself refuses `..`
+            h.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+            h.set_entry_type(*kind);
+            h.set_mode(0o644);
+            let data: &[u8] = if kind.is_file() { b"hi" } else { b"" };
+            if kind.is_symlink() {
+                h.set_link_name("../../outside").unwrap();
+            }
+            h.set_size(data.len() as u64);
+            h.set_cksum();
+            b.append(&h, data).unwrap();
+        }
+        b.into_inner().unwrap().finish().unwrap()
+    }
+
+    fn zip_with(names: &[&str]) -> Vec<u8> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for n in names {
+            z.start_file(*n, opts).unwrap();
+            z.write_all(b"hi").unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn extract_refuses_escapes() {
+        use tar::EntryType::{Regular, Symlink};
+        let dir = std::env::temp_dir().join(format!("dng-extract-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let run = |name: &str, bytes: Vec<u8>| {
+            let a = dir.join(name);
+            fs::write(&a, bytes).unwrap();
+            let out = dir.join(format!("{name}.out"));
+            extract(&a, &format!("https://x/{name}"), &out).map(|_| out)
+        };
+        let ok = run("ok.tar.gz", tgz(&[("top/src/a.c", Regular)])).unwrap();
+        assert_eq!(fs::read(ok.join("top/src/a.c")).unwrap(), b"hi");
+        assert!(run("dd.tgz", tgz(&[("top/../../evil.c", Regular)])).is_err());
+        assert!(run("abs.tgz", tgz(&[("/evil.c", Regular)])).is_err());
+        assert!(run("ln.tgz", tgz(&[("top/l", Symlink)])).is_err());
+        let ok = run("ok.zip", zip_with(&["top/a.h"])).unwrap();
+        assert_eq!(fs::read(ok.join("top/a.h")).unwrap(), b"hi");
+        assert!(run("dd.zip", zip_with(&["top/../../evil.c"])).is_err());
+        assert!(run("abs.zip", zip_with(&["/evil.c"])).is_err());
+        assert!(!dir.parent().unwrap().join("evil.c").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn u16le(b: &[u8], at: usize) -> u16 {
+        u16::from_le_bytes([b[at], b[at + 1]])
+    }
+    fn u32le(b: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    }
+
+    /// S16: the linked executables carry the hardening bits. Needs the pinned zig (skipped if absent).
+    #[test]
+    fn hardening_in_headers() {
+        if find_zig(false).is_err() {
+            eprintln!("bỏ qua: chưa cài zig");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("dng-harden-{}", std::process::id()));
+        let env = CEnv::new(&dir, &[]);
+        let src = "#include <string.h>\nint main(int c, char **v) { char b[8]; strcpy(b, c > 5 ? v[0] : \"x\"); return b[0] == 0; }\n";
+        for (name, release) in [
+            ("linux-x64", false),
+            ("linux-arm64", true),
+            ("windows-x64", false),
+            ("windows-x64", true),
+        ] {
+            let t = crate::TARGETS.iter().find(|t| t.name == name).unwrap();
+            let out = dir.join(format!("{name}-{release}"));
+            compile_c(src, &out, t, release, &env, &[]).unwrap();
+            let b = fs::read(&out).unwrap();
+            if t.os == "linux" {
+                assert_eq!(&b[..4], b"\x7fELF");
+                assert_eq!(u16le(&b, 16), 3, "{name}: ET_DYN");
+                let phoff = u32le(&b, 32) as usize;
+                let (phsz, phnum) = (u16le(&b, 54) as usize, u16le(&b, 56) as usize);
+                let ph: Vec<(u32, u32)> = (0..phnum)
+                    .map(|i| (u32le(&b, phoff + i * phsz), u32le(&b, phoff + i * phsz + 4)))
+                    .collect();
+                assert!(ph.iter().any(|p| p.0 == 0x6474e552), "{name}: PT_GNU_RELRO");
+                let stack = ph.iter().find(|p| p.0 == 0x6474e551).expect("PT_GNU_STACK");
+                assert_eq!(stack.1 & 1, 0, "{name}: stack không được có X");
+                assert!(
+                    !ph.iter().any(|p| p.0 == 3),
+                    "{name}: static-pie, không có PT_INTERP"
+                );
+            } else {
+                let pe = u32le(&b, 0x3c) as usize;
+                assert_eq!(&b[pe..pe + 4], b"PE\0\0");
+                let dllch = u16le(&b, pe + 24 + 70);
+                assert_eq!(
+                    dllch & 0x160,
+                    0x160,
+                    "{name}: HIGH_ENTROPY_VA|DYNAMIC_BASE|NX_COMPAT"
+                );
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// glibc targets: dynamic PIE (PT_INTERP) with the same S16 hardening as musl; pinned glibc 2.31.
+    #[test]
+    fn gnu_targets_hardened_and_dynamic() {
+        if find_zig(false).is_err() {
+            eprintln!("bỏ qua: chưa cài zig");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("dng-gnu-{}", std::process::id()));
+        let env = CEnv::new(&dir, &[]);
+        let src = "#include <string.h>\nint main(int c, char **v) { char b[8]; strcpy(b, c > 5 ? v[0] : \"x\"); return b[0] == 0; }\n";
+        for name in ["linux-x64-gnu", "linux-arm64-gnu"] {
+            let t = crate::TARGETS.iter().find(|t| t.name == name).unwrap();
+            assert!(t.triple.ends_with("-linux-gnu.2.31"), "{name}");
+            let out = dir.join(name);
+            compile_c(src, &out, t, false, &env, &[]).unwrap();
+            let b = fs::read(&out).unwrap();
+            assert_eq!(&b[..4], b"\x7fELF");
+            assert_eq!(u16le(&b, 16), 3, "{name}: ET_DYN");
+            let phoff = u32le(&b, 32) as usize;
+            let (phsz, phnum) = (u16le(&b, 54) as usize, u16le(&b, 56) as usize);
+            let ph: Vec<(u32, u32)> = (0..phnum)
+                .map(|i| (u32le(&b, phoff + i * phsz), u32le(&b, phoff + i * phsz + 4)))
+                .collect();
+            assert!(ph.iter().any(|p| p.0 == 0x6474e552), "{name}: PT_GNU_RELRO");
+            let stack = ph.iter().find(|p| p.0 == 0x6474e551).expect("PT_GNU_STACK");
+            assert_eq!(stack.1 & 1, 0, "{name}: stack không được có X");
+            assert!(ph.iter().any(|p| p.0 == 3), "{name}: dynamic, có PT_INTERP");
+            assert!(
+                b.windows(8).any(|w| w == b"libc.so."),
+                "{name}: cần libc.so.6"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod selfupdate_tests {
+    use super::*;
+    use crate::release::bin_name;
+    use crate::release::tests::{integrity, sign_bytes, tgz, TEST_SEED};
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    /// Plain-http fake registry: `.../latest` -> metadata JSON, anything else -> the tarball.
+    fn serve(version: &str, integrity: &str, tgz: Vec<u8>) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let meta = format!(
+            r#"{{"version":"{version}","dist":{{"tarball":"{base}/pkg.tgz","integrity":"{integrity}"}}}}"#
+        );
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut line = String::new();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                r.read_line(&mut line).unwrap();
+                while r.read_line(&mut String::new()).is_ok_and(|n| n > 2) {}
+                let body = if line.contains("/latest") {
+                    meta.as_bytes().to_vec()
+                } else {
+                    tgz.clone()
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(&body);
+            }
+        });
+        base
+    }
+
+    fn pkg(bin: &[u8], seed: &[u8]) -> Vec<u8> {
+        tgz(&[
+            (bin_name(), bin),
+            (&format!("{}.sig", bin_name()), &sign_bytes(seed, bin)),
+        ])
+    }
+
+    fn run(
+        name: &str,
+        ver: &str,
+        tgz: Vec<u8>,
+        integ: Option<String>,
+        check: bool,
+    ) -> (Result<(), String>, Vec<u8>) {
+        let d = std::env::temp_dir().join(format!("dng-su-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let exe = d.join(bin_name());
+        fs::write(&exe, b"OLD").unwrap();
+        let integ = integ.unwrap_or_else(|| integrity(&tgz));
+        let base = serve(ver, &integ, tgz);
+        let key = crate::release::tests::pub_hex(TEST_SEED);
+        let r = self_update_from(&base, false, &key, &exe, "0.1.0", check);
+        let now = fs::read(&exe).unwrap();
+        let _ = fs::remove_dir_all(&d);
+        (r, now)
+    }
+
+    #[test]
+    fn newer_signed_replaces() {
+        let (r, now) = run("ok", "0.2.0", pkg(b"NEW", TEST_SEED), None, false);
+        r.unwrap();
+        assert_eq!(now, b"NEW");
+    }
+
+    #[test]
+    fn check_only_does_not_replace() {
+        let (r, now) = run("chk", "0.2.0", pkg(b"NEW", TEST_SEED), None, true);
+        r.unwrap();
+        assert_eq!(now, b"OLD");
+    }
+
+    #[test]
+    fn bad_signature_refused() {
+        let (r, now) = run("sig", "0.2.0", pkg(b"NEW", &[7; 32]), None, false);
+        assert!(r.unwrap_err().contains("chữ ký"));
+        assert_eq!(now, b"OLD");
+    }
+
+    #[test]
+    fn bad_integrity_refused() {
+        let other = integrity(b"something else");
+        let (r, now) = run("int", "0.2.0", pkg(b"NEW", TEST_SEED), Some(other), false);
+        assert!(r.unwrap_err().contains("SHA-512"));
+        assert_eq!(now, b"OLD");
+    }
+
+    #[test]
+    fn same_version_is_up_to_date() {
+        let (r, now) = run("same", "0.1.0", pkg(b"NEW", TEST_SEED), None, false);
+        r.unwrap();
+        assert_eq!(now, b"OLD");
+    }
+
+    #[test]
+    fn real_registry_is_https_only() {
+        assert!(REGISTRY.starts_with("https://"));
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .https_only(true)
+            .build()
+            .into();
+        // refused before any connection is attempted
+        let err = get_bytes(&agent, "http://127.0.0.1:1/x", 10).unwrap_err();
+        assert!(err.to_lowercase().contains("http"), "{err}");
+    }
+}

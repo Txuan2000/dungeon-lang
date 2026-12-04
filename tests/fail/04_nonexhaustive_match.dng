@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: không đầy đủ
+enum Choice:
+    A
+    B
+
+fn main():
+    match A:
+        A => print("a")

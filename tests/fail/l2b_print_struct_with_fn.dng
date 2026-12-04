@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: không in được
+struct Hook:
+    name: str
+    cb: fn(int) -> int
+
+fn main():
+    let h = Hook(name="a", cb=fn(x: int): x)
+    print(h)

@@ -1,0 +1,26 @@
+trait Greeting:
+    fn greeting(self) -> str:
+        return "xin chào"
+    fn title(self) -> str
+
+struct DefaultGreeting:
+    name: str
+
+struct CustomGreeting:
+    name: str
+
+impl Greeting for DefaultGreeting:
+    fn title(self) -> str:
+        return self.name
+
+impl Greeting for CustomGreeting:
+    fn greeting(self) -> str:
+        return "chào riêng"
+    fn title(self) -> str:
+        return self.name
+
+fn main():
+    let a = DefaultGreeting(name="Lan")
+    let b = CustomGreeting(name="Minh")
+    print(a.greeting())
+    print(b.greeting())

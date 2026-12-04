@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: không dùng được cho kiểu `fn(int) -> int`
+fn make(n: int) -> fn(int) -> int:
+    return fn(x: int): x + n
+
+fn main():
+    let a = make(1)
+    let b = make(2)
+    print(a == b)

@@ -1,0 +1,20 @@
+# expect-error-line: 19
+# hint: mơ hồ
+trait Conv[T]:
+    fn conv(self) -> T
+
+struct Meters:
+    v: int
+
+impl Conv[int] for Meters:
+    fn conv(self) -> int:
+        return self.v
+
+impl Conv[str] for Meters:
+    fn conv(self) -> str:
+        return f"{self.v}m"
+
+fn main():
+    let m = Meters(v=2)
+    let n: int = m.conv()
+    print(n)

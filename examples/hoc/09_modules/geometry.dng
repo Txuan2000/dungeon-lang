@@ -1,0 +1,11 @@
+# Module người dùng: file geometry.dng cạnh main.dng
+struct Point:
+    x: int
+    y: int
+
+impl Point:
+    fn manhattan(self) -> int:
+        return self.x.abs() + self.y.abs()
+
+fn origin() -> Point:
+    return Point(x=0, y=0)

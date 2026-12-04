@@ -1,0 +1,12 @@
+[package]
+name    = "first_game"
+version = "0.1.0"
+
+[deps]
+json = "1.2"
+
+[c-deps]          # tải mã nguồn, build bằng zig cc cho đúng target
+raylib = { git = "https://github.com/raysan5/raylib", tag = "5.0" }
+
+# [host-deps]     # bật thì project không còn cross-compile được
+# python = ">=3.10"

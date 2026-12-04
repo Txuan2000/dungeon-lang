@@ -1,0 +1,30 @@
+# Hàm, tham số có tên, đệ quy, giá trị cuối hàm
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn factorial(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * factorial(n - 1)
+
+fn greet(name: str, greeting: str):
+    print(f"{greeting}, {name}!")
+
+fn sign(n: int) -> str:
+    if n < 0:
+        return "âm"
+    elif n == 0:
+        return "không"
+    else:
+        return "dương"
+
+fn main():
+    print(add(2, 3))
+    print(factorial(10))
+    greet("Lan", "Chào")
+    for i in range(1, 4):
+        print(i, sign(i - 2))
+    var n = 0
+    while n < 3:
+        n += 1
+    print(n)

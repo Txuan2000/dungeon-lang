@@ -1,0 +1,40 @@
+## Số ngẫu nhiên: bộ sinh của hệ điều hành cho bí mật, và bộ sinh tất định `Rng` cho mô phỏng / test.
+
+## Số nguyên đều trong `[lo, hi]` từ bộ sinh an toàn của hệ điều hành; `lo > hi` gây panic.
+@extern("dng_random_secure_int")
+fn secure_int(lo: int, hi: int) -> int   # uniform in [lo, hi] from the OS CSPRNG; lo > hi panics
+
+## Điền `n` byte ngẫu nhiên an toàn vào `buf` (phải rỗng); `n <= 0` để rỗng.
+@extern("dng_random_fill")
+fn fill_secure(buf: inout list[u8], n: int)   # buf must be empty; n <= 0 leaves it empty
+
+## List `n` byte ngẫu nhiên an toàn.
+fn secure_bytes(n: int) -> list[u8]:
+    var out: list[u8] = []
+    fill_secure(out, n)
+    return out
+
+## @internal
+@extern("dng_rng_int")
+fn rng_int(state: inout int, lo: int, hi: int) -> int
+
+## @internal
+@extern("dng_rng_float")
+fn rng_float(state: inout int) -> float
+
+## Bộ sinh splitmix64 tất định. KHÔNG an toàn mật mã: dùng `secure_int` / `secure_bytes` cho bí mật.
+struct Rng:
+    state: int
+
+## Tạo `Rng` từ hạt giống; cùng hạt giống cho cùng dãy số.
+fn rng(seed: int) -> Rng:
+    return Rng(state=seed)
+
+impl Rng:
+    ## Số nguyên kế tiếp trong `[lo, hi]`.
+    fn next_int(inout self, lo: int, hi: int) -> int:
+        return rng_int(self.state, lo, hi)
+
+    ## Số thực kế tiếp trong `[0, 1)`.
+    fn next_float(inout self) -> float:
+        return rng_float(self.state)

@@ -1,0 +1,8 @@
+[package]
+name = "ffi_vec_struct"
+version = "0.1.0"
+
+[c-deps.vec]
+path = "csrc"
+include = ["."]
+sources = ["vec2.c"]

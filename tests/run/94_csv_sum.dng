@@ -1,0 +1,40 @@
+# CSV column sum: header row names the columns; rows with a bad cell are reported and skipped.
+
+fn column(header: str, name: str) -> Option[int]:
+    let names = header.split(",")
+    var i = 0
+    while i < names.len():
+        if names[i].trim() == name:
+            return Some(i)
+        i += 1
+    return None
+
+fn main():
+    let data = "item,qty,price\nbolt,10,0.25\nnut,25,0.1\nwasher,2,n/a\ngear,3,12.5\n\nspring,7"
+    let lines = data.lines()
+    let want = "price"
+    match column(lines[0], want):
+        None => print(f"no column {want}")
+        Some(col) =>
+            var sum = 0.0
+            var rows = 0
+            var skipped = 0
+            var k = 1
+            while k < lines.len():
+                let line = lines[k]
+                k += 1
+                if line.trim() == "":
+                    continue
+                let cells = line.split(",")
+                if col >= cells.len():
+                    skipped += 1
+                    print(f"line {k}: missing column")
+                    continue
+                match cells[col].trim().parse_float():
+                    Some(x) =>
+                        sum += x
+                        rows += 1
+                    None =>
+                        skipped += 1
+                        print(f"line {k}: bad number")
+            print(f"{want}: sum={sum:.2} rows={rows} skipped={skipped}")

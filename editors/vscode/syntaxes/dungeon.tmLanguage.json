@@ -1,0 +1,312 @@
+{
+    "scopeName": "source.dungeon",
+    "name": "Dungeon",
+    "patterns": [
+        {
+            "include": "#lambda-keyword"
+        },
+        {
+            "include": "#function-declaration"
+        },
+        {
+            "include": "#type-declaration"
+        },
+        {
+            "include": "#comment"
+        },
+        {
+            "include": "#attribute"
+        },
+        {
+            "include": "#f-string"
+        },
+        {
+            "include": "#string"
+        },
+        {
+            "include": "#character"
+        },
+        {
+            "include": "#invalid-escape"
+        },
+        {
+            "include": "#number"
+        },
+        {
+            "include": "#constant"
+        },
+        {
+            "include": "#builtin-type"
+        },
+        {
+            "include": "#const-keyword"
+        },
+        {
+            "include": "#import-c"
+        },
+        {
+            "include": "#keyword"
+        },
+        {
+            "include": "#operator"
+        },
+        {
+            "include": "#constant-variant"
+        },
+        {
+            "include": "#self"
+        },
+        {
+            "include": "#thread-function"
+        },
+        {
+            "include": "#builtin-function"
+        },
+        {
+            "include": "#function-call"
+        },
+        {
+            "include": "#capitalized-identifier"
+        }
+    ],
+    "repository": {
+        "comment": {
+            "name": "comment.line.number-sign.dungeon",
+            "match": "#.*$"
+        },
+        "function-declaration": {
+            "match": "\\b(fn)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+            "captures": {
+                "1": {
+                    "name": "storage.type.function.dungeon"
+                },
+                "2": {
+                    "name": "entity.name.function.dungeon"
+                }
+            }
+        },
+        "lambda-keyword": {
+            "name": "storage.type.function.dungeon",
+            "match": "\\bfn(?=\\s*\\()"
+        },
+        "type-declaration": {
+            "match": "\\b(struct|enum|trait|impl)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+            "captures": {
+                "1": {
+                    "name": "storage.type.dungeon"
+                },
+                "2": {
+                    "name": "entity.name.type.dungeon"
+                }
+            }
+        },
+        "attribute": {
+            "match": "@(?:safe|c_type|c_partial|extern|test)|@[\\p{L}_][\\p{L}\\p{N}_]*",
+            "name": "entity.other.attribute-name.dungeon"
+        },
+        "f-string": {
+            "name": "string.quoted.double.dungeon",
+            "begin": "\\bf\"",
+            "end": "\"",
+            "beginCaptures": {
+                "0": {
+                    "name": "punctuation.definition.string.begin.dungeon"
+                }
+            },
+            "endCaptures": {
+                "0": {
+                    "name": "punctuation.definition.string.end.dungeon"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#escape"
+                },
+                {
+                    "include": "#invalid-escape"
+                },
+                {
+                    "name": "constant.character.escape.dungeon",
+                    "match": "\\{\\{|\\}\\}"
+                },
+                {
+                    "begin": "\\{",
+                    "end": "\\}",
+                    "name": "meta.interpolation.dungeon",
+                    "contentName": "source.dungeon",
+                    "beginCaptures": {
+                        "0": {
+                            "name": "punctuation.section.interpolation.begin.dungeon"
+                        }
+                    },
+                    "endCaptures": {
+                        "0": {
+                            "name": "punctuation.section.interpolation.end.dungeon"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "include": "$self"
+                        }
+                    ]
+                }
+            ]
+        },
+        "string": {
+            "name": "string.quoted.double.dungeon",
+            "begin": "\"",
+            "end": "\"",
+            "beginCaptures": {
+                "0": {
+                    "name": "punctuation.definition.string.begin.dungeon"
+                }
+            },
+            "endCaptures": {
+                "0": {
+                    "name": "punctuation.definition.string.end.dungeon"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#escape"
+                },
+                {
+                    "include": "#invalid-escape"
+                }
+            ]
+        },
+        "escape": {
+            "name": "constant.character.escape.dungeon",
+            "match": "\\\\(?:[nt\\\\\\\"'0]|u\\{[0-9A-Fa-f]{1,6}\\})"
+        },
+        "invalid-escape": {
+            "name": "invalid.illegal.escape.dungeon",
+            "match": "\\\\(?![nt\\\\\\\"'0]|u\\{[0-9A-Fa-f]{1,6}\\})[^\\n]?"
+        },
+        "character": {
+            "name": "string.quoted.single.dungeon",
+            "match": "'(?:[^'\\\\\\n]|\\\\(?:[nt\\\\\\\"'0]|u\\{[0-9A-Fa-f]{1,6}\\}))'"
+        },
+        "number": {
+            "patterns": [
+                {
+                    "name": "constant.numeric.integer.hexadecimal.dungeon",
+                    "match": "\\b0[xX][0-9A-Fa-f](?:_?[0-9A-Fa-f])*\\b"
+                },
+                {
+                    "name": "constant.numeric.integer.binary.dungeon",
+                    "match": "\\b0[bB][01](?:_?[01])*\\b"
+                },
+                {
+                    "name": "constant.numeric.float.dungeon",
+                    "match": "\\b(?:[0-9](?:_?[0-9])*)?\\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?\\b|\\b[0-9](?:_?[0-9])*[eE][+-]?[0-9](?:_?[0-9])*\\b"
+                },
+                {
+                    "name": "constant.numeric.integer.decimal.dungeon",
+                    "match": "\\b[0-9](?:_?[0-9])*\\b"
+                }
+            ]
+        },
+        "constant": {
+            "name": "constant.language.dungeon",
+            "match": "\\b(?:true|false)\\b"
+        },
+        "constant-variant": {
+            "name": "support.constant.dungeon",
+            "match": "\\b(?:Some|None|Ok|Err)\\b"
+        },
+        "builtin-type": {
+            "name": "support.type.dungeon",
+            "match": "\\b(?:int|i8|i16|i32|i64|u8|u16|u32|u64|float|f32|bool|char|str|list|dict|Option|Result|Rc|Arc|ptr)\\b"
+        },
+        "const-keyword": {
+            "name": "storage.modifier.dungeon",
+            "match": "^\\s*const\\b"
+        },
+        "import-c": {
+            "name": "keyword.control.import.dungeon",
+            "match": "\\bimport\\s+(c)(?=\\s+\")",
+            "captures": {
+                "1": {
+                    "name": "keyword.control.import.dungeon"
+                }
+            }
+        },
+        "keyword": {
+            "patterns": [
+                {
+                    "name": "storage.type.dungeon",
+                    "match": "\\b(?:fn|let|var|struct|enum|trait|impl)\\b"
+                },
+                {
+                    "name": "storage.modifier.dungeon",
+                    "match": "\\b(?:inout|owned|ref|unsafe|async)\\b"
+                },
+                {
+                    "name": "keyword.control.dungeon",
+                    "match": "\\b(?:return|for|in|while|break|continue|if|elif|else|match|await)\\b"
+                },
+                {
+                    "name": "keyword.control.directive.dungeon",
+                    "match": "\\bwhen\\b"
+                },
+                {
+                    "name": "keyword.control.import.dungeon",
+                    "match": "\\b(?:import|as)\\b"
+                },
+                {
+                    "name": "keyword.operator.logical.dungeon",
+                    "match": "\\b(?:and|or|not)\\b"
+                }
+            ]
+        },
+        "operator": {
+            "patterns": [
+                {
+                    "name": "keyword.operator.arrow.dungeon",
+                    "match": "=>|->"
+                },
+                {
+                    "name": "keyword.operator.bitwise.dungeon",
+                    "match": "<<|>>|\\^|&|\\|"
+                },
+                {
+                    "name": "keyword.operator.comparison.dungeon",
+                    "match": "==|!=|<=|>=|<|>"
+                },
+                {
+                    "name": "keyword.operator.assignment.dungeon",
+                    "match": "\\+=|-=|\\*=|/=|%=|="
+                },
+                {
+                    "name": "keyword.operator.arithmetic.dungeon",
+                    "match": "[+*/%\\-]"
+                },
+                {
+                    "name": "keyword.operator.error-propagation.dungeon",
+                    "match": "\\?"
+                }
+            ]
+        },
+        "self": {
+            "name": "variable.language.self.dungeon",
+            "match": "\\bself\\b"
+        },
+        "builtin-function": {
+            "name": "support.function.builtin.dungeon",
+            "match": "\\b(?:print|panic|range|null_ptr|assert|assert_eq)(?=\\()"
+        },
+        "thread-function": {
+            "name": "support.function.builtin.dungeon",
+            "match": "(?<=\\.)(?:scope|spawn|join|channel|send|recv|try_recv)(?=\\s*\\()"
+        },
+        "function-call": {
+            "name": "entity.name.function.call.dungeon",
+            "match": "(?<![\\p{L}\\p{N}_])(?!fn\\b|let\\b|var\\b|struct\\b|enum\\b|trait\\b|impl\\b|inout\\b|owned\\b|ref\\b|unsafe\\b|async\\b|return\\b|for\\b|in\\b|while\\b|break\\b|continue\\b|if\\b|elif\\b|else\\b|match\\b|await\\b|when\\b|import\\b|as\\b|and\\b|or\\b|not\\b)[\\p{L}_][\\p{L}\\p{N}_]*(?=\\()"
+        },
+        "capitalized-identifier": {
+            "name": "entity.name.type.dungeon",
+            "match": "\\b\\p{Lu}[\\p{L}\\p{N}_]*\\b"
+        }
+    }
+}

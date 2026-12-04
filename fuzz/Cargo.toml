@@ -1,0 +1,29 @@
+[package]
+name = "dng-fuzz"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dng-parse = { path = "../crates/dng-parse" }
+dng-ast = { path = "../crates/dng-ast" }
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_indent"
+path = "fuzz_targets/parse_indent.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

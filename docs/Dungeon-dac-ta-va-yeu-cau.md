@@ -1,0 +1,467 @@
+# Dungeon (dng) — Đặc tả & Yêu cầu ngôn ngữ
+
+Cập nhật: 01/12/2026 · Tác giả: Dung
+
+## 1. Tổng quan
+
+Dungeon là ngôn ngữ lập trình biên dịch, viết gọn như Python, chạy nhanh như Rust, và toàn bộ bộ công cụ nằm trong một file thực thi như Go.
+
+| Mục | Giá trị |
+| --- | --- |
+| Tên | Dungeon |
+| Viết tắt / tên lệnh | `dng` |
+| Phần mở rộng file | `.dng` |
+| File cấu hình | `dng.toml`, `dng.lock` |
+| Thư mục dữ liệu | `~/.dng/` (toolchain, cache) |
+| Ngôn ngữ viết compiler | Rust |
+
+**Bốn mục tiêu chính:**
+
+1. **Viết gọn như Python:** cú pháp thụt lề, ít ký hiệu, kiểu được suy luận trong thân hàm.
+2. **Output tối ưu như Rust:** biên dịch ra mã máy, không GC, an toàn bộ nhớ nhờ ownership.
+3. **Toolchain gọn như Go:** một binary `dng` chứa compiler, linker, thư viện chuẩn, formatter, test runner, package manager và LSP. Cross-compile chỉ bằng một cờ `--target`.
+4. **Tích hợp được thư viện C/C++, Rust và Python.**
+
+**Phạm vi sử dụng:** ngôn ngữ dùng thật để làm game và tool; về sau là framework web kiểu Angular/SvelteKit.
+
+## 2. Nguyên tắc thiết kế
+
+Mọi quyết định thiết kế được đối chiếu với sáu nguyên tắc sau; khi hai nguyên tắc xung đột, nguyên tắc đứng trước thắng.
+
+1. **Không phụ thuộc máy host.** Kết quả build chỉ phụ thuộc mã nguồn, `dng.toml`/`dng.lock`, phiên bản `dng` và những gì `dng` tự tải về có ghim hash (mục 8).
+2. **An toàn bộ nhớ mặc định, không cần ghi lifetime.** Ownership kiểu Rust, nhưng thể hiện qua quy ước tham số thay vì chú thích kiểu (mục 4).
+3. **Code gọn hơn Rust.** Ưu tiên ít ký hiệu, thụt lề thay cho ngoặc nhọn, suy luận kiểu cục bộ.
+4. **Một binary, một lệnh.** Mọi thao tác thường ngày (`run`, `build`, `test`, `fmt`, `add`) đi qua `dng`, không cần công cụ ngoài.
+5. **Cross-compile là tính năng hạng nhất.** Mọi target được hỗ trợ build được từ mọi host.
+6. **Lối thoát phải tường minh.** Code không an toàn (`unsafe`) và phụ thuộc host (`[host-deps]`) được phép, nhưng luôn hiện rõ trong code hoặc cấu hình.
+
+## 3. Cú pháp
+
+Cú pháp dựa trên thụt lề như Python, với từ khóa và cấu trúc dữ liệu mượn từ Rust. Đây là bản nháp, các từ khóa còn có thể đổi.
+
+| Thành phần | Cú pháp đề xuất | Ghi chú |
+| --- | --- | --- |
+| Khối lệnh | Thụt lề + dấu `:` | Không dùng `{}` |
+| Hàm | `fn name(a: T) -> R:` | Kiểu tham số và trả về bắt buộc |
+| Biến bất biến | `let x = 1` | Mặc định |
+| Biến thay đổi được | `var x = 1` | |
+| Struct | `struct Player:` + các trường | |
+| Enum (sum type) | `enum Shape:` + các biến thể | Có dữ liệu kèm như Rust |
+| Pattern matching | `match x:` + `Pattern => ...` | Kiểm tra đủ mọi trường hợp |
+| Chuỗi định dạng | `f"{name}: {hp}"` | |
+| Biên dịch có điều kiện | `when os == "linux":` | Đánh giá lúc biên dịch |
+| Import | `import std.fs`, `import c "x.h"` | Xem mục 10 |
+
+Ví dụ một chương trình đầy đủ:
+
+```dng
+import std.fs
+
+struct Player:
+    name: str
+    hp: int
+
+enum Command:
+    Heal(int)
+    Rename(str)
+    Quit
+
+fn heal(p: inout Player, amount: int):
+    p.hp += amount
+
+fn show(p: Player):
+    print(f"{p.name}: {p.hp}")
+
+fn load(path: str) -> Result[str, fs.Error]:
+    let data = fs.read_text(path)?
+    return Ok(data)
+
+fn main():
+    var hero = Player(name="Dung", hp=10)
+    heal(hero, 5)
+    show(hero)
+
+    match load("save.dat"):
+        Ok(data) => print(data)
+        Err(e)   => print("lỗi:", e)
+```
+
+## 4. Mô hình bộ nhớ
+
+Dungeon dùng ownership kiểu Rust nhưng không có lifetime: quyền mượn được khai báo bằng quy ước truyền tham số, theo hướng của Mojo và Hylo.
+
+| Quy ước | Tương đương Rust | Ý nghĩa |
+| --- | --- | --- |
+| (mặc định) | `&T` | Mượn chỉ đọc |
+| `inout` | `&mut T` | Mượn để sửa, độc quyền trong lúc gọi |
+| `owned` | `T` (move) | Nhận quyền sở hữu, biến gốc không dùng được nữa |
+
+**Quy tắc cốt lõi:**
+
+- Reference không được lưu vào struct thường. Ngoại lệ duy nhất là ref struct: được chứa reference nhưng chỉ sống trên stack, không đưa vào list, không chuyển sang thread khác. Hàm có đúng một tham số reference được phép trả về reference, compiler tự gắn kết quả với tham số đó. Không bao giờ có cú pháp lifetime.
+- Kiểm tra dùng sau khi move và kiểm tra mượn trùng `inout` diễn ra lúc biên dịch.
+- Khi cần chia sẻ thật sự, dùng `Rc[T]`/`Arc[T]` một cách tường minh.
+- Giải phóng bộ nhớ tự động khi biến ra khỏi phạm vi (RAII, như `Drop` của Rust).
+- Không có GC. Thao tác con trỏ thô chỉ được phép trong khối `unsafe:`.
+
+Cách này bao được phần lớn nhu cầu thực tế, và borrow checker đơn giản hơn nhiều so với NLL/Polonius của Rust.
+
+## 5. Hệ kiểu
+
+Kiểu tĩnh, kiểm tra hoàn toàn lúc biên dịch. Chữ ký hàm phải ghi kiểu, còn trong thân hàm thì kiểu được suy luận.
+
+- **Kiểu nguyên thủy:** `int` (64-bit mặc định), `i8`…`i64`, `u8`…`u64`, `float`, `f32`, `bool`, `str`, `char`.
+- **Kiểu dữ liệu:** `struct`, `enum` có dữ liệu kèm, tuple, `list[T]`, `dict[K, V]`.
+- **Generic:** `fn max[T: Ord](a: T, b: T) -> T:`. Bản cài đặt sinh mã riêng cho từng kiểu (monomorphization) như Rust.
+- **Trait:** khai báo hành vi chung; struct cài đặt trait bằng `impl Trait for Type:`.
+- **Không có `null`:** dùng `Option[T]` (`Some(x)` / `None`).
+- **Xử lý lỗi:** `Result[T, E]` với toán tử `?` để trả lỗi lên trên. Không có exception.
+- **`match` phải đủ mọi trường hợp**, nếu thiếu thì compiler báo lỗi.
+
+**Concurrency:** hai lớp. Thread hệ điều hành + `channel` với `std.thread.scope` cho việc nặng CPU; thread trong scope được mượn biến của hàm cha. Sau đó là `async fn`/`await` theo structured concurrency cho I/O và web; trên `wasm32`, `await` dịch sang Promise. Không có green thread.
+
+```dng
+fn sum_parallel(xs: list[int]) -> int:
+    let (left, right) = xs.split_half()
+    thread.scope(fn(s):
+        let a = s.spawn(fn(): sum(left))
+        let b = s.spawn(fn(): sum(right))
+        return a.join() + b.join()
+    )
+```
+
+## 6. Backend và chế độ build
+
+Dungeon có hai chế độ build: Cranelift cho debug để biên dịch tức thì, và sinh ra C rồi dùng `zig cc` cho release để có tối ưu ngang LLVM/GCC.
+
+| Chế độ | Lệnh | Backend | Ưu tiên |
+| --- | --- | --- | --- |
+| Debug | `dng run`, `dng build` | Cranelift, nhúng sẵn trong binary | Tốc độ biên dịch, không phụ thuộc gì |
+| Release | `dng build --release` | Sinh ra C, rồi gọi `zig cc` | Tốc độ chạy của chương trình |
+
+- Cranelift sinh mã x86_64, aarch64, riscv64. Linker tự viết bằng crate `object`.
+- `zig cc` được tự tải về `~/.dng/toolchain/` ở lần build release đầu tiên, với phiên bản và hash SHA-256 ghim cứng theo phiên bản `dng`.
+- Giai đoạn 1 chỉ dùng backend sinh C để sớm có ngôn ngữ chạy được. Cranelift được thêm ở giai đoạn 4.
+
+## 7. Cross-compile
+
+Mọi target được chọn bằng một cờ, từ bất kỳ máy host nào: `dng build --target linux-arm64`. Lệnh `dng targets` liệt kê các target được hỗ trợ.
+
+| Target | Độ khó | Ghi chú |
+| --- | --- | --- |
+| Linux x64 / arm64 / riscv64 | Dễ | Link tĩnh, gọi syscall trực tiếp hoặc dùng musl |
+| WebAssembly (`wasm32`) | Dễ | Chỉ có ở chế độ release (sinh C + `zig cc`) |
+| Windows x64 / arm64 | Vừa | Tự sinh import stub cho `kernel32`/`ucrt`, không cần Visual Studio |
+| macOS arm64 / x64 | Vừa | Cần ký ad-hoc để chạy được trên Apple Silicon |
+| Nhúng, không OS | Vừa | Chế độ `--no-std` |
+| Android / iOS | Khó | Cần NDK/SDK, làm sau cùng |
+
+**Thư viện chuẩn chia lớp theo target** bằng `when os == ...`, nên code người dùng chỉ gọi `std.os` mà không phải tự rẽ nhánh.
+
+**Thư viện C được build từ mã nguồn cho đúng target** bằng `zig cc`, không lấy bản có sẵn trên máy. Đây là điều kiện để cross-compile có FFI C vẫn dễ như Go.
+
+Hai giới hạn chấp nhận: gọi Python luôn cần `libpython` của máy đích; thư viện Rust hoặc C++ đã build sẵn chỉ dùng được cho đúng target đã build.
+
+**Web:** `wasm32` là target web đầu tiên, đủ cho game và tool chạy trong trình duyệt. Khi làm framework web sẽ thêm target `js` (backend sinh JavaScript) cho tầng UI; logic nặng vẫn chạy bằng wasm.
+
+## 8. Nguyên tắc không phụ thuộc máy host
+
+Kết quả của `dng build --target X` chỉ được phụ thuộc vào danh sách cho phép; mọi thứ khác trên máy bị coi như không tồn tại.
+
+| Được phép | Không được phép |
+| --- | --- |
+| Mã nguồn của project | `gcc`, `clang`, `ld`, `link.exe` trong PATH |
+| `dng.toml` + `dng.lock` | `/usr/include`, `/usr/lib`, Windows SDK, Xcode |
+| Binary `dng` (phiên bản cụ thể) | `pkg-config`, `cmake`, `make` |
+| Những gì `dng` tự tải, ghim phiên bản và hash | Biến môi trường `CC`, `CFLAGS`, `LIBRARY_PATH` |
+| | Python cài trên máy; phiên bản OS, locale, múi giờ, giờ hệ thống |
+
+**Cách ép trong code compiler:**
+
+- Mọi truy cập ra bên ngoài chỉ nằm trong module `src/toolchain.rs`. Mọi lệnh con chạy với `env_clear()`.
+- CI chặn `Command::new` và `env::var` nằm ngoài module đó.
+- Output không nhúng thời gian build hay đường dẫn tuyệt đối (reproducible build).
+
+**Cách kiểm chứng:**
+
+- CI chạy `dng` trong container `FROM scratch` (chỉ thêm chứng chỉ CA) và build cho mọi target.
+- Build cùng project trên runner Linux và Windows, so sánh hash file output; phải giống nhau từng byte.
+
+**Lối thoát:** khai báo `[host-deps]` trong `dng.toml` cho SDK độc quyền, Python, driver GPU. Khi đó `dng` cảnh báo project không còn cross-compile được.
+
+## 9. Toolchain một binary
+
+Toàn bộ công cụ nằm trong file `dng`. Thư viện chuẩn và runtime được nhúng bằng `include_str!`/`include_bytes!`.
+
+| Lệnh | Chức năng |
+| --- | --- |
+| `dng new <tên>` | Tạo project mới |
+| `dng run [file.dng]` | Biên dịch debug và chạy ngay |
+| `dng build [--release] [--target X]` | Biên dịch ra file thực thi |
+| `dng test` | Chạy test |
+| `dng fmt` | Định dạng code theo một chuẩn duy nhất, không có tuỳ chọn |
+| `dng add <gói>` | Thêm thư viện vào `dng.toml` |
+| `dng targets` | Liệt kê các target được hỗ trợ |
+| `dng lsp` | Chạy language server cho VS Code và các editor khác |
+
+Cài đặt = tải một file về và đặt vào PATH. Không có bước cài đặt thứ hai.
+
+## 10. Tích hợp thư viện ngoài (FFI)
+
+Mọi giao tiếp với ngôn ngữ khác đi qua C ABI. FFI C là nền tảng và được làm trước; Rust và C++ đều quy về C.
+
+| Nguồn | Độ khó | Cách làm |
+| --- | --- | --- |
+| C | Dễ | Đọc header `.h` để tự sinh binding, gọi qua C ABI |
+| Rust | Vừa | Rust không có ABI ổn định; dùng hàm `extern "C"` + header do `cbindgen` sinh ra |
+| C++ | Khó | Wrapper `extern "C"`, hoặc chỉ hỗ trợ một tập con |
+| Python gọi Dungeon | Vừa | Xuất module `.so`/`.pyd` theo C API của Python (giống PyO3) |
+| Dungeon gọi Python | Vừa | Nạp `libpython` lúc chạy; cần khai báo `[host-deps]` |
+
+```dng
+import c "raylib.h"           # tự sinh binding từ header C
+import rust "mycrate"         # qua header do cbindgen sinh ra
+import py "numpy" as np       # nạp libpython lúc chạy
+
+@export_python                # biên dịch thành module Python
+fn fast_sum(xs: list[float]) -> float:
+    ...
+```
+
+## 11. Package và cấu hình
+
+Mỗi project có một `dng.toml` do người viết và một `dng.lock` do `dng` sinh ra, ghi phiên bản và hash chính xác của từng gói.
+
+```toml
+[package]
+name    = "first_game"
+version = "0.1.0"
+
+[deps]
+json = "1.2"
+
+[c-deps]          # tải mã nguồn, build bằng zig cc cho đúng target
+sdl2   = { git = "https://github.com/libsdl-org/SDL", tag = "release-2.30.0" }
+sqlite = { url = "https://sqlite.org/.../sqlite-amalgamation.zip" }
+
+[host-deps]       # lối thoát: project không còn cross-compile được
+python = ">=3.10"
+```
+
+- Gói được lưu trong `~/.dng/cache/` theo hash nội dung.
+- Toolchain phụ (Zig) nằm trong `~/.dng/toolchain/`, kiểm tra hash trước mỗi lần dùng.
+
+## 12. Kiến trúc compiler
+
+Compiler viết bằng Rust, gồm một frontend chung đến IR và hai backend tách biệt cho debug và release.
+
+```
+Mã nguồn .dng ──▶ Lexer ──▶ Parser ──▶ Kiểm tra kiểu
+(+ stdlib)       (INDENT/   (tạo AST)  (ownership, borrow)
+                  DEDENT)                     │
+                                              ▼
+                                       IR trung gian
+                                  (dùng chung cho 2 backend)
+                          ┌───────────────────┴───────────────────┐
+                          ▼                                       ▼
+          Debug · dng run, dng build             Release · dng build --release
+          Cranelift ──▶ Linker tự viết           Sinh mã C ──▶ zig cc
+          (x64, arm64,   (ELF, PE, Mach-O)       (tối ưu qua   (tự tải,
+           riscv64)                                LLVM)         ghim hash)
+                          └───────────────────┬───────────────────┘
+                                              ▼
+                                File thực thi cho target
+                             (một file, không phụ thuộc host)
+```
+
+Mọi bước đến IR dùng chung; chỉ backend khác nhau. Mọi truy cập ra bên ngoài (tải Zig, gọi `zig cc`, đọc cache) chỉ nằm trong `src/toolchain.rs`.
+
+| Việc | Crate Rust đề xuất |
+| --- | --- |
+| Lexer | `logos`, hoặc tự viết để xử lý INDENT/DEDENT |
+| Parser | Tự viết parser đệ quy để kiểm soát thông báo lỗi |
+| Thông báo lỗi | `ariadne` hoặc `miette` |
+| Backend debug | `cranelift-codegen`, `cranelift-object` |
+| Ghi file ELF/PE/Mach-O | `object` |
+| Language server | `tower-lsp` |
+
+## 13. Lộ trình
+
+Sáu giai đoạn, mỗi giai đoạn kết thúc bằng một mốc chạy được. Nguyên tắc không phụ thuộc host áp dụng ngay từ giai đoạn 1.
+
+1. **Lõi ngôn ngữ.** Lexer hiểu thụt lề, parser ra AST, kiểu cơ bản, hàm, `struct`, `enum`, `match`; backend sinh C.
+    - Mốc: `dng run fizzbuzz.dng` chạy đúng.
+2. **Hệ kiểu.** Generic, trait, suy luận kiểu cục bộ, `Option`/`Result`, `?`, quy ước `inout`/`owned`, kiểm tra ownership, ref struct.
+    - Mốc: compiler báo lỗi khi dùng biến sau khi move.
+3. **FFI C.** `import c "x.h"`, build C deps từ mã nguồn bằng `zig cc`.
+    - Mốc: một game nhỏ dùng SDL2 hoặc raylib.
+4. **Toolchain một binary.** `build`/`test`/`fmt`/`targets`, Cranelift cho debug, linker tự viết (ELF trước), nhúng stdlib, thread.scope + channel.
+    - Mốc: CI build trong container `FROM scratch` cho Linux x64 và arm64.
+5. **Trải nghiệm lập trình.** `@export_python`, `dng lsp`, thông báo lỗi dễ đọc, package manager, async/await.
+    - Mốc: gọi một hàm Dungeon từ Python; có gợi ý code trong VS Code.
+6. **Mở rộng.** Rust qua cbindgen, gọi Python, C++ tập con, Windows/macOS bằng backend tự viết, backend sinh JS cho tầng UI web, các pass tối ưu riêng trên IR.
+    - Mốc: cùng một project build giống từng byte trên host Linux và Windows.
+
+## 14. Danh sách yêu cầu
+
+Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột Giai đoạn khớp với mục 13.
+
+| Mã | Yêu cầu | Giai đoạn |
+| --- | --- | --- |
+| F1 | Cú pháp thụt lề, file `.dng` | 1 |
+| F2 | `struct`, `enum` có dữ liệu, `match` đủ trường hợp | 1 |
+| F3 | Kiểu tĩnh, suy luận cục bộ, generic, trait | 2 |
+| F4 | `Option`, `Result`, toán tử `?`, không có `null` và exception | 2 |
+| F5 | Ownership với quy ước mặc định/`inout`/`owned`, không cú pháp lifetime | 2 |
+| F14 | `ref struct` chỉ sống trên stack, suy luận lifetime cho hàm một tham số reference | 2 |
+| F6 | `import c "x.h"` tự sinh binding | 3 |
+| F7 | `[c-deps]` build từ mã nguồn cho đúng target | 3 |
+| F8 | Lệnh `new`, `run`, `build`, `test`, `fmt`, `add`, `targets` | 4 |
+| F9 | `--target` cho Linux x64/arm64/riscv64 | 4 |
+| F15 | `std.thread.scope` + `channel` | 4 |
+| F10 | `@export_python` xuất module Python | 5 |
+| F11 | `dng lsp` cho VS Code | 5 |
+| F16 | `async fn`/`await`, structured concurrency; `await` dịch sang Promise trên wasm | 5 |
+| F12 | `--target` cho Windows, macOS, wasm32 | 6 |
+| F13 | Gọi thư viện Rust (cbindgen), Python, C++ tập con | 6 |
+| F17 | Target `js`: backend sinh JavaScript cho tầng UI web | 6 |
+| F18 | Pass tối ưu riêng trên IR, tiến tới backend release tự viết | 6 |
+| N1 | Toàn bộ toolchain trong một file thực thi | 4 |
+| N2 | Không phụ thuộc bất kỳ thứ gì cài trên máy host | 1 |
+| N3 | Reproducible build: cùng đầu vào, cùng output từng byte | 4 |
+| N4 | Mọi công cụ phụ tải về đều ghim phiên bản và hash | 1 |
+| N5 | Build release có tốc độ chạy ngang C/Rust | 1 |
+| N6 | Build debug đủ nhanh để `dng run` có cảm giác tức thì | 4 |
+| N7 | Thông báo lỗi chỉ rõ dòng, cột và cách sửa | 5 |
+| N8 | IR không phụ thuộc con trỏ thô, để dịch được sang C, mã máy và JS | 1 |
+
+### 14.1. Yêu cầu bảo mật
+
+Bảo mật được đặt ở bốn tầng: ngôn ngữ, FFI, chuỗi cung ứng (package + toolchain) và file output. Mặc định luôn an toàn; mọi chỗ nới lỏng phải được khai báo tường minh và hiện được khi kiểm tra.
+
+| Mã | Tầng | Yêu cầu | Giai đoạn |
+| --- | --- | --- | --- |
+| S1 | Ngôn ngữ | Code ngoài `unsafe:` không có undefined behavior: không use-after-free, double free, con trỏ treo | 2 |
+| S2 | Ngôn ngữ | Kiểm tra biên khi truy cập `list`, slice, chuỗi; compiler chỉ được bỏ kiểm tra khi chứng minh được là an toàn | 1 |
+| S3 | Ngôn ngữ | Tràn số nguyên gây panic ở cả debug và release; muốn quay vòng phải dùng hàm tường minh (`wrapping_add`…) | 1 |
+| S4 | Ngôn ngữ | Không có biến chưa khởi tạo: compiler bắt buộc gán trước khi dùng | 1 |
+| S5 | Ngôn ngữ | Không có data race: kiểu dữ liệu muốn chuyển sang thread khác phải thỏa trait `Send`/`Sync`; `ref struct` không bao giờ qua thread | 4 |
+| S6 | Ngôn ngữ | `dng build` in ra số khối `unsafe:` của project và của từng gói phụ thuộc; `--deny-unsafe` biến chúng thành lỗi | 4 |
+| S7 | FFI | Mọi hàm nhập từ C/C++/Rust mặc định là `unsafe`; chỉ wrapper được đánh dấu `@safe` mới gọi được từ code thường | 3 |
+| S8 | FFI | Con trỏ từ C có kiểu riêng `ptr[T]`, chỉ dereference được trong `unsafe:` | 3 |
+| S9 | FFI | Gọi Python bị coi là ranh giới tin cậy: chỉ bật được qua `[host-deps]` và có cảnh báo | 6 |
+| S10 | Chuỗi cung ứng | Mọi thứ tải về (gói, mã nguồn C, Zig) đi qua HTTPS và được kiểm tra SHA-256 trong `dng.lock`; sai hash thì dừng build | 1 |
+| S11 | Chuỗi cung ứng | Gói không được chạy code tùy ý lúc build (không có `build.rs` như Rust). Cách build C deps khai báo dạng dữ liệu; gói nào cần script phải được cấp quyền trong `[permissions]` và chạy trong sandbox | 3 |
+| S12 | Chuỗi cung ứng | Registry: phiên bản đã đăng không sửa được, chỉ yank được; tên gói theo namespace để chống giả mạo tên | 5 |
+| S13 | Chuỗi cung ứng | `dng audit` đối chiếu `dng.lock` với cơ sở dữ liệu lỗ hổng | 5 |
+| S14 | Chuỗi cung ứng | Bản phát hành `dng` có chữ ký số và checksum; `dng self-update` kiểm tra chữ ký trước khi thay binary | 4 |
+| S15 | Công cụ | Mở project bằng editor (`dng lsp`) không bao giờ chạy code của project hay của gói phụ thuộc | 5 |
+| S16 | Output | File release bật sẵn PIE/ASLR, NX, RELRO, stack canary trên các target có hỗ trợ | 4 |
+| S17 | Stdlib | `std.random.secure` lấy từ nguồn ngẫu nhiên của hệ điều hành; so sánh hằng thời gian cho dữ liệu bí mật; mật mã chỉ dùng thư viện đã được kiểm định, không tự viết | 5 |
+| S18 | Web | Template của framework web tự escape HTML (chống XSS); code JS sinh ra không dùng `eval`, chạy được dưới CSP chặt | 6 |
+| S19 | Quy trình | Fuzz lexer, parser và stdlib trong CI; chạy sanitizer cho runtime viết bằng C | 2 |
+| S20 | Quy trình | Có `SECURITY.md`, kênh báo lỗi riêng tư và quy trình công bố lỗ hổng | 4 |
+
+S3 (panic khi tràn số ở release) chặt hơn Rust và tốn một ít hiệu năng; nếu đo thấy ảnh hưởng lớn, có thể cho tắt theo từng hàm bằng `@unchecked`.
+
+## 15. Câu hỏi mở và rủi ro
+
+**Đã chốt (01/12/2026):**
+
+- **Mục đích:** ngôn ngữ dùng thật, cho game, tool, và về sau là framework web kiểu Angular/SvelteKit. Hệ quả: target `wasm32` và FFI C được ưu tiên cao hơn.
+- **Từ khóa:** giữ theo đề xuất ở mục 3 và 4 (`fn`, `let`/`var`, `struct`, `enum`, `match`, `when`, `inout`/`owned`).
+- **Backend release:** giai đoạn đầu dùng bên thứ ba (`zig cc`); mục tiêu cuối cùng là backend tối ưu tự viết. Hệ quả: IR của Dungeon phải được thiết kế để sau này chạy các pass tối ưu riêng (inline, gập hằng, loại code chết), không chỉ để dịch sang C.
+- **Reference trong struct:** phương án C. Không có cú pháp lifetime; thêm `ref struct` chỉ sống trên stack và suy luận lifetime cho hàm có một tham số reference (15.1).
+- **Concurrency:** thread + channel với `std.thread.scope` trước (giai đoạn 4), `async`/`await` theo structured concurrency sau (giai đoạn 5). Không làm green thread (15.2).
+- **Web:** `wasm32` trước; backend sinh JS cho tầng UI khi bắt đầu làm framework web. IR không phụ thuộc con trỏ thô (15.3).
+
+**Phân tích các câu hỏi (đã chốt cả ba):**
+
+### 15.1. Reference trong struct: có lifetime hay không?
+
+Đề xuất: không bao giờ có cú pháp lifetime `'a`, nhưng thêm `ref struct` để có view không copy cho các trường hợp cần hiệu năng.
+
+| Phương án | Ưu điểm | Nhược điểm |
+| --- | --- | --- |
+| A. Không lifetime (hiện tại) | Borrow checker đơn giản, thông báo lỗi dễ hiểu, code gọn, học nhanh | Không có view không copy: parser không giữ được `str` trỏ vào buffer, iterator khó viết; phải dùng index, handle hoặc `Rc`, tốn thêm copy |
+| B. Lifetime đầy đủ như Rust | Không copy, hiệu năng tối đa, biểu đạt được mọi API | Phức tạp, lỗi khó hiểu, đi ngược mục tiêu "gọn như Python" |
+| C. Lifetime giới hạn, tự suy luận (đề xuất) | Có view không copy cho iterator, slice, parser; người viết không phải ghi lifetime | Compiler phức tạp hơn A; một số kiến trúc vẫn phải dùng `Rc` |
+
+Cách làm phương án C:
+
+- `ref struct` được phép chứa reference, nhưng chỉ sống trên stack: không lưu vào struct thường, không đưa vào `list`, không chuyển sang thread khác. Ý tưởng tương tự `ref struct` của C#.
+- Hàm trả về reference khi chỉ có một tham số là reference; compiler tự gắn kết quả với tham số đó (giống quy tắc elision của Rust).
+- Theo từng mục đích: game thường dùng handle/index (ECS) nên phương án A đã đủ; tool (parser, xử lý văn bản) hưởng lợi nhiều nhất từ `ref struct`; web UI chia sẻ state qua `Rc`/signal.
+
+- [x] Chốt: phương án C?
+
+### 15.2. Concurrency: mô hình nào tối ưu hơn?
+
+Không có mô hình nào tối ưu cho mọi việc. Đề xuất dùng hai lớp: thread + channel cho việc nặng CPU, async/await cho việc chờ I/O và cho web.
+
+| Mô hình | Hợp với | Ưu điểm | Nhược điểm |
+| --- | --- | --- | --- |
+| Thread hệ điều hành + channel | Việc nặng CPU: game, xử lý file, build | Đơn giản, không cần runtime, không chia hàm thành hai loại | Mỗi thread tốn stack cỡ MB; không chạy hàng chục nghìn kết nối được; không có trên wasm trình duyệt |
+| async/await stackless (như Rust) | Server, network, web | Rất nhẹ, mỗi task vài trăm byte; chạy được trên wasm và ánh xạ thẳng sang Promise của JS | Hàm bị chia thành `async` và thường; cần executor; kết hợp với borrow khó |
+| Green thread / goroutine (như Go) | Server nhiều kết nối | Không chia hàm, code tuần tự dễ đọc | Runtime lớn; gọi FFI C chậm và phức tạp (như cgo); rất khó trên wasm |
+
+Lý do loại green thread: nó xung đột trực tiếp với hai ưu tiên đã chốt là FFI C và `wasm32`.
+
+Đề xuất cụ thể:
+
+- **Giai đoạn 2–4:** `std.thread.scope` + `channel`. Thread trong `scope` được mượn biến của hàm cha mà không cần lifetime, vì scope đảm bảo mọi thread kết thúc trước khi hàm trả về.
+- **Giai đoạn 5 trở đi:** `async fn` / `await` trong ngôn ngữ, executor mặc định trong stdlib, theo mô hình structured concurrency (task con không sống lâu hơn task cha). Trên `wasm32`, `await` dịch sang Promise.
+
+- [x] Chốt: thread + channel trước, async/await sau?
+
+### 15.3. Web: WebAssembly hay backend sinh JavaScript?
+
+Với framework kiểu Angular/SvelteKit, kích thước bundle và tốc độ thao tác DOM quan trọng nhất; điểm này nghiêng về sinh JavaScript cho tầng UI.
+
+| Tiêu chí | WebAssembly + lớp JS | Backend sinh JavaScript |
+| --- | --- | --- |
+| Công sức làm compiler | Thấp: dùng lại đường sinh C + `zig cc` | Cao: thêm một backend phải bảo trì |
+| Ngữ nghĩa so với bản native | Giống hệt (số nguyên 64-bit, bộ nhớ, ownership) | Lệch: số của JS chỉ chính xác tới 53 bit, `int` 64-bit phải dùng BigInt chậm; RAII phải ánh xạ lên GC |
+| Tốc độ tính toán | Cao | Thấp hơn với tính toán nặng |
+| Thao tác DOM | Phải đi qua lớp JS, tốn chi phí chuyển đổi chuỗi và object | Gọi trực tiếp |
+| Kích thước bundle | Lớn hơn: phải kèm allocator và runtime | Nhỏ, chỉ có code đã dùng |
+| Debug | Khó hơn | Source map, DevTools quen thuộc |
+| Dùng thư viện npm | Qua lớp JS | Tự nhiên |
+| FFI C, dùng chung code với game | Được | Không |
+| SSR (render trên server) | Cần runtime wasm trên server (Node, Cloudflare Workers đều chạy được wasm) | Chạy thẳng trên Node |
+
+Các ngôn ngữ Gleam, ReScript và Kotlin đã làm backend sinh JS thành công; Svelte cũng biên dịch component thành JS thuần.
+
+Đề xuất theo giai đoạn:
+
+1. **Trước mắt:** chỉ làm `wasm32`, vì nó gần như miễn phí từ backend sinh C. Đủ cho game và tool chạy trong trình duyệt.
+2. **Khi bắt đầu làm framework web:** thêm backend sinh JS từ cùng IR, chỉ áp dụng cho tầng UI. Logic tính toán nặng vẫn biên dịch ra wasm và được gọi từ phần JS.
+3. **Thiết kế IR ngay từ đầu** sao cho không phụ thuộc vào con trỏ thô, để sau này dịch sang JS được.
+
+- [x] Chốt: wasm trước, backend JS cho tầng UI khi làm framework?
+
+**Rủi ro:**
+
+| Rủi ro | Ảnh hưởng | Cách giảm |
+| --- | --- | --- |
+| Phạm vi quá lớn cho một người | Dự án không bao giờ "xong" | Bám sát mốc từng giai đoạn; FFI C sớm để dùng được ngay |
+| Borrow checker đơn giản hóa không đủ linh hoạt | Người viết phải dùng `Rc` nhiều, chậm hơn | Viết thử chương trình thật sớm để đo |
+| Phụ thuộc Zig | Zig đổi CLI giữa các bản | Ghim phiên bản Zig theo từng bản `dng` |
+| C++ và Python phá vỡ nguyên tắc host | Mất cross-compile sạch | Giới hạn bằng `[host-deps]`, cảnh báo rõ |
+| Cú pháp thụt lề khó parse khi lỗi | Thông báo lỗi khó hiểu | Lexer sinh token INDENT/DEDENT riêng, parser tự viết |
+
+## 16. Ngôn ngữ tham khảo
+
+| Ngôn ngữ | Học điều gì |
+| --- | --- |
+| Nim | Cú pháp kiểu Python, sinh C, tích hợp Python qua `nimpy` |
+| Mojo | Quy ước tham số thay cho lifetime, gọi Python trực tiếp |
+| Hylo | Mutable value semantics |
+| Zig | Cross-compile, đóng gói libc, `zig cc`, đọc header C |
+| Go | Toolchain một binary, linker tự viết, `GOOS`/`GOARCH` |
+| Rust | Ownership, `enum`/`match`, trait, `Result`, cargo |
+| Vale, Austral | Các cách đơn giản hóa an toàn bộ nhớ |
+
+Các nhận định về những ngôn ngữ này dựa trên hiểu biết chung, chưa đối chiếu tài liệu mới nhất của từng dự án.
+
+Bộ harness để AI hiểu Dungeon: xem file `AI-Harness.md` và thư mục `dungeon-ai-harness/`.

@@ -1,0 +1,28 @@
+# Thread có cấu trúc: thread.scope, spawn, join và channel
+import std.thread
+
+fn sum(xs: list[int]) -> int:
+    var total = 0
+    for x in xs:
+        total += x
+    return total
+
+fn main():
+    let xs = [1, 2, 3, 4, 5, 6]
+    let left = xs.slice(0, 3)
+    let right = xs.slice(3, 6)
+    let total = thread.scope(fn(s):
+        let a = s.spawn(fn(): sum(left))
+        let b = s.spawn(fn(): sum(right))
+        return a.join() + b.join()
+    )
+    print(total)
+
+    let (tx, rx) = thread.channel[int]()
+    thread.scope(fn(s):
+        s.spawn(fn():
+            for i in range(1, 4):
+                tx.send(i * i)
+        )
+    )
+    print(rx.recv(), rx.recv(), rx.recv())

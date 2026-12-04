@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: bất biến
+fn main():
+    let x = 1
+    x = 2

@@ -1,0 +1,7 @@
+# expect-error-line: 4
+# hint: không bắt được tham số kiểu `fn`
+fn keep(f: fn(int) -> int) -> fn(int) -> int:
+    return fn(x: int): f(x)
+
+fn main():
+    print(keep(fn(x): x)(1))

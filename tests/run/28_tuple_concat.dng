@@ -1,0 +1,5 @@
+fn main():
+    let (a, b) = (1, "x")
+    let greeting = "Dungeon " + "lang"
+    print(greeting)
+    print((a, b))

@@ -1,0 +1,19 @@
+fn null_i32() -> bool:
+    let p: ptr[i32] = null_ptr[i32]()
+    print(p)
+    return p.is_null()
+
+fn null_u8() -> bool:
+    let p: ptr[u8] = null_ptr()
+    print(p)
+    return p.is_null()
+
+fn null_u64() -> bool:
+    let p: ptr[u64] = null_ptr[u64]()
+    print(p)
+    return p.is_null()
+
+fn main():
+    print(null_i32())
+    print(null_u8())
+    print(null_u64())

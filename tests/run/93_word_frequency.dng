@@ -1,0 +1,53 @@
+# Word frequency: lower-case ASCII words, most frequent first (ties alphabetical).
+# Data is fixed so the output is reproducible; read a file with `import std.fs` / stdin with `import std.io`.
+
+fn lower(c: char) -> char:
+    if c >= 'A' and c <= 'Z':
+        return (c.to_int() + 32).to_char()
+    return c
+
+fn words(text: str) -> list[str]:
+    var out: list[str] = []
+    var cur = ""
+    for c in text.chars():
+        if c.is_alpha():
+            cur += f"{lower(c)}"
+        elif cur.len() > 0:
+            out.push(cur)
+            cur = ""
+    if cur.len() > 0:
+        out.push(cur)
+    return out
+
+fn main():
+    let text = "The quick brown fox jumps over the lazy dog.\nThe dog barks; the fox runs away.\nQuick, quick: the end!"
+    var counts: dict[str, int] = {}
+    for w in words(text):
+        if counts.contains(w):
+            counts[w] += 1
+        else:
+            counts[w] = 1
+    var order = counts.keys()
+    # insertion sort: count descending, then word ascending
+    var i = 1
+    while i < order.len():
+        var j = i
+        while j > 0:
+            let a = order[j - 1]
+            let b = order[j]
+            if counts[b] > counts[a] or (counts[b] == counts[a] and b < a):
+                order[j - 1] = b
+                order[j] = a
+                j -= 1
+            else:
+                break
+        i += 1
+    var total = 0
+    for w in order:
+        total += counts[w]
+    print(f"{total} words, {order.len()} distinct")
+    var shown = 0
+    for w in order:
+        if shown < 6:
+            print(f"{w:<8}{counts[w]}")
+        shown += 1

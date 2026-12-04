@@ -1,0 +1,38 @@
+import std.json
+
+fn bad(src: str):
+    match json.parse(src):
+        Ok(v) => print(f"ok? {json.to_str(v)}")
+        Err(e) => print(f"{e.line}:{e.col} {e.msg}")
+
+fn main():
+    bad("")
+    bad("   ")
+    bad("[1, 2")
+    bad("[1,\n  2,, 3]")
+    bad("{\"a\" 1}")
+    bad("{\"a\": 1,\n \"b\": }")
+    bad("{a: 1}")
+    bad("{\"a\": 1 \"b\": 2}")
+    bad("[1 2]")
+    bad("tru")
+    bad("nul")
+    bad("01")
+    bad("-")
+    bad("1.")
+    bad("1e")
+    bad("1e+")
+    bad("\"abc")
+    bad("\"a\\qb\"")
+    bad("\"\\u12\"")
+    bad("\"\\ud83d\"")
+    bad("\"\\ud83dx\"")
+    bad("\"\\ude00\"")
+    bad("\"a\nb\"")
+    bad("[1] x")
+    bad("{\"a\": [\n\n   1, @]}")
+    bad("héllo")
+    bad("[\"é\", ?]")
+    match json.parse("{\"a\": ]"):
+        Ok(v) => print("ok?")
+        Err(e) => print(json.describe(e))

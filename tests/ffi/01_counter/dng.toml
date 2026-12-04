@@ -1,0 +1,8 @@
+[package]
+name = "ffi_counter"
+version = "0.1.0"
+
+[c-deps.counter]
+path = "csrc"
+include = ["."]
+sources = ["counter.c"]

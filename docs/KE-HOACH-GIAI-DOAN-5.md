@@ -1,0 +1,108 @@
+# Kế hoạch: hoàn thiện giai đoạn 4 thành bản dùng được, rồi giai đoạn 5
+
+Lập 04/12/2026, sửa cùng ngày theo quyết định của người dùng: "xong giai đoạn 4" theo đặc tả là đạt tiêu chí
+toolchain, **chưa** phải bản người khác dùng được. Hai việc còn thiếu để dùng được — thư viện chuẩn cốt lõi
+(5.1 + 5.2 dưới đây) và phát hành (5.3) — được làm ngay như **bước 4.H (hoàn thiện giai đoạn 4)**, phát hành
+`0.1.0-alpha` khi xong, không chờ giai đoạn 5. Giai đoạn 5 thực sự còn: 5.4 gói Dungeon + audit, 5.5 async/await,
+5.6 LSP nâng cao.
+
+Mốc chính thức của giai đoạn 5 trong đặc tả ("gọi một hàm Dungeon từ Python; có gợi ý code trong VS Code")
+**đã đạt** (`@export_python`, `dng lsp`). Các yêu cầu còn lại của giai đoạn: package manager (S12), `dng audit`
+(S13), `async`/`await` (F16). Kế hoạch dưới đây chèn thêm phần còn thiếu để vận hành được, chủ yếu là thư viện
+chuẩn, và xếp theo thứ tự: cái gì giúp viết được chương trình thật thì làm trước.
+
+Mỗi bước có mốc nghiệm thu chạy được. Ước lượng theo nhịp đã đo: 1 đợt (3–4 agent song song + review)
+≈ 1–1,5 giờ, ≈ 0,8–1,2 triệu token.
+
+## Bước 5.1 — Thư viện chuẩn cốt lõi (ưu tiên 1, 2 đợt)
+
+Hiện std chỉ có `fs.read_text`, `thread`, `random`, `crypto` và method cơ bản của str/list/dict.
+
+| Nhóm | Nội dung |
+| --- | --- |
+| `std.io` | `read_line() -> Option[str]`, `read_all() -> str` (stdin), `write(s)` (không xuống dòng), `eprint(...)` |
+| `std.os` | `args() -> list[str]`, `env(name) -> Option[str]`, `exit(code)`, `os.name`/`os.arch` lúc chạy |
+| `std.fs` | `write_text`, `append_text`, `exists`, `is_dir`, `list_dir`, `create_dir_all`, `remove`, `rename`; mọi lỗi → `Result[_, fs.Error]` |
+| `std.path` | `join`, `parent`, `file_name`, `extension`, `with_extension` (thuần chuỗi, `/` và `\`) |
+| `std.time` | `now_ms()` (đơn điệu), `unix_ms()`, `sleep_ms(n)`, `Duration` đơn giản |
+| `std.math` | `sin cos tan atan2 exp ln log10 pow floor ceil round min max clamp`, `PI`, `E`, `gcd` |
+| str | `join`, `replace`, `to_upper`, `to_lower`, `find -> Option[int]`, `repeat`, `split_whitespace`, `parse_float`, `pad_left/right` |
+| list | `sort()` (kiểu Ord), `sort_by(fn(a, b) -> int)`, `reverse`, `contains`, `index_of`, `extend`, `map`/`filter`/`reduce`/`any`/`all` (dùng closure đã có) |
+| `std.json` | `json.parse(s) -> Result[json.Value, json.Error]`, `json.to_str(v)`, `json.Value` là enum |
+
+Mốc 5.1: viết được bằng Dungeon và chạy đúng trên 3 nền tảng các chương trình mẫu: đếm từ trong file, tổng hợp
+CSV, CLI quản lý todo lưu JSON, chương trình đọc stdin theo dòng. Các chương trình này nằm trong `examples/`
+và `tests/run`. Chạy được qua backend C, Cranelift và JS (trừ phần OS không có trên JS).
+
+## Bước 5.2 — Lỗi lúc chạy dễ hiểu (1 đợt nhỏ, làm cùng 5.1)
+
+- Panic in **vị trí nguồn** (`file.dng:12:5`) và chuỗi hàm Dungeon đang gọi (backtrace ngắn), cho cả C,
+  Cranelift (có symbol và `.eh_frame` từ L1) và JS.
+- Thông báo lỗi std bằng tiếng Việt có gợi ý; mã thoát chuẩn hóa (`0` ok, `1` lỗi người dùng, `101` panic).
+- Mốc: mọi ca trong `tests/panic` in thêm vị trí đúng dòng.
+
+## Bước 5.3 — Phát hành và tài liệu (1 đợt, phần lớn chờ quyết định của người dùng)
+
+- Phát hành npm `@dungeon2k/dng` đầu tiên (cần người dùng duyệt + giữ khóa ký); kiểm `dng self-update` với registry thật.
+- Bộ cài một file theo đặc tả ("tải một file về và đặt vào PATH"): script `install.ps1`/`install.sh` tải binary
+  đã ký từ npm và kiểm chữ ký (không cần Node).
+- `dng doc`: sinh trang tham chiếu std từ comment `##` trong `std/*.dng`.
+- Hướng dẫn "Học Dungeon trong 30 phút" + 10 ví dụ có test.
+- Mốc: máy sạch cài được `dng` bằng một lệnh, chạy được ví dụ trong hướng dẫn.
+
+## Bước 5.4 — Gói Dungeon (S12, S13; 3 đợt)
+
+Theo thứ tự, mỗi phần dùng được ngay:
+
+1. **Gói cục bộ:** `[deps] util = { path = "../util" }`. Gói là một thư mục có `dng.toml` + `src/`; dùng module
+   system đã có (`import util`, `import util.parse`).
+2. **Gói từ git/url:** như `[c-deps]`: https + SHA-256 trong `dng.lock`, phiên bản theo tag.
+3. **Registry (đã chốt 04/12/2026):** chỉ mục tĩnh là **một repo GitHub** (file JSON phục vụ qua HTTPS, không
+   server động). **Namespace = tên tài khoản/tổ chức GitHub**: `@ten-github/goi`; ai có tài khoản GitHub đều đăng
+   được, chỉ dưới namespace của mình (hoặc tổ chức mình là thành viên). Đăng = PR vào repo chỉ mục do
+   `dng publish` tạo; lần đầu kèm `namespaces/<ten>.json` chứa khóa công khai Ed25519. GitHub Actions của repo
+   chỉ mục kiểm (tác giả PR sở hữu namespace qua API GitHub, chữ ký đúng khóa đã đăng ký, SHA-256 khớp, không
+   sửa/xóa phiên bản đã có — chỉ yank) rồi tự merge. Đổi khóa: PR từ chính tài khoản, ký bằng khóa cũ. Tên dành
+   riêng `@std`, `@dng`, `@dungeon`. Người quản trị repo chỉ duyệt tay khi mất khóa, tranh chấp tên, hoặc yank
+   khẩn cấp gói độc hại (kèm cảnh báo `dng audit`). Giải phiên bản: semver, chọn bản tối thiểu thỏa mãn (MVS);
+   xung đột phiên bản → lỗi rõ. Cache `~/.dng/cache/pkg/<sha256>/`, không có thư mục gói trong project.
+   **Người dùng cần:** tạo repo chỉ mục (vd. `<tài-khoản>/dungeon-registry`) và chọn người quản trị.
+4. **`dng audit`:** đối chiếu `dng.lock` với danh sách cảnh báo trong chỉ mục (định dạng OSV).
+5. **S6 hoàn chỉnh:** `dng build` in số khối `unsafe:` cho project và cho từng gói phụ thuộc; `--deny-unsafe` áp dụng cho cả gói.
+- Mốc 5.4: project dùng 2 gói (một cục bộ, một qua registry thử nghiệm), `dng audit` báo đúng một cảnh báo giả lập.
+
+## Bước 5.5 — `async`/`await` (F16; 3–4 đợt)
+
+Làm sau cùng vì lớn nhất và chỉ cần cho I/O nhiều kết nối/web.
+
+1. **Ngữ nghĩa:** `async fn`, `await`, structured concurrency: `task.group(fn(g): g.spawn(...))`; task con không
+   sống lâu hơn group; hủy (cancel) lan truyền; `Send` như thread. Biến đổi IR thành máy trạng thái (stackless).
+2. **Runtime:** vòng lặp sự kiện một thread trên C (epoll/kqueue/IOCP hoặc poll đơn giản trước), timer.
+3. **`std.net`:** TCP client/server async, DNS; ví dụ echo server, HTTP GET tối thiểu.
+4. **wasm/JS:** `await` dịch sang Promise ở backend JS (đặc tả F16).
+- Mốc 5.5: echo server phục vụ 1000 kết nối đồng thời trên một thread; cùng chương trình async chạy qua `--target js`.
+
+## Bước 5.6 — LSP nâng cao (1 đợt, làm xen kẽ)
+
+Gợi ý member sau dấu `.`, rename, tìm tham chiếu, nhảy định nghĩa xuyên module/std, định dạng khi lưu (`dng fmt`),
+code action cho lỗi hay gặp (thêm `@safe`, thêm `.to_i32()`), hiển thị kiểu suy luận (inlay hint).
+
+## Thứ tự và ước lượng
+
+| Thứ tự | Bước | Số đợt | Thời gian |
+| --- | --- | --- | --- |
+| 1 | **4.H:** 5.1 std cốt lõi + 5.2 lỗi lúc chạy | 2–3 | 2–4 giờ |
+| 2 | **4.H:** 5.3 phát hành `0.1.0-alpha` + tài liệu | 1 | 1–1,5 giờ (+ chờ duyệt) |
+| 3 | 5.6 LSP nâng cao | 1 | 1–1,5 giờ |
+| 4 | 5.4 gói Dungeon + audit | 3 | 3–5 giờ |
+| 5 | 5.5 async/await | 3–4 | 4–6 giờ |
+| | **Tổng** | **10–12** | **11–18 giờ** |
+
+Sau bước 1 (≈ 2–4 giờ), Dungeon đã viết được công cụ dòng lệnh, xử lý file/CSV/JSON, game nhỏ (raylib). Sau
+bước 2, người khác cài và dùng được.
+
+## Cần người dùng quyết
+
+1. ~~Chỗ host chỉ mục registry~~ — đã chốt: repo GitHub, namespace = tài khoản GitHub (phương án A). Còn: tạo repo + chọn người quản trị.
+2. Duyệt lần phát hành npm đầu tiên (bước 5.3).
+3. Phạm vi `std.json` và có cần `std.process` (chạy chương trình con) không. `std.process` đụng tới an toàn (S11/S15).

@@ -1,0 +1,26 @@
+# list, dict, str và các method của std
+fn main():
+    var xs = [5, 3, 8, 1]
+    xs.push(9)
+    xs.sort()
+    print(xs, xs.len(), xs[0], xs.contains(8))
+    print(xs.slice(1, 3), xs.index_of(8))
+    xs.reverse()
+    print(xs)
+
+    var scores = {"Lan": 10, "Minh": 8}
+    scores["Dung"] = 7
+    scores["Lan"] += 1
+    print(scores, scores.get("Minh"), scores.get("Hoa"))
+    for name in scores:
+        print(name, scores[name])
+    print(scores.keys(), scores.values())
+
+    let s = "  Xin chào, Dungeon  "
+    let t = s.trim()
+    print(t, t.len(), t.chars().len())
+    print(t.to_upper(), t.replace("Dungeon", "thế giới"))
+    print(t.contains("chào"), t.starts_with("Xin"), t.find("Dungeon"))
+    let parts = "a,b,c".split(",")
+    print(parts, parts.join("-"))
+    print("ha".repeat(3), "7".pad_left(3, '0'), "42".parse_int())

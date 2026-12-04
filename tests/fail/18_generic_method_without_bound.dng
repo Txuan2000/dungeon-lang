@@ -1,0 +1,10 @@
+# expect-error-line: 8
+# hint: bound
+trait HasName:
+    fn name(self) -> str
+trait HasValue:
+    fn value(self) -> int
+fn read_value[T: HasName](item: T) -> int:
+    return item.value()
+fn main():
+    print(1)

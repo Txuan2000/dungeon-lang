@@ -1,0 +1,16 @@
+import c "counter.h" as counter
+
+@safe
+fn add(amount: int) -> int:
+    unsafe:
+        return counter.counter_add(amount.to_i32()).to_int()
+
+@safe
+fn current() -> int:
+    unsafe:
+        return counter.counter_get().to_int()
+
+fn main():
+    print(add(3))
+    print(add(4))
+    print(current())

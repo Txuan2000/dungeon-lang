@@ -1,0 +1,39 @@
+fn energy(x: list[float], y: list[float], z: list[float], vx: list[float], vy: list[float], vz: list[float], m: list[float]) -> float:
+    var e = 0.0
+    for i in range(5):
+        e += 0.5 * m[i] * (vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i])
+        for j in range(i + 1, 5):
+            let dx = x[i] - x[j]
+            let dy = y[i] - y[j]
+            let dz = z[i] - z[j]
+            e -= m[i] * m[j] / (dx * dx + dy * dy + dz * dz).sqrt()
+    return e
+
+fn main():
+    var x = [0.0, 4.84, 8.34, 12.89, 15.37]
+    var y = [0.0, -1.16, 4.12, -15.11, -25.9]
+    var z = [0.0, -0.10, -0.4, -0.22, 0.17]
+    var vx = [0.0, 0.606, -1.01, 1.08, 0.979]
+    var vy = [0.0, 2.81, 1.82, 0.868, 0.594]
+    var vz = [0.0, -0.02, 0.008, -0.01, -0.034]
+    let m = [39.47, 0.037, 0.011, 0.0017, 0.002]
+    let dt = 0.01
+    for step in range(1000000):
+        for i in range(5):
+            for j in range(i + 1, 5):
+                let dx = x[i] - x[j]
+                let dy = y[i] - y[j]
+                let dz = z[i] - z[j]
+                let d2 = dx * dx + dy * dy + dz * dz
+                let mag = dt / (d2 * d2.sqrt())
+                vx[i] -= dx * m[j] * mag
+                vy[i] -= dy * m[j] * mag
+                vz[i] -= dz * m[j] * mag
+                vx[j] += dx * m[i] * mag
+                vy[j] += dy * m[i] * mag
+                vz[j] += dz * m[i] * mag
+        for i in range(5):
+            x[i] += dt * vx[i]
+            y[i] += dt * vy[i]
+            z[i] += dt * vz[i]
+    print((energy(x, y, z, vx, vy, vz, m) * 1000000.0).to_int())

@@ -1,0 +1,19 @@
+struct Stack[T]:
+    items: list[T]
+
+impl Stack[T]:
+    fn push(inout self, value: T):
+        self.items.push(value)
+    fn pop(inout self) -> Option[T]:
+        return self.items.pop()
+    fn len(self) -> int:
+        return self.items.len()
+
+fn main():
+    var ints = Stack[int](items=[])
+    ints.push(7)
+    print(ints.len())
+    print(ints.pop())
+    var strings = Stack[str](items=[])
+    strings.push("dungeon")
+    print(strings.pop())

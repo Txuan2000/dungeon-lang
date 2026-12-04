@@ -1,0 +1,32 @@
+a, b, c
+0
+solo
+hell0 w0rld
+ba
+abc
+héllo woerld
+HELLO ÜNÏ STRAßE
+hello ünï αβγ дж
+Ÿ Ā Ā Ĺ Ĺ
+found at 3
+none
+ababab
+0
+["the", "quick", "brown", "fox"]
+0
+["héllo", "wörld"]
+6.5
+-1e2 -> -100.0
+.5 -> 0.5
+7 -> 7.0
+abc -> none
+ -> none
+ 1 -> none
+1. -> 1.0
+1e -> none
++2.5E-1 -> 0.25
+007
+abc
+ab...|
+--é
+empty needle at 0

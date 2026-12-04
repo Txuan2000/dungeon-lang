@@ -1,0 +1,6 @@
+#Keep this comment
+fn main():  # entry
+    let text = "  untouched  "
+    let f = f"  {text}  "
+    print(text)
+    print(f)

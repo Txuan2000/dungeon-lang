@@ -1,0 +1,44 @@
+# escaping closures: stored in let / struct field / list, returned, passed around
+struct Handler:
+    name: str
+    f: fn(int) -> int
+
+fn make_adder(n: int) -> fn(int) -> int:
+    return fn(x: int): x + n
+
+fn compose(f: owned fn(int) -> int, g: owned fn(int) -> int) -> fn(int) -> int:
+    return fn(x: int): g(f(x))
+
+fn apply(f: fn(int) -> int, v: int) -> int:
+    return f(v)
+
+fn make_counter_start(label: str) -> fn(int) -> str:
+    return fn(i: int): f"{label}#{i}"
+
+fn main():
+    let add5 = make_adder(5)
+    print(add5(1))
+    # captures are copied at creation: later changes of `k` are not seen
+    var k = 10
+    let addk = fn(x: int): x + k
+    k = 99
+    print(addk(1), k)
+    # struct field and list element calls
+    let h = Handler(name="h", f=make_adder(100))
+    print(h.name, h.f(2))
+    let fs = [make_adder(1), make_adder(2), fn(x: int): x * 3]
+    for i in range(0, fs.len()):
+        print(fs[i](10))
+    # owned closure params are moved in; returned closure keeps both alive
+    let both = compose(make_adder(5), addk)
+    print(both(0))
+    # a stored closure passed to a plain `fn` parameter is borrowed
+    print(apply(add5, 7), apply(fn(x): x * x, 4))
+    print(apply(add5, 8))
+    # heap-captured values keep value semantics
+    var names = ["a", "bb"]
+    let lens = fn(i: int): names[i].len()
+    names.push("ccc")
+    print(lens(1), names.len())
+    let tag = make_counter_start("job")
+    print(tag(3), tag(4))

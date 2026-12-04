@@ -1,0 +1,9 @@
+# Định dạng trong f-string
+fn main():
+    print(f"|{7:>5}|{7:<5}|{7:^5}|{7:*^9}|{-42:05}|")
+    print(f"{3.14159:.2} {255:x} {255:X} {10:b}")
+    let name = "An"
+    print(f"""Xin chào {name}
+Tạm biệt {name}""")
+    for row in [("kiếm", 30), ("khiên", 5)]:
+        print(f"{row.0:<8}{row.1:>4}")

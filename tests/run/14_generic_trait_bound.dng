@@ -1,0 +1,17 @@
+trait Tagged:
+    fn tag(self) -> int
+
+struct Box:
+    value: int
+
+impl Tagged for Box:
+    fn tag(self) -> int:
+        return self.value
+
+fn first_tag[T: Tagged](xs: list[T]) -> int:
+    let item = xs.at(0)
+    return item.tag()
+
+fn main():
+    let xs = [Box(value=12), Box(value=34)]
+    print(first_tag(xs))

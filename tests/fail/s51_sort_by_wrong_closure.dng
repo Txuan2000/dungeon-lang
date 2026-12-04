@@ -1,0 +1,4 @@
+# expect-error-line: 4
+fn main():
+    var xs = [3, 1, 2]
+    xs.sort_by(fn(a: int): a)

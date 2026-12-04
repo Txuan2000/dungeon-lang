@@ -1,0 +1,4 @@
+test assert_basic ... ok
+test assert_message ... ok
+test assert_eq_pass ... ok
+kết quả: 3 đạt, 0 lỗi

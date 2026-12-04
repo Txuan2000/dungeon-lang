@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: không in được
+enum Action:
+    Run(fn() -> int)
+    Idle
+
+fn main():
+    let a = Action.Run(fn(): 1)
+    print(f"{a}")

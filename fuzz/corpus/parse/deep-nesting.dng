@@ -1,0 +1,12 @@
+fn nested():
+    if x:
+        while y:
+            for item in items:
+                match item:
+                    A =>
+                        if z:
+                            fn(s):
+                                if q:
+                                    return f"{s}"
+                    B => 1
+    return 0

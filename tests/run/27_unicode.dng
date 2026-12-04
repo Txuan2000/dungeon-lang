@@ -1,0 +1,4 @@
+fn main():
+    let text = "Hiệp sĩ: 10"
+    print(text)
+    print(f"{text}")

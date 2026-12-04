@@ -1,0 +1,8 @@
+# expect-error-line: 7
+# hint: không thỏa `Send`
+import std.thread
+
+fn main():
+    let p: ptr[i32] = null_ptr()
+    let (tx, rx) = thread.channel[ptr[i32]]()
+    tx.send(p)

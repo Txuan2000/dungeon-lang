@@ -1,0 +1,189 @@
+# OUT: An bước vào hầm ngục với thanh kiếm cũ.
+# OUT: Lượt 1: Goblin (12/3) - Goblin gục, An còn 27 HP
+# OUT: Lượt 2: kho báu Potion(7) - An thêm bình Potion(7)
+# OUT: Lượt 3: Orc (16/4) - Orc gục, An còn 23 HP
+# OUT: Lượt 4: kho báu Key(Đồng) - An nhận chìa khóa Đồng
+# OUT: Lượt 5: cửa khóa Đồng - Đồng đã mở: Cửa mở
+# OUT: Lượt 6: Wraith (14/5) - Wraith gục, An còn 18 HP, dùng Potion: 25 HP
+# OUT: Lượt 7: kho báu Sword(4) - An thêm kiếm Sword(4)
+# OUT: Lượt 8: BoneKeeper (18/5) - BoneKeeper gục, An còn 20 HP
+# OUT: Lượt 9: cửa khóa Vàng - Cửa khóa thất bại: thiếu chìa khóa Vàng
+# OUT: Lượt 10: Rat (7/1) - Rat gục, An còn 20 HP
+# OUT: Lượt 11: lối thoát - Trốn thoát an toàn
+# OUT: Tổng kết: An còn 20 HP, công 12, túi có 3 vật phẩm
+struct Hero:
+    name: str
+    hp: int
+    attack: int
+    inventory: list[Item]
+
+enum Item:
+    Potion(int)
+    Sword(int)
+    Key(str)
+
+enum Room:
+    Monster(str, int, int)
+    Treasure(Item)
+    Locked(str)
+    Exit
+
+enum DoorError:
+    MissingKey(str)
+    WrongKey(str)
+
+trait Describe:
+    fn describe(self) -> str
+
+impl Describe for Item:
+    fn describe(self) -> str:
+        match self:
+            Potion(n) => return f"Potion({n})"
+            Sword(n) => return f"Sword({n})"
+            Key(k) => return f"Key({k})"
+
+impl Describe for Room:
+    fn describe(self) -> str:
+        match self:
+            Monster(name, hp, attack) => return f"{name} ({hp}/{attack})"
+            Treasure(item) =>
+                match item:
+                    Potion(n) => return f"kho báu Potion({n})"
+                    Sword(n) => return f"kho báu Sword({n})"
+                    Key(k) => return f"kho báu Key({k})"
+            Locked(k) => return f"cửa khóa {k}"
+            Exit => return "lối thoát"
+
+fn describe_any[T: Describe](thing: T) -> str:
+    return thing.describe()
+
+impl Hero:
+    fn effective_attack(self) -> int:
+        var total = self.attack
+        for item in self.inventory:
+            match item:
+                Sword(power) => total += power
+                _ => continue
+        return total
+    fn take_damage(inout self, n: int):
+        self.hp -= n
+        if self.hp < 0:
+            self.hp = 0
+    fn heal(inout self, n: int):
+        self.hp += n
+    fn add_item(inout self, item: Item):
+        self.inventory.push(item)
+    fn find_item(self, wanted: str) -> Option[Item]:
+        for i in range(self.inventory.len()):
+            let item = self.inventory.at(i)
+            match item:
+                Potion(n) =>
+                    if wanted == "Potion":
+                        return Some(item)
+                Sword(n) =>
+                    if wanted == "Sword":
+                        return Some(item)
+                Key(k) =>
+                    if wanted == k:
+                        return Some(item)
+        return None
+    fn drink_potion(inout self) -> Option[int]:
+        var i = 0
+        while i < self.inventory.len():
+            match self.inventory.at(i):
+                Potion(n) =>
+                    let removed = self.inventory.remove(i)
+                    match removed:
+                        Potion(power) =>
+                            self.heal(power)
+                            return Some(power)
+                        _ => return None
+                _ => i += 1
+        return None
+
+fn open_locked(hero: Hero, key_name: str) -> Result[bool, DoorError]:
+    match hero.find_item(key_name):
+        Some(item) =>
+            match item:
+                Key(found) =>
+                    if found == key_name:
+                        return Ok(true)
+                    return Err(WrongKey(found))
+                _ => return Err(MissingKey(key_name))
+        None => return Err(MissingKey(key_name))
+
+fn enter_locked(hero: Hero, key_name: str) -> Result[str, DoorError]:
+    let opened = open_locked(hero, key_name)?
+    if opened:
+        return Ok("Cửa mở")
+    return Ok("Cửa không mở")
+
+fn main():
+    print("An bước vào hầm ngục với thanh kiếm cũ.")
+
+    var hero = Hero(
+        name="An",
+        hp=30,
+        attack=6,
+        inventory=[Sword(2)]
+    )
+
+    let dungeon = [
+        Monster("Goblin", 12, 3),
+        Treasure(Potion(7)),
+        Monster("Orc", 16, 4),
+        Treasure(Key("Đồng")),
+        Locked("Đồng"),
+        Monster("Wraith", 14, 5),
+        Treasure(Sword(4)),
+        Monster("BoneKeeper", 18, 5),
+        Locked("Vàng"),
+        Monster("Rat", 7, 1),
+        Exit
+    ]
+
+    var turn = 1
+    for room in dungeon:
+        match room:
+            Monster(name, hp, attack) =>
+                var enemy_hp = hp
+                while enemy_hp > 0:
+                    enemy_hp -= hero.effective_attack()
+                    if enemy_hp <= 0:
+                        break
+                    hero.take_damage(attack)
+
+                let after_fight = hero.hp
+                var potion_note = ""
+                if hero.hp <= 20:
+                    match hero.drink_potion():
+                        Some(power) =>
+                            potion_note = f", dùng Potion: {hero.hp} HP"
+                        None => potion_note = ""
+
+                print(f"Lượt {turn}: {describe_any(room)} - {name} gục, {hero.name} còn {after_fight} HP{potion_note}")
+            Treasure(item) =>
+                hero.add_item(item)
+                match item:
+                    Potion(n) =>
+                        print(f"Lượt {turn}: {describe_any(room)} - {hero.name} thêm bình Potion({n})")
+                    Sword(n) =>
+                        print(f"Lượt {turn}: {describe_any(room)} - {hero.name} thêm kiếm Sword({n})")
+                    Key(k) =>
+                        print(f"Lượt {turn}: {describe_any(room)} - {hero.name} nhận chìa khóa {k}")
+            Locked(k) =>
+                match enter_locked(hero, k):
+                    Ok(message) =>
+                        print(f"Lượt {turn}: {describe_any(room)} - {k} đã mở: {message}")
+                    Err(error) =>
+                        match error:
+                            MissingKey(missing) =>
+                                print(f"Lượt {turn}: {describe_any(room)} - Cửa khóa thất bại: thiếu chìa khóa {missing}")
+                            WrongKey(found) =>
+                                print(f"Lượt {turn}: {describe_any(room)} - Cửa khóa thất bại: chìa khóa sai {found}")
+            Exit =>
+                print(f"Lượt {turn}: {describe_any(room)} - Trốn thoát an toàn")
+                break
+        turn += 1
+
+    print(f"Tổng kết: {hero.name} còn {hero.hp} HP, công {hero.effective_attack()}, túi có {hero.inventory.len()} vật phẩm")

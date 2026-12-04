@@ -1,0 +1,10 @@
+# expect-error-line: 6
+# hint: ?
+import std.fs
+
+fn bad(path: str) -> int:
+    let text = fs.read_text(path)?
+    return text.len()
+
+fn main():
+    print(bad("tests/run/13_question_operator.dng"))

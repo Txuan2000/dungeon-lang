@@ -1,0 +1,15 @@
+import c "stdlib.h"
+
+@safe
+fn absolute(value: int) -> int:
+    unsafe:
+        let c_value = value.to_i32()
+        let result = abs(c_value)
+        return result.to_int()
+
+fn main():
+    print(absolute(-17))
+    print(absolute(0))
+    print(absolute(23))
+    print(absolute(-2147483647))
+    print(absolute(42))

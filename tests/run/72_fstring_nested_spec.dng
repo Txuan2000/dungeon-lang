@@ -1,0 +1,16 @@
+# width / precision taken from int expressions
+fn main():
+    let w = 8
+    let p = 2
+    let pi = 3.14159
+    let s = "ab"
+    print(f"[{pi:>{w}.{p}}]")
+    print(f"[{42:*^{w}}]")
+    print(f"[{7:<{w + 2}}]")
+    print(f"[{pi:.{p + 1}}]")
+    print(f"[{s:>{w}}]")
+    print(f"[{5:0{w}}]")
+    print(f"[{-5:0{w}}]")
+    print(f"[{255:#>{w}x}]".len())
+    for i in range(1, 4):
+        print(f"{i:>{i * 2}}|")

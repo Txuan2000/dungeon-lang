@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: cần đúng 3 phần tử
+fn main():
+    let a: array[i32, 3] = [1, 2]
+    print(a)

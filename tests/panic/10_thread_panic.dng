@@ -1,0 +1,9 @@
+# expect-panic: thread boom
+import std.thread
+
+fn main():
+    thread.scope(fn(s):
+        s.spawn(fn():
+            panic("thread boom")
+        )
+    )

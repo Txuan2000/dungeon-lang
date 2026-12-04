@@ -1,0 +1,4 @@
+# expect-error-line: 4
+# hint: kiểu khóa
+fn main():
+    let bad = {[1, 2]: "no"}

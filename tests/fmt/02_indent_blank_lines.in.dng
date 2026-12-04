@@ -1,0 +1,11 @@
+fn main():
+
+
+    if true:
+
+
+        print("ok")
+
+
+    print("done")
+

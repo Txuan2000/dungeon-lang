@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: đối số varargs của hàm C phải là số, bool, ptr hoặc str
+import c "cextra.h"
+
+fn main():
+    unsafe:
+        print(sum_ints(1, [1, 2]))

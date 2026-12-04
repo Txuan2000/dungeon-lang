@@ -1,0 +1,8 @@
+# expect-error-line: 3
+# hint: thiếu đường
+fn decide(n: int) -> int:
+    if n > 0:
+        return n
+
+fn main():
+    print(decide(1))

@@ -1,0 +1,8 @@
+import std.crypto
+
+fn main():
+    print(crypto.constant_time_eq("secret", "secret"))
+    print(crypto.constant_time_eq("secret", "secreT"))
+    print(crypto.constant_time_eq("secret", "secret!"))
+    print(crypto.constant_time_eq("", ""))
+    print(crypto.constant_time_eq("", "x"))

@@ -1,0 +1,5 @@
+# expect-panic: chuyển kiểu không vừa
+fn main():
+    let x = 300
+    let y = x.to_u8()
+    print(y)

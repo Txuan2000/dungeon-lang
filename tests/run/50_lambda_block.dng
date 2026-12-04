@@ -1,0 +1,10 @@
+fn apply(x: int, f: fn(int) -> int) -> int:
+    return f(x)
+
+fn main():
+    let result = apply(6, fn(x):
+        if x > 5:
+            return x * 2
+        return x
+    )
+    print(result)

@@ -1,0 +1,7 @@
+fn main():
+    let text = """Dòng một
+    Dòng hai"""
+    print(text)
+    let name = "An"
+    print(f"""Xin chào {name}
+    Tạm biệt {name}""")

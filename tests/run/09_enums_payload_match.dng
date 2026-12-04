@@ -1,0 +1,12 @@
+enum Command:
+    Heal(int)
+    Quit
+
+fn apply(n: int, cmd: Command) -> int:
+    match cmd:
+        Heal(v) => return n + v
+        Quit => return n
+
+fn main():
+    print(apply(10, Heal(5)))
+    print(apply(10, Quit))

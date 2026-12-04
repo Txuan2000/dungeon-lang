@@ -1,0 +1,7 @@
+fn main():
+    var s = ""
+    for i in range(200000):
+        s += "ab"
+        if i % 3 == 0:
+            s += "c"
+    print(s.len())

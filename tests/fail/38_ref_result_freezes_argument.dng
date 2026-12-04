@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: duyệt theo chỉ số
+fn first(xs: list[int]) -> ref int:
+    return xs[0]
+
+fn main():
+    var xs = [1, 2]
+    let a = first(xs)
+    xs.push(3)
+    print(a)

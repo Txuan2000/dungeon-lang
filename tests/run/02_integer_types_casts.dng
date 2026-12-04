@@ -1,0 +1,8 @@
+fn main():
+    let small: i8 = 120
+    let byte: u8 = 3
+    let whole = small.to_int()
+    let back = whole.to_i8()
+    let real = back.to_float()
+    let code = byte.to_u16()
+    print(f"{small} {byte} {whole} {back} {real} {code}")

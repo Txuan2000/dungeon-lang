@@ -1,0 +1,4 @@
+## Thread có cấu trúc: `thread.scope`, `thread.channel` và các kiểu `thread.Scope`,
+## `thread.JoinHandle[T]`, `thread.Sender[T]`, `thread.Receiver[T]` do trình biên dịch biết sẵn
+## (xem DESIGN.md, mục "std.thread"); module này không khai báo mục nào trong file nguồn.
+## Không có trên target `wasm32`.

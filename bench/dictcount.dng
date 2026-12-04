@@ -1,0 +1,16 @@
+fn main():
+    var counts: dict[int, int] = {}
+    var x = 12345
+    for i in range(3000000):
+        x = (x * 1103515245 + 12345) % 2147483648
+        let k = x % 100003
+        if counts.contains(k):
+            counts[k] += 1
+        else:
+            counts[k] = 1
+    var best = 0
+    for k in counts:
+        if counts[k] > best:
+            best = counts[k]
+    print(counts.len())
+    print(best)

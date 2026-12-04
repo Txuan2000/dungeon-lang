@@ -1,0 +1,20 @@
+when os == "windows":
+    fn target_name() -> str:
+        return "win"
+when os != "windows":
+    fn target_name() -> str:
+        return "lin"
+
+fn main():
+    let x: u32 = 13
+    let y: u32 = 6
+    let offset: u32 = 2166136261
+    let byte: u8 = 65
+    let hash = (offset ^ byte.to_u32()).wrapping_mul(16777619)
+    print(target_name().len())
+    print(x ^ y)
+    print(x & y)
+    print(x | y)
+    print(x << 2)
+    print(x >> 1)
+    print(hash)

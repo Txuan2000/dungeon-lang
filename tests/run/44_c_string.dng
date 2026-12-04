@@ -1,0 +1,15 @@
+import c "string.h" as cstr
+
+@safe
+fn byte_length(text: str) -> int:
+    unsafe:
+        let length = cstr.strlen(text)
+        return length.to_int()
+
+fn main():
+    print(byte_length(""))
+    print(byte_length("Dungeon"))
+    print(byte_length("C11"))
+    print(byte_length("stdlib"))
+    print(byte_length("pointer"))
+    print(byte_length("string"))

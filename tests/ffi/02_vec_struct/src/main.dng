@@ -1,0 +1,30 @@
+import c "vec2.h" as vec
+
+@safe
+fn add(a: vec.Vec2, b: vec.Vec2) -> vec.Vec2:
+    unsafe:
+        return vec.vec2_add(a, b)
+
+@safe
+fn scale(value: inout vec.Vec2, factor: float):
+    unsafe:
+        vec.vec2_scale(value, factor.to_f32())
+
+@safe
+fn greeting() -> str:
+    unsafe:
+        let p = vec.greet()
+        return p.to_str()
+
+fn main():
+    let a = vec.Vec2(x=1.5, y=2.0)
+    let b = vec.Vec2(x=2.5, y=4.0)
+    let total = add(a, b)
+    print(total.x)
+    print(total.y)
+    var scaled = a
+    scale(scaled, 2.0)
+    print(scaled.x)
+    print(scaled.y)
+    print(vec.VEC2_ZERO)
+    print(greeting())

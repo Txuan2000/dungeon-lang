@@ -1,0 +1,23 @@
+# FFI C: hàm nhập từ header mặc định unsafe, bọc bằng @safe
+import c "raylib.h"
+
+@safe
+fn open_window(w: int, h: int, title: str):
+    unsafe:
+        raylib.InitWindow(w, h, title)
+
+@safe
+fn should_close() -> bool:
+    unsafe:
+        return raylib.WindowShouldClose()
+
+fn main():
+    open_window(800, 450, "Dungeon + raylib")
+    while not should_close():
+        unsafe:
+            raylib.BeginDrawing()
+            raylib.ClearBackground(raylib.RAYWHITE)
+            raylib.DrawText("Xin chào", 190, 200, 20, raylib.DARKGRAY)
+            raylib.EndDrawing()
+    unsafe:
+        raylib.CloseWindow()

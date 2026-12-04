@@ -1,0 +1,4 @@
+# Chương trình nhỏ nhất
+fn main():
+    let name = "Dungeon"
+    print(f"Xin chào từ {name}!")

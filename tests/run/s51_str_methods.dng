@@ -1,0 +1,48 @@
+fn main():
+    let words = ["a", "b", "c"]
+    print(words.join(", "))
+    let empty: list[str] = []
+    print(empty.join("-").len())
+    print(["solo"].join("+"))
+    print("hello world".replace("o", "0"))
+    print("aaa".replace("aa", "b"))
+    print("abc".replace("", "x"))
+    print("héllo wörld".replace("ö", "oe"))
+    print("Hello Ünï Straße".to_upper())
+    print("HELLO ÜNÏ ΑΒΓ ДЖ".to_lower())
+    print("ÿ Ā ā Ĺ ĺ".to_upper())
+    match "héllo".find("l"):
+        Some(i) =>
+            print(f"found at {i}")
+        None =>
+            print("none")
+    match "héllo".find("z"):
+        Some(i) =>
+            print(f"found at {i}")
+        None =>
+            print("none")
+    print("ab".repeat(3))
+    print("x".repeat(0).len())
+    print("  the  quick\tbrown\n fox  ".split_whitespace())
+    print("   ".split_whitespace().len())
+    print("héllo wörld".split_whitespace())
+    match "3.25".parse_float():
+        Some(v) =>
+            print(v * 2.0)
+        None =>
+            print("bad")
+    for t in ["-1e2", ".5", "7", "abc", "", " 1", "1.", "1e", "+2.5E-1"]:
+        match t.parse_float():
+            Some(v) =>
+                print(f"{t} -> {v}")
+            None =>
+                print(f"{t} -> none")
+    print("7".pad_left(3, '0'))
+    print("abc".pad_left(2, '*'))
+    print("ab".pad_right(5, '.') + "|")
+    print("é".pad_left(3, '-'))
+    match "abc".find(""):
+        Some(i) =>
+            print(f"empty needle at {i}")
+        None =>
+            print("none")

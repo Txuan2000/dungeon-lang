@@ -1,0 +1,16 @@
+enum Value:
+    Pair(int, int)
+    Other
+
+fn describe(v: Value) -> str:
+    match v:
+        Pair(a, b) =>
+            match (a, b):
+                (1, 2) => return "one-two"
+                _ => return "other-pair"
+        Other => return "other"
+
+fn main():
+    print(describe(Pair(1, 2)))
+    print(describe(Pair(3, 4)))
+    print(describe(Other))

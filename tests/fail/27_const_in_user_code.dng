@@ -1,0 +1,5 @@
+# expect-error-line: 3
+# hint: chưa hỗ trợ
+const USER_VALUE: i32 = 7
+fn main():
+    print(1)

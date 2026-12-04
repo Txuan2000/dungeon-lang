@@ -1,0 +1,17 @@
+{
+  "name": "@dungeon2k/dng",
+  "version": "0.1.0-alpha.1",
+  "description": "Dungeon programming language compiler: indentation syntax, ownership without lifetimes, C FFI, cross-compiles with zig",
+  "keywords": ["dungeon", "dng", "compiler", "programming-language", "rust", "zig"],
+  "license": "MIT",
+  "author": "Dungeon2k",
+  "bin": { "dng": "bin/dng.js" },
+  "files": ["bin", "install.js", "LICENSE"],
+  "scripts": { "postinstall": "node install.js" },
+  "publishConfig": { "access": "public" },
+  "engines": { "node": ">=14" },
+  "optionalDependencies": {
+    "@dungeon2k/dng-linux-x64": "0.1.0-alpha.1",
+    "@dungeon2k/dng-win32-x64": "0.1.0-alpha.1"
+  }
+}

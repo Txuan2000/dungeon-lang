@@ -1,0 +1,104 @@
+## Đọc và ghi file văn bản, duyệt thư mục. Lỗi trả về dưới dạng `fs.Error`.
+
+## Lỗi file: `NotFound(đường dẫn)` khi không tồn tại, `Io("đường dẫn: lý do")` cho lỗi khác.
+enum Error:
+    NotFound(str)
+    Io(str)
+
+@extern("dng_fs_read_file")
+fn read_file_raw(path: str, out: inout str, err: inout str) -> int   # 0 ok, 1 not found, 2 io
+
+## Đọc toàn bộ file văn bản UTF-8.
+fn read_text(path: str) -> Result[str, Error]:
+    var data = ""
+    var msg = ""
+    let code = read_file_raw(path, data, msg)
+    if code == 0:
+        return Ok(data)
+    elif code == 1:
+        return Err(NotFound(msg))
+    return Err(Io(msg))
+
+@extern("dng_fs_write_text")
+fn write_text_raw(path: str, text: str, append: int, err: inout str) -> int
+
+@extern("dng_fs_exists")
+fn exists_raw(path: str) -> int
+
+@extern("dng_fs_is_dir")
+fn is_dir_raw(path: str) -> int
+
+@extern("dng_fs_list_dir")
+fn list_dir_raw(path: str, out: inout list[str], err: inout str) -> int
+
+@extern("dng_fs_create_dir_all")
+fn create_dir_all_raw(path: str, err: inout str) -> int
+
+@extern("dng_fs_remove")
+fn remove_raw(path: str, err: inout str) -> int
+
+@extern("dng_fs_rename")
+fn rename_raw(from: str, to: str, err: inout str) -> int
+
+## @internal
+fn to_error(code: int, msg: str) -> Error:
+    if code == 1:
+        return NotFound(msg)
+    return Io(msg)
+
+## Ghi đè file (tạo mới hoặc cắt về rỗng). Trả `Ok(true)` khi xong.
+fn write_text(path: str, text: str) -> Result[bool, Error]:
+    var msg = ""
+    let code = write_text_raw(path, text, 0, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)
+
+## Ghi nối vào cuối file, tạo file nếu chưa có.
+fn append_text(path: str, text: str) -> Result[bool, Error]:
+    var msg = ""
+    let code = write_text_raw(path, text, 1, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)
+
+## `true` nếu đường dẫn tồn tại (theo symlink).
+fn exists(path: str) -> bool:
+    return exists_raw(path) != 0
+
+## `true` nếu đường dẫn là thư mục.
+fn is_dir(path: str) -> bool:
+    return is_dir_raw(path) != 0
+
+## Tên các mục (không phải đường dẫn) sắp theo byte, bỏ `.` và `..`.
+fn list_dir(path: str) -> Result[list[str], Error]:
+    var names: list[str] = []
+    var msg = ""
+    let code = list_dir_raw(path, names, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(names)
+
+## Như `mkdir -p`: `Ok` cả khi thư mục đã có.
+fn create_dir_all(path: str) -> Result[bool, Error]:
+    var msg = ""
+    let code = create_dir_all_raw(path, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)
+
+## Xóa một file hoặc một thư mục rỗng (không đệ quy).
+fn remove(path: str) -> Result[bool, Error]:
+    var msg = ""
+    let code = remove_raw(path, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)
+
+## Đổi tên hoặc di chuyển; file đích đã có sẽ bị ghi đè.
+fn rename(from: str, to: str) -> Result[bool, Error]:
+    var msg = ""
+    let code = rename_raw(from, to, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)

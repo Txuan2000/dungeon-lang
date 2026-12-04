@@ -1,0 +1,68 @@
+# Dungeon grammar sample: comments containing fn and "quotes" should stay comments.
+import os as operating_system
+
+struct Étage:
+    ref value: str
+
+enum ResultKind:
+    Some
+    None
+    Ok
+    Err
+
+trait TraitÉ:
+    fn vérifier(self) -> bool
+
+impl TraitÉ for TypeÉ:
+    async unsafe fn vérifier(self) -> bool:
+        return true
+
+fn calculer_é(inout x: int, owned y: int) -> int:
+    let total = x + y * 2 - 3 / 1 % 2
+    var flags = x == y != false and x < y or x <= y
+    var more = x > y and x >= y and not false
+    total += 1
+    total -= 1
+    total *= 2
+    total /= 1
+    total %= 2
+    total = total << 1 >> 1
+    total = total & 7 ^ 3 | 1
+    if self.value?:
+        print(total)
+    elif false:
+        panic("bad")
+    else:
+        range(0, 3)
+    while total > 0:
+        break
+    for item in range(0, 2):
+        continue
+    match total:
+        Some => # arrow with trailing comment
+        None
+        Ok
+        Err
+    await vérifier(self)
+    return total
+
+fn chaînes() -> str:
+    let f = f"literal {{ brace }} and {calculer_é(1, 2)}"
+    let escapes = "\n\t\\\"\'\0\u{1F600}"
+    let character = '\u{1F600}'
+    let unicode_character = 'ệ'
+    let invalid = "\q"
+    when os == "linux": # trailing comment
+        @export_python
+        return "ok"
+
+fn apply_twice(value: int, f: fn(int) -> int) -> int:
+    return f(f(value))
+
+fn example_higher_order():
+    let doubled = apply_twice(3, fn(x): x * 2)
+    print(doubled)
+
+@test
+fn test_apply_twice():
+    assert_eq(apply_twice(3, fn(x): x * 2), 12)

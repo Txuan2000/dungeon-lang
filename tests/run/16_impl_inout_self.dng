@@ -1,0 +1,11 @@
+struct Counter:
+    value: int
+
+impl Counter:
+    fn add(inout self, n: int):
+        self.value += n
+
+fn main():
+    var c = Counter(value=3)
+    c.add(4)
+    print(c.value)

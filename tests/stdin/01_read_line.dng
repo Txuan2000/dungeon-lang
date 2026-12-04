@@ -1,0 +1,18 @@
+import std.io
+
+fn main():
+    var n = 0
+    while true:
+        match io.read_line():
+            Some(line) =>
+                n = n + 1
+                print(f"{n}: [{line}] {line.len()}")
+            None => break
+    print("eof", n)
+    match io.read_line():
+        Some(l) => print("more?")
+        None => print("still eof")
+    print(io.read_all().len())
+    io.write("no newline;")
+    io.write(" same line\n")
+    io.eprint("to stderr")

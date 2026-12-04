@@ -1,0 +1,18 @@
+fn map[T, U](xs: list[T], f: fn(T) -> U) -> list[U]:
+    var ys: list[U] = []
+    for x in xs:
+        ys.push(f(x))
+    return ys
+
+fn filter[T](xs: list[T], f: fn(T) -> bool) -> list[T]:
+    var ys: list[T] = []
+    for x in xs:
+        if f(x):
+            ys.push(x)
+    return ys
+
+fn main():
+    let doubled = map([1, 2, 3], fn(x): x * 2)
+    let evens = filter([1, 2, 3, 4], fn(x): x % 2 == 0)
+    print(doubled)
+    print(evens)

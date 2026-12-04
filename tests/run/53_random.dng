@@ -1,0 +1,20 @@
+import std.random
+
+fn main():
+    var ok = true
+    for i in range(1000):
+        let v = random.secure_int(1, 6)
+        if v < 1 or v > 6:
+            ok = false
+    print(ok)
+    print(random.secure_int(7, 7))
+    print(random.secure_bytes(16).len())
+    print(random.secure_bytes(0).len())
+    var rng = random.rng(42)
+    for i in range(5):
+        print(rng.next_int(1, 100))
+    let f = rng.next_float()
+    print(f >= 0.0 and f < 1.0)
+    var a = random.rng(7)
+    var b = random.rng(7)
+    print(a.next_int(-50, 50) == b.next_int(-50, 50))

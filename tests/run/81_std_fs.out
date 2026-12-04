@@ -1,0 +1,18 @@
+ok ok ok
+true true false false
+ok true false
+ok ["Xin chào", "dòng hai"]
+ok mới
+not-found true not-found true
+ok ok 12
+["Z.txt", "a", "a.txt", "b.txt", "new.log", "tệp.txt", "é.txt"]
+0 ok
+not-found true
+io true
+ok false true
+not-found true
+ok a.txt false
+ok é.txt
+ok false not-found true
+true
+false not-found true

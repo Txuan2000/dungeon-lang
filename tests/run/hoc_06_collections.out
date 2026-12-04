@@ -1,0 +1,13 @@
+[1, 3, 5, 8, 9] 5 1 true
+[3, 5] Some(3)
+[9, 8, 5, 3, 1]
+{"Lan": 11, "Minh": 8, "Dung": 7} Some(8) None
+Lan 11
+Minh 8
+Dung 7
+["Lan", "Minh", "Dung"] [11, 8, 7]
+Xin chào, Dungeon 18 17
+XIN CHÀO, DUNGEON Xin chào, thế giới
+true true Some(11)
+["a", "b", "c"] a-b-c
+hahaha 007 Some(42)

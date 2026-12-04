@@ -1,0 +1,12 @@
+[package]
+name = "dng-opt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dng-ir = { path = "../dng-ir" }
+
+[dev-dependencies]
+dng-ast = { path = "../dng-ast" }
+dng-front = { path = "../dng-front" }
+dng-cgen = { path = "../dng-cgen" }

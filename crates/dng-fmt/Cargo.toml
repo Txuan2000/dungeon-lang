@@ -1,0 +1,8 @@
+[package]
+name = "dng-fmt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dng-ast = { path = "../dng-ast" }
+dng-parse = { path = "../dng-parse" }

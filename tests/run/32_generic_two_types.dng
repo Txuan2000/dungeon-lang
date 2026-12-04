@@ -1,0 +1,23 @@
+trait Tagged:
+    fn tag(self) -> int
+
+struct First:
+    value: int
+
+struct Second:
+    value: int
+
+impl Tagged for First:
+    fn tag(self) -> int:
+        return self.value
+
+impl Tagged for Second:
+    fn tag(self) -> int:
+        return self.value
+
+fn tag_of[T: Tagged](value: T) -> int:
+    return value.tag()
+
+fn main():
+    print(tag_of(First(value=11)))
+    print(tag_of(Second(value=22)))

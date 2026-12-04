@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: thêm `@safe` trước `fn unsafe_user` nếu hàm đã tự kiểm tra mọi điều kiện an toàn
+fn unsafe_user(p: ptr[i32]) -> i32:
+    unsafe:
+        return p.read()
+
+fn main():
+    let p: ptr[i32] = null_ptr[i32]()
+    print(unsafe_user(p))

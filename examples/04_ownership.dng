@@ -1,0 +1,22 @@
+# Ba quy ước tham số: mượn đọc (mặc định), inout, owned
+struct Inventory:
+    items: list[str]
+
+fn count(inv: Inventory) -> int:  # mượn chỉ đọc
+    return inv.items.len()
+
+fn add_item(inv: inout Inventory, item: str):  # mượn để sửa
+    inv.items.push(item)
+
+fn consume(inv: owned Inventory) -> list[str]:  # nhận quyền sở hữu
+    return inv.items
+
+fn main():
+    var bag = Inventory(items=[])
+    add_item(bag, "kiếm")
+    add_item(bag, "khiên")
+    print(count(bag))
+
+    let items = consume(bag)
+    # print(count(bag))   # lỗi biên dịch: bag đã bị move vào consume
+    print(items.len())

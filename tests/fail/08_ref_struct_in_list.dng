@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: tham chiếu
+ref struct View:
+    text: str
+
+fn main():
+    let text = "x"
+    let view = View(text=text)
+    let xs = [view]

@@ -1,0 +1,5 @@
+# Chương trình nhỏ nhất: hàm main là điểm vào
+fn main():
+    print("Xin chào, Dungeon!")
+    let name = "thế giới"
+    print(f"Xin chào, {name}!")

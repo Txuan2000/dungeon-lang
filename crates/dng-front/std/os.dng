@@ -1,0 +1,42 @@
+## Tham số dòng lệnh, biến môi trường, tên hệ điều hành / kiến trúc và thoát tiến trình.
+
+@extern("dng_os_args")
+fn args_raw(out: inout list[str])
+
+@extern("dng_os_env")
+fn env_raw(name: str, out: inout str) -> int   # 1 = set, 0 = not set
+
+## Xả stdout / stderr rồi kết thúc tiến trình với mã `code`.
+@extern("dng_os_exit")
+fn exit(code: int)   # flushes stdout/stderr, ends the process
+
+@extern("dng_os_name")
+fn name_raw(out: inout str)
+
+@extern("dng_os_arch")
+fn arch_raw(out: inout str)
+
+## Tham số chương trình, không gồm tên chương trình (`dng run f.dng -- a b` cho `["a", "b"]`).
+fn args() -> list[str]:
+    var xs: list[str] = []
+    args_raw(xs)
+    return xs
+
+## Giá trị biến môi trường, hoặc `None` nếu chưa đặt.
+fn env(name: str) -> Option[str]:
+    var value = ""
+    if env_raw(name, value) == 0:
+        return None
+    return Some(value)
+
+## "linux", "windows", "macos", "wasi" hoặc "unknown" (máy đang chạy chương trình).
+fn name() -> str:
+    var s = ""
+    name_raw(s)
+    return s
+
+## "x86_64", "aarch64", "riscv64", "wasm32" hoặc "unknown".
+fn arch() -> str:
+    var s = ""
+    arch_raw(s)
+    return s

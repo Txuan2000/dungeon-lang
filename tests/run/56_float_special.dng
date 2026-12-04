@@ -1,0 +1,12 @@
+fn main():
+    let z = 0.0
+    let n = z / z
+    print(n)
+    print(-n)
+    print(1.0 / z)
+    print(-1.0 / z)
+    let h: f32 = 0.0
+    print(h / h)
+    print(-1.0.to_f32() / h)
+    print(f"{n} {1.0 / z:>6}")
+    print(f"{n:.2}|{-n:.3}|{1.0 / z:.1}|{-1.0 / z:>8.2}")

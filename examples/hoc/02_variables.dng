@@ -1,0 +1,17 @@
+# Biến, kiểu cơ bản, f-string
+fn main():
+    let x = 10
+    var count = 0
+    count += 1
+    count += x
+    let pi: float = 3.14159
+    let small: u8 = 200
+    let ok = true
+    let letter = 'D'
+    print(x, count, pi, small, ok, letter)
+    print(f"{count} nhân đôi là {count * 2}")
+    print(7 / 2, 7 % 2, 7.0 / 2.0)
+    print(small.to_int() + 100)
+    print(x.to_float() / 4.0)
+    let big: int = 9223372036854775807
+    print(big.wrapping_add(1))

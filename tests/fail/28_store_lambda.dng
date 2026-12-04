@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: không suy ra được kiểu tham số `x`
+
+fn main():
+    let f = fn(x): x

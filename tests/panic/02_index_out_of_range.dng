@@ -1,0 +1,4 @@
+# expect-panic: chỉ số ngoài phạm vi
+fn main():
+    let xs = [10, 20]
+    print(xs.at(2))

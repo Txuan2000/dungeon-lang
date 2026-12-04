@@ -1,0 +1,9 @@
+fn apply(x: int, f: fn(int) -> int) -> int:
+    return f(x)
+
+fn apply_twice(x: int, f: fn(int) -> int) -> int:
+    return apply(apply(x, f), f)
+
+fn main():
+    print(apply(3, fn(x): x + 1))
+    print(apply_twice(3, fn(x): x + 1))

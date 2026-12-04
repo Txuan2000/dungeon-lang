@@ -1,0 +1,7 @@
+# expect-error-line: 4
+# hint: + Send
+fn keep(f: owned fn(int) -> int) -> fn(int) -> int + Send:
+    return f
+
+fn main():
+    print(1)

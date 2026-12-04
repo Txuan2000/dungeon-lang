@@ -1,0 +1,5 @@
+# expect-panic: con trỏ null
+fn main():
+    let p: ptr[i32] = null_ptr[i32]()
+    unsafe:
+        print(p.read())

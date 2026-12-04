@@ -1,0 +1,5 @@
+[{"id":1,"title":"write std.json","done":true},{"id":2,"title":"say \"hi\"\nto the dungeon","done":false}]
+2 items, 1 open
+[{"id":1,"title":"write std.json","done":true},{"id":2,"title":"say \"hi\"\nto the dungeon","done":true}]
+missing field -> None
+JSON lỗi ở dòng 1, cột 11: mong đợi khóa dạng chuỗi

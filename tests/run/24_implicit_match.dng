@@ -1,0 +1,12 @@
+enum Color:
+    Red
+    Blue
+
+fn name(c: Color) -> str:
+    match c:
+        Red => "red"
+        Blue => "blue"
+
+fn main():
+    print(name(Red))
+    print(name(Blue))

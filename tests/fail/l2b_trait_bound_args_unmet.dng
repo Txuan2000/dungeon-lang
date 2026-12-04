@@ -1,0 +1,18 @@
+# expect-error-line: 17
+# hint: From[int]
+trait From[T]:
+    fn from(x: T) -> Self
+
+struct Meters:
+    v: int
+
+impl From[str] for Meters:
+    fn from(x: str) -> Meters:
+        return Meters(v=x.len())
+
+fn make[U: From[int]](n: int) -> U:
+    return U.from(n)
+
+fn main():
+    let m: Meters = make(3)
+    print(m.v)

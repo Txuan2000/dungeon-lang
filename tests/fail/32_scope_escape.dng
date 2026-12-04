@@ -1,0 +1,11 @@
+# expect-error-line: 10
+# hint: chỉ dùng để gọi `.spawn`
+import std.thread
+
+fn escape(s: thread.Scope):
+    print(s)
+
+fn main():
+    thread.scope(fn(s):
+        escape(s)
+    )

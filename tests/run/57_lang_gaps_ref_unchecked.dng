@@ -1,0 +1,28 @@
+# ref results, @unchecked wrapping, any-integer indexes
+struct Box:
+    items: list[str]
+
+impl Box:
+    fn first(self) -> ref str:
+        return self.items[0]
+
+fn first(xs: list[int]) -> ref int:
+    return xs[0]
+
+fn pick(xs: list[int]) -> ref int:
+    return first(xs)
+
+@unchecked
+fn wrap(a: int) -> int:
+    return a * 4611686018427387904 + 1 - -a
+
+fn main():
+    var xs = [10, 20, 30]
+    let a = first(xs)
+    print(a + 1, first(xs) * 2, pick(xs))
+    let b = Box(items=["hi", "yo"])
+    let s = b.first()
+    print(s, s.len())
+    print(wrap(3))
+    let u: u8 = 2
+    print(xs[u])

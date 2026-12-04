@@ -1,0 +1,14 @@
+fn describe(text: str) -> str:
+    match text:
+        "known" => return "matched"
+        _ => return "other"
+
+fn main():
+    print(describe("known"))
+    print(describe("unknown"))
+    print('7'.is_digit())
+    print('é'.is_alpha())
+    print(' '.is_space())
+    let negative = -5
+    print(negative.abs())
+    print(16.0.sqrt())

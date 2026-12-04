@@ -1,0 +1,771 @@
+# Dungeon compiler — thiết kế triển khai (giai đoạn 1 + lõi giai đoạn 2)
+
+Đặc tả gốc: `docs/Dungeon-dac-ta-va-yeu-cau.md`, `docs/dungeon-ai-harness/spec/*`. File này ghi các
+quyết định triển khai mà đặc tả chưa nói. Mâu thuẫn giữa hai bên → theo đặc tả, sửa file này.
+
+## Workspace
+
+| Crate | Vai trò | API (cố định) |
+| --- | --- | --- |
+| `dng-ast` | Span, SourceMap, Diag (+render), AST | hợp đồng, không tự ý sửa |
+| `dng-ir` | IR đơn hình hóa, kiểu ANF, ownership tường minh | hợp đồng, không tự ý sửa |
+| `dng-parse` | lexer INDENT/DEDENT + parser đệ quy | `parse_file(file, src, &mut next_id)` |
+| `dng-front` | resolve tên, kiểm tra kiểu, ownership, hạ xuống IR, nhúng `std/*.dng` | `compile(&mut sm, main_file, &target, c_headers)`, `compile_tests(..)`, `analyze(..)` |
+| `dng-cgen` | IR → C11 + runtime C nhúng | `emit_c(&program) -> String` |
+| `dng-cbind` | Zig do `zig translate-c` in ra → mã nguồn module binding `.dng` (giai đoạn 3) | `generate(zig, baseline, &opts) -> Binding` |
+| `dng-fmt` | `dng fmt`: định dạng chuẩn, kiểm AST không đổi (giai đoạn 4) | `format(src) -> Result<String, String>` |
+| `dng` | CLI + `toolchain.rs` (tải Zig ghim hash, gọi `zig cc`) | binary `dng` |
+
+Cần sửa hợp đồng (`dng-ast`, `dng-ir`, chữ ký API)? Không tự sửa: ghi vào báo cáo cuối cho người điều phối.
+
+## Phạm vi đã chốt
+
+Làm: thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp (kiểm tra bằng
+thuật toán usefulness), `if/elif/else`, `while`, `for x in list` / `for i in range(a, b)`, `break`,
+`continue`, f-string, tuple, `list[T]`, generic (đơn hình hóa), `trait` + `impl Trait for T` +
+`impl T:`, bound `[T: Ord]`, `Option`/`Result`/`?`, `inout`/`owned`, lỗi dùng sau move, `ref struct`
+(chỉ kiểm tra luật vị trí), `when os/arch` (top-level và trong thân hàm), `unsafe:` (chỉ là khối),
+`import std.fs`, tràn số panic, kiểm tra biên.
+
+Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): lambda/closure, `thread`, `async/await`,
+`import rust/py` (giai đoạn 6), `Rc/Arc`. (Trait có tham số kiểu: xem L2b.) `@export_python` → cảnh báo bỏ qua.
+`@unchecked` → chấp nhận, chưa có tác dụng. FFI C (`import c`, `ptr[T]`, `@safe`): xem "Giai đoạn 3".
+
+## Ngữ nghĩa
+
+**Giá trị (mutable value semantics, như Hylo/Swift).** Gán, khởi tạo field, đưa vào list, truyền
+vào `owned` đều tạo bản sao độc lập về mặt ngữ nghĩa. Riêng:
+- Truyền **biến cục bộ nguyên vẹn** (không phải field, không phải tham số mượn) vào tham số `owned`
+  hoặc receiver `owned self` = **move**: biến gốc bị vô hiệu, dùng lại là lỗi biên dịch
+  ("biến `x` đã bị move", note tại chỗ move, help "clone trước khi truyền, hoặc đổi tham số thành mượn").
+  Gán lại `var` đã move thì dùng được lại. Move có điều kiện (một nhánh) → sau đó coi như đã move.
+  Move trong vòng lặp một biến khai báo ngoài vòng lặp → lỗi.
+- `return x` với x là biến cục bộ sở hữu = move (tối ưu, không quan sát được).
+- Còn lại (field, phần tử, tham số mượn) truyền vào `owned` → clone ngầm.
+- Kiểu Copy: số, `bool`, `char`. Còn lại (str, list, struct, enum, tuple chứa non-Copy) không Copy.
+
+**Tham số.** Mặc định = mượn đọc; không được gán/`inout` vào nó hay field của nó. `inout` = mượn sửa;
+đối số phải là place gốc `var` / tham số `inout` / `inout self` (không phải `let`, không phải
+temporary) — lỗi: "`x` khai báo bằng `let`, không truyền vào `inout` được", help "đổi thành `var x`".
+Gán `self.x = ...` trong `fn f(self)` → lỗi, help "dùng `inout self`".
+
+**Độc quyền (S1).** Trong một lời gọi (receiver tính là đối số 0): nếu đối số i có thao tác `inout`
+lên gốc R (chính nó là inout, hoặc trong biểu thức con có lời gọi inout lên R), thì không đối số
+j≠i nào được là place mượn non-Copy có gốc R hoặc cũng inout R. Đối số Copy được tính ra giá trị
+trước nên không xung đột (`xs.push(xs.len())` hợp lệ).
+**Đóng băng.** Trong thân `for x in <place gốc R>`, R bị đóng băng: mọi gán/`inout`/method
+`inout self` lên R là lỗi. Trong nhánh `match <place gốc R>` có binding non-Copy, R bị đóng băng.
+
+**ref struct.** Không được là kiểu field của struct/enum thường, không là phần tử `list`, không là
+đối số generic. (Không cần phân tích lifetime vì runtime str là view có refcount.)
+
+**Binding.** Binding trong `match`/`for`: kiểu Copy → bản sao; non-Copy → mượn (Ref) vào place
+được match/duyệt (nếu là temporary thì temporary sống tới hết câu lệnh). Biến `let` không gán lại
+được, `var` thì được. Không có biến chưa khởi tạo (`let x` bắt buộc có `=`).
+
+**Trả về ngầm.** Hàm có `-> T`: câu lệnh cuối là biểu thức → được trả về; đệ quy vào nhánh `match`
+và `if/else` ở cuối. Hàm có `-> T` mà có đường đi không trả về → lỗi.
+
+**Kiểu & suy luận.** Unification cục bộ trong thân hàm (biến kiểu; biến số nguyên mặc định `int`,
+số thực mặc định `float`). Không chuyển kiểu ngầm giữa các kiểu số; dùng `.to_int()`, `.to_u32()`,
+`.to_float()`... Literal nguyên kiểm tra vừa kiểu. Generic: thân hàm được kiểm tra theo từng bản
+đơn hình hóa (kiểu template C++); bound được kiểm tra lúc khởi tạo. Bound có sẵn: `Ord`
+(số, char, str), `Eq` (số, bool, char, str). `==`/`!=` chỉ cho số, bool, char, str; `< <= > >=` cho
+số, char, str. `+` cho số và str (nối chuỗi). `and/or/not` chỉ cho bool.
+
+**Enum & variant.** Variant gọi trần (`Heal(5)`, `Quit`, `None`) nếu tên duy nhất trong phạm vi;
+trùng tên giữa nhiều enum → lỗi, help "ghi rõ `Enum.Variant`". Gọi có tên `Shape.Circle(1.0)` luôn
+được. Struct: `Player(name="Dung", hp=10)` hoặc theo vị trí; phải đủ mọi field, không trùng.
+Gọi hàm cũng được dùng đối số có tên.
+
+**`?`.** Trên `Option[T]` trong hàm trả `Option[_]`, trên `Result[T, E]` trong hàm trả `Result[_, E]`
+(E phải trùng, không chuyển đổi). Trả lỗi lên trên sau khi drop mọi giá trị sống.
+
+**Module.** `import std.fs` nạp `std/fs.dng` (nhúng `include_str!` trong dng-front); truy cập bằng
+`fs.read_text`, kiểu `fs.Error`. Bên trong module, tên của chính module dùng trần. `import` khác
+std → lỗi chưa hỗ trợ. `std/prelude.dng` luôn được nạp: `enum Option[T]: Some(T) None` và
+`enum Result[T, E]: Ok(T) Err(E)` (thứ tự variant là hợp đồng với IR).
+`@extern("sym")` + `fn` không thân chỉ được dùng trong std → `Func::extern_c`.
+
+`std/fs.dng`:
+```dng
+enum Error:
+    NotFound(str)
+    Io(str)
+
+@extern("dng_fs_read_file")
+fn read_file_raw(path: str, out: inout str, err: inout str) -> int   # 0 ok, 1 not found, 2 io
+
+fn read_text(path: str) -> Result[str, Error]:
+    var data = ""
+    var msg = ""
+    let code = read_file_raw(path, data, msg)
+    if code == 0:
+        return Ok(data)
+    elif code == 1:
+        return Err(NotFound(msg))
+    return Err(Io(msg))
+```
+C runtime cài `int64_t dng_fs_read_file(dng_str path, dng_str* out, dng_str* err)` (str truyền theo
+giá trị, mượn — không drop; `inout str` → `dng_str*`, callee drop giá trị cũ trước khi ghi).
+
+**`when`.** Biểu thức chỉ gồm `os`, `arch`, literal chuỗi, `== != and or not`. Nhánh sai không được
+kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aarch64/riscv64/wasm32.
+
+## Hàm và method có sẵn (danh sách đóng — không thêm khi chưa cập nhật bảng này)
+
+| Gọi | Kiểu | IR |
+| --- | --- | --- |
+| `print(a, b, ...)` | mọi kiểu, cách nhau 1 dấu cách, xuống dòng | Format + PrintStr |
+| `panic(msg: str)` | → never | Builtin Panic |
+| `range(n)`, `range(a, b)` | chỉ trong `for` | hạ thành vòng lặp |
+| `s.len() s.at(i) s.slice(a,b) s.lines() s.split(sep) s.trim() s.parse_int() s.contains(x) s.starts_with(x) s.ends_with(x) s.chars()` | str | Builtin Str* |
+| `xs.len() xs.is_empty() xs.at(i) xs.push(x) xs.pop() xs.remove(i) xs.insert(i,x) xs.clear() xs.slice(a,b)` + `xs[i]`, `xs[i] = v` | list (`at` = clone phần tử, `slice` = bản sao `[a, b)`; `push/pop/remove/insert/clear` cần `inout`) | Builtin List* / Place::Index |
+| `assert(cond)`, `assert(cond, msg: str)`, `assert_eq(a, b)` | giai đoạn 4, xem "dng test" | If + Panic(Format) |
+| `random.secure_int(lo, hi) -> int`, `random.secure_bytes(n) -> list[u8]` (`import std.random`) | CSPRNG của OS (S17), `lo > hi` → panic | `@extern dng_random_secure_int` |
+| `random.rng(seed) -> Rng`, `rng.next_int(lo, hi)`, `rng.next_float()` (inout) | splitmix64 tất định, không an toàn mật mã | `@extern dng_rng_int/dng_rng_float` |
+| `crypto.constant_time_eq(a: str, b: str) -> bool` (`import std.crypto`) | so sánh hằng thời gian (S17) | `@extern dng_crypto_constant_time_eq` |
+| `io.read_line() io.read_all() io.write(s) io.eprint(s)`, `os.args() os.env(n) os.exit(c) os.name() os.arch()`, `fs.write_text/append_text/exists/is_dir/list_dir/create_dir_all/remove/rename`, `path.join/parent/file_name/extension/with_extension/is_absolute`, `time.now_ms() unix_ms() sleep_ms(n)` (`import std.io` ...) | xem "std.io / os / fs / path / time" | `@extern dng_io_* dng_os_* dng_fs_* dng_time_*` (path: thuần Dungeon) |
+| `x.to_int() to_i8..to_i64 to_u8..to_u64 to_float() to_f32() to_char()` | chuyển kiểu số có kiểm tra | Cast |
+| `x.wrapping_add(y) wrapping_sub wrapping_mul` | số nguyên | Bin Wrap* |
+| `x.abs()`, `f.sqrt()` | số | IntAbs / FloatAbs / FloatSqrt |
+| `c.is_digit() c.is_alpha() c.is_space() c.to_int()` | char | Char* / Cast |
+| `null_ptr()`, `null_ptr[T]()` | → `ptr[T]` (giai đoạn 3) | `Rvalue::Zero(Ptr)` |
+| `p.is_null()`; unsafe: `p.read() p.write(v) p.offset(n: int) p.to_str()` (`to_str` chỉ `ptr[u8]`) | `ptr[T]` | Builtin Ptr* |
+| `xs.as_ptr()` (unsafe) | `list[T]`, T số/bool/`ptr`/struct C | Builtin ListAsPtr |
+| `s.replace(old, new) s.to_upper() s.to_lower() s.find(x) -> Option[int] s.repeat(n) s.split_whitespace() s.parse_float() -> Option[float] s.pad_left(width, fill: char) s.pad_right(width, fill: char)`, `xs.join(sep)` (`list[str]`) | str / list[str] | viết bằng Dungeon trong `std/prelude.dng` (`__str_<m>`, `__list_<m>`; `check.rs` `method_call` gọi chúng khi không có builtin cùng tên) + `@extern dng_sx_find/dng_str_case/dng_str_parse_float`. `find` trả chỉ số byte (`""` → `Some(0)`); `replace` với `old == ""` trả nguyên chuỗi; `to_upper/to_lower` ánh xạ 1-1 Latin-1/Latin Mở rộng-A/Hy Lạp/Cyrillic (không có `ß`→`SS`); `parse_float` chỉ nhận dạng thập phân (`1`, `-2.5`, `.5`, `1e3`), không khoảng trắng/`inf`/hex; `pad_*` đếm theo ký tự Unicode, không cắt |
+| `xs.sort()` (`T: Ord`, ổn định, `inout`), `xs.sort_by(fn(a, b) -> int)` (ổn định: `< 0` = a trước b, `inout`), `xs.reverse()` (`inout`), `xs.extend(other)` (`inout`), `xs.contains(x)` / `xs.index_of(x) -> Option[int]` (`T: Eq`), `xs.map(fn(T) -> U)`, `xs.filter(fn(T) -> bool)`, `xs.reduce(init, fn(acc, T) -> acc)`, `xs.any(f)`, `xs.all(f)` | list | như trên (`__list_<m>`, generic + `fn` không thoát); merge sort tạo list mới rồi gán lại nên bản sao khác không bị ảnh hưởng |
+| `math.sin cos tan atan2 exp ln log10 pow floor ceil round` (float → float; `round` làm tròn xa 0), `math.min/max/clamp` (`T: Ord`; `clamp` với `lo > hi` panic), `math.gcd(a, b: int)` (≥ 0, `abs` kiểm tra tràn), `math.PI`, `math.E` (`import std.math`) | số | `std/math.dng`; `@extern dng_math_*` (C: `<math.h>`, JS: `Math`) |
+
+## Biểu diễn runtime (dng-cgen)
+
+- `int`=int64_t, iN/uN tương ứng, `float`=double, f32=float, bool, char=uint32_t.
+- `str`: `{const char* ptr; int64_t len; int64_t* rc}`; literal có `rc == NULL` (không giải phóng);
+  slice/trim/split chia sẻ buffer (rc++) — đó là "view không copy" của ref struct.
+- `list[T]`: `{T* data; int64_t len; int64_t cap}`; clone = sao chép sâu.
+- Enum: `{uint32_t tag; union {...} u;}`. Giá trị toàn 0 luôn hợp lệ và Drop bỏ qua.
+- Hàm trả Unit/Never → `void` (Never thêm `_Noreturn`). Ref(T) → `T*`.
+- Panic: in `panic: <msg>` ra stderr, thoát mã 101. Thông báo: "tràn số nguyên", "chia cho 0",
+  "chỉ số ngoài phạm vi: <i> (độ dài <n>)", "chuyển kiểu không vừa", "unreachable".
+- Windows: `SetConsoleOutputCP(65001)` lúc khởi động để in UTF-8.
+- Output không nhúng thời gian/đường dẫn (N3).
+
+## Build (dng)
+
+- Chỉ dùng `zig cc` trong `~/.dng/toolchain/zig-<ver>/`, tự tải lần đầu, kiểm SHA-256 ghim cứng
+  (N4, S10). Không bao giờ dùng gcc/clang/cc/CC/CFLAGS của máy (N2). Mọi `Command::new`,
+  `env::var`, truy cập mạng chỉ nằm trong `crates/dng/src/toolchain.rs`; lệnh con chạy `env_clear()`.
+- Debug (`run`, `build`): `-O0`; release: `-O3`. Luôn `-std=c11 -fno-strict-aliasing -fwrapv`.
+  Target mặc định = host. `--target` ánh xạ sang triple zig (linux-x64 → x86_64-linux-musl, ...).
+
+## Hoàn thiện giai đoạn 1+2 (02/12/2026)
+
+**dict[K, V].** Literal `{k: v, ...}` (kiểu Python; `{` không bao giờ mở khối lệnh), rỗng `{}` (kiểu
+suy từ ngữ cảnh). Khóa chỉ được là kiểu nguyên, `bool`, `char`, `str` — khác → lỗi "kiểu khóa của
+dict phải là số nguyên, bool, char hoặc str". Giá trị ngữ nghĩa như list (gán = bản sao). Giữ **thứ tự
+chèn** (output tái lập). `d[k]` đọc = bản sao, khóa vắng → panic "khóa không tồn tại: <k>";
+`d[k] = v` chèn hoặc thay; `d[k] += 1` = đọc rồi ghi. `for k in d:` duyệt khóa theo thứ tự chèn
+(dict bị đóng băng trong vòng lặp như list). Hiển thị `{"a": 1, "b": 2}`.
+Method (thêm vào bảng đóng): `d.len() d.is_empty() d.get(k) -> Option[V] d.contains(k) d.insert(k, v)
+d.remove(k) -> Option[V] d.keys() -> list[K] d.values() -> list[V] d.clear()` (insert/remove/clear cần inout).
+
+**f-string có định dạng.** `{expr:spec}`, spec = `[[fill]align][0][width][.precision][type]`, align `<`
+`>` `^`, `0` = đệm số 0 (số), precision chỉ cho float (số chữ số sau dấu chấm), type `x` `X` `b` chỉ
+cho số nguyên (hex/nhị phân). Spec sai kiểu → lỗi biên dịch. Mặc định: số căn phải, còn lại căn trái.
+Trong `{...}` được dùng literal chuỗi bằng dấu nháy còn lại hoặc cùng loại nháy (như Python 3.12).
+
+**Chuỗi nhiều dòng.** `"""..."""` (cũng `f"""..."""`), escape như chuỗi thường, xuống dòng giữ nguyên.
+
+**Trait.** Method có thân trong `trait` là method mặc định; `impl Trait for T` thiếu method đó thì
+dùng thân mặc định (kiểm tra theo từng T, `self` có kiểu T).
+**impl cho kiểu generic.** `impl Stack[T]:` / `impl Show for Pair[A, B]:` — mỗi đối số kiểu là
+định danh trần không phải kiểu đã biết thì là tham số generic ngầm của impl (không có bound;
+bound đặt ở method: `fn f[U: Ord](...)`). Method được đơn hình hóa theo từng instance.
+**Tham số kiểu tường minh.** Dạng gọi hàm `name[T, ...](args)`, ví dụ `max[int](a, b)`; parser cho ra Call(Index(...)), frontend đọc phần chỉ số như kiểu.
+**Bound được kiểm tra trong thân generic.** Trong thân hàm generic, giá trị kiểu T chỉ được gọi method
+của các trait trong bound của T; `< <= > >=` cần `Ord`, `== !=` cần `Eq` (Ord bao gồm Eq).
+Vi phạm → lỗi tại chỗ dùng, help "thêm bound `T: Ord`" — báo một lần cho hàm generic, không theo instance.
+**Kiểu đệ quy.** Struct/enum chứa chính nó theo giá trị (trực tiếp hoặc qua struct/enum/tuple/Option
+khác, không qua `list`/`dict`) → lỗi "kiểu `Node` chứa chính nó, kích thước vô hạn",
+help "đặt phần đệ quy trong `list[Node]` hoặc dùng chỉ số". (S1)
+
+## Giai đoạn 3 — FFI C (hợp đồng, 02/12/2026)
+
+Phạm vi: F6 `import c "x.h"` tự sinh binding, F7 `[c-deps]` build từ mã nguồn bằng `zig cc` cho đúng
+target, S7 hàm C mặc định unsafe + `@safe`, S8 `ptr[T]` chỉ dereference trong `unsafe:`, S10 hash
+trong `dng.lock`, S11 cách build C deps là dữ liệu (không script). Mốc: game nhỏ dùng raylib.
+Không làm: `import rust/py`, callback (con trỏ hàm), varargs, union, bitfield, mảng cố định trong
+struct, `git = ...` trong `[c-deps]` (chỉ `url` + `path`), đếm khối unsafe (S6, giai đoạn 4).
+
+### Luồng
+
+```
+import c "raylib.h"  ──(dng-front gọi callback CHeaders)──▶ dng CLI / toolchain.rs
+   zig translate-c -target <triple> -I<dirs> -D<defs> <wrapper.h>   (+ lần nữa với header rỗng = baseline)
+   ──▶ dng_cbind::generate(zig_src, baseline, opts) ──▶ mã nguồn .dng của module binding
+   ──▶ dng-front parse như module std, tên file ảo `<c>/raylib.h.dng`
+```
+
+`wrapper.h` = một dòng `#include "raylib.h"` đặt trong thư mục cache. Thư mục include: thư mục của
+file `.dng` chính (chạy một file) hoặc gốc project (có `dng.toml`), cộng `include` của mọi c-dep.
+Header hệ thống (`math.h`, `stdlib.h`) lấy từ libc của zig, không cần c-dep.
+
+### Định dạng module binding (dng-cbind sinh, dng-front đọc)
+
+```dng
+# binding sinh tự động từ "raylib.h" bởi zig translate-c 0.17.1 — không sửa tay
+
+@c_type("Color")
+struct Color:
+    r: u8
+    g: u8
+    b: u8
+    a: u8
+
+@c_type("Mesh")
+@c_partial                 # có field không ánh xạ được (mảng, con trỏ hàm...) → bị bỏ, không tạo được từ Dungeon
+struct Mesh:
+    vertexCount: i32
+
+@c_type("struct sqlite3")  # opaque: không field, không thân, chỉ dùng sau ptr[...]
+struct sqlite3
+
+@extern("InitWindow")
+fn InitWindow(width: i32, height: i32, title: str)
+
+@extern("UpdateCamera")
+fn UpdateCamera(camera: inout Camera3D, mode: i32)
+
+@extern("GetMonitorName")
+fn GetMonitorName(monitor: i32) -> ptr[u8]
+
+const KEY_RIGHT: i32 = 262
+const RAYWHITE: Color = Color(r=245, g=245, b=245, a=255)
+const PI_F: f32 = 3.14159
+const RAYLIB_VERSION: str = "5.5"
+```
+
+Quy tắc sinh (đầu vào là Zig do translate-c in ra):
+- Kiểu số: `c_char`→`u8`, `c_short`/`c_ushort`→`i16`/`u16`, `c_int`/`c_uint`→`i32`/`u32`,
+  `c_long`/`c_ulong`→`i32`/`u32` hoặc `i64`/`u64` theo `opts.c_long_bits`, `c_longlong`/`c_ulonglong`
+  →`i64`/`u64`, `usize`/`isize`→`u64`/`i64` (hoặc 32 theo `opts.ptr_bits`), `u8..u64`/`i8..i64` giữ nguyên,
+  `f32`, `f64`→`float`, `bool`. Typedef alias (`pub const KeyboardKey = c_uint;`, `pub const Color =
+  struct_Color;`) được thay thẳng; Dungeon không có alias kiểu.
+- Con trỏ (`[*c]T`, `?*T`, cả bản `const`): tham số `[*c]const u8` → `str` (backend tạo bản sao kết thúc
+  NUL); tham số `[*c]T` không const với T là struct C có field → `inout T`; còn lại → `ptr[T]`
+  (`anyopaque` → `ptr[u8]`, con trỏ tới struct opaque → `ptr[sqlite3]`, `[*c][*c]T` → `ptr[ptr[T]]`).
+  Kiểu trả về con trỏ luôn → `ptr[T]` (kể cả `const char*` → `ptr[u8]`, đọc bằng `p.to_str()`).
+- Tên struct: dùng tên typedef nếu có (`Color`), không thì bỏ tiền tố `struct_` (`struct_sqlite3` →
+  `sqlite3`, `@c_type("struct sqlite3")`). `@c_type` luôn là cách viết hợp lệ trong C.
+- Hằng: `pub const X: c_int = 65;` (giá trị enum), `pub const X = @as(T, lit);`, chuỗi, và
+  `zeroInit(CLITERAL(Color), .{ a, b, c, d })` / `.{ .r = .. }` → struct literal có tên field.
+  Số âm giữ dấu. Hằng không rõ kiểu (`@as` thiếu) → `i32`/`float` theo dạng literal.
+- Bỏ qua (ghi vào `skipped` kèm lý do): tên bắt đầu bằng `_`, tên trùng từ khóa Dungeon (bảng từ khóa
+  đặc tả + `const`, `self`, `pass`), tên có trong baseline, tên trùng nhau, hàm varargs (`...`), hàm có
+  kiểu không ánh xạ được (con trỏ hàm, mảng, union, `c_longdouble`), hàm `inline`/có thân (`pub fn`),
+  macro hàm, `@import`/`@cImport` lạ. Struct có field không ánh xạ được → giữ field ánh xạ được +
+  `@c_partial`; field tên trùng từ khóa cũng bị bỏ (→ `@c_partial`). Khai báo lồng trong struct
+  (`pub const X = __root.X;`) bỏ qua. Tên tham số trùng từ khóa → thêm `_` vào cuối.
+- Thứ tự output: struct (theo thứ tự xuất hiện), rồi hàm, rồi const. Kết quả tất định (cùng đầu vào
+  → cùng byte).
+
+### Ngôn ngữ (dng-front)
+
+- `import c "x.h"` (alias tùy chọn): gọi callback một lần cho mỗi header khác nhau, parse kết quả
+  thành module có quyền binding (được dùng `@extern`, `@c_type`, `@c_partial`, `const`, `struct X`
+  không thân). Không alias: mọi tên của binding dùng trần trong module import (item cùng tên khai báo
+  tại chỗ được ưu tiên). Có alias `as rl`: `rl.InitWindow`, `rl.Color(...)`, `rl.KEY_RIGHT`.
+  Callback `None` hoặc trả `Err(msg)` → lỗi tại import kèm msg. `Program.c_headers` theo thứ tự import.
+- `const` chỉ hợp lệ trong binding/std (code thường → lỗi "chưa hỗ trợ"); dùng như giá trị, được
+  thay bằng biểu thức tại mỗi chỗ dùng (không có biến toàn cục trong IR).
+- Struct C (`@c_type`) là kiểu Copy (POD): không move, không clone. Tạo bằng `Color(r=.., ...)` (đủ field,
+  như struct thường) trừ `@c_partial`/opaque (lỗi "struct C `X` không tạo được từ Dungeon"). Đọc/ghi
+  field như struct thường. Opaque chỉ được nằm trong `ptr[...]`.
+- `ptr[T]`: kiểu Copy, T là số/bool/`ptr`/struct C. Method: `p.is_null() -> bool` (an toàn);
+  `p.read() -> T`, `p.write(v)`, `p.offset(n: int) -> ptr[T]`, `p.to_str() -> str` (chỉ `ptr[u8]`) —
+  unsafe. `null_ptr() -> ptr[T]` (T suy từ ngữ cảnh hoặc `null_ptr[i32]()`), an toàn.
+  `xs.as_ptr() -> ptr[T]` trên `list[T]` (T số/bool/struct C), unsafe. Hiển thị `ptr(0x1a2b)`/`ptr(null)`.
+- Truyền đối số cho hàm C: số nguyên literal nhận kiểu tham số như hàm thường; `int` biến phải ép
+  `x.to_i32()`. `str` vào tham số `str` của hàm C bình thường (backend lo NUL).
+- **S7/S8 — thao tác unsafe:** gọi hàm của binding C; `read`/`write`/`offset`/`to_str`/`as_ptr`; gọi một
+  hàm *unsafe của người dùng*. Hàm của người dùng là unsafe khi thân có khối `unsafe:` mà hàm không có
+  `@safe` (main không bị ảnh hưởng vì không ai gọi). Thao tác unsafe ngoài `unsafe:` → lỗi, thông báo cố định:
+  - ``gọi hàm C `InitWindow` phải nằm trong khối `unsafe:` `` — help ``bọc lời gọi trong `unsafe:` bên trong một hàm `@safe` ``
+  - ``thao tác `read` trên con trỏ phải nằm trong khối `unsafe:` `` (tương tự `write`, `offset`, `to_str`, `as_ptr`)
+  - ``hàm `f` dùng `unsafe:` mà không có `@safe` nên chỉ gọi được trong `unsafe:` `` — help
+    ``thêm `@safe` trước `fn f` nếu hàm đã tự kiểm tra mọi điều kiện an toàn``
+  `@safe` trên hàm không có `unsafe:` → cảnh báo ``"`@safe` thừa: hàm không có khối `unsafe:`"``.
+- LSP: `analyze` nhận cùng callback (translate-c chỉ đọc header, không chạy code — S15 vẫn giữ).
+- Chi tiết triển khai (02/12/2026): `import c` lồng trong `when` chỉ nạp khi điều kiện đúng. Callback
+  lỗi → ``không nạp được header C "x.h": <msg>`` và dừng (không báo lỗi dây chuyền). Hàm C chỉ được
+  hạ xuống IR khi có chỗ gọi; tên IR của hàm/struct C là tên C trần. Thứ tự tra tên trần: item của
+  module → prelude → binding không alias. Giá trị `const`: literal (số nguyên cũng hợp lệ cho kiểu
+  float), số âm, struct literal của struct C (đối số có tên hoặc theo vị trí). Opaque = `@c_type` không
+  thân và không `@c_partial`; không `read`/`write`/`offset` qua `ptr[opaque]`. `struct X` không thân
+  trong code thường → "struct `X` thiếu thân"; `@c_type`/`@c_partial` → "chỉ dùng trong binding C".
+
+### Backend (dng-cgen + validate)
+
+- Sau `#include` runtime: `#include "<h>"` cho mỗi `c_headers` (một lần).
+- TypeDef có `c_name`: `typedef <c_name> dng_t<N>;` (hoặc tương đương theo quy ước tên hiện có), không
+  sinh định nghĩa; field truy cập bằng tên C; clone = copy, drop = không làm gì, zero = `{0}`; hiển thị
+  như struct (`Color(r=245, ...)`); opaque không bao giờ được hiển thị trực tiếp.
+- `Ty::Ptr(T)` → `<cty(T)>*`; hiển thị `ptr(0x..)`/`ptr(null)` (tự in hex, không dùng `%p` vì khác nhau giữa libc).
+- `Func.c_abi`: gọi thẳng symbol theo prototype của header; đối số `Str` → bản sao kết thúc NUL
+  (malloc, copy, NUL) và giải phóng ngay sau lời gọi (đếm trong chế độ kiểm rò `DNG_ALLOC_CHECK`);
+  `Ref(struct C)` → con trỏ. Không khai báo lại prototype.
+- Builtin `Ptr*`: `PtrRead`/`PtrWrite` panic "con trỏ null" nếu null; `PtrToStr` copy đến NUL (null → "").
+
+### Toolchain + CLI (crates/dng, chỉ `toolchain.rs` chạm host)
+
+`dng.toml` (đọc bằng crate `toml`, thay parser dòng cũ):
+```toml
+[package]
+name = "raylib_game"
+version = "0.1.0"
+
+[c-deps.raylib]
+url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"   # https bắt buộc; .tar.gz/.tgz/.zip
+sha256 = "…"            # tùy chọn; có thì phải khớp. Không có → lấy từ dng.lock; chưa có lock → ghi lock (TOFU, cảnh báo)
+include = ["src"]       # tương đối trong mã nguồn (sau khi bỏ thư mục gốc duy nhất của file nén)
+sources = ["src/rcore.c", "src/rshapes.c"]
+defines = ["PLATFORM_DESKTOP"]   # chỉ NAME hoặc NAME=VALUE; không có cflags tự do (S11)
+
+[c-deps.raylib.windows]          # bảng theo os (linux/windows/macos/wasi), cộng thêm vào phần chung
+sources = ["src/rglfw.c"]
+libs = ["opengl32", "gdi32", "winmm"]   # chỉ tên → -l<name>
+
+[c-deps.mylib]
+path = "csrc"           # mã nguồn cục bộ, tương đối với gốc project, không cần hash
+include = ["."]
+sources = ["mylib.c"]
+```
+- `dng.lock` (dng sinh, TOML): `[c-deps.<name>]` với `url`, `sha256`. Sai hash → dừng build (S10).
+- Tải qua https (`ureq`), kiểm SHA-256 **trước** khi giải nén, giải nén vào `~/.dng/cache/src/<sha256>/`
+  (bỏ thư mục gốc duy nhất). Mọi đường dẫn trong file nén phải nằm trong thư mục đích (chặn `..` và
+  đường dẫn tuyệt đối); `path`/`include`/`sources` không được thoát khỏi gốc của nó.
+- Build: mỗi source → `zig cc -c -O0|-O2 -target T -I.. -D.. -s` (cwd-relative, `env_clear`), cache
+  object theo hash(zig version, target, release, hash mã nguồn, defines, include, tên file); biên dịch
+  song song (`std::thread::scope`). Link: `main.c` + mọi object + `-l<libs>`, kèm `-I` các include để
+  `#include "raylib.h"` trong main.c tìm thấy.
+- Chế độ một file (`dng run x.dng` không có dng.toml): không có c-dep, include = thư mục của file.
+- `dng bindgen <header> [--target X]` (lệnh ẩn, gỡ lỗi): in mã binding và danh sách bị bỏ qua.
+- Callback `CHeaders` trong `main.rs`/`lsp.rs`: translate-c (cache theo hash header + cờ + target) → dng-cbind.
+
+## Giai đoạn 4 (lõi) — lambda, thread, test, fmt (hợp đồng, 02/12/2026)
+
+Phạm vi: lambda/closure, F15 `std.thread.scope` + `channel`, S5 `Send`/`Sync`, F8 `dng test` / `dng fmt` /
+`dng add`, S6 đếm `unsafe:` + `--deny-unsafe`, S16 hardening. Kèm vá giai đoạn 3: `git =` trong
+`[c-deps]`, lọc tên header hệ thống khỏi binding, cache translate-c theo header con, hover variant trong
+pattern. Không làm: Cranelift, linker tự viết (N1/N6), ký số + `self-update` (S14).
+
+Ép kiểu số luôn là method (`x.to_i32()`, `x.to_f32()`, `x.to_int()`); Dungeon không có `x as T`.
+
+### Lambda / closure
+
+- Cú pháp (đặc tả §ngôn ngữ): `fn(x): x * 2` (một biểu thức trên cùng dòng = giá trị trả về) hoặc
+  `fn(s):` xuống dòng + khối thụt lề (dùng `return`; không `return` = unit). Kiểu tham số tùy chọn, suy
+  từ kiểu tham số hàm nơi lambda được truyền vào.
+- Kiểu hàm `fn(A, B) -> R` (`-> R` bỏ được = unit) chỉ dùng làm **kiểu tham số** (hàm, method, generic:
+  `fn map[T, U](xs: list[T], f: fn(T) -> U) -> list[U]`).
+- **Không thoát (non-escaping):** lambda chỉ được viết làm đối số trực tiếp cho tham số kiểu `fn`. Giá
+  trị kiểu `fn` (tham số) chỉ được gọi `f(x)` hoặc truyền thẳng cho tham số kiểu `fn` khác. Mọi cách dùng
+  khác (gán `let`, field, phần tử list, `return`, f-string, so sánh) → lỗi
+  ``giá trị hàm chỉ được gọi hoặc truyền thẳng vào tham số kiểu `fn` `` — help
+  ``closure không được lưu lại; truyền nó trực tiếp làm đối số``.
+- **Bắt biến:** biến (local, tham số, `self`) của hàm/lambda bao ngoài dùng trong thân lambda được bắt
+  bằng **mượn chỉ đọc**. Gán, truyền `inout`, gọi method `inout self` lên biến bắt → lỗi
+  ``closure chỉ được đọc biến `x` bắt từ bên ngoài`` — help ``trả giá trị mới ra bằng `return`, hoặc gửi qua channel``.
+  Truyền biến bắt vào `owned` → clone ngầm (như tham số mượn). Độc quyền: lambda trong đối số của một lời
+  gọi tính là mượn đọc mọi gốc nó bắt (nên `f(x, fn(): x.len())` với `x` inout là lỗi như cũ).
+- Lambda không đệ quy, không generic riêng. Lambda lồng lambda được (bắt xuyên tầng).
+- Hạ IR: mỗi lambda → một `Func` tên `"<hàm bao>.lambda<N>"` (N đếm từ 0 trong hàm bao), biến bắt là các
+  local `Ref(T)` liệt kê trong `Func.captures`; chỗ viết lambda → `Rvalue::Closure`; gọi tham số `fn` →
+  `Rvalue::CallFn`.
+
+### Closure thoát (escaping) và format lồng (giai đoạn 4b)
+
+Gỡ hai giới hạn của phần trên. Các quy tắc "chỉ được gọi hoặc truyền thẳng" bên trên vẫn đúng cho
+**tham số `fn` thường** (mượn) và cho lambda viết trực tiếp làm đối số của tham số đó.
+
+- **Hai kiểu trong front:** `Ty::Fn` = tham số `fn(..)` mượn (không sở hữu, Copy, bắt biến bằng mượn
+  như cũ); `Ty::Clo` = closure sở hữu: kiểu `fn(A) -> R` ở mọi chỗ khác (`let`, field, phần tử list,
+  kiểu trả về, tham số `owned`/`inout`). `Clo` **không Copy**: move như mọi giá trị, clone = tăng
+  refcount, drop = giảm refcount. `Fn` và `Clo` unify với nhau; truyền một `Clo` vào tham số `fn` thường
+  là mượn (IR `CloView`).
+- **Lambda ở đâu là `Clo`:** mọi lambda không phải đối số trực tiếp của tham số `fn` thường
+  (`let f = fn(x: int): x + n`, `return fn(..)`, phần tử list, đối số `owned fn`, field struct).
+  Tham số/kiểu trả về của lambda không chú thích được suy từ kiểu mong đợi, nếu không có thì suy từ thân.
+- **Bắt biến theo GIÁ TRỊ:** lúc tạo, mỗi biến bắt được copy/clone vào environment trên heap (nên
+  `var k = 10; let f = fn(): k; k = 99; f()` cho 10). Không có lifetime. Gán/`inout`/method `inout`
+  lên biến bắt vẫn là lỗi. Tham số `fn` thường (mượn) không bắt được vào closure thoát — lỗi
+  ``closure được lưu lại không bắt được tham số kiểu `fn` `` (dùng `owned f: fn(..)`).
+- **Gọi:** `f(x)`, `xs[i](x)`, `make()(x)`, `s.cb(x)` (field kiểu `fn`). Gọi không tiêu thụ closure.
+- **So sánh `==`/in `print(f)` / f-string** giá trị `fn` (kể cả trong `list`/tuple/Option) → lỗi.
+  (Struct/enum/tuple chứa `fn` cũng bị chặn: xem "Đợt xử lý giới hạn L2b".)
+- **S5:** closure thoát `Send` khi mọi biến nó bắt đều `Send`. Chỉ theo dõi được cho biến khai báo
+  `let f = fn...` (tra danh sách bắt của lambda đó, đệ quy); mọi giá trị `fn` khác (tham số, trả về của
+  hàm, phần tử list) coi là không `Send` trừ khi kiểu là `fn(..) + Send` (xem "Đợt xử lý giới hạn L2b"). `s.spawn(f)` với `f` là `Clo` cho thread một tham chiếu riêng
+  (refcount nguyên tử), không vướng quy tắc "khai báo ngoài `thread.scope`".
+- **IR (cộng thêm):** `Ty::Clo(params, ret)` (không Copy, Zero = null); `Rvalue::CloNew(func, values)`
+  (giá trị bắt, đã clone; `func.captures` vẫn là local `Ref(T)`); `Rvalue::CloView(clo)` → `Ty::Fn`;
+  `CallFn` nhận operand `Fn` hoặc `Clo`; `ThreadScope`/`ScopeSpawn` nhận `Fn` hoặc `Clo`
+  (`ScopeSpawn` với `Clo` tiêu thụ nó: thread giữ cho tới khi scope kết thúc).
+  C: `dng_clo*` = khối heap `{rc, code, drop, env[], envn}` + giá trị bắt (`rc` đếm chủ sở hữu thêm,
+  nguyên tử). JS: hàm JS (clone = chính nó). Cranelift: `Ty::Clo`/`CloNew`/`CloView` → unsupported → C.
+- **F-string lồng:** `{x:>{w}}`, `{f:.{p}}`, `{x:*^{w}.{p}}`: độ rộng / precision lấy từ biểu thức số
+  nguyên (mọi kiểu int) trong `{...}`; fill vẫn là ký tự literal. Biểu thức âm → panic
+  ``độ rộng định dạng không được âm: -3`` / ``precision định dạng không được âm: ..``; quá lớn (độ rộng
+  > 1000, precision > 100, như dạng literal) → panic. AST `FPart::FmtDyn {expr, spec, spec_span, args}`
+  (spec có `{}` thay cho mỗi biểu thức lồng); IR `FmtPart::SpecDyn(val, ty, spec, width_op, prec_op)`,
+  toán hạng là `int` đã được front kiểm khoảng nên backend không kiểm lại.
+
+### std.io / os / fs / path / time (bước 5.1)
+
+`import std.io` ... `import std.time`; mọi hàm thô là `@extern("dng_...")` trong `dng_rt.h` (mục
+"std.io/os/fs/path/time", C), `rt.js` (JS); `std.path` thuần Dungeon (không có extern). Quy ước: `str` vào là
+mượn, `inout str` / `inout list[str]` là ra (list phải rỗng), mã trả về `int` rồi bọc ở phía Dungeon.
+
+| Hàm | Ghi chú |
+| --- | --- |
+| `io.read_line() -> Option[str]` | một dòng stdin bỏ `\n` / `\r\n`; `None` ở cuối input; không phải UTF-8 → panic |
+| `io.read_all() -> str` | phần còn lại của stdin |
+| `io.write(s)`, `io.eprint(s)` | stdout không xuống dòng / stderr có xuống dòng (xả stdout trước) |
+| `os.args() -> list[str]` | tham số của chương trình, KHÔNG gồm tên chương trình; `dng run f.dng -- a b` → `["a", "b"]`; Windows: UTF-16 → UTF-8 từ `GetCommandLineW`, Linux: `/proc/self/cmdline` |
+| `os.env(name) -> Option[str]`, `os.name()`, `os.arch()` | `name` ∈ linux/windows/macos/wasi/unknown, `arch` ∈ x86_64/aarch64/riscv64/wasm32/unknown (cùng tập với `when`) |
+| `os.exit(code)` | xả stdout/stderr rồi thoát (C: `exit`; JS: như panic không thông báo, exit code = `code`) |
+| `fs.write_text/append_text(path, s)`, `fs.create_dir_all`, `fs.remove`, `fs.rename` | `Result[bool, fs.Error]` (`Ok(true)`); `remove` = file hoặc thư mục RỖNG; `rename` ghi đè file đích (Windows: xóa đích trước, không nguyên tử) |
+| `fs.list_dir(path) -> Result[list[str], fs.Error]` | tên (không phải đường dẫn) sắp xếp theo byte UTF-8, bỏ `.` và `..` |
+| `fs.exists(path)`, `fs.is_dir(path)` | `bool`, theo symlink, đường dẫn hỏng → `false` |
+| `path.join/parent/file_name/extension/with_extension/is_absolute` | thuần chuỗi, `/` và `\` đều là dấu phân cách; `join` dùng `/` (trừ khi vế trái chỉ có `\`) |
+| `time.now_ms()`, `time.unix_ms()`, `time.sleep_ms(n)` | đơn điệu / epoch UTC / ngủ (`n <= 0` trả về ngay) |
+
+`fs.Error` giữ hai biến thể: `NotFound(path)` (ENOENT) và `Io("path: lý do tiếng Việt")` (EACCES →
+"không có quyền truy cập", EEXIST → "đã tồn tại", ENOTDIR, EISDIR, ENOTEMPTY, ...). Windows: đường dẫn/tên
+env/tham số là UTF-8 phía Dungeon, UTF-16 (`_wfopen`, `_wmkdir`, `_wfindfirst64`, ...) phía OS; console đặt
+UTF-8 cả vào lẫn ra. Backend C/Cranelift dùng chung `dng_rt.h`; JS dùng Node (`fs`, `process`; stdin
+`fs.readFileSync(0)`). Test: `tests/run/80..82`, `tests/stdin/*` (`X.in` được pipe vào, `run_all.sh`),
+`crates/dng/tests/std_os.rs` (args/exit/stdin/đường dẫn không-ASCII trên C, clif, js).
+
+### std.thread (`import std.thread`)
+
+```dng
+let total = thread.scope(fn(s):
+    let a = s.spawn(fn(): sum(left))
+    let b = s.spawn(fn(): sum(right))
+    return a.join() + b.join()
+)
+let (tx, rx) = thread.channel[str]()
+```
+- `thread.scope(body: fn(thread.Scope) -> R) -> R`: chạy body, rồi đợi mọi thread spawn trên scope
+  kết thúc, rồi trả kết quả của body. Panic trong bất kỳ thread nào → cả tiến trình panic (exit 101).
+- `s.spawn(f: fn() -> R) -> thread.JoinHandle[R]`; `h.join() -> R` (đợi, trả bản sao kết quả; gọi lại
+  được). `thread.Scope` chỉ được dùng làm receiver của `.spawn` ngay trong thân body (không truyền đi,
+  không lưu, không bắt trong lambda khác) — lỗi ```thread.Scope` chỉ dùng để gọi `.spawn` trong thân `thread.scope` ``.
+- `thread.channel[T]() -> (thread.Sender[T], thread.Receiver[T])`, FIFO không giới hạn.
+  `tx.send(v)` (v là `owned`: biến cục bộ nguyên vẹn bị move), `rx.recv() -> T` (chặn đến khi có giá
+  trị), `rx.try_recv() -> Option[T]`. Sender/Receiver chia sẻ được (clone = cùng channel).
+- Tên kiểu dùng được trong chú thích: `thread.Scope`, `thread.JoinHandle[T]`, `thread.Sender[T]`, `thread.Receiver[T]`.
+- **S5:** `Send`/`Sync` là tính chất ngầm (người dùng không viết `impl`): một kiểu thỏa cả hai trừ khi
+  chứa `ptr[T]`, `ref struct`, `thread.Scope`, `thread.JoinHandle`, hoặc kiểu `fn`. Kiểm tra: mọi biến
+  mà lambda của `spawn` bắt, kiểu kết quả của nó, và `T` của `channel[T]`. Lỗi
+  ``kiểu `X` không thỏa `Send` nên không chuyển sang thread khác được``.
+  Biến bị lambda của `spawn` bắt phải khai báo **ngoài** lời gọi `thread.scope(...)` — lỗi
+  ``thread không được mượn biến `x` khai báo bên trong thân `thread.scope` `` — help
+  ``khai báo `x` trước `thread.scope`, hoặc gửi giá trị qua channel``. Vì biến bắt chỉ được đọc, không
+  có data race.
+- `import std.thread` khi target là `wasm32` → lỗi ```std.thread` không có trên wasm32``.
+- Runtime: refcount của `str` (và của channel) dùng atomic C11; thread: `CreateThread` trên Windows,
+  pthread trên Linux/macOS.
+- Thêm method list `xs.slice(a, b) -> list[T]` (bản sao `[a, b)`, kiểm biên như `s.slice`).
+  `examples/08_concurrency.dng` dùng `xs.slice(...)` thay `split_half()`.
+
+### dng test
+
+- `@test` trên `fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính.
+- Builtin dùng ở mọi nơi: `assert(cond)`, `assert(cond, msg: str)`, `assert_eq(a, b)` (cùng kiểu, so được
+  bằng `==`). Panic: `assert thất bại`, `assert thất bại: <msg>`, `assert_eq thất bại: <a> != <b>`
+  (a, b hiển thị như trong f-string ở cấp ngoài cùng).
+- `dng_front::compile_tests` → `Program.tests`; `main` không bắt buộc, không chạy. Backend: `main(argc,
+  argv)` chạy `tests[atoi(argv[1])]` rồi exit 0.
+- `dng test [file.dng] [lọc]`: build debug một lần, chạy từng test thành một tiến trình riêng, tuần tự;
+  in `test <tên> ... ok` / `test <tên> ... LỖI` (kèm stderr của nó thụt 4 dấu cách), cuối cùng
+  `kết quả: N đạt, M lỗi` (M > 0 → exit 1). Có dng.toml → `src/main.dng`.
+
+### dng fmt (crate `dng-fmt`, `format(src) -> Result<String, String>`)
+
+Một kiểu duy nhất, không tùy chọn:
+- LF, không khoảng trắng cuối dòng, đúng một `\n` cuối file, không tab; thụt lề 4 dấu cách mỗi cấp
+  (tính lại theo cấu trúc khối).
+- Dòng trống: giữa hai item top-level đúng 1 dòng trống (comment đứng ngay trên item đi cùng item);
+  trong khối gộp nhiều dòng trống thành 1, bỏ dòng trống ngay sau dòng mở khối và ngay trước
+  `elif`/`else`; dòng trống sau khi một khối con kết thúc (trước câu lệnh tiếp theo của khối ngoài) được giữ.
+  Comment cả dòng giữ nguyên nội dung, chỉ thụt lề lại.
+- Khoảng trắng: 1 dấu cách quanh toán tử hai ngôi, phép gán và gán kép, `->`, `=>`, `and`/`or`; sau `,`
+  và sau `:` (chú thích kiểu, dict); không có trước `,` `:` `)` `]`, không có ngay trong ngoặc; `-` một
+  ngôi dính liền; đối số có tên `x=1` không dấu cách. Comment cuối dòng: 2 dấu cách trước `#`, 1 sau `#`.
+- Literal chuỗi / f-string giữ nguyên từng byte. Không tự xuống dòng theo độ dài; xuống dòng sẵn có
+  trong ngoặc được giữ, dòng tiếp theo thụt +4 so với dòng mở ngoặc, ngoặc đóng đứng riêng thì thẳng
+  dòng mở.
+- An toàn: parse lại kết quả, so AST (bỏ qua span/id) với bản gốc; khác → `Err`, không ghi file.
+  Idempotent.
+- CLI: `dng fmt [file...]` (không đối số: có dng.toml → mọi `.dng` trong `src/`, không thì mọi `.dng`
+  trong thư mục hiện tại), `dng fmt --check [file...]`: in file cần định dạng, exit 1 nếu có.
+
+### Build: S6, S16, `dng add`, vá FFI
+
+- S6: `Output.unsafe_blocks`. `dng build`/`run` in ra stderr khi N > 0: `unsafe: N khối trong <file>`.
+  `--deny-unsafe` → mỗi khối là một lỗi (render như diag, span khối), exit 1.
+- S16 (cả debug lẫn release, giữ N3 tái lập): Linux `-fPIE -pie` (static-pie với musl nếu zig hỗ trợ,
+  nếu không thì ghi rõ trong báo cáo), `-Wl,-z,relro,-z,now`, `-Wl,-z,noexecstack`,
+  `-fstack-protector-strong`; Windows `-Wl,--dynamicbase,--nxcompat,--high-entropy-va` (+ stack protector
+  nếu mingw của zig link được); macOS: PIE mặc định; wasm: không có. Có test đọc header file output
+  (ELF: `ET_DYN`, `PT_GNU_RELRO`, `PT_GNU_STACK` không có X; PE: `DllCharacteristics` có DYNAMIC_BASE,
+  NX_COMPAT, HIGH_ENTROPY_VA).
+- `dng add <tên>`: danh mục C dep có sẵn trong `dng` (`raylib` 5.5 — bảng đã kiểm, `sqlite` amalgamation —
+  url + sha256 tự đo). Thêm bảng `[c-deps.<tên>]` vào cuối dng.toml nếu chưa có (giữ nguyên phần còn lại
+  của file), ghi lock. Tên không có trong danh mục → lỗi liệt kê danh mục; gói Dungeon → "cần registry
+  (giai đoạn 5)".
+- `git = "https://github.com/o/r"` + `tag = "x"` → tải `https://github.com/o/r/archive/refs/tags/x.tar.gz`
+  (chỉ github.com; host khác → lỗi), luật sha256/lock như `url`.
+- Lọc binding: header tìm thấy trong thư mục include của project/c-dep → CLI gom identifier của header đó
+  và mọi `#include "..."` tìm được (đệ quy) → `Opts.only`; header hệ thống → `None`. Khóa cache
+  translate-c gồm nội dung mọi file đó.
+
+## Hoàn thiện giai đoạn 3 — callback, varargs, union, mảng cố định (hợp đồng, 04/12/2026)
+
+Đặc tả không quy định cú pháp cho bốn phần này; dưới đây là lựa chọn tối giản. Mọi thao tác C vẫn
+nằm trong `unsafe:` như giai đoạn 3.
+
+### Binding (dng-cbind)
+
+- **Mảng cố định** `[N]T` trong field struct → `array[T, N]` khi T ánh xạ được thành số, bool, `ptr`,
+  struct C hoặc mảng (`[2]Matrix` → `array[Matrix, 2]`, `[32]u8` → `array[u8, 32]`). Tham số mảng
+  của hàm vốn đã là con trỏ (`[*c]T`) nên không đổi.
+- **Union** `extern union { ... }` → như struct C nhưng thêm `@c_union`:
+  ```dng
+  @c_type("union U")
+  @c_union
+  struct U:
+      i: i32
+      f: f32
+  ```
+  Union lồng không tên (`union_unnamed_N`) dùng làm field → field đó vẫn bị bỏ (struct thành `@c_partial`).
+- **Varargs**: hàm có `...` → giữ tham số cố định, thêm `@c_varargs`:
+  ```dng
+  @extern("TextFormat")
+  @c_varargs
+  fn TextFormat(text: str) -> ptr[u8]
+  ```
+  Hàm có tham số `va_list` vẫn bị bỏ.
+- **Callback**: tham số kiểu con trỏ hàm `?*const fn (A, B) callconv(.c) R` (thẳng hoặc qua typedef như
+  `AudioCallback`) → tham số kiểu `fn(A, B) -> R` của hàm `@extern` (bỏ `-> R` khi void). Kiểu trong
+  callback ánh xạ như kiểu trả về (mọi con trỏ → `ptr[T]`, không bao giờ `str`/`inout`). Con trỏ hàm
+  có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct kiểu con trỏ hàm vẫn bị bỏ.
+- **Lọc `only` (sửa)**: kiểu (struct/union) mà một item được giữ tham chiếu tới luôn được giữ, kể cả
+  khi tên của nó chỉ có trong header hệ thống (ví dụ `FILE` → `@c_type("FILE") struct FILE` opaque).
+
+### Ngôn ngữ (dng-front, dng-parse)
+
+- Kiểu `array[T, N]` (N là số nguyên literal > 0) dùng được ở mọi chỗ kiểu (field, tham số, biến). Copy.
+  T: số, bool, `ptr`, struct C, mảng. Literal: `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong đợi là `array[f32, 4]`
+  (sai số phần tử → lỗi ``mảng `array[f32, 4]` cần đúng 4 phần tử, có 3``). `a[i]` đọc/ghi có kiểm biên
+  (panic "chỉ số ngoài phạm vi"), `a.len()` (hằng N), `for x in a:`, hiển thị `[1.0, 2.0]`, `==` không hỗ
+  trợ. `a.to_str()` chỉ cho `array[u8, N]` (đọc tới byte 0) — an toàn.
+- Struct `@c_union`: tạo bằng **đúng một** field có tên (`U(i=1)`; khác → lỗi
+  ``union C `U` được tạo bằng đúng một field``); ghi field an toàn; **đọc** field phải trong `unsafe:`
+  (lỗi ``đọc field `i` của union C phải nằm trong khối `unsafe:` ``). Hiển thị `U(..)`.
+- Gọi hàm `@c_varargs`: sau các tham số cố định được thêm đối số kiểu số nguyên, số thực, bool, `ptr`,
+  `str`; struct/list/... → lỗi ``đối số varargs của hàm C phải là số, bool, ptr hoặc str``.
+- Tham số kiểu `fn(...)` của hàm `@extern` trong binding là **callback C**: đối số phải là tên một hàm
+  top-level không generic của người dùng (không lambda, không method) có đúng kiểu tham số/trả về; mọi
+  tham số của nó là mượn mặc định (không `inout`/`owned`) và có kiểu ánh xạ C (số, bool, `ptr`, struct C).
+  Lỗi ``callback C phải là tên một hàm top-level có kiểu `fn(i32) -> i32` ``. Hạ IR: `Rvalue::CFnPtr`.
+  Hàm được dùng làm callback vẫn là code an toàn bình thường; nó có thể bị C gọi từ thread khác
+  (audio) — runtime đã an toàn với thread cho str.
+- `p.cast[U]() -> ptr[U]` trên `ptr[T]`: đổi kiểu con trỏ (cần cho `void*` trong callback, `qsort`…),
+  unsafe (lỗi như các thao tác con trỏ khác). Hạ IR: `Rvalue::Cast(p, Ty::Ptr(U))`.
+- `@c_union`, `@c_varargs` ngoài binding → lỗi như `@c_type`.
+
+### Backend (dng-cgen + validate)
+
+- `Ty::Array(T, N)` → `struct { T v[N]; }` riêng của dng (`dng_aN_<key>`); đọc/ghi field mảng của struct C
+  bằng `memcpy` giữa `x.field` và `.v`; `Place::Index` → `.v[i]` có kiểm biên; `Rvalue::Array`; hiển thị
+  như list; `ArrayToStr`.
+- `c_union`: field truy cập như struct; literal = designated initializer một field; hiển thị `Name(..)`.
+- `c_varargs`: thêm đối số thừa vào lời gọi (Str → bản sao NUL tạm, giải phóng sau lời gọi; f32 tự
+  thăng thành double theo C).
+- `CFnPtr(f)`: sinh wrapper `static R dng_cbN(A a, ...)` gọi hàm Dungeon (đúng quy ước tham số của nó),
+  giá trị là con trỏ tới wrapper; truyền cho hàm C có ép kiểu thích hợp (không cảnh báo với zig cc).
+
+### Ngoài phạm vi
+
+Bảng raylib cho Linux/macOS: cross-compile cần header X11/OpenGL (Linux) hoặc framework Cocoa (macOS)
+không có trong zig — cần `[host-deps]` (giai đoạn 6). Chỉ ghi chú trong README của ví dụ.
+
+## Giai đoạn 4 (phần cuối) — backend debug Cranelift, bản thu hẹp (hợp đồng, 04/12/2026)
+
+Mục tiêu N6 (debug tức thì) và một phần N1: khi chỉ sửa thân hàm, build debug không gọi zig để biên dịch.
+Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt agent).
+
+**Bước A (crate `dng-clif`, cờ ẩn `dng build|run --backend clif`, target = host windows-x64 và linux-x64):**
+- Chia mã C hiện có làm hai: *đơn vị helper* = runtime `dng_rt.h` + mọi helper theo kiểu (clone/drop/
+  display/so sánh/list/dict/format…) + wrapper C cho mọi phép IR mà Cranelift không tự làm (builtin,
+  `Format`, gọi `c_abi`…), tất cả là hàm **không static**, tên ổn định; *thân hàm người dùng* do Cranelift
+  sinh (stack slot cho local, điều khiển luồng, gán, truy cập field/variant theo offset, số học có kiểm tra
+  tràn → gọi helper panic, gọi hàm).
+- Layout struct/enum/list… tính trong Rust theo đúng quy tắc C của target; đơn vị helper chứa
+  `_Static_assert(offsetof/sizeof == …)` sinh từ layout Rust nên lệch là lỗi biên dịch, không chạy sai.
+- Object helper được cache theo hash nội dung C của nó (`~/.dng/cache/clif/<hash>.o`): sửa thân hàm không
+  đổi tập kiểu → không gọi zig để biên dịch, chỉ còn bước link (vẫn bằng zig ở bước A).
+- Chương trình dùng gì chưa hỗ trợ (bắt đầu: struct C từ header, thread, closure nếu khó) → `Err` và CLI
+  quay về đường C như cũ, in một dòng ghi chú. Đường mặc định chưa đổi cho tới khi khác biệt bằng 0.
+- Kiểm tra: chạy cả `tests/run` + `tests/panic` bằng cả hai đường, so stdout/stderr/mã thoát từng byte.
+
+**Bước B (xong 04/12/2026, crate `dng-link`; giới hạn xem TIEN-DO.md):** linker ELF tĩnh tự viết cho linux-x64 (object Cranelift + object helper + musl libc.a
++ crt do zig dựng sẵn một lần, cache), thay bước link của zig; khi đó mới bật mặc định cho debug linux.
+
+## Đợt xử lý giới hạn L1 (04/12/2026)
+
+- **Module người dùng:** `import util` → `util.dng` cạnh file chính (chạy một file) hoặc `src/util.dng`
+  (project); `import game.world` → `game/world.dng`, dùng `world.f`. Frontend nhận callback nạp module
+  (`compile_with`/`analyze_with`); `main.rs`/`lsp.rs` đọc file. Lỗi: vòng lặp import, thiếu file, trùng tên std.
+- **`ref struct` chứa tham chiếu:** field `item: ref T`; tạo bằng `let v = View(item=first(xs))` (bất biến,
+  đối số là lời gọi `-> ref`), khóa gốc của đối số tới hết khối; field chỉ đọc; không trả về, không `inout`.
+- **`xs.split_half() -> (list[T], list[T])`:** nửa đầu `len/2` phần tử (bảng builtin).
+- **Panic trong callback C:** wrapper bắt panic, trả 0 cho C, bỏ qua các lần gọi callback sau; khi lời gọi
+  `c_abi` bao ngoài trả về thì ném lại panic với thông báo gốc (exit 101).
+- **str:** chuỗi heap có header `[rc][cap][bytes]`; `s += x` nối tại chỗ khi sở hữu duy nhất.
+- **Linker:** `dng-link` sinh static-PIE (rcrt1.o + `R_X86_64_RELATIVE`, RELRO, BIND_NOW) cho debug linux-x64.
+- **Cache:** `~/.dng` nếu ghi được, không thì `./.dng-cache` (quyết định một lần mỗi tiến trình).
+
+## Script build + `[host-deps]` (S11, 04/12/2026)
+
+Khóa mới của `dng.toml` (`crates/dng/src/cdeps.rs`, `script.rs`):
+
+```toml
+[c-deps.gen]
+path = "csrc"
+script = "gen.dng"           # tương đối trong thư mục gốc của dep; dng chạy trước khi biên dịch dep
+sources = ["user.c", "gen/answer.c"]   # có thể là file do script sinh
+
+[permissions.gen]            # BẮT BUỘC cho mọi dep có script (và `[permissions.build]` cho `[build] script`)
+read  = ["in"]               # tương đối trong thư mục gốc của dep, không `..`
+write = ["gen"]
+env   = ["TARGET_OS"]        # chỉ các biến này tới được script (TARGET_OS luôn do dng đặt)
+
+[build]
+script = "tools/gen.dng"     # script mức project (thư mục gốc = project)
+
+[host-deps]                  # dùng header/thư viện của máy host (đặc tả §11)
+system   = ["x11", "gl"]     # x11 xrandr xi xinerama xcursor gl m dl pthread rt → -l<lib>
+include  = ["/usr/include"]  # đường dẫn tuyệt đối; thêm vào -I của dep và của `import c`
+libs     = ["m"]
+lib_dirs = ["/usr/lib"]      # -L
+```
+
+- Script là chương trình Dungeon biên dịch cho host, chạy như tiến trình con (`toolchain::run_script`:
+  `env_clear` + chỉ biến trong `env`, cwd = thư mục gốc của dep, stdin đóng, stdout/stderr in ra stderr).
+  Không có API mạng. Nguồn bị kiểm tra chặt: chỉ được `import build` (không `import c`, `std.*`,
+  `unsafe:`, `@extern`, `@export_python`); script chỉ gồm một file. `import build` (không phải
+  `import std.build`: tránh sửa front end) là module `build` do dng chèn: `read_text(path) -> str`,
+  `write_text(path, s)`, `list_dir(path) -> list[str]` (sắp xếp), `env(name) -> str`, `args() -> list[str]`
+  (`[target os]`). Mọi thao tác kiểm tra LÚC CHẠY trong C sinh ra (grant nhúng sẵn): chuẩn hóa từ vựng
+  (`.`, `//`, `..` lùi một cấp; thoát khỏi gốc, đường dẫn tuyệt đối, `\` và `:` bị từ chối), rồi phải bằng
+  hoặc nằm dưới một grant theo từng thành phần; sai → panic `quyền bị từ chối: <thao tác> `<path>` (...)`.
+  Symlink: trước khi chạy dng từ chối nếu có symlink trong (hoặc trên đường tới) vùng được cấp quyền;
+  script không tạo được symlink.
+- Dep `url` có script ghi vào bản nguồn trong cache dùng chung (key đối tượng gồm hash script). LSP
+  (offline) không chạy script.
+- `[host-deps]` đánh dấu project không cross-compile được: build/run/test cho target ≠ host → lỗi
+  `project dùng [host-deps]: không còn cross-compile được ...`; cùng host → cảnh báo một lần mỗi lần build.
+
+### Đợt L2b: target glibc, raylib Linux, hoàn thiện S11 (04/12/2026)
+
+- **Target glibc:** `linux-x64-gnu` (`x86_64-linux-gnu.2.31`) và `linux-arm64-gnu` (`aarch64-linux-gnu.2.31`).
+  glibc 2.31 (Ubuntu 20.04 / Debian 11) là bản cũ nhất còn phổ biến nên binary chạy được trên mọi distro
+  mới hơn. Khác musl: liên kết động (có PT_INTERP, `libc.so.6`), vẫn đủ cờ S16 (PIE, RELRO+BIND_NOW,
+  noexecstack, stack-protector). Host mặc định vẫn là target musl. `[host-deps]` coi target cùng os+arch
+  với máy chạy dng là "cùng host" (không phân biệt musl/glibc) nên `dng build --target linux-x64-gnu`
+  hoạt động trên Linux/WSL; trên Windows/macOS vẫn là lỗi cross-compile.
+- **`[host-deps]` theo hệ điều hành:** `[host-deps.linux]` (cũng `windows`, `macos`, `wasi`) có cùng khóa với
+  `[host-deps]`, chỉ gộp khi manifest được đọc cho os đó (như `[c-deps.x.linux]`), nên một project đa nền tảng
+  như `examples/raylib_game` không bị buộc dùng X11 trên Windows.
+- **Header host đặt SAU header zig:** các thư mục `include` của `[host-deps]` được truyền bằng `-idirafter`
+  (không phải `-I`): `/usr/include` của host không được che `stdint.h`/`stdio.h` của libc mà zig đi kèm
+  (nếu không glibc 2.39 của host kéo theo `__isoc23_*` không có trong glibc 2.31).
+- **Script build:** `import std.build` (dng thay bằng module `build` được chèn; `import build` cũ vẫn chạy);
+  script `import` được file `.dng` anh em trong cùng thư mục (`import helper`, `import util.nums`), mỗi file
+  chịu đúng luật hạn chế như script (không `import c`/`std.*` khác/`unsafe:`; tên không được là
+  `std`/`c`/`prelude`/`build`/`script`; chỉ trong thư mục của script, không `..`). Dep `url` có script: dng chép
+  cây nguồn từ cache dùng chung sang `<project>/build/c-deps/<dep>-<id>/` rồi chạy script ở đó; cache nguồn
+  không bao giờ bị ghi. Giới hạn tiến trình script: `[permissions.x] timeout = <giây>` (mặc định 60) và
+  `memory = <MB>` (mặc định 1024); quá giờ thì bị kill ("vượt quá thời gian"), quá bộ nhớ thì lỗi "vượt giới
+  hạn bộ nhớ". Windows: Job Object (`PROCESS_MEMORY`, `KILL_ON_JOB_CLOSE`); Linux 64-bit: `RLIMIT_AS`;
+  macOS: chưa có giới hạn bộ nhớ (cảnh báo, chỉ có timeout).
+
+## Đợt xử lý giới hạn L2b — trait có tham số kiểu, `+ Send`, in giá trị chứa `fn` (04/12/2026)
+
+- **Trait có tham số kiểu:** `trait From[T]: fn from(x: T) -> Self`; `impl From[int] for Meters:`; bound
+  `[U: From[int]]`. `Self` dùng được trong chữ ký của trait và của method trong `impl` (là kiểu đang
+  `impl`). Một kiểu có thể `impl` cùng trait với nhiều bộ đối số; method của các impl đó được giữ ở
+  `AdtDef.gmethods` (tên → danh sách `(trait, đối số, fn)`), không nằm trong `methods`.
+  `AdtDef.traits` giờ là `(TraitId, đối số)`; `Bound::Trait(TraitId, Vec<Ty>)`.
+- **Nhất quán (coherence):** hai `impl` cùng trait, cùng kiểu, cùng đối số (so bằng nhau theo cấu
+  trúc, đối số có thể chứa generic của impl) → lỗi ``X đã được impl cho Y``. Không kiểm chồng lấn giữa
+  impl có generic khác nhau. Chữ ký method trong impl của trait có tham số phải đúng bằng chữ ký trait sau
+  khi thay `T` và `Self` (kiểu tham số, chế độ, kiểu trả về), nếu không → ``không khớp chữ ký``.
+- **Chọn method theo đối số kiểu:** `x.m(..)` / `A.m(..)` / `U.m(..)` (gọi qua tham số generic có bound,
+  hoặc `A.m(..)` trực tiếp cho method không có `self`). Thứ tự: (1) trong thân generic đã đơn hình hóa, bound
+  của generic mà kiểu đó khởi tạo; (2) kiểu các đối số (thử unify trên bản sao, không ràng buộc gì);
+  còn >1 ứng viên → lỗi "mơ hồ" (vd. hai impl chỉ khác kiểu trả về `Conv[int]`/`Conv[str]` mà gọi
+  `m.conv()` trực tiếp; qua `fn f[C: Conv[int]](c: C)` thì rõ). Thân generic kiểm một lần với `Param` (chữ
+  ký lấy từ trait, thay đối số bound) rồi từng bản đơn hình hóa như cũ, nên đơn hình hóa không đổi.
+  Chưa hỗ trợ: method mặc định trong trait có tham số kiểu, bound trên tham số của trait, `impl` cho
+  `Wrapper[int]` cụ thể.
+- **Method trait nhận tham số `fn`:** `fn each(self, f: fn(int))` gọi được qua bound lẫn trên kiểu cụ thể (đối số
+  lambda/tên hàm theo luật tham số `fn` mượn); trước đây qua bound lambda bị kiểu hóa như closure thoát.
+- **`Send` chính xác cho closure:** kiểu closure có thêm bit Send, viết `fn(A) -> R + Send` (AST
+  `TypeExpr::Fn.send`; front `Ty::Clo(params, ret, send)`). `+ Send` gắn vào `fn` gần nhất, bọc ngoặc kiểu
+  trong để tránh nhập nhằng. Luật: (a) lambda viết chỗ cần kiểu `+ Send` chỉ được bắt giá trị `Send` (kiểm
+  lúc tạo); (b) `let f = fn...` (bất biến) đổi được sang `+ Send` nếu mọi biến nó bắt đều `Send` (đệ quy như
+  trước); (c) mọi giá trị khác (tham số, trả về, phần tử list, field) chỉ là `+ Send` khi kiểu tĩnh của nó đã
+  là `+ Send`, nếu không là lỗi kiểu (chiều ngược `+ Send` → thường luôn được); (d) `Clo` thường vẫn không
+  `Send`; `Clo + Send` `Send`, nên struct có field `+ Send` cũng `Send`. Hai `Clo` unify chỉ khi cùng bit
+  (bất biến trong generic/list lồng; chỉ chỗ giá trị gặp kiểu mong đợi mới đổi chiều `Send` → thường, hoặc
+  chứng minh `let f`). Đúng đắn: bit chỉ bật được qua (a) hoặc (b), không có đường nào bật bit cho giá trị chưa
+  kiểm. Chỉ `let` bất biến được theo dõi (`var f` có thể bị gán lại). Danh sách literal gặp `list[fn(..) + Send]`
+  kiểm từng phần tử. `+ Send` không dùng cho tham số `fn` mượn (lỗi). IR không đổi (bit chỉ ở front).
+- **In/format giá trị chứa `fn`:** `print`/f-string của struct, enum (payload), tuple, list, dict có `fn` ở
+  bất kỳ đâu (đệ quy qua field/variant) là lỗi biên dịch ``không in được giá trị kiểu X``.
+- **LSP:** file không có `fn main` (kể cả trong `when`) mở riêng được phân tích bằng `Mode::Library`:
+  như `Normal` nhưng thiếu `main` không là lỗi; không bao giờ build/chạy (`Output.program.entry` là giá
+  trị giữ chỗ 0).
+- **Cộng thêm ngoài front/parse:** `dng-ast`: `TypeExpr::Fn { send }`. Không đổi `dng-ir`.
+
+## std.json và vị trí nguồn trong panic (bước 5.1 / 5.2, 04/12/2026)
+
+### std.json (`import std.json`, `crates/dng-front/std/json.dng`, thuần Dungeon)
+- `enum Value: Null, Bool(bool), Num(float), Str(str), Arr(list[Value]), Obj(dict[str, Value])` (đệ quy qua list/dict
+  được phép), `struct Error: msg: str, line: int, col: int` (dòng/cột 1-based, cột đếm ký tự Unicode).
+- `json.parse(s) -> Result[json.Value, json.Error]`: JSON chuẩn (RFC 8259), `\uXXXX` kể cả cặp surrogate (nửa đơn
+  lẻ → lỗi), ký tự điều khiển trần trong chuỗi → lỗi, không nhận `01`, `1.`, `+1`, dấu phẩy thừa; lồng tối đa 512
+  tầng; khóa trùng: giữ vị trí đầu, giá trị cuối. Số là `float` (dùng `str.parse_float`).
+- `json.to_str(v) -> str`: gọn (không khoảng trắng), thứ tự khóa = thứ tự chèn; số nguyên giá trị in không có `.0`;
+  NaN/inf → `null`; chỉ escape `" \ \n \r \t` và điều khiển < 0x20 (`\u00XX`), còn lại UTF-8 nguyên. `json.describe(e)`
+  → "JSON lỗi ở dòng L, cột C: <msg>". Không có pretty-printer.
+- Test: `tests/run/90_json_roundtrip`, `91_json_errors`, `92_json_large` (tài liệu > 1 MB), ví dụ `examples/12..14`
+  (đếm từ, tổng cột CSV, todo JSON; dữ liệu cố định) được sao vào `tests/run/93..95`.
+
+### Vị trí nguồn trong panic (5.2)
+- `ir::Builtin::SetLoc(loc: str literal "file:line:col") -> unit`: ghi vị trí (theo thread) của thao tác ngay sau
+  nó. Front (`lower.rs`, `Lx::emit`) chèn nó trước mọi lệnh có thể panic (số học có kiểm tra, ép kiểu, chỉ số,
+  builtin, gọi hàm, `panic`/`assert`) với span của biểu thức/câu lệnh đang hạ; bỏ qua nếu cùng vị trí đã đặt trong
+  cùng một đoạn thẳng không có lời gọi/rẽ nhánh xen giữa. Đường dẫn là tên file như CLI nhận (tương đối nếu được
+  gọi tương đối; `<std>/json.dng` cho std) nên tất định.
+- In ra (C `dng_panic_bytes`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
+  Cùng một runtime cho C, Cranelift (wrapper `SetLoc` đi qua helper C), `--release` và JS nên byte-giống nhau.
+  Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).
+- Chưa có backtrace tên hàm (cần ngăn xếp call-site theo thread; bỏ để không tốn chi phí release). Panic ném lại từ
+  callback C / Python in vị trí lúc ném lại (vị trí cuối cùng đặt trên thread đó).
+- Test: `tests/panic/60..63` (`# expect-panic: .dng:dòng:cột`, hợp cả đường dẫn tuyệt đối của test jsgen), mọi ca cũ trong `tests/panic` giữ nguyên chuỗi con.

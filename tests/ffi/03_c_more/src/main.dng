@@ -1,0 +1,45 @@
+import c "more.h" as m
+
+fn double_it(x: i32) -> i32:
+    return x * 2
+
+@safe
+fn total(s: m.Stats) -> float:
+    unsafe:
+        return m.stats_sum(s).to_float()
+
+@safe
+fn fill(s: inout m.Stats, start: float):
+    unsafe:
+        m.stats_fill(s, start.to_f32())
+
+@safe
+fn sum3(a: int, b: int, c: int) -> int:
+    unsafe:
+        return m.sum_ints(3, a.to_i32(), b.to_i32(), c.to_i32()).to_int()
+
+@safe
+fn twice(x: int) -> int:
+    unsafe:
+        return m.apply_twice(double_it, x.to_i32()).to_int()
+
+@safe
+fn num_bits(n: m.Num) -> int:
+    unsafe:
+        return n.i.to_int()
+
+fn main():
+    var s = m.Stats(values=[1.0, 2.0, 3.0, 4.0], name=[100, 110, 103, 0, 0, 0, 0, 0], count=4)
+    print(total(s))
+    print(s.values[2])
+    print(s.values.len())
+    print(s.name.to_str())
+    s.values[0] = 10.0
+    print(total(s))
+    fill(s, 0.5)
+    print(s.values)
+    print(sum3(1, 2, 39))
+    print(twice(5))
+    let n = m.Num(i=7)
+    print(num_bits(n))
+    print(n)

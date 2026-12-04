@@ -1,0 +1,345 @@
+## Phân tích và sinh JSON (RFC 8259), viết thuần Dungeon.
+## Số là `float`; object giữ thứ tự chèn (khóa trùng giữ vị trí đầu, giá trị cuối); `to_str` gọn và tất định.
+## Lỗi mang dòng và cột (1-based, đếm ký tự) của ký tự sai.
+
+## Giá trị JSON: `Null`, `Bool`, `Num` (luôn `float`), `Str`, `Arr`, `Obj` (khóa giữ thứ tự chèn).
+enum Value:
+    Null
+    Bool(bool)
+    Num(float)
+    Str(str)
+    Arr(list[Value])
+    Obj(dict[str, Value])
+
+## Lỗi phân tích: thông điệp và vị trí `line`, `col` (1-based, cột đếm ký tự Unicode).
+struct Error:
+    msg: str
+    line: int
+    col: int
+
+## @internal
+struct Parser:
+    cs: list[char]
+    pos: int
+
+## Câu mô tả lỗi: "JSON lỗi ở dòng L, cột C: ...".
+fn describe(e: Error) -> str:
+    return f"JSON lỗi ở dòng {e.line}, cột {e.col}: {e.msg}"
+
+## @internal
+fn fail(p: Parser, msg: str) -> Error:
+    var line = 1
+    var col = 1
+    var i = 0
+    while i < p.pos and i < p.cs.len():
+        if p.cs[i] == '\n':
+            line = line + 1
+            col = 1
+        else:
+            col = col + 1
+        i = i + 1
+    return Error(msg=msg, line=line, col=col)
+
+## @internal
+fn skip_ws(p: inout Parser):
+    while p.pos < p.cs.len():
+        let c = p.cs[p.pos]
+        if c == ' ' or c == '\n' or c == '\t' or c == '\r':
+            p.pos = p.pos + 1
+        else:
+            break
+
+## @internal
+fn is_digit(c: char) -> bool:
+    return c >= '0' and c <= '9'
+
+## @internal
+fn hex_val(c: char) -> int:
+    let n = c.to_int()
+    if c >= '0' and c <= '9':
+        return n - 48
+    if c >= 'a' and c <= 'f':
+        return n - 87
+    if c >= 'A' and c <= 'F':
+        return n - 55
+    return -1
+
+## @internal
+fn hex4(p: inout Parser) -> int:
+    if p.pos + 4 > p.cs.len():
+        return -1
+    var v = 0
+    var k = 0
+    while k < 4:
+        let h = hex_val(p.cs[p.pos + k])
+        if h < 0:
+            return -1
+        v = v * 16 + h
+        k = k + 1
+    p.pos = p.pos + 4
+    return v
+
+## @internal
+fn word(p: inout Parser, w: str) -> bool:
+    let ws = w.chars()
+    if p.pos + ws.len() > p.cs.len():
+        return false
+    var k = 0
+    while k < ws.len():
+        if p.cs[p.pos + k] != ws[k]:
+            return false
+        k = k + 1
+    p.pos = p.pos + ws.len()
+    return true
+
+## @internal
+fn parse_string(p: inout Parser) -> Result[str, Error]:
+    var out = ""
+    while true:
+        if p.pos >= p.cs.len():
+            return Err(fail(p, "chuỗi chưa đóng (thiếu dấu \")"))
+        let c = p.cs[p.pos]
+        if c == '"':
+            p.pos = p.pos + 1
+            return Ok(out)
+        if c.to_int() < 32:
+            return Err(fail(p, "ký tự điều khiển trong chuỗi phải viết dạng \\uXXXX"))
+        if c != '\\':
+            out += f"{c}"
+            p.pos = p.pos + 1
+            continue
+        p.pos = p.pos + 1
+        if p.pos >= p.cs.len():
+            return Err(fail(p, "chuỗi chưa đóng (thiếu dấu \")"))
+        let e = p.cs[p.pos]
+        p.pos = p.pos + 1
+        if e == 'n':
+            out += "\n"
+        elif e == 't':
+            out += "\t"
+        elif e == 'r':
+            out += "\r"
+        elif e == 'b':
+            out += f"{8.to_char()}"
+        elif e == 'f':
+            out += f"{12.to_char()}"
+        elif e == '/':
+            out += "/"
+        elif e == '\\':
+            out += "\\"
+        elif e == '"':
+            out += "\""
+        elif e == 'u':
+            let at = p.pos - 2
+            var hi = hex4(p)
+            if hi < 0:
+                p.pos = at
+                return Err(fail(p, "\\u phải theo sau bởi 4 chữ số hex"))
+            if hi >= 0xDC00 and hi <= 0xDFFF:
+                p.pos = at
+                return Err(fail(p, "nửa sau của cặp surrogate đứng một mình"))
+            if hi >= 0xD800 and hi <= 0xDBFF:
+                if not (word(p, "\\u")):
+                    p.pos = at
+                    return Err(fail(p, "nửa đầu của cặp surrogate thiếu nửa sau"))
+                let lo = hex4(p)
+                if lo < 0xDC00 or lo > 0xDFFF:
+                    p.pos = at
+                    return Err(fail(p, "nửa đầu của cặp surrogate thiếu nửa sau hợp lệ"))
+                hi = 0x10000 + (hi - 0xD800) * 1024 + (lo - 0xDC00)
+            out += f"{hi.to_char()}"
+        else:
+            p.pos = p.pos - 1
+            return Err(fail(p, "dấu escape không hợp lệ"))
+    return Ok(out)
+
+## @internal
+fn parse_number(p: inout Parser) -> Result[Value, Error]:
+    let start = p.pos
+    var tok = ""
+    if p.cs[p.pos] == '-':
+        tok += "-"
+        p.pos = p.pos + 1
+    if p.pos >= p.cs.len() or not is_digit(p.cs[p.pos]):
+        return Err(fail(p, "số cần có chữ số"))
+    if p.cs[p.pos] == '0':
+        tok += "0"
+        p.pos = p.pos + 1
+    else:
+        while p.pos < p.cs.len() and is_digit(p.cs[p.pos]):
+            tok += f"{p.cs[p.pos]}"
+            p.pos = p.pos + 1
+    if p.pos < p.cs.len() and p.cs[p.pos] == '.':
+        tok += "."
+        p.pos = p.pos + 1
+        if p.pos >= p.cs.len() or not is_digit(p.cs[p.pos]):
+            return Err(fail(p, "cần chữ số sau dấu chấm thập phân"))
+        while p.pos < p.cs.len() and is_digit(p.cs[p.pos]):
+            tok += f"{p.cs[p.pos]}"
+            p.pos = p.pos + 1
+    if p.pos < p.cs.len() and (p.cs[p.pos] == 'e' or p.cs[p.pos] == 'E'):
+        tok += "e"
+        p.pos = p.pos + 1
+        if p.pos < p.cs.len() and (p.cs[p.pos] == '+' or p.cs[p.pos] == '-'):
+            tok += f"{p.cs[p.pos]}"
+            p.pos = p.pos + 1
+        if p.pos >= p.cs.len() or not is_digit(p.cs[p.pos]):
+            return Err(fail(p, "cần chữ số trong phần mũ"))
+        while p.pos < p.cs.len() and is_digit(p.cs[p.pos]):
+            tok += f"{p.cs[p.pos]}"
+            p.pos = p.pos + 1
+    match tok.parse_float():
+        Some(x) => return Ok(Value.Num(x))
+        None =>
+            p.pos = start
+            return Err(fail(p, "số không hợp lệ"))
+
+## @internal
+fn parse_value(p: inout Parser, depth: int) -> Result[Value, Error]:
+    skip_ws(p)
+    if p.pos >= p.cs.len():
+        return Err(fail(p, "mong đợi một giá trị nhưng dữ liệu đã hết"))
+    if depth > 512:
+        return Err(fail(p, "lồng nhau quá sâu (tối đa 512 tầng)"))
+    let c = p.cs[p.pos]
+    if c == '{':
+        p.pos = p.pos + 1
+        var obj: dict[str, Value] = {}
+        skip_ws(p)
+        if p.pos < p.cs.len() and p.cs[p.pos] == '}':
+            p.pos = p.pos + 1
+            return Ok(Value.Obj(obj))
+        while true:
+            skip_ws(p)
+            if p.pos >= p.cs.len() or p.cs[p.pos] != '"':
+                return Err(fail(p, "mong đợi khóa dạng chuỗi"))
+            p.pos = p.pos + 1
+            let key = parse_string(p)?
+            skip_ws(p)
+            if p.pos >= p.cs.len() or p.cs[p.pos] != ':':
+                return Err(fail(p, "mong đợi dấu `:` sau khóa"))
+            p.pos = p.pos + 1
+            let v = parse_value(p, depth + 1)?
+            obj.insert(key, v)
+            skip_ws(p)
+            if p.pos >= p.cs.len():
+                return Err(fail(p, "đối tượng chưa đóng (thiếu `}`)"))
+            let d = p.cs[p.pos]
+            p.pos = p.pos + 1
+            if d == '}':
+                return Ok(Value.Obj(obj))
+            if d != ',':
+                p.pos = p.pos - 1
+                return Err(fail(p, "mong đợi `,` hoặc `}`"))
+    if c == '[':
+        p.pos = p.pos + 1
+        var items: list[Value] = []
+        skip_ws(p)
+        if p.pos < p.cs.len() and p.cs[p.pos] == ']':
+            p.pos = p.pos + 1
+            return Ok(Value.Arr(items))
+        while true:
+            let v = parse_value(p, depth + 1)?
+            items.push(v)
+            skip_ws(p)
+            if p.pos >= p.cs.len():
+                return Err(fail(p, "mảng chưa đóng (thiếu `]`)"))
+            let d = p.cs[p.pos]
+            p.pos = p.pos + 1
+            if d == ']':
+                return Ok(Value.Arr(items))
+            if d != ',':
+                p.pos = p.pos - 1
+                return Err(fail(p, "mong đợi `,` hoặc `]`"))
+    if c == '"':
+        p.pos = p.pos + 1
+        let s = parse_string(p)?
+        return Ok(Value.Str(s))
+    if c == '-' or is_digit(c):
+        return parse_number(p)
+    if word(p, "true"):
+        return Ok(Value.Bool(true))
+    if word(p, "false"):
+        return Ok(Value.Bool(false))
+    if word(p, "null"):
+        return Ok(Value.Null)
+    return Err(fail(p, "ký tự không mong đợi, cần một giá trị JSON"))
+
+## Phân tích văn bản JSON chuẩn. Từ chối `01`, `1.`, `+1`, dấu phẩy thừa, ký tự điều khiển trần; lồng tối đa 512 tầng.
+fn parse(s: str) -> Result[Value, Error]:
+    var p = Parser(cs=s.chars(), pos=0)
+    let v = parse_value(p, 0)?
+    skip_ws(p)
+    if p.pos < p.cs.len():
+        return Err(fail(p, "còn dữ liệu thừa sau giá trị JSON"))
+    return Ok(v)
+
+## @internal
+fn hex_digit(n: int) -> str:
+    return "0123456789abcdef".slice(n, n + 1)
+
+## @internal
+fn write_str(s: str, out: inout str):
+    out += "\""
+    for c in s.chars():
+        let n = c.to_int()
+        if c == '"':
+            out += "\\\""
+        elif c == '\\':
+            out += "\\\\"
+        elif c == '\n':
+            out += "\\n"
+        elif c == '\r':
+            out += "\\r"
+        elif c == '\t':
+            out += "\\t"
+        elif n < 32:
+            out += "\\u00" + hex_digit(n / 16) + hex_digit(n % 16)
+        else:
+            out += f"{c}"
+    out += "\""
+
+## @internal
+fn write_num(x: float, out: inout str):
+    if x - x != 0.0:
+        out += "null"
+        return
+    let t = f"{x}"
+    if t.ends_with(".0"):
+        out += t.slice(0, t.len() - 2)
+    else:
+        out += t
+
+## @internal
+fn write_value(v: Value, out: inout str):
+    match v:
+        Value.Null => out += "null"
+        Value.Bool(b) => out += f"{b}"
+        Value.Num(x) => write_num(x, out)
+        Value.Str(s) => write_str(s, out)
+        Value.Arr(items) =>
+            out += "["
+            var first = true
+            for x in items:
+                if not first:
+                    out += ","
+                first = false
+                write_value(x, out)
+            out += "]"
+        Value.Obj(d) =>
+            out += "{"
+            var first = true
+            for k in d:
+                if not first:
+                    out += ","
+                first = false
+                write_str(k, out)
+                out += ":"
+                write_value(d[k], out)
+            out += "}"
+
+## JSON gọn (không khoảng trắng), khóa theo thứ tự chèn; số nguyên in không có `.0`, NaN / vô cực thành `null`.
+fn to_str(v: Value) -> str:
+    var out = ""
+    write_value(v, out)
+    return out

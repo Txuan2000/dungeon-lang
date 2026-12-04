@@ -1,0 +1,34 @@
+fn main():
+    var d: dict[int, int] = {}
+    for i in range(5000):
+        d[(i * 7919) % 10007] = i
+    print(d.len())
+    var removed = 0
+    for j in range(3336):
+        let i = j * 3
+        if d.contains(i):
+            d.remove(i)
+            removed += 1
+    print(removed)
+    print(d.len())
+    var sum = 0
+    for k in d:
+        sum += d[k]
+    print(sum)
+    print(d.keys().slice(0, 5))
+    var words: dict[str, int] = {}
+    for i in range(3000):
+        let k = f"key{i % 1000}"
+        if words.contains(k):
+            words[k] += 1
+        else:
+            words[k] = 1
+    print(words.len())
+    print(words["key0"])
+    print(words.keys().slice(0, 3))
+    words.remove("key1")
+    words["key1"] = 7
+    print(words.keys().slice(997, 1000))
+    print(words.contains("nope"))
+    var empty: dict[str, int] = {}
+    print(empty.contains("x"))

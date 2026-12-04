@@ -1,0 +1,7 @@
+# expect-error-line: 6
+# hint: closure chỉ được đọc biến
+fn main():
+    var n = 0
+    let inc = fn():
+        n += 1
+    inc()

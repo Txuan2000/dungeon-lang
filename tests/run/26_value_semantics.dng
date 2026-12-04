@@ -1,0 +1,21 @@
+struct Box:
+    value: int
+
+fn struct_copy():
+    var a = Box(value=1)
+    var b = a
+    b.value = 2
+    print(a)
+    print(b)
+
+fn list_copy():
+    var a = [1, 2]
+    var b = a
+    b[0] = 9
+    b.push(3)
+    print(a)
+    print(b)
+
+fn main():
+    struct_copy()
+    list_copy()

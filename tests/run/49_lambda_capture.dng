@@ -1,0 +1,15 @@
+struct Counter:
+    base: int
+
+fn apply(x: int, f: fn(int) -> int) -> int:
+    return f(x)
+
+impl Counter:
+    fn call(self, n: int) -> int:
+        return apply(n, fn(x): x + self.base)
+
+fn main():
+    let bonus = 10
+    let c = Counter(base=4)
+    print(apply(3, fn(x): x + bonus))
+    print(c.call(3))

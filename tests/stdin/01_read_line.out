@@ -1,0 +1,9 @@
+1: [xin chào thế giới] 22
+2: [] 0
+3: [line  three] 11
+4: [] 0
+5: [last no newline] 15
+eof 5
+still eof
+0
+no newline; same line

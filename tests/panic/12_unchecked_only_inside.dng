@@ -1,0 +1,9 @@
+# expect-panic: tràn số nguyên
+@unchecked
+fn inside(x: int) -> int:
+    return x + 1
+
+fn main():
+    let x = 9223372036854775807
+    print(inside(x))
+    print(x + 1)

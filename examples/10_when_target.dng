@@ -1,0 +1,18 @@
+# Biên dịch có điều kiện theo target, export sang Python
+when os == "windows":
+    fn path_sep() -> str:
+        return "\\"
+
+when os != "windows":
+    fn path_sep() -> str:
+        return "/"
+
+@export_python
+fn checksum(data: list[u8]) -> u32:
+    var h: u32 = 2166136261
+    for b in data:
+        h = (h ^ b.to_u32()).wrapping_mul(16777619)
+    return h
+
+fn main():
+    print(f"Dấu phân cách: {path_sep()}")

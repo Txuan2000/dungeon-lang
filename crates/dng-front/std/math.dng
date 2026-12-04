@@ -1,0 +1,82 @@
+## Hàm toán học trên `float` và vài hàm tổng quát (`min`, `max`, `clamp`, `gcd`).
+
+## Số pi.
+const PI: float = 3.141592653589793
+## Số e.
+const E: float = 2.718281828459045
+
+## Sin (radian).
+@extern("dng_math_sin")
+fn sin(x: float) -> float
+
+## Cos (radian).
+@extern("dng_math_cos")
+fn cos(x: float) -> float
+
+## Tan (radian).
+@extern("dng_math_tan")
+fn tan(x: float) -> float
+
+## Góc (radian) của điểm `(x, y)`.
+@extern("dng_math_atan2")
+fn atan2(y: float, x: float) -> float
+
+## `e` mũ `x`.
+@extern("dng_math_exp")
+fn exp(x: float) -> float
+
+## Logarit tự nhiên.
+@extern("dng_math_ln")
+fn ln(x: float) -> float
+
+## Logarit cơ số 10.
+@extern("dng_math_log10")
+fn log10(x: float) -> float
+
+## `x` mũ `y`.
+@extern("dng_math_pow")
+fn pow(x: float, y: float) -> float
+
+## Làm tròn xuống.
+@extern("dng_math_floor")
+fn floor(x: float) -> float
+
+## Làm tròn lên.
+@extern("dng_math_ceil")
+fn ceil(x: float) -> float
+
+## Làm tròn tới số nguyên gần nhất; nửa thì làm tròn xa 0.
+@extern("dng_math_round")
+fn round(x: float) -> float   # half away from zero
+
+## Nhỏ hơn trong hai giá trị, mọi kiểu `Ord` (`int`, `float`, `str`, `char`). Với `float`, NaN không được xử lý riêng.
+fn min[T: Ord](a: T, b: T) -> T:
+    if b < a:
+        return b
+    return a
+
+## Lớn hơn trong hai giá trị (`T: Ord`).
+fn max[T: Ord](a: T, b: T) -> T:
+    if a < b:
+        return b
+    return a
+
+## Kẹp `x` vào đoạn `[lo, hi]`; `lo > hi` gây panic.
+fn clamp[T: Ord](x: T, lo: T, hi: T) -> T:
+    if hi < lo:
+        panic("clamp: lo > hi")
+    if x < lo:
+        return lo
+    if hi < x:
+        return hi
+    return x
+
+## Ước chung lớn nhất, luôn `>= 0`; `gcd(0, 0)` là 0. `abs` panic với `int` nhỏ nhất.
+fn gcd(a: int, b: int) -> int:
+    var x = a.abs()
+    var y = b.abs()
+    while y != 0:
+        let t = x % y
+        x = y
+        y = t
+    return x

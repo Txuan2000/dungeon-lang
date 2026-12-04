@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: đọc field `i` của union C phải nằm trong khối `unsafe:`
+import c "cextra.h"
+
+fn main():
+    let n = Num(i=1)
+    print(n.i)

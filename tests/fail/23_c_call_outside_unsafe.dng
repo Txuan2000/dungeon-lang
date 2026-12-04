@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: bọc lời gọi trong `unsafe:` bên trong một hàm `@safe`
+import c "stdlib.h"
+fn main():
+    print(abs(1))

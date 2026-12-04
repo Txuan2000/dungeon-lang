@@ -1,0 +1,7 @@
+fn add_to(v: inout int, n: int):
+    v += n
+
+fn main():
+    var n = 5
+    add_to(n, 7)
+    print(n)

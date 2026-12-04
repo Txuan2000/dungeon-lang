@@ -1,0 +1,20 @@
+[package]
+name    = "first_game"
+version = "0.1.0"
+
+[deps]
+json = "1.2"
+
+[c-deps.raylib]   # tải mã nguồn (https + SHA-256), build bằng zig cc cho đúng target
+url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
+sha256 = "aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e"
+include = ["src", "src/external/glfw/include"]
+sources = ["src/rcore.c", "src/rshapes.c", "src/rtextures.c", "src/rtext.c", "src/rmodels.c", "src/raudio.c", "src/utils.c"]
+defines = ["PLATFORM_DESKTOP", "GRAPHICS_API_OPENGL_33"]
+
+[c-deps.raylib.windows]
+sources = ["src/rglfw.c"]
+libs = ["opengl32", "gdi32", "winmm"]
+
+# [host-deps]     # bật thì project không còn cross-compile được
+# python = ">=3.10"

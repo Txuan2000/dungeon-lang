@@ -1,0 +1,6 @@
+# expect-error-line: 6
+struct P:
+    age: int
+fn main():
+    var xs = [P(age=2), P(age=1)]
+    xs.sort()

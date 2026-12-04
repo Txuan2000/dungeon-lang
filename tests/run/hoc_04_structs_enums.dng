@@ -1,0 +1,42 @@
+# struct, impl, enum có dữ liệu, match, trait
+struct Player:
+    name: str
+    hp: int
+
+impl Player:
+    fn is_alive(self) -> bool:
+        return self.hp > 0
+
+    fn hit(inout self, damage: int):
+        self.hp -= damage
+
+enum Shape:
+    Circle(float)
+    Rect(float, float)
+    Empty
+
+trait Area:
+    fn area(self) -> float
+
+impl Area for Shape:
+    fn area(self) -> float:
+        match self:
+            Circle(r) => return 3.0 * r * r
+            Rect(w, h) => return w * h
+            Empty => return 0.0
+
+fn describe(s: Shape) -> str:
+    match s:
+        Circle(r) => return f"tròn bán kính {r}"
+        Rect(w, h) => return f"chữ nhật {w} x {h}"
+        Empty => return "rỗng"
+
+fn main():
+    var hero = Player(name="Dung", hp=10)
+    hero.hit(4)
+    print(hero.name, hero.hp, hero.is_alive())
+    hero.hit(20)
+    print(hero.hp, hero.is_alive())
+    let shapes = [Circle(2.0), Rect(3.0, 4.0), Empty]
+    for s in shapes:
+        print(describe(s), s.area())

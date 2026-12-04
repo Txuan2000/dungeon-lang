@@ -1,0 +1,10 @@
+import std.fs
+
+fn read(path: str) -> Result[str, fs.Error]:
+    let text = fs.read_text(path)?
+    return Ok(text)
+
+fn main():
+    match read("tests/run/13_question_operator.dng"):
+        Ok(text) => print(text.lines().at(0))
+        Err(e) => print("error")

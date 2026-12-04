@@ -1,0 +1,30 @@
+[package]
+name = "dng"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dng-ast = { path = "../dng-ast" }
+dng-parse = { path = "../dng-parse" }
+dng-ir = { path = "../dng-ir" }
+dng-front = { path = "../dng-front" }
+dng-cgen = { path = "../dng-cgen" }
+dng-clif = { path = "../dng-clif" }
+dng-link = { path = "../dng-link" }
+dng-cbind = { path = "../dng-cbind" }
+dng-fmt = { path = "../dng-fmt" }
+dng-jsgen = { path = "../dng-jsgen" }
+dng-opt = { path = "../dng-opt" }
+lsp-server = "0.7"
+lsp-types = "0.97"
+serde_json = "1"
+ureq = "3.5.2"
+sha2 = "0.11.3"
+tar = "0.4.46"
+flate2 = "1.1.11"
+toml = "1.2.1"
+lzma-rs = "0.3.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+base64 = "0.22"

@@ -1,0 +1,34 @@
+enum Problem:
+    Bad(str)
+
+fn option_source(n: int) -> Option[int]:
+    if n > 0:
+        return Some(n)
+    return None
+
+fn option_forward(n: int) -> Option[int]:
+    let value = option_source(n)?
+    return Some(value)
+
+fn result_source(n: int) -> Result[int, Problem]:
+    if n > 0:
+        return Ok(n)
+    return Err(Bad("negative"))
+
+fn result_forward(n: int) -> Result[int, Problem]:
+    let value = result_source(n)?
+    return Ok(value)
+
+fn main():
+    match option_forward(7):
+        Some(value) => print(value)
+        None => print("none")
+    match option_forward(0):
+        Some(value) => print(value)
+        None => print("none")
+    match result_forward(8):
+        Ok(value) => print(value)
+        Err(error) => print(error)
+    match result_forward(0):
+        Ok(value) => print(value)
+        Err(error) => print(error)

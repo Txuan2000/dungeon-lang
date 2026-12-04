@@ -1,0 +1,681 @@
+"use strict";
+// Dungeon JS runtime (embedded by dng-jsgen). Mirrors crates/dng-cgen/runtime/dng_rt.h.
+// Representation: i64/u64 = BigInt, other ints/char/floats = Number, str = JS string (byte indices
+// are computed on demand), struct = Array of fields, enum = [tag, ...payload], list = Array,
+// dict = Map, Ref = {o, k} (value at o[k]), closure = JS function.
+
+// ---------------------------------------------------------------- output / panic
+const OUT = [];
+let outLen = 0;
+function flush() {
+  if (OUT.length) {
+    const s = OUT.join("");
+    OUT.length = 0;
+    outLen = 0;
+    process.stdout.write(s);
+  }
+}
+function wout(s) {
+  OUT.push(s);
+  outLen += s.length;
+  if (outLen > 65536) flush();
+}
+// Source locations ("file:line:col") are static strings passed (last argument `L`) only to the code that can panic.
+// `curLoc` is set just before the few extern runtime calls whose deep panics take no `L` (random, stdin).
+let curLoc = "";
+const PANIC = { panic: true };
+function panic(msg, L = curLoc) {
+  flush();
+  process.stderr.write("panic: " + msg + "\n" + (L ? "  tại " + L + "\n" : ""));
+  process.exitCode = 101;
+  throw PANIC;
+}
+const ovf = (L) => panic("tràn số nguyên", L);
+const div0 = (L) => panic("chia cho 0", L);
+const castFail = (L) => panic("chuyển kiểu không vừa", L);
+function pidx(i, n, L) {
+  panic("chỉ số ngoài phạm vi: " + i + " (độ dài " + n + ")", L);
+}
+function pbound(i, L) {
+  panic("chỉ số không nằm ở ranh giới ký tự: " + i, L);
+}
+function mkcell(v) {
+  const c = { o: null, k: "v", v };
+  c.o = c;
+  return c;
+}
+function idx(i, n, L) {
+  if (typeof i === "bigint") {
+    if (i < 0n || i >= BigInt(n)) pidx(i, n, L);
+    return Number(i);
+  }
+  if (i < 0 || i >= n) pidx(i, n, L);
+  return i;
+}
+
+// ---------------------------------------------------------------- integers
+function mkNum(bits, signed) {
+  const lo = signed ? -(2 ** (bits - 1)) : 0;
+  const hi = signed ? 2 ** (bits - 1) - 1 : 2 ** bits - 1;
+  const wrap =
+    bits === 32
+      ? signed ? (x) => x | 0 : (x) => x >>> 0
+      : bits === 16
+        ? signed ? (x) => (x << 16) >> 16 : (x) => x & 65535
+        : signed ? (x) => (x << 24) >> 24 : (x) => x & 255;
+  const chk = (r, L) => {
+    if (r < lo || r > hi) ovf(L);
+    return r;
+  };
+  const neg = (a, L) => chk(0 - a, L);
+  return {
+    add: (a, b, L) => chk(a + b, L),
+    sub: (a, b, L) => chk(a - b, L),
+    mul: (a, b, L) => chk(a * b, L) + 0,
+    wadd: (a, b) => wrap(a + b),
+    wsub: (a, b) => wrap(a - b),
+    wmul: bits === 32
+      ? signed ? (a, b) => Math.imul(a, b) : (a, b) => Math.imul(a, b) >>> 0
+      : (a, b) => wrap(a * b),
+    div: (a, b, L) => {
+      if (b === 0) div0(L);
+      if (signed && a === lo && b === -1) ovf(L);
+      return Math.trunc(a / b) + 0;
+    },
+    mod: (a, b, L) => {
+      if (b === 0) div0(L);
+      if (signed && a === lo && b === -1) ovf(L);
+      return (a % b) + 0;
+    },
+    neg,
+    abs: (a, L) => (signed && a < 0 ? neg(a, L) : a),
+    shl: (a, b, L) => {
+      if (b < 0 || b >= bits) ovf(L);
+      return wrap(a << b);
+    },
+    shr: (a, b, L) => {
+      if (b < 0 || b >= bits) ovf(L);
+      return signed ? a >> b : a >>> b;
+    },
+    and: (a, b) => wrap(a & b),
+    or: (a, b) => wrap(a | b),
+    xor: (a, b) => wrap(a ^ b),
+  };
+}
+function mkBig(signed) {
+  const lo = signed ? -(1n << 63n) : 0n;
+  const hi = signed ? (1n << 63n) - 1n : (1n << 64n) - 1n;
+  const wrap = signed ? (x) => BigInt.asIntN(64, x) : (x) => BigInt.asUintN(64, x);
+  const chk = (r, L) => {
+    if (r < lo || r > hi) ovf(L);
+    return r;
+  };
+  const neg = (a, L) => chk(-a, L);
+  return {
+    add: (a, b, L) => chk(a + b, L),
+    sub: (a, b, L) => chk(a - b, L),
+    mul: (a, b, L) => chk(a * b, L),
+    wadd: (a, b) => wrap(a + b),
+    wsub: (a, b) => wrap(a - b),
+    wmul: (a, b) => wrap(a * b),
+    div: (a, b, L) => {
+      if (b === 0n) div0(L);
+      if (signed && a === lo && b === -1n) ovf(L);
+      return a / b;
+    },
+    mod: (a, b, L) => {
+      if (b === 0n) div0(L);
+      if (signed && a === lo && b === -1n) ovf(L);
+      return a % b;
+    },
+    neg,
+    abs: (a, L) => (signed && a < 0n ? neg(a, L) : a),
+    shl: (a, b, L) => {
+      if (b < 0n || b >= 64n) ovf(L);
+      return wrap(a << b);
+    },
+    shr: (a, b, L) => {
+      if (b < 0n || b >= 64n) ovf(L);
+      return a >> b;
+    },
+    and: (a, b) => a & b,
+    or: (a, b) => a | b,
+    xor: (a, b) => a ^ b,
+  };
+}
+const i8 = mkNum(8, true), i16 = mkNum(16, true), i32 = mkNum(32, true), i64 = mkBig(true);
+const u8 = mkNum(8, false), u16 = mkNum(16, false), u32 = mkNum(32, false), u64 = mkBig(false);
+
+// checked casts: `lo`/`hi` are Numbers (cast_n) or BigInts (cast_b)
+function cast_n(v, lo, hi, L) {
+  if (v < lo || v > hi) castFail(L);
+  return v;
+}
+function cast_b(v, lo, hi, L) {
+  if (v < lo || v > hi) castFail(L);
+  return v;
+}
+function f2i_s(v, lo, hi, big, L) {
+  if (!(v < hi && (v >= lo || v > lo - 1.0))) castFail(L);
+  const t = Math.trunc(v);
+  return big ? BigInt(t) : t + 0;
+}
+function f2i_u(v, hi, big, L) {
+  if (!(v > -1.0 && v < hi)) castFail(L);
+  const t = Math.trunc(v);
+  return big ? BigInt(t) : t + 0;
+}
+// i64/u64 -> f32 with one rounding (round-to-nearest-even straight from the integer, as C does; Math.fround(Number(v))
+// would round twice). Above 53 bits fold the dropped bits into a sticky bit: 53 >= 24 + 2, so the second rounding is exact.
+function i2f32(v) {
+  const neg = v < 0n;
+  let m = neg ? -v : v;
+  const len = m.toString(2).length;
+  let r;
+  if (len > 53) {
+    const s = BigInt(len - 53);
+    m = (m >> s) | ((m & ((1n << s) - 1n)) !== 0n ? 1n : 0n);
+    r = Math.fround(Number(m) * 2 ** Number(s));
+  } else {
+    r = Math.fround(Number(m));
+  }
+  return neg ? -r : r;
+}
+function to_char(v, L) {
+  if (v < 0 || v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff)) castFail(L);
+  return Number(v);
+}
+
+// ---------------------------------------------------------------- str (UTF-8 byte indices over JS strings)
+let scS = "", scA = true;
+function ascii(s) {
+  if (s === scS) return scA;
+  scS = s;
+  return (scA = !/[^\x00-\x7f]/.test(s));
+}
+function blen(s) {
+  if (ascii(s)) return s.length;
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c < 0xdc00) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+// UTF-16 offset of byte offset b (0 <= b <= blen), or -1 if b is not a char boundary.
+function b2u(s, b) {
+  if (ascii(s)) return b;
+  let n = 0, i = 0;
+  while (i < s.length && n < b) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) { n += 1; i++; }
+    else if (c < 0x800) { n += 2; i++; }
+    else if (c >= 0xd800 && c < 0xdc00) { n += 4; i += 2; }
+    else { n += 3; i++; }
+  }
+  return n === b ? i : -1;
+}
+function s_at(s, i, L) {
+  const n = blen(s);
+  if (i < 0n || i >= BigInt(n)) pidx(i, n, L);
+  const u = b2u(s, Number(i));
+  if (u < 0) pbound(i, L);
+  return s.codePointAt(u);
+}
+function s_slice(s, a, b, L) {
+  const n = BigInt(blen(s));
+  if (a < 0n || a > n) pidx(a, n, L);
+  if (b < a || b > n) pidx(b, n, L);
+  const ua = b2u(s, Number(a));
+  if (ua < 0) pbound(a, L);
+  const ub = b2u(s, Number(b));
+  if (ub < 0) pbound(b, L);
+  return s.substring(ua, ub);
+}
+// UTF-16 code unit order differs from code point order only for surrogates vs U+E000..U+FFFF.
+const cpOrd = (c) => (c >= 0xd800 ? (c >= 0xe000 ? c - 0x800 : c + 0x2000) : c);
+function s_cmp(a, b) {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const x = a.charCodeAt(i), y = b.charCodeAt(i);
+    if (x !== y) return cpOrd(x) < cpOrd(y) ? -1 : 1;
+  }
+  return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
+}
+function is_space(c) {
+  return (c >= 0x09 && c <= 0x0d) || c === 0x20 || c === 0x85 || c === 0xa0 || c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f ||
+    c === 0x205f || c === 0x3000;
+}
+const is_digit = (c) => c >= 48 && c <= 57;
+const ALPHA = [
+  [0xaa, 0xaa], [0xb5, 0xb5], [0xba, 0xba], [0xc0, 0xd6], [0xd8, 0xf6], [0xf8, 0x2c1],
+  [0x2c6, 0x2d1], [0x370, 0x374], [0x376, 0x377], [0x37a, 0x37d], [0x386, 0x386],
+  [0x388, 0x3ff], [0x400, 0x481], [0x48a, 0x52f], [0x531, 0x556], [0x561, 0x587],
+  [0x5d0, 0x5ea], [0x620, 0x64a], [0x671, 0x6d3], [0x904, 0x939], [0xe01, 0xe30],
+  [0x10a0, 0x10ff], [0x1100, 0x11ff], [0x1e00, 0x1fbc], [0x2c00, 0x2ce4],
+  [0x3041, 0x3096], [0x30a1, 0x30fa], [0x3400, 0x4dbf], [0x4e00, 0x9fff],
+  [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xff21, 0xff3a], [0xff41, 0xff5a],
+];
+function is_alpha(c) {
+  if (c < 0x80) return (c | 0x20) >= 97 && (c | 0x20) <= 122;
+  for (const r of ALPHA) if (c >= r[0] && c <= r[1]) return true;
+  return false;
+}
+function s_trim(s) {
+  let a = 0, b = s.length;
+  while (a < b) {
+    const c = s.codePointAt(a);
+    if (!is_space(c)) break;
+    a += c > 0xffff ? 2 : 1;
+  }
+  while (b > a) {
+    let st = b - 1;
+    if (st > a && (s.charCodeAt(st) & 0xfc00) === 0xdc00) st--;
+    if (!is_space(s.codePointAt(st))) break;
+    b = st;
+  }
+  return s.substring(a, b);
+}
+function s_parse_int(s) {
+  if (!/^[+-]?[0-9]+$/.test(s)) return [1];
+  const v = BigInt(s[0] === "+" ? s.slice(1) : s);
+  return v < -(1n << 63n) || v > (1n << 63n) - 1n ? [1] : [0, v];
+}
+function s_lines(s) {
+  const r = [];
+  let start = 0;
+  while (start < s.length) {
+    let e = s.indexOf("\n", start);
+    if (e < 0) e = s.length;
+    r.push(s.substring(start, e > start && s.charCodeAt(e - 1) === 13 ? e - 1 : e));
+    start = e + 1;
+  }
+  return r;
+}
+const s_split = (s, sep) => (sep.length === 0 ? [s] : s.split(sep));
+const s_chars = (s) => Array.from(s, (c) => c.codePointAt(0));
+function array_to_str(a) {
+  let len = 0;
+  while (len < a.length && a[len] !== 0) len++;
+  let r = "";
+  for (let i = 0; i < len;) {
+    const b = a[i];
+    const k = b < 0x80 ? 1 : (b & 0xe0) === 0xc0 ? 2 : (b & 0xf0) === 0xe0 ? 3 : (b & 0xf8) === 0xf0 ? 4 : 0;
+    let c = -1;
+    if (k && i + k <= len) {
+      c = k === 1 ? b : b & (0x7f >> k);
+      const min = [0, 0, 0x80, 0x800, 0x10000][k];
+      for (let j = 1; j < k; j++) {
+        if ((a[i + j] & 0xc0) !== 0x80) { c = -1; break; }
+        c = (c << 6) | (a[i + j] & 0x3f);
+      }
+      if (c >= 0 && (c < min || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))) c = -1;
+    }
+    if (c >= 0) { r += String.fromCodePoint(c); i += k; }
+    else { r += "�"; i++; }
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------- lists / dicts
+function l_pop(l) {
+  return l.length > 0 ? [0, l.pop()] : [1];
+}
+function l_rem(l, i, L) {
+  return l.splice(idx(i, l.length, L), 1)[0];
+}
+function l_ins(l, i, x, L) {
+  if (i < 0n || i > BigInt(l.length)) pidx(i, l.length, L);
+  l.splice(Number(i), 0, x);
+}
+function l_range(n, a, b, L) {
+  if (a < 0n || a > BigInt(n)) pidx(a, n, L);
+  if (b < a || b > BigInt(n)) pidx(b, n, L);
+}
+function d_at(m, k, fk, L) {
+  if (!m.has(k)) panic("khóa không tồn tại: " + fk(k), L);
+  return m.get(k);
+}
+function d_get(m, k, cl) {
+  return m.has(k) ? [0, cl(m.get(k))] : [1];
+}
+function d_remove(m, k) {
+  if (!m.has(k)) return [1];
+  const v = m.get(k);
+  m.delete(k);
+  return [0, v];
+}
+
+// ---------------------------------------------------------------- formatting
+function esc(c, q) {
+  if (c === q || c === 92) return "\\" + String.fromCodePoint(c);
+  if (c === 10) return "\\n";
+  if (c === 9) return "\\t";
+  if (c === 13) return "\\r";
+  if (c === 0) return "\\0";
+  return String.fromCodePoint(c);
+}
+const fmt_char = (c) => "'" + esc(c, 39) + "'";
+function fmt_str(s) {
+  let r = '"';
+  for (const ch of s) r += esc(ch.codePointAt(0), 34);
+  return r + '"';
+}
+// C `%.{p}g` for the first precision p in [p0, p1] that round-trips, then normalized like dng_rt.h.
+function fmt_float(v, p0, p1, rt) {
+  if (v !== v) return "nan";
+  if (v === Infinity) return "inf";
+  if (v === -Infinity) return "-inf";
+  if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
+  let p = p0, s;
+  for (;; p++) {
+    s = v.toExponential(p - 1);
+    if (p >= p1 || rt(parseFloat(s)) === v) break;
+  }
+  const m = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(s);
+  const sign = m[1];
+  const digits = (m[2] + (m[3] || "")).replace(/0+$/, "") || "0";
+  const exp = parseInt(m[4], 10);
+  if (exp < -4 || exp >= p) {
+    const mant = digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "");
+    return sign + mant + "e" + (exp < 0 ? "-" : "+") + String(Math.abs(exp)).padStart(2, "0");
+  }
+  if (exp >= 0) {
+    const ip = digits.padEnd(exp + 1, "0").slice(0, exp + 1);
+    const fp = digits.slice(exp + 1);
+    return sign + ip + (fp ? "." + fp : ".0");
+  }
+  return sign + "0." + "0".repeat(-exp - 1) + digits;
+}
+const ff64 = (v) => fmt_float(v, 15, 17, (x) => x);
+const ff32 = (v) => fmt_float(v, 6, 9, Math.fround);
+// C `%.{prec}f` (exact, ties to even), precision capped at 400.
+const DV = new DataView(new ArrayBuffer(8));
+function fmt_fixed(v, prec) {
+  if (prec > 400) prec = 400;
+  if (v !== v) return "nan";
+  if (v === Infinity) return "inf";
+  if (v === -Infinity) return "-inf";
+  const neg = v < 0 || Object.is(v, -0);
+  if (neg) v = -v;
+  DV.setFloat64(0, v);
+  const hi = DV.getUint32(0), lo = DV.getUint32(4);
+  const e = (hi >>> 20) & 0x7ff;
+  let m = (BigInt(hi & 0xfffff) << 32n) | BigInt(lo);
+  let ex;
+  if (e === 0) ex = -1074;
+  else { m |= 1n << 52n; ex = e - 1075; }
+  const P = 10n ** BigInt(prec);
+  let N;
+  if (ex >= 0) N = (m << BigInt(ex)) * P;
+  else {
+    const sh = BigInt(-ex), num = m * P;
+    const q = num >> sh, r = num & ((1n << sh) - 1n), half = 1n << (sh - 1n);
+    N = r > half || (r === half && (q & 1n) === 1n) ? q + 1n : q;
+  }
+  let s = N.toString();
+  if (prec > 0) {
+    s = s.padStart(prec + 1, "0");
+    s = s.slice(0, -prec) + "." + s.slice(-prec);
+  }
+  return (neg ? "-" : "") + s;
+}
+// align: 0 left, 1 right, 2 center (extra fill to the right)
+function pad(t, fill, align, zero, width) {
+  let chars = 0;
+  for (const _ of t) chars++;
+  const p = width > chars ? width - chars : 0;
+  if (zero) {
+    const sg = t[0] === "-" || t[0] === "+" ? 1 : 0;
+    return t.slice(0, sg) + "0".repeat(p) + t.slice(sg);
+  }
+  const left = align === 0 ? 0 : align === 1 ? p : Math.floor(p / 2);
+  const f = String.fromCodePoint(fill);
+  return f.repeat(left) + t + f.repeat(p - left);
+}
+const fmt_list = (l, f) => "[" + l.map((x) => f(x)).join(", ") + "]";
+const fmt_dict = (m, fk, fv) => {
+  const r = [];
+  for (const [k, v] of m) r.push(fk(k) + ": " + fv(v));
+  return "{" + r.join(", ") + "}";
+};
+function l_slice(l, a, b, L) {
+  l_range(l.length, a, b, L);
+  return l.slice(Number(a), Number(b));
+}
+
+// ---------------------------------------------------------------- std externs (Node fs / crypto)
+// Same semantics as the C runtime symbols of the same name (dng_rt.h); `inout` params are `{o, k}`.
+const U64 = (1n << 64n) - 1n;
+// Uniform u64 in [0, span] by rejection sampling over `next` (DNG_UNIFORM).
+function uniform(next, span) {
+  if (span === U64) return next();
+  const m = span + 1n, lim = U64 - ((U64 % m) + 1n) % m;
+  let r;
+  do r = next(); while (r > lim);
+  return r % m;
+}
+const osU64 = () => BigInt.asUintN(64, require("crypto").randomBytes(8).readBigUInt64LE());
+function x_dng_random_secure_int(lo, hi) {
+  if (lo > hi) panic("secure_int: lo > hi");
+  return BigInt.asIntN(64, lo + uniform(osU64, BigInt.asUintN(64, hi - lo)));
+}
+function splitmix(st) {
+  st.o[st.k] = BigInt.asIntN(64, st.o[st.k] + 0x9e3779b97f4a7c15n);
+  let z = BigInt.asUintN(64, st.o[st.k]);
+  z = BigInt.asUintN(64, (z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n);
+  z = BigInt.asUintN(64, (z ^ (z >> 27n)) * 0x94d049bb133111ebn);
+  return z ^ (z >> 31n);
+}
+function x_dng_rng_int(st, lo, hi) {
+  if (lo > hi) panic("next_int: lo > hi");
+  return BigInt.asIntN(64, lo + uniform(() => splitmix(st), BigInt.asUintN(64, hi - lo)));
+}
+function x_dng_rng_float(st) {
+  return Number(splitmix(st) >> 11n) * (1 / 9007199254740992);
+}
+function x_dng_crypto_constant_time_eq(a, b) {
+  const x = Buffer.from(a, "utf8"), y = Buffer.from(b, "utf8");
+  const n = Math.max(x.length, y.length);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < n; i++) diff |= (i < x.length ? x[i] : 0) ^ (i < y.length ? y[i] : 0);
+  return diff === 0;
+}
+// ---- str/list/math builtins (std/prelude.dng `__str_*`, std/math.dng; mirror dng_rt.h) ----
+function x_dng_sx_find(s, needle, from) {
+  const a = Buffer.from(s, "utf8"), b = Buffer.from(needle, "utf8");
+  let f = Number(from < 0n ? 0n : from);
+  if (f + b.length > a.length) return -1n;
+  return BigInt(a.indexOf(b, f));
+}
+function uc_case(c, up) {
+  const r = (lo, hi) => c >= lo && c <= hi;
+  const pair = () => r(0x100, 0x137) && c !== 0x130 && c !== 0x131 || r(0x14A, 0x177) || r(0x460, 0x481) || r(0x48A, 0x4BF);
+  const odd = () => r(0x139, 0x148) || r(0x179, 0x17E);
+  if (up) {
+    if (r(0x61, 0x7A) || r(0xE0, 0xFE) && c !== 0xF7 || r(0x3B1, 0x3C9) && c !== 0x3C2 || r(0x430, 0x44F)) return c - 32;
+    if (c === 0xFF) return 0x178;
+    if (c === 0x3C2) return 0x3A3;
+    if (r(0x450, 0x45F)) return c - 80;
+    if (pair()) return c & ~1;
+    if (odd()) return c & 1 ? c : c - 1;
+  } else {
+    if (r(0x41, 0x5A) || r(0xC0, 0xDE) && c !== 0xD7 || r(0x391, 0x3A9) && c !== 0x3A2 || r(0x410, 0x42F)) return c + 32;
+    if (c === 0x178) return 0xFF;
+    if (r(0x400, 0x40F)) return c + 80;
+    if (pair()) return c | 1;
+    if (odd()) return c & 1 ? c + 1 : c;
+  }
+  return c;
+}
+function x_dng_str_case(s, up, out) {
+  let r = "";
+  for (const ch of s) r += String.fromCodePoint(uc_case(ch.codePointAt(0), up));
+  out.o[out.k] = r;
+}
+function x_dng_str_parse_float(s, out) {
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return false;
+  out.o[out.k] = Number(s);
+  return true;
+}
+const x_dng_math_sin = Math.sin, x_dng_math_cos = Math.cos, x_dng_math_tan = Math.tan;
+const x_dng_math_atan2 = Math.atan2, x_dng_math_exp = Math.exp, x_dng_math_ln = Math.log;
+const x_dng_math_log10 = Math.log10, x_dng_math_pow = Math.pow, x_dng_math_floor = Math.floor;
+const x_dng_math_ceil = Math.ceil;
+function x_dng_math_round(x) { return x < 0 ? -Math.round(-x) : Math.round(x); }
+// ---- end str/list/math builtins ----
+// strerror() text of the C runtime on Linux/glibc, for the Node error codes that `fopen(path, "rb")` can produce.
+const STRERROR = {
+  EACCES: "Permission denied", EPERM: "Operation not permitted", ENOTDIR: "Not a directory",
+  ELOOP: "Too many levels of symbolic links", ENAMETOOLONG: "File name too long",
+  EMFILE: "Too many open files", ENFILE: "Too many open files in system", ENOMEM: "Cannot allocate memory",
+  EINVAL: "Invalid argument", ERR_INVALID_ARG_VALUE: "Invalid argument", EIO: "Input/output error",
+  ENXIO: "No such device or address", ENODEV: "No such device", EBUSY: "Device or resource busy",
+  EROFS: "Read-only file system", ETXTBSY: "Text file busy", EOVERFLOW: "Value too large for defined data type",
+};
+function x_dng_fs_read_file(path, out, err) {
+  const fail = (code, msg) => { err.o[err.k] = msg; return code; };
+  let data;
+  try {
+    data = require("fs").readFileSync(path);
+  } catch (e) {
+    if (e.code === "ENOENT") return fail(1n, path);
+    // fopen succeeds on a directory on Linux and the later fread fails: the C runtime says "lỗi đọc file"
+    if (e.code === "EISDIR") return fail(2n, path + ": lỗi đọc file");
+    return fail(2n, path + ": " + (STRERROR[e.code] || "Input/output error"));
+  }
+  try {
+    out.o[out.k] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
+  } catch (e) {
+    return fail(2n, path + ": không phải UTF-8 hợp lệ");
+  }
+  return 0n;
+}
+function x_dng_random_fill(buf, n) {
+  buf.o[buf.k] = n > 0n ? Array.from(require("crypto").randomBytes(Number(n))) : [];
+}
+// Runaway recursion: C dies with SIGSEGV and no message. Do the same instead of printing Node's RangeError trace:
+// flush stdout, then SIGSEGV (exit 139 from a shell) on POSIX, STATUS_STACK_OVERFLOW on Windows.
+function stack_crash(e) {
+  if (!(e instanceof RangeError && /call stack/i.test(e.message))) return false;
+  flush();
+  process.exitCode = process.platform === "win32" ? 0xc00000fd : 139;
+  if (process.platform !== "win32") process.kill(process.pid, "SIGSEGV");
+  return true;
+}
+
+// ---------------------------------------------------------------- std.io/os/fs/path/time externs
+// Same semantics as the C runtime symbols (dng_rt.h section "std.io/os/fs/path/time").
+const FS_VI = {
+  EACCES: "không có quyền truy cập", EPERM: "không có quyền truy cập", EEXIST: "đã tồn tại",
+  ENOTDIR: "không phải thư mục", EISDIR: "là một thư mục", ENOTEMPTY: "thư mục không rỗng",
+  EINVAL: "đường dẫn không hợp lệ", ERR_INVALID_ARG_VALUE: "đường dẫn không hợp lệ", ENOSPC: "hết chỗ trống trên đĩa",
+  EROFS: "hệ thống file chỉ đọc", EBUSY: "đang được sử dụng", EXDEV: "không thể di chuyển sang ổ đĩa khác",
+};
+function fs_fail(err, path, e) {
+  if (e.code === "ENOENT") { err.o[err.k] = path; return 1n; }
+  err.o[err.k] = path + ": " + (FS_VI[e.code] || STRERROR[e.code] || "Input/output error");
+  return 2n;
+}
+const fsm = () => require("fs");
+function x_dng_fs_write_text(path, text, append, err) {
+  try {
+    fsm().writeFileSync(path, text, { flag: append ? "a" : "w" });
+  } catch (e) { return fs_fail(err, path, e); }
+  return 0n;
+}
+function x_dng_fs_exists(path) {
+  try { fsm().statSync(path); return 1n; } catch (e) { return 0n; }
+}
+function x_dng_fs_is_dir(path) {
+  try { return fsm().statSync(path).isDirectory() ? 1n : 0n; } catch (e) { return 0n; }
+}
+function x_dng_fs_list_dir(path, out, err) {
+  let names;
+  try { names = fsm().readdirSync(path); } catch (e) { return fs_fail(err, path, e); }
+  names.sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
+  out.o[out.k] = names;
+  return 0n;
+}
+function x_dng_fs_create_dir_all(path, err) {
+  try {
+    fsm().mkdirSync(path, { recursive: true });
+  } catch (e) { return fs_fail(err, path, e); }
+  return 0n;
+}
+function x_dng_fs_remove(path, err) {
+  try {
+    const fs = fsm();
+    if (fs.lstatSync(path).isDirectory()) fs.rmdirSync(path); else fs.unlinkSync(path);
+  } catch (e) { return fs_fail(err, path, e); }
+  return 0n;
+}
+function x_dng_fs_rename(from, to, err) {
+  try { fsm().renameSync(from, to); } catch (e) { return fs_fail(err, from, e); }
+  return 0n;
+}
+let STDIN = null, STDIN_POS = 0;
+function stdin_buf() {
+  if (STDIN === null) {
+    try { STDIN = fsm().readFileSync(0); } catch (e) { STDIN = Buffer.alloc(0); }
+  }
+  return STDIN;
+}
+function stdin_text(b) {
+  try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b); }
+  catch (e) { return panic("stdin không phải UTF-8 hợp lệ"); }
+}
+function x_dng_io_read_line(out) {
+  const b = stdin_buf();
+  if (STDIN_POS >= b.length) return 0n;
+  let nl = b.indexOf(10, STDIN_POS);
+  let end = nl < 0 ? b.length : nl;
+  const next = nl < 0 ? b.length : nl + 1;
+  if (nl >= 0 && end > STDIN_POS && b[end - 1] === 13) end--;
+  out.o[out.k] = stdin_text(b.subarray(STDIN_POS, end));
+  STDIN_POS = next;
+  return 1n;
+}
+function x_dng_io_read_all(out) {
+  const b = stdin_buf();
+  out.o[out.k] = stdin_text(b.subarray(STDIN_POS));
+  STDIN_POS = b.length;
+}
+function x_dng_io_write(s) { wout(s); }
+function x_dng_io_eprint(s) {
+  flush();
+  process.stderr.write(s + "\n");
+}
+function x_dng_os_args(out) { out.o[out.k] = process.argv.slice(2); }
+function x_dng_os_env(name, out) {
+  if (name === "" || name.includes("=") || name.includes("\0")) return 0n;
+  const v = process.env[name];
+  if (v === undefined) return 0n;
+  out.o[out.k] = v;
+  return 1n;
+}
+// Like a panic without the message: the generated main catches PANIC, flushes and leaves with process.exitCode.
+function x_dng_os_exit(code) {
+  flush();
+  process.exitCode = Number(BigInt.asIntN(32, code));
+  throw PANIC;
+}
+function x_dng_os_name(out) {
+  out.o[out.k] = { win32: "windows", linux: "linux", darwin: "macos" }[process.platform] || "unknown";
+}
+function x_dng_os_arch(out) {
+  out.o[out.k] = { x64: "x86_64", arm64: "aarch64", riscv64: "riscv64" }[process.arch] || "unknown";
+}
+function x_dng_time_now_ms() { return process.hrtime.bigint() / 1000000n; }
+function x_dng_time_unix_ms() { return BigInt(Date.now()); }
+function x_dng_time_sleep_ms(n) {
+  if (n <= 0n) return;
+  flush();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(n));
+}

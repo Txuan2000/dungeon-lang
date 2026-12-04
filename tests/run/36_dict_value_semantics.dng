@@ -1,0 +1,11 @@
+struct Bag:
+    items: dict[str, list[int]]
+
+fn main():
+    var original = {"x": [1, 2]}
+    var copy = original
+    copy["x"] = [1, 2, 3]
+    print(original)
+    print(copy)
+    let bag = Bag(items={"x": [1, 2]})
+    print(bag)

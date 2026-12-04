@@ -1,0 +1,37 @@
+struct Hook:
+    name: str
+    cb: fn(int) -> int
+
+struct Pipe:
+    steps: list[fn(int) -> int]
+
+fn adder(n: int) -> fn(int) -> int:
+    return fn(x: int): x + n
+
+fn twice(f: owned fn(int) -> int) -> fn(int) -> int:
+    return fn(x: int): f(f(x))
+
+fn pick(hooks: list[Hook], i: int) -> fn(int) -> int:
+    return hooks[i].cb
+
+fn main():
+    let k = 5
+    let xs = [fn(x: int): x + 1, fn(x: int): x * k, adder(100)]
+    var i = 0
+    while i < xs.len():
+        print(xs[i](7))
+        i += 1
+    print(adder(3)(4))
+    print(twice(adder(10))(1))
+    print(adder(1)(adder(2)(3)))
+    let h = Hook(name="dec", cb=fn(x: int): x - 1)
+    print(h.cb(10))
+    let hooks = [h, Hook(name="sq", cb=fn(x: int): x * x)]
+    print(hooks[1].cb(9))
+    print(pick(hooks, 0)(50))
+    let p = Pipe(steps=[adder(1), adder(2), fn(x: int): x * 3])
+    var acc = 0
+    for s in p.steps:
+        acc = s(acc)
+    print(acc)
+    print(p.steps[2](p.steps[1](0)))

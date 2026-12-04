@@ -1,0 +1,4 @@
+# expect-error-line: 4
+# hint: không khớp
+fn main():
+    let x: int = "text"

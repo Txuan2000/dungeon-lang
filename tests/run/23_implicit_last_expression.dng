@@ -1,0 +1,9 @@
+fn double(n: int) -> int:
+    n * 2
+
+fn greet(name: str) -> str:
+    f"hello {name}"
+
+fn main():
+    print(double(6))
+    print(greet("Dung"))

@@ -1,0 +1,15 @@
+target/
+build/
+*.vsix
+editors/vscode/node_modules/
+fuzz/target/
+fuzz/artifacts/
+docs/tasks/*.log
+npm/.env
+npm/.npmrc
+npm/dng-win32-x64/dng.exe
+npm/dng-win32-x64/THIRD-PARTY-LICENSES.txt
+npm/dng-linux-x64/dng
+npm/dng-linux-x64/THIRD-PARTY-LICENSES.txt
+npm/dng/.platform/
+__pycache__/

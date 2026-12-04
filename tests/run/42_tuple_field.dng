@@ -1,0 +1,4 @@
+fn main():
+    let t = (7, ("mage", 42))
+    print(t.0)
+    print(t.1.0)

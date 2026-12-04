@@ -1,0 +1,32 @@
+trait Visitor:
+    fn each(self, f: fn(int))
+    fn count_with(self, f: fn(int) -> bool) -> int
+
+struct Bag:
+    xs: list[int]
+
+impl Visitor for Bag:
+    fn each(self, f: fn(int)):
+        for x in self.xs:
+            f(x)
+    fn count_with(self, f: fn(int) -> bool) -> int:
+        var n = 0
+        for x in self.xs:
+            if f(x):
+                n += 1
+        return n
+
+fn walk[V: Visitor](v: V, g: fn(int)):
+    v.each(g)
+    v.each(fn(x: int): print(x * 100))
+
+fn evens[V: Visitor](v: V) -> int:
+    return v.count_with(fn(x): x % 2 == 0)
+
+fn main():
+    let b = Bag(xs=[1, 2, 3, 4])
+    b.each(fn(x): print(x))
+    walk(b, fn(x): print(-x))
+    print(evens(b))
+    let base = 10
+    print(b.count_with(fn(x): x > base - 8))

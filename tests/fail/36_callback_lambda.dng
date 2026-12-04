@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: callback C phải là tên một hàm top-level
+import c "stdlib.h"
+
+fn main():
+    unsafe:
+        qsort(null_ptr(), 0, 4, fn(a, b): 0)

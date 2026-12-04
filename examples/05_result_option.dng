@@ -1,0 +1,33 @@
+# Xử lý lỗi bằng Result và ?, giá trị có thể vắng bằng Option
+import std.fs
+
+enum ConfigError:
+    Missing(str)
+    BadNumber(str)
+
+fn read_config(path: str) -> Result[str, fs.Error]:
+    let text = fs.read_text(path)?
+    return Ok(text)
+
+fn find_key(text: str, key: str) -> Option[str]:
+    for line in text.lines():
+        let parts = line.split("=")
+        if parts.len() == 2 and parts.at(0).trim() == key:
+            return Some(parts.at(1).trim())
+    return None
+
+fn max_players(text: str) -> Result[int, ConfigError]:
+    match find_key(text, "max_players"):
+        Some(v) =>
+            match v.parse_int():
+                Some(n) => return Ok(n)
+                None => return Err(BadNumber(v))
+        None => return Err(Missing("max_players"))
+
+fn main():
+    match read_config("game.cfg"):
+        Ok(text) =>
+            match max_players(text):
+                Ok(n) => print(f"Tối đa {n} người chơi")
+                Err(e) => print(f"Lỗi cấu hình: {e}")
+        Err(e) => print(f"Không đọc được file: {e}")

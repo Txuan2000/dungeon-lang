@@ -1,0 +1,4 @@
+# expect-error-line: 4
+# hint: int
+fn main():
+    let x = 1 + 2.5

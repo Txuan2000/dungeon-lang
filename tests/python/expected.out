@@ -1,0 +1,42 @@
+7.0
+0.0
+<xin chào>
+12586269025
+[2, 4, 10]
+False True
+['aa', 'bcbc']
+xin chào Dung
+None
+TypeError
+OverflowError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+RuntimeError panic: chia cho 0
+2
+<😀😀😀>
+['éé', 'üü']
+UnicodeEncodeError
+UnicodeEncodeError
+<end>
+3 0
+{'x': 1, 'y': 2}
+('z', 1)
+[[2, 4], [6], []]
+2 None
+-1 5
+{'name': 'dung', 'pos': {'x': 1, 'y': 2.5}, 'tags': ['a', 'b'], 'score': 7}
+{'name': 'dung!', 'pos': {'x': 2, 'y': 5.0}, 'tags': ['a', 'b', 'bumped'], 'score': None}
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+khóa lạ `extra` của `Player`
+thiếu khóa `pos`
+panic: chia cho 0
+['aa', 'bb']

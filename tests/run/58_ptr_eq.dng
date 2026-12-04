@@ -1,0 +1,11 @@
+fn main():
+    var xs: list[i32] = [1, 2]
+    unsafe:
+        let p = xs.as_ptr()
+        let q = xs.as_ptr()
+        let r = p.offset(1)
+        let n: ptr[i32] = null_ptr()
+        print(p == q)
+        print(p != r)
+        print(n == null_ptr())
+        print(p == n)

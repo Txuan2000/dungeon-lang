@@ -1,0 +1,10 @@
+0
+["dòng một", "dòng hai"]
+true
+false
+không thấy khong_co_file.txt
+a/b.tar.gz b.tar.gz gz
+["ten", "tuoi", "tags"]
+Lan
+{"ten":"Lan","tuoi":20,"tags":[1,true,null]}
+JSON lỗi ở dòng 1, cột 4: ký tự không mong đợi, cần một giá trị JSON
