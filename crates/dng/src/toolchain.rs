@@ -895,10 +895,11 @@ fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
         if !out.status.success() {
             return Err(format!("zig build-exe thất bại: {text}"));
         }
+        // the link of t.out itself: with a cold zig cache, sub-compilations print their own ld.lld lines first
         let line = text
             .lines()
-            .find(|l| l.contains("ld.lld"))
-            .ok_or("không thấy dòng ld.lld")?;
+            .find(|l| l.contains("ld.lld") && l.contains("t.out"))
+            .ok_or("không thấy dòng ld.lld của t.out")?;
         for f in FILES {
             let p = line
                 .split_whitespace()
@@ -908,9 +909,17 @@ fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
         }
         let _ = fs::remove_file(tmp.join("t.c"));
         let _ = fs::remove_file(tmp.join("t.out"));
+        // another process may have put a complete copy in place meanwhile and be linking with it
+        if FILES.iter().all(|f| dir.join(f).exists()) {
+            return Err(String::new());
+        }
         fs::remove_dir_all(&dir).ok();
         fs::rename(&tmp, &dir).map_err(|e| e.to_string())
     })();
+    if res.as_ref().is_err_and(|e| e.is_empty()) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Ok(dir);
+    }
     if res.is_err() {
         let _ = fs::remove_dir_all(&tmp);
     }

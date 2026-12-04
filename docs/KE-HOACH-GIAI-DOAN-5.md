@@ -101,8 +101,24 @@ code action cho lỗi hay gặp (thêm `@safe`, thêm `.to_i32()`), hiển thị
 Sau bước 1 (≈ 2–4 giờ), Dungeon đã viết được công cụ dòng lệnh, xử lý file/CSV/JSON, game nhỏ (raylib). Sau
 bước 2, người khác cài và dùng được.
 
-## Cần người dùng quyết
+## Cập nhật 05/12/2026 — 4.H xong, quyết định cho giai đoạn 5
 
-1. ~~Chỗ host chỉ mục registry~~ — đã chốt: repo GitHub, namespace = tài khoản GitHub (phương án A). Còn: tạo repo + chọn người quản trị.
-2. Duyệt lần phát hành npm đầu tiên (bước 5.3).
-3. Phạm vi `std.json` và có cần `std.process` (chạy chương trình con) không. `std.process` đụng tới an toàn (S11/S15).
+4.H (5.1–5.3) đã làm xong, chỉ còn publish `0.1.0-alpha.1` (đã duyệt, chạy khi CI xanh). Thứ tự giai đoạn 5
+đã chốt:
+
+| # | Bước | Nội dung chính | Ước lượng |
+| --- | --- | --- | --- |
+| 1 | 5.0 Trả nợ | backtrace tên hàm khi panic; trait có tham số kiểu (method mặc định, bound, `impl W[int]`); tham chiếu trong `ref struct` (trả về, `inout`); rò khi panic trong module Python + thử CPython 3.8–3.13; `fs.rename` nguyên tử trên Windows; lỗi `sort` không lộ `__list_sort`; **đưa cú pháp tự thêm vào đặc tả**; **`std.process`** | 2 đợt |
+| 2 | 5.6 LSP nâng cao | như trên | 1 đợt |
+| 3 | 5.4 Gói Dungeon + `dng audit` | như trên | 3 đợt |
+| 4 | 5.5 `async`/`await` | như trên | 3–4 đợt |
+
+Quyết định của người dùng (05/12/2026):
+
+1. Registry: theo đề xuất — repo chỉ mục `Txuan2000/dungeon-registry` (công khai, vì ai cũng phải đọc được),
+   người quản trị là chủ tài khoản `Txuan2000`. Tạo repo khi tới bước 5.4(c), hỏi lại trước khi tạo.
+2. `std.process` (chạy chương trình con): **có làm**. Đặt sau quyền: chương trình chỉ chạy được lệnh khi được
+   cho phép (`[permissions]`, giống script build S11); không qua shell, đối số là list, có timeout.
+3. Thứ tự: 5.0 → 5.6 → 5.4 → 5.5 (đồng ý).
+4. Cú pháp tự thêm ngoài đặc tả (`const`, `array[T, N]`, `@c_type/@c_partial/@c_union/@c_varargs`, `@test`,
+   `assert`, `p.cast[U]()`, `null_ptr()`): **giữ**, ghi vào đặc tả.
