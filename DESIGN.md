@@ -758,14 +758,25 @@ lib_dirs = ["/usr/lib"]      # -L
   (đếm từ, tổng cột CSV, todo JSON; dữ liệu cố định) được sao vào `tests/run/93..95`.
 
 ### Vị trí nguồn trong panic (5.2)
-- `ir::Builtin::SetLoc(loc: str literal "file:line:col") -> unit`: ghi vị trí (theo thread) của thao tác ngay sau
-  nó. Front (`lower.rs`, `Lx::emit`) chèn nó trước mọi lệnh có thể panic (số học có kiểm tra, ép kiểu, chỉ số,
-  builtin, gọi hàm, `panic`/`assert`) với span của biểu thức/câu lệnh đang hạ; bỏ qua nếu cùng vị trí đã đặt trong
-  cùng một đoạn thẳng không có lời gọi/rẽ nhánh xen giữa. Đường dẫn là tên file như CLI nhận (tương đối nếu được
-  gọi tương đối; `<std>/json.dng` cho std) nên tất định.
-- In ra (C `dng_panic_bytes`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
-  Cùng một runtime cho C, Cranelift (wrapper `SetLoc` đi qua helper C), `--release` và JS nên byte-giống nhau.
+- `ir::Builtin::SetLoc(loc: str literal "file:line:col") -> unit`: **dấu hiệu lúc biên dịch**, không bao giờ chạy và
+  không sinh mã (như `Location` của Rust: vị trí là hằng tĩnh, chỉ đi theo đường lỗi). Nó đặt vị trí cho các thao
+  tác theo sau trong cùng một đoạn thẳng; đoạn kết thúc ở đầu/cuối mọi khối lồng. Front (`lower.rs`, `Lx::emit`) chèn nó
+  trước mọi lệnh có thể panic (số học có kiểm tra, ép kiểu, chỉ số, builtin, gọi hàm, `panic`/`assert`) với span của
+  biểu thức/câu lệnh đang hạ; bỏ qua nếu cùng vị trí đã đặt trong cùng đoạn. Đường dẫn là tên file như CLI nhận
+  (tương đối nếu được gọi tương đối; `<std>/json.dng` cho std) nên tất định. Biến thể IR còn tồn tại (thay vì thêm
+  trường vị trí vào từng `Rvalue`/`Place`) chỉ để front và các backend không phải đổi cấu trúc IR.
+- Backend nhúng vị trí vào chính thao tác: C truyền chuỗi literal làm đối số cuối `L` của các helper có thể panic
+  (`dng_add_i64(a, b, L)`, `dng_idx`, `dng_cast_*`, `dng_str_at`, `dng_remove_K`, `dng_dat_K`, `dng_panic_str`, ...);
+  Cranelift: nhánh lạnh của kiểm tra inline gọi `dng_w_panic_*(…, loc)` với con trỏ tới chuỗi trong data, wrapper C của
+  Builtin/Bin/Un/Cast/Call nhận `L` cuối; JS: đối số cuối của `i64.add(a, b, L)`, `idx`, `cast_n`, `s_at`, ... Đường
+  thành công không ghi gì (đo: fib release C-backend về lại ~1.4x C, trước đó ~2x vì mỗi lệnh ghi hai biến TLS).
+- Ngoại lệ có chủ ý: vài hàm runtime không inline panic sâu bên trong mà không có tham số `L` (hàm `extern_c` như
+  `random`/`io`, `Channel.recv`, `spawn`). Chỗ gọi chúng (và chỉ chúng) gán `dng_loc_p`/`curLoc` ngay trước lời gọi;
+  `dng_panic_bytes`/`dng_panic_cstr` đọc biến đó. `hết bộ nhớ` (`dng_panic_oom`) không in vị trí (không còn vị trí
+  "đặt gần nhất" để lấy).
+- In ra (C `dng_panic_at`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
+  Cùng một runtime cho C, Cranelift, `--release` và JS nên byte-giống nhau.
   Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).
-- Chưa có backtrace tên hàm (cần ngăn xếp call-site theo thread; bỏ để không tốn chi phí release). Panic ném lại từ
-  callback C / Python in vị trí lúc ném lại (vị trí cuối cùng đặt trên thread đó).
+- Chưa có backtrace tên hàm (cần ngăn xếp call-site theo thread; bỏ để không tốn chi phí release). Panic trong callback
+  C được bắt (lưu cả `L` vào `dng_cb_loc`) và ném lại với đúng vị trí đó khi lời gọi C trở về; Python chỉ báo thông điệp.
 - Test: `tests/panic/60..63` (`# expect-panic: .dng:dòng:cột`, hợp cả đường dẫn tuyệt đối của test jsgen), mọi ca cũ trong `tests/panic` giữ nguyên chuỗi con.

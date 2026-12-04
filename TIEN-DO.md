@@ -1,9 +1,9 @@
 # Tiến độ Dungeon
 
-Cập nhật 02/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
+Cập nhật 04/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (04/12/2026): `cargo test --workspace` 356/356, `tests/run_all.sh` 317/317 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
+Đo lần cuối (04/12/2026): `cargo test --workspace` 368/368, `tests/run_all.sh` 356/356 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
 `examples/raylib_game` build và chạy trên windows-x64.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
@@ -13,7 +13,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | Giai đoạn | Trạng thái | Còn thiếu |
 | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5 chưa đạt ở nối chuỗi (29× C) và dict (2,7×) |
-| 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz/sanitizer có job CI) | S19 chạy trong CI chưa kiểm (chưa có remote) |
+| 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz/sanitizer có job CI) | CI trên GitHub (repo riêng `Txuan2000/dungeon-lang`): lượt đầu đỏ (clippy mới + bug cài zig song song) — đã sửa, chờ lượt chạy lại; S19 trong CI chưa kiểm |
 | 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: chưa phát hành, stdlib còn tối thiểu. Hoàn thiện = std cốt lõi + phát hành `0.1.0-alpha` (bước 4.H trong kế hoạch). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
 | 5 — Trải nghiệm | Có F10 (`@export_python`, mốc: Python gọi hàm Dungeon), F11 (`dng lsp` + extension VS Code), N7, S15, S17 (`std.random`, `std.crypto`) | async/await (F16), registry (S12), `dng audit` (S13) |
 | 6 — Mở rộng | Có F12 (Windows/macOS/wasm32 nhờ zig); crate `dng-jsgen` (F17, S18) và `dng-opt` (F18) xong nhưng **chưa nối vào CLI** | Nối `--target js` + bật tối ưu ở `--release`; Rust/Python/C++ (F13, S9); mốc build giống từng byte trên host Linux và Windows |
@@ -29,6 +29,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   top-level), hàm varargs (`@c_varargs`), union (`@c_union`, đọc field trong `unsafe:`), mảng cố định
   `array[T, N]`, `p.cast[U]()`, `[c-deps]` (`url` / `git`+`tag`
   GitHub / `path`) có SHA-256 trong `dng.lock`, `ptr[T]`, `unsafe:` + `@safe`.
+- **4.H (04/12/2026):** vị trí panic không còn tốn chi phí khi không panic (vị trí là hằng số truyền vào
+  nhánh lỗi; fib 2,1× → 1,46× C); hướng dẫn "Học Dungeon trong 30 phút" (`docs/hoc-dungeon/`, 16 ví dụ
+  trong `examples/hoc/` đều nằm trong bộ test); `dng doc` sinh tài liệu Markdown cho std từ chú thích `##`.
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -54,7 +57,8 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Panic trong module Python thành `RuntimeError` nhưng giá trị của lời gọi bị hủy giữa chừng bị rò | longjmp không chạy drop | 5 |
 | `npm/pack.sh` chưa chạy thật lần nào (cần khóa thật + WSL) | Chỉ kiểm cú pháp | Lần phát hành đầu |
 | Module Python mới thử trên CPython 3.14, chưa thử bản 3.8–3.13 thật | Chỉ dùng API có trong stable ABI từ 3.2 | 5 |
-| **Hiệu năng: ghi vị trí panic trước mỗi câu lệnh có thể panic tốn ~20–25% (fib 2,1–2,4× C, trước 1,42×; dict ~2,0×)** | Sửa: truyền vị trí như hằng số vào phép kiểm, chỉ đọc khi panic | 4.H (đợt tới) |
+| **Hiệu năng dict: `d[k] op= v` tra băm 3 lần (find + đọc + ghi), dictcount ~1,95–2,1× C (mục tiêu ≤ 1,7×)** | Sửa: lấy con trỏ tới ô giá trị một lần | 4.H (đợt tới) |
+| `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
 | Panic không có backtrace tên hàm; panic trong module Python không có vị trí | — | 5 |
 | `std.fs.rename` trên Windows xóa đích trước (không nguyên tử); `remove` chỉ file/thư mục rỗng; `std.fs` trả `Result[bool, …]` vì chưa có Result rỗng | — | 5 |
 | Chưa chạy chương trình stdin/args/fs trên runtime wasi thật | Chỉ kiểm build | 6 |

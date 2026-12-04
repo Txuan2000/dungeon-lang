@@ -434,18 +434,18 @@ fn run_pipeline(
                 order.push(k);
             }
         };
-    for f in 0..g.fns.len() {
+    for (f, fd) in g.fns.iter().enumerate() {
         // C functions are requested by their callers (bindings declare hundreds)
-        if g.fns[f].generics.is_empty() && !g.fns[f].c_abi {
+        if fd.generics.is_empty() && !fd.c_abi {
             request((f, vec![]), &mut ids, &mut order);
         }
     }
     let main_src = sm.get(main_file).src.as_str();
     // bounds are enforced once per generic fn, checked against its own parameters
     let mut bad_generic = std::collections::HashSet::new();
-    for f in 0..g.fns.len() {
-        if !g.fns[f].generics.is_empty() {
-            let params: Vec<types::Ty> = (0..g.fns[f].generics.len() as u32)
+    for (f, fd) in g.fns.iter().enumerate() {
+        if !fd.generics.is_empty() {
+            let params: Vec<types::Ty> = (0..fd.generics.len() as u32)
                 .map(types::Ty::Param)
                 .collect();
             let before = diags.len();

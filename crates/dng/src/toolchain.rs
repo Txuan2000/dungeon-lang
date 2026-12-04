@@ -194,7 +194,17 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
         .ok_or("file nén zig không có thư mục gốc")?
         .path();
     fs::write(inner.join(MARKER), dist.sha256).map_err(|e| e.to_string())?;
-    let _ = fs::remove_dir_all(dir); // stale/partial install without a valid marker
+    // Another dng process (parallel builds/tests on first use) may have installed it meanwhile and be
+    // using it: never delete a valid install, only a stale/partial one without a valid marker.
+    // shortcut: check-then-remove still races if two installs finish in the same instant; add a lock file if seen.
+    if zig_installed(dist, dir) {
+        eprintln!(
+            "zig {ZIG_VERSION} đã được tiến trình khác cài vào {}",
+            dir.display()
+        );
+        return Ok(());
+    }
+    let _ = fs::remove_dir_all(dir);
     if let Err(e) = fs::rename(&inner, dir) {
         // Another dng process may have finished first; ensure_zig re-checks the marker.
         if !dir.join(MARKER).is_file() {
