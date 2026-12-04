@@ -27,10 +27,16 @@ cargo build --release -p dng
 Binary nằm ở `target/release/dng` (Windows: `dng.exe`). Lần chạy đầu `dng` tự tải Zig ghim phiên bản và
 kiểm SHA-256 (Zig là trình biên dịch C mà `dng` dùng ở phía sau).
 
-Sắp có:
+Hoặc cài bản dựng sẵn (Windows x64, Linux x64). **Các gói npm chưa được phát hành**: hai cách dưới đây chỉ chạy
+được sau khi người bảo trì chạy `npm/publish.sh` lần đầu.
 
-- npm: `npm install -g @dungeon2k/dng` (gói `@dungeon2k/dng`, chưa phát hành bản đầu tiên).
-- Bộ cài một file: `install.sh` / `install.ps1` tải binary đã ký và kiểm chữ ký, không cần Node.
+- npm: `npm install -g @dungeon2k/dng` (gói `@dungeon2k/dng` kéo theo gói binary đúng nền tảng).
+- Bộ cài một lệnh, không cần Node: `sh scripts/install.sh` (Linux) hoặc `powershell -File scripts\install.ps1`
+  (Windows). Bộ cài tải gói nền tảng từ npm registry, kiểm `dist.integrity` (sha512) và `SHA256SUMS`, chép `dng`
+  cùng file `.sig` vào `~/.local/bin` (Windows: `%LOCALAPPDATA%\dngbin`), rồi chạy `dng toolchain verify` trên
+  binary vừa cài (sai thì xóa đúng file đó và dừng). Bộ cài không tự sửa `PATH`; nó in dòng cần thêm. Bước verify
+  này chỉ chống hỏng file: khóa công khai nằm ngay trong binary, còn TLS + `dist.integrity` mới bảo vệ lúc tải.
+  `dng self-update` mới kiểm chữ ký Ed25519 đầy đủ.
 
 Kiểm tra:
 

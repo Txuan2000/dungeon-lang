@@ -13,3 +13,7 @@ npm/dng-linux-x64/dng
 npm/dng-linux-x64/THIRD-PARTY-LICENSES.txt
 npm/dng/.platform/
 __pycache__/
+npm/dng-win32-x64/dng.exe.sig
+npm/dng-win32-x64/SHA256SUMS
+npm/dng-linux-x64/dng.sig
+npm/dng-linux-x64/SHA256SUMS

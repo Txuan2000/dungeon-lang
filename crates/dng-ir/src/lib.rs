@@ -324,6 +324,7 @@ pub enum Builtin {
     DictLen,      // (&dict) -> int
     DictGet,      // (&dict, key) -> Option[V] (clone of the value; key not consumed)
     DictAt, // (&dict, key) -> V (clone); missing key panics "khóa không tồn tại: <key display>"
+    DictRef, // (&dict, key) -> &V (pointer to the value slot, valid until the next insert/remove); missing key panics like DictAt
     DictContains, // (&dict, key) -> bool
     DictInsert, // (&dict, owned key, owned value) -> unit; existing key: old value dropped, position kept
     DictRemove, // (&dict, key) -> Option[V] (value moved out; later keys keep their order)

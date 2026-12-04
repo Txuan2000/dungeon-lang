@@ -6,6 +6,11 @@ set -e
 [ -f ~/.cargo/env ] && . ~/.cargo/env
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work=~/dng-work/dungeon-lang
+# guard (2026-12-04 incident: an rsync --delete with an empty destination wiped a disk): only ever
+# sync/delete inside this exact dir, with a sane HOME and a real source tree.
+case "$HOME" in ""|/|/mnt|/mnt/*) echo "refuse: HOME=$HOME" >&2; exit 1 ;; esac
+[ "$work" = "$HOME/dng-work/dungeon-lang" ] || { echo "refuse: work dir $work" >&2; exit 1; }
+[ -f "$repo/Cargo.toml" ] || { echo "refuse: no Cargo.toml in source $repo" >&2; exit 1; }
 img=dng-scratch
 progs="01_arithmetic 51_thread_scope 43_c_stdlib"
 mkdir -p "$work"
@@ -13,12 +18,14 @@ rsync -a --delete --exclude target --exclude build --exclude node_modules --excl
   --exclude '*.exe' --exclude npm/dng-linux-x64/dng --exclude fuzz/target "$repo/" "$work/"
 (cd "$work" && cargo build --release -p dng --target x86_64-unknown-linux-musl)
 ctx=$(mktemp -d)
+case "$ctx" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $ctx" >&2; exit 1 ;; esac
 trap 'rm -rf "$ctx"' EXIT
 cp "$work/target/x86_64-unknown-linux-musl/release/dng" "$ctx/dng"
 printf 'FROM scratch\nCOPY dng /dng\nENTRYPOINT ["/dng"]\n' > "$ctx/Dockerfile"
 docker build -q -t "$img" "$ctx"
 echo "image size: $(docker image inspect "$img" --format '{{.Size}}') bytes"
 out=$(mktemp -d)
+case "$out" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $out" >&2; exit 1 ;; esac
 trap 'rm -rf "$ctx" "$out"' EXIT
 home=$work/.scratch-home # the image has no /tmp or /etc: HOME is a mounted dir (dng caches the downloaded zig there)
 mkdir -p "$home"

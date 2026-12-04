@@ -29,6 +29,10 @@ esac
 dir1="$(mktemp -d)"
 dir2="$(mktemp -d)"
 dir3="$(mktemp -d)"
+# guard (2026-12-04 incident): only remove what mktemp created
+case "$dir1" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $dir1" >&2; exit 1 ;; esac
+case "$dir2" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $dir2" >&2; exit 1 ;; esac
+case "$dir3" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $dir3" >&2; exit 1 ;; esac
 trap 'rm -rf "$dir1" "$dir2" "$dir3"' EXIT
 
 sha256_file() {

@@ -1,0 +1,27 @@
+fn main():
+    var a: dict[str, int] = {"x": 1, "y": 10}
+    a["x"] += 5
+    a["y"] -= 3
+    a["y"] *= 4
+    a["x"] %= 4
+    print(a)
+    var f: dict[int, float] = {1: 1.5}
+    f[1] += 2.0
+    f[1] *= 2.0
+    f[1] -= 0.5
+    f[1] /= 2.0
+    print(f)
+    var s: dict[int, str] = {7: "ab"}
+    s[7] += "cd"
+    s[7] += s[7]
+    print(s)
+    var u: dict[str, u8] = {"k": 250}
+    u["k"] += 5
+    print(u)
+    var n = 0
+    var c: dict[int, int] = {}
+    for i in range(50):
+        c[i % 7] = 0
+    for i in range(1000):
+        c[i % 7] += i
+    print(c)

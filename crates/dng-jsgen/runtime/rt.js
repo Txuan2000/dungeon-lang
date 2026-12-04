@@ -342,6 +342,10 @@ function d_at(m, k, fk, L) {
   if (!m.has(k)) panic("khóa không tồn tại: " + fk(k), L);
   return m.get(k);
 }
+function d_ref(m, k, fk, L) {
+  if (!m.has(k)) panic("khóa không tồn tại: " + fk(k), L);
+  return { o: { get v() { return m.get(k); }, set v(x) { m.set(k, x); } }, k: "v" };
+}
 function d_get(m, k, cl) {
   return m.has(k) ? [0, cl(m.get(k))] : [1];
 }

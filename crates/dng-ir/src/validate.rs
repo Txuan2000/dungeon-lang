@@ -1280,8 +1280,8 @@ impl<'a> Cx<'a> {
                     }
                 }
             }
-            DictLen | DictGet | DictAt | DictContains | DictInsert | DictRemove | DictKeys
-            | DictValues | DictClear => {
+            DictLen | DictGet | DictAt | DictRef | DictContains | DictInsert | DictRemove
+            | DictKeys | DictValues | DictClear => {
                 let (k, v) = match got.first() {
                     Some(Ty::Ref(d)) => match &**d {
                         Ty::Dict(k, v) => ((**k).clone(), (**v).clone()),
@@ -1320,6 +1320,10 @@ impl<'a> Cx<'a> {
                     DictAt => {
                         self.expect_args(&what, got, &[dr, k])?;
                         want_ret(v)
+                    }
+                    DictRef => {
+                        self.expect_args(&what, got, &[dr, k])?;
+                        want_ret(Ty::Ref(Box::new(v)))
                     }
                     DictContains => {
                         self.expect_args(&what, got, &[dr, k])?;

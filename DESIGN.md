@@ -164,7 +164,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 suy từ ngữ cảnh). Khóa chỉ được là kiểu nguyên, `bool`, `char`, `str` — khác → lỗi "kiểu khóa của
 dict phải là số nguyên, bool, char hoặc str". Giá trị ngữ nghĩa như list (gán = bản sao). Giữ **thứ tự
 chèn** (output tái lập). `d[k]` đọc = bản sao, khóa vắng → panic "khóa không tồn tại: <k>";
-`d[k] = v` chèn hoặc thay; `d[k] += 1` = đọc rồi ghi. `for k in d:` duyệt khóa theo thứ tự chèn
+`d[k] = v` chèn hoặc thay; `d[k] op= v` = **một** lần tra băm: IR `DictRef(&dict, key) -> &V` (con trỏ tới ô giá trị, khóa vắng panic như `DictAt`; C `dng_dref_K`, JS `d_ref`) rồi tính tại chỗ qua `Deref` (kiểm tra tràn như `x op= v`). `for k in d:` duyệt khóa theo thứ tự chèn
 (dict bị đóng băng trong vòng lặp như list). Hiển thị `{"a": 1, "b": 2}`.
 Method (thêm vào bảng đóng): `d.len() d.is_empty() d.get(k) -> Option[V] d.contains(k) d.insert(k, v)
 d.remove(k) -> Option[V] d.keys() -> list[K] d.values() -> list[V] d.clear()` (insert/remove/clear cần inout).

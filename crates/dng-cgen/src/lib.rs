@@ -1428,6 +1428,13 @@ static PyObject* dng_pyout_$K(const $C* v) {
             self.fmt_stmt(&kt, "key", "&sb"),
             self.clone_val(&vt, "d->vals[i]")
         );
+        let _ = writeln!(
+            o,
+            "static {vc}* dng_dref_{k}({c}* d, {kc} key, const char* L) {{ int64_t i = dng_dfind_{k}(d, key); if (i < 0) {{ dng_sb sb = {{0}}; dng_sb_lit(&sb, {}, {}); {} dng_panic_at(L, (const char*)(sb.mem + 2), sb.len); }} return &d->vals[i]; }}",
+            c_lit(miss),
+            miss.len(),
+            self.fmt_stmt(&kt, "key", "&sb")
+        );
         let drop_loop = drop_loop.replace("v->", "d->");
         let _ = writeln!(
             o,
@@ -2526,6 +2533,10 @@ static PyObject* dng_pyout_$K(const $C* v) {
             DictAt => {
                 let (d, _, _, k) = self.dict_arg(f, &args[0]);
                 format!("dng_dat_{k}({d}, {}, {})", v(self, 1), self.loc)
+            }
+            DictRef => {
+                let (d, _, _, k) = self.dict_arg(f, &args[0]);
+                format!("dng_dref_{k}({d}, {}, {})", v(self, 1), self.loc)
             }
             DictGet | DictRemove => {
                 let Ty::Adt(opt) = ret else {

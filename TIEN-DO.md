@@ -55,9 +55,8 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | Panic trong module Python thành `RuntimeError` nhưng giá trị của lời gọi bị hủy giữa chừng bị rò | longjmp không chạy drop | 5 |
-| `npm/pack.sh` chưa chạy thật lần nào (cần khóa thật + WSL) | Chỉ kiểm cú pháp | Lần phát hành đầu |
 | Module Python mới thử trên CPython 3.14, chưa thử bản 3.8–3.13 thật | Chỉ dùng API có trong stable ABI từ 3.2 | 5 |
-| **Hiệu năng dict: `d[k] op= v` tra băm 3 lần (find + đọc + ghi), dictcount ~1,95–2,1× C (mục tiêu ≤ 1,7×)** | Sửa: lấy con trỏ tới ô giá trị một lần | 4.H (đợt tới) |
+| Hiệu năng dict: dictcount ~1,70–1,79× C (mục tiêu ≤ 1,7×) sau khi `d[k] op= v` chỉ tra băm 1 lần; còn `if d.contains(k): d[k] += 1` tra 2 lần | Gộp `contains` + truy cập cùng khóa ở `dng-opt` | 6 |
 | `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
 | Panic không có backtrace tên hàm; panic trong module Python không có vị trí | — | 5 |
 | `std.fs.rename` trên Windows xóa đích trước (không nguyên tử); `remove` chỉ file/thư mục rỗng; `std.fs` trả `Result[bool, …]` vì chưa có Result rỗng | — | 5 |
@@ -141,13 +140,14 @@ Cấu hình trong `npm/` (theo mẫu của ngd): gói `@dungeon2k/dng` (lệnh `
 `@dungeon2k/dng-linux-x64` (musl tĩnh, build trong WSL). Version lấy từ `[workspace.package]` của
 `Cargo.toml`; ba `package.json` phải trùng. Phát hành: tạo `npm/.env` từ `npm/.env.example` (NPM_TOKEN),
 rồi `npm/publish.sh` (chạy `pack.sh`: build Windows + WSL, sinh THIRD-PARTY-LICENSES.txt, `npm pack --dry-run`).
-Chưa publish lần nào.
+`0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
+đều chạy. Chưa publish lần nào. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
+từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dng\bin` / `~/.local/bin`).
 
 Chữ ký số + `dng self-update` (S14): mỗi gói nền tảng chứa thêm `dng(.exe).sig` (Ed25519 thô 64 byte trên
 đúng bytes của binary) và `SHA256SUMS`; `pack.sh` ký + verify, bắt buộc env `DNG_SIGNING_KEY`. `dng self-update
 [--check]` đọc `https://registry.npmjs.org/@dungeon2k/dng-<plat>/latest`, so version (semver), tải tarball (chỉ
 https), kiểm `dist.integrity` (sha512), kiểm chữ ký bằng khóa công khai biên dịch sẵn rồi mới thay binary.
-Khóa hiện tại là khóa TEST (`PUBLIC_KEY_HEX` trong `crates/dng/src/release.rs`, khóa bí mật ở
-`crates/dng/tests/fixtures/`), KHÔNG dùng để phát hành. Tạo khóa thật: `dng toolchain keygen <thư mục an toàn>`
--> dán nội dung `dng-release.pub` vào `PUBLIC_KEY_HEX`, build lại, sửa/xóa test `embedded_key_matches_fixture`,
-`export DNG_SIGNING_KEY=<thư mục>/dng-release.key`, chạy `npm/publish.sh`. Giữ khóa bí mật ngoài repo.
+`PUBLIC_KEY_HEX` trong `crates/dng/src/release.rs` là khóa thật; khóa bí mật ở `%USERPROFILE%\.dng-release-key\`
+(ngoài repo, cần sao lưu ngoại tuyến). Phát hành: `export DNG_SIGNING_KEY=<thư mục>/dng-release.key`, chạy
+`npm/publish.sh`.

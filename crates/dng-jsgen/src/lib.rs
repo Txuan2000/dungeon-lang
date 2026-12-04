@@ -1136,6 +1136,15 @@ impl<'a> Gen<'a> {
                 let c = self.clone_expr(&vt, "x");
                 format!("Array.from({}.values(), (x) => {c})", v(self, 0))
             }
+            DictRef => {
+                let (d, t) = self.operand_val(f, &args[0]);
+                let Ty::Dict(kt, _) = t else {
+                    self.fail("nội bộ: dict builtin trên kiểu không phải dict".into());
+                    return "null".into();
+                };
+                let fk = self.fmt_expr(&kt, "x");
+                format!("d_ref({d}, {}, (x) => {fk}, {})", v(self, 1), self.loc)
+            }
             DictGet | DictAt => {
                 let (d, t) = self.operand_val(f, &args[0]);
                 let Ty::Dict(kt, vt) = t else {

@@ -997,10 +997,14 @@ impl<'a, 'g> Lx<'a, 'g> {
             let rop = self.read(vv, vty);
             let kr = self.read(kv.clone(), &kty);
             let vit = self.pb.ir_ty(vty);
-            let cur = self.tmp(vty);
+            let slot = self.new_local("slot", ir::Ty::Ref(Box::new(vit.clone())));
             self.emit(S::Assign(
-                local(cur),
-                Rvalue::Builtin(ir::Builtin::DictAt, vec![r.clone(), kr], vit),
+                local(slot),
+                Rvalue::Builtin(
+                    ir::Builtin::DictRef,
+                    vec![r.clone(), kr],
+                    ir::Ty::Ref(Box::new(vit)),
+                ),
             ));
             let bop = match op {
                 AssignOp::Add => ir::BinOp::Add,
@@ -1010,13 +1014,18 @@ impl<'a, 'g> Lx<'a, 'g> {
                 AssignOp::Mod => ir::BinOp::Mod,
                 AssignOp::Set => unreachable!(),
             };
-            let t = self.tmp(vty);
-            let bop = self.arith(bop, vty);
-            self.emit(S::Assign(local(t), Rvalue::Bin(bop, cp(local(cur)), rop)));
-            if !self.g.is_copy(vty) {
-                self.emit(S::Drop(local(cur)));
+            // One hash lookup: compute in place through the value slot (same shape as `x op= v`).
+            let tp = Place::Deref(Box::new(local(slot)));
+            if *vty == Ty::Str {
+                let t = self.tmp(vty);
+                self.emit(S::Assign(local(t), Rvalue::Bin(bop, cp(tp.clone()), rop)));
+                self.emit(S::Drop(tp.clone()));
+                self.emit(S::Assign(tp, Rvalue::Use(cp(local(t)))));
+            } else {
+                let bop = self.arith(bop, vty);
+                self.emit(S::Assign(tp.clone(), Rvalue::Bin(bop, cp(tp), rop)));
             }
-            cp(local(t))
+            return;
         };
         let ko = self.consume(kv, &kty);
         self.emit(S::Eval(Rvalue::Builtin(

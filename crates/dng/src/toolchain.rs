@@ -12,6 +12,17 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+/// Unique per call, not just per process: parallel builds (threads of one process, e.g. `cargo test`)
+/// must never share a temp file or directory.
+fn uniq() -> String {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 pub const ZIG_VERSION: &str = "0.17.1";
 
 struct ZigDist {
@@ -138,7 +149,7 @@ pub fn ensure_zig() -> Result<PathBuf, String> {
     }
     let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
     fs::create_dir_all(&root).map_err(|e| io("không tạo được ~/.dng/toolchain", e))?;
-    let tmp = root.join(format!(".tmp-zig-{ZIG_VERSION}-{}", std::process::id()));
+    let tmp = root.join(format!(".tmp-zig-{ZIG_VERSION}-{}", uniq()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| io("không tạo được thư mục tạm", e))?;
     let res = install(dist, &tmp, &dir);
@@ -267,7 +278,7 @@ pub fn fetch_source(url: &str, expected: Option<&str>) -> Result<(PathBuf, Strin
         }
     }
     let root = dng_home()?.join("cache").join("src");
-    let tmp = root.join(format!(".tmp-{}", std::process::id()));
+    let tmp = root.join(format!(".tmp-{}", uniq()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
     let res = (|| {
@@ -432,7 +443,7 @@ fn compile_obj(
     target: &Target,
     release: bool,
 ) -> Result<(), String> {
-    let tmp = obj.with_extension(format!("{}.tmp", std::process::id()));
+    let tmp = obj.with_extension(format!("{}.tmp", uniq()));
     let mut cmd = zig_command(zig)?;
     // cwd-relative names (N3). Third-party C often has benign UB that zig cc's debug UBSan traps on.
     cmd.current_dir(&r.root).args([
@@ -526,7 +537,7 @@ pub fn translate_c(
     }
     let _ = fs::write(&marker, "");
     let s = String::from_utf8(out.stdout).map_err(|_| "translate-c trả về không phải UTF-8")?;
-    let tmp = dir.join(format!("out.{}.tmp", std::process::id()));
+    let tmp = dir.join(format!("out.{}.tmp", uniq()));
     if fs::write(&tmp, &s).is_ok() {
         let _ = fs::rename(&tmp, &out_file);
     }
@@ -778,7 +789,7 @@ pub fn link_clif(
     if !helper_o.exists() {
         fs::write(dir.join(format!("{key}.c")), helper_c)
             .map_err(|e| format!("không ghi được {key}.c: {e}"))?;
-        let tmp = format!("{key}.tmp{}.o", std::process::id());
+        let tmp = format!("{key}.tmp{}.o", uniq());
         let mut cmd = zig_command(&zig)?;
         cmd.current_dir(&dir)
             .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv", "-O0"])
@@ -860,7 +871,7 @@ fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
     if FILES.iter().all(|f| dir.join(f).exists()) {
         return Ok(dir);
     }
-    let tmp = clif.join(format!("libc.tmp{}", std::process::id()));
+    let tmp = clif.join(format!("libc.tmp{}", uniq()));
     fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
     fs::write(tmp.join("t.c"), "int main(void){return 0;}\n").map_err(|e| e.to_string())?;
     let out = zig_command(zig)?
