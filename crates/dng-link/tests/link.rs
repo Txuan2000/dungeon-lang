@@ -82,6 +82,20 @@ fn ar(members: &[(&str, &[u8])]) -> Vec<u8> {
 fn run(exe: &[u8], dir: &Path) -> Option<i32> {
     let p = dir.join("t.out");
     std::fs::write(&p, exe).unwrap();
+    // wsl.exe without an installed distro (GitHub's Windows runners) prints its error on stdout and
+    // exits -1: probe once.
+    static WSL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if cfg!(windows)
+        && !*WSL.get_or_init(|| {
+            Command::new("wsl.exe")
+                .args(["-e", "true"])
+                .stdin(Stdio::null())
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+    {
+        return None;
+    }
     let mut c;
     if cfg!(windows) {
         let s = p.to_string_lossy().replace('\\', "/");

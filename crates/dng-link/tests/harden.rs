@@ -73,6 +73,20 @@ fn inp(name: &str, data: Vec<u8>) -> Input {
 
 /// Runs `prog args` (on a Windows host through WSL). None = cannot run here.
 fn host(prog: &str, args: &[&str]) -> Option<(Vec<u8>, Option<i32>)> {
+    // wsl.exe without an installed distro (e.g. GitHub's Windows runners) prints its error on stdout
+    // and exits -1, so probe once instead of guessing from each run's output.
+    static WSL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if cfg!(windows)
+        && !*WSL.get_or_init(|| {
+            Command::new("wsl.exe")
+                .args(["-e", "true"])
+                .stdin(Stdio::null())
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+    {
+        return None;
+    }
     let mut c;
     if cfg!(windows) {
         c = Command::new("wsl.exe");
