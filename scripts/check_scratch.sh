@@ -39,8 +39,9 @@ fail=0
 for p in $progs; do
   "$out/$p-x64" > "$out/$p.stdout" && cmp "$out/$p.stdout" "$repo/tests/run/$p.out" && echo "ok x64 $p" || { echo "FAIL x64 $p"; fail=1; }
   file "$out/$p-arm64" | grep -q "ARM aarch64" || { echo "FAIL arm64 ELF $p"; fail=1; }
-  if command -v qemu-aarch64-static >/dev/null; then
-    qemu-aarch64-static "$out/$p-arm64" > "$out/$p.arm.stdout" && cmp "$out/$p.arm.stdout" "$repo/tests/run/$p.out" && echo "ok arm64 (qemu) $p" || { echo "FAIL arm64 $p"; fail=1; }
+  qemu=$(command -v qemu-aarch64-static || command -v qemu-aarch64 || true) # newer Ubuntu only ships qemu-user
+  if [ -n "$qemu" ]; then
+    "$qemu" "$out/$p-arm64" > "$out/$p.arm.stdout" && cmp "$out/$p.arm.stdout" "$repo/tests/run/$p.out" && echo "ok arm64 (qemu) $p" || { echo "FAIL arm64 $p"; fail=1; }
   else echo "ok arm64 (ELF header only) $p"; fi
 done
 # Empty container: no HOME mount, no HOME env, only the repo copy mounted read-write at /work. dng must fall back to
