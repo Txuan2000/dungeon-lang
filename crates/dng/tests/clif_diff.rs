@@ -83,6 +83,13 @@ fn host_backends_agree() {
         eprintln!("skip: zig toolchain not installed");
         return;
     }
+    // Warm the translate-c cache first: on a fresh machine (CI) the first `import c` program prints a
+    // one-time "đang chuẩn bị translate-c lần đầu" line on whichever backend runs it first.
+    for f in programs() {
+        if std::fs::read_to_string(&f).is_ok_and(|s| s.contains("import c")) {
+            let _ = dng_run(&f, false);
+        }
+    }
     let (mut same, mut fell, mut diff) = (0, 0, vec![]);
     let mut reasons = std::collections::BTreeMap::<String, usize>::new();
     for f in programs() {
