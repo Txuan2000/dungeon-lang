@@ -1,6 +1,7 @@
 import sys
 
-sys.stdout.reconfigure(line_buffering=True)  # Dungeon prints go straight to C stdio
+# Dungeon prints go straight to C stdio; UTF-8 because Windows consoles/CI default to a legacy code page
+sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 sys.path.insert(0, sys.argv[1])
 import fast_sum as m
 
