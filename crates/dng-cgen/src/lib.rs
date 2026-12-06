@@ -762,7 +762,7 @@ impl<'a> Gen<'a> {
                 call_args.push(format!("{}a{k}", if byref { "&" } else { "" }));
             }
             let call = format!("{}({})", self.func_cname(*fid), call_args.join(", "));
-            body.push_str("    jmp_buf jb;\n    jmp_buf* prev = dng_py_jmp;\n    dng_frame* pb = dng_py_base;\n    if (setjmp(jb)) { dng_py_jmp = prev; dng_py_base = pb; PyErr_SetString(PyExc_RuntimeError, dng_py_msg); goto fail; }\n    dng_py_jmp = &jb;\n    dng_py_base = dng_fr_top;\n");
+            body.push_str("    jmp_buf jb;\n    jmp_buf* prev = dng_py_jmp;\n    dng_frame* pb = dng_py_base;\n    DNG_BT_SAVE();\n    if (setjmp(jb)) { dng_py_jmp = prev; dng_py_base = pb; DNG_BT_RESTORE(); PyErr_SetString(PyExc_RuntimeError, dng_py_msg); goto fail; }\n    dng_py_jmp = &jb;\n    dng_py_base = dng_fr_top;\n");
             match &f.ret {
                 Ty::Unit => {
                     let _ = writeln!(
@@ -786,11 +786,17 @@ impl<'a> Gen<'a> {
         // Test builds (`-DDNG_ALLOC_CHECK`): `_dng_live_allocs()` lets a script prove a call leaks nothing.
         o.push_str("#ifdef DNG_ALLOC_CHECK
 static PyObject* dng_py_live(PyObject* self, PyObject* args) { (void)self; (void)args; return PyLong_FromLongLong(dng_live_allocs); }
+#ifdef DNG_BT
+static PyObject* dng_py_btn(PyObject* self, PyObject* args) { (void)self; (void)args; return PyLong_FromLongLong(dng_bt_n); }
+#endif
 #endif
 ");
         table.push_str(
             "#ifdef DNG_ALLOC_CHECK
     {\"_dng_live_allocs\", dng_py_live, 1, NULL},
+#ifdef DNG_BT
+    {\"_dng_bt_depth\", dng_py_btn, 1, NULL},
+#endif
 #endif
 ",
         );

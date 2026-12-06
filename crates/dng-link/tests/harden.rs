@@ -559,7 +559,7 @@ fn merged_strings_are_deduplicated() {
     };
     let dir = tmp("strings");
     let lit = "Shared literal used by two translation units, long enough to be unique";
-    let a = format!("const char *a(void) {{ return \"{lit}\"; }}\nconst char *a2(void) {{ return \"{lit}\" + 7; }}\n");
+    let a = format!("const char *a(void) {{ return \"{lit}\"; }}\nconst char *a2(void) {{ return &\"{lit}\"[7]; }}\n");
     let b = format!("const char *b(void) {{ return \"{lit}\"; }}\nconst char *b2(void) {{ return \"only-in-b\"; }}\n");
     let main = format!(
         r#"{START}

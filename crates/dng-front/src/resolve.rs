@@ -148,6 +148,8 @@ pub struct Globals {
     pub self_ty: std::cell::RefCell<Option<Ty>>,
     /// type names in scope while a default method is resolved/checked (see `FnDef.aliases`)
     pub alias: std::cell::RefCell<Vec<(String, Ty)>>,
+    /// `Some` only for editor analysis (`analyze_with`): name uses resolved while collecting/checking.
+    pub refs: std::cell::RefCell<Option<Vec<crate::RefInfo>>>,
 }
 
 /// Dict keys: integers, bool, char, str.
@@ -383,8 +385,10 @@ pub fn collect(
     mods: &[(String, &Module, ModKind)],
     target: &TargetInfo,
     diags: &mut Vec<Diag>,
+    collect_refs: bool,
 ) -> Globals {
     let mut g = Globals {
+        refs: std::cell::RefCell::new(collect_refs.then(Vec::new)),
         modules: vec![],
         adts: vec![],
         fns: vec![],
@@ -677,6 +681,9 @@ pub fn collect(
             Some(TypeExpr::Named { path, args, span }) => {
                 match (path.len(), g.lookup(mid, &path[0])) {
                     (1, Some(ItemRef::Trait(t))) => {
+                        if let Some(d) = g.lookup_span(mid, &path[0]) {
+                            g.note_ref(*span, &path[0], d, true, None);
+                        }
                         let want = g.traits[t].generics.len();
                         if args.len() != want {
                             diags.push(Diag::error(
@@ -1037,6 +1044,36 @@ pub fn const_field(ad: &AdtDef, i: usize, arg: &Arg) -> Option<usize> {
 }
 
 impl Globals {
+    /// Records that `span` names `name`, declared at `def` (editor features; no-op in builds).
+    /// `first`: the name is the first occurrence inside `span`; else the last (`a.b` -> `b`).
+    pub fn note_ref(
+        &self,
+        span: Span,
+        name: &str,
+        def: Span,
+        first: bool,
+        parent: Option<(String, Span)>,
+    ) {
+        if let Some(v) = self.refs.borrow_mut().as_mut() {
+            v.push(crate::RefInfo {
+                span,
+                name: name.to_string(),
+                def,
+                first,
+                parent,
+            });
+        }
+    }
+
+    /// Declaration span of the item `name` in scope of `mid` (like `lookup`).
+    pub fn lookup_span(&self, mid: ModId, name: &str) -> Option<Span> {
+        self.modules[mid]
+            .scope
+            .get(name)
+            .or_else(|| self.modules[PRELUDE].scope.get(name))
+            .map(|(_, s)| *s)
+    }
+
     /// Own items, then the prelude, then C bindings imported without alias.
     pub fn lookup(&self, mid: ModId, name: &str) -> Option<ItemRef> {
         self.modules[mid]
@@ -1562,6 +1599,7 @@ impl Globals {
                         Ty::Err
                     }
                     Some(ItemRef::Adt(a)) => {
+                        self.note_ref(*span, path.last().unwrap(), self.adts[a].span, true, None);
                         if argc(self.adts[a].generics.len(), diags) {
                             Ty::Adt(a, rargs)
                         } else {
@@ -1794,6 +1832,7 @@ impl Globals {
         if let TypeExpr::Named { path, args, span } = &imp.ty {
             if path.len() == 1 {
                 if let Some(ItemRef::Adt(a)) = self.lookup(mid, &path[0]) {
+                    self.note_ref(*span, &path[0], self.adts[a].span, true, None);
                     let mut gens: Vec<String> = vec![];
                     let mut pat: Vec<Ty> = vec![];
                     let is_fresh = |t: &TypeExpr| {
@@ -1983,6 +2022,9 @@ impl Globals {
                 "Eq" => Some(Bound::Eq),
                 n => match self.lookup(mid, n) {
                     Some(ItemRef::Trait(t)) => {
+                        if let Some(d) = self.lookup_span(mid, n) {
+                            self.note_ref(*span, n, d, true, None);
+                        }
                         let want = self.traits[t].generics.len();
                         if args.len() != want {
                             diags.push(Diag::error(
