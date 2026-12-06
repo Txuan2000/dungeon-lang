@@ -1,0 +1,41 @@
+import std.task
+
+struct Report:
+    name: str
+    score: int
+
+async fn grade(name: str, score: int, delay: int) -> Report:
+    await task.sleep_ms(delay)
+    return Report(name=name, score=score * 10)
+
+async fn word_len(w: str) -> int:
+    await task.sleep_ms(5)
+    return w.len()
+
+async fn main():
+    let handles = await task.group(fn(g):
+        let a = g.spawn(grade("ann", 7, 50))
+        let b = g.spawn(grade("bob", 9, 10))
+        let c = g.spawn(grade("cy", 4, 30))
+        return [a, b, c]
+    )
+    var best = ""
+    var top = 0
+    for h in handles:
+        let r = await h
+        print(f"{r.name} -> {r.score}")
+        if r.score > top:
+            top = r.score
+            best = r.name
+    print(f"best: {best} with {top}")
+    let words = ["alpha", "be", "gamma"]
+    let lens = await task.group(fn(g):
+        var hs: list[task.Task[int]] = []
+        for w in words:
+            hs.push(g.spawn(word_len(w)))
+        return hs
+    )
+    var sum = 0
+    for h in lens:
+        sum += await h
+    print(f"total letters: {sum}")

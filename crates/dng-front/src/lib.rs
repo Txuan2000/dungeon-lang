@@ -67,6 +67,7 @@ pub struct Analysis {
 const PRELUDE_SRC: &str = include_str!("../std/prelude.dng");
 const FS_SRC: &str = include_str!("../std/fs.dng");
 const THREAD_SRC: &str = include_str!("../std/thread.dng");
+const TASK_SRC: &str = include_str!("../std/task.dng");
 const RANDOM_SRC: &str = include_str!("../std/random.dng");
 const IO_SRC: &str = include_str!("../std/io.dng");
 const OS_SRC: &str = include_str!("../std/os.dng");
@@ -76,11 +77,13 @@ const PROCESS_SRC: &str = include_str!("../std/process.dng");
 const CRYPTO_SRC: &str = include_str!("../std/crypto.dng");
 const JSON_SRC: &str = include_str!("../std/json.dng");
 const MATH_SRC: &str = include_str!("../std/math.dng");
+const NET_SRC: &str = include_str!("../std/net.dng");
 
 fn std_src(name: &str) -> Option<&'static str> {
     match name {
         "fs" => Some(FS_SRC),
         "thread" => Some(THREAD_SRC),
+        "task" => Some(TASK_SRC),
         "random" => Some(RANDOM_SRC),
         "io" => Some(IO_SRC),
         "os" => Some(OS_SRC),
@@ -90,6 +93,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "crypto" => Some(CRYPTO_SRC),
         "json" => Some(JSON_SRC),
         "math" => Some(MATH_SRC),
+        "net" => Some(NET_SRC),
         _ => None,
     }
 }
@@ -338,6 +342,9 @@ fn run_pipeline(
         .flat_map(|(_, m, _)| resolve::std_imports(m))
         .collect();
     imported.dedup();
+    if imported.iter().any(|n| n == "net") {
+        imported.push("task".into()); // std/net.dng imports std.task
+    }
     for name in imported {
         if mods
             .iter()
@@ -409,7 +416,9 @@ fn run_pipeline(
     let entry = match g.modules[resolve::MAIN].scope.get("main") {
         Some((resolve::ItemRef::Fn(f), _)) => {
             let fd = &g.fns[*f];
-            if !fd.params.is_empty() || fd.ret != types::Ty::Unit || !fd.generics.is_empty() {
+            let unit_ret = fd.ret == types::Ty::Unit
+                || (fd.decl.is_async && fd.ret == types::Ty::Task(Box::new(types::Ty::Unit)));
+            if !fd.params.is_empty() || !unit_ret || !fd.generics.is_empty() {
                 diags.push(Diag::error(
                     fd.decl.span,
                     "hàm `main` phải có dạng `fn main():` (không tham số, không giá trị trả về)",

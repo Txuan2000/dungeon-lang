@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: chỉ dùng được trong thân `async fn`
+import std.task
+
+async fn answer() -> int:
+    return 42
+
+fn main():
+    let x = await answer()
+    print(x)

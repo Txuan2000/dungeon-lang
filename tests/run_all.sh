@@ -52,6 +52,9 @@ seq_no=0
 # builds its libc/compiler_rt caches; inside the parallel 60-second cases that timed out (Windows CI).
 "$dng" build tests/run/01_arithmetic.dng -o "$work/warm-dbg$exe" >/dev/null 2>&1
 "$dng" build --release tests/run/01_arithmetic.dng -o "$work/warm-rel$exe" >/dev/null 2>&1
+# first `import c` prepares translate-c (~1 min); first c-dep project builds its objects
+"$dng" build tests/run/43_c_stdlib.dng -o "$work/warm-c$exe" >/dev/null 2>&1
+(cd tests/ffi/01_counter && "$dng" build >/dev/null 2>&1)
 
 # pass/fail/warn print the case's verdict line and record it in the case's status file ($ST)
 pass() { echo "PASS $*"; echo P >>"$ST"; }

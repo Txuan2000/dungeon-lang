@@ -1,0 +1,12 @@
+# expect-error-line: 11
+# hint: không thỏa `Send`
+import std.task
+
+async fn use_ptr(p: ptr[i32]) -> int:
+    return 1
+
+async fn main():
+    let p: ptr[i32] = null_ptr()
+    await task.group(fn(g):
+        g.spawn(use_ptr(p))
+    )

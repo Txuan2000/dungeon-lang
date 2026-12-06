@@ -1,0 +1,10 @@
+# expect-error-line: 7
+# hint: Result
+import std.net
+
+async fn greet(s: net.Stream) -> str:
+    let got = await s.read(10)
+    return got + "!"
+
+async fn main():
+    print("x")

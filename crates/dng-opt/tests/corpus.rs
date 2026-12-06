@@ -32,14 +32,17 @@ fn build_run(zig: &Path, dir: &Path, name: &str, c: &str, cwd: &Path) -> Out {
     let src = dir.join(format!("{name}.c"));
     let exe = dir.join(format!("{name}.exe"));
     std::fs::write(&src, c).unwrap();
-    let o = Command::new(zig)
-        .args(["cc", "-Wno-unused-command-line-argument"])
+    let mut cmd = Command::new(zig);
+    cmd.args(["cc", "-Wno-unused-command-line-argument"])
         .args(["-std=c11", "-fwrapv", "-fno-strict-aliasing", "-O0"])
         .arg(&src)
         .arg("-o")
-        .arg(&exe)
-        .output()
-        .expect("run zig");
+        .arg(&exe);
+    // same rule as toolchain::link_c: std.net needs WinSock on Windows
+    if cfg!(windows) && c.contains("#define DNG_NET 1") {
+        cmd.arg("-lws2_32");
+    }
+    let o = cmd.output().expect("run zig");
     assert!(
         o.status.success(),
         "C compile failed for {name}:\n{}",
@@ -103,6 +106,8 @@ fn corpus_behaves_identically() {
                         continue;
                     }
                 };
+                // same pipeline as `dng build`: async fns become state machines before opt/cgen
+                dng_ir::asynclower::lower(&mut prog);
                 let c0 = dng_cgen::emit_c(&prog);
                 let st = dng_opt::optimize_stats(&mut prog);
                 if let Err(e) = dng_ir::validate::validate(&prog) {

@@ -9,12 +9,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <time.h>
 #if defined(_WIN32) && defined(DNG_WINDOWS_H) /* set by dng-cgen when threads / OS random are used */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #include <ntsecapi.h> /* RtlGenRandom */
+#ifdef DNG_NET
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 #endif
 
 /* ---------------------------------------------------------------- panic */
@@ -1004,6 +1009,8 @@ static void dng_scope_end(dng_scope* s) {
 static void dng_fmt_jh(dng_sb* sb, dng_thread* const* v) { (void)v; dng_sb_lit(sb, "thread.JoinHandle", 17); }
 
 /* Unbounded FIFO of `elsz`-byte values (ring buffer); shared by every Sender/Receiver end. */
+static void dng_task_wake(void* t);
+static void dng_group_done(void* g);
 typedef struct dng_chan {
     dng_mutex m;
     dng_cond c;
@@ -1011,6 +1018,8 @@ typedef struct dng_chan {
     int64_t senders; /* live Sender ends; guarded by m */
     char* buf;
     int64_t head, len, cap;
+    void* waiter; /* async: task to wake on send */
+    void* group;  /* async: group notified on send */
     size_t elsz;
     void (*drop)(void*);
 } dng_chan;
@@ -1037,8 +1046,13 @@ static void dng_chan_send(dng_chan* c, const void* v) {
     }
     memcpy(c->buf + (size_t)((c->head + c->len) % c->cap) * c->elsz, v, c->elsz);
     c->len++;
+    void* wk = c->waiter;
+    void* grp = c->group;
+    c->waiter = c->group = NULL;
     dng_cond_broadcast(&c->c);
     dng_unlock(&c->m);
+    if (wk) dng_task_wake(wk);
+    if (grp) dng_group_done(grp);
 }
 static void dng_chan_take(dng_chan* c, void* out) {
     memcpy(out, c->buf + (size_t)c->head * c->elsz, c->elsz);
@@ -1095,6 +1109,187 @@ static dng_chan* dng_clone_rx(dng_chan* const* p) {
 }
 static void dng_fmt_tx(dng_sb* sb, dng_chan* const* v) { (void)v; dng_sb_lit(sb, "thread.Sender", 13); }
 static void dng_fmt_rx(dng_sb* sb, dng_chan* const* v) { (void)v; dng_sb_lit(sb, "thread.Receiver", 15); }
+
+/* ---------------------------------------------------------------- std.task (async/await, 5.5) */
+/* A single-threaded executor. A future is a `dng_chan` with one value; a task is a heap closure
+   (`dng_clo`) whose poll returns true when finished. `dng_chan_send` wakes the task registered by
+   `dng_task_wait` (and notifies the group registered by `dng_group_add`). Timers live in a binary
+   heap ordered by (deadline, creation order). `dng_io_wait` is the one place the loop blocks: the
+   socket readiness of `std.net` plugs in there (poll / WSAPoll with the timeout of the earliest timer). */
+
+typedef struct dng_task {
+    dng_clo* clo;
+    bool (*poll)(dng_clo*); /* per backend calling convention */
+    struct dng_task* next;  /* ready queue link */
+    bool queued;
+} dng_task;
+typedef struct dng_group { int64_t pending; dng_task* waiter; } dng_group;
+typedef struct { int64_t at, seq; dng_chan* c; } dng_timer;
+
+static dng_task* dng_cur_task;
+static dng_task *dng_rq_head, *dng_rq_tail;
+static dng_timer* dng_timers;
+static int64_t dng_ntimers, dng_captimers, dng_timer_seq;
+static int64_t dng_loop_now = -1; /* ms; refreshed once per event-loop turn: timers made in one turn share a base */
+
+static int64_t dng_now_ms(void) {
+#ifdef _WIN32
+    LARGE_INTEGER f, n;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&n);
+    return (int64_t)(n.QuadPart * 1000 / f.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+static void dng_io_wait(int64_t ms) {
+    if (ms <= 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)(ms > 0x7fffffff ? 0x7fffffff : ms));
+#else
+    struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+#endif
+}
+static void dng_task_wake(void* p) {
+    dng_task* t = (dng_task*)p;
+    if (!t || t->queued) return;
+    t->queued = true;
+    t->next = NULL;
+    if (dng_rq_tail) dng_rq_tail->next = t; else dng_rq_head = t;
+    dng_rq_tail = t;
+}
+static void dng_group_done(void* p) {
+    dng_group* g = (dng_group*)p;
+    if (--g->pending == 0 && g->waiter) { dng_task_wake(g->waiter); g->waiter = NULL; }
+}
+static bool dng_poll_c(dng_clo* c) { return ((bool (*)(void**))c->code)(c->env); }
+static void dng_task_run(dng_task* t) {
+    dng_task* prev = dng_cur_task;
+    dng_cur_task = t;
+    bool fin = t->poll(t->clo);
+    dng_cur_task = prev;
+    if (fin) { dng_drop_clo(&t->clo); dng_free(t); }
+}
+/* Takes ownership of the poll closure and polls it once, right now (an async call runs eagerly
+   until its first suspension). */
+static void dng_task_spawn(dng_clo* c, bool (*poll)(dng_clo*)) {
+    dng_task* t = (dng_task*)dng_alloc(sizeof *t);
+    memset(t, 0, sizeof *t);
+    t->clo = c;
+    t->poll = poll;
+    if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
+    dng_task_run(t);
+}
+static void dng_task_wait(dng_chan* c) {
+    dng_lock(&c->m);
+    if (c->len > 0) dng_task_wake(dng_cur_task); else c->waiter = dng_cur_task;
+    dng_unlock(&c->m);
+}
+static dng_group* dng_group_new(void) {
+    dng_group* g = (dng_group*)dng_alloc(sizeof *g);
+    memset(g, 0, sizeof *g);
+    return g;
+}
+static dng_chan* dng_group_add(dng_group* g, dng_chan* c) {
+    dng_lock(&c->m);
+    if (c->len == 0) { c->group = g; g->pending++; }
+    dng_unlock(&c->m);
+    return c;
+}
+static bool dng_group_wait(dng_group* g) {
+    if (g->pending == 0) return true;
+    g->waiter = dng_cur_task;
+    return false;
+}
+static void dng_group_end(dng_group* g) { dng_free(g); }
+static bool dng_timer_less(const dng_timer* a, const dng_timer* b) { return a->at < b->at || (a->at == b->at && a->seq < b->seq); }
+static dng_chan* dng_task_sleep(int64_t ms) {
+    dng_chan* c = dng_chan_new(1, NULL);
+    if (dng_ntimers == dng_captimers) {
+        dng_captimers = dng_captimers ? dng_captimers * 2 : 64;
+        dng_timers = (dng_timer*)realloc(dng_timers, (size_t)dng_captimers * sizeof(dng_timer)); /* not dng_realloc: process-lifetime state */
+        if (!dng_timers) dng_panic_oom();
+    }
+    if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
+    dng_timer t = { dng_loop_now + (ms > 0 ? ms : 0), dng_timer_seq++, c };
+    int64_t i = dng_ntimers++;
+    while (i > 0 && dng_timer_less(&t, &dng_timers[(i - 1) / 2])) { dng_timers[i] = dng_timers[(i - 1) / 2]; i = (i - 1) / 2; }
+    dng_timers[i] = t;
+    return c;
+}
+static dng_timer dng_timer_pop(void) {
+    dng_timer top = dng_timers[0], last = dng_timers[--dng_ntimers];
+    int64_t i = 0;
+    for (;;) {
+        int64_t k = 2 * i + 1;
+        if (k >= dng_ntimers) break;
+        if (k + 1 < dng_ntimers && dng_timer_less(&dng_timers[k + 1], &dng_timers[k])) k++;
+        if (!dng_timer_less(&dng_timers[k], &last)) break;
+        dng_timers[i] = dng_timers[k];
+        i = k;
+    }
+    if (dng_ntimers > 0) dng_timers[i] = last;
+    return top;
+}
+#ifdef DNG_NET
+typedef struct { int64_t fd; int ev; dng_chan* c; } dng_waiter; /* ev: 0 = readable, 1 = writable */
+static dng_waiter* dng_waiters;
+static int64_t dng_nwaiters, dng_capwaiters;
+static void dng_net_poll(int64_t wait_ms);
+#endif
+static void dng_run_ready(void) {
+    while (dng_rq_head) {
+        dng_task* t = dng_rq_head;
+        dng_rq_head = t->next;
+        if (!dng_rq_head) dng_rq_tail = NULL;
+        t->queued = false;
+        dng_task_run(t);
+    }
+}
+static bool dng_chan_has(dng_chan* c) {
+    dng_lock(&c->m);
+    bool r = c->len > 0;
+    dng_unlock(&c->m);
+    return r;
+}
+/* Runs ready tasks and timers until `rx` has its value; panics when nothing is left that could
+   produce it. Due timers fire one at a time, in (deadline, creation) order, and the ready queue is
+   drained after each (like a JS timer callback followed by its microtasks). While a timer's tasks run,
+   the clock timers are based on is that timer's deadline, so the order of events does not depend on
+   how late the loop woke up. */
+static void dng_run_loop(dng_chan* rx) {
+    for (;;) {
+        dng_run_ready();
+        if (dng_chan_has(rx)) return;
+#ifdef DNG_NET
+        int64_t nw = dng_nwaiters;
+#else
+        int64_t nw = 0;
+#endif
+        if (dng_ntimers == 0 && nw == 0) dng_panic_cstr("bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
+        int64_t now = dng_now_ms();
+        int64_t wait = dng_ntimers > 0 ? (dng_timers[0].at > now ? dng_timers[0].at - now : 0) : -1;
+#ifdef DNG_NET
+        if (nw > 0) dng_net_poll(wait); /* sockets: poll with the earliest timer as timeout */
+        else
+#endif
+        if (wait > 0) dng_io_wait(wait);
+        now = dng_now_ms();
+        dng_loop_now = now;
+        while (dng_ntimers > 0 && dng_timers[0].at <= now) {
+            dng_timer t = dng_timer_pop();
+            dng_loop_now = t.at;
+            uint8_t z = 0;
+            dng_chan_send(t.c, &z);
+            dng_drop_tx(&t.c);
+            dng_run_ready();
+            if (dng_chan_has(rx)) return;
+        }
+    }
+}
 #endif /* DNG_THREADS */
 
 /* ---------------------------------------------------------------- std.random / std.crypto */
@@ -2160,4 +2355,312 @@ static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64
     dng_set_owned_str(err, dng_proc_text(&bufs[1]));
     return 0;
 }
+#endif
+
+/* ---------------------------------------------------------------- std.net (TCP, non-blocking, DNG_NET) */
+/* Every socket is non-blocking. The Dungeon side (std/net.dng) loops: try the operation, and on
+   "not ready" (10) await `dng_net_wait(fd, ev)`, a future the event loop completes when `poll` /
+   `WSAPoll` reports the fd ready (see dng_run_loop). Error kinds (return codes): 1 refused, 2 address in use,
+   3 closed / reset, 4 timed out, 5 other (message in `msg`), 10 not ready. Sockets are plain OS handles:
+   using one after `close` is the caller's bug (a recycled number could then hit another socket). */
+#ifdef DNG_NET
+#if defined(__wasm__)
+static int64_t dng_net_fail_str(dng_str* msg, const char* t) { dng_set_owned_str(msg, dng_str_copy_n(t, (int64_t)strlen(t))); return 5; }
+static void dng_net_poll(int64_t wait_ms) { (void)wait_ms; }
+static int64_t dng_net_listen(dng_str a, int64_t* fd, dng_str* msg) { (void)a; (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static void dng_net_local_addr(int64_t fd, dng_str* out) { (void)fd; (void)out; }
+static int64_t dng_net_accept(int64_t fd, int64_t* o, dng_str* msg) { (void)fd; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_connect(dng_str a, int64_t* fd, dng_str* msg) { (void)a; (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_connect_done(int64_t fd, dng_str* msg) { (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* o, dng_str* msg) { (void)fd; (void)max; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_write(int64_t fd, dng_str d, int64_t off, int64_t* n, dng_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static void dng_net_close(int64_t fd) { (void)fd; }
+static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+    (void)fd; (void)ev;
+    dng_chan* c = dng_chan_new(8, NULL);
+    dng_chan* tx = c;
+    int64_t z = 0;
+    dng_chan_send(c, &z);
+    dng_drop_tx(&tx);
+    return c;
+}
+#else
+#ifdef _WIN32
+typedef SOCKET dng_sock;
+#define DNG_BADSOCK INVALID_SOCKET
+#define DNG_POLLFD WSAPOLLFD
+#define dng_sys_poll(p, n, t) WSAPoll((p), (ULONG)(n), (t))
+#define dng_sock_close closesocket
+#define DNG_SEND_FLAGS 0
+#else
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <netdb.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <unistd.h>
+typedef int dng_sock;
+#define DNG_BADSOCK (-1)
+#define DNG_POLLFD struct pollfd
+#define dng_sys_poll(p, n, t) poll((p), (nfds_t)(n), (t))
+#define dng_sock_close close
+#ifdef MSG_NOSIGNAL
+#define DNG_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define DNG_SEND_FLAGS 0 /* macOS: SO_NOSIGPIPE is set on every socket instead */
+#endif
+#endif
+static bool dng_net_up;
+static DNG_POLLFD* dng_pfds;
+static int64_t dng_cappfds;
+static void dng_net_init(void) {
+    if (dng_net_up) return;
+    dng_net_up = true;
+#ifdef _WIN32
+    WSADATA d;
+    WSAStartup(MAKEWORD(2, 2), &d);
+#endif
+}
+static int dng_net_errno(void) {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+static bool dng_net_again(int e) {
+#ifdef _WIN32
+    return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS || e == WSAEINTR;
+#else
+    return e == EAGAIN || e == EWOULDBLOCK || e == EINPROGRESS || e == EINTR;
+#endif
+}
+static void dng_net_text(dng_str* msg, const char* t) { dng_set_owned_str(msg, dng_str_copy_n(t, (int64_t)strlen(t))); }
+/* OS error -> error kind (see above); kind 5 carries the system's text */
+static int64_t dng_net_fail(int e, dng_str* msg) {
+#ifdef _WIN32
+    switch (e) {
+    case WSAECONNREFUSED: return 1;
+    case WSAEADDRINUSE: return 2;
+    case WSAECONNRESET: case WSAECONNABORTED: case WSAENOTSOCK: case WSAENOTCONN: case WSAESHUTDOWN: return 3;
+    case WSAETIMEDOUT: return 4;
+    }
+    char b[64];
+    snprintf(b, sizeof b, "mã lỗi hệ thống %d", e);
+    dng_net_text(msg, b);
+#else
+    switch (e) {
+    case ECONNREFUSED: return 1;
+    case EADDRINUSE: return 2;
+    case ECONNRESET: case ECONNABORTED: case EPIPE: case EBADF: case ENOTSOCK: case ENOTCONN: return 3;
+    case ETIMEDOUT: return 4;
+    }
+    dng_net_text(msg, strerror(e));
+#endif
+    return 5;
+}
+static void dng_net_prep(dng_sock s) {
+#ifdef _WIN32
+    u_long m = 1;
+    ioctlsocket(s, FIONBIO, &m);
+#else
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+    fcntl(s, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+#endif
+}
+static void dng_net_nodelay(dng_sock s) {
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one);
+}
+/* "host:port" / "[v6]:port" (host may be empty when listening) -> addrinfo list; 0 ok, else error kind */
+static int64_t dng_net_resolve(dng_str addr, bool passive, struct addrinfo** res, dng_str* msg) {
+    int64_t colon = -1;
+    for (int64_t i = 0; i < addr.len; i++) if (addr.ptr[i] == ':') colon = i;
+    if (colon < 0 || memchr(addr.ptr, 0, (size_t)addr.len)) { dng_net_text(msg, "địa chỉ phải có dạng host:cổng"); return 5; }
+    char* host = (char*)dng_alloc((size_t)addr.len + 1);
+    memcpy(host, addr.ptr, (size_t)colon);
+    host[colon] = 0;
+    char* port = host + colon + 1;
+    memcpy(port, addr.ptr + colon + 1, (size_t)(addr.len - colon - 1));
+    port[addr.len - colon - 1] = 0;
+    char* h = host;
+    size_t hl = strlen(h);
+    if (hl >= 2 && h[0] == '[' && h[hl - 1] == ']') { h[hl - 1] = 0; h++; }
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (passive) hints.ai_flags = AI_PASSIVE;
+    int rc = getaddrinfo(*h ? h : NULL, port, &hints, res); /* shortcut: names resolve synchronously (blocks); async DNS is future work */
+    dng_free(host);
+    if (rc != 0) { dng_net_text(msg, "không phân giải được địa chỉ"); return 5; }
+    return 0;
+}
+static void dng_net_poll(int64_t wait_ms) {
+    if (dng_cappfds < dng_nwaiters) {
+        dng_cappfds = dng_nwaiters * 2;
+        dng_pfds = (DNG_POLLFD*)realloc(dng_pfds, (size_t)dng_cappfds * sizeof(DNG_POLLFD)); /* process-lifetime state */
+        if (!dng_pfds) dng_panic_oom();
+    }
+    for (int64_t i = 0; i < dng_nwaiters; i++) {
+        dng_pfds[i].fd = (dng_sock)dng_waiters[i].fd;
+        dng_pfds[i].events = dng_waiters[i].ev ? POLLOUT : POLLIN;
+        dng_pfds[i].revents = 0;
+    }
+    int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
+    if (dng_sys_poll(dng_pfds, dng_nwaiters, t) <= 0) return; /* timeout, EINTR or error: the loop turns again */
+    int64_t k = 0; /* wake in registration order; any event (even error/hangup) lets the task retry its call */
+    for (int64_t i = 0; i < dng_nwaiters; i++) {
+        if (dng_pfds[i].revents) {
+            int64_t z = 0;
+            dng_chan_send(dng_waiters[i].c, &z);
+            dng_drop_tx(&dng_waiters[i].c);
+        } else dng_waiters[k++] = dng_waiters[i];
+    }
+    dng_nwaiters = k;
+}
+static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+    dng_chan* c = dng_chan_new(8, NULL);
+    dng_chan* tx = c;
+    if (fd < 0) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+    if (dng_nwaiters == dng_capwaiters) {
+        dng_capwaiters = dng_capwaiters ? dng_capwaiters * 2 : 64;
+        dng_waiters = (dng_waiter*)realloc(dng_waiters, (size_t)dng_capwaiters * sizeof(dng_waiter)); /* process-lifetime state */
+        if (!dng_waiters) dng_panic_oom();
+    }
+    dng_waiter w = { fd, ev ? 1 : 0, tx };
+    dng_waiters[dng_nwaiters++] = w;
+    return c;
+}
+static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
+    dng_net_init();
+    struct addrinfo* ai = NULL;
+    int64_t rc = dng_net_resolve(addr, true, &ai, msg);
+    if (rc) return rc;
+    dng_sock s = DNG_BADSOCK;
+    int err = 0;
+    for (struct addrinfo* p = ai; p; p = p->ai_next) {
+        s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (s == DNG_BADSOCK) { err = dng_net_errno(); continue; }
+#ifndef _WIN32
+        int one = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#endif
+        if (bind(s, p->ai_addr, (int)p->ai_addrlen) == 0 && listen(s, SOMAXCONN) == 0) break;
+        err = dng_net_errno();
+        dng_sock_close(s);
+        s = DNG_BADSOCK;
+    }
+    freeaddrinfo(ai);
+    if (s == DNG_BADSOCK) return dng_net_fail(err, msg);
+    dng_net_prep(s);
+    *fd = (int64_t)s;
+    return 0;
+}
+static void dng_net_local_addr(int64_t fd, dng_str* out) {
+    struct sockaddr_storage ss;
+    socklen_t n = (socklen_t)sizeof ss;
+    if (getsockname((dng_sock)fd, (struct sockaddr*)&ss, &n) != 0) return;
+    char h[256], sv[32];
+    if (getnameinfo((struct sockaddr*)&ss, n, h, sizeof h, sv, sizeof sv, NI_NUMERICHOST | NI_NUMERICSERV) != 0) return;
+    char b[320];
+    snprintf(b, sizeof b, ss.ss_family == AF_INET6 ? "[%s]:%s" : "%s:%s", h, sv);
+    dng_net_text(out, b);
+}
+static int64_t dng_net_accept(int64_t fd, int64_t* out, dng_str* msg) {
+    dng_sock s = accept((dng_sock)fd, NULL, NULL);
+    if (s == DNG_BADSOCK) {
+        int e = dng_net_errno();
+#ifdef _WIN32
+        if (dng_net_again(e) || e == WSAECONNRESET) return 10;
+#else
+        if (dng_net_again(e) || e == ECONNABORTED) return 10;
+#endif
+        return dng_net_fail(e, msg);
+    }
+    dng_net_prep(s);
+    dng_net_nodelay(s);
+    *out = (int64_t)s;
+    return 0;
+}
+static int64_t dng_net_connect(dng_str addr, int64_t* fd, dng_str* msg) {
+    dng_net_init();
+    struct addrinfo* ai = NULL;
+    int64_t rc = dng_net_resolve(addr, false, &ai, msg);
+    if (rc) return rc;
+    int err = 0;
+    int64_t res = -1;
+    for (struct addrinfo* p = ai; p; p = p->ai_next) {
+        dng_sock s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (s == DNG_BADSOCK) { err = dng_net_errno(); continue; }
+        dng_net_prep(s);
+        dng_net_nodelay(s);
+        if (connect(s, p->ai_addr, (int)p->ai_addrlen) == 0) { *fd = (int64_t)s; res = 0; break; }
+        err = dng_net_errno();
+        if (dng_net_again(err)) { *fd = (int64_t)s; res = 10; break; } /* shortcut: only the first address is tried once the connect is in flight */
+        dng_sock_close(s);
+    }
+    freeaddrinfo(ai);
+    return res >= 0 ? res : dng_net_fail(err, msg);
+}
+static int64_t dng_net_connect_done(int64_t fd, dng_str* msg) {
+    int e = 0;
+    socklen_t n = (socklen_t)sizeof e;
+    if (getsockopt((dng_sock)fd, SOL_SOCKET, SO_ERROR, (char*)&e, &n) != 0) e = dng_net_errno();
+    return e == 0 ? 0 : dng_net_fail(e, msg);
+}
+static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg) {
+    char buf[65536];
+    if (max < 1) max = 1;
+    if (max > (int64_t)sizeof buf) max = (int64_t)sizeof buf;
+    int64_t n = (int64_t)recv((dng_sock)fd, buf, (int)max, MSG_PEEK);
+    if (n < 0) {
+        int e = dng_net_errno();
+        return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
+    }
+    int64_t k = n; /* consume only whole characters: an incomplete UTF-8 tail stays in the socket for the next read */
+    for (int64_t j = 1; j <= 3 && j <= n; j++) {
+        unsigned char b = (unsigned char)buf[n - j];
+        if ((b & 0xC0) == 0x80) continue;
+        int need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+        if (need > j && n - j > 0) k = n - j; /* all-incomplete data is consumed (nothing more to wait for here) */
+        break;
+    }
+    if (k > 0 && recv((dng_sock)fd, buf, (int)k, 0) != k) return dng_net_fail(dng_net_errno(), msg);
+    n = k;
+    dng_sb sb = { NULL, 0, 0 };
+    dng_sb_lit(&sb, buf, n);
+    dng_set_owned_str(out, dng_proc_text(&sb)); /* bad UTF-8 -> U+FFFD, like std.process output */
+    return 0;
+}
+static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) {
+    int64_t left = data.len - off;
+    if (left > 1 << 20) left = 1 << 20;
+    int64_t w = (int64_t)send((dng_sock)fd, data.ptr + off, (int)left, DNG_SEND_FLAGS);
+    if (w < 0) {
+        int e = dng_net_errno();
+        return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
+    }
+    *n = w;
+    return 0;
+}
+static void dng_net_close(int64_t fd) {
+    if (fd < 0) return;
+    int64_t k = 0; /* tasks waiting on this fd wake up and see the error on retry */
+    for (int64_t i = 0; i < dng_nwaiters; i++) {
+        if (dng_waiters[i].fd == fd) {
+            int64_t z = 0;
+            dng_chan_send(dng_waiters[i].c, &z);
+            dng_drop_tx(&dng_waiters[i].c);
+        } else dng_waiters[k++] = dng_waiters[i];
+    }
+    dng_nwaiters = k;
+    dng_sock_close((dng_sock)fd);
+}
+#endif
 #endif

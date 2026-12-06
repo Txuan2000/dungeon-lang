@@ -40,6 +40,10 @@ pub enum Ty {
     JoinHandle(Box<Ty>),
     Sender(Box<Ty>),
     Receiver(Box<Ty>),
+    /// `task.Task[T]`: a started async call (a future); `await` consumes it. Not Copy.
+    Task(Box<Ty>),
+    /// `task.Group`: handle of a `task.group` body; Copy, only meaningful inside the group.
+    Group,
 }
 
 pub const INT: Ty = Ty::Int(IntTy::I64);
@@ -55,6 +59,7 @@ impl Ty {
             Ty::JoinHandle(t) => Ty::JoinHandle(Box::new(t.subst(args))),
             Ty::Sender(t) => Ty::Sender(Box::new(t.subst(args))),
             Ty::Receiver(t) => Ty::Receiver(Box::new(t.subst(args))),
+            Ty::Task(t) => Ty::Task(Box::new(t.subst(args))),
             Ty::Fn(ps, r) => Ty::Fn(
                 ps.iter().map(|t| t.subst(args)).collect(),
                 Box::new(r.subst(args)),
@@ -79,6 +84,7 @@ impl Ty {
             | Ty::Ptr(t)
             | Ty::Array(t, _)
             | Ty::JoinHandle(t)
+            | Ty::Task(t)
             | Ty::Sender(t)
             | Ty::Receiver(t) => t.any(f),
             Ty::Dict(k, v) => k.any(f) || v.any(f),
@@ -131,6 +137,7 @@ impl Infer {
             Ty::JoinHandle(e) => Ty::JoinHandle(Box::new(self.zonk(&e))),
             Ty::Sender(e) => Ty::Sender(Box::new(self.zonk(&e))),
             Ty::Receiver(e) => Ty::Receiver(Box::new(self.zonk(&e))),
+            Ty::Task(e) => Ty::Task(Box::new(self.zonk(&e))),
             Ty::Fn(ps, r) => Ty::Fn(
                 ps.iter().map(|t| self.zonk(t)).collect(),
                 Box::new(self.zonk(&r)),
@@ -153,6 +160,7 @@ impl Infer {
             | Ty::Ptr(e)
             | Ty::Array(e, _)
             | Ty::JoinHandle(e)
+            | Ty::Task(e)
             | Ty::Sender(e)
             | Ty::Receiver(e) => self.occurs(v, &e),
             Ty::Dict(k, w) => self.occurs(v, &k) || self.occurs(v, &w),
@@ -195,6 +203,7 @@ impl Infer {
             (Ty::List(x), Ty::List(y))
             | (Ty::Ptr(x), Ty::Ptr(y))
             | (Ty::JoinHandle(x), Ty::JoinHandle(y))
+            | (Ty::Task(x), Ty::Task(y))
             | (Ty::Sender(x), Ty::Sender(y))
             | (Ty::Receiver(x), Ty::Receiver(y)) => self.unify(x, y),
             (Ty::Array(x, n), Ty::Array(y, m)) => n == m && self.unify(x, y),
@@ -246,6 +255,7 @@ pub fn is_copy(t: &Ty) -> bool {
             | Ty::Array(..)
             | Ty::Fn(..)
             | Ty::Scope
+            | Ty::Group
     )
 }
 

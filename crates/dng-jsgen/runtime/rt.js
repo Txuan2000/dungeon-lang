@@ -753,3 +753,187 @@ function x_dng_time_sleep_ms(n) {
   flush();
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(n));
 }
+
+// ---------------------------------------------------------------- std.task (async/await, 5.5)
+// A future is a JS Promise (`async function` results), a task group a plain object collecting the
+// promises of its children. Panics are rejections carrying PANIC, so a child's panic reaches the
+// awaiter of the group (see the `unhandledRejection` handler of the generated main for detached tasks).
+function task_sleep(ms) {
+  return new Promise((res) => setTimeout(res, ms <= 0n ? 0 : Number(ms)));
+}
+function group_add(g, p) {
+  g.ps.push(p);
+  return p;
+}
+async function task_group(body) {
+  const g = { ps: [] };
+  const r = body(g);
+  await Promise.all(g.ps);
+  return r;
+}
+
+// ---------------------------------------------------------------- std.net (TCP over Node, 5.5)
+// Same contract as the C runtime (dng_net_* in dng_rt.h): every operation either completes now or
+// returns 10 ("not ready") and the Dungeon loop awaits `x_dng_net_wait`, a Promise resolved on the next
+// state change of the socket. Node sockets are event driven, so each one buffers its received bytes here.
+// A listener is a raw `tcp_wrap` handle: it is the only way to bind synchronously (`net.listen` returns at once).
+const NET = { next: 1, h: new Map(), TCP: null };
+function net_code(e) {
+  const c = e && e.code;
+  if (c === "ECONNREFUSED") return 1n;
+  if (c === "EADDRINUSE") return 2n;
+  if (c === "ECONNRESET" || c === "EPIPE" || c === "ECONNABORTED" || c === "ENOTCONN") return 3n;
+  if (c === "ETIMEDOUT") return 4n;
+  return 5n;
+}
+function net_fail(e, msg) {
+  const k = net_code(e);
+  if (k === 5n) msg.o[msg.k] = String((e && e.message) || e);
+  return k;
+}
+function net_poke(o) {
+  const ws = o.ws;
+  o.ws = [];
+  for (const r of ws) r.res(0n);
+}
+function net_parse(addr, msg) {
+  const i = addr.lastIndexOf(":");
+  if (i < 0) { msg.o[msg.k] = "địa chỉ phải có dạng host:cổng"; return null; }
+  let host = addr.slice(0, i);
+  if (host.length >= 2 && host[0] === "[" && host[host.length - 1] === "]") host = host.slice(1, -1);
+  const port = Number(addr.slice(i + 1));
+  if (!/^[0-9]+$/.test(addr.slice(i + 1)) || port > 65535) { msg.o[msg.k] = "không phân giải được địa chỉ"; return null; }
+  return { host, port };
+}
+function net_stream(sock, connecting) {
+  const o = { kind: "s", sock, bufs: [], size: 0, eof: false, err: null, connecting, closed: false, ws: [] };
+  sock.on("data", (b) => {
+    o.bufs.push(b);
+    o.size += b.length;
+    if (o.size > 1 << 20) sock.pause(); // backpressure: resumed by x_dng_net_read
+    net_poke(o);
+  });
+  sock.on("end", () => { o.eof = true; net_poke(o); });
+  sock.on("close", () => { o.eof = true; o.closing = true; net_poke(o); });
+  sock.on("error", (e) => { o.err = e; o.connecting = false; net_poke(o); });
+  sock.on("connect", () => { o.connecting = false; net_poke(o); });
+  return o;
+}
+function x_dng_net_listen(addr, fd, msg) {
+  const a = net_parse(addr, msg);
+  if (!a) return 5n;
+  let host = a.host === "" ? "0.0.0.0" : a.host === "localhost" ? "127.0.0.1" : a.host;
+  const v6 = require("net").isIP(host) === 6;
+  if (!v6 && require("net").isIP(host) !== 4) { msg.o[msg.k] = "không phân giải được địa chỉ (JS chỉ nhận địa chỉ IP)"; return 5n; }
+  if (!NET.TCP) NET.TCP = process.binding("tcp_wrap");
+  const h = new NET.TCP.TCP(NET.TCP.constants.SERVER);
+  let rc = v6 ? h.bind6(host, a.port, 0) : h.bind(host, a.port);
+  if (rc === 0) rc = h.listen(511);
+  if (rc !== 0) {
+    h.close();
+    const name = require("util").getSystemErrorName(rc);
+    return net_fail({ code: name, message: name }, msg);
+  }
+  const o = { kind: "l", h, q: [], closed: false, ws: [] };
+  h.onconnection = (err, ch) => {
+    if (err || !ch) return;
+    const s = net_stream(new (require("net").Socket)({ handle: ch, readable: true, writable: true, allowHalfOpen: true }), false);
+    o.q.push(s);
+    net_poke(o);
+  };
+  const id = NET.next++;
+  NET.h.set(id, o);
+  fd.o[fd.k] = BigInt(id);
+  return 0n;
+}
+function x_dng_net_local_addr(fd, out) {
+  const o = NET.h.get(Number(fd));
+  if (!o) return;
+  let r;
+  if (o.kind === "l") { r = {}; o.h.getsockname(r); }
+  else r = { address: o.sock.localAddress, family: o.sock.localFamily, port: o.sock.localPort };
+  out.o[out.k] = r.family === "IPv6" ? "[" + r.address + "]:" + r.port : r.address + ":" + r.port;
+}
+function x_dng_net_accept(fd, out, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o || o.kind !== "l" || o.closed) return 3n;
+  const s = o.q.shift();
+  if (!s) return 10n;
+  const id = NET.next++;
+  NET.h.set(id, s);
+  out.o[out.k] = BigInt(id);
+  return 0n;
+}
+function x_dng_net_connect(addr, fd, msg) {
+  const a = net_parse(addr, msg);
+  if (!a) return 5n;
+  const sock = require("net").createConnection({ host: a.host === "" ? "127.0.0.1" : a.host, port: a.port, allowHalfOpen: true, autoSelectFamily: false });
+  sock.setNoDelay(true);
+  const o = net_stream(sock, true);
+  const id = NET.next++;
+  NET.h.set(id, o);
+  fd.o[fd.k] = BigInt(id);
+  return 10n;
+}
+function x_dng_net_connect_done(fd, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o) return 3n;
+  return o.err ? net_fail(o.err, msg) : 0n;
+}
+function x_dng_net_read(fd, max, out, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o || o.kind !== "s") return 3n;
+  if (o.size === 0) {
+    if (o.err) return net_fail(o.err, msg);
+    if (o.eof) { out.o[out.k] = ""; return 0n; }
+    return 10n;
+  }
+  let m = Number(max < 1n ? 1n : max > 65536n ? 65536n : max);
+  const all = o.bufs.length === 1 ? o.bufs[0] : Buffer.concat(o.bufs);
+  let n = Math.min(m, all.length), k = n;
+  for (let j = 1; j <= 3 && j <= n; j++) { // whole characters only (see dng_net_read)
+    const b = all[n - j];
+    if ((b & 0xc0) === 0x80) continue;
+    const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+    if (need > j && n - j > 0) k = n - j;
+    break;
+  }
+  out.o[out.k] = all.subarray(0, k).toString("utf8");
+  o.bufs = k < all.length ? [all.subarray(k)] : [];
+  o.size = all.length - k;
+  if (o.size <= 1 << 20 && o.sock.isPaused()) o.sock.resume();
+  return 0n;
+}
+function x_dng_net_write(fd, data, off, n, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o || o.kind !== "s" || o.closed) return 3n;
+  if (o.err) return net_fail(o.err, msg);
+  const b = Buffer.from(data, "utf8").subarray(Number(off));
+  o.sock.write(b); // shortcut: Node buffers without limit; the C runtime blocks the task instead
+  n.o[n.k] = BigInt(b.length);
+  return 0n;
+}
+function net_end(o) {
+  if (o.closed) return;
+  o.closed = true;
+  if (o.kind === "l") { o.h.close(); } else { o.sock.end(() => o.sock.destroy()); o.sock.resume(); }
+  net_poke(o);
+}
+function x_dng_net_close(fd) {
+  const o = NET.h.get(Number(fd));
+  if (!o) return;
+  NET.h.delete(Number(fd));
+  net_end(o);
+}
+function x_dng_net_wait(fd, ev) {
+  const o = NET.h.get(Number(fd));
+  const ready = !o || o.closed ||
+    (o.kind === "l" ? o.q.length > 0 : ev === 1n ? !o.connecting : o.size > 0 || o.eof || o.err !== null);
+  if (ready) return Promise.resolve(0n);
+  return new Promise((res) => o.ws.push({ res }));
+}
+// at the end of main: close whatever the program left open so Node can exit (written data is flushed first)
+function net_shutdown() {
+  for (const o of NET.h.values()) net_end(o);
+  NET.h.clear();
+}

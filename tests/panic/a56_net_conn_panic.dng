@@ -1,0 +1,31 @@
+# expect-panic: kết nối hỏng giữa chừng
+import std.task
+import std.net
+
+async fn handle(s: net.Stream) -> int:
+    match await s.read(16):
+        Ok(req) =>
+            if req == "boom":
+                panic("kết nối hỏng giữa chừng")
+        Err(e) => print(e.text())
+    s.close()
+    return 0
+
+async fn client(addr: str) -> int:
+    match await net.connect(addr):
+        Ok(s) =>
+            let w = await s.write("boom")
+            let r = await s.read(16)
+            s.close()
+        Err(e) => print(e.text())
+    return 0
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let c = client(l.local_addr())
+            match await l.accept():
+                Ok(s) => print(f"đã xử lý {await handle(s)}")
+                Err(e) => print(e.text())
+            print(await c)

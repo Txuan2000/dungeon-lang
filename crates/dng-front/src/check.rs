@@ -79,6 +79,10 @@ pub enum CallRes {
     ThreadScope,
     /// `thread.channel[T]()`; result type = the call's type
     Channel,
+    /// `await task.group(body)`: lowered to the awaiting `TaskGroup` builtin (value of type R)
+    TaskGroup,
+    /// `task.sleep_ms(n)`: a unit future
+    Sleep,
     /// `assert(cond)` / `assert(cond, msg)`
     Assert,
     /// `assert_eq(a, b)`
@@ -262,6 +266,12 @@ pub struct Cx<'g> {
     clo_origin: HashMap<VarId, NodeId>,
     /// the one expression allowed to build a `ref struct` with `ref` fields (`let v = View(..)`)
     ref_ctor: Option<NodeId>,
+    /// the operand of the `await` being checked (`task.group` must be awaited right away)
+    await_direct: Option<NodeId>,
+    /// `return f(..)` of a plain fn: the call whose `task.Task` result is handed to the caller (allowed for an `async fn` call).
+    ret_direct: Option<NodeId>,
+    /// types that must be `Send` to enter a task group (`g.spawn(f(args))`)
+    task_sends: Vec<(Ty, Span)>,
     /// argument types computed early to choose between overloaded trait methods
     pre: HashMap<NodeId, Ty>,
 }
@@ -342,9 +352,15 @@ fn check_fn_in(
         prints: vec![],
         clo_origin: HashMap::new(),
         ref_ctor: None,
+        await_direct: None,
+        ret_direct: None,
+        task_sends: vec![],
         pre: HashMap::new(),
     };
-    cx.t.ret = fd.ret.subst(targs);
+    cx.t.ret = match fd.ret.subst(targs) {
+        Ty::Task(t) if fd.decl.is_async => *t,
+        r => r,
+    };
     for p in &fd.params {
         let v = cx.new_var(
             &p.name,
@@ -956,7 +972,9 @@ impl<'g> Cx<'g> {
             StmtKind::Return(v) => {
                 match v {
                     Some(x) => {
+                        self.ret_direct = Some(x.id);
                         let t = self.expr_want(x, &ret);
+                        self.ret_direct = None;
                         if !self.inf.unify(&ret, &t) {
                             let m = format!(
                                 "sai kiểu trả về: hàm trả `{}`, nhận `{}`",
@@ -1151,8 +1169,21 @@ impl<'g> Cx<'g> {
                     self.reachable = false;
                 } else {
                     let t = self.expr(x);
-                    if self.inf.shallow(&t) == Ty::Never {
-                        self.reachable = false;
+                    match self.inf.shallow(&t) {
+                        Ty::Never => self.reachable = false,
+                        Ty::Task(_)
+                            if match self.t.res.get(&x.id) {
+                                // an `async fn` or a plain fn returning `task.Task` (`s.read(n)`)
+                                Some(Res::Call(CallRes::Fn { .. } | CallRes::Sleep)) => true,
+                                _ => false,
+                            } =>
+                        {
+                            self.err(
+                                Diag::error(x.span, "kết quả `task.Task` của lời gọi `async fn` bị bỏ đi")
+                                    .help("viết `await f(...)` để đợi kết quả, hoặc `g.spawn(f(...))` trong `task.group`"),
+                            );
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1962,9 +1993,27 @@ impl<'g> Cx<'g> {
                 let want = self.inf.fresh(VarKind::Any);
                 self.lambda(e, params, body, &want, true)
             }
-            ExprKind::Await(_) => {
-                self.err(unsupported(e.span, "`await`", 5));
-                Ty::Err
+            ExprKind::Await(inner) => {
+                if !self.in_async() {
+                    self.err(
+                        Diag::error(e.span, "`await` chỉ dùng được trong thân `async fn`")
+                            .help("khai báo hàm chứa nó là `async fn`; lambda truyền cho `task.group` là hàm thường, không `await` được"),
+                    );
+                }
+                self.await_direct = Some(inner.id);
+                let t = self.expr(inner);
+                self.await_direct = None;
+                let r = self.inf.fresh(VarKind::Any);
+                if !self.inf.unify(&t, &Ty::Task(Box::new(r.clone()))) {
+                    let m = format!(
+                        "`await` cần giá trị `task.Task[T]` (kết quả của `async fn`), nhận `{}`",
+                        self.name(&t)
+                    );
+                    self.err(Diag::error(inner.span, m));
+                    return Ty::Err;
+                }
+                self.arg_mode(inner, ParamMode::Owned, &t); // `await h` consumes the handle `h`
+                r
             }
         }
     }
@@ -2536,6 +2585,13 @@ impl<'g> Cx<'g> {
     }
 
     fn call(&mut self, e: &'g Expr, callee: &'g Expr, args: &'g [Arg]) -> Ty {
+        if let Some((name, targ)) = self.task_item(callee) {
+            match name {
+                "group" => return self.task_group(e, targ, args, callee.span),
+                "sleep_ms" => return self.task_sleep(e, targ, args, callee.span),
+                _ => {} // reported as a missing module member below
+            }
+        }
         if let Some((name, targ)) = self.thread_item(callee) {
             match name {
                 "scope" => return self.thread_scope(e, targ, args, callee.span),
@@ -3007,6 +3063,143 @@ impl<'g> Cx<'g> {
         ret
     }
 
+    /// Is the code being checked inside an `async fn` body (not in a lambda inside it)?
+    fn in_async(&self) -> bool {
+        self.g.fns[self.f].decl.is_async && self.lambdas.is_empty()
+    }
+
+    /// `task.x` with `task` the std module (or its alias).
+    fn task_item(&self, callee: &'g Expr) -> Option<(&'g str, Option<&'g Expr>)> {
+        let (f, targ) = match &callee.kind {
+            ExprKind::Index(b, i) => (&**b, Some(&**i)),
+            _ => (callee, None),
+        };
+        let ExprKind::Field(base, n) = &f.kind else {
+            return None;
+        };
+        let ExprKind::Name(bn) = &base.kind else {
+            return None;
+        };
+        if self.lookup_var(bn).is_some() {
+            return None;
+        }
+        match self.g.lookup(self.module, bn) {
+            Some(ItemRef::Module(m)) if self.g.is_task(m) => Some((n.as_str(), targ)),
+            _ => None,
+        }
+    }
+
+    /// `task.group(body: fn(task.Group) -> R) -> task.Task[R]`; only as `await task.group(..)`.
+    fn task_group(
+        &mut self,
+        e: &'g Expr,
+        targ: Option<&'g Expr>,
+        args: &'g [Arg],
+        callee_span: Span,
+    ) -> Ty {
+        self.record_hover(
+            callee_span,
+            PendingHoverKind::Text("async fn task.group[R](body: fn(task.Group) -> R) -> R".into()),
+        );
+        let awaited = self.await_direct == Some(e.id);
+        self.await_direct = None;
+        if let Some(t) = targ {
+            self.err(Diag::error(t.span, "`task.group` không nhận tham số kiểu"));
+        }
+        if !awaited {
+            self.err(
+                Diag::error(e.span, "`task.group` phải được `await` ngay tại chỗ gọi")
+                    .help("viết `await task.group(fn(g): ...)`; nhóm task đợi mọi task con xong rồi mới trả kết quả"),
+            );
+        }
+        let r = self.inf.fresh(VarKind::Any);
+        let want = Ty::Fn(vec![Ty::Group], Box::new(r.clone()));
+        match args {
+            [a] if a.name.is_none() => {
+                self.fn_arg(&a.value, &want);
+            }
+            _ => {
+                self.err(
+                    Diag::error(e.span, "`task.group` nhận đúng 1 đối số")
+                        .help("viết `await task.group(fn(g): ...)`"),
+                );
+                for a in args {
+                    self.expr(&a.value);
+                }
+                return Ty::Err;
+            }
+        }
+        self.t.res.insert(e.id, Res::Call(CallRes::TaskGroup));
+        Ty::Task(Box::new(r))
+    }
+
+    /// `task.sleep_ms(ms: int) -> task.Task[()]`
+    fn task_sleep(
+        &mut self,
+        e: &'g Expr,
+        targ: Option<&'g Expr>,
+        args: &'g [Arg],
+        callee_span: Span,
+    ) -> Ty {
+        self.record_hover(
+            callee_span,
+            PendingHoverKind::Text("fn task.sleep_ms(ms: int) -> task.Task[()]".into()),
+        );
+        if let Some(t) = targ {
+            self.err(Diag::error(
+                t.span,
+                "`task.sleep_ms` không nhận tham số kiểu",
+            ));
+        }
+        match args {
+            [a] if a.name.is_none() => {
+                self.expect(&a.value, &INT);
+            }
+            _ => {
+                self.err(
+                    Diag::error(e.span, "`task.sleep_ms` nhận đúng 1 đối số kiểu `int`")
+                        .help("viết `await task.sleep_ms(100)`"),
+                );
+                for a in args {
+                    self.expr(&a.value);
+                }
+                return Ty::Err;
+            }
+        }
+        self.t.res.insert(e.id, Res::Call(CallRes::Sleep));
+        Ty::Task(Box::new(Ty::Unit))
+    }
+
+    /// `g.spawn(t)`: what enters the group must be `Send` — the result, and (for a direct
+    /// `g.spawn(f(args))`) every argument the new task keeps.
+    fn group_spawn_checks(&mut self, a: &Expr, ret: &Ty) {
+        if let Ty::Task(r) = ret {
+            self.task_sends.push(((**r).clone(), a.span));
+        }
+        if let Some(Res::Call(CallRes::Fn {
+            f,
+            targs,
+            order,
+            method,
+        })) = self.t.res.get(&a.id).cloned()
+        {
+            let fd = &self.g.fns[f];
+            let ExprKind::Call { args, .. } = &a.kind else {
+                return;
+            };
+            if method {
+                self.task_sends
+                    .push((fd.params[0].ty.subst(&targs), a.span));
+            }
+            for (k, o) in order.iter().enumerate() {
+                let sp = args.get(*o).map_or(a.span, |x| x.value.span);
+                if let Some(p) = fd.params.get(k + method as usize) {
+                    self.task_sends.push((p.ty.subst(&targs), sp));
+                }
+            }
+        }
+    }
+
     /// `thread.x` / `thread.x[T]` with `thread` the std module (or its alias).
     fn thread_item(&self, callee: &'g Expr) -> Option<(&'g str, Option<&'g Expr>)> {
         let (f, targ) = match &callee.kind {
@@ -3364,6 +3557,16 @@ impl<'g> Cx<'g> {
                     "hàm `{n}` dùng `unsafe:` mà không có `@safe` nên chỉ gọi được trong `unsafe:`"
                 ),
                 format!("thêm `@safe` trước `fn {n}` nếu hàm đã tự kiểm tra mọi điều kiện an toàn"),
+            );
+        }
+        if fd.decl.is_async
+            && self.await_direct != Some(e.id) // `await f()` outside async: reported by the await
+            && self.ret_direct != Some(e.id) // `return f()`: a plain fn hands the task to its caller
+            && !(self.g.fns[self.f].decl.is_async || !self.lambdas.is_empty())
+        {
+            self.err(
+                Diag::error(e.span, format!("không gọi `async fn {}` ngoài `async fn` được", fd.name))
+                    .help("đặt lời gọi trong một `async fn` (rồi `await` nó) hoặc dùng `async fn main()` làm điểm vào"),
             );
         }
         // generic instances and C functions are lowered only when called
@@ -4319,7 +4522,7 @@ impl<'g> Cx<'g> {
                 Some(p) => self.expect(&a.value, p),
                 None => self.expr(&a.value),
             };
-            if let BM::Ir(B::ChannelSend) = bm {
+            if let BM::Ir(B::ChannelSend | B::GroupSpawn) = bm {
                 self.arg_mode(&a.value, ParamMode::Owned, &t); // `tx.send(v)` moves a local `v`
             }
             excl.push((&a.value, ParamMode::Owned, t));
@@ -4327,6 +4530,9 @@ impl<'g> Cx<'g> {
         self.exclusivity(&excl);
         if let (BM::Ir(B::ScopeSpawn), Some(a)) = (&bm, args.first()) {
             self.spawn_checks(e, recv, &a.value, &ret);
+        }
+        if let (BM::Ir(B::GroupSpawn), Some(a)) = (&bm, args.first()) {
+            self.group_spawn_checks(&a.value, &ret);
         }
         self.t.res.insert(e.id, Res::Call(CallRes::Builtin(bm)));
         ret
@@ -4447,6 +4653,15 @@ impl<'g> Cx<'g> {
                     BM::Ir(B::ScopeSpawn),
                     vec![Ty::Fn(vec![], Box::new(r.clone()))],
                     Ty::JoinHandle(Box::new(r)),
+                    false,
+                )
+            }
+            Ty::Group if m == "spawn" => {
+                let r = self.inf.fresh(VarKind::Any);
+                (
+                    BM::Ir(B::GroupSpawn),
+                    vec![Ty::Task(Box::new(r.clone()))],
+                    Ty::Task(Box::new(r)),
                     false,
                 )
             }
@@ -4659,6 +4874,18 @@ impl<'g> Cx<'g> {
                 ));
             }
         }
+        for (t, span) in std::mem::take(&mut self.task_sends) {
+            let t = self.inf.zonk(&t);
+            if !t.is_err() && not_send(g, &t, false, &mut vec![]) {
+                let m = format!(
+                    "kiểu `{}` không thỏa `Send` nên không đưa vào task của `g.spawn` được",
+                    self.name(&t)
+                );
+                self.err(Diag::error(span, m).help(
+                    "task nhận dữ liệu thường (không `ptr`, `ref struct`, `thread.Scope`, `thread.JoinHandle`, kiểu `fn` mượn); closure thì khai báo `owned f: fn(..) -> R + Send`",
+                ));
+            }
+        }
         for (t, span) in std::mem::take(&mut self.escapes) {
             let t = self.inf.zonk(&t);
             if !t.is_err() && not_send(g, &t, true, &mut vec![]) {
@@ -4824,7 +5051,12 @@ impl<'g> Cx<'g> {
             let t = self.inf.zonk(&t);
             if matches!(
                 t,
-                Ty::Sender(_) | Ty::Receiver(_) | Ty::JoinHandle(_) | Ty::Scope
+                Ty::Sender(_)
+                    | Ty::Receiver(_)
+                    | Ty::JoinHandle(_)
+                    | Ty::Scope
+                    | Ty::Task(_)
+                    | Ty::Group
             ) || holds_fn(g, &t, &mut vec![])
             {
                 let tn = self.name(&t);
@@ -4966,12 +5198,18 @@ pub(super) fn function_signature(g: &Globals, fd: &FnDef, instance: Option<&[Ty]
     let ret = instance
         .map(|args| fd.ret.subst(args))
         .unwrap_or_else(|| fd.ret.clone());
+    // an async fn is shown as written: `async fn f() -> T`, not `-> task.Task[T]`
+    let ret = match ret {
+        Ty::Task(t) if fd.decl.is_async => *t,
+        r => r,
+    };
     let ret = if ret == Ty::Unit {
         String::new()
     } else {
         format!(" -> {}", display_ty(g, &ret, &generic_names))
     };
-    format!("fn {}{}({params}){ret}", fd.name, generic_part)
+    let asy = if fd.decl.is_async { "async " } else { "" };
+    format!("{asy}fn {}{}({params}){ret}", fd.name, generic_part)
 }
 
 fn display_ty(g: &Globals, ty: &Ty, generic_names: &[String]) -> String {
@@ -5155,6 +5393,7 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
         Ty::Array(el, _) if **el == Ty::Int(IntTy::U8) => vec!["len", "to_str"],
         Ty::Array(..) => vec!["len"],
         Ty::Scope => vec!["spawn"],
+        Ty::Group => vec!["spawn"],
         Ty::JoinHandle(_) => vec!["join"],
         Ty::Sender(_) => vec!["send"],
         Ty::Receiver(_) => vec!["recv", "try_recv"],

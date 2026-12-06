@@ -1,0 +1,8 @@
+server đợi accept
+nhịp 1
+nhịp 2
+nhịp 3
+client bắt đầu kết nối
+server đã accept
+client nhận pong cho ping
+ticker xong: 3, client: 1

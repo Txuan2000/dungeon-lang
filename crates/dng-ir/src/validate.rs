@@ -9,6 +9,19 @@
 
 use crate::*;
 
+/// `Some(T)`: the function is async (`AsyncFn` marker first); `T` is the result type, `Unit` when the
+/// marker says the future is a unit one (then its `Receiver[u8]` carries a dummy 0).
+pub fn async_out(f: &Func) -> Option<Ty> {
+    let Some(Stmt::Eval(Rvalue::Builtin(Builtin::AsyncFn, args, _))) = f.body.first() else {
+        return None;
+    };
+    match (&f.ret, args.as_slice()) {
+        (Ty::Receiver(_), [Operand::Const(Const::Bool(true))]) => Some(Ty::Unit),
+        (Ty::Receiver(t), _) => Some((**t).clone()),
+        _ => None,
+    }
+}
+
 pub fn validate(p: &Program) -> Result<(), Vec<String>> {
     let mut errs = Vec::new();
     check_types(p, &mut errs);
@@ -25,7 +38,8 @@ pub fn validate(p: &Program) -> Result<(), Vec<String>> {
         ));
     } else if p.exports.is_empty() {
         let e = &p.funcs[p.entry];
-        if !e.params.is_empty() || e.ret != Ty::Unit || !e.captures.is_empty() {
+        let unit_main = e.ret == Ty::Unit || async_out(e) == Some(Ty::Unit);
+        if !e.params.is_empty() || !unit_main || !e.captures.is_empty() {
             errs.push(format!(
                 "{}: sig: entry function must take no params and return unit",
                 e.name
@@ -517,7 +531,8 @@ impl<'a> Cx<'a> {
                 }
             }
             Stmt::Return(op) => {
-                let ret = &self.f.ret;
+                let out = async_out(self.f);
+                let ret = out.as_ref().unwrap_or(&self.f.ret);
                 match (op, ret) {
                     (None, Ty::Unit | Ty::Never) => {}
                     (None, _) => {
@@ -1085,6 +1100,58 @@ impl<'a> Cx<'a> {
                 }
                 _ => Err(format!("{what}: expects (thread.Scope, fn() -> R)")),
             },
+            AsyncFn => {
+                self.expect_args(&what, got, &[Ty::Bool])?;
+                want_ret(Ty::Unit)
+            }
+            Await => match got {
+                [Ty::Receiver(t)] => {
+                    if **t == Ty::Int(IntTy::U8) && ret == &Ty::Unit {
+                        Ok(())
+                    } else {
+                        want_ret((**t).clone())
+                    }
+                }
+                _ => Err(format!("{what}: expects one `Receiver[T]`")),
+            },
+            TaskGroup => match got {
+                [Ty::Fn(ps, r) | Ty::Clo(ps, r)] if ps.as_slice() == [Ty::Scope] => {
+                    want_ret((**r).clone())
+                }
+                _ => Err(format!("{what}: expects one `fn(Scope) -> R`")),
+            },
+            GroupSpawn => match got {
+                [Ty::Scope, rx @ Ty::Receiver(_)] => want_ret(rx.clone()),
+                _ => Err(format!("{what}: expects (Scope, Receiver[T])")),
+            },
+            Sleep => {
+                self.expect_args(&what, got, &[INT])?;
+                want_ret(Ty::Receiver(Box::new(Ty::Int(IntTy::U8))))
+            }
+            TaskSpawn => match got {
+                [Ty::Clo(ps, r)] if ps.is_empty() && **r == Ty::Bool => want_ret(Ty::Unit),
+                _ => Err(format!("{what}: expects one `Clo([], bool)`")),
+            },
+            TaskWait | RunLoop => match got {
+                [Ty::Ref(r)] if matches!(**r, Ty::Receiver(_)) => want_ret(Ty::Unit),
+                _ => Err(format!("{what}: expects one `&Receiver[T]`")),
+            },
+            TaskYield => {
+                self.expect_args(&what, got, &[])?;
+                want_ret(Ty::Unit)
+            }
+            GroupNew => {
+                self.expect_args(&what, got, &[])?;
+                want_ret(Ty::Scope)
+            }
+            GroupWait => {
+                self.expect_args(&what, got, &[Ty::Scope])?;
+                want_ret(Ty::Bool)
+            }
+            GroupEnd => {
+                self.expect_args(&what, got, &[Ty::Scope])?;
+                want_ret(Ty::Unit)
+            }
             JoinWait => match got {
                 [Ty::Ref(h)] => match &**h {
                     Ty::JoinHandle(r) => want_ret((**r).clone()),

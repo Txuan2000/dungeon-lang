@@ -1,0 +1,13 @@
+# expect-panic: chỉ số ngoài phạm vi: 5
+import std.task
+
+async fn pick(xs: list[int], i: int) -> int:
+    await task.sleep_ms(5)
+    return xs[i]
+
+async fn outer(i: int) -> int:
+    return await pick([10, 20, 30], i)
+
+async fn main():
+    print(await outer(1))
+    print(await outer(5))

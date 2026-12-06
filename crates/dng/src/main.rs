@@ -705,6 +705,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         let code = toolchain::run_node(&exec_path(&orig, &out)?, &o.rest)?;
         return Ok(ExitCode::from(code.clamp(0, 255) as u8));
     }
+    lower_async(&mut fe.program)?;
     if o.release {
         dng_opt::optimize(&mut fe.program); // debug keeps the IR as written
     }
@@ -747,6 +748,21 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let code = toolchain::run_exe(&exec_path(&orig, &out)?, &o.rest)?;
     Ok(ExitCode::from(code.clamp(0, 255) as u8))
+}
+
+/// `async fn` -> state machines (every backend but JS), then re-validate the IR.
+fn lower_async(p: &mut dng_ir::Program) -> Result<(), Option<String>> {
+    dng_ir::asynclower::lower(p);
+    dng_ir::validate::validate(p).map_err(|e| {
+        Some(format!(
+            "nội bộ: IR sau khi biến async thành máy trạng thái không hợp lệ:
+{}",
+            e.join(
+                "
+"
+            )
+        ))
+    })
 }
 
 /// Debug builds: true if the Cranelift backend built the program; false (after one note line)
@@ -824,7 +840,8 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let pkgs = pkg_setup(&input)?;
     let (env, deps) = c_setup(&input.base, input.manifest.as_ref())?;
-    let (fe, _) = front(&input, target, &env, &pkgs, true, false, false)?;
+    let (mut fe, _) = front(&input, target, &env, &pkgs, true, false, false)?;
+    lower_async(&mut fe.program)?;
     let c = dng_cgen::emit_c_debug(&fe.program);
     let ext = if target.os == "windows" { ".exe" } else { "" };
     let out = Path::new("build")

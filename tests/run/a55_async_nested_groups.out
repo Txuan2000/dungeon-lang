@@ -1,0 +1,9 @@
+district north: begin
+district south: begin
+south/bakery opened
+south/cafe opened
+district south: end (30)
+north/bakery opened
+north/cafe opened
+district north: end (90)
+all: 120

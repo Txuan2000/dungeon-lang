@@ -370,6 +370,44 @@ pub enum Builtin {
     ChannelSend, // (&Sender[T], owned v: T) -> unit
     ChannelRecv, // (&Receiver[T]) -> T; blocks until a value arrives
     ChannelTryRecv, // (&Receiver[T]) -> Option[T]; never blocks
+    // ---- async/await (5.5). A future is a `Receiver[T]` (`Receiver[u8]` carrying 0 for a unit
+    // result): the producer sends once. Before `asynclower` runs (the JS backend never runs it) an
+    // `async` function is marked by `AsyncFn` as its first statement; its `ret` is the future type
+    // `Receiver[T]` while `Return` operands have type `T`.
+    /// `(unit: bool) -> unit` marker (`unit` = the result is `()`, carried as a `u8` 0): first
+    /// statement of an async function's body; never executed.
+    AsyncFn,
+    /// `(rx: Receiver[T]) -> T` (`Unit` for a `Receiver[u8]` unit future): suspend until the
+    /// future has its value; consumes `rx`. Only inside an async function, at the top level of an
+    /// `Assign`/`Eval` (a suspension point).
+    Await,
+    /// `(body: Fn/Clo([Scope], R)) -> R`: a task group. Calls `body` with a group handle (a
+    /// `Scope` value), then suspends until every task registered with `GroupSpawn` has finished.
+    /// A suspension point like `Await`.
+    TaskGroup,
+    /// `(g: Scope, rx: Receiver[T]) -> Receiver[T]`: make the group wait for the task behind `rx`;
+    /// returns `rx` itself (moved through).
+    GroupSpawn,
+    /// `(ms: int) -> Receiver[u8]`: a future that completes (value 0) after `ms` milliseconds.
+    Sleep,
+    // ---- produced by `asynclower` only (the stackful-free executor interface)
+    /// `(poll: Clo([], bool)) -> unit`: create a task running `poll` (returns true when finished,
+    /// false after registering what it waits for), take ownership of it and poll it once now.
+    TaskSpawn,
+    /// `(&Receiver[T]) -> unit`: wake the current task when that future gets its value.
+    TaskWait,
+    /// `() -> Scope`: a new task group.
+    GroupNew,
+    /// `(g: Scope) -> bool`: true when no registered task is pending; else wake the current task
+    /// when the last one finishes and return false.
+    GroupWait,
+    /// `(g: Scope) -> unit`: free the group (all its tasks finished).
+    GroupEnd,
+    /// `() -> unit`: wake the current task right away (it goes to the back of the ready queue).
+    TaskYield,
+    /// `(&Receiver[T]) -> unit`: run the event loop until that future has a value; panics when
+    /// nothing is left that could produce it (deadlock). Entry glue of `async fn main`.
+    RunLoop,
 }
 
 #[derive(Clone, Debug)]
@@ -449,4 +487,5 @@ pub enum Stmt {
     },
 }
 
+pub mod asynclower;
 pub mod validate;

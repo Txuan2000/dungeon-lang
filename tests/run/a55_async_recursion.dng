@@ -1,0 +1,30 @@
+import std.task
+
+async fn fib(n: int) -> int:
+    if n < 2:
+        return n
+    let a = await fib(n - 1)
+    let b = await fib(n - 2)
+    return a + b
+
+# a task spawns its own children into the same group: the group waits for the whole tree
+async fn tree(g: task.Group, name: str, depth: int, ms: int) -> int:
+    await task.sleep_ms(ms)
+    print(f"visit {name}")
+    if depth > 0:
+        g.spawn(tree(g, name + "0", depth - 1, ms))
+        g.spawn(tree(g, name + "1", depth - 1, ms))
+    return depth
+
+async fn countdown(n: int) -> int:
+    if n == 0:
+        return 0
+    await task.sleep_ms(1)
+    return 1 + await countdown(n - 1)
+
+async fn main():
+    print(f"fib(15) = {await fib(15)}")
+    await task.group(fn(g):
+        g.spawn(tree(g, "r", 2, 20))
+    )
+    print(f"countdown: {await countdown(50)}")

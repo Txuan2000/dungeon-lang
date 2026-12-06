@@ -1,0 +1,176 @@
+## TCP bất đồng bộ (cần `import std.task`; chỉ dùng trong `async fn`): `net.listen`, `net.connect`, `l.accept()`,
+## `s.read(max)`, `s.write(data)`. Socket không chặn (non-blocking): một thao tác chưa sẵn sàng thì task nhường cho
+## task khác, vòng sự kiện của executor đợi bằng `poll`/`WSAPoll` (xem DESIGN.md, mục "async/await (5.5)").
+## Địa chỉ dạng `"127.0.0.1:8080"` / `"[::1]:0"` (cổng 0 = hệ điều hành chọn); tên máy được phân giải đồng bộ (chặn).
+## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự trừ khi `max` nhỏ hơn số byte của ký tự đó.
+## Không dùng một socket sau `close`.
+
+import std.task
+
+## Lỗi: kết nối bị từ chối, địa chỉ đang dùng, đã đóng/bị ngắt, hết giờ, hoặc lỗi khác (kèm lý do).
+enum Error:
+    ConnectionRefused
+    AddrInUse
+    Closed
+    TimedOut
+    Other(str)
+
+## Nghe kết nối đến. `accept` nhận từng kết nối.
+struct Listener:
+    fd: int
+
+## Một kết nối TCP.
+struct Stream:
+    fd: int
+
+@extern("dng_net_listen")
+fn listen_raw(addr: str, fd: inout int, msg: inout str) -> int   # 0 ok, else error code (see to_error)
+
+@extern("dng_net_local_addr")
+fn local_addr_raw(fd: int, out: inout str)
+
+@extern("dng_net_accept")
+fn accept_raw(fd: int, out: inout int, msg: inout str) -> int   # 0 ok, 10 not ready, else error code
+
+@extern("dng_net_connect")
+fn connect_raw(addr: str, fd: inout int, msg: inout str) -> int   # 0 connected, 10 in progress, else error code
+
+@extern("dng_net_connect_done")
+fn connect_done_raw(fd: int, msg: inout str) -> int
+
+@extern("dng_net_read")
+fn read_raw(fd: int, max: int, out: inout str, msg: inout str) -> int   # 0 ok ("" = end of stream), 10 not ready
+
+@extern("dng_net_write")
+fn write_raw(fd: int, data: str, off: int, n: inout int, msg: inout str) -> int   # 0 ok (n > 0 bytes), 10 not ready
+
+@extern("dng_net_close")
+fn close_raw(fd: int)
+
+## Future sẵn sàng khi `fd` đọc được (ev = 0) hoặc ghi được (ev = 1); cũng báo khi fd bị đóng/lỗi.
+@extern("dng_net_wait")
+fn wait_raw(fd: int, ev: int) -> task.Task[int]
+
+## @internal
+fn to_error(code: int, msg: str) -> Error:
+    if code == 1:
+        return ConnectionRefused
+    elif code == 2:
+        return AddrInUse
+    elif code == 3:
+        return Closed
+    elif code == 4:
+        return TimedOut
+    return Other(msg)
+
+impl Error:
+    ## Mô tả tiếng Việt.
+    fn text(self) -> str:
+        match self:
+            ConnectionRefused =>
+                return "kết nối bị từ chối"
+            AddrInUse =>
+                return "địa chỉ đang được dùng"
+            Closed =>
+                return "kết nối đã đóng"
+            TimedOut =>
+                return "hết thời gian chờ"
+            Other(m) =>
+                return f"lỗi mạng: {m}"
+
+## Mở cổng nghe tại `addr`.
+fn listen(addr: str) -> Result[Listener, Error]:
+    var fd = -1
+    var msg = ""
+    let r = listen_raw(addr, fd, msg)
+    if r != 0:
+        return Err(to_error(r, msg))
+    return Ok(Listener(fd=fd))
+
+## @internal
+async fn accept_fd(fd: int) -> Result[Stream, Error]:
+    while true:
+        var s = -1
+        var msg = ""
+        let r = accept_raw(fd, s, msg)
+        if r == 0:
+            return Ok(Stream(fd=s))
+        if r != 10:
+            return Err(to_error(r, msg))
+        await wait_raw(fd, 0)
+    return Err(Closed)
+
+## @internal
+async fn connect_addr(addr: str) -> Result[Stream, Error]:
+    var fd = -1
+    var msg = ""
+    var r = connect_raw(addr, fd, msg)
+    if r == 10:
+        await wait_raw(fd, 1)
+        r = connect_done_raw(fd, msg)
+    if r != 0:
+        if fd >= 0:
+            close_raw(fd)
+        return Err(to_error(r, msg))
+    return Ok(Stream(fd=fd))
+
+## Kết nối tới `addr`; các task khác chạy tiếp trong lúc đợi.
+fn connect(addr: str) -> task.Task[Result[Stream, Error]]:
+    return connect_addr(addr)
+
+## @internal
+async fn read_fd(fd: int, max: int) -> Result[str, Error]:
+    while true:
+        var out = ""
+        var msg = ""
+        let r = read_raw(fd, max, out, msg)
+        if r == 0:
+            return Ok(out)
+        if r != 10:
+            return Err(to_error(r, msg))
+        await wait_raw(fd, 0)
+    return Err(Closed)
+
+## @internal
+async fn write_fd(fd: int, data: str) -> Result[int, Error]:
+    var off = 0
+    let total = data.len()
+    while off < total:
+        var n = 0
+        var msg = ""
+        let r = write_raw(fd, data, off, n, msg)
+        if r == 0:
+            off += n
+        elif r == 10:
+            await wait_raw(fd, 1)
+        else:
+            return Err(to_error(r, msg))
+    return Ok(total)
+
+impl Listener:
+    ## Địa chỉ đang nghe (có cổng thật khi mở bằng cổng 0).
+    fn local_addr(self) -> str:
+        var out = ""
+        local_addr_raw(self.fd, out)
+        return out
+
+    ## Đợi kết nối kế tiếp.
+    fn accept(self) -> task.Task[Result[Stream, Error]]:
+        return accept_fd(self.fd)
+
+    ## Ngừng nghe và đóng socket; không dùng lại `l` sau đó.
+    fn close(self):
+        close_raw(self.fd)
+
+impl Stream:
+    ## Đọc tối đa `max` byte; `""` = bên kia đã đóng (EOF).
+    fn read(self, max: int) -> task.Task[Result[str, Error]]:
+        return read_fd(self.fd, max)
+
+    ## Ghi hết `data`; trả số byte đã ghi.
+    fn write(self, data: str) -> task.Task[Result[int, Error]]:
+        return write_fd(self.fd, data)
+
+    ## Đóng kết nối; bên kia đọc được `""` (EOF). Không dùng lại `s` sau đó.
+    fn close(self):
+        close_raw(self.fd)

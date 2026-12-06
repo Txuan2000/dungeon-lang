@@ -799,6 +799,9 @@ fn link_c(
         cmd.args(objects);
         cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
         cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+        if target.os == "windows" && c_src.contains("#define DNG_NET 1") {
+            cmd.arg("-lws2_32"); // std.net: WinSock
+        }
         let out = cmd
             .stdin(Stdio::null())
             .output()
@@ -976,6 +979,9 @@ pub fn link_clif(
         .args(objects);
     cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
     cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+    if target.os == "windows" && helper_c.contains("#define DNG_NET 1") {
+        cmd.arg("-lws2_32"); // std.net: WinSock
+    }
     run(cmd, "link")?;
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)

@@ -1,0 +1,35 @@
+import std.task
+
+struct Shop:
+    name: str
+    delay: int
+
+impl Shop:
+    async fn open(self) -> int:
+        await task.sleep_ms(self.delay)
+        print(f"{self.name} opened")
+        return self.delay
+
+async fn district(name: str, base: int) -> int:
+    print(f"district {name}: begin")
+    let total = await task.group(fn(g):
+        let a = g.spawn(Shop(name=name + "/bakery", delay=base).open())
+        let b = g.spawn(Shop(name=name + "/cafe", delay=base * 2).open())
+        return [a, b]
+    )
+    var sum = 0
+    for h in total:
+        sum += await h
+    print(f"district {name}: end ({sum})")
+    return sum
+
+async fn main():
+    let districts = await task.group(fn(g):
+        let north = g.spawn(district("north", 30))
+        let south = g.spawn(district("south", 10))
+        return [north, south]
+    )
+    var all = 0
+    for d in districts:
+        all += await d
+    print(f"all: {all}")

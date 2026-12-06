@@ -1,0 +1,46 @@
+import std.task
+import std.net
+
+# accept / connect / read không chặn cả chương trình: trong lúc đợi, task đếm nhịp vẫn chạy.
+
+async fn ticker() -> int:
+    var n = 0
+    while n < 3:
+        await task.sleep_ms(10)
+        n += 1
+        print(f"nhịp {n}")
+    return n
+
+async fn late_client(addr: str) -> int:
+    await task.sleep_ms(300)
+    print("client bắt đầu kết nối")
+    match await net.connect(addr):
+        Ok(s) =>
+            let w = await s.write("ping")
+            match await s.read(16):
+                Ok(reply) => print(f"client nhận {reply}")
+                Err(e) => print(e.text())
+            s.close()
+            return 1
+        Err(e) =>
+            print(e.text())
+            return 0
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let t = ticker()
+            let c = late_client(l.local_addr())
+            print("server đợi accept")
+            match await l.accept():
+                Ok(s) =>
+                    print("server đã accept")
+                    match await s.read(16):
+                        Ok(req) =>
+                            let w = await s.write("pong cho " + req)
+                        Err(e) => print(e.text())
+                    s.close()
+                Err(e) => print(e.text())
+            print(f"ticker xong: {await t}, client: {await c}")
+            l.close()

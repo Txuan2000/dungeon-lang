@@ -1,0 +1,9 @@
+# expect-error-line: 5
+# hint: `inout` không dùng được
+import std.task
+
+async fn bump(xs: inout list[int]):
+    xs.push(1)
+
+async fn main():
+    print("x")
