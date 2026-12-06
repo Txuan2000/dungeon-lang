@@ -472,6 +472,10 @@ static _Noreturn DNG_COLD void dng_panic_boundary(int64_t i, const char* L) {
 }
 
 /* Integer ops per type: K = suffix, T = type, UT = unsigned type for shifts, S = signed?, MIN, BITS. */
+/* sign test picked by the preprocessor: an unsigned `a < 0` trips gcc -Wtype-limits (-Wextra -Werror) */
+#define DNG_ISNEG_0(a) 0
+#define DNG_ISNEG_1(a) ((a) < 0)
+#define DNG_ISNEG(S, a) DNG_ISNEG_##S(a)
 #define DNG_INT_OPS(K, T, UT, S, MIN, BITS) \
 static inline T dng_add_##K(T a, T b, const char* L) { T r; if (__builtin_add_overflow(a, b, &r)) dng_panic_overflow(L); return r; } \
 static inline T dng_sub_##K(T a, T b, const char* L) { T r; if (__builtin_sub_overflow(a, b, &r)) dng_panic_overflow(L); return r; } \
@@ -488,12 +492,13 @@ static inline T dng_mod_##K(T a, T b, const char* L) { \
     if (S && a == (T)(MIN) && b == (T)-1) dng_panic_overflow(L); \
     return (T)(a % b); } \
 static inline T dng_neg_##K(T a, const char* L) { T r; if (__builtin_sub_overflow((T)0, a, &r)) dng_panic_overflow(L); return r; } \
-static inline T dng_abs_##K(T a, const char* L) { return (S && a < (T)0) ? dng_neg_##K(a, L) : a; } \
+static inline T dng_abs_##K(T a, const char* L) { return DNG_ISNEG(S, a) ? dng_neg_##K(a, L) : a; } \
 static inline T dng_shl_##K(T a, T b, const char* L) { \
-    if ((int64_t)b < 0 || (int64_t)b >= BITS) dng_panic_overflow(L); \
+    /* negative (signed) or >= BITS as one unsigned compare; huge u64 counts land here too */ \
+    if ((uint64_t)(int64_t)b >= (uint64_t)(BITS)) dng_panic_overflow(L); \
     return (T)((UT)a << (int)b); } \
 static inline T dng_shr_##K(T a, T b, const char* L) { \
-    if ((int64_t)b < 0 || (int64_t)b >= BITS) dng_panic_overflow(L); \
+    if ((uint64_t)(int64_t)b >= (uint64_t)(BITS)) dng_panic_overflow(L); \
     return (T)(a >> (int)b); }
 
 DNG_INT_OPS(i8, int8_t, uint32_t, 1, INT8_MIN, 8)
