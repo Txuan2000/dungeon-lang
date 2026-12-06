@@ -1,0 +1,41 @@
+trait Show[T]:
+    fn value(self) -> T
+    fn label(self) -> str:
+        return "item"
+    fn describe(self) -> str:
+        return self.label() + "!"
+    fn first(self) -> T:
+        let v: T = self.value()
+        return v
+    fn me(self) -> Self:
+        return self
+
+struct A:
+    n: int
+
+struct B:
+    s: str
+
+impl Show[int] for A:
+    fn value(self) -> int:
+        return self.n
+
+impl Show[str] for B:
+    fn value(self) -> str:
+        return self.s
+    fn label(self) -> str:
+        return "bee"
+
+fn desc[S: Show[int]](s: S) -> str:
+    return s.describe()
+
+fn main():
+    let a = A(n=7)
+    let b = B(s="hi")
+    print(b.describe())
+    print(b.label())
+    print(desc(a))
+    let x: int = a.first()
+    print(x)
+    print(b.first())
+    print(b.me().s)

@@ -1,0 +1,62 @@
+trait Show:
+    fn show(self) -> str
+    fn twice(self) -> str:
+        return self.show() + self.show()
+
+trait Conv[T]:
+    fn conv(self) -> T
+    fn conv_plus(self, k: T) -> T:
+        return k
+
+struct Box2[T]:
+    v: T
+
+enum Opt2[T]:
+    Has(T)
+    Nope
+
+impl Show for Box2[int]:
+    fn show(self) -> str:
+        return f"int:{self.v}"
+
+impl Show for Box2[str]:
+    fn show(self) -> str:
+        return "str:" + self.v
+    fn twice(self) -> str:
+        return "override"
+
+impl Conv[str] for Box2[int]:
+    fn conv(self) -> str:
+        return f"<{self.v}>"
+    fn conv_plus(self, k: str) -> str:
+        return self.conv() + k
+
+impl Show for Opt2[bool]:
+    fn show(self) -> str:
+        match self:
+            Has(b) =>
+                return f"has {b}"
+            Nope =>
+                return "nope"
+
+fn gshow[S: Show](s: S) -> str:
+    return s.show() + "/" + s.twice()
+
+fn gconv[S: Conv[str]](s: S) -> str:
+    return s.conv_plus("!")
+
+fn main():
+    let a = Box2(v=5)
+    let b = Box2(v="x")
+    print(a.show())
+    print(b.show())
+    print(a.twice())
+    print(b.twice())
+    print(a.conv())
+    print(gshow(a))
+    print(gshow(b))
+    print(gconv(a))
+    let o: Opt2[bool] = Opt2.Has(true)
+    print(o.show())
+    let n: Opt2[bool] = Opt2.Nope
+    print(n.show())
