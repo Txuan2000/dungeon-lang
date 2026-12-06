@@ -33,8 +33,23 @@ jobs:
       - shell: bash
         run: bash tests/run_all.sh target/debug/dng
 
+  # Windows is ~3x slower per test, so its suite runs as parallel parts. Each part is a catch-all for its
+  # group (new test files land in a part automatically); together they cover the whole workspace.
   test-windows:
+    name: test-windows (${{ matrix.part.name }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - name: dng-unit
+            run: cargo test -p dng --bin dng
+          - name: dng-integration
+            run: cargo test -p dng --test '*'
+          - name: other-crates
+            run: cargo test --workspace --exclude dng
+          - name: run_all
+            run: cargo build -p dng && bash tests/run_all.sh target/debug/dng
     steps:
       # Defender scans every freshly built test exe; the suite builds hundreds (Windows was ~3x slower).
       - name: Exclude build dirs from Defender
@@ -45,16 +60,16 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part.name }}
       - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo
             ~/.dng/toolchain
           key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
-      - run: cargo build --workspace
-      - run: cargo test --workspace
       - shell: bash
-        run: bash tests/run_all.sh target/debug/dng
+        run: ${{ matrix.part.run }}
 
   cross:
     needs: test-linux
