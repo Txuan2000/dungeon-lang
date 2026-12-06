@@ -271,6 +271,33 @@ pub fn check_fn(
     main_src: &str,
     collect_hovers: bool,
 ) -> (Option<Tables>, Vec<HoverInfo>) {
+    // a default method of a trait names `Self` / the trait's parameters
+    *g.alias.borrow_mut() = g.fns[f].aliases.clone();
+    let r = check_fn_in(
+        g,
+        f,
+        targs,
+        diags,
+        requests,
+        main_file,
+        main_src,
+        collect_hovers,
+    );
+    g.alias.borrow_mut().clear();
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_fn_in(
+    g: &Globals,
+    f: FnId,
+    targs: &[Ty],
+    diags: &mut Vec<Diag>,
+    requests: &mut Vec<(FnId, Vec<Ty>)>,
+    main_file: FileId,
+    main_src: &str,
+    collect_hovers: bool,
+) -> (Option<Tables>, Vec<HoverInfo>) {
     let fd = &g.fns[f];
     let mut cx = Cx {
         g,
@@ -2383,6 +2410,18 @@ impl<'g> Cx<'g> {
                         self.t.expr_ty.insert(callee.id, Ty::Err);
                         return self.generic_static_call(e, j, m, args, callee.span);
                     }
+                    // `T.zero()` / `Self.zero()` in a default method: `T`/`Self` are fixed by the impl
+                    let al = self
+                        .g
+                        .alias
+                        .borrow()
+                        .iter()
+                        .find(|a| a.0 == *n)
+                        .map(|a| a.1.clone());
+                    if let Some(t @ Ty::Adt(a, _)) = al {
+                        self.t.expr_ty.insert(callee.id, Ty::Err);
+                        return self.assoc_call(e, a, &t, m, args, callee.span);
+                    }
                 }
             }
         }
@@ -3285,7 +3324,16 @@ impl<'g> Cx<'g> {
             Ty::Adt(_, x) => x,
             _ => &[],
         };
-        let mut keep: Vec<usize> = (0..cands.len()).collect();
+        // `impl Tr for W[int]` applies only to receivers whose arguments fit its pattern
+        let mut keep: Vec<usize> = (0..cands.len())
+            .filter(|&i| {
+                let p = &cands[i].3;
+                p.is_empty() || aargs.is_empty() || {
+                    let mut trial = self.inf.clone();
+                    p.len() == aargs.len() && p.iter().zip(aargs).all(|(x, y)| trial.unify(x, y))
+                }
+            })
+            .collect();
         let hint = self.bound_hint(rty, m);
         if !hint.is_empty() {
             let k: Vec<usize> = keep
@@ -4467,12 +4515,7 @@ impl<'g> Cx<'g> {
                         (Bound::Eq, t) => {
                             matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str | Ty::Bool)
                         }
-                        (Bound::Trait(tr, ta), Ty::Adt(a, aa)) => {
-                            g.adts[*a].traits.iter().any(|(tt, xs)| {
-                                tt == tr
-                                    && xs.iter().map(|x| x.subst(aa)).collect::<Vec<_>>() == *ta
-                            })
-                        }
+                        (Bound::Trait(..), Ty::Adt(..)) => g.bound_ok(b, t, &[]),
                         (Bound::Trait(..), _) => false,
                     };
                     if !sat {

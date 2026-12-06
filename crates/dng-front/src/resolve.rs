@@ -43,6 +43,9 @@ pub enum ModKind {
     User,
 }
 
+/// `(trait, trait args, fn, ADT-argument pattern)`
+pub type GMethod = (TraitId, Vec<Ty>, FnId, Vec<Ty>);
+
 pub struct AdtDef {
     pub name: String,
     pub display: String,
@@ -57,9 +60,11 @@ pub struct AdtDef {
     pub methods: HashMap<String, FnId>,
     /// methods from `impl Trait[Args] for T`, overloaded by the trait arguments:
     /// `name -> [(trait, trait args, fn)]` (never also in `methods`)
-    pub gmethods: HashMap<String, Vec<(TraitId, Vec<Ty>, FnId)>>,
+    /// (the 4th field is the ADT-argument pattern of `impl Tr for W[int]`, empty for `impl Tr for W[T]`)
+    pub gmethods: HashMap<String, Vec<GMethod>>,
     /// implemented traits with their type arguments (in the impl's own generics)
-    pub traits: Vec<(TraitId, Vec<Ty>)>,
+    /// (3rd field: ADT-argument pattern of a concrete `impl Tr for W[int]`, empty = any)
+    pub traits: Vec<(TraitId, Vec<Ty>, Vec<Ty>)>,
     pub span: Span,
     /// span of each field (struct) / variant (enum)
     pub item_spans: Vec<Span>,
@@ -109,6 +114,9 @@ pub struct FnDef {
     pub export_python: bool,
     /// `@unchecked`: integer `+ - *` wrap instead of panicking (S3)
     pub unchecked: bool,
+    /// names usable in the body that stand for types (`Self`, the trait's own parameters) in a
+    /// default method instantiated for an impl
+    pub aliases: Vec<(String, Ty)>,
 }
 
 /// `const NAME: T = <const expr>` of a binding/std module; inlined at each use.
@@ -123,6 +131,8 @@ pub struct TraitDef {
     pub module: ModId,
     pub generics: Vec<String>,
     pub methods: Vec<FnDecl>,
+    /// bounds on each own type parameter: `trait Sum[T: Add]`
+    pub bounds: Vec<Vec<Bound>>,
 }
 
 pub struct Globals {
@@ -136,6 +146,8 @@ pub struct Globals {
     pub target: TargetInfo,
     /// what `Self` means while a signature is resolved (impl methods, trait method signatures)
     pub self_ty: std::cell::RefCell<Option<Ty>>,
+    /// type names in scope while a default method is resolved/checked (see `FnDef.aliases`)
+    pub alias: std::cell::RefCell<Vec<(String, Ty)>>,
 }
 
 /// Dict keys: integers, bool, char, str.
@@ -382,6 +394,7 @@ pub fn collect(
         result: 0,
         target: target.clone(),
         self_ty: Default::default(),
+        alias: Default::default(),
     };
     let flat: Vec<Vec<&Item>> = mods
         .iter()
@@ -529,12 +542,10 @@ pub fn collect(
                         module: mid,
                         generics: t.generics.iter().map(|g| g.name.clone()).collect(),
                         methods: t.methods.clone(),
+                        bounds: vec![],
                     });
                     declare(&mut g, mid, &t.name, ItemRef::Trait(id), t.span, diags);
                     trait_decls.push((id, mid, t));
-                    if let Some(gb) = t.generics.iter().find(|g| !g.bounds.is_empty()) {
-                        diags.push(unsupported(gb.span, "bound trên tham số kiểu của trait", 5));
-                    }
                 }
                 ItemKind::Impl(i) => impls.push((mid, i)),
                 ItemKind::When { .. } => unreachable!(),
@@ -610,13 +621,24 @@ pub fn collect(
         let ItemKind::Fn(f) = &it.kind else {
             unreachable!()
         };
-        let id = g.add_fn(mid, f, &it.attrs, None, &[], is_std(mid), diags);
+        let id = g.add_fn(mid, f, &it.attrs, None, &[], vec![], is_std(mid), diags);
         declare(&mut g, mid, &f.name, ItemRef::Fn(id), f.span, diags);
     }
     // trait method signatures are checked once here (impls and bound calls resolve them again)
     for (id, tmod, t) in &trait_decls {
         let n = g.traits[*id].generics.len() as u32;
         let tgens = g.traits[*id].generics.clone();
+        let bs: Vec<Vec<Bound>> = t
+            .generics
+            .iter()
+            .map(|gp| {
+                gp.bounds
+                    .iter()
+                    .filter_map(|b| g.resolve_bound(b, *tmod, &tgens, diags))
+                    .collect()
+            })
+            .collect();
+        g.traits[*id].bounds = bs;
         *g.self_ty.borrow_mut() = Some(Ty::Param(n));
         for m in &t.methods {
             for p in &m.params {
@@ -630,9 +652,25 @@ pub fn collect(
         }
         *g.self_ty.borrow_mut() = None;
     }
+    // (span, trait, trait args, written impl target) of every impl: bounds of the trait's own
+    // parameters are checked once all impls are known
+    let mut impl_bounds: Vec<(Span, TraitId, Vec<Ty>)> = vec![];
     for (mid, imp) in impls {
-        let Some((adt, impl_gens)) = g.impl_target(mid, imp, diags) else {
+        let Some((adt, impl_gens, pat)) = g.impl_target(mid, imp, diags) else {
             continue;
+        };
+        let own = Ty::Adt(
+            adt,
+            if pat.is_empty() {
+                (0..impl_gens.len() as u32).map(Ty::Param).collect()
+            } else {
+                pat.clone()
+            },
+        );
+        let own_name = if pat.is_empty() {
+            g.adts[adt].display.clone()
+        } else {
+            g.ty_name(&own)
         };
         let tr: Option<(TraitId, Vec<Ty>)> = match &imp.trait_ {
             None => None,
@@ -674,14 +712,57 @@ pub fn collect(
         let generic = tr
             .as_ref()
             .is_some_and(|(t, _)| !g.traits[*t].generics.is_empty());
+        // methods kept apart from `methods`, chosen by trait arguments / the receiver's arguments
+        let routed = generic || !pat.is_empty();
+        let shown = tr.as_ref().map(|(t, targs)| g.trait_shown(*t, targs));
+        if let (Some((t, targs)), Some(shown)) = (&tr, &shown) {
+            // coherence: no other impl of this trait may apply to a type this one applies to
+            let clash = g.adts[adt]
+                .traits
+                .iter()
+                .find(|(tt, ta, pp)| tt == t && args_overlap(ta, targs) && args_overlap(pp, &pat))
+                .cloned();
+            if let Some((_, ta, pp)) = clash {
+                let same = ta == *targs && pp == pat;
+                let msg = if same {
+                    format!("`{shown}` đã được impl cho `{own_name}`")
+                } else {
+                    let prev_own = if pp.is_empty() {
+                        g.adts[adt].display.clone()
+                    } else {
+                        g.ty_name(&Ty::Adt(adt, pp.clone()))
+                    };
+                    format!(
+                        "`impl {shown} for {own_name}` chồng lấn với impl `{}` cho `{prev_own}` đã có",
+                        g.trait_shown(*t, &ta)
+                    )
+                };
+                let mut d = Diag::error(imp.span, msg);
+                if !same {
+                    d = d.help("hai impl của cùng trait không được áp dụng cho cùng một kiểu; bỏ một trong hai, hoặc đổi đối số kiểu của trait");
+                }
+                diags.push(d);
+                continue;
+            }
+            impl_bounds.push((imp.span, *t, targs.clone()));
+        }
         let mut names: Vec<(String, Span, FnId)> = vec![];
         for m in &imp.methods {
             let ItemKind::Fn(f) = &m.kind else {
                 diags.push(Diag::error(m.span, "trong `impl` chỉ khai báo được `fn`"));
                 continue;
             };
-            let id = g.add_fn(mid, f, &m.attrs, Some(adt), &impl_gens, is_std(mid), diags);
-            let prev = if generic {
+            let id = g.add_fn(
+                mid,
+                f,
+                &m.attrs,
+                Some((adt, own.clone())),
+                &impl_gens,
+                vec![],
+                is_std(mid),
+                diags,
+            );
+            let prev = if routed {
                 // overloaded by trait arguments: kept apart from `methods`
                 let dup = names.iter().find(|(n, ..)| *n == f.name).map(|x| x.2);
                 let prev = dup.or_else(|| g.adts[adt].methods.get(&f.name).copied());
@@ -691,7 +772,7 @@ pub fn collect(
                         .gmethods
                         .entry(f.name.clone())
                         .or_default()
-                        .push((t, targs, id));
+                        .push((t, targs, id, pat.clone()));
                 }
                 prev
             } else {
@@ -726,45 +807,57 @@ pub fn collect(
         }
         if let Some((t, targs)) = tr {
             let tmod = g.traits[t].module;
-            let shown = if targs.is_empty() {
-                g.traits[t].name.clone()
-            } else {
-                format!(
-                    "{}[{}]",
-                    g.traits[t].name,
-                    targs
-                        .iter()
-                        .map(|a| g.ty_name(a))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            };
+            let shown = shown.unwrap();
             for tm in g.traits[t].methods.clone() {
                 match names.iter().find(|(n, ..)| *n == tm.name) {
-                    None if tm.body.is_some() && generic => diags.push(
-                        unsupported(tm.span, "method mặc định trong trait có tham số kiểu", 5)
-                            .help(format!("viết method `{}` trong từng `impl`", tm.name)),
-                    ),
-                    // default method: instantiated for this type
+                    // default method: instantiated for this impl; `Self` and the trait's own
+                    // parameters are fixed by the impl, the impl's own generics are hidden
                     None if tm.body.is_some() => {
+                        let mut al: Vec<(String, Ty)> = g.traits[t]
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(targs.iter().cloned())
+                            .collect();
+                        al.push(("Self".to_string(), own.clone()));
+                        let hidden: Vec<String> =
+                            impl_gens.iter().map(|n| format!("'{n}")).collect();
                         let id = g.add_fn(
                             tmod,
                             &tm,
                             &tm.attrs,
-                            Some(adt),
-                            &impl_gens,
+                            Some((adt, own.clone())),
+                            &hidden,
+                            al,
                             is_std(tmod),
                             diags,
                         );
-                        g.adts[adt].methods.insert(tm.name.clone(), id);
+                        if routed {
+                            if let Some(prev) = g.adts[adt].methods.get(&tm.name).copied() {
+                                diags.push(
+                                    Diag::error(
+                                        imp.span,
+                                        format!(
+                                            "kiểu `{}` đã có method `{}` (method mặc định của `{shown}`)",
+                                            g.adts[adt].display, tm.name
+                                        ),
+                                    )
+                                    .note(g.fns[prev].decl.span, "khai báo trước ở đây"),
+                                );
+                            }
+                            g.adts[adt]
+                                .gmethods
+                                .entry(tm.name.clone())
+                                .or_default()
+                                .push((t, targs.clone(), id, pat.clone()));
+                        } else {
+                            g.adts[adt].methods.insert(tm.name.clone(), id);
+                        }
                     }
                     None => diags.push(
                         Diag::error(
                             imp.span,
-                            format!(
-                                "`impl {shown} for {}` thiếu method `{}`",
-                                g.adts[adt].display, tm.name
-                            ),
+                            format!("`impl {shown} for {own_name}` thiếu method `{}`", tm.name),
                         )
                         .note(tm.span, "khai báo trong trait ở đây"),
                     ),
@@ -783,35 +876,29 @@ pub fn collect(
                                 .note(tm.span, "khai báo trong trait ở đây"),
                             );
                         } else if generic {
-                            g.check_impl_sig(
-                                t,
-                                &targs,
-                                adt,
-                                impl_gens.len(),
-                                &tm,
-                                fid,
-                                &shown,
-                                *sp,
-                                diags,
-                            );
+                            g.check_impl_sig(t, &targs, &own, &tm, fid, &shown, *sp, diags);
                         }
                     }
                 }
             }
-            if g.adts[adt]
-                .traits
-                .iter()
-                .any(|(tt, ta)| *tt == t && *ta == targs)
-            {
-                diags.push(Diag::error(
-                    imp.span,
-                    format!("`{shown}` đã được impl cho `{}`", g.adts[adt].display),
-                ));
-            }
-            g.adts[adt].traits.push((t, targs));
+            g.adts[adt].traits.push((t, targs, pat));
         }
     }
-    let _ = trait_decls;
+    // bounds on the trait's own parameters: `trait Sum[T: Num]` -> `impl Sum[X] for ..` needs `X: Num`
+    for (span, t, targs) in impl_bounds {
+        g.check_trait_arg_bounds(span, t, &targs, &[], diags);
+    }
+    for f in 0..g.fns.len() {
+        let gens = g.fns[f].generics.clone();
+        let span = g.fns[f].decl.span;
+        for (_, bs) in &gens {
+            for b in bs {
+                if let Bound::Trait(t, ta) = b {
+                    g.check_trait_arg_bounds(span, *t, ta, &gens, diags);
+                }
+            }
+        }
+    }
     g
 }
 
@@ -1326,6 +1413,15 @@ impl Globals {
                             Ty::Err
                         };
                     }
+                    if let Some(t) = self
+                        .alias
+                        .borrow()
+                        .iter()
+                        .find(|(a, _)| a == n)
+                        .map(|a| a.1.clone())
+                    {
+                        return if argc(0, diags) { t } else { Ty::Err };
+                    }
                     if let Some(p) = prim_by_name(n) {
                         return if argc(0, diags) { p } else { Ty::Err };
                     }
@@ -1584,8 +1680,7 @@ impl Globals {
         &self,
         t: TraitId,
         targs: &[Ty],
-        adt: AdtId,
-        n_impl: usize,
+        own: &Ty,
         tm: &FnDecl,
         fid: FnId,
         shown: &str,
@@ -1594,7 +1689,6 @@ impl Globals {
     ) {
         let tmod = self.traits[t].module;
         let tgens = self.traits[t].generics.clone();
-        let own = Ty::Adt(adt, (0..n_impl as u32).map(Ty::Param).collect());
         let mut sub = targs.to_vec();
         sub.push(own.clone());
         *self.self_ty.borrow_mut() = Some(Ty::Param(tgens.len() as u32));
@@ -1658,46 +1752,61 @@ impl Globals {
         }
     }
 
-    /// The impl's ADT and its implicit generic parameter names (`impl Stack[T]:` -> ["T"]).
+    /// The impl's ADT, its implicit generic parameter names (`impl Stack[T]:` -> ["T"]) and, for
+    /// `impl Tr for Stack[int]`, the concrete ADT arguments (empty otherwise).
     fn impl_target(
         &self,
         mid: ModId,
         imp: &ImplDecl,
         diags: &mut Vec<Diag>,
-    ) -> Option<(AdtId, Vec<String>)> {
+    ) -> Option<(AdtId, Vec<String>, Vec<Ty>)> {
         if let TypeExpr::Named { path, args, span } = &imp.ty {
             if path.len() == 1 {
                 if let Some(ItemRef::Adt(a)) = self.lookup(mid, &path[0]) {
                     let mut gens: Vec<String> = vec![];
+                    let mut pat: Vec<Ty> = vec![];
+                    let is_fresh = |t: &TypeExpr| {
+                        matches!(t, TypeExpr::Named { path, args, .. }
+                            if path.len() == 1
+                                && args.is_empty()
+                                && prim_by_name(&path[0]).is_none()
+                                && self.lookup(mid, &path[0]).is_none())
+                    };
+                    let fresh = args.iter().filter(|t| is_fresh(t)).count();
+                    if fresh != 0 && fresh != args.len() {
+                        diags.push(
+                            Diag::error(
+                                *span,
+                                "đối số kiểu của `impl` phải toàn là tên generic mới (`impl Stack[T]`) hoặc toàn là kiểu cụ thể (`impl Stack[int]`)",
+                            )
+                            .help("chưa hỗ trợ trộn hai dạng trong cùng một `impl`"),
+                        );
+                        return None;
+                    }
                     for t in args {
                         match t {
-                            TypeExpr::Named { path, args, .. }
-                                if path.len() == 1
-                                    && args.is_empty()
-                                    && prim_by_name(&path[0]).is_none()
-                                    && self.lookup(mid, &path[0]).is_none()
-                                    && !gens.contains(&path[0]) =>
-                            {
+                            TypeExpr::Named { path, .. } if fresh != 0 => {
+                                if gens.contains(&path[0]) {
+                                    diags.push(Diag::error(
+                                        t.span(),
+                                        "tên tham số generic của `impl` bị lặp",
+                                    ));
+                                    return None;
+                                }
                                 gens.push(path[0].clone())
                             }
-                            t => {
-                                diags.push(
-                                    Diag::error(t.span(), "đối số kiểu của `impl` phải là tên tham số generic mới, ví dụ `impl Stack[T]:`")
-                                        .help("impl riêng cho một instance cụ thể (`impl Stack[int]:`) chưa được hỗ trợ"),
-                                );
-                                return None;
-                            }
+                            t => pat.push(self.resolve_ty(t, mid, &[], diags)),
                         }
                     }
-                    if gens.len() != self.adts[a].generics.len() {
+                    let n_args = args.len();
+                    if n_args != self.adts[a].generics.len() {
                         let n = self.adts[a].generics.len();
                         diags.push(
                             Diag::error(
                                 *span,
                                 format!(
-                                    "kiểu `{}` cần {n} tham số kiểu, `impl` ghi {}",
+                                    "kiểu `{}` cần {n} tham số kiểu, `impl` ghi {n_args}",
                                     self.adts[a].display,
-                                    gens.len()
                                 ),
                             )
                             .help(format!(
@@ -1706,6 +1815,9 @@ impl Globals {
                                 self.adts[a].generics.join(", ")
                             )),
                         );
+                        return None;
+                    }
+                    if pat.iter().any(|t| t.is_err()) {
                         return None;
                     }
                     if self.adts[a].module != mid {
@@ -1718,7 +1830,19 @@ impl Globals {
                         ));
                         return None;
                     }
-                    return Some((a, gens));
+                    if !pat.is_empty() && imp.trait_.is_none() {
+                        diags.push(
+                            Diag::error(
+                                *span,
+                                "`impl` riêng cho một instance cụ thể không có trait",
+                            )
+                            .help(
+                                "viết `impl Trait for ...` hoặc `impl Stack[T]:` cho mọi instance",
+                            ),
+                        );
+                        return None;
+                    }
+                    return Some((a, gens, pat));
                 }
             }
             diags.push(Diag::error(
@@ -1731,19 +1855,148 @@ impl Globals {
         None
     }
 
+    /// `Trait[A, B]` as written for messages.
+    pub fn trait_shown(&self, t: TraitId, targs: &[Ty]) -> String {
+        let n = self.traits[t].name.clone();
+        if targs.is_empty() {
+            return n;
+        }
+        let a: Vec<String> = targs.iter().map(|x| self.ty_name(x)).collect();
+        format!("{n}[{}]", a.join(", "))
+    }
+
+    pub fn bound_shown(&self, b: &Bound) -> String {
+        match b {
+            Bound::Ord => "Ord".to_string(),
+            Bound::Eq => "Eq".to_string(),
+            Bound::Trait(t, ta) => self.trait_shown(*t, ta),
+        }
+    }
+
+    /// Does `t` satisfy bound `b`? `ctx` = generics (with their bounds) that `Ty::Param` in `t`
+    /// refers to.
+    pub fn bound_ok(&self, b: &Bound, t: &Ty, ctx: &[(String, Vec<Bound>)]) -> bool {
+        match (b, t) {
+            (_, Ty::Err) => true,
+            (b, Ty::Param(j)) => ctx.get(*j as usize).is_some_and(|(_, bs)| {
+                bs.iter().any(|x| match (x, b) {
+                    (Bound::Ord, Bound::Ord | Bound::Eq) | (Bound::Eq, Bound::Eq) => true,
+                    (Bound::Trait(a, x), Bound::Trait(c, y)) => a == c && x == y,
+                    _ => false,
+                })
+            }),
+            (Bound::Ord, t) => matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str),
+            (Bound::Eq, t) => {
+                matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str | Ty::Bool)
+            }
+            (Bound::Trait(tr, ta), Ty::Adt(a, aa)) => {
+                self.adts[*a].traits.iter().any(|(tt, xs, pp)| {
+                    tt == tr
+                        && (pp.is_empty() || pp == aa)
+                        && xs.iter().map(|x| x.subst(aa)).collect::<Vec<_>>() == *ta
+                })
+            }
+            (Bound::Trait(..), _) => false,
+        }
+    }
+
+    /// `Trait[targs]` used (in an impl or a bound): each argument must meet the bounds the trait
+    /// declares on its parameter (`trait Sum[T: Num]`).
+    fn check_trait_arg_bounds(
+        &self,
+        span: Span,
+        t: TraitId,
+        targs: &[Ty],
+        ctx: &[(String, Vec<Bound>)],
+        diags: &mut Vec<Diag>,
+    ) {
+        for (i, a) in targs.iter().enumerate() {
+            for b in self.traits[t].bounds.get(i).into_iter().flatten() {
+                let b = match b {
+                    Bound::Trait(tr, ta) => {
+                        Bound::Trait(*tr, ta.iter().map(|x| x.subst(targs)).collect())
+                    }
+                    o => o.clone(),
+                };
+                if !self.bound_ok(&b, a, ctx) {
+                    let bn = self.bound_shown(&b);
+                    let an =
+                        self.ty_name_g(a, &ctx.iter().map(|c| c.0.clone()).collect::<Vec<_>>());
+                    let mut d = Diag::error(
+                        span,
+                        format!(
+                            "kiểu `{an}` không thỏa ràng buộc `{}: {bn}` của trait `{}`",
+                            self.traits[t].generics[i], self.traits[t].name
+                        ),
+                    );
+                    if matches!(b, Bound::Trait(..)) {
+                        d = d.help(format!("thêm `impl {bn} for {an}:`"));
+                    }
+                    diags.push(d);
+                }
+            }
+        }
+    }
+
+    /// A bound written `T: Ord` / `T: Eq` / `T: Trait[Args]`.
+    fn resolve_bound(
+        &self,
+        b: &TypeExpr,
+        mid: ModId,
+        gens: &[String],
+        diags: &mut Vec<Diag>,
+    ) -> Option<Bound> {
+        match b {
+            TypeExpr::Named { path, span, args } if path.len() == 1 => match path[0].as_str() {
+                "Ord" => Some(Bound::Ord),
+                "Eq" => Some(Bound::Eq),
+                n => match self.lookup(mid, n) {
+                    Some(ItemRef::Trait(t)) => {
+                        let want = self.traits[t].generics.len();
+                        if args.len() != want {
+                            diags.push(Diag::error(
+                                *span,
+                                format!("trait `{n}` cần {want} tham số kiểu, nhận {}", args.len()),
+                            ));
+                            return None;
+                        }
+                        let targs = args
+                            .iter()
+                            .map(|a| self.resolve_ty(a, mid, gens, diags))
+                            .collect();
+                        Some(Bound::Trait(t, targs))
+                    }
+                    _ => {
+                        diags.push(
+                            Diag::error(*span, format!("không tìm thấy trait `{n}`"))
+                                .help("bound có sẵn: `Ord`, `Eq`"),
+                        );
+                        None
+                    }
+                },
+            },
+            b => {
+                diags.push(Diag::error(b.span(), "bound phải là tên trait"));
+                None
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn add_fn(
         &mut self,
         mid: ModId,
         f: &FnDecl,
         attrs: &[Attr],
-        self_adt: Option<AdtId>,
+        own: Option<(AdtId, Ty)>,
         impl_gens: &[String],
+        aliases: Vec<(String, Ty)>,
         in_std: bool,
         diags: &mut Vec<Diag>,
     ) -> FnId {
-        *self.self_ty.borrow_mut() =
-            self_adt.map(|a| Ty::Adt(a, (0..impl_gens.len() as u32).map(Ty::Param).collect()));
+        let self_adt = own.as_ref().map(|o| o.0);
+        *self.self_ty.borrow_mut() = own.as_ref().map(|o| o.1.clone());
+        *self.alias.borrow_mut() = aliases.clone();
         let mut extern_c = None;
         let unsafe_body = f.body.as_ref().is_some_and(has_unsafe);
         let mut safe = false;
@@ -1835,52 +2088,14 @@ impl Globals {
                 let bounds = g
                     .bounds
                     .iter()
-                    .filter_map(|b| match b {
-                        TypeExpr::Named { path, span, args } if path.len() == 1 => match path[0]
-                            .as_str()
-                        {
-                            "Ord" => Some(Bound::Ord),
-                            "Eq" => Some(Bound::Eq),
-                            n => match self.lookup(mid, n) {
-                                Some(ItemRef::Trait(t)) => {
-                                    let want = self.traits[t].generics.len();
-                                    if args.len() != want {
-                                        diags.push(Diag::error(
-                                            *span,
-                                            format!(
-                                                "trait `{n}` cần {want} tham số kiểu, nhận {}",
-                                                args.len()
-                                            ),
-                                        ));
-                                        return None;
-                                    }
-                                    let targs = args
-                                        .iter()
-                                        .map(|a| self.resolve_ty(a, mid, &gens, diags))
-                                        .collect();
-                                    Some(Bound::Trait(t, targs))
-                                }
-                                _ => {
-                                    diags.push(
-                                        Diag::error(*span, format!("không tìm thấy trait `{n}`"))
-                                            .help("bound có sẵn: `Ord`, `Eq`"),
-                                    );
-                                    None
-                                }
-                            },
-                        },
-                        b => {
-                            diags.push(Diag::error(b.span(), "bound phải là tên trait"));
-                            None
-                        }
-                    })
+                    .filter_map(|b| self.resolve_bound(b, mid, &gens, diags))
                     .collect();
                 (g.name.clone(), bounds)
             }))
             .collect();
         let mut params = vec![];
         for (i, p) in f.params.iter().enumerate() {
-            let ty = match (&p.ty, self_adt) {
+            let ty = match (&p.ty, &own) {
                 (Some(t), _) => {
                     let t = self.resolve_param_ty(t, mid, &gens, diags, p.mode);
                     if extern_c.is_some() && p.mode == ParamMode::Owned {
@@ -1891,9 +2106,7 @@ impl Globals {
                     }
                     t
                 }
-                (None, Some(a)) if p.name == "self" && i == 0 => {
-                    Ty::Adt(a, (0..impl_gens.len() as u32).map(Ty::Param).collect())
-                }
+                (None, Some((_, o))) if p.name == "self" && i == 0 => o.clone(),
                 (None, _) => {
                     diags.push(
                         Diag::error(p.span, format!("tham số `{}` thiếu kiểu", p.name))
@@ -1920,8 +2133,11 @@ impl Globals {
             .as_ref()
             .map(|t| self.resolve_ty(t, mid, &gens, diags))
             .unwrap_or(Ty::Unit);
-        let base = match self_adt {
-            Some(a) => format!("{}.{}", self.adts[a].display, f.name),
+        let base = match &own {
+            Some((a, o)) if impl_gens.is_empty() && !self.adts[*a].generics.is_empty() => {
+                format!("{}.{}", self.ty_name(o), f.name)
+            }
+            Some((a, _)) => format!("{}.{}", self.adts[*a].display, f.name),
             None => qual(self, mid, &f.name),
         };
         self.fns.push(FnDef {
@@ -1939,8 +2155,29 @@ impl Globals {
             is_test,
             export_python,
             unchecked,
+            aliases,
         });
         *self.self_ty.borrow_mut() = None;
+        self.alias.borrow_mut().clear();
         self.fns.len() - 1
+    }
+}
+
+/// Could the two type lists describe the same type? `Param` matches anything and an empty list
+/// is a wildcard (an `impl` for every instance of a generic type).
+fn args_overlap(a: &[Ty], b: &[Ty]) -> bool {
+    a.is_empty()
+        || b.is_empty()
+        || a.len() == b.len() && a.iter().zip(b).all(|(x, y)| ty_overlap(x, y))
+}
+
+fn ty_overlap(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Param(_), _) | (_, Ty::Param(_)) => true,
+        (Ty::Adt(x, xs), Ty::Adt(y, ys)) => x == y && args_overlap(xs, ys),
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && args_overlap(xs, ys),
+        (Ty::List(x), Ty::List(y)) | (Ty::Ptr(x), Ty::Ptr(y)) => ty_overlap(x, y),
+        (Ty::Dict(k, v), Ty::Dict(k2, v2)) => ty_overlap(k, k2) && ty_overlap(v, v2),
+        _ => a == b,
     }
 }
