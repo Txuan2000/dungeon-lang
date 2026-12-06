@@ -347,6 +347,14 @@ return {cname}({args}); }}
             .as_deref()
             .is_some_and(|n| n.starts_with("dng_random_") || n == "dng_proc_run")
     });
+    let net = program.funcs.iter().any(|f| {
+        f.extern_c
+            .as_deref()
+            .is_some_and(|n| n.starts_with("dng_net_"))
+    });
+    if net {
+        g.threads = true; // sockets are futures of the async executor
+    }
     if g.threads || os_random {
         out.push_str("#define DNG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
     }
@@ -355,6 +363,9 @@ return {cname}({args}); }}
     }
     if g.threads {
         out.push_str("#define DNG_THREADS 1\n");
+    }
+    if net {
+        out.push_str("#define DNG_NET 1\n");
     }
     if bt {
         out.push_str("#define DNG_BT 1\n");

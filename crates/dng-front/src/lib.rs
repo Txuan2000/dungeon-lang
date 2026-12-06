@@ -46,6 +46,7 @@ const PROCESS_SRC: &str = include_str!("../std/process.dng");
 const CRYPTO_SRC: &str = include_str!("../std/crypto.dng");
 const JSON_SRC: &str = include_str!("../std/json.dng");
 const MATH_SRC: &str = include_str!("../std/math.dng");
+const NET_SRC: &str = include_str!("../std/net.dng");
 
 fn std_src(name: &str) -> Option<&'static str> {
     match name {
@@ -61,6 +62,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "crypto" => Some(CRYPTO_SRC),
         "json" => Some(JSON_SRC),
         "math" => Some(MATH_SRC),
+        "net" => Some(NET_SRC),
         _ => None,
     }
 }
@@ -292,6 +294,9 @@ fn run_pipeline(
         .flat_map(|(_, m, _)| resolve::std_imports(m))
         .collect();
     imported.dedup();
+    if imported.iter().any(|n| n == "net") {
+        imported.push("task".into()); // std/net.dng imports std.task
+    }
     for name in imported {
         if mods
             .iter()

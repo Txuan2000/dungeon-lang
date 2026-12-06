@@ -260,6 +260,8 @@ pub struct Cx<'g> {
     ref_ctor: Option<NodeId>,
     /// the operand of the `await` being checked (`task.group` must be awaited right away)
     await_direct: Option<NodeId>,
+    /// `return f(..)` of a plain fn: the call whose `task.Task` result is handed to the caller (allowed for an `async fn` call).
+    ret_direct: Option<NodeId>,
     /// types that must be `Send` to enter a task group (`g.spawn(f(args))`)
     task_sends: Vec<(Ty, Span)>,
     /// argument types computed early to choose between overloaded trait methods
@@ -342,6 +344,7 @@ fn check_fn_in(
         clo_origin: HashMap::new(),
         ref_ctor: None,
         await_direct: None,
+        ret_direct: None,
         task_sends: vec![],
         pre: HashMap::new(),
     };
@@ -768,7 +771,9 @@ impl<'g> Cx<'g> {
             StmtKind::Return(v) => {
                 match v {
                     Some(x) => {
+                        self.ret_direct = Some(x.id);
                         let t = self.expr_want(x, &ret);
+                        self.ret_direct = None;
                         if !self.inf.unify(&ret, &t) {
                             let m = format!(
                                 "sai kiểu trả về: hàm trả `{}`, nhận `{}`",
@@ -967,10 +972,8 @@ impl<'g> Cx<'g> {
                         Ty::Never => self.reachable = false,
                         Ty::Task(_)
                             if match self.t.res.get(&x.id) {
-                                Some(Res::Call(CallRes::Fn { f, .. })) => {
-                                    self.g.fns[*f].decl.is_async
-                                }
-                                Some(Res::Call(CallRes::Sleep)) => true,
+                                // an `async fn` or a plain fn returning `task.Task` (`s.read(n)`)
+                                Some(Res::Call(CallRes::Fn { .. } | CallRes::Sleep)) => true,
                                 _ => false,
                             } =>
                         {
@@ -3320,6 +3323,7 @@ impl<'g> Cx<'g> {
         }
         if fd.decl.is_async
             && self.await_direct != Some(e.id) // `await f()` outside async: reported by the await
+            && self.ret_direct != Some(e.id) // `return f()`: a plain fn hands the task to its caller
             && !(self.g.fns[self.f].decl.is_async || !self.lambdas.is_empty())
         {
             self.err(

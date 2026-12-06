@@ -1,0 +1,69 @@
+import std.task
+import std.net
+
+# Máy chủ echo + 5 client trong một chương trình, một thread: mọi thao tác socket đều nhường cho task khác.
+
+async fn echo(s: net.Stream) -> int:
+    var total = 0
+    while true:
+        match await s.read(64):
+            Ok(data) =>
+                if data == "":
+                    break
+                match await s.write(data):
+                    Ok(n) => total += n
+                    Err(e) => break
+            Err(e) => break
+    s.close()
+    return total
+
+async fn serve(l: net.Listener, n: int) -> int:
+    var hs: list[task.Task[int]] = []
+    for i in range(0, n):
+        match await l.accept():
+            Ok(s) => hs.push(echo(s))
+            Err(e) => print(f"accept: {e.text()}")
+    var total = 0
+    for h in hs:
+        total += await h
+    return total
+
+async fn client(addr: str, id: int) -> str:
+    let msg = f"xin chào từ client {id}"
+    match await net.connect(addr):
+        Ok(s) =>
+            var sent = 0
+            match await s.write(msg):
+                Ok(n) => sent = n
+                Err(e) => return f"client {id}: write: {e.text()}"
+            var got = ""
+            while got.len() < msg.len():
+                match await s.read(7):
+                    Ok(part) =>
+                        if part == "":
+                            break
+                        got += part
+                    Err(e) => return f"client {id}: read: {e.text()}"
+            s.close()
+            return f"client {id} gửi {sent} byte, nhận: {got}"
+        Err(e) => return f"client {id}: connect: {e.text()}"
+
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Ok(l) =>
+            let addr = l.local_addr()
+            let server = serve(l, 5)
+            var cs: list[task.Task[str]] = []
+            for i in range(0, 5):
+                let a = addr
+                cs.push(client(a, i))
+            var lines: list[str] = []
+            for c in cs:
+                lines.push(await c)
+            lines.sort()
+            for line in lines:
+                print(line)
+            print(f"máy chủ đã echo {await server} byte")
+            l.close()
+        Err(e) => print(f"listen: {e.text()}")

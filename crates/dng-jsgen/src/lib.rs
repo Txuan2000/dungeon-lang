@@ -27,6 +27,15 @@ const JS_EXTERNS: &[&str] = &[
     "dng_os_arch",
     "dng_os_exe_path",
     "dng_proc_run",
+    "dng_net_listen",
+    "dng_net_local_addr",
+    "dng_net_accept",
+    "dng_net_connect",
+    "dng_net_connect_done",
+    "dng_net_read",
+    "dng_net_write",
+    "dng_net_close",
+    "dng_net_wait",
     "dng_fs_write_text",
     "dng_fs_exists",
     "dng_fs_is_dir",
@@ -106,7 +115,7 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
     }
     if p.tests.is_empty() && async_main {
         // a panic is a rejection that travels up the awaits to here; a detached task's is caught by the handler
-        out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === PANIC || stack_crash(e)) {\n    flush();\n    process.exit(process.exitCode || 101);\n  }\n  throw e;\n});\nmain().then(flush, (e) => {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n  flush();\n});\n");
+        out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === PANIC || stack_crash(e)) {\n    flush();\n    process.exit(process.exitCode || 101);\n  }\n  throw e;\n});\nmain().then(() => { flush(); net_shutdown(); }, (e) => {\n  net_shutdown();\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n  flush();\n});\n");
     } else {
         out.push_str("try {\n  main();\n} catch (e) {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n}\nflush();\n");
     }

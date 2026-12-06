@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: await f(...)
+import std.net
+
+async fn drain(s: net.Stream):
+    s.read(10)
+
+async fn main():
+    print("x")

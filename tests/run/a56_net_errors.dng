@@ -1,0 +1,50 @@
+import std.task
+import std.net
+
+# Lỗi và EOF của std.net: địa chỉ đang dùng, bên kia đóng (đọc ra ""), kết nối bị từ chối, địa chỉ sai.
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(f"listen: {e.text()}")
+        Ok(l) =>
+            let addr = l.local_addr()
+            match net.listen(addr):
+                Ok(l2) =>
+                    print("lẽ ra phải lỗi")
+                    l2.close()
+                Err(e) => print(f"nghe lại: {e.text()}")
+            let pending = net.connect(addr)
+            match await l.accept():
+                Ok(s) =>
+                    let w = await s.write("tạm biệt")
+                    s.close()
+                Err(e) => print(f"accept: {e.text()}")
+            match await pending:
+                Err(e) => print(f"connect: {e.text()}")
+                Ok(c) =>
+                    var all = ""
+                    var reads = 0
+                    while true:
+                        match await c.read(100):
+                            Ok(part) =>
+                                if part == "":
+                                    break
+                                all += part
+                                reads += 1
+                            Err(e) =>
+                                print(f"đọc: {e.text()}")
+                                break
+                    print(f"nhận '{all}' rồi EOF")
+                    c.close()
+            l.close()
+            match await net.connect(addr):
+                Ok(c) =>
+                    print("lẽ ra phải bị từ chối")
+                    c.close()
+                Err(e) =>
+                    match e:
+                        net.Error.ConnectionRefused => print("bị từ chối: " + e.text())
+                        _ => print("lỗi khác: " + e.text())
+    match await net.connect("không-có-cổng"):
+        Ok(c) => c.close()
+        Err(e) => print("địa chỉ sai: ok")

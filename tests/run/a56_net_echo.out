@@ -1,0 +1,6 @@
+client 0 gửi 23 byte, nhận: xin chào từ client 0
+client 1 gửi 23 byte, nhận: xin chào từ client 1
+client 2 gửi 23 byte, nhận: xin chào từ client 2
+client 3 gửi 23 byte, nhận: xin chào từ client 3
+client 4 gửi 23 byte, nhận: xin chào từ client 4
+máy chủ đã echo 115 byte
