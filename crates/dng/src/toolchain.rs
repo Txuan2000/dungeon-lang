@@ -76,7 +76,7 @@ const MARKER: &str = ".dng-sha256";
 
 /// `~/.dng`; when the home dir is unknown or not writable (empty containers, read-only HOME)
 /// `./.dng-cache` under the current directory. HOME is the only input, decided once per process.
-fn dng_home() -> Result<PathBuf, String> {
+pub(crate) fn dng_home() -> Result<PathBuf, String> {
     static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     HOME.get_or_init(|| {
         #[allow(deprecated)] // fixed on Windows since Rust 1.85; avoids a crate for one call

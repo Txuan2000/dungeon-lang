@@ -14,6 +14,8 @@ use std::error::Error;
 use std::ops::Range as ByteRange;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+mod nav;
+
 type ServerResult<T> = Result<T, Box<dyn Error>>;
 
 pub fn run() -> ServerResult<()> {
@@ -58,6 +60,11 @@ fn server_capabilities() -> ServerCapabilities {
             ..CompletionOptions::default()
         }),
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
+        references_provider: Some(lsp_types::OneOf::Left(true)),
+        rename_provider: Some(lsp_types::OneOf::Right(lsp_types::RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
         ..ServerCapabilities::default()
     }
 }
@@ -78,16 +85,82 @@ fn handle_request(
         }
         "textDocument/definition" => {
             let params = serde_json::from_value::<GotoDefinitionParams>(request.params.clone())?;
-            let found = documents
-                .get(&params.text_document_position_params.text_document.uri)
-                .and_then(|src| {
-                    definition(
-                        src,
-                        &params.text_document_position_params.text_document.uri,
-                        params.text_document_position_params.position,
-                    )
-                });
+            let pos = &params.text_document_position_params;
+            let found = documents.get(&pos.text_document.uri).and_then(|src| {
+                let ctx = nav::Ctx::new(documents, &pos.text_document.uri);
+                catch_unwind(AssertUnwindSafe(|| {
+                    nav::definition(&ctx, &pos.text_document.uri, src, pos.position)
+                }))
+                .ok()
+                .flatten()
+                .or_else(|| definition(src, &pos.text_document.uri, pos.position))
+            });
             serde_json::to_value(found)?
+        }
+        "textDocument/references" => {
+            let params =
+                serde_json::from_value::<lsp_types::ReferenceParams>(request.params.clone())?;
+            let pos = &params.text_document_position;
+            let found = documents.get(&pos.text_document.uri).map(|src| {
+                let ctx = nav::Ctx::new(documents, &pos.text_document.uri);
+                catch_unwind(AssertUnwindSafe(|| {
+                    nav::references(
+                        &ctx,
+                        &pos.text_document.uri,
+                        src,
+                        pos.position,
+                        params.context.include_declaration,
+                    )
+                }))
+                .unwrap_or_default()
+            });
+            serde_json::to_value(found)?
+        }
+        "textDocument/prepareRename" => {
+            let params = serde_json::from_value::<lsp_types::TextDocumentPositionParams>(
+                request.params.clone(),
+            )?;
+            let Some(src) = documents.get(&params.text_document.uri) else {
+                return send_error(connection, request.id, "tài liệu chưa mở".to_string());
+            };
+            let ctx = nav::Ctx::new(documents, &params.text_document.uri);
+            match catch_unwind(AssertUnwindSafe(|| {
+                nav::prepare_rename(&ctx, &params.text_document.uri, src, params.position)
+            })) {
+                Ok(Ok((range, placeholder))) => {
+                    serde_json::to_value(lsp_types::PrepareRenameResponse::RangeWithPlaceholder {
+                        range,
+                        placeholder,
+                    })?
+                }
+                Ok(Err(message)) => return send_error(connection, request.id, message),
+                Err(_) => {
+                    return send_error(connection, request.id, "lỗi nội bộ của dng".to_string())
+                }
+            }
+        }
+        "textDocument/rename" => {
+            let params = serde_json::from_value::<lsp_types::RenameParams>(request.params.clone())?;
+            let pos = &params.text_document_position;
+            let Some(src) = documents.get(&pos.text_document.uri) else {
+                return send_error(connection, request.id, "tài liệu chưa mở".to_string());
+            };
+            let ctx = nav::Ctx::new(documents, &pos.text_document.uri);
+            match catch_unwind(AssertUnwindSafe(|| {
+                nav::rename(
+                    &ctx,
+                    &pos.text_document.uri,
+                    src,
+                    pos.position,
+                    &params.new_name,
+                )
+            })) {
+                Ok(Ok(edit)) => serde_json::to_value(edit)?,
+                Ok(Err(message)) => return send_error(connection, request.id, message),
+                Err(_) => {
+                    return send_error(connection, request.id, "lỗi nội bộ của dng".to_string())
+                }
+            }
         }
         "textDocument/hover" => {
             let params = serde_json::from_value::<HoverParams>(request.params.clone())?;
@@ -106,7 +179,13 @@ fn handle_request(
             let params = serde_json::from_value::<CompletionParams>(request.params.clone())?;
             let items = documents
                 .get(&params.text_document_position.text_document.uri)
-                .map(|src| completions(src, params.text_document_position.position))
+                .map(|src| {
+                    completions(
+                        src,
+                        &params.text_document_position.text_document.uri,
+                        params.text_document_position.position,
+                    )
+                })
                 .unwrap_or_default();
             serde_json::to_value(CompletionResponse::Array(items))?
         }
@@ -684,8 +763,84 @@ fn is_word_char(ch: char) -> bool {
     ch == '_' || ch.is_alphanumeric()
 }
 
-fn completions(src: &str, position: Position) -> Vec<CompletionItem> {
+/// `recv.` / `recv.pa`: fields and methods of the receiver's type, or the members of a module /
+/// enum. The checker needs a complete expression, so a placeholder name is inserted after the
+/// dot; it reports the candidates at the `recv.name` expression. `None`: not after a dot, or the
+/// document does not analyse (the caller falls back to the generic list).
+fn member_completions(src: &str, uri: &Uri, offset: usize) -> Option<Vec<CompletionItem>> {
+    let before = &src[..offset];
+    let start = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, ch)| is_word_char(*ch))
+        .last()
+        .map_or(offset, |(i, _)| i);
+    if !src[..start].ends_with('.') {
+        return None;
+    }
+    let end = offset
+        + src[offset..]
+            .find(|ch| !is_word_char(ch))
+            .unwrap_or(src.len() - offset);
+    let mut patched = src.to_string();
+    let at = if start == end {
+        patched.insert_str(offset, "__dng__");
+        offset + "__dng__".len()
+    } else {
+        end
+    };
+    let mut source_map = SourceMap::default();
+    let file = source_map.add(uri.as_str().to_string(), patched);
+    let analysis = catch_unwind(AssertUnwindSafe(|| {
+        let headers = |h: &str| c_header(uri, h);
+        let modules = |n: &str| user_module(uri, n);
+        let loaders = dng_front::Loaders {
+            c_headers: Some(&headers),
+            modules: Some(&modules),
+        };
+        dng_front::analyze_with(&mut source_map, file, &host_target_info(), loaders)
+    }))
+    .ok()?;
+    let set = analysis
+        .members
+        .iter()
+        .find(|m| m.span.file == file && m.span.hi as usize == at)?;
+    Some(
+        set.items
+            .iter()
+            .map(|m| {
+                let kind = match m.kind {
+                    "field" => CompletionItemKind::FIELD,
+                    "method" => CompletionItemKind::METHOD,
+                    "function" => CompletionItemKind::FUNCTION,
+                    "struct" => CompletionItemKind::STRUCT,
+                    "enum" => CompletionItemKind::ENUM,
+                    "variant" => CompletionItemKind::ENUM_MEMBER,
+                    "const" => CompletionItemKind::CONSTANT,
+                    "trait" => CompletionItemKind::INTERFACE,
+                    _ => CompletionItemKind::TEXT,
+                };
+                completion(&m.label, kind, Some(&m.detail))
+            })
+            .collect(),
+    )
+}
+
+fn send_error(
+    connection: &Connection,
+    id: lsp_server::RequestId,
+    message: String,
+) -> ServerResult<()> {
+    let response = Response::new_err(id, lsp_server::ErrorCode::RequestFailed as i32, message);
+    connection.sender.send(Message::Response(response))?;
+    Ok(())
+}
+
+fn completions(src: &str, uri: &Uri, position: Position) -> Vec<CompletionItem> {
     let offset = position_to_offset(src, position);
+    if let Some(items) = member_completions(src, uri, offset) {
+        return items;
+    }
     if offset > 0 && src[..offset].ends_with('.') {
         return method_completions();
     }
