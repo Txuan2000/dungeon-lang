@@ -953,3 +953,70 @@ Chỉ phía người dùng gói. Không ký Ed25519, không Actions auto-merge (
   index (tin repo qua https); `dng publish`, tên chủ ↔ tài khoản GitHub chưa kiểm; `--index` chỉ dành cho `update`/`audit`, build dùng dng.toml.
 - **Việc của người duy trì registry (repo `dungeon-registry`):** tạo repo, nhánh `main`, thư mục `index/<chủ>/` và
   `advisories/<chủ>/`, host tarball ở https (vd. GitHub release), ghi sha256 của file tar.gz vào index.
+
+## LSP giai đoạn 5: member completion, references, rename, definition (06/12/2026)
+
+Code: `crates/dng/src/lsp.rs` (+ `lsp/nav.rs`), front end `dng-front` (`Analysis.refs`, `Analysis.members`).
+Test: `crates/dng/tests/lsp_features.rs` (JSON-RPC qua stdio, project tạm hai file). LSP vẫn offline và chỉ đọc:
+không chạy build script / script của c-dep (S15); `import c` chỉ dùng cache có sẵn như trước.
+
+### Nguồn dữ liệu: front end báo "tên này trỏ tới khai báo nào"
+- `analyze_with` trả thêm `refs: Vec<RefInfo { span, name, def, first, parent }>`. `def` là span khai báo
+  (định danh biểu tượng): `FnDecl.span` (hàm, method), span `struct`/`enum`/`trait`, span field / variant, span
+  chỗ gắn biến (`let`/`for`/mẫu/tham số/tham số lambda). `span` là đoạn chữ chứa tên; tên là lần xuất hiện
+  nguyên-từ đầu (`first`: khai báo, kiểu, đối số có tên) hoặc cuối (`a.b` → `b`). `parent`: enum đứng trước variant
+  (`Shape` của `Shape.Circle`).
+- Ghi tại chính chỗ checker đã phân giải tên (đã có cho hover): biến (`name_expr`, gán, gọi closure), `call_fn`
+  (hàm, method, hàm module), struct ctor, variant (biểu thức, gọi, mẫu), field, đối số có tên (`map_args`), kiểu
+  (`resolve_ty_in`, `impl X`, `impl Trait for`, bound `T: Trait`). `Globals.refs` là `RefCell<Option<..>>`: `None`
+  khi build bình thường (không tốn gì). Ghi cho mọi file đã nạp (không chỉ file chính); hàm generic ghi cả ở lượt
+  kiểm bound nên thân generic chưa dùng vẫn có ref.
+- `Analysis.members: Vec<MemberSet { span, items }>`: ở mỗi biểu thức `recv.name` của file chính, các ứng viên của
+  `recv`: struct → field + method (inherent, `impl Trait`, `impl Trait[Args]`), str/list/dict/... → `builtin_methods`
+  (chữ ký lấy từ `builtin_sig`, hoặc từ hàm `__str_m`/`__list_m` của prelude, in dạng `str.m(..)`), `module.` → hàm/
+  struct/enum/const của module, `Enum.` → variant + hàm không `self`. `detail` là chữ ký.
+
+### Tính năng
+- **Completion sau `.`**: chèn tên giữ chỗ `__dng__` ngay sau dấu chấm (nếu chưa gõ chữ nào) để biểu thức hợp lệ,
+  phân tích, lấy `MemberSet` có `span.hi` đúng chỗ. Tài liệu không phân tích được (lỗi cú pháp chỗ khác) → quay về
+  danh sách method tĩnh cũ.
+- **Project**: mọi `.dng` dưới thư mục module (`src/` của `dng.toml` gần nhất, nếu không thì thư mục của file;
+  bỏ `.`-folder, `target`, `node_modules`, tối đa 1000 file) mỗi file được phân tích như file chính; tài liệu đang
+  mở (chưa lưu) đè lên đĩa. Mỗi lần references/rename phân tích lại cả project (không cache).
+- **References / rename**: biểu tượng = `(file khai báo, span khai báo)`; kết quả = mọi `Occ` cùng khóa trong file
+  người dùng (không bao giờ vào std). Khai báo chưa dùng lấy từ duyệt AST (`collect_decls`).
+  Rename từ chối kèm thông báo: từ khóa, tên dựng sẵn (`print`, kiểu nguyên thủy, `Some`...), ký hiệu của std/prelude,
+  `self`, method của trait / `impl Trait for` (cần đổi cả trait và mọi impl), tên mới không hợp lệ / là từ khóa / đã
+  dùng trong phạm vi (biến: bất kỳ tên trùng trong hàm; hàm/kiểu: cùng file + prelude; field/method: cùng kiểu;
+  variant: cùng file), file trong project có lỗi cú pháp hoặc không nạp được import. Cuối cùng phân tích lại project
+  đã đổi tên: có lỗi mới → từ chối (bắt va chạm tên mà kiểm tĩnh bỏ sót).
+- **Definition**: theo `refs` của file hiện tại (đi qua module người dùng, sang std); `import util` / `import std.x`
+  nhảy vào file module; không có thì quay về tra cứu cú pháp trong file như cũ.
+- **std chỉ-đọc**: nguồn std nhúng trong binary được ghi một lần ra `~/.dng/std-src/<version>/<mod>.dng` (file
+  thật, đặt read-only) rồi trả `file://` đó. Chọn file thay vì tài liệu ảo (`dng-std:` + request riêng) vì mọi
+  editor mở được mà không cần phía client; không cần mạng. Không ghi được → định nghĩa trong std trả `null`.
+
+### Giới hạn (nợ)
+- shortcut: phân tích lại cả project mỗi request; project lớn (hàng trăm file) sẽ chậm, cần cache theo hash file.
+- Hình thức mở rộng chưa phủ: method gọi qua bound generic (`x.m()` với `x: T`) không ghi ref; đổi tên module / alias
+  `import` không hỗ trợ; trait method (xem trên); `const` của std; completion cho kiểu tham số generic `T` (chưa liệt
+  kê method của bound).
+- File khai báo trong thư mục con: `import a.b` được tìm từ thư mục module gốc (như compiler), nhưng chẩn đoán/hover
+  cũ vẫn tìm từ thư mục của file đang mở.
+- Ngoài phạm vi: format on save, code action, inlay hint.
+
+## Module Python: panic không rò (06/12/2026)
+
+- Panic trong `@export_python` (cùng thread) → `RuntimeError("panic: <msg>")` bằng `setjmp`/`longjmp`
+  (`dng_py_jmp`). `longjmp` không chạy drop nên mỗi hàm tới được từ một export (hoặc từ callback C, `dng_cb_jmp`) —
+  `cleanup_funcs` trong `dng-cgen` — đăng ký một `dng_frame` (`DNG_FR_ENTER` .. `DNG_FR_LEAVE`) chứa con trỏ tới các
+  local sở hữu (tham số, local bị IR drop, tạm đã chuyển đi được zero trước khi đọc) và một hàm `dng_fdN` drop chúng.
+- Đường panic (`dng_panic_at`) chép thông điệp trước, rồi `dng_fr_unwind(base)` drop mọi frame trên `base` (giá trị
+  `dng_fr_top` lúc vào export / callback) theo thứ tự ngược, rồi `longjmp`. Đối số đã đổi từ Python do wrapper sở hữu và
+  được drop ở nhãn `fail:`; hàm đích của export nhận bản sao nên frame của nó drop phần của nó, không trùng.
+- Backtrace debug (`DNG_BT`): wrapper Python giờ `DNG_BT_SAVE()` / `DNG_BT_RESTORE()` như wrapper callback, nên vòng
+  vẫn cân bằng sau mỗi panic bị bắt (hiện module Python không build với `DNG_BT`; macro rỗng).
+- Kiểm: `crates/dng-cgen/tests/python.rs` (`panic_unwind_*`: tuple/Option/struct/list/dict/str, phương thức, closure, vòng
+  lặp, đệ quy, control không unwind phải rò, `_dng_bt_depth() == 0`), `crates/dng-cgen/tests/run.rs`
+  (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dng,py}` (100k panic, debug + release, đếm bằng
+  `_dng_live_allocs()` do `DNG_ALLOC_CHECK=1 dng build --python` thêm vào module; chỉ để test).

@@ -48,6 +48,11 @@ work="$(mktemp -d)" # per-case logs, status files and build outputs
 case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
 seq_no=0
 
+# Warm-up, serial and without the per-case time limit: on a fresh machine the first build downloads zig and
+# builds its libc/compiler_rt caches; inside the parallel 60-second cases that timed out (Windows CI).
+"$dng" build tests/run/01_arithmetic.dng -o "$work/warm-dbg$exe" >/dev/null 2>&1
+"$dng" build --release tests/run/01_arithmetic.dng -o "$work/warm-rel$exe" >/dev/null 2>&1
+
 # pass/fail/warn print the case's verdict line and record it in the case's status file ($ST)
 pass() { echo "PASS $*"; echo P >>"$ST"; }
 fail() { echo "FAIL $*"; echo F >>"$ST"; }
@@ -174,6 +179,25 @@ t_python() {
     fi
 }
 
+# A panicking export called 100k times must not grow the Dungeon heap (debug and release builds).
+t_python_leak() {
+    local pybin="$1" pyext mode
+    pyext="$("$pybin" -c "import sys; print('pyd' if sys.platform=='win32' else 'so')")"
+    for mode in debug release; do
+        mkdir -p "$CASE.$mode"
+        local flag=""
+        [ "$mode" = release ] && flag="--release"
+        if run_dng build --python --alloc-check $flag tests/python/leak.dng -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
+            && "$pybin" tests/python/leak_check.py "$CASE.$mode" >"$CASE.o" 2>&1 \
+            && tr -d '\r' <"$CASE.o" | cmp -s - tests/python/leak_expected.out; then
+            pass "tests/python/leak ($mode)"
+        else
+            fail "tests/python/leak ($mode)"
+            tr -d '\r' <"$CASE.o" | diff -u tests/python/leak_expected.out - | head -n 20
+        fi
+    done
+}
+
 # --target js: every tests/run program that needs neither C nor threads must match its .out under node.
 t_js() {
     local file="$1"
@@ -254,6 +278,7 @@ done
 pybin="$(command -v python || command -v python3)"
 if [ -n "$pybin" ] && matches_filter "tests/python"; then
     spawn t_python "$pybin"
+    spawn t_python_leak "$pybin"
 elif [ -z "$pybin" ]; then
     spawn echo "SKIP tests/python (python not found)"
 fi

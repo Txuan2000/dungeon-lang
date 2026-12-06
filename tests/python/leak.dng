@@ -1,0 +1,17 @@
+struct Player:
+    name: str
+    tags: list[str]
+    score: Option[int]
+
+fn deep(s: owned str, k: int, n: int) -> int:
+    let t = s + "!"
+    if k == 0:
+        return t.len() + 10 / n
+    return deep(t, k - 1, n)
+
+@export_python
+fn crash(s: str, xs: list[str], d: dict[str, list[int]], t: (int, str), o: Option[str], p: Player, n: int) -> int:
+    var acc: list[str] = []
+    for x in xs:
+        acc.push(x + s)
+    return deep(s + t.1, 3, n) + acc.len() + d.len() + p.tags.len()
