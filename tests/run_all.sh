@@ -182,7 +182,7 @@ t_python_leak() {
         mkdir -p "$CASE.$mode"
         local flag=""
         [ "$mode" = release ] && flag="--release"
-        if DNG_ALLOC_CHECK=1 run_dng build --python $flag tests/python/leak.dng -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
+        if run_dng build --python --alloc-check $flag tests/python/leak.dng -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
             && "$pybin" tests/python/leak_check.py "$CASE.$mode" >"$CASE.o" 2>&1 \
             && tr -d '\r' <"$CASE.o" | cmp -s - tests/python/leak_expected.out; then
             pass "tests/python/leak ($mode)"
