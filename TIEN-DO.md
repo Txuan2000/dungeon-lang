@@ -3,7 +3,7 @@
 Cập nhật 04/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (04/12/2026): `cargo test --workspace` 368/368, `tests/run_all.sh` 356/356 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
+Đo lần cuối (07/12/2026, Windows tại máy): `cargo test --workspace` 437/437, `tests/run_all.sh` 424/424 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
 `examples/raylib_game` build và chạy trên windows-x64.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
@@ -13,9 +13,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | Giai đoạn | Trạng thái | Còn thiếu |
 | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5 chưa đạt ở nối chuỗi (29× C) và dict (2,7×) |
-| 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz/sanitizer có job CI) | CI trên GitHub (repo riêng `Txuan2000/dungeon-lang`): **xanh toàn bộ 11/11 job** (06/12/2026), gồm `repro` và `repro-compare` (binary build trên Linux và Windows giống từng byte) |
+| 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz/sanitizer có job CI) | CI trên GitHub (repo riêng `Txuan2000/dungeon-lang`): đã xanh toàn bộ (06/12/2026); từ 07/12/2026 **chỉ chạy tay** (hết phút Actions) — kiểm chứng tại máy, chỉ Windows; Linux còn một lỗi đã biết (xem giới hạn) |
 | 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: chưa phát hành, stdlib còn tối thiểu. Hoàn thiện = std cốt lõi + phát hành `0.1.0-alpha` (bước 4.H trong kế hoạch). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
-| 5 — Trải nghiệm | Có F10 (`@export_python`, mốc: Python gọi hàm Dungeon), F11 (`dng lsp` + extension VS Code), N7, S15, S17 (`std.random`, `std.crypto`) | async/await (F16), registry (S12), `dng audit` (S13) |
+| 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dng lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dng update`), S13 (`dng audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
 | 6 — Mở rộng | Có F12 (Windows/macOS/wasm32 nhờ zig); crate `dng-jsgen` (F17, S18) và `dng-opt` (F18) xong nhưng **chưa nối vào CLI** | Nối `--target js` + bật tối ưu ở `--release`; Rust/Python/C++ (F13, S9); mốc build giống từng byte trên host Linux và Windows |
 
 ## Đã làm được
@@ -35,6 +35,13 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **05/12/2026:** build tái lập không phụ thuộc cách gõ đường dẫn (vị trí panic dùng đường dẫn tương đối so với
   gốc project hoặc thư mục file chính); `std.process` (`run`, `run_timeout`, không qua shell, từ chối `.bat`/`.cmd`
   trên Windows), `os.exe_path()`; script build có `build.run` khi được cấp `[permissions.x] run = [...]`.
+- **06–07/12/2026 (MVP giai đoạn 5):** backtrace hàm khi panic (debug); trait có tham số kiểu đủ (method mặc định,
+  bound trên tham số trait, `impl Trait for W[int]`); panic trong module Python không rò (đã chứng minh 100 000 lần);
+  `fs.rename` nguyên tử trên Windows; tìm `dng.toml` ở thư mục cha; thông báo lỗi `sort`/`contains` rõ; cú pháp tự
+  thêm đã ghi vào đặc tả; LSP giai đoạn 5; gói Dungeon (`[deps]` path/git/registry, `dng.lock`, cache niêm phong,
+  `dng update`, `dng audit`, repo chỉ mục `Txuan2000/dungeon-registry`); `async`/`await` (máy trạng thái, executor một
+  thread, `task.group`, `task.sleep_ms`, Promise ở JS) và `std.net` (TCP, 1000 kết nối trên một thread);
+  `run_all.sh` chạy song song.
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -50,24 +57,32 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | Tham chiếu trong `ref struct`: chỉ tạo bằng `let` bất biến từ lời gọi `-> ref`, field chỉ đọc, không trả về/không `inout` | Luật an toàn tối thiểu | 5 |
-| Trait có tham số kiểu: chưa có method mặc định, bound trên tham số trait, `impl` cho kiểu cụ thể `W[int]` | — | 5 |
-| `to_upper`/`to_lower` chỉ Latin/Hy Lạp/Kirin 1-1 (`ß` giữ nguyên); chỉ có `xs.join(sep)`; lỗi `sort` trên kiểu không Ord nhắc tên nội bộ `__list_sort` | — | 5 |
+| `to_upper`/`to_lower` chỉ Latin/Hy Lạp/Kirin 1-1 (`ß` giữ nguyên); chỉ có `xs.join(sep)` | — | 5 |
 
 **Thread / runtime**
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Panic trong module Python thành `RuntimeError` nhưng giá trị của lời gọi bị hủy giữa chừng bị rò | longjmp không chạy drop | 5 |
 | Module Python mới thử trên CPython 3.14, chưa thử bản 3.8–3.13 thật | Chỉ dùng API có trong stable ABI từ 3.2 | 5 |
 | Hiệu năng dict: dictcount ~1,70–1,79× C (mục tiêu ≤ 1,7×) sau khi `d[k] op= v` chỉ tra băm 1 lần; còn `if d.contains(k): d[k] += 1` tra 2 lần | Gộp `contains` + truy cập cùng khóa ở `dng-opt` | 6 |
 | `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
 | `std.process`: trên Windows tiến trình con thừa kế mọi handle thừa kế được (không chỉ hai đầu pipe); timeout chỉ kill tiến trình con, không kill cháu; `build.run` trong script: khi script quá giờ, tiến trình con có thể sống tiếp trên POSIX (Windows đã có Job Object); mã POSIX mới kiểm biên dịch chéo, chưa chạy trên Linux/macOS thật | Ghi `shortcut:` trong code | 5 |
-| Gốc project = thư mục hiện tại; `dng` chưa tự tìm `dng.toml` ở thư mục cha | Chạy `dng` từ gốc project | 5 |
-| Panic không có backtrace tên hàm; panic trong module Python không có vị trí | — | 5 |
-| `std.fs.rename` trên Windows xóa đích trước (không nguyên tử); `remove` chỉ file/thư mục rỗng; `std.fs` trả `Result[bool, …]` vì chưa có Result rỗng | — | 5 |
+| Backtrace: chỉ bản debug; thread con chỉ in stack của nó; module Python và script build không có backtrace; callback do C gọi in `gọi từ` không vị trí; sau khi task tiếp tục từ `await` chỉ thấy hàm của task | Vòng 64 khung mỗi thread | 6 |
+| `std.fs`: `remove` chỉ file/thư mục rỗng; `std.fs` trả `Result[bool, …]` vì chưa có Result rỗng | — | 5 |
 | Chưa chạy chương trình stdin/args/fs trên runtime wasi thật | Chỉ kiểm build | 6 |
 | Raylib macOS chưa có bảng (cần Cocoa, không thử được) | Linux đã chạy qua `linux-x64-gnu` + `[host-deps]` | 6 |
 | Script build: không giới hạn bộ nhớ trên macOS | Thời gian có giới hạn | 6 |
+
+**Giai đoạn 5 — nợ từ MVP (cắt theo quyết định 06/12/2026)**
+
+| Hạng mục | Nợ | Xử lý |
+| --- | --- | --- |
+| Async | **An toàn:** giá trị `fn` mượn tạo trước một `await` trong cùng danh sách đối số có thể treo; chưa có IOCP/epoll/kqueue (mỗi vòng quét mọi socket chờ); panic trong task dừng cả chương trình, task anh em không bị hủy; chưa dùng chung `std.thread` với async; chưa có closure/trait async; task tách rời bị bỏ khi `main` xong | Đợt trả nợ kế tiếp (an toàn, IOCP, hủy lan truyền); còn lại 6 |
+| `std.net` | DNS trong C đồng bộ; chưa TLS/UDP/timeout từng thao tác; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure; Windows < 19041: `WSAPoll` không báo connect thất bại | 6 |
+| Gói | Gói chưa dùng được `[c-deps]`, gói git chưa có `[build] script`; dep gián tiếp có script phải khai lại ở `[deps]` gốc; LSP không kiểm hash cache; file chỉ mục chưa cache; chưa `dng publish`, chữ ký Ed25519, Actions tự kiểm/tự merge, kiểm `@chủ` ↔ tài khoản GitHub | 6 |
+| LSP | Phân tích lại cả project mỗi lần tìm tham chiếu/đổi tên (chưa cache); method qua bound generic không có tham chiếu/gợi ý; chưa đổi tên module/alias `import`; kiểm "tên đã có" thận trọng; chưa format khi lưu, code action, inlay hint | 6 |
+| Linux | Build có gói phụ thuộc không tái lập khi đổi thư mục trên Linux (test `reproducible_with_a_dep_and_panic_location_is_package_relative` hỏng trên CI Linux, đạt trên Windows) | Khi quay lại Linux |
+| CI | Chạy tay (hết phút Actions); kiểm chứng tại máy, chỉ Windows | Khi có phút |
 
 **FFI C**
 
@@ -90,7 +105,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | N5 sau đợt L1 (`bench/run.sh`, Windows, best-of-7): nbody 0,97×, sieve 1,12×, fib 1,42×, dict 1,68×, nối chuỗi ~1,7× so với C | Chi phí còn lại chủ yếu là kiểm tràn số/biên (bắt buộc theo S2/S3) | 6 (tối ưu IR bỏ kiểm khi chứng minh được) |
 | `git =` chỉ hỗ trợ github.com, gitlab.com, codeberg.org, git.sr.ht qua archive | Host khác báo lỗi rõ | 5 |
 | S20: kênh báo lỗi riêng tư | `SECURITY.md` còn `<email bảo mật — điền sau>` | Ngay (người dùng cung cấp email) |
-| `dng add <gói>` | Chỉ có danh mục C dep (`raylib`, `sqlite`); gói Dungeon cần registry | 5 |
+| `dng add <gói>` | Chỉ có danh mục C dep (`raylib`, `sqlite`); gói Dungeon khai báo tay trong `[deps]` | 6 |
 | Cú pháp tự thêm ngoài đặc tả | `const` (chỉ binding), `array[T, N]`, `@c_type/@c_partial/@c_union/@c_varargs`, `@test`, `assert`, `p.cast[U]()`, `null_ptr()` | Đưa vào đặc tả nếu giữ |
 
 
