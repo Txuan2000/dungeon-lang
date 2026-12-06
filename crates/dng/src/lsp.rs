@@ -283,7 +283,12 @@ fn c_header(uri: &Uri, header: &str) -> Result<String, String> {
 
 fn user_module(uri: &Uri, name: &str) -> Result<(String, String), String> {
     let path = uri_path(uri).ok_or("`import` module chỉ hỗ trợ file trên đĩa")?;
-    crate::load_user_module(path.parent().unwrap_or(&path), name)
+    let dir = path.parent().unwrap_or(&path);
+    // S15: packages come from path deps and the cache only; nothing is downloaded or run here.
+    match crate::pkg::offline_packages(&path) {
+        Ok(pkgs) => crate::load_user_module(dir, &pkgs, name),
+        Err(e) => crate::load_user_module(dir, &[], name).map_err(|l| format!("{l} ({e})")),
+    }
 }
 
 /// `file:///d%3A/x/a.dng` → `d:/x/a.dng` (absolute local path).

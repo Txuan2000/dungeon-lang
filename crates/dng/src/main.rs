@@ -3,6 +3,8 @@
 mod cdeps;
 mod doc;
 mod lsp;
+mod pkg;
+mod registry;
 mod release;
 mod script;
 mod toolchain;
@@ -137,6 +139,8 @@ cách dùng:
   dng doc [--out thư mục]                           sinh tài liệu Markdown của thư viện chuẩn
   dng add <tên>                                   thêm C dep có sẵn (raylib, sqlite)
   dng emit-c [file.dng] [--release] [--target X]    in mã C sinh ra
+  dng update [@chủ/tên] [--index URL]               giải lại phiên bản registry (mới nhất thỏa mãn), ghi dng.lock
+  dng audit [--offline] [--index URL]               tra advisories của gói trong dng.lock (exit 1 nếu có)
   dng new <tên>                                     tạo project mới
   dng lsp                                           chạy language server qua stdio
   dng targets                                       liệt kê target
@@ -301,9 +305,29 @@ fn c_setup(base: &Path, manifest: Option<&Manifest>) -> Result<(CEnv, Vec<Resolv
 }
 
 /// `import a.b` -> `<dir>/a/b.dng` (dir = folder of the main file; `src/` in project mode).
-pub(crate) fn load_user_module(dir: &Path, name: &str) -> Result<(String, String), String> {
-    let path = dir.join(format!("{}.dng", name.replace('.', "/")));
-    let shown = path.display().to_string();
+/// When `a` is a `[deps]` package it is `<pkg>/src/b.dng` instead (`import a` = `src/lib.dng`),
+/// shown as `a/src/b.dng`; a project module of the same name is an error.
+pub(crate) fn load_user_module(
+    dir: &Path,
+    pkgs: &[pkg::Package],
+    name: &str,
+) -> Result<(String, String), String> {
+    let segs: Vec<&str> = name.split('.').collect();
+    let (shown, path) = match pkgs.iter().find(|p| p.name == segs[0]) {
+        Some(p) => {
+            if dir.join(format!("{}.dng", segs[0])).is_file() || dir.join(segs[0]).is_dir() {
+                return Err(format!(
+                    "`{}` trùng tên với gói trong [deps]: đổi tên module của project",
+                    segs[0]
+                ));
+            }
+            pkg::module_file(p, &segs[1..])
+        }
+        None => {
+            let path = dir.join(format!("{}.dng", name.replace('.', "/")));
+            (path.display().to_string(), path)
+        }
+    };
     match std::fs::read_to_string(&path) {
         Ok(src) => Ok((shown, src)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -313,16 +337,30 @@ pub(crate) fn load_user_module(dir: &Path, name: &str) -> Result<(String, String
     }
 }
 
+/// Fetches + verifies the `[deps]` packages (S10; updates dng.lock).
+fn pkg_setup(input: &Input) -> Result<Vec<pkg::Package>, String> {
+    let Some(m) = &input.manifest else {
+        return Ok(vec![]);
+    };
+    let base = std::path::absolute(input.base.join("."))
+        .map_err(|e| format!("không xác định được {}: {e}", input.base.display()))?;
+    pkg::resolve(m, &base, false)
+}
+
+/// S6: (what, number of `unsafe:` blocks) for the project and each package.
+type UnsafeCounts = Vec<(String, usize)>;
+
 /// Front end (+ IR validation). Prints diagnostics; Err(None) means errors were already reported.
 /// `tests`: `dng test` mode. `python`: `dng build --python` mode. `deny_unsafe`: every `unsafe:` block is an error (S6).
 fn front(
     input: &Input,
     target: &Target,
     env: &CEnv,
+    pkgs: &[pkg::Package],
     tests: bool,
     python: bool,
     deny_unsafe: bool,
-) -> Result<dng_front::Output, Option<String>> {
+) -> Result<(dng_front::Output, UnsafeCounts), Option<String>> {
     let mut sm = SourceMap {
         loc_root: input.base.clone(),
         ..Default::default()
@@ -338,7 +376,7 @@ fn front(
         .parent()
         .unwrap_or(Path::new(""))
         .to_path_buf();
-    let modules: dng_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, n);
+    let modules: dng_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, pkgs, n);
     let mode = if tests {
         dng_front::Mode::Tests
     } else if python {
@@ -377,7 +415,21 @@ fn front(
                     errs.join("\n  ")
                 )));
             }
-            Ok(out)
+            // S6: `unsafe:` blocks of the project, then of each package (files are named `<pkg>/src/...`).
+            let mut counts = vec![(input.name.clone(), 0)];
+            counts.extend(pkgs.iter().map(|p| (format!("gói {}", p.name), 0)));
+            for span in &out.unsafe_blocks {
+                let file = &sm.get(span.file).name;
+                let i = pkgs
+                    .iter()
+                    .position(|p| {
+                        file.strip_prefix(&p.name)
+                            .is_some_and(|r| r.starts_with("/src/"))
+                    })
+                    .map_or(0, |i| i + 1);
+                counts[i].1 += 1;
+            }
+            Ok((out, counts))
         }
         Err(diags) => {
             for d in &diags {
@@ -481,7 +533,8 @@ fn main() -> ExitCode {
             [name] => add_cmd(name).map_or_else(fail, |_| ExitCode::SUCCESS),
             _ => fail("cách dùng: dng add <tên>"),
         },
-        "audit" => unsupported(cmd, 5),
+        "update" => registry_cmd(rest, false).unwrap_or_else(fail),
+        "audit" => registry_cmd(rest, true).unwrap_or_else(fail),
         "self-update" => match rest {
             [] => toolchain::self_update(false).map_or_else(fail, |_| ExitCode::SUCCESS),
             [f] if f == "--check" => {
@@ -500,9 +553,73 @@ fn main() -> ExitCode {
     }
 }
 
-fn unsupported(cmd: &str, stage: u32) -> ExitCode {
-    eprintln!("lỗi: `dng {cmd}` chưa hỗ trợ (giai đoạn {stage})");
-    ExitCode::from(2)
+/// `dng update [@o/n] [--index URL]` / `dng audit [--offline] [--index URL]` for the project in the
+/// current directory. Neither builds nor runs project code.
+fn registry_cmd(args: &[String], audit: bool) -> Result<ExitCode, String> {
+    let (mut index, mut offline, mut name) = (None, false, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--index" => index = Some(it.next().ok_or("`--index` cần một URL")?.clone()),
+            "--offline" if audit => offline = true,
+            n if !audit && n.starts_with('@') && name.is_none() => name = Some(n.to_string()),
+            _ => {
+                return Err(if audit {
+                    "cách dùng: dng audit [--offline] [--index URL]".into()
+                } else {
+                    "cách dùng: dng update [@chủ/tên] [--index URL]".into()
+                })
+            }
+        }
+    }
+    let text = std::fs::read_to_string("dng.toml").map_err(|_| {
+        "không thấy dng.toml trong thư mục hiện tại (tạo project bằng `dng new`)".to_string()
+    })?;
+    let mut m = cdeps::parse_manifest(&text, host_target()?.os)?;
+    if index.is_some() {
+        m.registry_index = index;
+    }
+    let root = std::path::absolute(".").map_err(|e| e.to_string())?;
+    if audit {
+        return Ok(if registry::audit(&root, &m, offline)? > 0 {
+            ExitCode::from(1)
+        } else {
+            ExitCode::SUCCESS
+        });
+    }
+    let lock = |r: &Path| {
+        let t = std::fs::read_to_string(r.join("dng.lock")).unwrap_or_default();
+        cdeps::parse_lock_versions(&t)
+    };
+    let before = lock(&root)?;
+    if let Some(n) = &name {
+        if !before.contains_key(n) {
+            return Err(format!(
+                "`{n}` không có trong dng.lock (chưa phải gói registry đã khóa)"
+            ));
+        }
+    }
+    let unlock = name.as_deref().map_or(pkg::Unlock::All, pkg::Unlock::One);
+    pkg::resolve_with(&m, &root, false, unlock)?;
+    let after = lock(&root)?;
+    let mut changed = false;
+    for (n, v) in &after {
+        match before.get(n) {
+            Some(b) if b == v => {}
+            Some(b) => {
+                changed = true;
+                println!("cập nhật {n}: {b} -> {v}");
+            }
+            None => {
+                changed = true;
+                println!("thêm {n} {v}");
+            }
+        }
+    }
+    if !changed {
+        println!("không có gì để cập nhật");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Err(None) = diagnostics already printed.
@@ -561,8 +678,10 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             "tên module Python `{module}` không hợp lệ (chỉ chữ ASCII, số, `_`, không bắt đầu bằng số)"
         )));
     }
+    let pkgs = pkg_setup(&input)?;
     let (env, deps) = c_setup(&input.base, input.manifest.as_ref())?;
-    let mut fe = front(&input, target, &env, false, o.python, o.deny_unsafe)?;
+    let (mut fe, unsafe_counts) =
+        front(&input, target, &env, &pkgs, false, o.python, o.deny_unsafe)?;
     if cmd == "check" {
         return Ok(ExitCode::SUCCESS);
     }
@@ -607,9 +726,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         print!("{c}");
         return Ok(ExitCode::SUCCESS);
     }
-    let n = fe.unsafe_blocks.len();
-    if n > 0 {
-        eprintln!("unsafe: {n} khối trong {}", input.name);
+    for (what, n) in unsafe_counts.iter().filter(|(_, n)| *n > 0) {
+        eprintln!("unsafe: {n} khối trong {what}");
     }
     let out = out_path(&o, &input, target);
     if o.clif && o.release {
@@ -704,8 +822,9 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         cdeps::check_host_deps(m, target.name, target.name)?;
     }
+    let pkgs = pkg_setup(&input)?;
     let (env, deps) = c_setup(&input.base, input.manifest.as_ref())?;
-    let fe = front(&input, target, &env, true, false, false)?;
+    let (fe, _) = front(&input, target, &env, &pkgs, true, false, false)?;
     let c = dng_cgen::emit_c_debug(&fe.program);
     let ext = if target.os == "windows" { ".exe" } else { "" };
     let out = Path::new("build")

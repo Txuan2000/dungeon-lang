@@ -889,6 +889,71 @@ lib_dirs = ["/usr/lib"]      # -L
 - Test: `crates/dng/tests/backtrace.rs` (lồng nhau, đệ quy gộp, đệ quy 10000 tầng, > 20 frame khác nhau, closure,
   early return/`?`/break, thread, release không in), `tests/panic/66,67`, `tests/test_cmd/mixed.expected` (thêm dòng `trong`).
 
+## Gói Dungeon (5.4)
+
+Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dng audit` làm ở đợt sau (mã đã chừa chỗ: `PkgSource` thêm biến thể, `dng.lock` đã có mục `[deps.*]`).
+
+- **Khai báo:** `util = { path = "../util" }` (tương đối so với thư mục `dng.toml` khai báo nó) hoặc
+  `util = { git = "https://github.com/o/r", tag = "v1.2.0" }` (cùng 4 host và cùng cách ra URL tarball như `[c-deps]`;
+  `sha256` ghim tùy chọn). `util = "1.2"` (registry) → lỗi rõ. Tên gói: chữ/số/`_`/`-`, không được là `src`.
+- **Gói:** thư mục có `dng.toml` (`[package] name` phải bằng khóa trong `[deps]`, `version`) và `src/`.
+- **Ánh xạ module** (một không gian tên toàn cục): `import util` → `src/lib.dng`; `import util.parse` →
+  `src/parse.dng`; `import util.a.b` → `src/a/b.dng`. Trong gói, module anh em cũng import bằng tên đầy đủ
+  (`import util.parse`), module của gói phụ thuộc bằng tên gói đó. Module của project trùng tên gói → lỗi.
+- **Bắc cầu:** `[deps]` của gói được giải tiếp (BFS). Cùng tên nhưng khác nguồn (thư mục path khác, hoặc URL/tag khác)
+  → lỗi "hai nguồn khác nhau" (chưa có MVS). Gói từ git chỉ được phụ thuộc gói git.
+- **`dng.lock`:** mục `[deps.<tên>]` `url` + `sha256` (chỉ gói git, gồm cả gián tiếp), cạnh `[c-deps.*]`; mỗi bên giữ nguyên
+  phần của bên kia khi ghi. Lần đầu: cảnh báo TOFU rồi ghi. Tải về sai hash → lỗi cứng trước khi giải nén.
+- **Cache:** `~/.dng/cache/pkg/<sha256-của-archive>/`, giải nén an toàn (dùng `toolchain::extract`: không `..`, symlink),
+  rồi "niêm phong": file `.dng-tree-sha256` (hash cả cây) + chỉ đọc (unix: cả thư mục). **Mỗi lần build** hash lại cây và
+  so với dấu; lệch → lỗi cứng. Không có thư mục gói trong project. Không giới hạn kích thước (c-deps cũng không có).
+- **S11:** gói có `[build] script` hoặc `[c-deps]` có `script` cần `[permissions.<gói>]` ở project GỐC (gói không tự cấp:
+  `[permissions]`/`[host-deps]` trong dng.toml của gói là lỗi); quyền thừa cho gói không có script cũng lỗi. Có quyền:
+  script `[build]` của gói path chạy bằng đúng sandbox của c-dep. `shortcut:` gói git có script, và mọi `[c-deps]` bên trong
+  gói → lỗi "chưa hỗ trợ". Gói gián tiếp có script: khai báo lại nó trong `[deps]` của gốc để cấp quyền.
+- **S6:** `dng build` in `unsafe: N khối trong <file chính>` (project) và `unsafe: N khối trong gói <tên>` (mỗi gói N>0);
+  `--deny-unsafe` áp dụng cho cả gói (lỗi trỏ vào `<gói>/src/...`).
+- **Tái lập:** file của gói có tên ảo `<gói>/src/<đường dẫn trong gói>` (diag và vị trí panic), không có đường dẫn cache/máy.
+  Test: build 2 lần, từ thư mục con, và ở thư mục khác → binary giống từng byte.
+- **LSP (S15):** `pkg::offline_packages`: gói path và gói git đã có trong cache (qua dng.lock); không tải, không chạy script,
+  không ghi lock, không kiểm hash cache. Chưa tải → diag "chưa được tải".
+- **Giới hạn:** mở trực tiếp file của gói như một project riêng thì `import util.x` (tên chính nó) chưa phân giải được;
+  tên file gói trong diag là tên ảo (không bấm mở được).
+
+### Registry và `dng audit` (5.4, phần 2)
+
+Chỉ phía người dùng gói. Không ký Ed25519, không Actions auto-merge (hoãn theo bảng MVP 06/12).
+
+- **Index tĩnh** (một repo GitHub, đọc qua HTTP; mặc định `https://raw.githubusercontent.com/Txuan2000/dungeon-registry/main/`,
+  đổi bằng `[registry] index = "https://…/"` trong dng.toml gốc; chỉ https, riêng loopback cho phép http để test):
+  - `index/<chủ>/<tên>.json`: `{"versions":[{"version":"1.2.0","url":"https://…tar.gz","sha256":"<64 hex của file tar.gz>",
+    "deps":{"@chủ/tên":"^1"},"yanked":false}]}`. `deps` chỉ gồm gói registry và phải trùng `[deps]` trong dng.toml của tarball
+    (lệch → lỗi). Tarball: một thư mục gốc, bên trong `dng.toml` (`[package] name` = phần `tên`, `version`) và `src/`.
+  - `advisories/<chủ>/<tên>.json`: `{"advisories":[{"id","summary","severity","affected":["<1.2.0"],"fixed":"1.2.0"}]}`
+    (`affected`: danh sách khoảng phiên bản, trúng khi một khoảng khớp). `advisories/git.json`: cùng dạng, mỗi mục có thêm
+    `"url"` = url tarball trong dng.lock của gói git (khớp url thì báo). 404 = không có advisory.
+- **Khai báo:** `"@chủ/tên" = "^1.2"`; dạng yêu cầu: `^1.2`, `1.2` (= `^1.2`), `~1.2`, `=1.2.3`, `>=1.2, <2` (phiên bản
+  `x.y.z` số thuần, không pre-release). Tên module khi import là phần `tên`. Tên trần (`json = "1.2"`) vẫn lỗi.
+- **MVS:** mỗi vòng gom yêu cầu của gốc, của gói path và của các phiên bản registry đang chọn (chỉ phần đến được), mỗi gói lấy
+  phiên bản THẤP NHẤT thỏa mọi yêu cầu, lặp tới khi ổn định (tối đa 64 vòng). Phiên bản yanked bị bỏ qua trừ khi đã khóa trong
+  dng.lock và còn thỏa. Không có phiên bản nào → lỗi "xung đột phiên bản" liệt kê từng yêu cầu và bên yêu cầu
+  (`project`, `@a/b 1.0.0`) cùng các phiên bản index có. Gói path được phụ thuộc gói registry; gói git thì không; gói registry
+  chỉ phụ thuộc gói registry. Hai gói cùng tên module → lỗi.
+- **Tải và khóa:** tarball (https) kiểm sha256 của index TRƯỚC khi giải nén, niêm phong vào `~/.dng/cache/pkg/<sha256>/` như gói git.
+  dng.lock: `[deps."@chủ/tên"]` `version`, `url`, `sha256`. Build thường dùng bản khóa nếu còn thỏa yêu cầu (không đụng mạng
+  khi cache có; deps lấy từ dng.toml trong cache); không bao giờ nâng phiên bản đã khóa.
+- **`dng update [@chủ/tên] [--index URL]`:** bỏ khóa (một gói hoặc tất cả) và chọn phiên bản MỚI NHẤT thỏa yêu cầu (khác build
+  thường, nhưng vẫn chung ràng buộc của cả đồ thị); ghi lại dng.lock, in `cập nhật <gói>: a -> b`. Không chạy script gói.
+- **`dng audit [--offline] [--index URL]`:** chỉ đọc dng.toml + dng.lock, không build, không chạy mã project. In mỗi khớp:
+  `<id> [<severity>] <gói> <phiên bản>: <summary> (sửa ở: <fixed>)`, cuối cùng `audit: N lỗ hổng trong M gói` (exit 1) hoặc
+  `audit: không có lỗ hổng (M gói đã kiểm)` (exit 0). Online ghi advisories vào `~/.dng/cache/advisories/`; `--offline` đọc
+  cache (thiếu → cảnh báo, không tính là khớp).
+- **LSP:** `offline_packages` giải gói registry từ dng.lock + cache, không mạng; chưa tải → "chưa được tải".
+- **Giới hạn:** index không được cache (mỗi lần cần chọn phiên bản mới thì tải lại file index của gói đó); không ký/xác thực
+  index (tin repo qua https); `dng publish`, tên chủ ↔ tài khoản GitHub chưa kiểm; `--index` chỉ dành cho `update`/`audit`, build dùng dng.toml.
+- **Việc của người duy trì registry (repo `dungeon-registry`):** tạo repo, nhánh `main`, thư mục `index/<chủ>/` và
+  `advisories/<chủ>/`, host tarball ở https (vd. GitHub release), ghi sha256 của file tar.gz vào index.
+
 ## LSP giai đoạn 5: member completion, references, rename, definition (06/12/2026)
 
 Code: `crates/dng/src/lsp.rs` (+ `lsp/nav.rs`), front end `dng-front` (`Analysis.refs`, `Analysis.members`).

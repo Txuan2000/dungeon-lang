@@ -170,7 +170,7 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
         dist.size / 1_000_000
     );
     let archive = tmp.join("archive");
-    let actual = download(dist.url, &archive, Some(dist.size))?;
+    let actual = download(dist.url, &archive, Some(dist.size), true)?;
     // S10: verify BEFORE extracting anything.
     if actual != dist.sha256 {
         return Err(format!(
@@ -227,9 +227,9 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// Streams `url` (https only) into `dest`; returns the SHA-256 hex of the bytes.
-fn download(url: &str, dest: &Path, size: Option<u64>) -> Result<String, String> {
+fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Result<String, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
+        .https_only(https_only)
         .build()
         .into();
     let mut resp = agent
@@ -268,26 +268,99 @@ pub fn src_cache_dir(sha256: &str) -> Result<PathBuf, String> {
     Ok(dng_home()?.join("cache").join("src").join(sha256))
 }
 
+/// `~/.dng/cache/pkg/<sha256>`: extracted Dungeon package (may not exist yet).
+pub fn pkg_cache_dir(sha256: &str) -> Result<PathBuf, String> {
+    Ok(dng_home()?.join("cache").join("pkg").join(sha256))
+}
+
 /// Downloads a c-dep archive, checks it against `expected` BEFORE extracting (S10), and
 /// extracts it (single top-level dir stripped). Returns (source dir, actual sha256).
 pub fn fetch_source(url: &str, expected: Option<&str>) -> Result<(PathBuf, String), String> {
+    let root = dng_home()?.join("cache").join("src");
+    fetch_archive(&root, url, expected, true, None)
+}
+
+/// Same for a Dungeon package, into `~/.dng/cache/pkg/<sha256>`; the tree is sealed (hash marker +
+/// read-only) before it appears in the cache.
+pub fn fetch_package(url: &str, expected: Option<&str>) -> Result<(PathBuf, String), String> {
+    let root = dng_home()?.join("cache").join("pkg");
+    fetch_archive(
+        &root,
+        url,
+        expected,
+        !is_loopback(url),
+        Some(crate::pkg::seal),
+    )
+}
+
+/// Plain http is accepted only for a server on this machine (tests, local mirrors).
+pub fn is_loopback(url: &str) -> bool {
+    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|p| {
+            url.strip_prefix(p)
+                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
+        })
+}
+
+/// GET a small text file (registry index, advisories); `None` on HTTP 404. https only (loopback excepted).
+pub fn http_get_text(url: &str) -> Result<Option<String>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(!is_loopback(url))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("tải {url} thất bại: {e}"))?;
+    match resp.status().as_u16() {
+        404 => Ok(None),
+        200 => resp
+            .body_mut()
+            .with_config()
+            .limit(16 << 20)
+            .read_to_string()
+            .map(Some)
+            .map_err(|e| format!("lỗi khi tải {url}: {e}")),
+        c => Err(format!("tải {url} thất bại: HTTP {c}")),
+    }
+}
+
+/// `~/.dng/cache/<sub>` (registry advisories for `dng audit --offline`); not created here.
+pub fn cache_dir(sub: &str) -> Result<PathBuf, String> {
+    Ok(dng_home()?.join("cache").join(sub))
+}
+
+type Seal = fn(&Path) -> Result<(), String>;
+
+/// `https_only` is false only in unit tests (in-process HTTP server). `seal` runs on the extracted
+/// tree before it is moved to `<root>/<sha256>`.
+pub(crate) fn fetch_archive(
+    root: &Path,
+    url: &str,
+    expected: Option<&str>,
+    https_only: bool,
+    seal: Option<Seal>,
+) -> Result<(PathBuf, String), String> {
     if let Some(sha) = expected {
-        let dir = src_cache_dir(sha)?;
+        let dir = root.join(sha);
         if dir.is_dir() {
             return Ok((dir, sha.to_string()));
         }
     }
-    let root = dng_home()?.join("cache").join("src");
     let tmp = root.join(format!(".tmp-{}", uniq()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
     let res = (|| {
         eprintln!("đang tải {url}...");
         let archive = tmp.join("archive");
-        let actual = download(url, &archive, None)?;
+        let actual = download(url, &archive, None, https_only)?;
         if let Some(e) = expected.filter(|e| *e != actual) {
             return Err(format!(
-                "SHA-256 của {url} không khớp, dừng lại (có thể file bị giả mạo)\n  mong đợi: {e}\n  nhận được: {actual}"
+                "SHA-256 của {url} không khớp, dừng lại (có thể file bị giả mạo)
+  mong đợi: {e}
+  nhận được: {actual}"
             ));
         }
         let dest = root.join(&actual);
@@ -301,10 +374,19 @@ pub fn fetch_source(url: &str, expected: Option<&str>) -> Result<(PathBuf, Strin
                 (Some(only), None) if only.path().is_dir() => only.path(),
                 _ => x,
             };
-            if let Err(e) = fs::rename(&inner, &dest) {
-                if !dest.is_dir() {
+            // move first, then seal: on unix moving a read-only (0555) dir to another parent is
+            // refused (its `..` entry must be rewritten); a concurrent process that won the rename
+            // has already sealed its copy.
+            match fs::rename(&inner, &dest) {
+                Ok(()) => {
+                    if let Some(seal) = seal {
+                        seal(&dest)?;
+                    }
+                }
+                Err(e) if !dest.is_dir() => {
                     return Err(format!("không đổi tên được thư mục nguồn: {e}"));
                 }
+                Err(_) => {}
             }
         }
         Ok((dest, actual))

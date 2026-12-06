@@ -118,6 +118,8 @@ pub struct Ctx {
     pub overlay: HashMap<String, String>,
     pub open: HashMap<String, Uri>,
     pub mod_dir: Option<PathBuf>,
+    /// `[deps]` packages, offline only (path deps + cache; S15: nothing downloaded or run)
+    pub pkgs: Vec<crate::pkg::Package>,
 }
 
 pub fn file_key(path: &Path) -> String {
@@ -192,6 +194,9 @@ impl Ctx {
             overlay,
             open,
             mod_dir: uri_path(doc).map(|p| module_dir(&p)),
+            pkgs: uri_path(doc)
+                .and_then(|p| crate::pkg::offline_packages(&p).ok())
+                .unwrap_or_default(),
         }
     }
 
@@ -203,7 +208,8 @@ impl Ctx {
         let path = dir.join(format!("{}.dng", name.replace('.', "/")));
         match self.overlay.get(&file_key(&path)) {
             Some(text) => Ok((shown_name(&path), text.clone())),
-            None => crate::load_user_module(dir, name).map(|(_, src)| (shown_name(&path), src)),
+            None => crate::load_user_module(dir, &self.pkgs, name)
+                .map(|(_, src)| (shown_name(&path), src)),
         }
     }
 
@@ -828,6 +834,7 @@ pub fn rename(
         overlay: ctx.overlay.clone(),
         open: ctx.open.clone(),
         mod_dir: ctx.mod_dir.clone(),
+        pkgs: ctx.pkgs.clone(),
     };
     let mut doc_after = src.to_string();
     for (file, spans) in offsets {

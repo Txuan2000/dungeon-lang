@@ -701,7 +701,7 @@ pub fn run(job: &Job) -> Result<(), String> {
     };
     let deps = [helper];
     let env = CEnv::new(&dir, &deps);
-    let fe = front(&input, target, &env, false, false, false).map_err(|e| {
+    let (fe, _) = front(&input, target, &env, &[], false, false, false).map_err(|e| {
         e.unwrap_or_else(|| {
             format!(
                 "script `{}` của `{}` không biên dịch được",
