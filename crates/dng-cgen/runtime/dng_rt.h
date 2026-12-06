@@ -2482,11 +2482,12 @@ static int64_t dng_net_fail(int e, dng_str* msg) {
 #endif
     return 5;
 }
-static void dng_net_prep(dng_sock s) {
+/* 0, or an error code: a socket not attached to the IOCP would never get its poll completion (a hang) */
+static int dng_net_prep(dng_sock s) {
 #ifdef _WIN32
     u_long m = 1;
     ioctlsocket(s, FIONBIO, &m);
-    CreateIoCompletionPort(dng_net_base(s), dng_iocp, 0, 0);
+    if (!CreateIoCompletionPort(dng_net_base(s), dng_iocp, 0, 0)) return (int)GetLastError();
 #else
     fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
     fcntl(s, F_SETFD, FD_CLOEXEC);
@@ -2495,6 +2496,7 @@ static void dng_net_prep(dng_sock s) {
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
 #endif
+    return 0;
 }
 static void dng_net_nodelay(dng_sock s) {
     int one = 1;
@@ -2620,7 +2622,8 @@ static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
     }
     freeaddrinfo(ai);
     if (s == DNG_BADSOCK) return dng_net_fail(err, msg);
-    dng_net_prep(s);
+    int pe = dng_net_prep(s);
+    if (pe) { dng_sock_close(s); return dng_net_fail(pe, msg); }
     *fd = (int64_t)s;
     return 0;
 }
@@ -2645,7 +2648,8 @@ static int64_t dng_net_accept(int64_t fd, int64_t* out, dng_str* msg) {
 #endif
         return dng_net_fail(e, msg);
     }
-    dng_net_prep(s);
+    int pe = dng_net_prep(s);
+    if (pe) { dng_sock_close(s); return dng_net_fail(pe, msg); }
     dng_net_nodelay(s);
     *out = (int64_t)s;
     return 0;
@@ -2660,7 +2664,8 @@ static int64_t dng_net_connect(dng_str addr, int64_t* fd, dng_str* msg) {
     for (struct addrinfo* p = ai; p; p = p->ai_next) {
         dng_sock s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (s == DNG_BADSOCK) { err = dng_net_errno(); continue; }
-        dng_net_prep(s);
+        int pe = dng_net_prep(s);
+        if (pe) { err = pe; dng_sock_close(s); continue; }
         dng_net_nodelay(s);
         if (connect(s, p->ai_addr, (int)p->ai_addrlen) == 0) { *fd = (int64_t)s; res = 0; break; }
         err = dng_net_errno();
