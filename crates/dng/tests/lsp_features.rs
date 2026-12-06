@@ -85,6 +85,17 @@ fn read(r: &mut impl BufRead) -> Value {
     serde_json::from_slice(&buf).unwrap()
 }
 
+/// `file:///d:/x/a.dng` -> `d:/x/a.dng`, `file:///home/x/a.dng` -> `/home/x/a.dng` (std-src paths are plain).
+fn path_of(uri: &str) -> String {
+    let p = uri.strip_prefix("file://").unwrap_or(uri);
+    let drive = p.len() > 2 && p.as_bytes()[0] == b'/' && p.as_bytes()[2] == b':';
+    if drive {
+        p[1..].to_string()
+    } else {
+        p.to_string()
+    }
+}
+
 fn uri_of(path: &Path) -> String {
     let p = path.to_string_lossy().replace('\\', "/");
     if p.starts_with('/') {
@@ -553,10 +564,7 @@ fn definition_in_another_module_and_into_std() {
     // std: a module function, and a method written in the prelude
     let (uri, line, ch) = def(&mut lsp, find(MAIN, "math.sin", 0, "math.".len()));
     assert_eq!(file_name(&uri), "math.dng");
-    let std_path = uri
-        .strip_prefix("file:///")
-        .map_or(uri.clone(), |p| p.to_string());
-    let text = std::fs::read_to_string(std_path.trim_start_matches("file://")).unwrap();
+    let text = std::fs::read_to_string(path_of(&uri)).unwrap();
     assert!(
         text.lines().nth(line as usize).unwrap()[ch as usize..].starts_with("sin"),
         "{line}:{ch}"
@@ -564,10 +572,7 @@ fn definition_in_another_module_and_into_std() {
     assert!(uri.contains("std-src"), "{uri}");
     let (uri, line, _) = def(&mut lsp, find(MAIN, "name.replace", 0, "name.".len()));
     assert_eq!(file_name(&uri), "prelude.dng");
-    let std_path = uri
-        .strip_prefix("file:///")
-        .map_or(uri.clone(), |p| p.to_string());
-    let text = std::fs::read_to_string(std_path.trim_start_matches("file://")).unwrap();
+    let text = std::fs::read_to_string(path_of(&uri)).unwrap();
     assert!(text
         .lines()
         .nth(line as usize)
