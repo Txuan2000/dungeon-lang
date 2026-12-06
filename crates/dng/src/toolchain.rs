@@ -826,11 +826,13 @@ pub fn link_clif(
         ))
     };
     if !helper_o.exists() {
-        fs::write(dir.join(format!("{key}.c")), helper_c)
+        // own work dir: two processes rewriting the shared `{key}.c` under a running clang crashed it (SIGBUS)
+        let wd = WorkDir::new(&dir)?;
+        fs::write(wd.dir.join(format!("{key}.c")), helper_c)
             .map_err(|e| format!("không ghi được {key}.c: {e}"))?;
         let tmp = format!("{key}.tmp{}.o", uniq());
         let mut cmd = zig_command(&zig)?;
-        cmd.current_dir(&dir)
+        cmd.current_dir(&wd.dir)
             .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv", "-O0"])
             .args(["-fno-sanitize=undefined", "-c", "-target", target.triple])
             .args(hardening(target, false))
@@ -838,8 +840,8 @@ pub fn link_clif(
             .args(["-o", &tmp, &format!("{key}.c")]);
         run(cmd, HELPER_FAILED)?;
         // A concurrent dng may have produced the same object meanwhile; its content is identical.
-        if let Err(e) = fs::rename(dir.join(&tmp), &helper_o) {
-            let _ = fs::remove_file(dir.join(&tmp));
+        if let Err(e) = fs::rename(wd.dir.join(&tmp), &helper_o) {
+            let _ = fs::remove_file(wd.dir.join(&tmp));
             if !helper_o.exists() {
                 return Err(format!("không ghi được {}: {e}", helper_o.display()));
             }
@@ -877,9 +879,11 @@ pub fn link_clif(
         .join("build")
         .join(format!("clif-{lk}"));
     fs::create_dir_all(&ldir).map_err(|e| format!("không tạo được {}: {e}", ldir.display()))?;
-    fs::write(ldir.join("user.o"), user_obj).map_err(|e| format!("không ghi được user.o: {e}"))?;
+    let wd = WorkDir::new(&ldir)?;
+    fs::write(wd.dir.join("user.o"), user_obj)
+        .map_err(|e| format!("không ghi được user.o: {e}"))?;
     let mut cmd = zig_command(&zig)?;
-    cmd.current_dir(&ldir)
+    cmd.current_dir(&wd.dir)
         .args(["cc", "-O0", "-s", "-target", target.triple]);
     if target.os == "windows" {
         cmd.arg("-Wl,-Brepro");
@@ -895,9 +899,45 @@ pub fn link_clif(
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
     }
-    fs::copy(ldir.join("out.bin"), out_exe)
+    fs::copy(wd.dir.join("out.bin"), out_exe)
         .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
     Ok(())
+}
+
+/// Where a build of a cache dir's input runs: the cache dir itself for the first build (zig's cache stays
+/// warm), or a private subdir with the same relative file names (byte-identical output, N3) while another
+/// dng process builds in that dir. Dropping it releases the lock or removes the subdir.
+struct WorkDir {
+    dir: PathBuf,
+    cache: PathBuf,
+    owned: bool,
+}
+
+impl WorkDir {
+    fn new(cache: &Path) -> Result<WorkDir, String> {
+        let owned = take_lock(&cache.join("build.lock"));
+        let dir = if owned {
+            cache.to_path_buf()
+        } else {
+            cache.join(format!("w{}", uniq()))
+        };
+        fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+        Ok(WorkDir {
+            dir,
+            cache: cache.to_path_buf(),
+            owned,
+        })
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        if self.owned {
+            let _ = fs::remove_file(self.cache.join("build.lock"));
+        } else if self.dir.starts_with(&self.cache) && self.dir != self.cache {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
 }
 
 /// musl's static libc pieces for x86_64-linux, copied once per zig version out of zig's own cache:
