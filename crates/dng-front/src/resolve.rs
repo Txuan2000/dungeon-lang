@@ -376,7 +376,7 @@ pub fn std_imports(m: &Module) -> Vec<String> {
 // ---------------------------------------------------------------- collection
 
 /// Embedded std modules that exist.
-pub const STD_MODULES: &[&str] = &["fs", "thread"];
+pub const STD_MODULES: &[&str] = &["fs", "thread", "task"];
 
 /// `mods`: (name, module, is a C binding); C binding modules are named by their header.
 pub fn collect(
@@ -1172,6 +1172,8 @@ impl Globals {
             Ty::JoinHandle(t) => format!("thread.JoinHandle[{}]", n(t)),
             Ty::Sender(t) => format!("thread.Sender[{}]", n(t)),
             Ty::Receiver(t) => format!("thread.Receiver[{}]", n(t)),
+            Ty::Task(t) => format!("task.Task[{}]", n(t)),
+            Ty::Group => "task.Group".into(),
             Ty::Tuple(ts) => {
                 let s: Vec<String> = ts.iter().map(n).collect();
                 if ts.len() == 1 {
@@ -1490,6 +1492,28 @@ impl Globals {
                     }
                 }
                 if let (2, Some(ItemRef::Module(m))) = (path.len(), self.lookup(mid, &path[0])) {
+                    if self.is_task(m) {
+                        let t = match path[1].as_str() {
+                            "Task" => {
+                                (rargs.len() == 1).then(|| Ty::Task(Box::new(rargs[0].clone())))
+                            }
+                            "Group" => (rargs.is_empty()).then_some(Ty::Group),
+                            _ => None,
+                        };
+                        if t.is_none() {
+                            diags.push(
+                                Diag::error(
+                                    *span,
+                                    format!(
+                                        "không tìm thấy kiểu `{}` (hoặc sai số tham số kiểu)",
+                                        path.join(".")
+                                    ),
+                                )
+                                .help("module `task` có: `Task[T]`, `Group`"),
+                            );
+                        }
+                        return t.unwrap_or(Ty::Err);
+                    }
                     if self.is_thread(m) {
                         let one = |diags: &mut Vec<Diag>| {
                             argc(1, diags).then(|| Box::new(rargs[0].clone()))
@@ -1623,6 +1647,13 @@ impl Globals {
             return Ty::Err;
         }
         Ty::Array(Box::new(t), *value as u32)
+    }
+
+    /// The std `task` module (async/await, 5.5): its items are known to the compiler too.
+    pub fn is_task(&self, m: ModId) -> bool {
+        self.modules[m].name == "task"
+            && self.modules[m].c_header.is_none()
+            && !self.modules[m].user
     }
 
     /// The std `thread` module: its items are known to the compiler (`std/thread.dng` is empty).
@@ -2065,8 +2096,11 @@ impl Globals {
                 ),
             }
         }
-        if f.is_async {
-            diags.push(unsupported(f.span, "`async fn`", 5));
+        if f.is_async && (f.body.is_none() || extern_c.is_some()) {
+            diags.push(
+                Diag::error(f.span, "`async` chưa dùng được cho method của trait hay hàm `@extern`")
+                    .help("async trait nằm ngoài phạm vi bản đầu; dùng `async fn` thường hoặc trong `impl`"),
+            );
         }
         if f.body.is_none() && extern_c.is_none() {
             diags.push(
@@ -2121,9 +2155,35 @@ impl Globals {
                     format!("tham số `{}` bị khai báo hai lần", p.name),
                 ));
             }
+            let mut mode = p.mode;
+            if f.is_async {
+                if p.mode == ParamMode::Inout {
+                    diags.push(
+                        Diag::error(p.span, "tham số `inout` không dùng được trong `async fn`")
+                            .help(
+                            "task sống lâu hơn lời gọi; nhận giá trị (`owned`) rồi trả kết quả mới",
+                        ),
+                    );
+                }
+                if matches!(ty, Ty::Fn(..)) {
+                    diags.push(
+                        Diag::error(
+                            p.span,
+                            "tham số kiểu `fn` của `async fn` phải khai báo `owned`",
+                        )
+                        .help(format!(
+                            "viết `{}: owned fn(..)`; closure mượn không sống qua điểm `await`",
+                            p.name
+                        )),
+                    );
+                }
+                if mode == ParamMode::Borrow {
+                    mode = ParamMode::Owned; // the task keeps its arguments: always by value
+                }
+            }
             params.push(ParamSig {
                 name: p.name.clone(),
-                mode: p.mode,
+                mode,
                 ty,
                 span: p.span,
             });
@@ -2133,6 +2193,11 @@ impl Globals {
             .as_ref()
             .map(|t| self.resolve_ty(t, mid, &gens, diags))
             .unwrap_or(Ty::Unit);
+        let ret = if f.is_async {
+            Ty::Task(Box::new(ret))
+        } else {
+            ret
+        };
         let base = match &own {
             Some((a, o)) if impl_gens.is_empty() && !self.adts[*a].generics.is_empty() => {
                 format!("{}.{}", self.ty_name(o), f.name)

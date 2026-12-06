@@ -87,6 +87,12 @@ impl<'g> ProgB<'g> {
             Ty::JoinHandle(e) => ir::Ty::JoinHandle(Box::new(self.ir_ty(e))),
             Ty::Sender(e) => ir::Ty::Sender(Box::new(self.ir_ty(e))),
             Ty::Receiver(e) => ir::Ty::Receiver(Box::new(self.ir_ty(e))),
+            // a future is a channel receiver; a unit result travels as a `u8` 0
+            Ty::Task(e) => ir::Ty::Receiver(Box::new(match **e {
+                Ty::Unit => ir::Ty::Int(ir::IntTy::U8),
+                _ => self.ir_ty(e),
+            })),
+            Ty::Group => ir::Ty::Scope,
             Ty::Var(_) | Ty::Param(_) | Ty::Err => {
                 panic!("internal: unresolved type {t:?} reached lowering")
             }
@@ -277,12 +283,31 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
         lx.block(body);
         lx.pop_frame();
     }
+    let mut body = lx.bufs.pop().unwrap();
+    let mut ret_ir = ret_ir;
+    if fd.decl.is_async {
+        // IR contract: first statement marks the function, `ret` is the future
+        let unit = matches!(t.ret, Ty::Unit);
+        body.insert(
+            0,
+            S::Eval(Rvalue::Builtin(
+                ir::Builtin::AsyncFn,
+                vec![Operand::Const(Const::Bool(unit))],
+                ir::Ty::Unit,
+            )),
+        );
+        ret_ir = ir::Ty::Receiver(Box::new(if unit {
+            ir::Ty::Int(ir::IntTy::U8)
+        } else {
+            ret_ir
+        }));
+    }
     ir::Func {
         name,
         params,
         ret: ret_ir,
         locals: lx.locals,
-        body: lx.bufs.pop().unwrap(),
+        body,
         extern_c: fd.extern_c.clone(),
         c_abi: fd.c_abi,
         c_varargs: fd.c_varargs,
@@ -1513,7 +1538,21 @@ impl<'a, 'g> Lx<'a, 'g> {
                 self.closure_heap(e, &ty, body)
             }
             ExprKind::Lambda { body, .. } => self.closure(e, body),
-            ExprKind::Await(_) => unreachable!("rejected by checker"),
+            ExprKind::Await(inner) => {
+                if matches!(
+                    self.t.res.get(&inner.id),
+                    Some(Res::Call(CallRes::TaskGroup))
+                ) {
+                    return self.expr(inner); // `await task.group(..)`: the value of the body
+                }
+                let op = if self.t.moves.contains(&inner.id) {
+                    self.move_var(inner)
+                } else {
+                    self.consume_expr(inner)
+                };
+                let it = self.pb.ir_ty(&ty);
+                self.assign_temp(&ty, Rvalue::Builtin(ir::Builtin::Await, vec![op], it))
+            }
         }
     }
 
@@ -1970,6 +2009,23 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let it = self.pb.ir_ty(ty);
                 self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::ThreadScope, vec![f], it))
             }
+            CallRes::TaskGroup => {
+                let a = &args[0].value;
+                let aty = self.ty(a);
+                let v = self.expr(a);
+                let f = self.read(v, &aty);
+                let f = self.fn_view(f, &aty);
+                let Ty::Task(r) = ty else { unreachable!() };
+                let it = self.pb.ir_ty(r);
+                self.assign_temp(r, Rvalue::Builtin(ir::Builtin::TaskGroup, vec![f], it))
+            }
+            CallRes::Sleep => {
+                let a = &args[0].value;
+                let v = self.expr(a);
+                let ms = self.read(v, &crate::types::INT);
+                let it = self.pb.ir_ty(ty);
+                self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::Sleep, vec![ms], it))
+            }
             CallRes::Channel => {
                 let it = self.pb.ir_ty(ty);
                 self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::ChannelNew, vec![], it))
@@ -2117,6 +2173,17 @@ impl<'a, 'g> Lx<'a, 'g> {
                     ops.push(o);
                 }
                 self.assign_temp(ty, Rvalue::Builtin(b, ops, ity))
+            }
+            BM::Ir(B::GroupSpawn) => {
+                let rv = self.expr(recv);
+                let g = self.read(rv, rty);
+                let a = &args[0].value;
+                let t = if self.t.moves.contains(&a.id) {
+                    self.move_var(a)
+                } else {
+                    self.consume_expr(a)
+                };
+                self.assign_temp(ty, Rvalue::Builtin(B::GroupSpawn, vec![g, t], ity))
             }
             BM::Ir(b @ (B::JoinWait | B::ChannelSend | B::ChannelRecv | B::ChannelTryRecv)) => {
                 let rv = self.expr(recv);

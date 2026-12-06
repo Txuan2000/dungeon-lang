@@ -1,0 +1,3 @@
+## async/await có cấu trúc: `task.group`, `task.sleep_ms` và các kiểu `task.Task[T]`, `task.Group`
+## do trình biên dịch biết sẵn (xem DESIGN.md, mục "async/await (5.5)"); module này không khai báo
+## mục nào trong file nguồn.

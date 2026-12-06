@@ -22,6 +22,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("random", include_str!("../../dng-front/std/random.dng")),
     ("crypto", include_str!("../../dng-front/std/crypto.dng")),
     ("thread", include_str!("../../dng-front/std/thread.dng")),
+    ("task", include_str!("../../dng-front/std/task.dng")),
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -32,6 +32,8 @@ pub enum WrapOp {
     ThreadScope,
     /// `args = [Scope, Fn([], R)]`, `ret = JoinHandle(R)`.
     ScopeSpawn,
+    /// `args = [Clo([], bool)]`: like `ScopeSpawn`, the code pointer is a Cranelift stub.
+    TaskSpawn,
     /// `args` = the captured value types (moved in), `ret = Clo(..)`; the C wrapper takes the
     /// address of the Cranelift stub (`void(env, ret, argv)`) as its first parameter after `out`.
     CloNew(FuncId),
@@ -445,7 +447,8 @@ void dng_w_sb_lit(dng_sb* sb, const char* p, int64_t n) { dng_sb_lit(sb, p, n); 
 void dng_w_sb_finish(dng_str* out, dng_sb* sb) { *out = dng_sb_finish(sb); }\n\
 #ifdef DNG_THREADS\n\
 static void dng_runx(dng_thread* t) { void* argv[1]; ((void (*)(void**, void*, void**))t->f.code)(t->f.env, t->res, argv); }\n\
-#endif\n",
+static bool dng_poll_x(dng_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }; ((void (*)(void**, void*, void**))c->code)(c->env, &r, argv); return r != 0; }
+\n#endif\n",
         );
         let mut by_name: BTreeMap<String, &Wrap> = BTreeMap::new();
         for w in ws {
@@ -609,6 +612,7 @@ static void dng_cdrop_{fid}(dng_clo* c) {{ struct dng_cenv_{fid}* e = (struct dn
                 };
                 format!("dng_scope s = {{0}}; dng_scope* sp = &s; void* argv[1] = {{ &sp }}; {decl}((void (*)(void**, void*, void**))l0_a{acc}code)(l0_a{acc}env, {retp}, argv); dng_scope_end(&s); {store}")
             }
+            WrapOp::TaskSpawn => "dng_task_spawn(l0_a, dng_poll_x);".to_string(),
             WrapOp::ScopeSpawn => {
                 let Ty::JoinHandle(r) = &w.ret else {
                     panic!("dng-cgen: ScopeSpawn result {:?}", w.ret)

@@ -36,6 +36,7 @@ pub struct Analysis {
 const PRELUDE_SRC: &str = include_str!("../std/prelude.dng");
 const FS_SRC: &str = include_str!("../std/fs.dng");
 const THREAD_SRC: &str = include_str!("../std/thread.dng");
+const TASK_SRC: &str = include_str!("../std/task.dng");
 const RANDOM_SRC: &str = include_str!("../std/random.dng");
 const IO_SRC: &str = include_str!("../std/io.dng");
 const OS_SRC: &str = include_str!("../std/os.dng");
@@ -50,6 +51,7 @@ fn std_src(name: &str) -> Option<&'static str> {
     match name {
         "fs" => Some(FS_SRC),
         "thread" => Some(THREAD_SRC),
+        "task" => Some(TASK_SRC),
         "random" => Some(RANDOM_SRC),
         "io" => Some(IO_SRC),
         "os" => Some(OS_SRC),
@@ -360,7 +362,9 @@ fn run_pipeline(
     let entry = match g.modules[resolve::MAIN].scope.get("main") {
         Some((resolve::ItemRef::Fn(f), _)) => {
             let fd = &g.fns[*f];
-            if !fd.params.is_empty() || fd.ret != types::Ty::Unit || !fd.generics.is_empty() {
+            let unit_ret = fd.ret == types::Ty::Unit
+                || (fd.decl.is_async && fd.ret == types::Ty::Task(Box::new(types::Ty::Unit)));
+            if !fd.params.is_empty() || !unit_ret || !fd.generics.is_empty() {
                 diags.push(Diag::error(
                     fd.decl.span,
                     "hàm `main` phải có dạng `fn main():` (không tham số, không giá trị trả về)",

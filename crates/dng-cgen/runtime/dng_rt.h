@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <time.h>
 #if defined(_WIN32) && defined(DNG_WINDOWS_H) /* set by dng-cgen when threads / OS random are used */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -999,6 +1000,8 @@ static void dng_scope_end(dng_scope* s) {
 static void dng_fmt_jh(dng_sb* sb, dng_thread* const* v) { (void)v; dng_sb_lit(sb, "thread.JoinHandle", 17); }
 
 /* Unbounded FIFO of `elsz`-byte values (ring buffer); shared by every Sender/Receiver end. */
+static void dng_task_wake(void* t);
+static void dng_group_done(void* g);
 typedef struct dng_chan {
     dng_mutex m;
     dng_cond c;
@@ -1006,6 +1009,8 @@ typedef struct dng_chan {
     int64_t senders; /* live Sender ends; guarded by m */
     char* buf;
     int64_t head, len, cap;
+    void* waiter; /* async: task to wake on send */
+    void* group;  /* async: group notified on send */
     size_t elsz;
     void (*drop)(void*);
 } dng_chan;
@@ -1032,8 +1037,13 @@ static void dng_chan_send(dng_chan* c, const void* v) {
     }
     memcpy(c->buf + (size_t)((c->head + c->len) % c->cap) * c->elsz, v, c->elsz);
     c->len++;
+    void* wk = c->waiter;
+    void* grp = c->group;
+    c->waiter = c->group = NULL;
     dng_cond_broadcast(&c->c);
     dng_unlock(&c->m);
+    if (wk) dng_task_wake(wk);
+    if (grp) dng_group_done(grp);
 }
 static void dng_chan_take(dng_chan* c, void* out) {
     memcpy(out, c->buf + (size_t)c->head * c->elsz, c->elsz);
@@ -1090,6 +1100,159 @@ static dng_chan* dng_clone_rx(dng_chan* const* p) {
 }
 static void dng_fmt_tx(dng_sb* sb, dng_chan* const* v) { (void)v; dng_sb_lit(sb, "thread.Sender", 13); }
 static void dng_fmt_rx(dng_sb* sb, dng_chan* const* v) { (void)v; dng_sb_lit(sb, "thread.Receiver", 15); }
+
+/* ---------------------------------------------------------------- std.task (async/await, 5.5) */
+/* A single-threaded executor. A future is a `dng_chan` with one value; a task is a heap closure
+   (`dng_clo`) whose poll returns true when finished. `dng_chan_send` wakes the task registered by
+   `dng_task_wait` (and notifies the group registered by `dng_group_add`). Timers live in a binary
+   heap ordered by (deadline, creation order). `dng_io_wait` is the one place the loop blocks: the
+   socket readiness of `std.net` plugs in there (poll / WSAPoll with the timeout of the earliest timer). */
+
+typedef struct dng_task {
+    dng_clo* clo;
+    bool (*poll)(dng_clo*); /* per backend calling convention */
+    struct dng_task* next;  /* ready queue link */
+    bool queued;
+} dng_task;
+typedef struct dng_group { int64_t pending; dng_task* waiter; } dng_group;
+typedef struct { int64_t at, seq; dng_chan* c; } dng_timer;
+
+static dng_task* dng_cur_task;
+static dng_task *dng_rq_head, *dng_rq_tail;
+static dng_timer* dng_timers;
+static int64_t dng_ntimers, dng_captimers, dng_timer_seq;
+static int64_t dng_loop_now = -1; /* ms; refreshed once per event-loop turn: timers made in one turn share a base */
+
+static int64_t dng_now_ms(void) {
+#ifdef _WIN32
+    LARGE_INTEGER f, n;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&n);
+    return (int64_t)(n.QuadPart * 1000 / f.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+static void dng_io_wait(int64_t ms) {
+    if (ms <= 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)(ms > 0x7fffffff ? 0x7fffffff : ms));
+#else
+    struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+#endif
+}
+static void dng_task_wake(void* p) {
+    dng_task* t = (dng_task*)p;
+    if (!t || t->queued) return;
+    t->queued = true;
+    t->next = NULL;
+    if (dng_rq_tail) dng_rq_tail->next = t; else dng_rq_head = t;
+    dng_rq_tail = t;
+}
+static void dng_group_done(void* p) {
+    dng_group* g = (dng_group*)p;
+    if (--g->pending == 0 && g->waiter) { dng_task_wake(g->waiter); g->waiter = NULL; }
+}
+static bool dng_poll_c(dng_clo* c) { return ((bool (*)(void**))c->code)(c->env); }
+static void dng_task_run(dng_task* t) {
+    dng_task* prev = dng_cur_task;
+    dng_cur_task = t;
+    bool fin = t->poll(t->clo);
+    dng_cur_task = prev;
+    if (fin) { dng_drop_clo(&t->clo); dng_free(t); }
+}
+/* Takes ownership of the poll closure and polls it once, right now (an async call runs eagerly
+   until its first suspension). */
+static void dng_task_spawn(dng_clo* c, bool (*poll)(dng_clo*)) {
+    dng_task* t = (dng_task*)dng_alloc(sizeof *t);
+    memset(t, 0, sizeof *t);
+    t->clo = c;
+    t->poll = poll;
+    if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
+    dng_task_run(t);
+}
+static void dng_task_wait(dng_chan* c) {
+    dng_lock(&c->m);
+    if (c->len > 0) dng_task_wake(dng_cur_task); else c->waiter = dng_cur_task;
+    dng_unlock(&c->m);
+}
+static dng_group* dng_group_new(void) {
+    dng_group* g = (dng_group*)dng_alloc(sizeof *g);
+    memset(g, 0, sizeof *g);
+    return g;
+}
+static dng_chan* dng_group_add(dng_group* g, dng_chan* c) {
+    dng_lock(&c->m);
+    if (c->len == 0) { c->group = g; g->pending++; }
+    dng_unlock(&c->m);
+    return c;
+}
+static bool dng_group_wait(dng_group* g) {
+    if (g->pending == 0) return true;
+    g->waiter = dng_cur_task;
+    return false;
+}
+static void dng_group_end(dng_group* g) { dng_free(g); }
+static bool dng_timer_less(const dng_timer* a, const dng_timer* b) { return a->at < b->at || (a->at == b->at && a->seq < b->seq); }
+static dng_chan* dng_task_sleep(int64_t ms) {
+    dng_chan* c = dng_chan_new(1, NULL);
+    if (dng_ntimers == dng_captimers) {
+        dng_captimers = dng_captimers ? dng_captimers * 2 : 64;
+        dng_timers = (dng_timer*)realloc(dng_timers, (size_t)dng_captimers * sizeof(dng_timer)); /* not dng_realloc: process-lifetime state */
+        if (!dng_timers) dng_panic_oom();
+    }
+    if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
+    dng_timer t = { dng_loop_now + (ms > 0 ? ms : 0), dng_timer_seq++, c };
+    int64_t i = dng_ntimers++;
+    while (i > 0 && dng_timer_less(&t, &dng_timers[(i - 1) / 2])) { dng_timers[i] = dng_timers[(i - 1) / 2]; i = (i - 1) / 2; }
+    dng_timers[i] = t;
+    return c;
+}
+static dng_timer dng_timer_pop(void) {
+    dng_timer top = dng_timers[0], last = dng_timers[--dng_ntimers];
+    int64_t i = 0;
+    for (;;) {
+        int64_t k = 2 * i + 1;
+        if (k >= dng_ntimers) break;
+        if (k + 1 < dng_ntimers && dng_timer_less(&dng_timers[k + 1], &dng_timers[k])) k++;
+        if (!dng_timer_less(&dng_timers[k], &last)) break;
+        dng_timers[i] = dng_timers[k];
+        i = k;
+    }
+    if (dng_ntimers > 0) dng_timers[i] = last;
+    return top;
+}
+/* Runs ready tasks and timers until `rx` has its value; panics when nothing is left that could
+   produce it. */
+static void dng_run_loop(dng_chan* rx) {
+    for (;;) {
+        while (dng_rq_head) {
+            dng_task* t = dng_rq_head;
+            dng_rq_head = t->next;
+            if (!dng_rq_head) dng_rq_tail = NULL;
+            t->queued = false;
+            dng_task_run(t);
+        }
+        dng_lock(&rx->m);
+        bool ready = rx->len > 0;
+        dng_unlock(&rx->m);
+        if (ready) return;
+        if (dng_ntimers == 0) dng_panic_cstr("bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
+        int64_t now = dng_now_ms();
+        if (dng_timers[0].at > now) dng_io_wait(dng_timers[0].at - now);
+        now = dng_now_ms();
+        dng_loop_now = now;
+        while (dng_ntimers > 0 && dng_timers[0].at <= now) {
+            dng_timer t = dng_timer_pop();
+            uint8_t z = 0;
+            dng_chan_send(t.c, &z);
+            dng_drop_tx(&t.c);
+        }
+    }
+}
 #endif /* DNG_THREADS */
 
 /* ---------------------------------------------------------------- std.random / std.crypto */

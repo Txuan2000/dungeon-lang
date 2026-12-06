@@ -71,6 +71,7 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
         tmp: 0,
         boxed: HashSet::new(),
         loc: "\"\"".into(),
+        in_async: false,
     };
     let mut bodies = String::new();
     for (i, f) in p.funcs.iter().enumerate() {
@@ -90,7 +91,10 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
     out.push_str("\n// ---- functions\n");
     out.push_str(&bodies);
     out.push_str("\n// ---- main\n");
-    if p.tests.is_empty() {
+    let async_main = dng_ir::validate::async_out(&p.funcs[p.entry]).is_some();
+    if p.tests.is_empty() && async_main {
+        let _ = writeln!(out, "async function main() {{ await f{}(); }}", p.entry);
+    } else if p.tests.is_empty() {
         let _ = writeln!(out, "function main() {{ f{}(); }}", p.entry);
     } else {
         let names: Vec<String> = p.tests.iter().map(|t| format!("f{}", t.1)).collect();
@@ -100,7 +104,12 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
             names.join(", ")
         );
     }
-    out.push_str("try {\n  main();\n} catch (e) {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n}\nflush();\n");
+    if p.tests.is_empty() && async_main {
+        // a panic is a rejection that travels up the awaits to here; a detached task's is caught by the handler
+        out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === PANIC || stack_crash(e)) {\n    flush();\n    process.exit(process.exitCode || 101);\n  }\n  throw e;\n});\nmain().then(flush, (e) => {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n  flush();\n});\n");
+    } else {
+        out.push_str("try {\n  main();\n} catch (e) {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n}\nflush();\n");
+    }
     Ok(out)
 }
 
@@ -193,6 +202,9 @@ struct Gen<'a> {
     /// JS expression for the location of the statement being emitted (compile-time `SetLoc` marker): passed as
     /// the last argument of every op that can panic, so nothing is stored at run time.
     loc: String,
+    /// Emitting an `async` function (JS `async function`; no backtrace frames: other tasks run
+    /// between its awaits).
+    in_async: bool,
 }
 
 fn scan_boxed(stmts: &[Stmt], out: &mut HashSet<LocalId>) {
@@ -240,7 +252,8 @@ impl<'a> Gen<'a> {
             Ty::Ptr(_) | Ty::CFn(..) => {
                 self.fail("con trỏ C (FFI) không chạy được trên đích JavaScript".into())
             }
-            Ty::Scope | Ty::JoinHandle(_) | Ty::Sender(_) | Ty::Receiver(_) => {
+            // `Receiver` is a Promise and `Scope` a task group here; real threads/channels fail at their ops
+            Ty::JoinHandle(_) | Ty::Sender(_) => {
                 self.fail("thread/kênh không chạy được trên đích JavaScript".into())
             }
             Ty::Adt(id) if self.p.types[*id].c_name.is_some() || self.p.types[*id].c_union => self
@@ -508,13 +521,17 @@ impl<'a> Gen<'a> {
             ps.push("env".into());
         }
         ps.extend(f.params.iter().map(|l| format!("l{l}")));
+        self.in_async = dng_ir::validate::async_out(f).is_some();
         let _ = writeln!(
             o,
-            "function f{id}({}) {{ // {}",
+            "{}function f{id}({}) {{ // {}",
+            if self.in_async { "async " } else { "" },
             ps.join(", "),
             f.name.replace('\n', " ")
         );
-        let _ = writeln!(o, "  bt_in({});", js_str(&f.name));
+        if !self.in_async {
+            let _ = writeln!(o, "  bt_in({});", js_str(&f.name));
+        }
         for &l in &f.params {
             if self.boxed.contains(&l) {
                 let _ = writeln!(o, "  l{l} = mkcell(l{l});");
@@ -539,9 +556,10 @@ impl<'a> Gen<'a> {
             }
         }
         self.block(f, &f.body, 1, o);
-        if f.ret == Ty::Unit {
+        if f.ret == Ty::Unit && !self.in_async {
             o.push_str("  BT_N--;\n");
         }
+        self.in_async = false;
         o.push_str("}\n\n");
     }
 
@@ -562,6 +580,7 @@ impl<'a> Gen<'a> {
                 let e = self.rvalue(f, rv);
                 let _ = writeln!(o, "{pad}{dst} = {e};");
             }
+            Stmt::Eval(Rvalue::Builtin(Builtin::AsyncFn, ..)) => {} // marker: see `func`
             Stmt::Eval(Rvalue::Builtin(Builtin::SetLoc, args, _)) => {
                 let Operand::Const(Const::Str(s)) = &args[0] else {
                     panic!("dng-jsgen: SetLoc needs a str literal")
@@ -595,11 +614,13 @@ impl<'a> Gen<'a> {
                 let _ = writeln!(o, "{pad}continue;");
             }
             Stmt::Return(None) => {
-                let _ = writeln!(o, "{pad}{{ BT_N--; return; }}");
+                let dec = if self.in_async { "" } else { "BT_N--; " };
+                let _ = writeln!(o, "{pad}{{ {dec}return; }}");
             }
             Stmt::Return(Some(op)) => {
                 let (e, _) = self.operand(f, op);
-                let _ = writeln!(o, "{pad}{{ BT_N--; return {e}; }}");
+                let dec = if self.in_async { "" } else { "BT_N--; " };
+                let _ = writeln!(o, "{pad}{{ {dec}return {e}; }}");
             }
             Stmt::Switch {
                 scrut,
@@ -1193,6 +1214,17 @@ impl<'a> Gen<'a> {
             PtrIsNull | PtrRead | PtrWrite | PtrOffset | PtrToStr | ListAsPtr => {
                 self.fail(format!(
                     "phép toán con trỏ C ({b:?}) không chạy được trên đích JavaScript"
+                ));
+                "null".into()
+            }
+            AsyncFn => String::new(),
+            Await => format!("(await {})", v(self, 0)),
+            TaskGroup => format!("(await task_group({}))", v(self, 0)),
+            GroupSpawn => format!("group_add({}, {})", v(self, 0), v(self, 1)),
+            Sleep => format!("task_sleep({})", v(self, 0)),
+            TaskSpawn | TaskWait | TaskYield | GroupNew | GroupWait | GroupEnd | RunLoop => {
+                self.fail(format!(
+                    "nội bộ: {b:?} chỉ có sau `asynclower`, đích JavaScript không dùng"
                 ));
                 "null".into()
             }

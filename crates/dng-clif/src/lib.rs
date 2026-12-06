@@ -934,6 +934,7 @@ impl Fx<'_, '_> {
                 let wop = match b {
                     Builtin::ThreadScope => WrapOp::ThreadScope,
                     Builtin::ScopeSpawn => WrapOp::ScopeSpawn,
+                    Builtin::TaskSpawn => WrapOp::TaskSpawn,
                     b => WrapOp::Builtin(*b),
                 };
                 let ops: Vec<&Operand> = args.iter().collect();

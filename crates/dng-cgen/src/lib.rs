@@ -2464,6 +2464,18 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 );
                 r
             }
+            AsyncFn | Await | TaskGroup => {
+                panic!("dng-cgen: async IR reached the C backend (asynclower not run)")
+            }
+            GroupSpawn => format!("dng_group_add((dng_group*){}, {})", v(self, 0), v(self, 1)),
+            Sleep => format!("dng_task_sleep({})", v(self, 0)),
+            TaskSpawn => format!("dng_task_spawn({}, dng_poll_c)", v(self, 0)),
+            TaskWait => format!("dng_task_wait({})", v(self, 0)),
+            TaskYield => "dng_task_wake(dng_cur_task)".to_string(),
+            GroupNew => "((dng_scope*)dng_group_new())".to_string(),
+            GroupWait => format!("dng_group_wait((dng_group*){})", v(self, 0)),
+            GroupEnd => format!("dng_group_end((dng_group*){})", v(self, 0)),
+            RunLoop => format!("dng_run_loop({})", v(self, 0)),
             PtrIsNull => format!("({} == NULL)", v(self, 0)),
             PtrRead | PtrWrite => {
                 let (p, t) = self.operand_val(f, &args[0]);

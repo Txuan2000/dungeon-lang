@@ -1247,12 +1247,20 @@ impl<'a> Parser<'a> {
             return self.unary();
         }
         if self.eat("await") {
-            let e = self.postfix()?;
-            return Ok(self.mk(ExprKind::Await(Box::new(e)), lo));
+            // `await f()?` is `(await f())?`: the `?` applies to the awaited value
+            let e = self.postfix_ex(false)?;
+            let mut a = self.mk(ExprKind::Await(Box::new(e)), lo);
+            while self.eat("?") {
+                a = self.mk(ExprKind::Try(Box::new(a)), lo);
+            }
+            return Ok(a);
         }
         self.postfix()
     }
     fn postfix(&mut self) -> P<Expr> {
+        self.postfix_ex(true)
+    }
+    fn postfix_ex(&mut self, allow_try: bool) -> P<Expr> {
         let lo = self.lo();
         let mut e = self.primary()?;
         loop {
@@ -1278,7 +1286,7 @@ impl<'a> Parser<'a> {
                 let i = self.expr()?;
                 self.expect("]")?;
                 e = self.mk(ExprKind::Index(Box::new(e), Box::new(i)), lo);
-            } else if self.eat("?") {
+            } else if allow_try && self.eat("?") {
                 e = self.mk(ExprKind::Try(Box::new(e)), lo);
             } else if self.is("!") && matches!(e.kind, ExprKind::Name(_)) {
                 let ExprKind::Name(n) = &e.kind else {

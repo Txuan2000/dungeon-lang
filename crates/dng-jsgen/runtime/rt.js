@@ -753,3 +753,21 @@ function x_dng_time_sleep_ms(n) {
   flush();
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(n));
 }
+
+// ---------------------------------------------------------------- std.task (async/await, 5.5)
+// A future is a JS Promise (`async function` results), a task group a plain object collecting the
+// promises of its children. Panics are rejections carrying PANIC, so a child's panic reaches the
+// awaiter of the group (see the `unhandledRejection` handler of the generated main for detached tasks).
+function task_sleep(ms) {
+  return new Promise((res) => setTimeout(res, ms <= 0n ? 0 : Number(ms)));
+}
+function group_add(g, p) {
+  g.ps.push(p);
+  return p;
+}
+async function task_group(body) {
+  const g = { ps: [] };
+  const r = body(g);
+  await Promise.all(g.ps);
+  return r;
+}
