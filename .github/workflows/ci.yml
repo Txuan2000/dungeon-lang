@@ -14,11 +14,27 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: bash scripts/check_host_access.sh
 
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+  # Split by OS so the Linux-only jobs below start when the (faster) Linux tests pass, without
+  # waiting for the Windows job.
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo
+            ~/.dng/toolchain
+          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+      - run: cargo build --workspace
+      - run: cargo test --workspace
+      - shell: bash
+        run: bash tests/run_all.sh target/debug/dng
+
+  test-windows:
+    runs-on: windows-latest
     steps:
       # Defender scans every freshly built test exe; the suite builds hundreds (Windows was ~3x slower).
       - name: Exclude build dirs from Defender
@@ -41,7 +57,7 @@ jobs:
         run: bash tests/run_all.sh target/debug/dng
 
   cross:
-    needs: test
+    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -75,7 +91,7 @@ jobs:
   # Spec §13 phase 4: the static musl dng alone in an empty FROM scratch image (no CA bundle, no /tmp, no
   # /etc) builds for linux-x64 and linux-arm64, downloading the pinned zig itself. Verified locally in WSL.
   scratch:
-    needs: test
+    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -84,12 +100,31 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y musl-tools qemu-user
       - run: bash scripts/check_scratch.sh
 
-  repro:
-    needs: test
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+  repro-linux:
+    needs: test-linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo
+            ~/.dng/toolchain
+          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+      - run: cargo build --workspace
+      - shell: bash
+        env:
+          DNG_REPRO_OUT: repro-hashes-${{ runner.os }}.txt
+        run: bash scripts/check_reproducible.sh target/debug/dng
+      - uses: actions/upload-artifact@v6
+        with:
+          name: repro-hashes-${{ runner.os }}
+          path: repro-hashes-${{ runner.os }}.txt
+
+  repro-windows:
+    needs: test-windows
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -111,7 +146,7 @@ jobs:
 
   # This job compares reproducibility infrastructure that is not yet fully complete.
   repro-compare:
-    needs: repro
+    needs: [repro-linux, repro-windows]
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -128,7 +163,7 @@ jobs:
 
   # S19: fuzz the lexer and parser (libFuzzer needs nightly; Linux only).
   fuzz:
-    needs: test
+    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -143,7 +178,7 @@ jobs:
           done
 
   sanitize:
-    needs: test
+    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
