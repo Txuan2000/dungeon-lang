@@ -1,8 +1,14 @@
 name: CI
 
+# Manual only for now (Actions minutes used up, 2026-12-07): verification runs locally on Windows.
+# To restore automatic runs, put back `push:` and `pull_request:` here.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
+
+# A newer run on the same ref cancels the older one still running.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:
