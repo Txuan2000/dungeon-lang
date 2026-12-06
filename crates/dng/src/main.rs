@@ -592,6 +592,12 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     } else {
         dng_cgen::emit_c_debug(&fe.program) // shadow stack for the panic backtrace
     };
+    // Test hook: `DNG_ALLOC_CHECK=1 dng build --python` adds `_dng_live_allocs()` to the module.
+    let c = if o.python && std::env::var_os("DNG_ALLOC_CHECK").is_some_and(|v| v == "1") {
+        format!("#define DNG_ALLOC_CHECK 1\n{c}")
+    } else {
+        c
+    };
     if cmd == "emit-c" {
         print!("{c}");
         return Ok(ExitCode::SUCCESS);

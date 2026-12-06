@@ -174,6 +174,25 @@ t_python() {
     fi
 }
 
+# A panicking export called 100k times must not grow the Dungeon heap (debug and release builds).
+t_python_leak() {
+    local pybin="$1" pyext mode
+    pyext="$("$pybin" -c "import sys; print('pyd' if sys.platform=='win32' else 'so')")"
+    for mode in debug release; do
+        mkdir -p "$CASE.$mode"
+        local flag=""
+        [ "$mode" = release ] && flag="--release"
+        if DNG_ALLOC_CHECK=1 run_dng build --python $flag tests/python/leak.dng -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
+            && "$pybin" tests/python/leak_check.py "$CASE.$mode" >"$CASE.o" 2>&1 \
+            && tr -d '\r' <"$CASE.o" | cmp -s - tests/python/leak_expected.out; then
+            pass "tests/python/leak ($mode)"
+        else
+            fail "tests/python/leak ($mode)"
+            tr -d '\r' <"$CASE.o" | diff -u tests/python/leak_expected.out - | head -n 20
+        fi
+    done
+}
+
 # --target js: every tests/run program that needs neither C nor threads must match its .out under node.
 t_js() {
     local file="$1"
@@ -254,6 +273,7 @@ done
 pybin="$(command -v python || command -v python3)"
 if [ -n "$pybin" ] && matches_filter "tests/python"; then
     spawn t_python "$pybin"
+    spawn t_python_leak "$pybin"
 elif [ -z "$pybin" ]; then
     spawn echo "SKIP tests/python (python not found)"
 fi
