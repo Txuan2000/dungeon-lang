@@ -62,29 +62,41 @@ fn peak_memory(child: &std::process::Child) -> Option<u64> {
     (ok != 0).then_some(c.peak_working_set as u64)
 }
 
+/// Waits for the child; (exited with code 0, peak resident memory in bytes of that child alone).
 #[cfg(all(unix, target_pointer_width = "64"))]
-fn peak_memory(_child: &std::process::Child) -> Option<u64> {
+fn wait_peak(child: &mut std::process::Child) -> (bool, Option<u64>) {
     #[repr(C)]
     struct Rusage {
         times: [i64; 4],
-        maxrss: i64, // KiB on Linux
+        maxrss: i64, // KiB on Linux, bytes on macOS
         rest: [i64; 13],
     }
     extern "C" {
-        fn getrusage(who: i32, r: *mut Rusage) -> i32;
+        fn wait4(pid: i32, status: *mut i32, options: i32, r: *mut Rusage) -> i32;
     }
     let mut r = Rusage {
         times: [0; 4],
         maxrss: 0,
         rest: [0; 13],
     };
-    // SAFETY: RUSAGE_CHILDREN (-1) with a correctly sized, zeroed struct.
-    (unsafe { getrusage(-1, &mut r) } == 0).then_some(r.maxrss as u64 * 1024)
+    let mut st = 0i32;
+    // SAFETY: waits for our own live child with a correctly sized, zeroed rusage; `st` is a valid out pointer.
+    // (RUSAGE_CHILDREN would also count earlier children, e.g. the compiler that built the program.)
+    let rc = unsafe { wait4(child.id() as i32, &mut st, 0, &mut r) };
+    assert!(rc == child.id() as i32, "wait4 failed");
+    let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+    (st == 0, Some(r.maxrss as u64 * unit)) // st == 0: exited normally with code 0
+}
+
+#[cfg(windows)]
+fn wait_peak(child: &mut std::process::Child) -> (bool, Option<u64>) {
+    let ok = child.wait().unwrap().success();
+    (ok, peak_memory(child))
 }
 
 #[cfg(not(any(windows, all(unix, target_pointer_width = "64"))))]
-fn peak_memory(_child: &std::process::Child) -> Option<u64> {
-    None
+fn wait_peak(child: &mut std::process::Child) -> (bool, Option<u64>) {
+    (child.wait().unwrap().success(), None)
 }
 
 fn build(dir: &Path, release: bool, backend: &str) -> PathBuf {
@@ -125,13 +137,13 @@ fn ten_thousand_sleeping_tasks_run_in_bounded_memory_and_time() {
             .unwrap();
         let mut out = String::new();
         std::io::Read::read_to_string(child.stdout.as_mut().unwrap(), &mut out).unwrap();
-        let status = child.wait().unwrap();
+        let (ok, peak) = wait_peak(&mut child);
         let took = t.elapsed();
-        assert!(status.success(), "{exe:?}");
+        assert!(ok, "{exe:?}");
         assert_eq!(out.replace("\r\n", "\n"), "29994\n", "{exe:?}");
         // all sleeps (100..150 ms) overlap: far below 10 000 sequential sleeps
         assert!(took.as_secs() < 10, "{exe:?} took {took:?}");
-        if let Some(peak) = peak_memory(&child) {
+        if let Some(peak) = peak {
             // about a kilobyte per task; a thread per task would be hundreds of MB
             assert!(peak < 100 << 20, "{exe:?} peak memory {} MiB", peak >> 20);
         }
