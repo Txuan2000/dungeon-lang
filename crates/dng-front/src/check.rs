@@ -4,7 +4,7 @@
 use crate::borrowck::{self, MoveState};
 use crate::resolve::*;
 use crate::types::*;
-use crate::HoverInfo;
+use crate::{HoverInfo, Member, MemberSet};
 use dng_ast::*;
 use dng_ir::{Align, BinOp as IrBin, Builtin, FmtSpec, IntTy};
 use std::collections::{HashMap, HashSet};
@@ -155,6 +155,12 @@ enum PendingHoverKind {
     Text(String),
 }
 
+struct PendingMember {
+    label: String,
+    kind: &'static str,
+    text: PendingHoverKind,
+}
+
 struct PendingHover {
     span: Span,
     kind: PendingHoverKind,
@@ -237,6 +243,8 @@ pub struct Cx<'g> {
     main_file: FileId,
     collect_hovers: bool,
     pending_hovers: Vec<PendingHover>,
+    /// completion candidates at `recv.name` expressions of the main file
+    pending_members: Vec<(Span, Vec<PendingMember>)>,
     /// nesting depth of `unsafe:` blocks around the code being checked (S7/S8)
     unsafe_depth: usize,
     /// the field expression being assigned (`u.i = v`): a union field write needs no `unsafe:`
@@ -270,7 +278,7 @@ pub fn check_fn(
     main_file: FileId,
     main_src: &str,
     collect_hovers: bool,
-) -> (Option<Tables>, Vec<HoverInfo>) {
+) -> (Option<Tables>, Vec<HoverInfo>, Vec<MemberSet>) {
     // a default method of a trait names `Self` / the trait's parameters
     *g.alias.borrow_mut() = g.fns[f].aliases.clone();
     let r = check_fn_in(
@@ -297,7 +305,7 @@ fn check_fn_in(
     main_file: FileId,
     main_src: &str,
     collect_hovers: bool,
-) -> (Option<Tables>, Vec<HoverInfo>) {
+) -> (Option<Tables>, Vec<HoverInfo>, Vec<MemberSet>) {
     let fd = &g.fns[f];
     let mut cx = Cx {
         g,
@@ -324,6 +332,7 @@ fn check_fn_in(
         main_file,
         collect_hovers,
         pending_hovers: vec![],
+        pending_members: vec![],
         unsafe_depth: 0,
         write_target: None,
         lambdas: vec![],
@@ -399,12 +408,13 @@ fn check_fn_in(
     }
     cx.finalize(requests);
     let hovers = cx.finish_hovers();
+    let members = cx.finish_members();
     let had_err = cx.diags.iter().any(|d| d.severity == Severity::Error);
     diags.append(&mut cx.diags);
     if had_err {
-        (None, hovers)
+        (None, hovers, members)
     } else {
-        (Some(cx.t), hovers)
+        (Some(cx.t), hovers, members)
     }
 }
 
@@ -418,86 +428,276 @@ impl<'g> Cx<'g> {
     fn finish_hovers(&self) -> Vec<HoverInfo> {
         self.pending_hovers
             .iter()
-            .map(|hover| {
-                let text = match &hover.kind {
-                    PendingHoverKind::Variable(v) => {
-                        let var = &self.t.vars[*v];
-                        let ty = self.g.ty_name(&self.inf.zonk(&var.ty));
-                        match var.kind {
-                            VKind::Param(mode) => {
-                                format!("{}: {}{}", var.name, param_mode_text(mode), ty)
-                            }
-                            _ => format!(
-                                "{} {}: {ty}",
-                                if var.mutable { "var" } else { "let" },
-                                var.name
-                            ),
-                        }
-                    }
-                    PendingHoverKind::Field { name, ty } => {
-                        format!("field {name}: {}", self.g.ty_name(&self.inf.zonk(ty)))
-                    }
-                    PendingHoverKind::Function { f, targs } => {
-                        let targs: Vec<Ty> = targs.iter().map(|t| self.inf.zonk(t)).collect();
-                        function_signature(self.g, &self.g.fns[*f], Some(&targs))
-                    }
-                    PendingHoverKind::Struct(ty) => {
-                        format!("struct {}", self.g.ty_name(&self.inf.zonk(ty)))
-                    }
-                    PendingHoverKind::Variant { ty, idx } => {
-                        let ty = self.inf.zonk(ty);
-                        match ty {
-                            Ty::Adt(a, args) => {
-                                let adt = &self.g.adts[a];
-                                let variant = &adt.variants[*idx];
-                                let prefix = self.g.ty_name(&Ty::Adt(a, args.clone()));
-                                if variant.1.is_empty() {
-                                    format!("{prefix}.{}", variant.0)
-                                } else {
-                                    let fields = self
-                                        .g
-                                        .variant_tys(a, *idx, &args)
-                                        .iter()
-                                        .map(|t| self.g.ty_name(&self.inf.zonk(t)))
-                                        .collect::<Vec<_>>()
-                                        .join(", ");
-                                    format!("{prefix}.{}({fields})", variant.0)
-                                }
-                            }
-                            t => self.g.ty_name(&t),
-                        }
-                    }
-                    PendingHoverKind::BuiltinMethod {
-                        receiver,
-                        method,
-                        params,
-                        ret,
-                    } => {
-                        let receiver = self.g.ty_name(&self.inf.zonk(receiver));
-                        let names = builtin_param_names(method, params.len());
-                        let params = params
-                            .iter()
-                            .zip(names)
-                            .map(|(ty, name)| {
-                                format!("{name}: {}", self.g.ty_name(&self.inf.zonk(ty)))
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let suffix = if self.inf.zonk(ret) == Ty::Unit {
-                            String::new()
-                        } else {
-                            format!(" -> {}", self.g.ty_name(&self.inf.zonk(ret)))
-                        };
-                        format!("{receiver}.{method}({params}){suffix}")
-                    }
-                    PendingHoverKind::Text(text) => text.clone(),
-                };
-                HoverInfo {
-                    span: hover.span,
-                    text,
-                }
+            .map(|hover| HoverInfo {
+                span: hover.span,
+                text: self.hover_text(&hover.kind),
             })
             .collect()
+    }
+
+    fn hover_text(&self, kind: &PendingHoverKind) -> String {
+        match kind {
+            PendingHoverKind::Variable(v) => {
+                let var = &self.t.vars[*v];
+                let ty = self.g.ty_name(&self.inf.zonk(&var.ty));
+                match var.kind {
+                    VKind::Param(mode) => {
+                        format!("{}: {}{}", var.name, param_mode_text(mode), ty)
+                    }
+                    _ => format!(
+                        "{} {}: {ty}",
+                        if var.mutable { "var" } else { "let" },
+                        var.name
+                    ),
+                }
+            }
+            PendingHoverKind::Field { name, ty } => {
+                format!("field {name}: {}", self.g.ty_name(&self.inf.zonk(ty)))
+            }
+            PendingHoverKind::Function { f, targs } => {
+                let targs: Vec<Ty> = targs.iter().map(|t| self.inf.zonk(t)).collect();
+                function_signature(self.g, &self.g.fns[*f], Some(&targs))
+            }
+            PendingHoverKind::Struct(ty) => {
+                format!("struct {}", self.g.ty_name(&self.inf.zonk(ty)))
+            }
+            PendingHoverKind::Variant { ty, idx } => {
+                let ty = self.inf.zonk(ty);
+                match ty {
+                    Ty::Adt(a, args) => {
+                        let adt = &self.g.adts[a];
+                        let variant = &adt.variants[*idx];
+                        let prefix = self.g.ty_name(&Ty::Adt(a, args.clone()));
+                        if variant.1.is_empty() {
+                            format!("{prefix}.{}", variant.0)
+                        } else {
+                            let fields = self
+                                .g
+                                .variant_tys(a, *idx, &args)
+                                .iter()
+                                .map(|t| self.g.ty_name(&self.inf.zonk(t)))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            format!("{prefix}.{}({fields})", variant.0)
+                        }
+                    }
+                    t => self.g.ty_name(&t),
+                }
+            }
+            PendingHoverKind::BuiltinMethod {
+                receiver,
+                method,
+                params,
+                ret,
+            } => {
+                let receiver = self.g.ty_name(&self.inf.zonk(receiver));
+                let names = builtin_param_names(method, params.len());
+                let params = params
+                    .iter()
+                    .zip(names)
+                    .map(|(ty, name)| format!("{name}: {}", self.g.ty_name(&self.inf.zonk(ty))))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let suffix = if self.inf.zonk(ret) == Ty::Unit {
+                    String::new()
+                } else {
+                    format!(" -> {}", self.g.ty_name(&self.inf.zonk(ret)))
+                };
+                format!("{receiver}.{method}({params}){suffix}")
+            }
+            PendingHoverKind::Text(text) => text.clone(),
+        }
+    }
+
+    fn finish_members(&self) -> Vec<MemberSet> {
+        self.pending_members
+            .iter()
+            .map(|(span, items)| MemberSet {
+                span: *span,
+                items: items
+                    .iter()
+                    .map(|m| Member {
+                        label: m.label.clone(),
+                        kind: m.kind,
+                        detail: self.hover_text(&m.text),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn note_var(&self, span: Span, v: VarId) {
+        let var = &self.t.vars[v];
+        self.g.note_ref(span, &var.name, var.span, false, None);
+    }
+
+    fn note_variant(&self, span: Span, a: AdtId, k: usize) {
+        let ad = &self.g.adts[a];
+        if let Some(&def) = ad.item_spans.get(k) {
+            let parent = Some((ad.name.clone(), ad.span));
+            self.g.note_ref(span, &ad.variants[k].0, def, false, parent);
+        }
+    }
+
+    fn pending_text(label: &str, kind: &'static str, text: String) -> PendingMember {
+        PendingMember {
+            label: label.to_string(),
+            kind,
+            text: PendingHoverKind::Text(text),
+        }
+    }
+
+    /// `module.` : its functions, types and constants.
+    fn module_members(&self, m: ModId) -> Vec<PendingMember> {
+        let g = self.g;
+        let mut names: Vec<&String> = g.modules[m].scope.keys().collect();
+        names.sort();
+        let mut out = vec![];
+        for n in names.into_iter().filter(|n| !n.starts_with("__")) {
+            let (kind, text) = match g.modules[m].scope[n].0 {
+                ItemRef::Fn(f) => ("function", function_signature(g, &g.fns[f], None)),
+                ItemRef::Adt(a) if g.adts[a].is_enum => {
+                    ("enum", format!("enum {}", g.adts[a].display))
+                }
+                ItemRef::Adt(a) => ("struct", format!("struct {}", g.adts[a].display)),
+                ItemRef::Const(c) => (
+                    "const",
+                    format!("const {}: {}", g.consts[c].name, g.ty_name(&g.consts[c].ty)),
+                ),
+                ItemRef::Trait(t) => ("trait", format!("trait {}", g.traits[t].name)),
+                ItemRef::Module(_) | ItemRef::Poisoned => continue,
+            };
+            out.push(Self::pending_text(n, kind, text));
+        }
+        out
+    }
+
+    /// `Enum.` : variants and functions without `self`.
+    fn enum_members(&self, a: AdtId) -> Vec<PendingMember> {
+        let g = self.g;
+        let ad = &g.adts[a];
+        let mut out = vec![];
+        for (n, fields) in &ad.variants {
+            let tys: Vec<String> = fields
+                .iter()
+                .map(|t| g.ty_name_g(t, &ad.generics))
+                .collect();
+            let text = if tys.is_empty() {
+                format!("{}.{n}", ad.display)
+            } else {
+                format!("{}.{n}({})", ad.display, tys.join(", "))
+            };
+            out.push(Self::pending_text(n, "variant", text));
+        }
+        let mut names: Vec<&String> = ad.methods.keys().collect();
+        names.sort();
+        for n in names {
+            let fd = &g.fns[ad.methods[n]];
+            if fd.params.first().is_none_or(|p| p.name != "self") {
+                out.push(Self::pending_text(
+                    n,
+                    "function",
+                    function_signature(g, fd, None),
+                ));
+            }
+        }
+        out
+    }
+
+    /// `value.` : fields and methods (own, trait, builtin) of the value's type.
+    fn type_members(&mut self, t: &Ty) -> Vec<PendingMember> {
+        let g = self.g;
+        let mut out = vec![];
+        let has_self = |f: FnId| g.fns[f].params.first().is_some_and(|p| p.name == "self");
+        match t {
+            Ty::Adt(a, targs) => {
+                let ad = &g.adts[*a];
+                if !ad.is_enum {
+                    for (n, ty) in &ad.fields {
+                        out.push(PendingMember {
+                            label: n.clone(),
+                            kind: "field",
+                            text: PendingHoverKind::Field {
+                                name: n.clone(),
+                                ty: ty.subst(targs),
+                            },
+                        });
+                    }
+                }
+                let mut named: Vec<(&String, FnId)> =
+                    ad.methods.iter().map(|(n, f)| (n, *f)).collect();
+                for (n, cands) in &ad.gmethods {
+                    named.extend(cands.iter().map(|c| (n, c.2)));
+                }
+                named.sort();
+                for (n, f) in named.into_iter().filter(|(_, f)| has_self(*f)) {
+                    out.push(Self::pending_text(
+                        n,
+                        "method",
+                        function_signature(g, &g.fns[f], None),
+                    ));
+                }
+            }
+            Ty::Tuple(ts) => {
+                for (i, ty) in ts.iter().enumerate() {
+                    out.push(PendingMember {
+                        label: i.to_string(),
+                        kind: "field",
+                        text: PendingHoverKind::Field {
+                            name: i.to_string(),
+                            ty: ty.clone(),
+                        },
+                    });
+                }
+            }
+            _ => {}
+        }
+        if !matches!(t, Ty::Var(_) | Ty::Err | Ty::Param(_)) {
+            let prefix = match t {
+                Ty::Str => "__str_",
+                Ty::List(_) => "__list_",
+                _ => "",
+            };
+            for m in builtin_methods(t) {
+                if let Some((_, params, ret, _)) = self.builtin_sig(t, m) {
+                    out.push(PendingMember {
+                        label: m.to_string(),
+                        kind: "method",
+                        text: PendingHoverKind::BuiltinMethod {
+                            receiver: t.clone(),
+                            method: m.to_string(),
+                            params,
+                            ret,
+                        },
+                    });
+                } else if let Some((ItemRef::Fn(f), _)) = g.modules[PRELUDE]
+                    .scope
+                    .get(&format!("{prefix}{m}"))
+                    .filter(|_| !prefix.is_empty())
+                {
+                    // written in Dungeon (std/prelude.dng): `__str_m(s, ..)` is shown as `str.m(..)`
+                    let fd = &g.fns[*f];
+                    let params: Vec<String> = fd.params[1..]
+                        .iter()
+                        .map(|p| format!("{}: {}", p.name, g.ty_name(&p.ty)))
+                        .collect();
+                    let ret = if fd.ret == Ty::Unit {
+                        String::new()
+                    } else {
+                        format!(" -> {}", g.ty_name(&fd.ret))
+                    };
+                    let text = format!("{}.{m}({}){ret}", g.ty_name(t), params.join(", "));
+                    out.push(Self::pending_text(m, "method", text));
+                }
+            }
+        }
+        out
+    }
+
+    fn record_members(&mut self, at: Span, items: Vec<PendingMember>) {
+        if !items.is_empty() {
+            self.pending_members.push((at, items));
+        }
     }
 
     fn is_copy(&self, t: &Ty) -> bool {
@@ -529,6 +729,7 @@ impl<'g> Cx<'g> {
         self.diags.push(d);
     }
     fn new_var(&mut self, name: &str, ty: Ty, mutable: bool, kind: VKind, span: Span) -> VarId {
+        self.g.note_ref(span, name, span, true, None);
         self.t.vars.push(VarInfo {
             name: name.to_string(),
             ty,
@@ -1121,6 +1322,7 @@ impl<'g> Cx<'g> {
                 Some(v) => {
                     self.t.res.insert(target.id, Res::Var(v));
                     self.record_hover(target.span, PendingHoverKind::Variable(v));
+                    self.note_var(target.span, v);
                     if op != AssignOp::Set {
                         self.use_var(v, target.span);
                     }
@@ -1550,6 +1752,7 @@ impl<'g> Cx<'g> {
             hi: (p.span.lo + head).min(p.span.hi),
             ..p.span
         };
+        self.note_variant(hs, a, k);
         self.record_hover(
             hs,
             PendingHoverKind::Variant {
@@ -1838,7 +2041,10 @@ impl<'g> Cx<'g> {
                 }
                 match g.lookup(self.module, n) {
                     Some(ItemRef::Fn(f)) => Some(P::Fn(f)),
-                    Some(ItemRef::Adt(a)) => Some(P::Adt(a)),
+                    Some(ItemRef::Adt(a)) => {
+                        g.note_ref(e.span, n, g.adts[a].span, false, None);
+                        Some(P::Adt(a))
+                    }
                     Some(ItemRef::Trait(_)) => Some(P::Other("trait")),
                     Some(ItemRef::Module(_)) => Some(P::Other("module")),
                     Some(ItemRef::Const(c)) => Some(P::Const(c)),
@@ -1960,6 +2166,7 @@ impl<'g> Cx<'g> {
             .map(|_| self.inf.fresh(VarKind::Any))
             .collect();
         let t = Ty::Adt(a, targs);
+        self.note_variant(e.span, a, k);
         self.record_hover(
             e.span,
             PendingHoverKind::Variant {
@@ -2026,6 +2233,7 @@ impl<'g> Cx<'g> {
             self.use_var(v, e.span);
             self.touch(v, e.span);
             self.record_hover(e.span, PendingHoverKind::Variable(v));
+            self.note_var(e.span, v);
             let allowed = self.allow == Some(e.id);
             match self.inf.shallow(&self.t.vars[v].ty) {
                 Ty::Fn(..) if !allowed => self.err(not_passed(e.span)),
@@ -2059,6 +2267,22 @@ impl<'g> Cx<'g> {
     }
 
     fn field_expr(&mut self, e: &'g Expr, base: &'g Expr, name: &str) -> Ty {
+        let complete = self.collect_hovers && e.span.file == self.main_file;
+        if let (true, ExprKind::Name(bn)) = (complete, &base.kind) {
+            if self.lookup_var(bn).is_none() {
+                match self.g.lookup(self.module, bn) {
+                    Some(ItemRef::Module(m)) => {
+                        let items = self.module_members(m);
+                        self.record_members(e.span, items);
+                    }
+                    Some(ItemRef::Adt(a)) => {
+                        let items = self.enum_members(a);
+                        self.record_members(e.span, items);
+                    }
+                    _ => {}
+                }
+            }
+        }
         if let Some(p) = self.resolve_path(e) {
             return self.path_value(e, p, &borrowck::expr_text(e));
         }
@@ -2074,11 +2298,17 @@ impl<'g> Cx<'g> {
             }
         }
         let bt = self.expr(base);
+        if complete {
+            let t = self.inf.shallow(&bt);
+            let items = self.type_members(&t);
+            self.record_members(e.span, items);
+        }
         match self.inf.shallow(&bt) {
             Ty::Adt(a, targs) if !self.g.adts[a].is_enum => {
                 let ad = &self.g.adts[a];
                 match ad.fields.iter().position(|(f, _)| f == name) {
                     Some(i) => {
+                        self.g.note_ref(e.span, name, ad.item_spans[i], false, None);
                         self.t.res.insert(e.id, Res::Field(i));
                         if ad.c_union && self.write_target != Some(e.id) {
                             self.need_unsafe(
@@ -2232,6 +2462,7 @@ impl<'g> Cx<'g> {
         what: &str,
         kind: &str,
         names: &[String],
+        defs: &[Span],
         args: &[Arg],
     ) -> Vec<Option<usize>> {
         let mut order: Vec<Option<usize>> = vec![None; names.len()];
@@ -2242,6 +2473,11 @@ impl<'g> Cx<'g> {
             match &a.name {
                 Some(n) => {
                     named = true;
+                    if let Some(k) = names.iter().position(|p| p == n) {
+                        if let Some(&d) = defs.get(k) {
+                            self.g.note_ref(a.span, n, d, true, None);
+                        }
+                    }
                     match names.iter().position(|p| p == n) {
                         Some(k) if order[k].is_some() => {
                             self.err(Diag::error(a.span, format!("`{n}` được truyền hai lần")));
@@ -2702,6 +2938,7 @@ impl<'g> Cx<'g> {
         self.use_var(v, callee.span);
         self.touch(v, callee.span);
         self.record_hover(callee.span, PendingHoverKind::Variable(v));
+        self.note_var(callee.span, v);
         if args.len() != ps.len() {
             let n = self.t.vars[v].name.clone();
             self.err(Diag::error(
@@ -3057,7 +3294,8 @@ impl<'g> Cx<'g> {
         } else {
             args.len()
         };
-        let order = self.map_args(e.span, &what, "tham số", &names, &args[..fixed]);
+        let defs: Vec<Span> = fd.params[skip..].iter().map(|p| p.span).collect();
+        let order = self.map_args(e.span, &what, "tham số", &names, &defs, &args[..fixed]);
         let mut excl: Vec<(&'g Expr, ParamMode, Ty)> = vec![];
         if let Some(r) = recv {
             let p = &fd.params[0];
@@ -3148,6 +3386,18 @@ impl<'g> Cx<'g> {
                 f,
                 targs: targs.clone(),
             },
+        );
+        // str/list methods written in Dungeon are named `__str_m` in the prelude, written `.m` at the call
+        let written = fd
+            .name
+            .strip_prefix("__str_")
+            .or_else(|| fd.name.strip_prefix("__list_"));
+        self.g.note_ref(
+            callee_span,
+            written.filter(|_| recv.is_some()).unwrap_or(&fd.name),
+            fd.decl.span,
+            false,
+            None,
         );
         fd.ret.subst(&targs)
     }
@@ -3735,7 +3985,7 @@ impl<'g> Cx<'g> {
             .collect();
         self.apply_explicit(&targs, &ad.display.clone());
         let names: Vec<String> = ad.fields.iter().map(|(n, _)| n.clone()).collect();
-        let order = self.map_args(e.span, &ad.display, "field", &names, args);
+        let order = self.map_args(e.span, &ad.display, "field", &names, &ad.item_spans, args);
         for (i, a2) in args.iter().enumerate() {
             match order.iter().position(|o| *o == Some(i)) {
                 Some(k) => {
@@ -3783,6 +4033,7 @@ impl<'g> Cx<'g> {
             }
         }
         let ty = Ty::Adt(a, targs);
+        self.g.note_ref(callee_span, &ad.name, ad.span, false, None);
         self.record_hover(callee_span, PendingHoverKind::Struct(ty.clone()));
         let order = order.into_iter().map(|o| o.unwrap_or(usize::MAX)).collect();
         self.t.res.insert(
@@ -3841,6 +4092,7 @@ impl<'g> Cx<'g> {
             }
         }
         let ty = Ty::Adt(a, targs);
+        self.note_variant(callee_span, a, k);
         self.record_hover(
             callee_span,
             PendingHoverKind::Variant {

@@ -48,6 +48,11 @@ work="$(mktemp -d)" # per-case logs, status files and build outputs
 case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
 seq_no=0
 
+# Warm-up, serial and without the per-case time limit: on a fresh machine the first build downloads zig and
+# builds its libc/compiler_rt caches; inside the parallel 60-second cases that timed out (Windows CI).
+"$dng" build tests/run/01_arithmetic.dng -o "$work/warm-dbg$exe" >/dev/null 2>&1
+"$dng" build --release tests/run/01_arithmetic.dng -o "$work/warm-rel$exe" >/dev/null 2>&1
+
 # pass/fail/warn print the case's verdict line and record it in the case's status file ($ST)
 pass() { echo "PASS $*"; echo P >>"$ST"; }
 fail() { echo "FAIL $*"; echo F >>"$ST"; }

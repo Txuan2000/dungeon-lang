@@ -28,9 +28,40 @@ pub struct HoverInfo {
     pub text: String,
 }
 
+/// A name use found by the checker (editor features: references, rename, definition).
+#[derive(Clone, Debug)]
+pub struct RefInfo {
+    /// Text range containing the name; the name is its first (`first`) or last occurrence.
+    pub span: Span,
+    pub name: String,
+    /// Declaration span (identifies the symbol: `FnDecl.span`, field/variant span, binding span).
+    pub def: Span,
+    pub first: bool,
+    /// Enum written before a variant (`Shape` in `Shape.Circle`).
+    pub parent: Option<(String, Span)>,
+}
+
+/// One completion candidate after `recv.`.
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub label: String,
+    /// `field`, `method`, `function`, `struct`, `enum`, `variant`, `const`, `module`, `trait`.
+    pub kind: &'static str,
+    pub detail: String,
+}
+
+/// Members offered at the `.name` expression ending at `span.hi`.
+#[derive(Clone, Debug)]
+pub struct MemberSet {
+    pub span: Span,
+    pub items: Vec<Member>,
+}
+
 pub struct Analysis {
     pub diags: Vec<Diag>,
     pub hovers: Vec<HoverInfo>,
+    pub refs: Vec<RefInfo>,
+    pub members: Vec<MemberSet>,
 }
 
 const PRELUDE_SRC: &str = include_str!("../std/prelude.dng");
@@ -154,12 +185,17 @@ pub fn analyze_with(
     target: &TargetInfo,
     loaders: Loaders,
 ) -> Analysis {
-    let (result, hovers) = run_pipeline(sm, main_file, target, loaders, true, Mode::Normal);
+    let (result, hovers, extra) = run_pipeline(sm, main_file, target, loaders, true, Mode::Normal);
     let diags = match result {
         Ok(output) => output.warnings,
         Err(diags) => diags,
     };
-    Analysis { diags, hovers }
+    Analysis {
+        diags,
+        hovers,
+        refs: extra.refs,
+        members: extra.members,
+    }
 }
 
 /// Analyze a source file and collect hover information alongside the normal diagnostics.
@@ -169,12 +205,18 @@ pub fn analyze(
     target: &TargetInfo,
     c_headers: Option<CHeaders>,
 ) -> Analysis {
-    let (result, hovers) = run_pipeline(sm, main_file, target, ch(c_headers), true, Mode::Normal);
+    let (result, hovers, extra) =
+        run_pipeline(sm, main_file, target, ch(c_headers), true, Mode::Normal);
     let diags = match result {
         Ok(output) => output.warnings,
         Err(diags) => diags,
     };
-    Analysis { diags, hovers }
+    Analysis {
+        diags,
+        hovers,
+        refs: extra.refs,
+        members: extra.members,
+    }
 }
 
 fn ch(c_headers: Option<CHeaders>) -> Loaders {
@@ -184,6 +226,12 @@ fn ch(c_headers: Option<CHeaders>) -> Loaders {
     }
 }
 
+#[derive(Default)]
+struct Extra {
+    refs: Vec<RefInfo>,
+    members: Vec<MemberSet>,
+}
+
 fn run_pipeline(
     sm: &mut SourceMap,
     main_file: FileId,
@@ -191,7 +239,7 @@ fn run_pipeline(
     loaders: Loaders,
     collect_hovers: bool,
     mode: Mode,
-) -> (Result<Output, Vec<Diag>>, Vec<HoverInfo>) {
+) -> (Result<Output, Vec<Diag>>, Vec<HoverInfo>, Extra) {
     let test_mode = mode == Mode::Tests;
     let c_headers = loaders.c_headers;
     let mut diags: Vec<Diag> = vec![];
@@ -212,7 +260,7 @@ fn run_pipeline(
     let prelude = parse(sm, pf, &mut diags);
     let main = parse(sm, main_file, &mut diags);
     let (Some(prelude), Some(main)) = (prelude, main) else {
-        return (Err(finish(diags)), hovers);
+        return (Err(finish(diags)), hovers, Extra::default());
     };
     let mut unsafe_blocks = resolve::module_unsafe_spans(&main);
     let mut mods: Vec<(String, Module, resolve::ModKind)> = vec![
@@ -301,7 +349,7 @@ fn run_pipeline(
             let f = sm.add(format!("<std>/{name}.dng"), src);
             match parse(sm, f, &mut diags) {
                 Some(m) => mods.push((name, m, resolve::ModKind::Std)),
-                None => return (Err(finish(diags)), hovers),
+                None => return (Err(finish(diags)), hovers, Extra::default()),
             }
         }
     }
@@ -335,11 +383,12 @@ fn run_pipeline(
         c_header_list.push(h);
     }
     if diags.iter().any(|d| d.severity == Severity::Error) {
-        return (Err(finish(diags)), hovers);
+        return (Err(finish(diags)), hovers, Extra::default());
     }
     let refs: Vec<(String, &Module, resolve::ModKind)> =
         mods.iter().map(|(n, m, k)| (n.clone(), m, *k)).collect();
-    let g = resolve::collect(&refs, target, &mut diags);
+    let g = resolve::collect(&refs, target, &mut diags, collect_hovers);
+    let mut members: Vec<MemberSet> = vec![];
     if collect_hovers {
         for fd in &g.fns {
             if fd.module == resolve::MAIN && fd.decl.span.file == main_file && fd.ir_name == fd.name
@@ -479,7 +528,7 @@ fn run_pipeline(
             continue;
         }
         let mut reqs = vec![];
-        let (table, fn_hovers) = check::check_fn(
+        let (table, fn_hovers, fn_members) = check::check_fn(
             &g,
             f,
             &targs,
@@ -489,6 +538,7 @@ fn run_pipeline(
             main_src,
             collect_hovers,
         );
+        members.extend(fn_members);
         for hover in fn_hovers {
             push_hover(&mut hovers, &mut hover_spans, hover, main_file);
         }
@@ -506,7 +556,8 @@ fn run_pipeline(
         }
     }
     if diags.iter().any(|d| d.severity == Severity::Error) {
-        return (Err(finish(diags)), hovers);
+        let refs = g.refs.take().unwrap_or_default();
+        return (Err(finish(diags)), hovers, Extra { refs, members });
     }
 
     let mut pb = lower::ProgB::new(&g, ids.clone(), &*sm);
@@ -568,6 +619,10 @@ fn run_pipeline(
             unsafe_blocks,
         }),
         hovers,
+        Extra {
+            refs: g.refs.take().unwrap_or_default(),
+            members,
+        },
     )
 }
 
@@ -603,5 +658,14 @@ fn push_hover(
 ) {
     if hover.span.file == main_file && seen.insert((hover.span.lo, hover.span.hi)) {
         hovers.push(hover);
+    }
+}
+
+/// Embedded std module source (`prelude` included), for editor "go to definition".
+pub fn std_source(name: &str) -> Option<&'static str> {
+    if name == "prelude" {
+        Some(PRELUDE_SRC)
+    } else {
+        std_src(name)
     }
 }
