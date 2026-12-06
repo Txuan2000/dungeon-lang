@@ -16,6 +16,8 @@ pub struct Manifest {
     pub version: Option<String>,
     /// `[deps]`: Dungeon packages (path or git), resolved by `pkg.rs`.
     pub deps: Vec<PkgDep>,
+    /// `[registry] index = "https://…/"`: base URL of the package index (default: the Dungeon registry).
+    pub registry_index: Option<String>,
     pub c_deps: Vec<CDep>,
     /// Target os the manifest was read for (passed to build scripts).
     pub os: String,
@@ -33,8 +35,16 @@ pub struct Manifest {
 /// One `[deps]` entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PkgDep {
+    /// `@owner/name` for a registry package, else the package name.
     pub name: String,
     pub source: PkgSource,
+}
+
+impl PkgDep {
+    /// The name modules are imported by (`name` of `@owner/name`).
+    pub fn module_name(&self) -> &str {
+        self.name.rsplit('/').next().unwrap_or(&self.name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +53,8 @@ pub enum PkgSource {
     Path(String),
     /// `git` + `tag` → the host's tag archive `url`; `sha256` optionally pins it in dng.toml.
     Git { url: String, sha256: Option<String> },
+    /// `"@owner/name" = "^1.2"`: a version requirement, resolved by MVS against the registry index.
+    Registry { req: String },
 }
 
 /// What a build script may touch; paths are relative to the dep root.
@@ -172,6 +184,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
     let t: Table = text.parse().map_err(|e| format!("dng.toml: {e}"))?;
     let (mut name, mut version) = (None, None);
     let mut deps = vec![];
+    let mut registry_index = None;
     let mut c_deps = vec![];
     let (mut build_script, mut permissions, mut host_deps) =
         (None, BTreeMap::new(), HostDeps::default());
@@ -192,6 +205,17 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             "deps" => {
                 for (dep, v) in table(v, "[deps]")? {
                     deps.push(parse_pkg_dep(dep, v)?);
+                }
+            }
+            "registry" if is_dep => {
+                return Err("dng.toml: gói phụ thuộc không được có [registry] (chỉ project gốc chọn index)".into())
+            }
+            "registry" => {
+                for (k, v) in table(v, "[registry]")? {
+                    match k.as_str() {
+                        "index" => registry_index = Some(string(v, "registry.index")?),
+                        _ => return Err(unknown(k, "[registry]", "index")),
+                    }
                 }
             }
             "c-deps" => {
@@ -235,7 +259,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
                 return Err(unknown(
                     k,
                     "dng.toml",
-                    "package, deps, c-deps, build, permissions, host-deps",
+                    "package, deps, registry, c-deps, build, permissions, host-deps",
                 ))
             }
         }
@@ -251,6 +275,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             name,
             version,
             deps,
+            registry_index,
             c_deps,
             os: os.to_string(),
             build_script,
@@ -280,7 +305,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         }
     }
     // `[permissions.<dep>]` for a `[deps]` package is checked against the package's scripts by pkg.rs.
-    let is_pkg = |k: &str| deps.iter().any(|d| d.name == k);
+    let is_pkg = |k: &str| deps.iter().any(|d| d.module_name() == k);
     if let Some(n) = permissions
         .keys()
         .find(|k| !scripts.contains(&k.as_str()) && !is_pkg(k))
@@ -293,6 +318,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         name,
         version,
         deps,
+        registry_index,
         c_deps,
         os: os.to_string(),
         build_script,
@@ -424,6 +450,24 @@ pub fn check_host_deps(m: &Manifest, target: &str, host: &str) -> Result<(), Str
 
 fn parse_pkg_dep(name: &str, v: &Value) -> Result<PkgDep, String> {
     let ctx = format!("[deps.{name}]");
+    if let Some(full) = name.strip_prefix('@') {
+        let ok = full
+            .split_once('/')
+            .is_some_and(|(o, n)| valid_name(o) && valid_name(n) && n != "src");
+        let req = v.as_str().filter(|_| ok);
+        let Some(req) = req else {
+            return Err(format!(
+                "dng.toml: {ctx}: gói registry viết `\"@chủ/tên\" = \"^1.2\"` (chủ, tên: chữ, số, `_`, `-`)"
+            ));
+        };
+        crate::registry::parse_req(req).map_err(|e| format!("dng.toml: {ctx}: {e}"))?;
+        return Ok(PkgDep {
+            name: name.to_string(),
+            source: PkgSource::Registry {
+                req: req.to_string(),
+            },
+        });
+    }
     if !valid_name(name) || name == "src" {
         return Err(format!(
             "dng.toml: tên gói `{name}` không hợp lệ trong [deps]"
@@ -431,7 +475,8 @@ fn parse_pkg_dep(name: &str, v: &Value) -> Result<PkgDep, String> {
     }
     let Some(t) = v.as_table() else {
         return Err(format!(
-            "dng.toml: {ctx}: chỉ hỗ trợ `{{ path = \"...\" }}` hoặc `{{ git = \"https://...\", tag = \"...\" }}` (registry chưa có)"
+            "dng.toml: {ctx}: gói từ registry phải có tên \"@chủ/tên\" (registry chưa có gói không namespace); \
+             còn lại chỉ hỗ trợ `{{ path = \"...\" }}` hoặc `{{ git = \"https://...\", tag = \"...\" }}`"
         ));
     };
     let (mut path, mut git, mut tag, mut sha) = (None, None, None, None);
@@ -684,11 +729,42 @@ pub fn render_lock(lock: &Lock) -> String {
 
 /// dng.lock text: `[c-deps.*]` then `[deps.*]`, each sorted by name.
 pub fn render_locks(c_deps: &Lock, deps: &Lock) -> String {
+    render_locks_v(c_deps, deps, &BTreeMap::new())
+}
+
+/// `version` of registry entries in `[deps.*]` (name → version).
+pub fn parse_lock_versions(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let t: Table = text.parse().map_err(|e| format!("dng.lock: {e}"))?;
+    let mut out = BTreeMap::new();
+    for (name, v) in t
+        .get("deps")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(ver) = v.get("version").and_then(Value::as_str) {
+            out.insert(name.clone(), ver.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Like `render_locks`, with a `version` line for the `[deps.*]` entries listed in `versions`.
+pub fn render_locks_v(c_deps: &Lock, deps: &Lock, versions: &BTreeMap<String, String>) -> String {
     let mut s = String::from("# dng.lock — sinh tự động bởi dng, đừng sửa tay.\n");
     for (section, lock) in [("c-deps", c_deps), ("deps", deps)] {
         for (name, (url, sha)) in lock {
+            let key = if name.starts_with('@') {
+                format!("\"{name}\"")
+            } else {
+                name.clone()
+            };
+            s += &format!("\n[{section}.{key}]\n");
+            if let Some(v) = versions.get(name).filter(|_| section == "deps") {
+                s += &format!("version = {}\n", Value::from(v.as_str()));
+            }
             s += &format!(
-                "\n[{section}.{name}]\nurl = {}\nsha256 = {}\n",
+                "url = {}\nsha256 = {}\n",
                 Value::from(url.as_str()),
                 Value::from(sha.as_str())
             );

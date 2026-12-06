@@ -4,6 +4,7 @@ mod cdeps;
 mod doc;
 mod lsp;
 mod pkg;
+mod registry;
 mod release;
 mod script;
 mod toolchain;
@@ -138,6 +139,8 @@ cách dùng:
   dng doc [--out thư mục]                           sinh tài liệu Markdown của thư viện chuẩn
   dng add <tên>                                   thêm C dep có sẵn (raylib, sqlite)
   dng emit-c [file.dng] [--release] [--target X]    in mã C sinh ra
+  dng update [@chủ/tên] [--index URL]               giải lại phiên bản registry (mới nhất thỏa mãn), ghi dng.lock
+  dng audit [--offline] [--index URL]               tra advisories của gói trong dng.lock (exit 1 nếu có)
   dng new <tên>                                     tạo project mới
   dng lsp                                           chạy language server qua stdio
   dng targets                                       liệt kê target
@@ -526,7 +529,8 @@ fn main() -> ExitCode {
             [name] => add_cmd(name).map_or_else(fail, |_| ExitCode::SUCCESS),
             _ => fail("cách dùng: dng add <tên>"),
         },
-        "audit" => unsupported(cmd, 5),
+        "update" => registry_cmd(rest, false).unwrap_or_else(fail),
+        "audit" => registry_cmd(rest, true).unwrap_or_else(fail),
         "self-update" => match rest {
             [] => toolchain::self_update(false).map_or_else(fail, |_| ExitCode::SUCCESS),
             [f] if f == "--check" => {
@@ -545,9 +549,73 @@ fn main() -> ExitCode {
     }
 }
 
-fn unsupported(cmd: &str, stage: u32) -> ExitCode {
-    eprintln!("lỗi: `dng {cmd}` chưa hỗ trợ (giai đoạn {stage})");
-    ExitCode::from(2)
+/// `dng update [@o/n] [--index URL]` / `dng audit [--offline] [--index URL]` for the project in the
+/// current directory. Neither builds nor runs project code.
+fn registry_cmd(args: &[String], audit: bool) -> Result<ExitCode, String> {
+    let (mut index, mut offline, mut name) = (None, false, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--index" => index = Some(it.next().ok_or("`--index` cần một URL")?.clone()),
+            "--offline" if audit => offline = true,
+            n if !audit && n.starts_with('@') && name.is_none() => name = Some(n.to_string()),
+            _ => {
+                return Err(if audit {
+                    "cách dùng: dng audit [--offline] [--index URL]".into()
+                } else {
+                    "cách dùng: dng update [@chủ/tên] [--index URL]".into()
+                })
+            }
+        }
+    }
+    let text = std::fs::read_to_string("dng.toml").map_err(|_| {
+        "không thấy dng.toml trong thư mục hiện tại (tạo project bằng `dng new`)".to_string()
+    })?;
+    let mut m = cdeps::parse_manifest(&text, host_target()?.os)?;
+    if index.is_some() {
+        m.registry_index = index;
+    }
+    let root = std::path::absolute(".").map_err(|e| e.to_string())?;
+    if audit {
+        return Ok(if registry::audit(&root, &m, offline)? > 0 {
+            ExitCode::from(1)
+        } else {
+            ExitCode::SUCCESS
+        });
+    }
+    let lock = |r: &Path| {
+        let t = std::fs::read_to_string(r.join("dng.lock")).unwrap_or_default();
+        cdeps::parse_lock_versions(&t)
+    };
+    let before = lock(&root)?;
+    if let Some(n) = &name {
+        if !before.contains_key(n) {
+            return Err(format!(
+                "`{n}` không có trong dng.lock (chưa phải gói registry đã khóa)"
+            ));
+        }
+    }
+    let unlock = name.as_deref().map_or(pkg::Unlock::All, pkg::Unlock::One);
+    pkg::resolve_with(&m, &root, false, unlock)?;
+    let after = lock(&root)?;
+    let mut changed = false;
+    for (n, v) in &after {
+        match before.get(n) {
+            Some(b) if b == v => {}
+            Some(b) => {
+                changed = true;
+                println!("cập nhật {n}: {b} -> {v}");
+            }
+            None => {
+                changed = true;
+                println!("thêm {n} {v}");
+            }
+        }
+    }
+    if !changed {
+        println!("không có gì để cập nhật");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Err(None) = diagnostics already printed.

@@ -284,7 +284,52 @@ pub fn fetch_source(url: &str, expected: Option<&str>) -> Result<(PathBuf, Strin
 /// read-only) before it appears in the cache.
 pub fn fetch_package(url: &str, expected: Option<&str>) -> Result<(PathBuf, String), String> {
     let root = dng_home()?.join("cache").join("pkg");
-    fetch_archive(&root, url, expected, true, Some(crate::pkg::seal))
+    fetch_archive(
+        &root,
+        url,
+        expected,
+        !is_loopback(url),
+        Some(crate::pkg::seal),
+    )
+}
+
+/// Plain http is accepted only for a server on this machine (tests, local mirrors).
+pub fn is_loopback(url: &str) -> bool {
+    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|p| {
+            url.strip_prefix(p)
+                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
+        })
+}
+
+/// GET a small text file (registry index, advisories); `None` on HTTP 404. https only (loopback excepted).
+pub fn http_get_text(url: &str) -> Result<Option<String>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(!is_loopback(url))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("tải {url} thất bại: {e}"))?;
+    match resp.status().as_u16() {
+        404 => Ok(None),
+        200 => resp
+            .body_mut()
+            .with_config()
+            .limit(16 << 20)
+            .read_to_string()
+            .map(Some)
+            .map_err(|e| format!("lỗi khi tải {url}: {e}")),
+        c => Err(format!("tải {url} thất bại: HTTP {c}")),
+    }
+}
+
+/// `~/.dng/cache/<sub>` (registry advisories for `dng audit --offline`); not created here.
+pub fn cache_dir(sub: &str) -> Result<PathBuf, String> {
+    Ok(dng_home()?.join("cache").join(sub))
 }
 
 type Seal = fn(&Path) -> Result<(), String>;

@@ -7,10 +7,11 @@
 //! are imported by the same full name (`import util.parse`).
 
 use crate::cdeps::{self, Lock, Manifest, PkgDep, PkgSource};
+use crate::registry::{self, Locked};
 use crate::script;
 use crate::toolchain;
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,19 @@ pub struct Package {
 enum Origin {
     Path(PathBuf),
     Url(String),
+    /// `@owner/name` from the registry (the import name is the part after `/`).
+    Registry(String),
+}
+
+/// How much of dng.lock a resolution may reuse (`dng update`).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Unlock<'a> {
+    /// Plain build: locked versions stay.
+    None,
+    /// `dng update`: every registry package is re-resolved, newest satisfying version.
+    All,
+    /// `dng update @o/n`: only that package (others stay locked).
+    One(&'a str),
 }
 
 /// `import util[.a.b]` for package `pkg`: (name shown in diagnostics and panic locations, file).
@@ -121,9 +135,38 @@ fn verify(dir: &Path, name: &str) -> Result<(), String> {
 /// Resolves `[deps]` (and theirs, transitively). `offline` (LSP, S15): never downloads, never runs a
 /// script, never writes dng.lock; a git package must already be cached. The result is in discovery order.
 pub fn resolve(m: &Manifest, root: &Path, offline: bool) -> Result<Vec<Package>, String> {
+    resolve_with(m, root, offline, Unlock::None)
+}
+
+/// Registry deps that `dng.toml` of a cached package declares (`name -> req`); anything else is an error.
+fn registry_deps(pm: &Manifest) -> Result<BTreeMap<String, String>, String> {
+    pm.deps
+        .iter()
+        .map(|d| match &d.source {
+            PkgSource::Registry { req } => Ok((d.name.clone(), req.clone())),
+            _ => Err(format!(
+                "gói `{}` từ registry khai báo `{}` bằng path/git: gói registry chỉ được phụ thuộc gói registry",
+                pm.name, d.name
+            )),
+        })
+        .collect()
+}
+
+/// Same as `resolve`; a non-`None` `unlock` is `dng update`: registry packages are re-selected and no
+/// package script runs (updating is not building).
+pub fn resolve_with(
+    m: &Manifest,
+    root: &Path,
+    offline: bool,
+    unlock: Unlock,
+) -> Result<Vec<Package>, String> {
     let lock_path = root.join("dng.lock");
     let text = fs::read_to_string(&lock_path).unwrap_or_default();
     let old = cdeps::parse_lock_section(&text, "deps")?;
+    let old_versions = cdeps::parse_lock_versions(&text)?;
+    let mut versions: BTreeMap<String, String> = BTreeMap::new();
+    let mut regreqs = vec![];
+    let run_scripts = !offline && unlock == Unlock::None;
     let mut lock = Lock::new();
     let mut out: Vec<(Package, Origin)> = vec![];
     // (dep, dir of the declaring package, declared by a cached (git) package, declarer's name)
@@ -134,6 +177,16 @@ pub fn resolve(m: &Manifest, root: &Path, offline: bool) -> Result<Vec<Package>,
         .collect();
     while let Some((dep, base, base_cached, by)) = todo.pop_front() {
         let (dir, origin) = match &dep.source {
+            PkgSource::Registry { req } => {
+                if base_cached {
+                    return Err(format!(
+                        "gói `{by}` (từ git) khai báo `{}` từ registry: gói từ git chỉ được phụ thuộc gói git",
+                        dep.name
+                    ));
+                }
+                regreqs.push((dep.name.clone(), registry::parse_req(req)?, req.clone(), by));
+                continue;
+            }
             PkgSource::Path(p) => {
                 if base_cached {
                     return Err(format!(
@@ -204,7 +257,7 @@ pub fn resolve(m: &Manifest, root: &Path, offline: bool) -> Result<Vec<Package>,
             ));
         }
         let cached = matches!(origin, Origin::Url(_));
-        check_scripts(m, &pm, &dir, cached, offline)?;
+        check_scripts(m, &pm, &dir, cached, !run_scripts)?;
         todo.extend(
             pm.deps
                 .iter()
@@ -219,9 +272,82 @@ pub fn resolve(m: &Manifest, root: &Path, offline: bool) -> Result<Vec<Package>,
             origin,
         ));
     }
-    if !offline && lock != old {
+    if !regreqs.is_empty() {
+        let index = registry::Index::new(m, offline)?;
+        let locked: BTreeMap<String, Locked> = old
+            .iter()
+            .filter(|(n, _)| n.starts_with('@') && !matches!(unlock, Unlock::All))
+            .filter(|(n, _)| !matches!(unlock, Unlock::One(u) if u == n.as_str()))
+            .filter_map(|(n, (u, s))| {
+                let v = registry::parse_version(old_versions.get(n)?).ok()?;
+                Some((n.clone(), (v, u.clone(), s.clone())))
+            })
+            .collect();
+        let from_cache = |_: &str, l: &Locked| {
+            let toml =
+                fs::read_to_string(toolchain::pkg_cache_dir(&l.2).ok()?.join("dng.toml")).ok()?;
+            registry_deps(&cdeps::parse_package_manifest(&toml, &m.os).ok()?).ok()
+        };
+        let latest = |n: &str| match unlock {
+            Unlock::All => true,
+            Unlock::One(u) => u == n,
+            Unlock::None => false,
+        };
+        let chosen = registry::mvs(&regreqs, &index, &locked, &from_cache, &latest)?;
+        for (name, c) in chosen {
+            let (dir, sha) = if offline {
+                let dir = toolchain::pkg_cache_dir(&c.sha256)?;
+                if !dir.is_dir() {
+                    return Err(format!(
+                        "gói `{name}` chưa được tải; chạy `dng build` trước"
+                    ));
+                }
+                (dir, c.sha256.clone())
+            } else {
+                toolchain::fetch_package(&c.url, Some(&c.sha256))?
+            };
+            verify(&dir, &name)?;
+            let toml = fs::read_to_string(dir.join("dng.toml"))
+                .map_err(|e| format!("gói `{name}`: không đọc được dng.toml: {e}"))?;
+            let pm = cdeps::parse_package_manifest(&toml, &m.os)
+                .map_err(|e| format!("gói `{name}`: {e}"))?;
+            let short = name.rsplit('/').next().unwrap_or(&name);
+            if pm.name != short {
+                return Err(format!(
+                    "gói `{name}`: dng.toml của gói đặt tên `{}`, phải là `{short}`",
+                    pm.name
+                ));
+            }
+            if registry_deps(&pm)? != c.deps {
+                return Err(format!(
+                    "gói `{name}` {}: [deps] trong dng.toml của gói khác với index registry",
+                    c.version
+                ));
+            }
+            let origin = Origin::Registry(name.clone());
+            if let Some((_, o)) = out.iter().find(|(p, _)| p.name == short) {
+                if *o != origin {
+                    return Err(format!(
+                        "gói `{name}` trùng tên module `{short}` với một gói khác trong [deps]"
+                    ));
+                }
+            }
+            check_scripts(m, &pm, &dir, true, !run_scripts)?;
+            lock.insert(name.clone(), (c.url.clone(), sha));
+            versions.insert(name.clone(), c.version.to_string());
+            out.push((
+                Package {
+                    name: pm.name,
+                    version: pm.version,
+                    dir,
+                },
+                origin,
+            ));
+        }
+    }
+    if !offline && (lock != old || versions != old_versions) {
         let c = cdeps::parse_lock(&text)?; // owned by cdeps.rs: keep
-        fs::write(&lock_path, cdeps::render_locks(&c, &lock))
+        fs::write(&lock_path, cdeps::render_locks_v(&c, &lock, &versions))
             .map_err(|e| format!("không ghi được dng.lock: {e}"))?;
     }
     Ok(out.into_iter().map(|(p, _)| p).collect())
