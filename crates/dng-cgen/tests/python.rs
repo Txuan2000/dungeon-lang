@@ -294,3 +294,138 @@ fn programs_without_exports_or_callbacks_register_nothing() {
     let c = dng_cgen::emit_c(&out.program);
     assert!(!c.contains("DNG_FR_ENTER(dng_fd"));
 }
+
+/// Every argument shape and several frame shapes (methods, closures, loops, match payloads, early
+/// return, nested calls) abort with a panic; live allocations must return to the baseline.
+const SHAPES: &str = r#"
+struct Player:
+    name: str
+    tags: list[str]
+    score: Option[int]
+
+impl Player:
+    fn tagged(self, n: int) -> str:
+        let t = self.name + "-" + self.tags[0]
+        return t + f"{10 / n}"
+
+fn deep(s: owned str, k: int, n: int) -> int:
+    let t = s + "!"
+    if k == 0:
+        return t.len() + 10 / n
+    return deep(t, k - 1, n)
+
+@export_python
+fn tup(t: (int, str), o: Option[str], n: int) -> int:
+    let a = t.1 + "x"
+    match o:
+        Some(v) => return v.len() + a.len() + 10 / n
+        None => return a.len() + 10 / n
+    return 0
+
+@export_python
+fn strct(p: Player, n: int) -> int:
+    let s = p.tagged(n)
+    return s.len()
+
+@export_python
+fn looped(xs: list[str], d: dict[int, str], n: int) -> int:
+    var total = 0
+    var i = 0
+    while i < 50:
+        let s = xs[0] + f"{i}"
+        var acc: list[str] = [s, s + s]
+        for x in xs:
+            acc.push(x + s)
+            if i == 40:
+                total += 10 / n
+        total += acc.len()
+        i += 1
+        if i == 45:
+            break
+    return total + d.len()
+
+@export_python
+fn clos(xs: list[str], n: int) -> int:
+    let pre = xs[0] + "p"
+    let f = fn(x: str): x + pre + f"{10 / n}"
+    var t = 0
+    for x in xs:
+        t += f(x).len()
+    return t
+
+@export_python
+fn nest(s: str, n: int) -> list[str]:
+    let r = deep(s, 5, n)
+    return [s, f"{r}"]
+
+@export_python
+fn early(xs: list[str], n: int) -> int:
+    if n == 1:
+        return xs.len()
+    let c = xs
+    return c.len() + 10 / n
+"#;
+
+const SHAPES_SCRIPT: &str = r#"
+import sys
+sys.path.insert(0, sys.argv[1])
+import smod as m
+live = m._dng_live_allocs
+p = {"name": "dung", "tags": ["t1", "t2"], "score": 3}
+xs = ["a" * 40, "b" * 40]
+d = {1: "x" * 30, 2: "y"}
+calls = [
+    lambda n: m.tup((1, "q" * 20), "opt", n),
+    lambda n: m.tup((1, "q" * 20), None, n),
+    lambda n: m.strct(p, n),
+    lambda n: m.looped(xs, d, n),
+    lambda n: m.clos(xs, n),
+    lambda n: m.nest("hello", n),
+    lambda n: m.early(xs, n),
+]
+for c in calls:
+    c(1); c(2)
+base = live()
+for c in calls:
+    c(1); c(2)
+assert live() == base, "ok calls leak"
+for i in range(300):
+    for c in calls:
+        if c is not calls[-1] or i % 2:
+            try:
+                c(0)
+            except RuntimeError as e:
+                assert str(e) == "panic: chia cho 0", e
+            else:
+                raise AssertionError("no panic")
+print("leaked", live() - base)
+"#;
+
+#[test]
+fn panic_unwind_covers_every_argument_and_frame_shape() {
+    let c = emit_from_source(SHAPES, "smod");
+    let Some((ok, out, err)) = run_module("smod", &c, SHAPES_SCRIPT) else {
+        return;
+    };
+    assert!(ok, "script failed:\n{out}\n{err}");
+    assert_eq!(out, "leaked 0\n");
+}
+
+#[test]
+fn panic_unwind_controls_and_backtrace_balance() {
+    let c = emit_from_source(SHAPES, "smodc");
+    // Control: without the unwind the same script leaks (the check can see a leak).
+    let off = c.replace("dng_fr_unwind(dng_py_base);", "dng_fr_top = dng_py_base;");
+    let script = SHAPES_SCRIPT.replace("smod", "smodc");
+    let Some((ok, out, _)) = run_module("smodc", &off, &script) else {
+        return;
+    };
+    assert!(ok);
+    assert_ne!(out, "leaked 0\n", "control build must leak");
+    // Debug-build shadow stack (`DNG_BT`): balanced again after every caught panic.
+    let bt = format!("#define DNG_BT 1\n{c}").replace("smodc", "smodb");
+    let script = SHAPES_SCRIPT.replace("smod", "smodb") + "print('bt', m._dng_bt_depth())\n";
+    let (ok, out, err) = run_module("smodb", &bt, &script).unwrap();
+    assert!(ok, "script failed:\n{out}\n{err}");
+    assert_eq!(out, "leaked 0\nbt 0\n");
+}

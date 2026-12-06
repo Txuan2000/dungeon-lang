@@ -939,3 +939,19 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 - File khai báo trong thư mục con: `import a.b` được tìm từ thư mục module gốc (như compiler), nhưng chẩn đoán/hover
   cũ vẫn tìm từ thư mục của file đang mở.
 - Ngoài phạm vi: format on save, code action, inlay hint.
+
+## Module Python: panic không rò (06/12/2026)
+
+- Panic trong `@export_python` (cùng thread) → `RuntimeError("panic: <msg>")` bằng `setjmp`/`longjmp`
+  (`dng_py_jmp`). `longjmp` không chạy drop nên mỗi hàm tới được từ một export (hoặc từ callback C, `dng_cb_jmp`) —
+  `cleanup_funcs` trong `dng-cgen` — đăng ký một `dng_frame` (`DNG_FR_ENTER` .. `DNG_FR_LEAVE`) chứa con trỏ tới các
+  local sở hữu (tham số, local bị IR drop, tạm đã chuyển đi được zero trước khi đọc) và một hàm `dng_fdN` drop chúng.
+- Đường panic (`dng_panic_at`) chép thông điệp trước, rồi `dng_fr_unwind(base)` drop mọi frame trên `base` (giá trị
+  `dng_fr_top` lúc vào export / callback) theo thứ tự ngược, rồi `longjmp`. Đối số đã đổi từ Python do wrapper sở hữu và
+  được drop ở nhãn `fail:`; hàm đích của export nhận bản sao nên frame của nó drop phần của nó, không trùng.
+- Backtrace debug (`DNG_BT`): wrapper Python giờ `DNG_BT_SAVE()` / `DNG_BT_RESTORE()` như wrapper callback, nên vòng
+  vẫn cân bằng sau mỗi panic bị bắt (hiện module Python không build với `DNG_BT`; macro rỗng).
+- Kiểm: `crates/dng-cgen/tests/python.rs` (`panic_unwind_*`: tuple/Option/struct/list/dict/str, phương thức, closure, vòng
+  lặp, đệ quy, control không unwind phải rò, `_dng_bt_depth() == 0`), `crates/dng-cgen/tests/run.rs`
+  (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dng,py}` (100k panic, debug + release, đếm bằng
+  `_dng_live_allocs()` do `DNG_ALLOC_CHECK=1 dng build --python` thêm vào module; chỉ để test).
