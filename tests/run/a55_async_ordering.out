@@ -1,0 +1,19 @@
+main: begin
+slow: start
+fast: start
+tie-1: start
+tie-2: start
+main: spawned all
+fast: woke after 20
+tie-1: woke after 60
+tie-2: woke after 60
+slow: woke after 100
+main: group done
+c0: start
+c0: woke after 25
+c1: start
+c1: woke after 25
+c2: start
+c2: woke after 25
+chain total 75
+main: end

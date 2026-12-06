@@ -3318,7 +3318,10 @@ impl<'g> Cx<'g> {
                 format!("thêm `@safe` trước `fn {n}` nếu hàm đã tự kiểm tra mọi điều kiện an toàn"),
             );
         }
-        if fd.decl.is_async && !(self.g.fns[self.f].decl.is_async || !self.lambdas.is_empty()) {
+        if fd.decl.is_async
+            && self.await_direct != Some(e.id) // `await f()` outside async: reported by the await
+            && !(self.g.fns[self.f].decl.is_async || !self.lambdas.is_empty())
+        {
             self.err(
                 Diag::error(e.span, format!("không gọi `async fn {}` ngoài `async fn` được", fd.name))
                     .help("đặt lời gọi trong một `async fn` (rồi `await` nó) hoặc dùng `async fn main()` làm điểm vào"),
@@ -4939,12 +4942,18 @@ pub(super) fn function_signature(g: &Globals, fd: &FnDef, instance: Option<&[Ty]
     let ret = instance
         .map(|args| fd.ret.subst(args))
         .unwrap_or_else(|| fd.ret.clone());
+    // an async fn is shown as written: `async fn f() -> T`, not `-> task.Task[T]`
+    let ret = match ret {
+        Ty::Task(t) if fd.decl.is_async => *t,
+        r => r,
+    };
     let ret = if ret == Ty::Unit {
         String::new()
     } else {
         format!(" -> {}", display_ty(g, &ret, &generic_names))
     };
-    format!("fn {}{}({params}){ret}", fd.name, generic_part)
+    let asy = if fd.decl.is_async { "async " } else { "" };
+    format!("{asy}fn {}{}({params}){ret}", fd.name, generic_part)
 }
 
 fn display_ty(g: &Globals, ty: &Ty, generic_names: &[String]) -> String {

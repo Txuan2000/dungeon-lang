@@ -1,0 +1,28 @@
+import std.task
+
+async fn announce(name: str, ms: int) -> int:
+    print(f"{name}: start")
+    await task.sleep_ms(ms)
+    print(f"{name}: woke after {ms}")
+    return ms
+
+async fn chain(name: str) -> int:
+    var total = 0
+    for step in range(0, 3):
+        total += await announce(f"{name}{step}", 25)
+    return total
+
+async fn main():
+    print("main: begin")
+    await task.group(fn(g):
+        g.spawn(announce("slow", 100))
+        g.spawn(announce("fast", 20))
+        g.spawn(announce("tie-1", 60))
+        g.spawn(announce("tie-2", 60))
+        print("main: spawned all")
+    )
+    print("main: group done")
+    let t = await chain("c")
+    print(f"chain total {t}")
+    await task.sleep_ms(0)
+    print("main: end")

@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: bị bỏ đi
+import std.task
+
+async fn work() -> int:
+    return 1
+
+async fn main():
+    work()
+    print("x")

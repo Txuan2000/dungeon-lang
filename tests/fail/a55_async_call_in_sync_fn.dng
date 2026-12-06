@@ -1,0 +1,13 @@
+# expect-error-line: 9
+# hint: ngoài `async fn`
+import std.task
+
+async fn work() -> int:
+    return 1
+
+fn helper() -> int:
+    let t = work()
+    return 0
+
+async fn main():
+    print(await work())

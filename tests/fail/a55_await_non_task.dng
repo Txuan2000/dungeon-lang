@@ -1,0 +1,7 @@
+# expect-error-line: 6
+# hint: cần giá trị `task.Task[T]`
+import std.task
+
+async fn main():
+    let x = await 5
+    print(x)

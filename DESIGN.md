@@ -888,3 +888,90 @@ lib_dirs = ["/usr/lib"]      # -L
 - shortcut: frame cũ hơn 64 chỉ được đếm, không in tên (không cần cho giới hạn 20 dòng).
 - Test: `crates/dng/tests/backtrace.rs` (lồng nhau, đệ quy gộp, đệ quy 10000 tầng, > 20 frame khác nhau, closure,
   early return/`?`/break, thread, release không in), `tests/panic/66,67`, `tests/test_cmd/mixed.expected` (thêm dòng `trong`).
+
+## async/await (5.5)
+
+Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có timer. `std.net` TCP là việc kế tiếp, cắm vào cùng vòng sự kiện.
+
+### Ngôn ngữ (`import std.task`)
+- `async fn f(a: A) -> T` (hàm cấp ngoài cùng hoặc method trong `impl`; generic được; không có async trait, không async
+  closure). Gọi `f(x)` **chạy ngay** (đồng bộ) tới điểm treo đầu tiên như một hàm `async` của JS, rồi trả `task.Task[T]`
+  (một "future" đã bắt đầu). `await h` đợi và lấy `T` (tiêu thụ `h`); chỉ viết được trong thân `async fn` (không trong
+  lambda của nó). `?` dùng được trong `async fn` (kiểu lỗi theo `T` khai báo); `await f()?` = `(await f())?`.
+- Điểm vào: **`async fn main()`** (không có `task.run`). `fn main()` thường vẫn như cũ; một `fn` thường không gọi được
+  `async fn` (lỗi), chỉ `async fn` và lambda (cho `task.group`) mới gọi được.
+- Tham số của `async fn` luôn **nhận theo giá trị** (task giữ đối số sau lời gọi): tham số không ghi gì được coi như
+  `owned`; `inout` là lỗi; tham số kiểu `fn(..)` phải ghi `owned f: fn(..)`.
+- `task.sleep_ms(ms: int) -> task.Task[()]`: timer bất đồng bộ.
+- `await task.group(fn(g): ...) -> R`: nhóm có cấu trúc. Thân là lambda thường (nhận `g: task.Group`, Copy), có thể
+  trả giá trị `R` (kể cả các `task.Task` do `g.spawn` trả về). `g.spawn(t: task.Task[T]) -> task.Task[T]` đăng ký task
+  vào nhóm; sau khi thân chạy xong, `await task.group` đợi **mọi** task đã đăng ký (cả task do con đăng ký thêm vào cùng
+  `g`) mới trả `R`. Task con không sống lâu hơn nhóm. `g` truyền được cho `async fn` (đệ quy qua spawn). Kết quả của con
+  lấy bằng `await h` với handle `h` đã trả ra ngoài (đã xong, không đợi). `task.group` bắt buộc `await` ngay.
+- `await h` trên biến mượn (biến của `for h in list`) đợi một bản chia sẻ của cùng future: giá trị lấy một lần.
+- Lỗi (tiếng Việt, `tests/fail/a55_*`): `await` ngoài `async fn`; kết quả `task.Task` của lời gọi bị bỏ đi (`work()` đứng
+  một mình = **lỗi**, không chỉ cảnh báo); gọi `async fn` trong hàm thường; `task.group` không `await`; `await` giá trị
+  không phải `task.Task`; `inout`/`fn` mượn trong tham số async; đối số kiểu không `Send` trong `g.spawn(f(args))`
+  (cùng `not_send` như `thread.scope`: `ptr`, `ref struct`, `fn` mượn, `thread.Scope`/`JoinHandle`).
+- **Panic**: không có unwinding (mọi panic của Dungeon kết thúc tiến trình, mã 101) nên panic trong task con in thông điệp +
+  vị trí + backtrace rồi thoát ngay, các task khác không chạy tiếp. Đây là bản đơn giản hoá của "panic lan tới nơi `await`
+  group sau khi hủy/đợi các con khác". Trên JS, panic là promise bị reject mang `PANIC`: lan lên qua các `await` tới `main`;
+  task rời rạc bị bắt bởi `unhandledRejection` (cũng thoát 101).
+- Backtrace trong task: là hàm async đang panic + (khi chạy lần đầu) chuỗi gọi đồng bộ; sau một lần `await` task được
+  executor gọi lại nên chuỗi cha không còn (`trong f` / `gọi từ main`). JS: hàm async không có frame backtrace (vị trí
+  `tại file:dòng:cột` vẫn có).
+
+### IR (hợp đồng) và `dng_ir::asynclower`
+- Một future là `Receiver[T]` (kết quả `()` đi qua `Receiver[u8]` mang số 0). Hàm async: câu lệnh **đầu tiên** là
+  `Builtin::AsyncFn(unit: bool)`, `Func.ret = Receiver[T]` còn toán hạng `Return` có kiểu `T`
+  (`dng_ir::validate::async_out`). Builtin mới trước lowering: `Await`, `TaskGroup`, `GroupSpawn`, `Sleep`; sau lowering
+  (chỉ do `asynclower` sinh): `TaskSpawn`, `TaskWait`, `TaskYield`, `GroupNew/Wait/End`, `RunLoop`. Không có kiểu IR mới
+  (`Group` dùng `Ty::Scope`), `Func`/`Program` không thêm trường (test cũ giữ nguyên).
+- Backend JS **không** chạy `asynclower`: hàm async -> `async function`, `Await` -> `await`, `Sleep` -> `setTimeout`
+  promise, `TaskGroup` -> `task_group(body)` (đợi `Promise.all` các con); future là Promise (`Ty::Receiver`).
+- Backend C / Cranelift: `main.rs` gọi `lower_async` (rồi validate lại) trước `dng_opt`/`emit_c*`/`dng_clif::compile`.
+  Mỗi hàm async `f` giữ `FuncId`, thành **constructor** (tạo kênh `(tx, rx)`, một closure heap `CloNew` mà các giá trị bắt
+  là *mọi local của thân* — tham số chuyển vào, còn lại khởi tạo bằng `Zero`, hoặc trỏ vào một local giả nếu là `Ref` — rồi
+  `TaskSpawn` chạy lần poll đầu và `return rx`) và thêm hàm **poll** (không tham số, trả `bool`: true = xong). Khung của
+  task = môi trường của closure: poll thấy mỗi local `Li` là `Deref(Li)`; hết bộ nhớ khi task xong (closure bị drop).
+- Thân poll: `loop { if state==0 {..} if state==1 {..} ... panic }`. Chỉ câu lệnh **chứa điểm treo** (`Await`,
+  `TaskGroup`, kể cả lồng trong `If`/`Loop`/`Switch`) bị tách khối; còn lại sao chép nguyên (đã đổi place), `Break`/
+  `Continue` của vòng bị tách thành goto (`state = k; continue`), `Return` thành dãy hoàn tất (gửi kết quả vào kênh, ghi
+  `Zero` lên các local còn sở hữu để drop của môi trường không drop đôi, `return true`). `SetLoc` được phát lại ở đầu mỗi
+  khối nối tiếp nên vị trí panic đúng.
+- `await` luôn nhường một lần (như JS): khối a `TaskWait(h)` (future đã có giá trị thì tự đánh thức ngay) + `return false`;
+  khối b `ChannelTryRecv`, có giá trị thì đi tiếp, không thì chờ lại. `await task.group`: tạo nhóm, gọi thân, nhường một
+  lần (`TaskYield`), rồi `GroupWait` đến khi `pending == 0`.
+- shortcut: mọi local nằm trong khung heap (không phân tích sống/chết) — bộ nhớ mỗi task ~ tổng kích thước local; 10 000 task
+  ngủ chung ~10 MB (`crates/dng/tests/async_tasks.rs`). Một biến `fn` mượn (closure không thoát) được tạo trước một `await`
+  rồi dùng sau đó sẽ trỏ vào stack đã mất (checker chỉ cho `fn` mượn làm đối số trực tiếp nên chỉ gặp khi đối số `fn` đứng
+  trước một `await` trong cùng danh sách đối số) — nợ.
+
+### Runtime C (`dng_rt.h`, dưới `DNG_THREADS`)
+- future = `dng_chan` (kênh có sẵn: drop glue theo kiểu, đếm tham chiếu) thêm `waiter` (task cần đánh thức) và `group`
+  (nhóm cần báo khi gửi). `dng_chan_send` đánh thức/báo sau khi gửi.
+- Executor một thread: hàng đợi sẵn sàng FIFO (`dng_task_wake`), `dng_task_spawn(clo, poll)` poll ngay lần đầu,
+  `dng_run_loop(rx)` chạy tới khi `rx` có giá trị. Timer: heap nhị phân theo (hạn, thứ tự tạo); `dng_task_sleep(ms)`
+  trả kênh; tới hạn thì gửi 0 và drop sender. **Xác định**: mỗi lần chỉ bắn một timer tới hạn rồi chạy hết hàng đợi sẵn
+  sàng (như callback timer + microtask của JS); trong lúc task của timer đó chạy, đồng hồ cơ sở của timer mới là *hạn của
+  timer đó* (không phải giờ thật), nên thứ tự sự kiện không phụ thuộc máy chậm tới đâu. Cùng hạn: theo thứ tự tạo.
+- Không busy-wait: khi chưa có gì chạy, `dng_io_wait(ms)` ngủ tới hạn gần nhất (`Sleep` Windows / `nanosleep` POSIX).
+  **`dng_io_wait` là chỗ cắm của `std.net`**: thay bằng `WSAPoll`/`poll` trên các socket đã đăng ký với timeout đó.
+- Không còn gì chạy mà `main` chưa xong -> panic "bế tắc". Task rời rạc (handle bị bỏ, không thuộc nhóm) khi `main` xong
+  thì bị bỏ dở (đã chạy tới điểm treo đầu).
+- Cranelift: `WrapOp::TaskSpawn` (con trỏ code của closure là stub `void(env, ret, argv)`, như `ScopeSpawn`); các builtin
+  còn lại đi qua wrapper chung nên stdout/stderr byte-giống C (`clif_diff`).
+
+### Việc cho `std.net` (bước kế tiếp)
+- Socket là future: hàm `read`/`accept`/`connect` async tạo kênh như `dng_task_sleep` và đăng ký `(fd, sự kiện, chan)` với
+  executor; `dng_run_loop` truyền các fd đó cho `dng_io_wait` cùng timeout của timer gần nhất, rồi `dng_chan_send` khi sẵn sàng.
+- Đích JS: `net.createConnection`/`createServer` trả Promise (cùng giao diện `Task[T]`).
+
+### Giới hạn / nợ
+- Không hủy lan truyền (task con không bị hủy khi anh em panic: cả tiến trình thoát); không epoll/kqueue/IOCP, không DNS
+  bất đồng bộ; không async closure/trait; không `task.run` (chỉ `async fn main`); `std.thread` + async không trộn được
+  (kênh của thread không đánh thức executor).
+- Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
+  trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
+- Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy), `tests/panic/a55_*`, `tests/fail/a55_*`,
+  `crates/dng-front/tests/async_ir.rs`, `crates/dng/tests/async_tasks.rs` (10 000 task), `clif_diff` (C = Cranelift).

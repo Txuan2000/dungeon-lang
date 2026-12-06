@@ -1,0 +1,47 @@
+import std.task
+
+enum Failure:
+    BadNumber(str)
+    Negative(int)
+
+async fn parse(s: str) -> Result[int, Failure]:
+    await task.sleep_ms(5)
+    match s.parse_int():
+        Some(n) => return Ok(n)
+        None => return Err(Failure.BadNumber(s))
+
+async fn positive(s: str) -> Result[int, Failure]:
+    let n = await parse(s)?
+    if n < 0:
+        return Err(Failure.Negative(n))
+    return Ok(n)
+
+async fn total(xs: list[str]) -> Result[int, Failure]:
+    var sum = 0
+    for x in xs:
+        sum += await positive(x)?
+    return Ok(sum)
+
+async fn first_even(xs: list[int]) -> Option[int]:
+    await task.sleep_ms(1)
+    for x in xs:
+        if x % 2 == 0:
+            return Some(x)
+    return None
+
+async fn double_even(xs: list[int]) -> Option[int]:
+    let e = await first_even(xs)?
+    return Some(e * 2)
+
+async fn show(r: Result[int, Failure]):
+    match r:
+        Ok(n) => print(f"ok {n}")
+        Err(Failure.BadNumber(s)) => print(f"bad number {s}")
+        Err(Failure.Negative(n)) => print(f"negative {n}")
+
+async fn main():
+    await show(await total(["1", "2", "3"]))
+    await show(await total(["1", "zz", "3"]))
+    await show(await total(["4", "-9", "x"]))
+    print(await double_even([1, 3, 6, 8]))
+    print(await double_even([1, 3]))

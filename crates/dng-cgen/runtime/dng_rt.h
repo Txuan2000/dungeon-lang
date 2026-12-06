@@ -1225,21 +1225,30 @@ static dng_timer dng_timer_pop(void) {
     if (dng_ntimers > 0) dng_timers[i] = last;
     return top;
 }
+static void dng_run_ready(void) {
+    while (dng_rq_head) {
+        dng_task* t = dng_rq_head;
+        dng_rq_head = t->next;
+        if (!dng_rq_head) dng_rq_tail = NULL;
+        t->queued = false;
+        dng_task_run(t);
+    }
+}
+static bool dng_chan_has(dng_chan* c) {
+    dng_lock(&c->m);
+    bool r = c->len > 0;
+    dng_unlock(&c->m);
+    return r;
+}
 /* Runs ready tasks and timers until `rx` has its value; panics when nothing is left that could
-   produce it. */
+   produce it. Due timers fire one at a time, in (deadline, creation) order, and the ready queue is
+   drained after each (like a JS timer callback followed by its microtasks). While a timer's tasks run,
+   the clock timers are based on is that timer's deadline, so the order of events does not depend on
+   how late the loop woke up. */
 static void dng_run_loop(dng_chan* rx) {
     for (;;) {
-        while (dng_rq_head) {
-            dng_task* t = dng_rq_head;
-            dng_rq_head = t->next;
-            if (!dng_rq_head) dng_rq_tail = NULL;
-            t->queued = false;
-            dng_task_run(t);
-        }
-        dng_lock(&rx->m);
-        bool ready = rx->len > 0;
-        dng_unlock(&rx->m);
-        if (ready) return;
+        dng_run_ready();
+        if (dng_chan_has(rx)) return;
         if (dng_ntimers == 0) dng_panic_cstr("bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
         int64_t now = dng_now_ms();
         if (dng_timers[0].at > now) dng_io_wait(dng_timers[0].at - now);
@@ -1247,9 +1256,12 @@ static void dng_run_loop(dng_chan* rx) {
         dng_loop_now = now;
         while (dng_ntimers > 0 && dng_timers[0].at <= now) {
             dng_timer t = dng_timer_pop();
+            dng_loop_now = t.at;
             uint8_t z = 0;
             dng_chan_send(t.c, &z);
             dng_drop_tx(&t.c);
+            dng_run_ready();
+            if (dng_chan_has(rx)) return;
         }
     }
 }

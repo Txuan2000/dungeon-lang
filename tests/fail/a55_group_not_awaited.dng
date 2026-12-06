@@ -1,0 +1,10 @@
+# expect-error-line: 8
+# hint: phải được `await` ngay
+import std.task
+
+async fn main():
+    let t = 1
+    print(t)
+    let r = task.group(fn(g):
+        print("x")
+    )

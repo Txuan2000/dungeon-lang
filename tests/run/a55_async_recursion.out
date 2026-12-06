@@ -1,0 +1,9 @@
+fib(15) = 610
+visit r
+visit r0
+visit r1
+visit r00
+visit r01
+visit r10
+visit r11
+countdown: 50

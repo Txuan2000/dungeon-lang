@@ -958,6 +958,17 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
                     poison(g, &local);
                     return;
                 }
+                if imp.path[1] == "task" && g.target.arch == "wasm32" {
+                    diags.push(
+                        Diag::error(
+                            imp.span,
+                            "`std.task` chưa có trên wasm32 (executor C cần runtime thread)",
+                        )
+                        .help("chạy async trên đích JavaScript: `dng run --target js`"),
+                    );
+                    poison(g, &local);
+                    return;
+                }
                 if let Some(m) = g
                     .modules
                     .iter()

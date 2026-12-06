@@ -49,7 +49,7 @@ pub fn lower(p: &mut Program) {
             Stmt::Drop(Place::Local(0)),
         ];
         p.funcs.push(Func {
-            name: "main$entry".into(),
+            name: "main".into(),
             params: vec![],
             ret: Ty::Unit,
             locals: vec![
