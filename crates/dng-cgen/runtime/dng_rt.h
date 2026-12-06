@@ -84,10 +84,92 @@ static _Thread_local char dng_py_msg[256];
    runtime calls (extern_c fns, channel recv, spawn) whose deep panics have no `L`; read by `dng_panic_bytes`. */
 static _Thread_local const char* dng_loc_p;
 static _Thread_local const char* dng_cb_loc;
+
+#ifdef DNG_BT
+#define DNG_BT_N 64
+#define DNG_BT_MAXLINES 20
+typedef struct { const char* fn; const char* site; } dng_bt_ent;
+static _Thread_local dng_bt_ent dng_bt_stk[DNG_BT_N];
+static _Thread_local int64_t dng_bt_n;
+static _Thread_local const char* dng_bt_site_v;
+static _Thread_local char dng_cb_bt[4096]; /* backtrace of a panic caught in a C callback, printed when it is re-raised */
+static _Thread_local int dng_bt_reraise;
+static inline void dng_bt_push(const char* fn) {
+    dng_bt_ent* e = &dng_bt_stk[dng_bt_n & (DNG_BT_N - 1)];
+    e->fn = fn;
+    e->site = dng_bt_site_v;
+    dng_bt_site_v = NULL;
+    dng_bt_n++;
+}
+#define DNG_BT_ENTER(fn) dng_bt_push(fn)
+#define DNG_BT_LEAVE() (dng_bt_n--)
+#define DNG_BT_SITE(L) dng_bt_site_v = (L),
+#define DNG_BT_SAVE() int64_t dng_bt_sv = dng_bt_n
+#define DNG_BT_RESTORE() (dng_bt_n = dng_bt_sv)
+static void dng_bt_cat(char* b, size_t cap, size_t* n, const char* s, size_t len) {
+    if (*n + len >= cap) len = cap - 1 - *n;
+    memcpy(b + *n, s, len);
+    *n += len;
+}
+static void dng_bt_cats(char* b, size_t cap, size_t* n, const char* s) { dng_bt_cat(b, cap, n, s, strlen(s)); }
+/* ` (file:line)`: the location without its column; nothing if there is none. */
+static void dng_bt_cat_loc(char* b, size_t cap, size_t* n, const char* loc) {
+    if (!loc || !*loc) return;
+    size_t len = strlen(loc), k = len;
+    while (k > 0 && loc[k - 1] != ':') k--;
+    if (k > 1) len = k - 1;
+    dng_bt_cats(b, cap, n, " (");
+    dng_bt_cat(b, cap, n, loc, len);
+    dng_bt_cats(b, cap, n, ")");
+}
+/* Innermost first: `  trong f (loc)` for the panicking function, `  gọi từ g (site)` for each caller. */
+static bool dng_bt_same(const char* a, const char* b) { return a == b || (a && b && strcmp(a, b) == 0); }
+#define DNG_BT_E(i) dng_bt_stk[(i) & (DNG_BT_N - 1)]
+/* At most DNG_BT_MAXLINES lines; a run of identical frames (recursion) is one line plus a repeat count. Only the last
+   DNG_BT_N frames are kept, the rest are counted in `… N khung nữa`. */
+static void dng_bt_fmt(char* b, size_t cap, const char* L) {
+    size_t n = 0;
+    int64_t d = dng_bt_n, lo = d > DNG_BT_N ? d - DNG_BT_N : 0, j = d - 1, used = 0, lines = 0;
+    char t[64];
+    while (j >= lo && lines < DNG_BT_MAXLINES) {
+        const char* loc = j == d - 1 ? L : DNG_BT_E(j + 1).site;
+        int64_t k = j;
+        if (j != d - 1)
+            while (k - 1 >= lo && dng_bt_same(DNG_BT_E(k - 1).fn, DNG_BT_E(j).fn) && dng_bt_same(DNG_BT_E(k).site, loc)) k--;
+        dng_bt_cats(b, cap, &n, j == d - 1 ? "  trong " : "  gọi từ ");
+        dng_bt_cats(b, cap, &n, DNG_BT_E(j).fn);
+        dng_bt_cat_loc(b, cap, &n, loc);
+        dng_bt_cats(b, cap, &n, "\n");
+        lines++;
+        if (j > k) {
+            int m = snprintf(t, sizeof t, "  … lặp lại thêm %lld lần\n", (long long)(j - k));
+            dng_bt_cat(b, cap, &n, t, (size_t)m);
+            lines++;
+        }
+        used += j - k + 1;
+        j = k - 1;
+    }
+    if (d > used) {
+        int m = snprintf(t, sizeof t, "  … %lld khung nữa\n", (long long)(d - used));
+        dng_bt_cat(b, cap, &n, t, (size_t)m);
+    }
+    b[n] = 0;
+}
+#else
+#define DNG_BT_ENTER(fn) ((void)0)
+#define DNG_BT_LEAVE() ((void)0)
+#define DNG_BT_SITE(L)
+#define DNG_BT_SAVE()
+#define DNG_BT_RESTORE() ((void)0)
+#endif
+
 static _Noreturn DNG_COLD void dng_panic_at(const char* L, const char* msg, int64_t len) {
 #ifndef DNG_NO_CB_CATCH
     if (dng_cb_jmp) {
         dng_cb_loc = L;
+#ifdef DNG_BT
+        if (dng_bt_reraise) dng_bt_reraise = 0; else dng_bt_fmt(dng_cb_bt, sizeof dng_cb_bt, L);
+#endif
         size_t k = len > 0 ? (size_t)len : 0;
         if (k > sizeof dng_cb_msg) { k = sizeof dng_cb_msg; while (k > 0 && ((unsigned char)msg[k] & 0xC0) == 0x80) k--; }
         if (k) memcpy(dng_cb_msg, msg, k);
@@ -117,6 +199,13 @@ static _Noreturn DNG_COLD void dng_panic_at(const char* L, const char* msg, int6
     if (len > 0) fwrite(msg, 1, (size_t)len, stderr);
     fputc('\n', stderr);
     if (L && *L) { fputs("  t\xE1\xBA\xA1i ", stderr); fputs(L, stderr); fputc('\n', stderr); }
+#ifdef DNG_BT
+    {
+        char bt[4096];
+        if (dng_bt_reraise) fputs(dng_cb_bt, stderr);
+        else { dng_bt_fmt(bt, sizeof bt, L); fputs(bt, stderr); }
+    }
+#endif
     fflush(stderr);
     exit(101);
 }
@@ -127,6 +216,9 @@ static DNG_COLD void dng_cb_reraise(void) {
     int64_t n = dng_cb_len;
     memcpy(buf, dng_cb_msg, (size_t)n);
     dng_cb_pend = 0;
+#ifdef DNG_BT
+    dng_bt_reraise = 1;
+#endif
     dng_panic_at(dng_cb_loc, buf, n);
 }
 static inline void dng_cabi_out(void) {
@@ -1447,6 +1539,12 @@ static int64_t dng_fs_remove(dng_str path, dng_str* err) {
     dng_free(pc);
     return r == 0 ? 0 : dng_fs_fail(path, e ? e : EIO, err);
 }
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall MoveFileExW(const wchar_t*, const wchar_t*, unsigned long);
+__declspec(dllimport) unsigned long __stdcall GetLastError(void);
+#define DNG_MoveFileExW MoveFileExW
+#define DNG_GetLastError GetLastError
+#endif
 static int64_t dng_fs_rename(dng_str from, dng_str to, dng_str* err) {
     dng_pc* a = dng_pc_new(from);
     dng_pc* b = dng_pc_new(to);
@@ -1456,11 +1554,13 @@ static int64_t dng_fs_rename(dng_str from, dng_str to, dng_str* err) {
         return dng_fs_fail(from, EINVAL, err);
     }
 #ifdef _WIN32
-    /* shortcut: rename() fails on Windows when the target exists (POSIX replaces it): remove a plain-file target first (not atomic) */
-    dng_stat_t st;
-    if (dng_stat(b, &st) == 0 && !DNG_IS_DIR(st.st_mode)) _wremove(b);
+    /* atomic replace of an existing target; prototypes declared here because <windows.h> is optional */
     errno = 0;
-    int r = _wrename(a, b);
+    int r = DNG_MoveFileExW(a, b, 0x1 /* REPLACE_EXISTING */ | 0x8 /* WRITE_THROUGH */) ? 0 : -1;
+    if (r != 0) {
+        unsigned long le = DNG_GetLastError();
+        errno = (le == 2 || le == 3) ? ENOENT : le == 5 ? EACCES : EIO;
+    }
 #else
     errno = 0;
     int r = rename(a, b);

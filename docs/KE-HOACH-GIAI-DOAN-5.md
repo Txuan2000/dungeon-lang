@@ -122,3 +122,30 @@ Quyết định của người dùng (05/12/2026):
 3. Thứ tự: 5.0 → 5.6 → 5.4 → 5.5 (đồng ý).
 4. Cú pháp tự thêm ngoài đặc tả (`const`, `array[T, N]`, `@c_type/@c_partial/@c_union/@c_varargs`, `@test`,
    `assert`, `p.cast[U]()`, `null_ptr()`): **giữ**, ghi vào đặc tả.
+
+## Bổ sung 06/12/2026 (người dùng quyết)
+
+- **Đánh giá an toàn bộ nhớ so với Rust:** làm **sau giai đoạn 5** (1–2 đợt). Gồm:
+  - bộ test đối chiếu với các lớp lỗi mà borrow checker của Rust chặn;
+  - ASan/UBSan cho panic, thread, FFI, closure và module Python; TSan cho thread;
+  - fuzz phần sinh mã, so kết quả giữa các backend;
+  - audit `dng_rt.h`;
+  - báo cáo "An toàn bộ nhớ: Dungeon so với Rust".
+- **Biên dịch ra mã máy như Rust (N1 trọn):** giữ ở **giai đoạn 6**, theo lộ trình 1a + 2 + 3:
+  - bản release sinh LLVM IR rồi đưa cho LLVM của zig;
+  - runtime biên dịch sẵn cho từng target;
+  - linker tự viết cho PE/COFF và Mach-O;
+  - khoảng 8–11 đợt.
+
+## Tăng tốc giai đoạn 5 (06/12/2026, người dùng chốt)
+
+Phạm vi rút về bản tối thiểu dùng được (MVP). Phần bị cắt ghi thành nợ trong `TIEN-DO.md`, có giai đoạn xử lý. Mỗi đợt chạy 3 agent, mỗi agent trong một git worktree riêng. Mỗi việc là một nhánh `wip/*`, được push để CI kiểm chứng. Merge vào `main` vẫn cần người dùng duyệt.
+
+| Bước | MVP làm ngay | Dời (nợ) |
+| --- | --- | --- |
+| 5.0 | đợt hiện tại (backtrace, đặc tả, lỗi `sort`, `fs.rename`, tìm gốc project) + trait có tham số kiểu (method mặc định, bound, `impl W[int]`) + rò bộ nhớ khi panic trong module Python | mở rộng `ref struct`; thử CPython 3.8–3.13 → 5 muộn / sau GĐ5 |
+| 5.6 LSP | gợi ý member sau `.`, đổi tên, tìm tham chiếu, nhảy định nghĩa xuyên module/std | định dạng khi lưu, code action, inlay hint → GĐ6 |
+| 5.4 Gói | `[deps]` path + git (SHA-256 trong `dng.lock`), registry tối thiểu (chỉ mục tĩnh trên GitHub, tải + kiểm SHA-256, MVS), `dng audit` đối chiếu cảnh báo OSV | ký Ed25519 + Actions tự kiểm/tự merge PR, đếm `unsafe:` theo từng gói → GĐ6 |
+| 5.5 Async | `async`/`await` máy trạng thái, `task.group`, vòng lặp sự kiện dùng `poll`, timer, `std.net` TCP, `--target js` dịch sang Promise | epoll/kqueue/IOCP, DNS bất đồng bộ, hủy lan truyền đầy đủ → GĐ6 |
+
+Ước tính: khoảng 4–5 giờ.

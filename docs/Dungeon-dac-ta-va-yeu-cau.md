@@ -86,6 +86,56 @@ fn main():
         Err(e)   => print("lỗi:", e)
 ```
 
+### 3.1. Cú pháp bổ sung
+
+Các cú pháp sau đã được cài đặt và thuộc về ngôn ngữ, dù chưa có trong bản nháp đầu.
+
+| Thành phần | Cú pháp | Ghi chú |
+| --- | --- | --- |
+| Hằng `const` | `const KEY: i32 = 262` | Chỉ là hằng gắn tên (binding), không phải khai báo của người dùng: xuất hiện trong binding C tự sinh. Mã Dungeon thường dùng `let` hoặc hàm trả về giá trị; viết `const` ngoài binding là lỗi |
+| Mảng độ dài cố định | `array[T, N]` | `N` là số nguyên literal > 0; kiểu Copy; `a[i]` kiểm biên, `a.len()`, `for x in a:` |
+| Trả về tham chiếu | `fn first(xs: list[int]) -> ref int:` | Kết quả mượn từ tham số duy nhất kiểu reference; không cú pháp lifetime |
+| `ref struct` | `ref struct View:` + trường `item: ref T` | Chỉ sống trên stack (mục 4) |
+| Biên dịch có điều kiện | `when os == "linux" and arch == "x86_64":` | `os` và `arch` đánh giá lúc biên dịch; dùng ở top-level và trong thân hàm; `arch` nhận `x86_64`, `aarch64`, `riscv64`, `wasm32` |
+| Tắt kiểm tràn số | `@unchecked` trước `fn` | Hàm đó quay vòng số nguyên thay vì panic (S3) |
+| Khối không an toàn | `unsafe:` | Bắt buộc cho thao tác con trỏ thô và hàm C; hàm tự kiểm tra an toàn được đánh dấu `@safe` (mục 10) |
+| Test | `@test` trước `fn name():` | Không tham số, không giá trị trả về, không generic; chạy bằng `dng test` |
+| Khẳng định | `assert(cond)`, `assert(cond, "lời nhắn")`, `assert_eq(a, b)` | Thất bại thì panic, in cả hai giá trị với `assert_eq` |
+| Closure an toàn thread | `fn(A) -> R + Send` | Kiểu closure chỉ bắt giá trị `Send`; tham số nhận phải ghi `f: owned fn(A) -> R + Send` |
+| Con trỏ null | `null_ptr()`, `null_ptr[T]()` | Trả `ptr[T]` (mục 10); tạo con trỏ null là an toàn, dereference thì không |
+| Đổi kiểu con trỏ | `p.cast[U]()` | `ptr[T]` thành `ptr[U]`, chỉ trong `unsafe:` |
+
+```dng
+@test
+fn adds():
+    assert(1 + 1 == 2)
+    assert(true, "luôn đúng")
+    assert_eq(2 + 2, 4)
+
+fn first(xs: list[int]) -> ref int:
+    return xs[0]
+
+ref struct View:
+    item: ref int
+
+@unchecked
+fn wrap(a: int) -> int:
+    return a * 4611686018427387904 + 1
+
+fn twice(f: owned fn(int) -> int + Send, x: int) -> int:
+    return f(f(x))
+
+when os == "linux" and arch == "x86_64":
+    fn plat() -> str:
+        return "linux-x86_64"
+
+fn main():
+    let xs = [1, 2]
+    let v = View(item=first(xs))
+    let a: array[int, 3] = [1, 2, 3]
+    print(v.item, a.len(), wrap(1), twice(fn(x: int) -> int: x + 1, 1))
+```
+
 ## 4. Mô hình bộ nhớ
 
 Dungeon dùng ownership kiểu Rust nhưng không có lifetime: quyền mượn được khai báo bằng quy ước truyền tham số, theo hướng của Mojo và Hylo.
@@ -204,6 +254,19 @@ Toàn bộ công cụ nằm trong file `dng`. Thư viện chuẩn và runtime đ
 | `dng targets` | Liệt kê các target được hỗ trợ |
 | `dng lsp` | Chạy language server cho VS Code và các editor khác |
 
+Quy ước chung của các lệnh: không có `file.dng` thì `dng` dùng project, tức `dng.toml` gần nhất tìm từ thư mục hiện tại đi lên (như cargo); mã nguồn là `src/main.dng`, đường dẫn trong thông báo panic tính từ thư mục gốc project nên build từ thư mục con vẫn cho file giống từng byte. Có `file.dng` thì chạy ở chế độ một file.
+
+Các lệnh bổ sung đã có:
+
+| Lệnh | Chức năng |
+| --- | --- |
+| `dng check [file.dng]` | Chỉ kiểm tra lỗi, không cần Zig |
+| `dng test [file.dng] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
+| `dng emit-c [file.dng] [--release]` | In mã C sinh ra |
+| `dng build --python` | Sinh module CPython từ các hàm `@export_python` |
+| `dng doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn |
+| `dng self-update [--check]` | Cập nhật `dng` sau khi kiểm tra checksum và chữ ký số (S14) |
+
 Cài đặt = tải một file về và đặt vào PATH. Không có bước cài đặt thứ hai.
 
 ## 10. Tích hợp thư viện ngoài (FFI)
@@ -228,6 +291,61 @@ fn fast_sum(xs: list[float]) -> float:
     ...
 ```
 
+### 10.1. Thuộc tính của binding C
+
+Binding sinh từ header là mã Dungeon bình thường cộng các thuộc tính chỉ hợp lệ trong binding (dùng ngoài binding là lỗi). Người dùng không viết tay chúng, nhưng cần biết ý nghĩa:
+
+| Thuộc tính | Ý nghĩa |
+| --- | --- |
+| `@extern("sym")` | Hàm C có tên `sym`; mặc định là `unsafe` (S7) |
+| `@c_type("Color")` | Struct (hoặc `union`) ánh xạ đúng kiểu C đó; kiểu Copy (POD) |
+| `@c_partial` | Struct C có trường không ánh xạ được (bị bỏ): không tạo được từ Dungeon, vẫn truyền được qua con trỏ |
+| `@c_union` | Union C: tạo bằng đúng một trường, ghi an toàn, đọc phải trong `unsafe:` |
+| `@c_varargs` | Hàm C có `...`: sau tham số cố định thêm được số, bool, `ptr`, `str` |
+| `const` | Hằng của header (`#define`, giá trị enum) |
+| `array[T, N]` | Trường mảng cố định của struct C (`[32]u8` thành `array[u8, 32]`) |
+
+Hàm của người dùng tự kiểm tra mọi điều kiện an toàn thì bọc lời gọi trong `unsafe:` và gắn `@safe` để code thường gọi được. Con trỏ có kiểu `ptr[T]`: `null_ptr[T]()` tạo con trỏ null, `p.cast[U]()` đổi kiểu (cần cho `void*`). Tham số kiểu `fn(...)` của hàm C là callback: đối số phải là tên một hàm top-level.
+
+```dng
+import c "ex.h" as ex       # ex.h: #define LIMIT 64, struct Rec, union U, int add(int, int), ...
+
+@safe
+fn call_add(a: int, b: int) -> int:
+    unsafe:
+        return ex.add(a.to_i32(), b.to_i32()).to_int()
+
+fn cb(x: i32) -> i32:
+    return x + 1
+
+@safe
+fn demo():
+    unsafe:
+        let p: ptr[i32] = null_ptr()
+        let q = p.cast[u8]()
+        let r = ex.Rec(n=1, m=[1.0, 2.0, 3.0, 4.0], name=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        let u = ex.U(i=1)
+        ex.each(3, cb)
+        ex.TextFmt("x", 1)
+
+fn main():
+    print(ex.LIMIT, call_add(1, 2))
+```
+
+### 10.2. `std.process`
+
+`import std.process` chạy chương trình con, không qua shell: `process.run(cmd, args)` trả `Result[Output, Error]`, `Output` gồm `code`, `stdout`, `stderr`; `process.run_timeout(cmd, args, ms)` giết tiến trình khi quá hạn. Mã thoát khác 0 vẫn là `Ok`. Lỗi: `NotFound`, `PermissionDenied`, `TimedOut`, `Other`.
+
+```dng
+import std.process
+
+fn main():
+    match process.run("git", ["--version"]):
+        Ok(o) => print(o.code, o.stdout)
+        Err(process.Error.NotFound(c)) => print("không thấy", c)
+        Err(e) => print("lỗi khác")
+```
+
 ## 11. Package và cấu hình
 
 Mỗi project có một `dng.toml` do người viết và một `dng.lock` do `dng` sinh ra, ghi phiên bản và hash chính xác của từng gói.
@@ -247,6 +365,33 @@ sqlite = { url = "https://sqlite.org/.../sqlite-amalgamation.zip" }
 [host-deps]       # lối thoát: project không còn cross-compile được
 python = ">=3.10"
 ```
+
+Các khóa bổ sung của `dng.toml`:
+
+```toml
+[c-deps.gen]
+path    = "csrc"
+script  = "gen.dng"            # script build viết bằng Dungeon, chạy trước khi biên dịch dep
+sources = ["user.c", "gen/answer.c"]
+
+[permissions.gen]              # bắt buộc cho mọi dep có script (S11)
+read  = ["in"]
+write = ["gen"]
+env   = ["TARGET_OS"]
+run   = ["git", "protoc"]      # chỉ tên lệnh trần được chạy
+
+[build]                        # script mức project; cần [permissions.build]
+script = "tools/gen.dng"
+
+[host-deps]                    # theo hệ điều hành: [host-deps.linux], [host-deps.windows]...
+system   = ["x11", "gl"]
+include  = ["/usr/include"]
+libs     = ["m"]
+lib_dirs = ["/usr/lib"]
+```
+
+- Script build không có API mạng, chỉ đọc/ghi trong các thư mục đã cấp quyền và chạy các lệnh đã khai báo trong `run`.
+- `[host-deps]` đánh dấu project không còn cross-compile được: build cho target khác host là lỗi.
 
 - Gói được lưu trong `~/.dng/cache/` theo hash nội dung.
 - Toolchain phụ (Zig) nằm trong `~/.dng/toolchain/`, kiểm tra hash trước mỗi lần dùng.
@@ -326,6 +471,12 @@ Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột 
 | F13 | Gọi thư viện Rust (cbindgen), Python, C++ tập con | 6 |
 | F17 | Target `js`: backend sinh JavaScript cho tầng UI web | 6 |
 | F18 | Pass tối ưu riêng trên IR, tiến tới backend release tự viết | 6 |
+| F19 | `const` trong binding, `array[T, N]`, `@c_type`, `@c_partial`, `@c_union`, `@c_varargs`, `null_ptr()`, `p.cast[U]()` (mục 3.1, 10.1) | 3 |
+| F20 | `@test`, `assert`, `assert_eq`; `dng test` | 4 |
+| F21 | `-> ref T`, `@unchecked`, `@safe`, `when os/arch` trong thân hàm, closure `fn(A) -> R + Send` (mục 3.1) | 2 |
+| F22 | `std.process`: chạy chương trình con không qua shell (mục 10.2) | 4 |
+| F23 | `[permissions]`, `[build]`, `[host-deps]` theo hệ điều hành trong `dng.toml` (mục 11) | 3 |
+| F24 | `dng build/run/test/check` không tham số tìm `dng.toml` gần nhất từ thư mục hiện tại đi lên | 4 |
 | N1 | Toàn bộ toolchain trong một file thực thi | 4 |
 | N2 | Không phụ thuộc bất kỳ thứ gì cài trên máy host | 1 |
 | N3 | Reproducible build: cùng đầu vào, cùng output từng byte | 4 |

@@ -626,99 +626,111 @@ fn link_c(
     }
     h.update(c_src);
     let key = hex(&h.finalize());
-    // shortcut: two dng processes building the very same input at once share this dir; add a lock if that happens.
-    let dir = dng_home()?.join("cache").join("build").join(&key[..32]);
-    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
-    fs::write(dir.join("main.c"), c_src).map_err(|e| format!("không ghi được main.c: {e}"))?;
-    let tmp_out = "out.bin";
-    let _ = fs::remove_file(dir.join(tmp_out));
-    let mut cmd = zig_command(&zig)?;
-    // cwd-relative names so no absolute path ends up in the binary (N3).
-    cmd.current_dir(&dir)
-        .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv"]);
-    // -s in debug too: zig's libc objects carry DWARF with absolute ~/.dng paths and the Windows
-    // PDB gets a fresh GUID per link, both of which break N3. Debug the C via `dng emit-c` instead.
-    // Debug keeps zig's default UBSan; its source locations would embed the absolute zig lib
-    // include path, so keep only the file name.
-    cmd.args([
-        if release { "-O3" } else { "-O0" },
-        "-s",
-        "-fsanitize-undefined-strip-path-components=-1",
-    ]);
-    if target.os == "windows" {
-        cmd.arg("-Wl,-Brepro"); // PE TimeDateStamp from content hash, not the clock (zig only does this for release)
-    }
-    for flag in hardening(target, true) {
-        match (python, *flag) {
-            (true, "-pie") => {}
-            (true, "-fPIE") => {
-                cmd.arg("-fPIC");
-            }
-            _ => {
-                cmd.arg(flag);
-            }
+    let cache_dir = dng_home()?.join("cache").join("build").join(&key[..32]);
+    fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("không tạo được {}: {e}", cache_dir.display()))?;
+    // The first build of this input works in the cache dir (zig's cache stays warm); a concurrent build of the
+    // very same input (parallel tests, two terminals) works in its own subdir with the same relative file
+    // names, so the output stays byte-identical (N3), and removes that subdir afterwards.
+    let lock = cache_dir.join("build.lock");
+    let owned = take_lock(&lock);
+    let dir = if owned {
+        cache_dir.clone()
+    } else {
+        cache_dir.join(format!("w{}", uniq()))
+    };
+    let res = (|| -> Result<(), String> {
+        fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+        fs::write(dir.join("main.c"), c_src).map_err(|e| format!("không ghi được main.c: {e}"))?;
+        let tmp_out = "out.bin";
+        let _ = fs::remove_file(dir.join(tmp_out));
+        let mut cmd = zig_command(&zig)?;
+        // cwd-relative names so no absolute path ends up in the binary (N3).
+        cmd.current_dir(&dir)
+            .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv"]);
+        // -s in debug too: zig's libc objects carry DWARF with absolute ~/.dng paths and the Windows
+        // PDB gets a fresh GUID per link, both of which break N3. Debug the C via `dng emit-c` instead.
+        // Debug keeps zig's default UBSan; its source locations would embed the absolute zig lib
+        // include path, so keep only the file name.
+        cmd.args([
+            if release { "-O3" } else { "-O0" },
+            "-s",
+            "-fsanitize-undefined-strip-path-components=-1",
+        ]);
+        if target.os == "windows" {
+            cmd.arg("-Wl,-Brepro"); // PE TimeDateStamp from content hash, not the clock (zig only does this for release)
         }
-    }
-    if python {
-        cmd.arg("-shared");
-        match target.os {
-            "windows" => {
-                fs::write(dir.join("python3.def"), python3_def())
-                    .map_err(|e| format!("không ghi được python3.def: {e}"))?;
-                let m = if target.arch == "aarch64" {
-                    "arm64"
-                } else {
-                    "i386:x86-64"
-                };
-                let mut dll = zig_command(&zig)?;
-                let o = dll
-                    .current_dir(&dir)
-                    .args(["dlltool", "-d", "python3.def", "-l", "python3.lib", "-m", m])
-                    .stdin(Stdio::null())
-                    .output()
-                    .map_err(|e| format!("không chạy được zig dlltool: {e}"))?;
-                if !o.status.success() {
-                    return Err(format!(
-                        "zig dlltool thất bại ({}).\n{}{}",
-                        target.triple,
-                        String::from_utf8_lossy(&o.stdout),
-                        String::from_utf8_lossy(&o.stderr)
-                    ));
+        for flag in hardening(target, true) {
+            match (python, *flag) {
+                (true, "-pie") => {}
+                (true, "-fPIE") => {
+                    cmd.arg("-fPIC");
+                }
+                _ => {
+                    cmd.arg(flag);
                 }
             }
-            "macos" => {
-                cmd.args(["-fPIC", "-Wl,-undefined,dynamic_lookup"]);
-            }
-            _ => {
-                cmd.arg("-fPIC");
+        }
+        if python {
+            cmd.arg("-shared");
+            match target.os {
+                "windows" => {
+                    fs::write(dir.join("python3.def"), python3_def())
+                        .map_err(|e| format!("không ghi được python3.def: {e}"))?;
+                    let m = if target.arch == "aarch64" {
+                        "arm64"
+                    } else {
+                        "i386:x86-64"
+                    };
+                    let mut dll = zig_command(&zig)?;
+                    let o = dll
+                        .current_dir(&dir)
+                        .args(["dlltool", "-d", "python3.def", "-l", "python3.lib", "-m", m])
+                        .stdin(Stdio::null())
+                        .output()
+                        .map_err(|e| format!("không chạy được zig dlltool: {e}"))?;
+                    if !o.status.success() {
+                        return Err(format!(
+                            "zig dlltool thất bại ({}).\n{}{}",
+                            target.triple,
+                            String::from_utf8_lossy(&o.stdout),
+                            String::from_utf8_lossy(&o.stderr)
+                        ));
+                    }
+                }
+                "macos" => {
+                    cmd.args(["-fPIC", "-Wl,-undefined,dynamic_lookup"]);
+                }
+                _ => {
+                    cmd.arg("-fPIC");
+                }
             }
         }
-    }
-    cmd.args(env.include_args());
-    if triple.contains("-linux-gnu") {
-        cmd.arg("-pthread"); // glibc < 2.34 keeps pthread_* in libpthread; the thread runtime needs it
-    }
-    cmd.args(["-target", triple, "-o", tmp_out, "main.c"]);
-    if python && target.os == "windows" {
-        cmd.arg("python3.lib");
-    }
-    cmd.args(objects);
-    cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
-    cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
-    let out = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
-    if !out.status.success() && !objects.is_empty() {
-        return Err(format!(
-            "build/link với c-deps thất bại ({}); kiểm tra `libs` trong dng.toml.\n{}{}",
-            triple,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    if !out.status.success() {
-        return Err(format!(
+        cmd.args(env.include_args());
+        if triple.contains("-linux-gnu") {
+            cmd.arg("-pthread"); // glibc < 2.34 keeps pthread_* in libpthread; the thread runtime needs it
+        }
+        cmd.args(["-target", triple, "-o", tmp_out, "main.c"]);
+        if python && target.os == "windows" {
+            cmd.arg("python3.lib");
+        }
+        cmd.args(objects);
+        cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
+        cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+        let out = cmd
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        if !out.status.success() && !objects.is_empty() {
+            return Err(format!(
+                "build/link với c-deps thất bại ({}); kiểm tra `libs` trong dng.toml.\n{}{}",
+                triple,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        if !out.status.success() {
+            return Err(format!(
             "mã C sinh ra không biên dịch được bằng zig cc ({}).\n\
              Đây là lỗi nội bộ (bug) của dng, không phải lỗi trong code của bạn — hãy báo lại kèm file {}.\n{}{}",
             target.triple,
@@ -726,14 +738,41 @@ fn link_c(
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         ));
+        }
+        if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+        }
+        fs::copy(dir.join(tmp_out), out_exe)
+            .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+        Ok(())
+    })();
+    if owned {
+        let _ = fs::remove_file(&lock);
+    } else if dir.starts_with(&cache_dir) && dir != cache_dir {
+        let _ = fs::remove_dir_all(&dir);
     }
-    if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+    res
+}
+
+/// Creates `lock` exclusively; a lock older than 10 minutes is left over from a killed build and is taken over.
+fn take_lock(lock: &Path) -> bool {
+    let create = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock)
+            .is_ok()
+    };
+    if create() {
+        return true;
     }
-    fs::copy(dir.join(tmp_out), out_exe)
-        .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
-    Ok(())
+    let stale = fs::metadata(lock)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_secs() > 600);
+    stale && fs::remove_file(lock).is_ok() && create()
 }
 
 /// Cranelift debug backend (`--backend clif`): `helper_c` (runtime + per-type helpers + wrappers)

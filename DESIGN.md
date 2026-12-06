@@ -827,6 +827,49 @@ lib_dirs = ["/usr/lib"]      # -L
 - In ra (C `dng_panic_at`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
   Cùng một runtime cho C, Cranelift, `--release` và JS nên byte-giống nhau.
   Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).
-- Chưa có backtrace tên hàm (cần ngăn xếp call-site theo thread; bỏ để không tốn chi phí release). Panic trong callback
+- Backtrace tên hàm: xem "Backtrace khi panic" bên dưới. Panic trong callback
   C được bắt (lưu cả `L` vào `dng_cb_loc`) và ném lại với đúng vị trí đó khi lời gọi C trở về; Python chỉ báo thông điệp.
 - Test: `tests/panic/60..63` (`# expect-panic: .dng:dòng:cột`, hợp cả đường dẫn tuyệt đối của test jsgen), mọi ca cũ trong `tests/panic` giữ nguyên chuỗi con.
+
+## Nợ nhỏ đã trả (06/12/2026)
+
+- **Gốc project:** `dng build/run/test/check/emit-c` không có `file.dng` tìm `dng.toml` gần nhất từ cwd đi lên
+  (`enter_project_root` trong `main.rs`: chuyển cwd về gốc, nên `src/`, `build/`, `dng.lock` và vị trí panic đều
+  tương đối so với gốc → build từ thư mục con byte-identical với build từ gốc). `-o` tương đối được hiểu theo
+  thư mục người dùng đang đứng; chương trình chạy bằng `run`/`test` vẫn chạy ở cwd ban đầu (`exec_path`). Có
+  `file.dng` thì chế độ một file như cũ. Test: `crates/dng/tests/project_root.rs`.
+- **Lỗi bound của helper prelude:** `xs.sort()` / `contains` / `index_of` với kiểu không `Ord`/`Eq` báo
+  "`sort()` trên `list` cần kiểu phần tử so sánh được (`Ord`); `T` không phải `Ord`" (không lộ `__list_sort`),
+  kèm help dùng `sort_by`. Test: `tests/fail/s52_*_message.dng` (dòng 2 `# hint:` là nguyên văn thông báo).
+- **`fs.rename` nguyên tử trên Windows:** `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` thay cho xóa đích rồi đổi tên
+  (POSIX `rename`, JS `renameSync` vốn đã nguyên tử). Test: `tests/run/std_fs_rename_replace.dng`.
+- **Đặc tả:** mục 3.1, 9, 10.1, 10.2, 11 và F19–F24 ghi các cú pháp/tính năng đã có nhưng chưa có trong đặc tả.
+
+### Backtrace khi panic (bước 5.2, chuỗi hàm)
+- Chỉ **build debug** (`dng run/build/test` không `--release`, cả backend C lẫn Cranelift, và đích JS). `--release` không
+  có ngăn xếp bóng: không tốn gì trên đường thành công (đo `bench/run.sh`: tỉ lệ fib/dictcount không đổi, trong nhiễu).
+- Sau dòng `  tại <loc>`, mỗi frame một dòng, trong cùng trước:
+  ```
+  panic: chia cho 0
+    tại x.dng:3:12
+    trong chia (x.dng:3)          <- hàm đang panic, dòng của vị trí panic
+    gọi từ main (x.dng:8)         <- mỗi hàm gọi, dòng của lời gọi đang chạy
+  ```
+  Tối đa 20 dòng; một dãy frame y hệt nhau (đệ quy) gộp thành một dòng + `  … lặp lại thêm N lần`; phần còn lại
+  `  … N khung nữa`. Tên hàm = `ir::Func.name` (`main.lambda0`, `Shape.area`, `largest[Shape]`).
+- Cơ chế (C): `DNG_BT` do `dng_cgen::emit_c_debug` / `emit_helper_unit` định nghĩa; nếu không, các macro `DNG_BT_*` rỗng
+  (release dùng `emit_c`, cùng mã). Mỗi thread có vòng 64 phần tử `{tên hàm, call-site}` (TLS) và bộ đếm độ sâu. Hàm gọi
+  `DNG_BT_ENTER("tên")` ở đầu và `DNG_BT_LEAVE()` ở **mọi** `return`/cuối hàm unit; chỗ gọi (`Call`, `CallFn`) gán
+  `dng_bt_site_v = "file:line:col"` ngay trước lời gọi (lấy từ `SetLoc` có sẵn), callee `ENTER` đọc rồi xóa nó, nên hàm
+  được runtime/C gọi (callback, thread) không có site. Panic không bao giờ trở về nên `?`/break/return sớm luôn cân bằng.
+  Chỉ đường panic định dạng (`dng_bt_fmt`). Vòng 64 nghĩa là đệ quy sâu vẫn in đúng 20 dòng trong cùng + số khung còn lại.
+- Cranelift: `compile_func` gọi `dng_bt_enter(tên)` ở đầu, `dng_bt_leave()` trước mỗi `return`, `dng_bt_site(loc)` trước
+  lời gọi trực tiếp / `CallFn` (hàm bọc không tĩnh trong helper unit); cùng runtime C nên stderr byte-giống (`clif_diff`).
+- JS: `bt_in(tên)` / `BT_N--` / `btSite` trong `rt.js`, cùng thuật toán và văn bản như `dng_bt_fmt`.
+- Thread: mỗi thread có ngăn xếp riêng nên backtrace panic trong thread dừng ở closure gốc của thread (không có frame của
+  thread cha). Callback C: `dng_cb{id}` lưu độ sâu trước `setjmp`, khôi phục sau `longjmp`; backtrace của panic bị bắt được
+  định dạng ngay lúc panic (`dng_cb_bt`) và in khi ném lại; frame được gọi từ C không có `(file:line)`. Python
+  (`--python`) và build script (`emit_c`) không có backtrace (panic chỉ thành thông điệp / chưa cần).
+- shortcut: frame cũ hơn 64 chỉ được đếm, không in tên (không cần cho giới hạn 20 dòng).
+- Test: `crates/dng/tests/backtrace.rs` (lồng nhau, đệ quy gộp, đệ quy 10000 tầng, > 20 frame khác nhau, closure,
+  early return/`?`/break, thread, release không in), `tests/panic/66,67`, `tests/test_cmd/mixed.expected` (thêm dòng `trong`).

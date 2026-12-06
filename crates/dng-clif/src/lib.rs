@@ -538,6 +538,20 @@ impl Fx<'_, '_> {
         bytes.push(0);
         self.data_ptr(bytes)
     }
+    /// Backtrace: tell the callee (`dng_bt_enter`) the call site; a call with no location sets nothing
+    /// (the previous site was consumed by its callee).
+    fn bt_site(&mut self) -> R<()> {
+        if self.loc.is_some() {
+            let l = self.loc_ptr()?;
+            self.call_import("dng_bt_site", &[l], None)?;
+        }
+        Ok(())
+    }
+    /// Backtrace: pop this function's frame (before every return).
+    fn bt_leave(&mut self) -> R<()> {
+        self.call_import("dng_bt_leave", &[], None)?;
+        Ok(())
+    }
     fn str_data(&mut self, s: &str) -> R<(Value, Value)> {
         let bytes = if s.is_empty() {
             vec![0]
@@ -903,6 +917,7 @@ impl Fx<'_, '_> {
                         }
                     });
                 }
+                self.bt_site()?;
                 let id = self.cg.cfids[*fid].expect("reachable function declared");
                 let fr = self.cg.m.declare_func_in_func(id, self.b.func);
                 let inst = self.b.ins().call(fr, &av);
@@ -1161,6 +1176,7 @@ impl Fx<'_, '_> {
                 let mut sig = Signature::new(self.cg.cc);
                 (0..3).for_each(|_| sig.params.push(AbiParam::new(types::I64)));
                 let sr = self.b.import_signature(sig);
+                self.bt_site()?;
                 self.b.ins().call_indirect(sr, code, &[env, out, argv]);
                 let r = if matches!(*ret, Ty::Unit | Ty::Never) {
                     None
@@ -1395,6 +1411,7 @@ impl Fx<'_, '_> {
                 self.jump(h);
             }
             Stmt::Return(None) => {
+                self.bt_leave()?;
                 self.b.ins().return_(&[]);
                 self.term = true;
             }
@@ -1402,12 +1419,14 @@ impl Fx<'_, '_> {
                 let (v, t) = self.operand(op)?;
                 match v {
                     V::S(x) => {
+                        self.bt_leave()?;
                         self.b.ins().return_(&[x]);
                     }
                     V::M(src) => {
                         let dst = self.ret_ptr.expect("aggregate return pointer");
                         let (s, _) = self.cg.lay.size_align(&t);
                         self.copy_mem(dst, src, s)?;
+                        self.bt_leave()?;
                         self.b.ins().return_(&[]);
                     }
                 }
@@ -1501,9 +1520,14 @@ fn compile_func(
         let v = fx.load_at(types::I64, env.expect("env param"), 8 * n as u32);
         fx.store_at(v, fx.slots[c], 0);
     }
+    let mut name = f.name.clone().into_bytes();
+    name.push(0);
+    let np = fx.data_ptr(name)?;
+    fx.call_import("dng_bt_enter", &[np], None)?;
     fx.block(&f.body)?;
     if !fx.term {
         if f.ret == Ty::Unit {
+            fx.bt_leave()?;
             fx.b.ins().return_(&[]);
         } else {
             fx.call_import("dng_w_panic_unreachable", &[], None)?;

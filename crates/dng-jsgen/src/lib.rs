@@ -514,6 +514,7 @@ impl<'a> Gen<'a> {
             ps.join(", "),
             f.name.replace('\n', " ")
         );
+        let _ = writeln!(o, "  bt_in({});", js_str(&f.name));
         for &l in &f.params {
             if self.boxed.contains(&l) {
                 let _ = writeln!(o, "  l{l} = mkcell(l{l});");
@@ -538,6 +539,9 @@ impl<'a> Gen<'a> {
             }
         }
         self.block(f, &f.body, 1, o);
+        if f.ret == Ty::Unit {
+            o.push_str("  BT_N--;\n");
+        }
         o.push_str("}\n\n");
     }
 
@@ -591,11 +595,11 @@ impl<'a> Gen<'a> {
                 let _ = writeln!(o, "{pad}continue;");
             }
             Stmt::Return(None) => {
-                let _ = writeln!(o, "{pad}return;");
+                let _ = writeln!(o, "{pad}{{ BT_N--; return; }}");
             }
             Stmt::Return(Some(op)) => {
                 let (e, _) = self.operand(f, op);
-                let _ = writeln!(o, "{pad}return {e};");
+                let _ = writeln!(o, "{pad}{{ BT_N--; return {e}; }}");
             }
             Stmt::Switch {
                 scrut,
@@ -801,7 +805,7 @@ impl<'a> Gen<'a> {
                     return "null".into();
                 }
                 let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
-                format!("f{fid}({})", a.join(", "))
+                format!("(btSite = {}, f{fid}({}))", self.loc, a.join(", "))
             }
             Rvalue::Builtin(b, args, ret) => self.builtin(f, *b, args, ret),
             Rvalue::Struct(id, ops) => {
@@ -854,7 +858,7 @@ impl<'a> Gen<'a> {
             Rvalue::CallFn(c, args) => {
                 let (c, _) = self.operand_val(f, c);
                 let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
-                format!("{c}({})", a.join(", "))
+                format!("(btSite = {}, {c}({}))", self.loc, a.join(", "))
             }
             Rvalue::CFnPtr(_) => {
                 self.fail("con trỏ hàm C (FFI) không chạy được trên đích JavaScript".into());

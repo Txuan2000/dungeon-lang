@@ -1,0 +1,10 @@
+# expect-panic: gọi từ mid (
+fn chia(a: int, b: int) -> int:
+    return a / b
+
+fn mid(n: int) -> int:
+    let r = chia(n, 0)
+    return r + 1
+
+fn main():
+    print(mid(7))

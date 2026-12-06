@@ -24,9 +24,38 @@ function wout(s) {
 // `curLoc` is set just before the few extern runtime calls whose deep panics take no `L` (random, stdin).
 let curLoc = "";
 const PANIC = { panic: true };
+// Backtrace (same text as the C runtime's `dng_bt_fmt`): every function pushes its name and the call site its caller
+// stored in `btSite` (consumed, so a function entered from the runtime has none) and pops at each return.
+const BTF = [], BTS = [];
+let BT_N = 0, btSite = "";
+function bt_in(name) {
+  BTF[BT_N & 63] = name;
+  BTS[BT_N++ & 63] = btSite;
+  btSite = "";
+}
+const bt_loc = (loc) => (loc ? " (" + loc.replace(/:[0-9]+$/, "") + ")" : "");
+// a run of identical frames (recursion) is one line plus a repeat count; only the last 64 frames are kept
+function bt_text(L) {
+  const d = BT_N, lo = d > 64 ? d - 64 : 0, fn = (i) => BTF[i & 63], site = (i) => BTS[i & 63];
+  let s = "", j = d - 1, used = 0, lines = 0;
+  while (j >= lo && lines < 20) {
+    const loc = j === d - 1 ? L : site(j + 1);
+    let k = j;
+    if (j !== d - 1) while (k - 1 >= lo && fn(k - 1) === fn(j) && site(k) === loc) k--;
+    s += (j === d - 1 ? "  trong " : "  gọi từ ") + fn(j) + bt_loc(loc) + "\n";
+    lines++;
+    if (j > k) {
+      s += "  … lặp lại thêm " + (j - k) + " lần\n";
+      lines++;
+    }
+    used += j - k + 1;
+    j = k - 1;
+  }
+  return d > used ? s + "  … " + (d - used) + " khung nữa\n" : s;
+}
 function panic(msg, L = curLoc) {
   flush();
-  process.stderr.write("panic: " + msg + "\n" + (L ? "  tại " + L + "\n" : ""));
+  process.stderr.write("panic: " + msg + "\n" + (L ? "  tại " + L + "\n" : "") + bt_text(L));
   process.exitCode = 101;
   throw PANIC;
 }

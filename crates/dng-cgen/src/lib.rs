@@ -27,7 +27,14 @@ const RUNTIME: &str = include_str!("../runtime/dng_rt.h");
 /// Returns one self-contained C translation unit (runtime included, `int main` included)
 /// that compiles with `zig cc -std=c11` for every supported target, with no warnings-as-errors.
 pub fn emit_c(program: &dng_ir::Program) -> String {
-    emit(program, "", None)
+    emit(program, "", None, false)
+}
+
+/// `emit_c` for debug builds: the program also keeps a shadow stack of active Dungeon functions and
+/// prints it (`trong f (x.dng:3)` / `gọi từ g (x.dng:8)`) after the location of a panic. Release
+/// builds use `emit_c`: the same code with the stack macros empty, so no run-time cost.
+pub fn emit_c_debug(program: &dng_ir::Program) -> String {
+    emit(program, "", None, true)
 }
 
 /// Python function symbols (and `DATA` symbols) of `python3.dll` the generated glue calls. The
@@ -188,17 +195,17 @@ static void dng_py_unknown_key(PyObject* o, const char* const* names, int n, con
 /// CPython extension entry point `PyInit_<module>` (stable ABI only, no Python.h; see
 /// `Gen::py_glue`). `module` must be a C identifier.
 pub fn emit_c_python(program: &dng_ir::Program, module: &str) -> String {
-    emit(program, module, None)
+    emit(program, module, None, false)
 }
 
 /// The *helper unit* of the Cranelift debug backend (`dng-clif`): runtime, every per-type helper,
 /// the non-static `dng_w_*` wrappers in `wraps` and layout `_Static_assert`s, but no user
 /// function bodies; `main` calls `dng_clif_entry` (defined by the Cranelift object).
 pub fn emit_helper_unit(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
-    emit(program, "", Some(wraps))
+    emit(program, "", Some(wraps), true)
 }
 
-fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>) -> String {
+fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>, bt: bool) -> String {
     let mut g = Gen {
         p: program,
         lists: Vec::new(),
@@ -215,6 +222,7 @@ fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>) -> Str
         hoist: String::new(),
         reg: cleanup_funcs(program),
         cur_reg: false,
+        bt,
         loc: "NULL".into(),
         cons: HashSet::new(),
         sub: HashMap::new(),
@@ -245,6 +253,8 @@ fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>) -> Str
     }
     if let Some(ws) = helper {
         bodies = g.wrappers(ws);
+        // the Cranelift code calls these (it has no access to the runtime's TLS)
+        bodies.push_str("void dng_bt_enter(const char* f) { DNG_BT_ENTER(f); }\nvoid dng_bt_leave(void) { DNG_BT_LEAVE(); }\nvoid dng_bt_site(const char* l) { dng_bt_site_v = l; }\n");
     }
     let glue = if program.exports.is_empty() {
         String::new()
@@ -281,14 +291,14 @@ fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>) -> Str
 #ifdef DNG_NO_CB_CATCH
 {cname}({args}); }}
 #else
-if (dng_cabi_depth <= 0) {{ {cname}({args}); return; }} if (dng_cb_pend) return; jmp_buf jb; jmp_buf* prev = dng_cb_jmp; dng_frame* pb = dng_cb_base; dng_cb_base = dng_fr_top; if (setjmp(jb)) {{ dng_cb_jmp = prev; dng_cb_base = pb; return; }} dng_cb_jmp = &jb; {cname}({args}); dng_cb_jmp = prev; dng_cb_base = pb; }}
+if (dng_cabi_depth <= 0) {{ {cname}({args}); return; }} if (dng_cb_pend) return; jmp_buf jb; jmp_buf* prev = dng_cb_jmp; dng_frame* pb = dng_cb_base; dng_cb_base = dng_fr_top; DNG_BT_SAVE(); if (setjmp(jb)) {{ dng_cb_jmp = prev; dng_cb_base = pb; DNG_BT_RESTORE(); return; }} dng_cb_jmp = &jb; {cname}({args}); dng_cb_jmp = prev; dng_cb_base = pb; }}
 #endif")
             } else {
                 format!("
 #ifdef DNG_NO_CB_CATCH
 return {cname}({args}); }}
 #else
-{ret} zero; memset(&zero, 0, sizeof zero); if (dng_cabi_depth <= 0) return {cname}({args}); if (dng_cb_pend) return zero; jmp_buf jb; jmp_buf* prev = dng_cb_jmp; dng_frame* pb = dng_cb_base; dng_cb_base = dng_fr_top; if (setjmp(jb)) {{ dng_cb_jmp = prev; dng_cb_base = pb; return zero; }} dng_cb_jmp = &jb; {ret} r = {cname}({args}); dng_cb_jmp = prev; dng_cb_base = pb; return r; }}
+{ret} zero; memset(&zero, 0, sizeof zero); if (dng_cabi_depth <= 0) return {cname}({args}); if (dng_cb_pend) return zero; jmp_buf jb; jmp_buf* prev = dng_cb_jmp; dng_frame* pb = dng_cb_base; dng_cb_base = dng_fr_top; DNG_BT_SAVE(); if (setjmp(jb)) {{ dng_cb_jmp = prev; dng_cb_base = pb; DNG_BT_RESTORE(); return zero; }} dng_cb_jmp = &jb; {ret} r = {cname}({args}); dng_cb_jmp = prev; dng_cb_base = pb; return r; }}
 #endif")
             }
         );
@@ -345,6 +355,9 @@ return {cname}({args}); }}
     }
     if g.threads {
         out.push_str("#define DNG_THREADS 1\n");
+    }
+    if bt {
+        out.push_str("#define DNG_BT 1\n");
     }
     if helper.is_some() {
         out.push_str(g.helper_prelude());
@@ -650,6 +663,8 @@ struct Gen<'a> {
     reg: HashSet<FuncId>,
     /// Current function is registered: `Return` pops the frame, consumed temps are zeroed.
     cur_reg: bool,
+    /// Debug build: functions maintain the backtrace shadow stack (`DNG_BT` in the runtime).
+    bt: bool,
     /// C expression for the source location of the statement being emitted (a string literal, or `L` in a
     /// clif wrapper, or `NULL`); set by the compile-time `SetLoc` marker, passed to every op that can panic.
     loc: String,
@@ -1571,6 +1586,15 @@ static PyObject* dng_pyout_$K(const $C* v) {
         (slots, temps)
     }
 
+    /// `DNG_BT_SITE(loc) ` before a call into Dungeon code: the call site the callee records.
+    fn bt_site(&self) -> String {
+        if self.bt {
+            format!("DNG_BT_SITE({}) ", self.loc)
+        } else {
+            String::new()
+        }
+    }
+
     fn func(&mut self, id: FuncId, f: &Func, o: &mut String) {
         self.tmp = 0;
         self.loc = "NULL".into();
@@ -1622,6 +1646,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 Self::local_name(f, i)
             );
         }
+        let _ = writeln!(o, "    DNG_BT_ENTER({});", c_lit(&f.name));
         if self.cur_reg {
             let ptrs: Vec<String> = slots
                 .iter()
@@ -1632,8 +1657,11 @@ static PyObject* dng_pyout_$K(const $C* v) {
         o.push_str(&body);
         if f.ret != Ty::Unit {
             o.push_str("    dng_panic_cstr(\"unreachable\");\n");
-        } else if self.cur_reg {
-            o.push_str("    DNG_FR_LEAVE();\n");
+        } else {
+            if self.cur_reg {
+                o.push_str("    DNG_FR_LEAVE();\n");
+            }
+            o.push_str("    DNG_BT_LEAVE();\n");
         }
         self.cur_reg = false;
         o.push_str("}\n\n");
@@ -1711,22 +1739,19 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 let _ = writeln!(o, "{pad}continue;");
             }
             Stmt::Return(None) if self.cur_reg => {
-                let _ = writeln!(o, "{pad}{{ DNG_FR_LEAVE(); return; }}");
+                let _ = writeln!(o, "{pad}{{ DNG_FR_LEAVE(); DNG_BT_LEAVE(); return; }}");
             }
             Stmt::Return(None) => {
-                let _ = writeln!(o, "{pad}return;");
-            }
-            Stmt::Return(Some(op)) if self.cur_reg => {
-                let (e, _) = self.operand(f, op);
-                let c = self.cty(&f.ret);
-                let _ = writeln!(
-                    o,
-                    "{pad}{{ {c} dng_rv = {e}; DNG_FR_LEAVE(); return dng_rv; }}"
-                );
+                let _ = writeln!(o, "{pad}{{ DNG_BT_LEAVE(); return; }}");
             }
             Stmt::Return(Some(op)) => {
                 let (e, _) = self.operand(f, op);
-                let _ = writeln!(o, "{pad}return {e};");
+                let c = self.cty(&f.ret);
+                let fr = if self.cur_reg { "DNG_FR_LEAVE(); " } else { "" };
+                let _ = writeln!(
+                    o,
+                    "{pad}{{ {c} dng_rv = {e}; {fr}DNG_BT_LEAVE(); return dng_rv; }}"
+                );
             }
             Stmt::Switch {
                 scrut,
@@ -1931,7 +1956,11 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 let fp = self.fn_ptr(&ps, &ret);
                 let mut a = vec![format!("({c}){acc}env")];
                 a.extend(args.iter().map(|a| self.operand(f, a).0));
-                format!("(({fp})({c}){acc}code)({})", a.join(", "))
+                format!(
+                    "({}(({fp})({c}){acc}code)({}))",
+                    self.bt_site(),
+                    a.join(", ")
+                )
             }
             Rvalue::CloView(c) => {
                 let (c, _) = self.operand_val(f, c);
@@ -1967,6 +1996,11 @@ static PyObject* dng_pyout_$K(const $C* v) {
                     format!("dng_loc_p = {}, ", self.loc)
                 } else {
                     String::new()
+                };
+                let at = if at.is_empty() && self.p.funcs[*fid].extern_c.is_none() {
+                    self.bt_site()
+                } else {
+                    at
                 };
                 format!("({at}{}({}))", self.func_cname(*fid), a.join(", "))
             }

@@ -143,7 +143,7 @@ cách dùng:
   dng self-update [--check]                         cập nhật dng (kiểm tra checksum + chữ ký số)
   dng --version
 
-Không có file.dng: dùng dng.toml trong thư mục hiện tại (src/main.dng).";
+Không có file.dng: dùng dng.toml gần nhất từ thư mục hiện tại đi lên (src/main.dng).";
 
 struct Opts {
     file: Option<String>,
@@ -207,6 +207,37 @@ struct Input {
     manifest: Option<Manifest>,
 }
 
+/// Project mode (no file argument): like cargo, use the nearest `dng.toml` at or above the cwd as
+/// the project root by moving the cwd there (sources, `build/`, panic locations are all
+/// root-relative). Returns the original cwd when it moved; `exec_path` goes back before running.
+fn enter_project_root(file: &Option<String>) -> Result<Option<PathBuf>, String> {
+    if file.is_some() {
+        return Ok(None);
+    }
+    let cwd =
+        std::env::current_dir().map_err(|e| format!("không đọc được thư mục hiện tại: {e}"))?;
+    let Some(root) = cwd.ancestors().find(|d| d.join("dng.toml").is_file()) else {
+        return Ok(None); // load_input reports the missing dng.toml
+    };
+    if root == cwd {
+        return Ok(None);
+    }
+    std::env::set_current_dir(root)
+        .map_err(|e| format!("không vào được {}: {e}", root.display()))?;
+    Ok(Some(cwd))
+}
+
+/// `out` as the program runner needs it: absolute, with the cwd restored to where the user was.
+fn exec_path(orig: &Option<PathBuf>, out: &Path) -> Result<PathBuf, String> {
+    let Some(orig) = orig else {
+        return Ok(out.to_path_buf());
+    };
+    let abs = std::path::absolute(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    std::env::set_current_dir(orig)
+        .map_err(|e| format!("không quay lại {}: {e}", orig.display()))?;
+    Ok(abs)
+}
+
 fn load_input(file: &Option<String>, target: &Target) -> Result<Input, String> {
     if let Some(f) = file {
         let src = std::fs::read_to_string(f).map_err(|e| format!("không đọc được `{f}`: {e}"))?;
@@ -224,7 +255,7 @@ fn load_input(file: &Option<String>, target: &Target) -> Result<Input, String> {
         });
     }
     let toml = std::fs::read_to_string("dng.toml").map_err(|_| {
-        "không có file .dng nào được chỉ định và không thấy dng.toml trong thư mục hiện tại"
+        "không có file .dng nào được chỉ định và không thấy dng.toml ở thư mục hiện tại hay thư mục cha"
             .to_string()
     })?;
     let manifest = cdeps::parse_manifest(&toml, target.os)?;
@@ -472,7 +503,19 @@ fn unsupported(cmd: &str, stage: u32) -> ExitCode {
 
 /// Err(None) = diagnostics already printed.
 fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
-    let o = parse_opts(args)?;
+    let mut o = parse_opts(args)?;
+    if o.file.is_none() {
+        // `-o` is relative to where the user is, not to the project root
+        if let Some(p) = o
+            .out
+            .as_mut()
+            .filter(|p| Path::new(p.as_str()).is_relative())
+        {
+            if let Ok(a) = std::path::absolute(&*p) {
+                *p = a.to_string_lossy().into_owned();
+            }
+        }
+    }
     if cmd == "run" && o.target.as_deref().is_some_and(|t| t != "js") {
         return Err(Some(
             "`dng run` chỉ chạy cho máy host; dùng `dng build --target X`".into(),
@@ -495,6 +538,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if js && (cmd == "emit-c" || o.clif) {
         return Err(Some("target js chỉ có `build`, `run` và `check`".into()));
     }
+    let orig = enter_project_root(&o.file)?;
     let input = load_input(&o.file, target)?;
     if let (Some(m), false) = (&input.manifest, cmd == "check") {
         let host = host_target()?;
@@ -535,7 +579,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             eprintln!("đã build: {}", out.display());
             return Ok(ExitCode::SUCCESS);
         }
-        let code = toolchain::run_node(&out, &o.rest)?;
+        let code = toolchain::run_node(&exec_path(&orig, &out)?, &o.rest)?;
         return Ok(ExitCode::from(code.clamp(0, 255) as u8));
     }
     if o.release {
@@ -543,8 +587,10 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let c = if o.python {
         dng_cgen::emit_c_python(&fe.program, &module)
-    } else {
+    } else if o.release {
         dng_cgen::emit_c(&fe.program)
+    } else {
+        dng_cgen::emit_c_debug(&fe.program) // shadow stack for the panic backtrace
     };
     if cmd == "emit-c" {
         print!("{c}");
@@ -570,7 +616,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         eprintln!("đã build: {}", out.display());
         return Ok(ExitCode::SUCCESS);
     }
-    let code = toolchain::run_exe(&out, &o.rest)?;
+    let code = toolchain::run_exe(&exec_path(&orig, &out)?, &o.rest)?;
     Ok(ExitCode::from(code.clamp(0, 255) as u8))
 }
 
@@ -642,13 +688,14 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
         }
     }
     let target = host_target()?;
+    let orig = enter_project_root(&file)?;
     let input = load_input(&file, target)?;
     if let Some(m) = &input.manifest {
         cdeps::check_host_deps(m, target.name, target.name)?;
     }
     let (env, deps) = c_setup(&input.base, input.manifest.as_ref())?;
     let fe = front(&input, target, &env, true, false, false)?;
-    let c = dng_cgen::emit_c(&fe.program);
+    let c = dng_cgen::emit_c_debug(&fe.program);
     let ext = if target.os == "windows" { ".exe" } else { "" };
     let out = Path::new("build")
         .join(target.name)
@@ -658,6 +705,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     if c_only || !try_clif(&fe.program, target, &env, &objects, &out)? {
         toolchain::compile_c(&c, &out, target, false, &env, &objects)?;
     }
+    let out = exec_path(&orig, &out)?;
     let (mut ok, mut bad) = (0, 0);
     for (i, (name, _)) in fe.program.tests.iter().enumerate() {
         if filter.as_ref().is_some_and(|f| !name.contains(f.as_str())) {

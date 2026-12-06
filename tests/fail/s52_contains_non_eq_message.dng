@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: `contains()` trên `list` cần kiểu phần tử so sánh được (`Eq`); `P` không phải `Eq`
+struct P:
+    age: int
+fn main():
+    var xs = [P(age=2)]
+    print(xs.contains(P(age=2)))

@@ -1,0 +1,5 @@
+# expect-panic: trong main.lambda0 (
+fn main():
+    let f = fn(x: int) -> int:
+        return 5 / x
+    print(f(0))

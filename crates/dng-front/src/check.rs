@@ -4482,14 +4482,29 @@ impl<'g> Cx<'g> {
                             Bound::Trait(tr, ta) => self.trait_shown(*tr, ta),
                         };
                         let tn = self.name(t);
-                        let mut d = Diag::error(
-                            span,
-                            format!(
-                                "kiểu `{tn}` không thỏa ràng buộc `{gn}: {bn}` của `{}`",
-                                fd.name
+                        // prelude helpers are methods to the user: never show `__list_sort`
+                        let method = ["list", "str"].iter().find_map(|ty| {
+                            fd.name.strip_prefix(&format!("__{ty}_")).map(|m| (*ty, m))
+                        });
+                        let mut d = match method {
+                            Some((ty, m)) => Diag::error(
+                                span,
+                                format!(
+                                    "`{m}()` trên `{ty}` cần kiểu phần tử so sánh được (`{bn}`); `{tn}` không phải `{bn}`"
+                                ),
                             ),
-                        )
-                        .note(fd.decl.span, "ràng buộc khai báo ở đây");
+                            None => Diag::error(
+                                span,
+                                format!(
+                                    "kiểu `{tn}` không thỏa ràng buộc `{gn}: {bn}` của `{}`",
+                                    fd.name
+                                ),
+                            )
+                            .note(fd.decl.span, "ràng buộc khai báo ở đây"),
+                        };
+                        if method.map(|m| m.1) == Some("sort") {
+                            d = d.help("dùng `sort_by(...)` với hàm so sánh tự viết");
+                        }
                         if let Bound::Trait(..) = b {
                             d = d.help(format!("thêm `impl {bn} for {tn}:`"));
                         }

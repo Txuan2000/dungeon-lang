@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: `sort()` trên `list` cần kiểu phần tử so sánh được (`Ord`); `P` không phải `Ord`
+struct P:
+    age: int
+fn main():
+    var xs = [P(age=2), P(age=1)]
+    xs.sort()
