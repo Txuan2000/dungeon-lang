@@ -873,3 +873,34 @@ lib_dirs = ["/usr/lib"]      # -L
 - shortcut: frame cũ hơn 64 chỉ được đếm, không in tên (không cần cho giới hạn 20 dòng).
 - Test: `crates/dng/tests/backtrace.rs` (lồng nhau, đệ quy gộp, đệ quy 10000 tầng, > 20 frame khác nhau, closure,
   early return/`?`/break, thread, release không in), `tests/panic/66,67`, `tests/test_cmd/mixed.expected` (thêm dòng `trong`).
+
+## Gói Dungeon (5.4)
+
+Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dng audit` làm ở đợt sau (mã đã chừa chỗ: `PkgSource` thêm biến thể, `dng.lock` đã có mục `[deps.*]`).
+
+- **Khai báo:** `util = { path = "../util" }` (tương đối so với thư mục `dng.toml` khai báo nó) hoặc
+  `util = { git = "https://github.com/o/r", tag = "v1.2.0" }` (cùng 4 host và cùng cách ra URL tarball như `[c-deps]`;
+  `sha256` ghim tùy chọn). `util = "1.2"` (registry) → lỗi rõ. Tên gói: chữ/số/`_`/`-`, không được là `src`.
+- **Gói:** thư mục có `dng.toml` (`[package] name` phải bằng khóa trong `[deps]`, `version`) và `src/`.
+- **Ánh xạ module** (một không gian tên toàn cục): `import util` → `src/lib.dng`; `import util.parse` →
+  `src/parse.dng`; `import util.a.b` → `src/a/b.dng`. Trong gói, module anh em cũng import bằng tên đầy đủ
+  (`import util.parse`), module của gói phụ thuộc bằng tên gói đó. Module của project trùng tên gói → lỗi.
+- **Bắc cầu:** `[deps]` của gói được giải tiếp (BFS). Cùng tên nhưng khác nguồn (thư mục path khác, hoặc URL/tag khác)
+  → lỗi "hai nguồn khác nhau" (chưa có MVS). Gói từ git chỉ được phụ thuộc gói git.
+- **`dng.lock`:** mục `[deps.<tên>]` `url` + `sha256` (chỉ gói git, gồm cả gián tiếp), cạnh `[c-deps.*]`; mỗi bên giữ nguyên
+  phần của bên kia khi ghi. Lần đầu: cảnh báo TOFU rồi ghi. Tải về sai hash → lỗi cứng trước khi giải nén.
+- **Cache:** `~/.dng/cache/pkg/<sha256-của-archive>/`, giải nén an toàn (dùng `toolchain::extract`: không `..`, symlink),
+  rồi "niêm phong": file `.dng-tree-sha256` (hash cả cây) + chỉ đọc (unix: cả thư mục). **Mỗi lần build** hash lại cây và
+  so với dấu; lệch → lỗi cứng. Không có thư mục gói trong project. Không giới hạn kích thước (c-deps cũng không có).
+- **S11:** gói có `[build] script` hoặc `[c-deps]` có `script` cần `[permissions.<gói>]` ở project GỐC (gói không tự cấp:
+  `[permissions]`/`[host-deps]` trong dng.toml của gói là lỗi); quyền thừa cho gói không có script cũng lỗi. Có quyền:
+  script `[build]` của gói path chạy bằng đúng sandbox của c-dep. `shortcut:` gói git có script, và mọi `[c-deps]` bên trong
+  gói → lỗi "chưa hỗ trợ". Gói gián tiếp có script: khai báo lại nó trong `[deps]` của gốc để cấp quyền.
+- **S6:** `dng build` in `unsafe: N khối trong <file chính>` (project) và `unsafe: N khối trong gói <tên>` (mỗi gói N>0);
+  `--deny-unsafe` áp dụng cho cả gói (lỗi trỏ vào `<gói>/src/...`).
+- **Tái lập:** file của gói có tên ảo `<gói>/src/<đường dẫn trong gói>` (diag và vị trí panic), không có đường dẫn cache/máy.
+  Test: build 2 lần, từ thư mục con, và ở thư mục khác → binary giống từng byte.
+- **LSP (S15):** `pkg::offline_packages`: gói path và gói git đã có trong cache (qua dng.lock); không tải, không chạy script,
+  không ghi lock, không kiểm hash cache. Chưa tải → diag "chưa được tải".
+- **Giới hạn:** mở trực tiếp file của gói như một project riêng thì `import util.x` (tên chính nó) chưa phân giải được;
+  tên file gói trong diag là tên ảo (không bấm mở được).
