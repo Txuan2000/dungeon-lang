@@ -374,13 +374,19 @@ pub(crate) fn fetch_archive(
                 (Some(only), None) if only.path().is_dir() => only.path(),
                 _ => x,
             };
-            if let Some(seal) = seal {
-                seal(&inner)?;
-            }
-            if let Err(e) = fs::rename(&inner, &dest) {
-                if !dest.is_dir() {
+            // move first, then seal: on unix moving a read-only (0555) dir to another parent is
+            // refused (its `..` entry must be rewritten); a concurrent process that won the rename
+            // has already sealed its copy.
+            match fs::rename(&inner, &dest) {
+                Ok(()) => {
+                    if let Some(seal) = seal {
+                        seal(&dest)?;
+                    }
+                }
+                Err(e) if !dest.is_dir() => {
                     return Err(format!("không đổi tên được thư mục nguồn: {e}"));
                 }
+                Err(_) => {}
             }
         }
         Ok((dest, actual))
