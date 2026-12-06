@@ -1,0 +1,18 @@
+# expect-error-line: 13
+# hint: chồng lấn
+trait Show:
+    fn show(self) -> str
+
+struct W[T]:
+    v: T
+
+impl Show for W[T]:
+    fn show(self) -> str:
+        return "any"
+
+impl Show for W[int]:
+    fn show(self) -> str:
+        return "int"
+
+fn main():
+    print(1)

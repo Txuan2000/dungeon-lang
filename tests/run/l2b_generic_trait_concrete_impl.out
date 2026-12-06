@@ -1,0 +1,10 @@
+int:5
+str:x
+int:5int:5
+override
+<5>
+int:5/int:5int:5
+str:x/override
+<5>!
+has true
+nope

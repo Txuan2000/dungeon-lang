@@ -769,8 +769,23 @@ lib_dirs = ["/usr/lib"]      # -L
   còn >1 ứng viên → lỗi "mơ hồ" (vd. hai impl chỉ khác kiểu trả về `Conv[int]`/`Conv[str]` mà gọi
   `m.conv()` trực tiếp; qua `fn f[C: Conv[int]](c: C)` thì rõ). Thân generic kiểm một lần với `Param` (chữ
   ký lấy từ trait, thay đối số bound) rồi từng bản đơn hình hóa như cũ, nên đơn hình hóa không đổi.
-  Chưa hỗ trợ: method mặc định trong trait có tham số kiểu, bound trên tham số của trait, `impl` cho
-  `Wrapper[int]` cụ thể.
+  (Ba giới hạn từng ghi ở đây, xem mục "Hoàn thiện trait có tham số kiểu" ngay bên dưới, đã được bỏ.)
+- **Hoàn thiện trait có tham số kiểu (06/12/2026):** ba giới hạn trên đã bỏ.
+  1. *Method mặc định:* method có thân trong `trait Show[T]:` được đơn hình hóa cho từng `impl` không override (như
+     trait thường), kèm `FnDef.aliases`: `Self` và tên tham số của trait đứng cho kiểu/đối số của impl, dùng được trong
+     chữ ký lẫn thân (`let v: T = ...`, `T.zero()`, `Self.zero()`; `Globals.alias` bật trong `add_fn` và `check_fn`).
+     Tên generic riêng của impl bị ẩn (`'T`) vì thân viết trong phạm vi của trait. Thân gọi được method khác của trait
+     qua `self.m()`.
+  2. *Bound trên tham số của trait:* `trait Sum[T: Num]` (`TraitDef.bounds`). Mỗi đối số trait phải thỏa bound (thay đối số
+     vào bound có tham chiếu `T`): kiểm lúc `impl Sum[X] for ..` và ở bound `[S: Sum[X]]` của hàm, sau khi mọi impl đã biết
+     (`Globals::bound_ok`, dùng chung với kiểm bound lúc gọi). Lỗi: ``kiểu `X` không thỏa ràng buộc `T: Num` của trait `Sum` ``.
+  3. *`impl Trait for W[int]`:* đối số của `impl` phải toàn tên generic mới hoặc toàn kiểu cụ thể (trộn → lỗi; `impl W[int]:`
+     không trait vẫn chưa hỗ trợ). `AdtDef.traits` và `gmethods` mang thêm mẫu đối số ADT (rỗng = mọi instance);
+     method của impl cụ thể (và method mặc định của chúng) luôn nằm ở `gmethods`, `find_method` lọc theo kiểu đối số của
+     receiver (thử unify trên bản sao). Coherence: hai impl cùng trait chồng lấn (đối số trait và mẫu đối số có thể trùng, `Param`
+     khớp mọi thứ) → lỗi ``chồng lấn``; trùng hệt vẫn là ``đã được impl``. Hạn chế còn lại: không impl cho instance
+     "nửa cụ thể" (`W[int, T]`); chồng lấn xét thô (`W[T, T]` coi như khớp mọi cặp); method tĩnh `W.f()` trên impl cụ thể
+     không có receiver nên chỉ chọn được nếu chỉ một impl có `f`.
 - **Method trait nhận tham số `fn`:** `fn each(self, f: fn(int))` gọi được qua bound lẫn trên kiểu cụ thể (đối số
   lambda/tên hàm theo luật tham số `fn` mượn); trước đây qua bound lambda bị kiểu hóa như closure thoát.
 - **`Send` chính xác cho closure:** kiểu closure có thêm bit Send, viết `fn(A) -> R + Send` (AST

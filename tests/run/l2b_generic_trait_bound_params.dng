@@ -1,0 +1,35 @@
+trait Num:
+    fn zero() -> Self
+    fn plus(self, o: Self) -> Self
+
+trait Sum[T: Num]:
+    fn items(self) -> list[T]
+    fn total(self) -> T:
+        var acc = T.zero()
+        for x in self.items():
+            acc = acc.plus(x)
+        return acc
+
+struct Cents:
+    v: int
+
+impl Num for Cents:
+    fn zero() -> Cents:
+        return Cents(v=0)
+    fn plus(self, o: Cents) -> Cents:
+        return Cents(v=self.v + o.v)
+
+struct Purse:
+    coins: list[Cents]
+
+impl Sum[Cents] for Purse:
+    fn items(self) -> list[Cents]:
+        return self.coins
+
+fn grand[S: Sum[Cents]](s: S) -> int:
+    return s.total().v
+
+fn main():
+    let p = Purse(coins=[Cents(v=5), Cents(v=7), Cents(v=30)])
+    print(p.total().v)
+    print(grand(p))

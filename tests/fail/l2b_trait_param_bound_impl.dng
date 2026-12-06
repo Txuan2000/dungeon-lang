@@ -1,0 +1,20 @@
+# expect-error-line: 15
+# hint: không thỏa ràng buộc
+trait Num:
+    fn zero() -> Self
+
+trait Sum[T: Num]:
+    fn total(self) -> T
+
+struct Plain:
+    v: int
+
+struct Bag:
+    n: int
+
+impl Sum[Plain] for Bag:
+    fn total(self) -> Plain:
+        return Plain(v=self.n)
+
+fn main():
+    print(1)
