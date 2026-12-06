@@ -270,8 +270,8 @@ impl<'a> Lw<'a> {
             vec![cp(lcl(self.tx)), v],
             Ty::Unit,
         ))];
-        for i in 0..self.norig {
-            let ty = match &self.locals[i].ty {
+        for (i, l) in self.locals.iter().enumerate().take(self.norig) {
+            let ty = match &l.ty {
                 Ty::Ref(t) => (**t).clone(),
                 t => t.clone(),
             };
