@@ -23,6 +23,8 @@ pub struct Manifest {
     pub host_deps: HostDeps,
     /// `timeout` / `memory` of `[permissions.<name>]` (S11), by script name.
     pub limits: BTreeMap<String, toolchain::Limits>,
+    /// `run = ["git"]` of `[permissions.<name>]` (S11): bare command names `build.run` may start.
+    pub runs: BTreeMap<String, Vec<String>>,
 }
 
 /// What a build script may touch; paths are relative to the dep root.
@@ -145,6 +147,7 @@ pub fn parse_manifest(text: &str, os: &str) -> Result<Manifest, String> {
     let (mut build_script, mut permissions, mut host_deps) =
         (None, BTreeMap::new(), HostDeps::default());
     let mut limits = BTreeMap::new();
+    let mut runs = BTreeMap::new();
     for (k, v) in &t {
         match k.as_str() {
             "package" => {
@@ -177,7 +180,8 @@ pub fn parse_manifest(text: &str, os: &str) -> Result<Manifest, String> {
             }
             "permissions" => {
                 for (dep, v) in table(v, "[permissions]")? {
-                    let (p, l) = parse_perms(dep, v)?;
+                    let (p, l, r) = parse_perms(dep, v)?;
+                    runs.insert(dep.clone(), r);
                     permissions.insert(dep.clone(), p);
                     limits.insert(dep.clone(), l);
                 }
@@ -240,6 +244,7 @@ pub fn parse_manifest(text: &str, os: &str) -> Result<Manifest, String> {
         permissions,
         host_deps,
         limits,
+        runs,
     })
 }
 
@@ -268,9 +273,12 @@ fn str_list(v: &Value, ctx: &str, ok: fn(&str) -> bool, what: &str) -> Result<Ve
         .collect()
 }
 
-fn parse_perms(dep: &str, v: &Value) -> Result<(Perms, toolchain::Limits), String> {
+type Parsed = (Perms, toolchain::Limits, Vec<String>);
+
+fn parse_perms(dep: &str, v: &Value) -> Result<Parsed, String> {
     let ctx = format!("[permissions.{dep}]");
     let mut p = Perms::default();
+    let mut run = vec![];
     let mut l = toolchain::Limits {
         timeout_s: DEFAULT_TIMEOUT_S,
         memory_mb: DEFAULT_MEMORY_MB,
@@ -281,12 +289,20 @@ fn parse_perms(dep: &str, v: &Value) -> Result<(Perms, toolchain::Limits), Strin
             "read" => p.read = str_list(v, &c, safe_rel, "đường dẫn tương đối, không `..`")?,
             "write" => p.write = str_list(v, &c, safe_rel, "đường dẫn tương đối, không `..`")?,
             "env" => p.env = str_list(v, &c, c_ident, "tên biến môi trường")?,
+            "run" => {
+                run = str_list(
+                    v,
+                    &c,
+                    valid_lib,
+                    "tên lệnh trần như `git`, không có đường dẫn",
+                )?
+            }
             "timeout" => l.timeout_s = limit(v, &c, "giây")?,
             "memory" => l.memory_mb = limit(v, &c, "MB")?,
-            _ => return Err(unknown(k, &ctx, "read, write, env, timeout, memory")),
+            _ => return Err(unknown(k, &ctx, "read, write, env, run, timeout, memory")),
         }
     }
-    Ok((p, l))
+    Ok((p, l, run))
 }
 
 /// Default limits of a build script process; `[permissions.x] timeout = <s>`, `memory = <MB>` override.
@@ -1390,6 +1406,46 @@ mod l2b_tests {
         assert_eq!((l.timeout_s, l.memory_mb), (5, 128));
         for bad in ["timeout = 0", "memory = \"1\"", "timeout = -3"] {
             assert!(parse_manifest(&t(bad), "linux").is_err(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod run_grant_tests {
+    use super::*;
+
+    const BASE: &str =
+        "[package]\nname = \"g\"\n\n[c-deps.gen]\npath = \"c\"\nscript = \"gen.dng\"\n\n[permissions.gen]\n";
+
+    #[test]
+    fn run_grants_parse_and_validate() {
+        let m = parse_manifest(&format!("{BASE}run = [\"git\", \"protoc\"]\n"), "linux").unwrap();
+        assert_eq!(m.runs["gen"], ["git", "protoc"]);
+        let none = parse_manifest(&format!("{BASE}read = []\n"), "linux").unwrap();
+        assert!(none.runs["gen"].is_empty());
+        let bad = |v: &str| {
+            parse_manifest(&format!("{BASE}run = {v}\n"), "linux")
+                .err()
+                .unwrap_or_default()
+        };
+        for v in [
+            "[\"/usr/bin/git\"]",
+            "[\"bin/git\"]",
+            "[\"..\"]",
+            "[\"c:git\"]",
+            "[\"git status\"]",
+            "[\"\"]",
+            "[\"-x\"]",
+            "[\"git;ls\"]",
+        ] {
+            let e = bad(v);
+            assert!(
+                e.contains("`run`") && e.contains("không hợp lệ"),
+                "{v}: {e}"
+            );
+        }
+        for v in ["\"git\"", "[1]", "[[\"git\"]]"] {
+            assert!(bad(v).contains("danh sách chuỗi"), "{v}: {}", bad(v));
         }
     }
 }

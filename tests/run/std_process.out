@@ -1,0 +1,33 @@
+exe_path is absolute and non-empty: true
+exit 0: code=0 stdout=[] stderr=[]
+exit 7: code=7 stdout=[] stderr=[]
+streams: code=3 stdout=[to stdout
+] stderr=[to stderr
+]
+args roundtrip: true
+[plain]
+[with space]
+[tab	here]
+[quo"te]
+[back\slash]
+[trail\]
+[trail space\]
+[two\\]
+[\"]
+[]
+[ünï 🙂]
+[a b\\"c]
+[--flag=1 2]
+['single']
+[%PATH%]
+[$HOME]
+[a;b&c|d>e]
+[*.txt]
+
+no args: []
+empty arg: [[]
+]
+big: 0 200000 200000
+missing: NotFound(dng-no-such-program-for-tests)
+empty command: Other(: tên lệnh rỗng hoặc không hợp lệ)
+nul arg: Other, mentions NUL: true

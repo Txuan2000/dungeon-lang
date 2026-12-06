@@ -25,6 +25,8 @@ const JS_EXTERNS: &[&str] = &[
     "dng_os_exit",
     "dng_os_name",
     "dng_os_arch",
+    "dng_os_exe_path",
+    "dng_proc_run",
     "dng_fs_write_text",
     "dng_fs_exists",
     "dng_fs_is_dir",

@@ -26,6 +26,20 @@ Ví dụ này lấy từ `examples/02_fizzbuzz.dng`. Muốn học cả ngôn ng�
 `Option`/`Result`, closure, ownership, module, file/JSON, thread, `@test`, FFI C, Python, cross-compile), đọc
 [Học Dungeon trong 30 phút](docs/hoc-dungeon/README.md); mọi chương trình trong đó nằm ở `examples/hoc/` và được test.
 
+## Cài bản dựng sẵn
+
+Windows x64 và Linux x64, bản thử nghiệm `0.1.0-alpha.1` trên npm.
+
+```sh
+npm install -g @dungeon2k/dng      # cần Node 14+
+sh scripts/install.sh              # Linux, không cần Node: ~/.local/bin
+powershell -File scripts\install.ps1   # Windows, không cần Node: %LOCALAPPDATA%\dng\bin
+```
+
+Bộ cài kiểm `dist.integrity` (sha512) và `SHA256SUMS` của gói, rồi chạy `dng toolchain verify` trên binary vừa cài
+(sai thì xóa đúng file đó). Nó không tự sửa `PATH`, chỉ in dòng cần thêm. Bước verify này chỉ chống hỏng file;
+`dng self-update` kiểm chữ ký Ed25519 đầy đủ.
+
 ## Build từ mã nguồn
 
 Yêu cầu có Rust toolchain. Tại thư mục gốc repo:

@@ -40,3 +40,12 @@ fn arch() -> str:
     var s = ""
     arch_raw(s)
     return s
+
+@extern("dng_os_exe_path")
+fn exe_path_raw(out: inout str)
+
+## Đường dẫn tuyệt đối của chương trình đang chạy, hoặc "" nếu hệ điều hành không cho biết. Đích JS: đường dẫn file `.js`; `process.run` chạy nó bằng chính `node` đang dùng.
+fn exe_path() -> str:
+    var s = ""
+    exe_path_raw(s)
+    return s

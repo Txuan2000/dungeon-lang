@@ -335,10 +335,10 @@ return {cname}({args}); }}
     let os_random = program.funcs.iter().any(|f| {
         f.extern_c
             .as_deref()
-            .is_some_and(|n| n.starts_with("dng_random_"))
+            .is_some_and(|n| n.starts_with("dng_random_") || n == "dng_proc_run")
     });
     if g.threads || os_random {
-        out.push_str("#define DNG_WINDOWS_H 1\n"); // Windows: threads / OS random need <windows.h>
+        out.push_str("#define DNG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
     }
     if !program.exports.is_empty() && helper.is_none() {
         out.push_str("#define DNG_PYEXT 1\n");

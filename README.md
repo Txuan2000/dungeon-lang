@@ -28,13 +28,12 @@ Ví dụ này lấy từ `examples/02_fizzbuzz.dng`. Muốn học cả ngôn ng�
 
 ## Cài bản dựng sẵn
 
-Windows x64 và Linux x64. **Chưa phát hành**: các gói `@dungeon2k/dng*` chưa có trên npm, hai cách dưới đây chỉ
-chạy được sau lần `npm/publish.sh` đầu tiên của người bảo trì.
+Windows x64 và Linux x64, bản thử nghiệm `0.1.0-alpha.1` trên npm.
 
 ```sh
 npm install -g @dungeon2k/dng      # cần Node 14+
 sh scripts/install.sh              # Linux, không cần Node: ~/.local/bin
-powershell -File scripts\install.ps1   # Windows, không cần Node: %LOCALAPPDATA%\dngbin
+powershell -File scripts\install.ps1   # Windows, không cần Node: %LOCALAPPDATA%\dng\bin
 ```
 
 Bộ cài kiểm `dist.integrity` (sha512) và `SHA256SUMS` của gói, rồi chạy `dng toolchain verify` trên binary vừa cài

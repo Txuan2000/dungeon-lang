@@ -1690,3 +1690,369 @@ static void dng_time_sleep_ms(int64_t n) {
     while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
 #endif
 }
+
+/* ================================================================ std.process, os.exe_path */
+/* os.exe_path: absolute path of the running executable, "" when the OS cannot tell. */
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#if defined(_WIN32) && !defined(DNG_WINDOWS_H)
+__declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void*, wchar_t*, unsigned long);
+#endif
+static void dng_os_exe_path(dng_str* out) {
+#if defined(_WIN32)
+    wchar_t* b = (wchar_t*)dng_alloc(32768 * sizeof(wchar_t));
+    unsigned long n = GetModuleFileNameW(NULL, b, 32768);
+    if (n > 0 && n < 32768) dng_set_owned_str(out, dng_str_from_w(b, (int)n));
+    dng_free(b);
+#elif defined(__linux__)
+    char b[4096];
+    ssize_t n = readlink("/proc/self/exe", b, sizeof b);
+    if (n > 0 && (size_t)n < sizeof b) dng_set_owned_str(out, dng_str_copy_n(b, (int64_t)n));
+#elif defined(__APPLE__)
+    char b[4096];
+    uint32_t n = sizeof b;
+    if (_NSGetExecutablePath(b, &n) == 0) dng_set_owned_str(out, dng_str_copy_n(b, (int64_t)strlen(b)));
+#else
+    (void)out;
+#endif
+}
+
+/* std/process.dng `run_raw`. `args` = every argument followed by a NUL byte (so [] and [""] differ).
+   timeout_ms < 0: none. Returns 0 ok (`code`, `out`, `err` set), 1 not found, 2 permission denied,
+   3 timed out (child killed), 4 other; 1/2/4 put a message in `msg`. No shell is involved; stdin is empty.
+   Captured output that is not UTF-8 gets U+FFFD for each bad sequence (like Node's Buffer.toString). */
+static dng_str dng_proc_text(dng_sb* raw) {
+    const unsigned char* s = raw->mem ? (const unsigned char*)(raw->mem + 2) : (const unsigned char*)"";
+    int64_t n = raw->len;
+    if (dng_utf8_valid(s, n)) return dng_sb_finish(raw);
+    dng_sb o = { NULL, 0, 0 };
+    for (int64_t i = 0; i < n;) {
+        unsigned c = s[i];
+        if (c < 0x80) { dng_sb_byte(&o, (char)c); i++; continue; }
+        int need = 0;
+        unsigned lo = 0x80, hi = 0xBF;
+        if (c >= 0xC2 && c <= 0xDF) need = 1;
+        else if (c >= 0xE0 && c <= 0xEF) { need = 2; if (c == 0xE0) lo = 0xA0; if (c == 0xED) hi = 0x9F; }
+        else if (c >= 0xF0 && c <= 0xF4) { need = 3; if (c == 0xF0) lo = 0x90; if (c == 0xF4) hi = 0x8F; }
+        int64_t j = i + 1;
+        int k = 0;
+        while (k < need && j < n && s[j] >= lo && s[j] <= hi) { j++; k++; lo = 0x80; hi = 0xBF; }
+        if (need && k == need) dng_sb_lit(&o, (const char*)s + i, j - i);
+        else dng_sb_lit(&o, "\xEF\xBF\xBD", 3);
+        i = need ? j : i + 1;
+    }
+    dng_free(raw->mem);
+    return dng_sb_finish(&o);
+}
+static int64_t dng_proc_fail(int64_t rc, dng_str cmd, const char* why, dng_str* msg) {
+    dng_sb sb = { NULL, 0, 0 };
+    dng_sb_str(&sb, cmd);
+    if (why) {
+        dng_sb_lit(&sb, ": ", 2);
+        dng_sb_lit(&sb, why, (int64_t)strlen(why));
+    }
+    dng_set_owned(msg, &sb);
+    return rc;
+}
+#if defined(__wasi__)
+static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    (void)args; (void)timeout_ms; (void)code; (void)out; (void)err;
+    return dng_proc_fail(4, cmd, "wasi không hỗ trợ chạy tiến trình con", msg);
+}
+#elif defined(_WIN32)
+#ifndef DNG_WINDOWS_H
+static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    (void)args; (void)timeout_ms; (void)code; (void)out; (void)err; /* dng-cgen defines DNG_WINDOWS_H whenever std.process is used */
+    return dng_proc_fail(4, cmd, "thiếu windows.h", msg);
+}
+#else
+static bool dng_proc_ends(const wchar_t* s, size_t n, const wchar_t* ext) { /* case-insensitive suffix */
+    size_t e = wcslen(ext);
+    return n >= e && _wcsicmp(s + n - e, ext) == 0;
+}
+static bool dng_proc_isfile(const wchar_t* p) {
+    unsigned long a = GetFileAttributesW(p);
+    return a != 0xFFFFFFFFul && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+/* Appends one argument to the command line with the MSVCRT (CommandLineToArgvW / argv) rules:
+   quote when empty or holding a space, tab or `"`; backslashes are literal except before a `"`
+   (doubled, plus one more to escape the quote) and at the end of a quoted argument (doubled). */
+static void dng_proc_quote(wchar_t** buf, size_t* len, size_t* cap, const wchar_t* a, size_t n) {
+    size_t need = n * 2 + 4;
+    if (*len + need > *cap) {
+        while (*len + need > *cap) *cap = *cap ? *cap * 2 : 256;
+        *buf = (wchar_t*)dng_realloc(*buf, *cap * sizeof(wchar_t));
+    }
+    wchar_t* b = *buf;
+    size_t k = *len;
+    bool q = n == 0;
+    for (size_t i = 0; i < n; i++) if (a[i] == L' ' || a[i] == L'\t' || a[i] == L'"') q = true;
+    if (!q) { memcpy(b + k, a, n * sizeof(wchar_t)); k += n; }
+    else {
+        b[k++] = L'"';
+        size_t bs = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (a[i] == L'\\') { bs++; b[k++] = L'\\'; continue; }
+            if (a[i] == L'"') { for (size_t j = 0; j <= bs; j++) b[k++] = L'\\'; bs = 0; b[k++] = L'"'; continue; }
+            bs = 0;
+            b[k++] = a[i];
+        }
+        for (size_t j = 0; j < bs; j++) b[k++] = L'\\';
+        b[k++] = L'"';
+    }
+    *len = k;
+}
+static wchar_t* dng_proc_wide(const char* p, int64_t n, size_t* wn) { /* UTF-8 -> new wchar_t[] (may be empty) */
+    int k = n > 0 ? MultiByteToWideChar(65001, 8, p, (int)n, NULL, 0) : 0;
+    if (n > 0 && k <= 0) return NULL;
+    wchar_t* w = (wchar_t*)dng_alloc(((size_t)k + 1) * sizeof(wchar_t));
+    if (k > 0) MultiByteToWideChar(65001, 8, p, (int)n, w, k);
+    w[k] = 0;
+    *wn = (size_t)k;
+    return w;
+}
+/* `cmd` -> full path of an existing program (no shell, PATH only, never the current directory), or NULL. */
+static wchar_t* dng_proc_find(const wchar_t* c, size_t cn) {
+    bool ext = dng_proc_ends(c, cn, L".exe") || dng_proc_ends(c, cn, L".com");
+    bool path = wcspbrk(c, L"/\\:") != NULL;
+    const wchar_t* penv = path ? L"" : _wgetenv(L"PATH");
+    const wchar_t* d = penv ? penv : L"";
+    for (;;) {
+        const wchar_t* e = path ? d : wcschr(d, L';');
+        size_t dl = path ? 0 : (e ? (size_t)(e - d) : wcslen(d));
+        if (path || dl > 0) {
+            size_t tot = dl + cn + 8;
+            wchar_t* f = (wchar_t*)dng_alloc(tot * sizeof(wchar_t));
+            size_t k = 0;
+            if (!path) {
+                memcpy(f, d, dl * sizeof(wchar_t));
+                k = dl;
+                if (f[k - 1] != L'\\' && f[k - 1] != L'/') f[k++] = L'\\';
+                if (f[0] == L'"') { dng_free(f); goto next; } /* quoted PATH entries: skipped (rare) */
+            }
+            memcpy(f + k, c, cn * sizeof(wchar_t));
+            k += cn;
+            if (!ext) { memcpy(f + k, L".exe", 4 * sizeof(wchar_t)); k += 4; }
+            f[k] = 0;
+            if (dng_proc_isfile(f)) return f;
+            dng_free(f);
+        }
+    next:
+        if (path || !e) return NULL;
+        d = e + 1;
+    }
+}
+static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    size_t cn = 0;
+    wchar_t* c = (cmd.len > 0 && !memchr(cmd.ptr, 0, (size_t)cmd.len)) ? dng_proc_wide(cmd.ptr, cmd.len, &cn) : NULL;
+    if (!c) return dng_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
+    /* .bat/.cmd would make CreateProcess start cmd.exe (a shell parses the arguments): refused, also
+       with trailing dots/spaces that Windows strips from file names. */
+    if (dng_proc_ends(c, cn, L".bat") || dng_proc_ends(c, cn, L".cmd") || c[cn - 1] == L'.' || c[cn - 1] == L' ') {
+        dng_free(c);
+        return dng_proc_fail(4, cmd, "không chạy .bat/.cmd (sẽ qua cmd.exe); gọi trực tiếp chương trình .exe", msg);
+    }
+    wchar_t* exe = dng_proc_find(c, cn);
+    dng_free(c);
+    if (!exe) return dng_proc_fail(1, cmd, NULL, msg);
+    size_t el = wcslen(exe);
+    if (dng_proc_ends(exe, el, L".bat") || dng_proc_ends(exe, el, L".cmd")) {
+        dng_free(exe);
+        return dng_proc_fail(4, cmd, "không chạy .bat/.cmd (sẽ qua cmd.exe); gọi trực tiếp chương trình .exe", msg);
+    }
+    wchar_t* line = NULL;
+    size_t ll = 0, lc = 0;
+    dng_proc_quote(&line, &ll, &lc, exe, el);
+    for (int64_t i = 0; i < args.len;) {
+        int64_t j = i;
+        while (args.ptr[j]) j++;
+        size_t wn;
+        wchar_t* w = dng_proc_wide(args.ptr + i, j - i, &wn);
+        if (!w) { dng_free(line); dng_free(exe); return dng_proc_fail(4, cmd, "tham số không phải UTF-8 hợp lệ", msg); }
+        if (ll + 1 >= lc) { lc = lc ? lc * 2 : 256; line = (wchar_t*)dng_realloc(line, lc * sizeof(wchar_t)); }
+        line[ll++] = L' ';
+        dng_proc_quote(&line, &ll, &lc, w, wn);
+        dng_free(w);
+        i = j + 1;
+    }
+    line[ll] = 0; /* dng_proc_quote reserves room for the terminator via the +4 slack */
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof sa);
+    sa.nLength = sizeof sa;
+    sa.bInheritHandle = TRUE;
+    HANDLE in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    HANDLE rd[2] = { NULL, NULL }, wr[2] = { NULL, NULL };
+    bool ok = in != INVALID_HANDLE_VALUE && CreatePipe(&rd[0], &wr[0], &sa, 0) && CreatePipe(&rd[1], &wr[1], &sa, 0);
+    if (ok) { SetHandleInformation(rd[0], HANDLE_FLAG_INHERIT, 0); SetHandleInformation(rd[1], HANDLE_FLAG_INHERIT, 0); }
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in;
+    si.hStdOutput = wr[0];
+    si.hStdError = wr[1];
+    /* shortcut: bInheritHandles also passes any other inheritable handle of this process; use
+       PROC_THREAD_ATTRIBUTE_HANDLE_LIST if another thread starts children concurrently */
+    BOOL created = ok && CreateProcessW(exe, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    unsigned long le = GetLastError();
+    HANDLE all[5] = { in, wr[0], wr[1], NULL, NULL };
+    for (int i = 0; i < 3; i++) if (all[i] && all[i] != INVALID_HANDLE_VALUE) CloseHandle(all[i]);
+    dng_free(line);
+    dng_free(exe);
+    if (!created) {
+        for (int i = 0; i < 2; i++) if (rd[i]) CloseHandle(rd[i]);
+        if (!ok) return dng_proc_fail(4, cmd, "không tạo được pipe", msg);
+        if (le == ERROR_FILE_NOT_FOUND || le == ERROR_PATH_NOT_FOUND) return dng_proc_fail(1, cmd, NULL, msg);
+        if (le == ERROR_ACCESS_DENIED) return dng_proc_fail(2, cmd, "không có quyền thực thi", msg);
+        char why[64];
+        snprintf(why, sizeof why, "không chạy được (mã lỗi %lu)", le);
+        return dng_proc_fail(4, cmd, why, msg);
+    }
+    CloseHandle(pi.hThread);
+    dng_sb bufs[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
+    int64_t deadline = timeout_ms >= 0 ? dng_time_now_ms() + timeout_ms : 0;
+    bool timed = false;
+    char chunk[65536];
+    for (;;) {
+        bool exited = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0, got = false;
+        for (int i = 0; i < 2; i++) {
+            if (!rd[i]) continue;
+            unsigned long avail = 0, n = 0;
+            if (!PeekNamedPipe(rd[i], NULL, 0, NULL, &avail, NULL)) { CloseHandle(rd[i]); rd[i] = NULL; continue; }
+            if (avail && ReadFile(rd[i], chunk, avail < sizeof chunk ? avail : (unsigned long)sizeof chunk, &n, NULL) && n) {
+                dng_sb_lit(&bufs[i], chunk, (int64_t)n);
+                got = true;
+            }
+        }
+        if (!rd[0] && !rd[1]) break;
+        if (exited && !got) break;
+        if (timeout_ms >= 0 && dng_time_now_ms() >= deadline) { timed = true; break; }
+        if (!got) Sleep(1);
+    }
+    for (int i = 0; i < 2; i++) if (rd[i]) CloseHandle(rd[i]);
+    if (!timed) {
+        int64_t left = timeout_ms >= 0 ? deadline - dng_time_now_ms() : -1;
+        if (timeout_ms >= 0 && left < 0) left = 0;
+        if (WaitForSingleObject(pi.hProcess, left < 0 ? INFINITE : (unsigned long)left) != WAIT_OBJECT_0) timed = true;
+    }
+    if (timed) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+    }
+    unsigned long ec = 0;
+    GetExitCodeProcess(pi.hProcess, &ec);
+    CloseHandle(pi.hProcess);
+    if (timed) {
+        dng_free(bufs[0].mem);
+        dng_free(bufs[1].mem);
+        return dng_proc_fail(3, cmd, NULL, msg);
+    }
+    *code = (int64_t)ec;
+    dng_set_owned_str(out, dng_proc_text(&bufs[0]));
+    dng_set_owned_str(err, dng_proc_text(&bufs[1]));
+    return 0;
+}
+#endif
+#else
+#include <spawn.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#ifdef __APPLE__
+#define DNG_ENVIRON (*_NSGetEnviron())
+#else
+extern char** environ;
+#define DNG_ENVIRON environ
+#endif
+static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    if (cmd.len == 0 || memchr(cmd.ptr, 0, (size_t)cmd.len)) return dng_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
+    char* c = (char*)dng_pc_new(cmd);
+    int64_t argc = 0;
+    for (int64_t i = 0; i < args.len; i++) if (!args.ptr[i]) argc++;
+    char** argv = (char**)dng_alloc((size_t)(argc + 2) * sizeof(char*));
+    argv[0] = c;
+    for (int64_t i = 0, k = 1; i < args.len; k++) { /* each argument already ends in its own NUL */
+        argv[k] = (char*)args.ptr + i;
+        i += (int64_t)strlen(args.ptr + i) + 1;
+    }
+    argv[argc + 1] = NULL;
+    int po[2], pe[2];
+    if (pipe(po) != 0) { dng_free(c); dng_free(argv); return dng_proc_fail(4, cmd, "không tạo được pipe", msg); }
+    if (pipe(pe) != 0) {
+        close(po[0]); close(po[1]); dng_free(c); dng_free(argv);
+        return dng_proc_fail(4, cmd, "không tạo được pipe", msg);
+    }
+    int all[4] = { po[0], po[1], pe[0], pe[1] };
+    for (int i = 0; i < 4; i++) fcntl(all[i], F_SETFD, FD_CLOEXEC);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, po[1], 1);
+    posix_spawn_file_actions_adddup2(&fa, pe[1], 2);
+    fflush(stdout);
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, c, &fa, NULL, argv, DNG_ENVIRON);
+    posix_spawn_file_actions_destroy(&fa);
+    close(po[1]);
+    close(pe[1]);
+    dng_free(c);
+    dng_free(argv);
+    if (rc != 0) {
+        close(po[0]);
+        close(pe[0]);
+        if (rc == ENOENT || rc == ENOTDIR) return dng_proc_fail(1, cmd, NULL, msg);
+        if (rc == EACCES || rc == EPERM) return dng_proc_fail(2, cmd, "không có quyền thực thi", msg);
+        return dng_proc_fail(4, cmd, strerror(rc), msg);
+    }
+    dng_sb bufs[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
+    int fds[2] = { po[0], pe[0] };
+    int64_t deadline = timeout_ms >= 0 ? dng_time_now_ms() + timeout_ms : 0;
+    bool timed = false;
+    char chunk[65536];
+    while (fds[0] >= 0 || fds[1] >= 0) {
+        int wait = -1;
+        if (timeout_ms >= 0) {
+            int64_t left = deadline - dng_time_now_ms();
+            if (left <= 0) { timed = true; break; }
+            wait = left > 1000000 ? 1000000 : (int)left;
+        }
+        struct pollfd p[2] = { { fds[0], POLLIN, 0 }, { fds[1], POLLIN, 0 } };
+        if (poll(p, 2, wait) < 0) { if (errno == EINTR) continue; break; }
+        for (int i = 0; i < 2; i++) {
+            if (fds[i] < 0 || !p[i].revents) continue;
+            ssize_t n = read(fds[i], chunk, sizeof chunk);
+            if (n > 0) dng_sb_lit(&bufs[i], chunk, (int64_t)n);
+            else if (n == 0 || (errno != EINTR && errno != EAGAIN)) { close(fds[i]); fds[i] = -1; }
+        }
+    }
+    for (int i = 0; i < 2; i++) if (fds[i] >= 0) close(fds[i]);
+    int st = 0;
+    if (!timed) { /* both pipes closed: the child may still run (it closed its stdout/stderr) */
+        for (;;) {
+            pid_t w = waitpid(pid, &st, timeout_ms >= 0 ? WNOHANG : 0);
+            if (w == pid) break;
+            if (w < 0 && errno != EINTR) break;
+            if (w == 0) {
+                if (dng_time_now_ms() >= deadline) { timed = true; break; }
+                struct timespec ts = { 0, 1000000L };
+                nanosleep(&ts, NULL);
+            }
+        }
+    }
+    if (timed) {
+        kill(pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        dng_free(bufs[0].mem);
+        dng_free(bufs[1].mem);
+        return dng_proc_fail(3, cmd, NULL, msg);
+    }
+    *code = WIFEXITED(st) ? WEXITSTATUS(st) : (WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
+    dng_set_owned_str(out, dng_proc_text(&bufs[0]));
+    dng_set_owned_str(err, dng_proc_text(&bufs[1]));
+    return 0;
+}
+#endif

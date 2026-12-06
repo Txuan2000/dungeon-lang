@@ -1,0 +1,52 @@
+## Chạy chương trình con và thu mã thoát, stdout, stderr. Không qua shell: `cmd` tìm trong PATH, tham số truyền nguyên văn.
+## stdin của tiến trình con rỗng. Windows: không chạy `.bat` / `.cmd` (sẽ qua `cmd.exe`, shell phân tích tham số) → `Other`.
+## Đầu ra không phải UTF-8 hợp lệ: mỗi đoạn sai thay bằng U+FFFD.
+
+## Kết quả một lần chạy: mã thoát (`code`, bị tín hiệu giết trên POSIX → 128 + số tín hiệu), stdout và stderr đã thu. Mã khác 0 vẫn là `Ok`: người gọi tự kiểm `code`.
+struct Output:
+    code: int
+    stdout: str
+    stderr: str
+
+## Lỗi: `NotFound(lệnh)` không tìm thấy chương trình, `PermissionDenied("lệnh: lý do")` không được phép chạy, `TimedOut` quá hạn (tiến trình con đã bị giết), `Other("lệnh: lý do")` lỗi khác.
+enum Error:
+    NotFound(str)
+    PermissionDenied(str)
+    TimedOut
+    Other(str)
+
+@extern("dng_proc_run")
+fn run_raw(cmd: str, args: str, timeout_ms: int, code: inout int, out: inout str, err: inout str, msg: inout str) -> int   # 0 ok, 1 not found, 2 denied, 3 timeout, 4 other
+
+## @internal
+fn go(cmd: str, args: list[str], timeout_ms: int) -> Result[Output, Error]:
+    var packed = ""
+    for a in args:
+        if a.contains("\0"):
+            return Err(Other(f"{cmd}: tham số chứa ký tự NUL"))
+        packed = packed + a + "\0"
+    var code = 0
+    var out = ""
+    var err = ""
+    var msg = ""
+    let r = run_raw(cmd, packed, timeout_ms, code, out, err, msg)
+    if r == 0:
+        return Ok(Output(code=code, stdout=out, stderr=err))
+    elif r == 1:
+        return Err(NotFound(msg))
+    elif r == 2:
+        return Err(PermissionDenied(msg))
+    elif r == 3:
+        return Err(TimedOut)
+    return Err(Other(msg))
+
+## Chạy `cmd args...` đến khi xong. Hai ống được đọc song song nên đầu ra lớn không gây treo.
+fn run(cmd: str, args: list[str]) -> Result[Output, Error]:
+    return go(cmd, args, -1)
+
+## Như `run` nhưng quá `timeout_ms` mili giây thì giết tiến trình con và trả `Err(TimedOut)`; `timeout_ms <= 0` hết hạn ngay.
+fn run_timeout(cmd: str, args: list[str], timeout_ms: int) -> Result[Output, Error]:
+    var t = timeout_ms
+    if t < 0:
+        t = 0
+    return go(cmd, args, t)

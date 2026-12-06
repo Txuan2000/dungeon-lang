@@ -676,6 +676,47 @@ function x_dng_os_name(out) {
 function x_dng_os_arch(out) {
   out.o[out.k] = { x64: "x86_64", arm64: "aarch64", riscv64: "riscv64" }[process.arch] || "unknown";
 }
+function x_dng_os_exe_path(out) { out.o[out.k] = process.argv[1] ? require("path").resolve(process.argv[1]) : ""; }
+// std.process: no shell (`shell: false`), stdin empty, output captured; see dng_proc_run in dng_rt.h.
+function x_dng_proc_run(cmd, packed, timeout, code, out, err, msg) {
+  const fail = (rc, why) => { msg.o[msg.k] = why === undefined ? cmd : cmd + ": " + why; return rc; };
+  if (cmd === "" || cmd.includes("\0")) return fail(4n, "tên lệnh rỗng hoặc không hợp lệ");
+  if (process.platform === "win32" && /\.(bat|cmd)$|[. ]$/i.test(cmd)) {
+    return fail(4n, "không chạy .bat/.cmd (sẽ qua cmd.exe); gọi trực tiếp chương trình .exe");
+  }
+  let args = packed.split("\0").slice(0, -1);
+  flush();
+  // a program running itself (os.exe_path() is the .js file): re-run it with this node
+  const self = process.argv[1] && require("path").resolve(process.argv[1]);
+  if (self && cmd === self) { args = [self, ...args]; cmd = process.execPath; }
+  else if (process.platform === "win32") {
+    // libuv would search the current directory before PATH; resolve like dng_proc_find instead
+    const fs = require("fs"), path = require("path");
+    const ext = /\.(exe|com)$/i.test(cmd) ? "" : ".exe";
+    const dirs = /[\/\\:]/.test(cmd) ? [""] : (process.env.PATH || "").split(";").filter((d) => d && d[0] !== '"');
+    const hit = dirs.map((d) => (d ? path.join(d, cmd + ext) : cmd + ext)).find((f) => {
+      try { return fs.statSync(f).isFile(); } catch { return false; }
+    });
+    if (!hit) return fail(1n);
+    cmd = hit;
+  }
+  const r = require("child_process").spawnSync(cmd, args, {
+    shell: false, stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity, windowsHide: true,
+    killSignal: "SIGKILL", timeout: timeout < 0n ? undefined : Math.max(Number(timeout), 1),
+  });
+  if (r.error) {
+    const c = r.error.code;
+    if (c === "ETIMEDOUT") return 3n;
+    if (c === "ENOENT" || c === "ENOTDIR") return fail(1n);
+    if (c === "EACCES" || c === "EPERM") return fail(2n, "không có quyền thực thi");
+    return fail(4n, String(r.error.message));
+  }
+  const sig = r.signal ? require("os").constants.signals[r.signal] : 0;
+  code.o[code.k] = BigInt(r.status === null ? 128 + (sig || 0) : r.status);
+  out.o[out.k] = r.stdout.toString("utf8");
+  err.o[err.k] = r.stderr.toString("utf8");
+  return 0n;
+}
 function x_dng_time_now_ms() { return process.hrtime.bigint() / 1000000n; }
 function x_dng_time_unix_ms() { return BigInt(Date.now()); }
 function x_dng_time_sleep_ms(n) {

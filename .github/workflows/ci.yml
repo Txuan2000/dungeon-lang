@@ -20,8 +20,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
+      # Defender scans every freshly built test exe; the suite builds hundreds (Windows was ~3x slower).
+      - name: Exclude build dirs from Defender
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.dng", "$env:LOCALAPPDATA\zig", $env:RUNNER_TEMP, $env:TEMP
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/cache@v4
         with:
           path: |

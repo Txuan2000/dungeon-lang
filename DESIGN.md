@@ -125,7 +125,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 | `random.secure_int(lo, hi) -> int`, `random.secure_bytes(n) -> list[u8]` (`import std.random`) | CSPRNG của OS (S17), `lo > hi` → panic | `@extern dng_random_secure_int` |
 | `random.rng(seed) -> Rng`, `rng.next_int(lo, hi)`, `rng.next_float()` (inout) | splitmix64 tất định, không an toàn mật mã | `@extern dng_rng_int/dng_rng_float` |
 | `crypto.constant_time_eq(a: str, b: str) -> bool` (`import std.crypto`) | so sánh hằng thời gian (S17) | `@extern dng_crypto_constant_time_eq` |
-| `io.read_line() io.read_all() io.write(s) io.eprint(s)`, `os.args() os.env(n) os.exit(c) os.name() os.arch()`, `fs.write_text/append_text/exists/is_dir/list_dir/create_dir_all/remove/rename`, `path.join/parent/file_name/extension/with_extension/is_absolute`, `time.now_ms() unix_ms() sleep_ms(n)` (`import std.io` ...) | xem "std.io / os / fs / path / time" | `@extern dng_io_* dng_os_* dng_fs_* dng_time_*` (path: thuần Dungeon) |
+| `io.read_line() io.read_all() io.write(s) io.eprint(s)`, `os.args() os.env(n) os.exit(c) os.name() os.arch()`, `fs.write_text/append_text/exists/is_dir/list_dir/create_dir_all/remove/rename`, `path.join/parent/file_name/extension/with_extension/is_absolute`, `time.now_ms() unix_ms() sleep_ms(n)` (`import std.io` ...), `os.exe_path()`, `process.run/run_timeout` (`import std.process`) | xem "std.io / os / fs / path / time" và "std.process" | `@extern dng_io_* dng_os_* dng_fs_* dng_time_*` (path: thuần Dungeon) |
 | `x.to_int() to_i8..to_i64 to_u8..to_u64 to_float() to_f32() to_char()` | chuyển kiểu số có kiểm tra | Cast |
 | `x.wrapping_add(y) wrapping_sub wrapping_mul` | số nguyên | Bin Wrap* |
 | `x.abs()`, `f.sqrt()` | số | IntAbs / FloatAbs / FloatSqrt |
@@ -447,6 +447,40 @@ UTF-8 cả vào lẫn ra. Backend C/Cranelift dùng chung `dng_rt.h`; JS dùng N
 `fs.readFileSync(0)`). Test: `tests/run/80..82`, `tests/stdin/*` (`X.in` được pipe vào, `run_all.sh`),
 `crates/dng/tests/std_os.rs` (args/exit/stdin/đường dẫn không-ASCII trên C, clif, js).
 
+### std.process (`import std.process`, `os.exe_path`)
+
+Chạy chương trình con, không giới hạn như `std.fs` (chương trình thường không có hệ quyền lúc chạy; script build
+có, xem S11 bên dưới). `std/process.dng` + `dng_proc_run` trong `dng_rt.h` (mục "std.process, os.exe_path"),
+`x_dng_proc_run` trong `rt.js`; Cranelift gọi qua helper C như các hàm std khác.
+
+| Hàm / kiểu | Ghi chú |
+| --- | --- |
+| `process.run(cmd, args: list[str]) -> Result[Output, Error]` | chạy đến khi xong; hai ống stdout/stderr đọc SONG SONG (đầu ra lớn không treo) |
+| `process.run_timeout(cmd, args, timeout_ms)` | quá hạn: giết tiến trình con (chỉ nó, không giết cháu), `Err(TimedOut)`; `timeout_ms <= 0` hết hạn ngay |
+| `struct Output: code: int, stdout: str, stderr: str` | mã khác 0 vẫn là `Ok` (người gọi kiểm `code`); bị tín hiệu giết (POSIX, JS) → `128 + số tín hiệu`; Windows: mã thoát không dấu (vd 3221225477) |
+| `enum Error: NotFound(str), PermissionDenied(str), TimedOut, Other(str)` | `NotFound(cmd)`; `PermissionDenied("cmd: ...")`; `Other("cmd: lý do tiếng Việt")` |
+| `os.exe_path() -> str` | đường dẫn tuyệt đối của chính chương trình (Windows `GetModuleFileNameW`, Linux `/proc/self/exe`, macOS `_NSGetExecutablePath`; wasi `""`); JS: đường dẫn file `.js` |
+
+- KHÔNG qua shell: `cmd` tìm trong PATH (không tìm trong thư mục hiện tại), tham số truyền nguyên văn, stdin của con là
+  rỗng (`/dev/null` / `NUL`). Tham số chứa NUL → `Other` (đóng gói thành chuỗi kết thúc bằng NUL: `[]` khác `[""]`).
+- Đầu ra không phải UTF-8: mỗi đoạn sai thay bằng U+FFFD theo quy tắc "maximal subpart" (giống `Buffer.toString`
+  của Node) — khác `fs.read_text` (lỗi) vì stdout của con chỉ là dữ liệu cần xem, không đáng làm hỏng cả kết quả.
+- POSIX: `posix_spawnp` + `poll` trên hai ống (`FD_CLOEXEC`), `kill(SIGKILL)` khi quá hạn. Windows: tự tìm chương
+  trình (`dir\cmd` + `.exe`, hoặc nguyên tên nếu đã có `.exe`/`.com`; tên có `/ \ :` dùng như đường dẫn),
+  `CreateProcessW` với dòng lệnh UTF-16 dựng theo ĐÚNG luật MSVCRT/`CommandLineToArgvW`: một tham số được bao `"..."`
+  khi rỗng hoặc có dấu cách / tab / `"`; bên trong, `\` chỉ đặc biệt trước `"` (nhân đôi rồi thêm một `\` thoát dấu
+  nháy) và ở cuối tham số được bao (nhân đôi). Đọc ống bằng `PeekNamedPipe` + `ReadFile` (không cần thread).
+  Chạy `.bat` / `.cmd` (kể cả `x.cmd.` / `x.cmd ` mà Windows cắt dấu chấm/cách) bị TỪ CHỐI bằng `Error.Other`:
+  `CreateProcess` sẽ khởi `cmd.exe` và shell tự phân tích tham số (chèn lệnh); muốn dùng thì gọi thẳng `.exe`.
+  `shortcut:` `bInheritHandles` truyền cả các handle kế thừa được khác của tiến trình; một luồng khác cùng lúc
+  tạo con có thể làm con kia giữ đầu ghi ống (dùng `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` khi cần).
+- JS: `child_process.spawnSync(cmd, args, { shell: false })`, cùng luật từ chối `.bat/.cmd` trên win32; PATH do
+  libuv tìm (Windows: libuv tìm cả thư mục hiện tại trước). Chương trình tự chạy lại chính nó
+  (`process.run(os.exe_path(), ...)`) chạy `node file.js ...` bằng `process.execPath` — cách test di động.
+- Test: `tests/run/std_process.dng`, `std_process_timeout.dng` (chương trình tự chạy lại mình với `--child ...`;
+  tham số có dấu cách/tab/nháy/`\`/rỗng/unicode, đầu ra 2×200 KB, NotFound, quá hạn) trên C, clif, JS, release;
+  `crates/dng/tests/std_process.rs` (clif/JS, UTF-8 sai qua `node -e`, `.bat/.cmd` trên Windows).
+
 ### std.thread (`import std.thread`)
 
 ```dng
@@ -653,6 +687,7 @@ sources = ["user.c", "gen/answer.c"]   # có thể là file do script sinh
 read  = ["in"]               # tương đối trong thư mục gốc của dep, không `..`
 write = ["gen"]
 env   = ["TARGET_OS"]        # chỉ các biến này tới được script (TARGET_OS luôn do dng đặt)
+run   = ["git", "protoc"]    # lệnh `build.run` được chạy: tên trần, so khớp chính xác, không đường dẫn
 
 [build]
 script = "tools/gen.dng"     # script mức project (thư mục gốc = project)
@@ -675,6 +710,19 @@ lib_dirs = ["/usr/lib"]      # -L
   hoặc nằm dưới một grant theo từng thành phần; sai → panic `quyền bị từ chối: <thao tác> `<path>` (...)`.
   Symlink: trước khi chạy dng từ chối nếu có symlink trong (hoặc trên đường tới) vùng được cấp quyền;
   script không tạo được symlink.
+- `run` (khóa của `[permissions.<x>]`, `run = ["git", "protoc"]`): tên lệnh TRẦN (chữ, số, `_ . + -`, không đường
+  dẫn, không `/ \ :`), sai → lỗi dng.toml `` `run` có giá trị không hợp lệ ``. Module `build` có thêm
+  `build.run(cmd: str, args: list[str]) -> int` (mã thoát; không phải mã 0 vẫn là giá trị trả về, panic chỉ khi
+  không được phép hoặc không chạy được). KIỂM TRA LÚC CHẠY trong C sinh ra (danh sách nhúng sẵn như `read`/`write`):
+  `cmd` phải BẰNG một mục (so khớp chính xác; `./git`, `/usr/bin/git`, `git.exe` đều bị từ chối), nếu không panic
+  `quyền bị từ chối: chạy `<cmd>` (chưa được cấp quyền | chỉ cho phép: `git` ...)` (động từ tiếng Việt `chạy`,
+  như `đọc`/`ghi`). Không qua shell (`posix_spawnp` / `CreateProcessW` với luật trích dẫn MSVCRT như `std.process`;
+  `.bat`/`.cmd` bị từ chối trên Windows, PATH không tìm thư mục hiện tại), tiến trình con thừa hưởng cwd và môi
+  trường đã bị giới hạn của script (muốn tìm `git` thì phải cấp `env = ["PATH"]`), stdin rỗng, stdout của con đi vào
+  stderr như `print` của script. Con chạy trong thời gian của script nên bị tính vào `timeout`; `shortcut:` hết hạn
+  thì Windows giết cả con (Job Object), POSIX chỉ giết script (con cháu có thể sống lâu hơn). Cài đặt: `script.rs`
+  (`BUILD_DNG`, `BUILD_C`, `generate_with_run`), `cdeps.rs` (`Manifest.runs`); test: `script.rs` `run_tests`,
+  `cdeps.rs` `run_grant_tests`, `crates/dng/tests/script_run.rs`.
 - Dep `url` có script ghi vào bản nguồn trong cache dùng chung (key đối tượng gồm hash script). LSP
   (offline) không chạy script.
 - `[host-deps]` đánh dấu project không cross-compile được: build/run/test cho target ≠ host → lỗi
@@ -762,8 +810,10 @@ lib_dirs = ["/usr/lib"]      # -L
   không sinh mã (như `Location` của Rust: vị trí là hằng tĩnh, chỉ đi theo đường lỗi). Nó đặt vị trí cho các thao
   tác theo sau trong cùng một đoạn thẳng; đoạn kết thúc ở đầu/cuối mọi khối lồng. Front (`lower.rs`, `Lx::emit`) chèn nó
   trước mọi lệnh có thể panic (số học có kiểm tra, ép kiểu, chỉ số, builtin, gọi hàm, `panic`/`assert`) với span của
-  biểu thức/câu lệnh đang hạ; bỏ qua nếu cùng vị trí đã đặt trong cùng đoạn. Đường dẫn là tên file như CLI nhận
-  (tương đối nếu được gọi tương đối; `<std>/json.dng` cho std) nên tất định. Biến thể IR còn tồn tại (thay vì thêm
+  biểu thức/câu lệnh đang hạ; bỏ qua nếu cùng vị trí đã đặt trong cùng đoạn. Đường dẫn được chuẩn hóa (`SourceMap::loc_name`):
+  tương đối với gốc project (có `dng.toml`: `src/main.dng`, `src/util/parse.dng`) hoặc với thư mục của file chính
+  (file đơn: `x.dng`, `sub/m.dng`), dấu `/`; `<std>/json.dng` cho std — không phụ thuộc cách gõ đường dẫn hay cwd nên
+  build tái lập (lỗi biên dịch vẫn in đường dẫn như người dùng gõ). Biến thể IR còn tồn tại (thay vì thêm
   trường vị trí vào từng `Rvalue`/`Place`) chỉ để front và các backend không phải đổi cấu trúc IR.
 - Backend nhúng vị trí vào chính thao tác: C truyền chuỗi literal làm đối số cuối `L` của các helper có thể panic
   (`dng_add_i64(a, b, L)`, `dng_idx`, `dng_cast_*`, `dng_str_at`, `dng_remove_K`, `dng_dat_K`, `dng_panic_str`, ...);

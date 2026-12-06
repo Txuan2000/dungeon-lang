@@ -288,7 +288,10 @@ fn front(
     python: bool,
     deny_unsafe: bool,
 ) -> Result<dng_front::Output, Option<String>> {
-    let mut sm = SourceMap::default();
+    let mut sm = SourceMap {
+        loc_root: input.base.clone(),
+        ..Default::default()
+    };
     let id = sm.add(input.name.clone(), input.src.clone());
     let info = dng_front::TargetInfo {
         os: target.os.to_string(),

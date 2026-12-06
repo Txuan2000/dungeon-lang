@@ -16,6 +16,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("os", include_str!("../../dng-front/std/os.dng")),
     ("path", include_str!("../../dng-front/std/path.dng")),
     ("time", include_str!("../../dng-front/std/time.dng")),
+    ("process", include_str!("../../dng-front/std/process.dng")),
     ("json", include_str!("../../dng-front/std/json.dng")),
     ("math", include_str!("../../dng-front/std/math.dng")),
     ("random", include_str!("../../dng-front/std/random.dng")),

@@ -37,9 +37,27 @@ pub struct SourceFile {
 #[derive(Default)]
 pub struct SourceMap {
     pub files: Vec<SourceFile>,
+    /// Dir the paths embedded in generated code (panic locations) are relative to.
+    pub loc_root: std::path::PathBuf,
 }
 
 impl SourceMap {
+    /// File name for code generation: relative to `loc_root`, `/` separators, so the output
+    /// does not depend on how the path was typed. Names outside the root (`<std>/..`) stay as is.
+    pub fn loc_name(&self, id: FileId) -> String {
+        let name = &self.get(id).name;
+        let p = std::path::Path::new(name);
+        let rel = p.strip_prefix(&self.loc_root).unwrap_or(p);
+        if rel.has_root() || rel.is_absolute() {
+            return name.replace('\\', "/");
+        }
+        let parts: Vec<_> = rel
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
+        parts.join("/")
+    }
     pub fn add(&mut self, name: impl Into<String>, src: impl Into<String>) -> FileId {
         self.files.push(SourceFile {
             name: name.into(),

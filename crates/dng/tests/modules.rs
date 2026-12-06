@@ -111,3 +111,73 @@ fn missing_module_is_an_error_on_the_import() {
     assert!(err.contains("không nạp được module `nope`"), "{err}");
     assert!(err.contains("main.dng:1:1"), "{err}");
 }
+
+/// Panic locations embedded in generated code are normalized (relative to the main file's dir
+/// or the project root), so a program built via two different paths/cwds is byte-identical.
+#[test]
+fn build_output_does_not_depend_on_how_the_path_is_typed() {
+    if !zig_installed() {
+        return;
+    }
+    let d = project(
+        "repro",
+        &[
+            (
+                "sub/main.dng",
+                "import util\n\nfn main():\n    print(util.f(0))\n",
+            ),
+            ("sub/util.dng", "fn f(n: int) -> int:\n    return 10 / n\n"),
+        ],
+    );
+    for (flags, name) in [
+        (&["--release"][..], "rel"),
+        (&["--backend", "clif"][..], "dbg"),
+    ] {
+        let build = |cwd: &Path, file: &str, out: &str| {
+            let mut args = vec!["build", "--target", "linux-x64", file, "-o", out];
+            args.extend_from_slice(flags);
+            let o = dng(cwd, &args);
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            std::fs::read(cwd.join(out)).unwrap()
+        };
+        let a = build(&d, "sub/main.dng", &format!("a_{name}"));
+        let b = build(&d.join("sub"), "main.dng", &format!("b_{name}"));
+        let c = build(
+            &d,
+            &d.join("sub/main.dng").to_string_lossy(),
+            &format!("c_{name}"),
+        );
+        assert!(a == b && a == c, "{name}: outputs differ");
+        let has =
+            |hay: &[u8], needle: &str| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
+        assert!(has(&a, "util.dng:2:"), "{name}");
+        assert!(!has(&a, "sub/"), "{name}: path leaked");
+    }
+}
+
+#[test]
+fn project_panic_location_is_project_relative() {
+    if !zig_installed() {
+        return;
+    }
+    let d = project(
+        "projpanic",
+        &[
+            (
+                "dng.toml",
+                "[package]\nname = \"pp\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "src/main.dng",
+                "import util.parse\n\nfn main():\n    print(parse.f(0))\n",
+            ),
+            (
+                "src/util/parse.dng",
+                "fn f(n: int) -> int:\n    return 10 / n\n",
+            ),
+        ],
+    );
+    let o = dng(&d, &["run"]);
+    let err = String::from_utf8_lossy(&o.stderr).replace("\r\n", "\n");
+    assert!(err.contains("\n  tại src/util/parse.dng:2:12\n"), "{err}");
+}

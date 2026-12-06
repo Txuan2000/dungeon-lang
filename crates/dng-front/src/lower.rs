@@ -47,7 +47,7 @@ impl<'g> ProgB<'g> {
     /// `file:line:col` of a span start, as the file name was given to the compiler.
     fn loc(&self, span: dng_ast::Span) -> String {
         let (line, col) = self.sm.line_col(span.file, span.lo);
-        format!("{}:{line}:{col}", self.sm.get(span.file).name)
+        format!("{}:{line}:{col}", self.sm.loc_name(span.file))
     }
     pub fn ir_ty(&mut self, t: &Ty) -> ir::Ty {
         match t {

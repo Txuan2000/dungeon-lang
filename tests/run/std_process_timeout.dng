@@ -1,0 +1,44 @@
+import std.os
+import std.process
+import std.time
+
+# Runs itself: `--child sleep` outlives any timeout below, `--child quick` ends at once.
+
+fn main():
+    let args = os.args()
+    if args.len() > 1 and args[0] == "--child":
+        if args[1] == "sleep":
+            time.sleep_ms(30000)
+        print("quick")
+        os.exit(0)
+    let me = os.exe_path()
+
+    let t0 = time.now_ms()
+    match process.run_timeout(me, ["--child", "sleep"], 500):
+        Ok(o) =>
+            print("sleeper: finished?", o.code)
+        Err(e) =>
+            match e:
+                process.Error.TimedOut =>
+                    print("sleeper: TimedOut")
+                _ =>
+                    print("sleeper: other error")
+    # killed long before the child's 30 s sleep ends
+    print("returned early:", time.now_ms() - t0 < 20000)
+
+    match process.run_timeout(me, ["--child", "quick"], 60000):
+        Ok(o) =>
+            print(f"quick: code={o.code} out={o.stdout.trim()}")
+        Err(e) =>
+            print("quick: error")
+
+    # timeout_ms <= 0 expires at once
+    match process.run_timeout(me, ["--child", "sleep"], 0):
+        Ok(o) =>
+            print("zero: finished?")
+        Err(e) =>
+            match e:
+                process.Error.TimedOut =>
+                    print("zero: TimedOut")
+                _ =>
+                    print("zero: other error")

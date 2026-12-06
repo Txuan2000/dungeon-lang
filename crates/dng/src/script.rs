@@ -16,6 +16,7 @@ pub struct Job {
     script: String,
     src: String,
     perms: Perms,
+    run: Vec<String>,
     os: String,
     limits: toolchain::Limits,
 }
@@ -36,6 +37,7 @@ impl Job {
             script: script.to_string(),
             src,
             perms,
+            run: m.runs.get(name).cloned().unwrap_or_default(),
             os: m.os.clone(),
             limits: m.limits.get(name).copied().unwrap_or(toolchain::Limits {
                 timeout_s: 60,
@@ -91,6 +93,15 @@ fn args() -> list[str]:
         for i in range(0, n):
             out.push(b.dngb_arg(i.to_i32()).to_str())
     return out
+
+@safe
+fn run(cmd: str, args: list[str]) -> int:
+    unsafe:
+        for a in args:
+            b.dngb_run_arg(a)
+        if b.dngb_run(cmd) != 0:
+            panic(b.dngb_error().to_str())
+        return b.dngb_exit_code().to_int()
 "#;
 
 const BUILD_H: &str = "#ifndef DNG_BUILD_H
@@ -102,6 +113,9 @@ const char* dngb_list(const char* path);
 const char* dngb_env(const char* name);
 int dngb_argc(void);
 const char* dngb_arg(int i);
+void dngb_run_arg(const char* a);
+int dngb_run(const char* cmd);
+int dngb_exit_code(void);
 #endif
 ";
 
@@ -120,6 +134,11 @@ const BUILD_C: &str = r#"#define _POSIX_C_SOURCE 200809L /* strdup under -std=c1
 #else
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <unistd.h>
 #define MKDIR(p) mkdir(p, 0777)
 #endif
 /*GRANTS*/
@@ -252,6 +271,146 @@ const char* dngb_env(const char* name) {
 
 int dngb_argc(void) { int n = 0; while (ARGS[n]) n++; return n; }
 const char* dngb_arg(int i) { return i >= 0 && i < dngb_argc() ? ARGS[i] : ""; }
+
+/* build.run: only a command named in RUN (exact match against the bare name, no paths) starts, with no
+   shell. The child inherits cwd and the restricted environment; its stdin is empty and its stdout goes
+   to stderr like the script's own prints. Windows: PATH lookup skips the current directory and
+   .bat/.cmd are refused (CreateProcess would start cmd.exe). shortcut: a child still running when the
+   script times out is killed on Windows (job object) but may outlive the script on POSIX. */
+static char** rargv;
+static int rargc;
+static int rcode;
+void dngb_run_arg(const char* a) {
+    rargv = realloc(rargv, ((size_t)rargc + 1) * sizeof *rargv);
+    rargv[rargc++] = strdup(a);
+}
+static void run_clear(void) {
+    for (int i = 0; i < rargc; i++) free(rargv[i]);
+    free(rargv);
+    rargv = 0;
+    rargc = 0;
+}
+int dngb_exit_code(void) { return rcode; }
+#ifdef _WIN32
+static void quote(char** b, size_t* n, size_t* cap, const char* a, int sep) { /* MSVCRT argv rules, UTF-8 kept as is */
+    size_t l = strlen(a);
+    while (*n + 2 * l + 4 > *cap) { *cap = *cap ? *cap * 2 : 256; *b = realloc(*b, *cap); }
+    int q = l == 0;
+    for (size_t i = 0; i < l; i++) if (a[i] == ' ' || a[i] == '\t' || a[i] == '"') q = 1;
+    char* o = *b + *n;
+    if (sep) *o++ = ' ';
+    if (!q) { memcpy(o, a, l); o += l; }
+    else {
+        size_t bs = 0;
+        *o++ = '"';
+        for (size_t i = 0; i < l; i++) {
+            if (a[i] == '\\') { bs++; *o++ = '\\'; continue; }
+            if (a[i] == '"') { for (size_t j = 0; j <= bs; j++) *o++ = '\\'; *o++ = '"'; bs = 0; continue; }
+            bs = 0;
+            *o++ = a[i];
+        }
+        for (size_t j = 0; j < bs; j++) *o++ = '\\';
+        *o++ = '"';
+    }
+    *n = (size_t)(o - *b);
+}
+static wchar_t* widen(const char* s) {
+    int k = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, 0, 0);
+    if (k <= 0) return 0;
+    wchar_t* w = malloc((size_t)k * sizeof *w);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, k);
+    return w;
+}
+static int is_file(const char* p) {
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+int dngb_run(const char* cmd) {
+    int g = 0;
+    for (int i = 0; RUN[i]; i++) if (strcmp(cmd, RUN[i]) == 0) g = 1;
+    if (!g) { deny("chạy", cmd, RUN, 0); run_clear(); return -1; }
+    size_t cl = strlen(cmd);
+    int ext = cl > 4 && (_stricmp(cmd + cl - 4, ".exe") == 0 || _stricmp(cmd + cl - 4, ".com") == 0);
+    if (cl > 4 && (_stricmp(cmd + cl - 4, ".bat") == 0 || _stricmp(cmd + cl - 4, ".cmd") == 0)) {
+        snprintf(err, sizeof err, "không chạy .bat/.cmd `%s` (sẽ qua cmd.exe)", cmd);
+        run_clear();
+        return -1;
+    }
+    char exe[4096] = "";
+    const char* d = getenv("PATH");
+    while (d && *d && !exe[0]) {
+        const char* e = strchr(d, ';');
+        size_t dl = e ? (size_t)(e - d) : strlen(d);
+        if (dl > 0 && dl + cl + 8 < sizeof exe) {
+            char f[4096];
+            snprintf(f, sizeof f, "%.*s%s%s%s", (int)dl, d, d[dl - 1] == '\\' || d[dl - 1] == '/' ? "" : "\\", cmd, ext ? "" : ".exe");
+            if (is_file(f)) strcpy(exe, f);
+        }
+        d = e ? e + 1 : 0;
+    }
+    if (!exe[0]) { snprintf(err, sizeof err, "không tìm thấy lệnh `%s` trong PATH", cmd); run_clear(); return -1; }
+    char* line = 0;
+    size_t n = 0, cap = 0;
+    quote(&line, &n, &cap, exe, 0);
+    for (int i = 0; i < rargc; i++) quote(&line, &n, &cap, rargv[i], 1);
+    line[n] = 0;
+    wchar_t* wl = widen(line);
+    wchar_t* we = widen(exe);
+    free(line);
+    run_clear();
+    if (!wl || !we) { snprintf(err, sizeof err, "tham số của `%s` không phải UTF-8 hợp lệ", cmd); return -1; }
+    SECURITY_ATTRIBUTES sa = { sizeof sa, 0, TRUE };
+    HANDLE in = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, 0);
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in;
+    si.hStdOutput = si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    fflush(stdout);
+    fflush(stderr);
+    BOOL ok = CreateProcessW(we, wl, 0, 0, TRUE, 0, 0, 0, &si, &pi);
+    free(wl);
+    free(we);
+    if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
+    if (!ok) { snprintf(err, sizeof err, "không chạy được `%s` (mã lỗi %lu)", cmd, GetLastError()); return -1; }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD ec = 1;
+    GetExitCodeProcess(pi.hProcess, &ec);
+    rcode = (int)ec;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 0;
+}
+#else
+extern char** environ;
+int dngb_run(const char* cmd) {
+    int g = 0;
+    for (int i = 0; RUN[i]; i++) if (strcmp(cmd, RUN[i]) == 0) g = 1;
+    if (!g) { deny("chạy", cmd, RUN, 0); run_clear(); return -1; }
+    char** argv = malloc(((size_t)rargc + 2) * sizeof *argv);
+    argv[0] = (char*)cmd;
+    for (int i = 0; i < rargc; i++) argv[i + 1] = rargv[i];
+    argv[rargc + 1] = 0;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, 2, 1);
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid;
+    int rc = posix_spawnp(&pid, cmd, &fa, 0, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    free(argv);
+    run_clear();
+    if (rc != 0) { snprintf(err, sizeof err, "không chạy được `%s`: %s", cmd, strerror(rc)); return -1; }
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    rcode = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+    return 0;
+}
+#endif
 "#;
 
 fn c_str(s: &str) -> String {
@@ -280,11 +439,18 @@ fn c_array(name: &str, items: &[String]) -> String {
 }
 
 /// (dng_build.h, dng_build.c) with the grants and the script args baked in.
+#[cfg(test)]
 pub fn generate(p: &Perms, args: &[String]) -> (String, String) {
+    generate_with_run(p, &[], args)
+}
+
+/// `generate` plus the `run = [...]` grants (bare command names) of the script.
+pub fn generate_with_run(p: &Perms, run: &[String], args: &[String]) -> (String, String) {
     let norm = |l: &[String]| l.iter().map(|g| norm_grant(g)).collect::<Vec<_>>();
     let grants = c_array("READ", &norm(&p.read))
         + &c_array("WRITE", &norm(&p.write))
         + &c_array("ENV", &p.env)
+        + &c_array("RUN", run)
         + &c_array("ARGS", args);
     (BUILD_H.to_string(), BUILD_C.replace("/*GRANTS*/", &grants))
 }
@@ -489,7 +655,7 @@ pub fn run(job: &Job) -> Result<(), String> {
         .collect();
     no_symlinks(&job.root, &all)?;
     let args = vec![job.os.clone()];
-    let (h, c) = generate(&job.perms, &args);
+    let (h, c) = generate_with_run(&job.perms, &job.run, &args);
     let mut key_in = vec![job.src.clone(), h.clone(), c.clone(), job.os.clone()];
     for (n, s) in &sources[1..] {
         key_in.push(format!("{n}\0{s}"));
@@ -775,5 +941,97 @@ mod l2b_tests {
         let r = run("hog", hog, lim(0, 0));
         assert_eq!(r.code, 0);
         let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+
+    /// `build.run` natively (needs zig): exit code, verbatim arguments (quoting), the `run` grant,
+    /// no paths, args cleared after a call. The child is a tiny C program found through PATH.
+    #[test]
+    fn run_permission_and_arguments() {
+        let tmp = std::env::temp_dir().join(format!("dng-run-{}", std::process::id()));
+        fs::create_dir_all(&tmp).unwrap();
+        let host = host_target().unwrap();
+        let exe = if host.os == "windows" { ".exe" } else { "" };
+        let env = CEnv::new(&tmp, &[]);
+        let echo = r##"#include <stdio.h>
+#include <stdlib.h>
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; i++) printf("[%s]\n", argv[i]);
+    fflush(stdout);
+    return argc > 1 ? atoi(argv[1]) : 0;
+}
+"##;
+        toolchain::compile_c(
+            echo,
+            &tmp.join(format!("dngecho{exe}")),
+            host,
+            false,
+            &env,
+            &[],
+        )
+        .unwrap();
+        let (h, c) = generate_with_run(
+            &Perms::default(),
+            &["dngecho".into(), "missing".into()],
+            &[],
+        );
+        fs::write(tmp.join("dng_build.h"), &h).unwrap();
+        let harness = r##"
+#define FAIL(n) do { printf("FAIL %d: %s\n", n, dngb_error()); return n; } while (0)
+int main(void) {
+    const char* a[] = {"5", "a b", "q\"x", "t\\", "", "u\\\\v", "e\\\"f", "tab\there", 0};
+    for (int i = 0; a[i]; i++) dngb_run_arg(a[i]);
+    if (dngb_run("dngecho") != 0) FAIL(1);
+    if (dngb_exit_code() != 5) FAIL(2);
+    dngb_run_arg("9");
+    if (dngb_run("dngecho") != 0 || dngb_exit_code() != 9) FAIL(3);
+    dngb_run_arg("1");
+    if (dngb_run("other") == 0 || !strstr(dngb_error(), "quy") || !strstr(dngb_error(), "`dngecho`")) FAIL(4);
+    dngb_run_arg("1");
+    if (dngb_run("../dngecho") == 0 || !strstr(dngb_error(), "quy")) FAIL(5);
+    if (dngb_run("dngecho.exe") == 0 || !strstr(dngb_error(), "quy")) FAIL(6);
+    if (dngb_run("missing") == 0 || strstr(dngb_error(), "quy")) FAIL(7);
+    if (dngb_run("dngecho") != 0 || dngb_exit_code() != 0) FAIL(8); /* no leftover args from the denied calls */
+    return 0;
+}
+"##;
+        let pre = "#include <stdio.h>\n";
+        let out = tmp.join(format!("harness{exe}"));
+        let src = format!("{c}{pre}{harness}");
+        toolchain::compile_c(&src, &out, host, false, &env, &[]).unwrap();
+        let path = tmp.display().to_string();
+        let (code, stdout, stderr) = toolchain::run_script(
+            &out,
+            &tmp,
+            &[],
+            &["PATH".into()],
+            &[("PATH", path.as_str())],
+        )
+        .unwrap();
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let want = "[5]\n[a b]\n[q\"x]\n[t\\]\n[]\n[u\\\\v]\n[e\\\"f]\n[tab\there]\n[9]\n";
+        assert_eq!(
+            stderr.replace('\r', ""),
+            want,
+            "child output goes to stderr"
+        );
+        assert_eq!(stdout, "");
+        // the POSIX branch of the generated C must also compile (cross, not run)
+        for name in ["linux-x64", "linux-x64-gnu", "macos-arm64"] {
+            let t = crate::TARGETS.iter().find(|t| t.name == name).unwrap();
+            toolchain::compile_c(
+                &src,
+                &tmp.join(format!("cross-{name}")),
+                t,
+                false,
+                &env,
+                &[],
+            )
+            .unwrap();
+        }
     }
 }
