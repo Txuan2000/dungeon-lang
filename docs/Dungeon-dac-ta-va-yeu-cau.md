@@ -432,7 +432,7 @@ Mọi bước đến IR dùng chung; chỉ backend khác nhau. Mọi truy cập 
 
 ## 13. Lộ trình
 
-Sáu giai đoạn, mỗi giai đoạn kết thúc bằng một mốc chạy được. Nguyên tắc không phụ thuộc host áp dụng ngay từ giai đoạn 1.
+Bảy giai đoạn, mỗi giai đoạn kết thúc bằng một mốc chạy được. Nguyên tắc không phụ thuộc host áp dụng ngay từ giai đoạn 1.
 
 1. **Lõi ngôn ngữ.** Lexer hiểu thụt lề, parser ra AST, kiểu cơ bản, hàm, `struct`, `enum`, `match`; backend sinh C.
     - Mốc: `dng run fizzbuzz.dng` chạy đúng.
@@ -446,6 +446,12 @@ Sáu giai đoạn, mỗi giai đoạn kết thúc bằng một mốc chạy đư
     - Mốc: gọi một hàm Dungeon từ Python; có gợi ý code trong VS Code.
 6. **Mở rộng.** Rust qua cbindgen, gọi Python, C++ tập con, Windows/macOS bằng backend tự viết, backend sinh JS cho tầng UI web, các pass tối ưu riêng trên IR.
     - Mốc: cùng một project build giống từng byte trên host Linux và Windows.
+7. **Server game.** Dữ liệu nhị phân qua mạng (`bytes`, đọc/ghi số nguyên theo thứ tự byte), executor async đa
+    luồng, HTTP/1.1 server tối thiểu + WebSocket, tắt êm khi nhận tín hiệu dừng, giới hạn mặc định chống DoS. Cần
+    trước: nợ mạng của giai đoạn 5–6 (UDP, timeout từng thao tác, DNS không chặn, epoll/kqueue, TLS trên
+    Linux/macOS và TLS phía server). Kế hoạch: `docs/KE-HOACH-GIAI-DOAN-7.md`.
+    - Mốc: một server game mẫu (phòng nhiều người chơi, tick cố định 20–60 Hz, client trình duyệt qua WebSocket và
+      client native qua UDP) chạy trên Linux x64, chịu 1000 người chơi giả lập trên một máy, tắt êm bằng Ctrl+C.
 
 ## 14. Danh sách yêu cầu
 
@@ -477,6 +483,10 @@ Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột 
 | F22 | `std.process`: chạy chương trình con không qua shell (mục 10.2) | 4 |
 | F23 | `[permissions]`, `[build]`, `[host-deps]` theo hệ điều hành trong `dng.toml` (mục 11) | 3 |
 | F24 | `dng build/run/test/check` không tham số tìm `dng.toml` gần nhất từ thư mục hiện tại đi lên | 4 |
+| F25 | Kiểu `bytes` cho dữ liệu nhị phân; `std.net` (TCP/UDP/TLS) đọc/ghi `bytes`; đọc/ghi số nguyên và số thực theo little/big-endian | 7 |
+| F26 | Executor async đa luồng: task chạy trên nhiều nhân CPU, chỉ task thỏa `Send` mới được chuyển thread | 7 |
+| F27 | HTTP/1.1 server tối thiểu và WebSocket (RFC 6455) phía server, trên TCP và TLS | 7 |
+| F28 | Bắt tín hiệu dừng (Ctrl+C, SIGTERM) thành sự kiện async để tắt server êm | 7 |
 | N1 | Toàn bộ toolchain trong một file thực thi | 4 |
 | N2 | Không phụ thuộc bất kỳ thứ gì cài trên máy host | 1 |
 | N3 | Reproducible build: cùng đầu vào, cùng output từng byte | 4 |
@@ -485,6 +495,7 @@ Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột 
 | N6 | Build debug đủ nhanh để `dng run` có cảm giác tức thì | 4 |
 | N7 | Thông báo lỗi chỉ rõ dòng, cột và cách sửa | 5 |
 | N8 | IR không phụ thuộc con trỏ thô, để dịch được sang C, mã máy và JS | 1 |
+| N9 | Server mạng: 1000 kết nối đồng thời trên một máy Linux x64, độ trễ tick ổn định ở 20–60 Hz | 7 |
 
 ### 14.1. Yêu cầu bảo mật
 
@@ -512,6 +523,7 @@ Bảo mật được đặt ở bốn tầng: ngôn ngữ, FFI, chuỗi cung ứ
 | S18 | Web | Template của framework web tự escape HTML (chống XSS); code JS sinh ra không dùng `eval`, chạy được dưới CSP chặt | 6 |
 | S19 | Quy trình | Fuzz lexer, parser và stdlib trong CI; chạy sanitizer cho runtime viết bằng C | 2 |
 | S20 | Quy trình | Có `SECURITY.md`, kênh báo lỗi riêng tư và quy trình công bố lỗ hổng | 4 |
+| S21 | Mạng | Server mặc định có giới hạn: kích thước header HTTP, frame/message WebSocket, gói UDP, số kết nối và timeout nhàn rỗi; muốn nới phải cấu hình tường minh | 7 |
 
 S3 (panic khi tràn số ở release) chặt hơn Rust và tốn một ít hiệu năng; nếu đo thấy ảnh hưởng lớn, có thể cho tắt theo từng hàm bằng `@unchecked`.
 
