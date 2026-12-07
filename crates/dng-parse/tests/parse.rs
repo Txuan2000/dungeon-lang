@@ -888,3 +888,15 @@ fn ref_return_type() {
     let m = ok("fn first(xs: list[int]) -> int:\n    return xs[0]\n");
     assert!(!first_fn(&m).ret_ref);
 }
+
+#[test]
+fn raw_strings() {
+    let src =
+        "fn main():\n    let a = r\"a\\nb\"\n    let b = r\"\"\"x\\\n\"y\"\"\"\n    let r = 1\n";
+    let dbg = format!("{:?}", parse(src).unwrap());
+    assert!(dbg.contains(r#"Str("a\\nb")"#), "{dbg}");
+    assert!(dbg.contains(r#"Str("x\\\n\"y")"#), "{dbg}");
+    let e = parse("fn main():\n    let a = rf\"x\"\n").unwrap_err();
+    assert!(e.contains("chưa được hỗ trợ"), "{e}");
+    assert!(parse("fn main():\n    let a = fr\"x\"\n").is_err());
+}

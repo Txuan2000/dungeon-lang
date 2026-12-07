@@ -458,6 +458,8 @@ print(f"""Xin chào {name}
 Tạm biệt {name}""")
 ```
 
+Chuỗi thô `r"..."` và `r"""..."""` không xử lý escape (`\n` giữ nguyên hai ký tự); `r"..."` không chứa `"`, `r"""..."""` kết thúc ở `"""` đầu tiên. Không có `rf"..."`.
+
 ### Trait mặc định, impl generic và tham số kiểu tường minh
 
 Method có thân trong `trait` là method mặc định. `impl Trait for Type` có thể bỏ qua method mặc định;

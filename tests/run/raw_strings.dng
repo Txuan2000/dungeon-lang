@@ -1,0 +1,20 @@
+fn main():
+    let a = r"a\nb"
+    print(a)
+    print(a.len())
+    print(a == "a\\nb")
+    print(a == "a\nb")
+    print(r"tab\there \\ done")
+    let c = r"""printf("%d\n", x);
+    if (x) { y(); }
+    path C:\temp\new \u{41} 'q'
+Tiếng Việt: xin chào \o/"""
+    print(c)
+    print(r"""\n""".len())
+    print(r"")
+    print(r"\".len())
+    let r = 7
+    print(r + 1)
+    print(f"{r}")
+    let s = [r"x\y", "z"]
+    print(s[0])

@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: chưa được hỗ trợ
+fn main():
+    let a = rf"x{1}"
+    print(a)

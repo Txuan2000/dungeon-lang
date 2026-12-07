@@ -18,6 +18,12 @@
             "include": "#attribute"
         },
         {
+            "include": "#raw-string-triple"
+        },
+        {
+            "include": "#raw-string"
+        },
+        {
             "include": "#f-string"
         },
         {
@@ -103,6 +109,20 @@
         "attribute": {
             "match": "@(?:safe|c_type|c_partial|extern|test)|@[\\p{L}_][\\p{L}\\p{N}_]*",
             "name": "entity.other.attribute-name.dungeon"
+        },
+        "raw-string-triple": {
+            "name": "string.quoted.triple.raw.dungeon",
+            "begin": "\\br\"\"\"",
+            "end": "\"\"\"",
+            "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.dungeon" } },
+            "endCaptures": { "0": { "name": "punctuation.definition.string.end.dungeon" } }
+        },
+        "raw-string": {
+            "name": "string.quoted.double.raw.dungeon",
+            "begin": "\\br\"",
+            "end": "\"|$",
+            "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.dungeon" } },
+            "endCaptures": { "0": { "name": "punctuation.definition.string.end.dungeon" } }
         },
         "f-string": {
             "name": "string.quoted.double.dungeon",
