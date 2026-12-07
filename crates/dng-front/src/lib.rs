@@ -78,6 +78,7 @@ const CRYPTO_SRC: &str = include_str!("../std/crypto.dng");
 const JSON_SRC: &str = include_str!("../std/json.dng");
 const MATH_SRC: &str = include_str!("../std/math.dng");
 const NET_SRC: &str = include_str!("../std/net.dng");
+const BIN_SRC: &str = include_str!("../std/bin.dng");
 
 fn std_src(name: &str) -> Option<&'static str> {
     match name {
@@ -94,6 +95,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "json" => Some(JSON_SRC),
         "math" => Some(MATH_SRC),
         "net" => Some(NET_SRC),
+        "bin" => Some(BIN_SRC),
         _ => None,
     }
 }

@@ -1,0 +1,7 @@
+# expect-panic: bin.put_i8: 128 ngoài phạm vi [-128, 127]
+import std.bin
+
+fn main():
+    var b: list[u8] = []
+    bin.put_i8(b, 128)
+    print(b)
