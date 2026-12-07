@@ -629,6 +629,110 @@ pub fn link_pe_x86_64(
     finish(l, entry)
 }
 
+/// Drops sections nothing reaches (like lld's `--gc-sections`). Roots: the entry point, `_tls_used`,
+/// every `.CRT$*` / `.tls*` section, and `.pdata` naming several functions (object-wide tables).
+/// Associative COMDATs and a per-function `.pdata$f` live and die with their function; the unwind
+/// table of a function never keeps it alive the other way round.
+/// Imports only dead code used are dropped too.
+/// shortcut: granularity is the section, so an object built without `-ffunction-sections` is kept whole;
+/// upgrade by splitting `.pdata` entries per function.
+fn gc_sections(l: &mut L, entry: &Target, tls: &Option<Target>) {
+    let mut live: Vec<Vec<bool>> = l.objs.iter().map(|o| vec![false; o.secs.len()]).collect();
+    let mut work: Vec<(usize, usize)> = vec![];
+    // `.pdata` section -> the one function it unwinds (a section naming several functions, like an
+    // object-wide `.pdata`, or none stays a root: dropping part of it would need entry splitting).
+    let mut pdata_fn: Vec<Vec<Option<(usize, usize)>>> = vec![];
+    for (oi, o) in l.objs.iter().enumerate() {
+        let mut v = vec![];
+        for (si, s) in o.secs.iter().enumerate() {
+            let mut fns = std::collections::BTreeSet::new();
+            if s.keep && s.grp == Some(Grp::Pdata) {
+                for t in &l.targets[oi][si] {
+                    if let Target::Sec(o2, s2, _) = t {
+                        if l.objs[*o2].secs[*s2].grp == Some(Grp::Text) {
+                            fns.insert((*o2, *s2));
+                        }
+                    }
+                }
+            }
+            v.push(match (fns.len(), fns.first()) {
+                (1, Some(f)) => Some(*f),
+                _ => None,
+            });
+        }
+        pdata_fn.push(v);
+    }
+    let mark = |live: &mut Vec<Vec<bool>>, work: &mut Vec<(usize, usize)>, o: usize, s: usize| {
+        if !live[o][s] {
+            live[o][s] = true;
+            work.push((o, s));
+        }
+    };
+    for t in std::iter::once(entry).chain(tls.as_ref()) {
+        if let Target::Sec(o, s, _) = t {
+            mark(&mut live, &mut work, *o, *s);
+        }
+    }
+    for (oi, o) in l.objs.iter().enumerate() {
+        for (si, s) in o.secs.iter().enumerate() {
+            let assoc = s.sel == 5 && s.assoc > 0;
+            let root = match s.grp {
+                Some(Grp::Crt | Grp::Tls) => !assoc,
+                Some(Grp::Pdata) => pdata_fn[oi][si].is_none(),
+                _ => false,
+            };
+            if s.keep && root {
+                mark(&mut live, &mut work, oi, si);
+            }
+        }
+    }
+    loop {
+        while let Some((o, s)) = work.pop() {
+            for t in &l.targets[o][s] {
+                if let Target::Sec(o2, s2, _) = t {
+                    if l.objs[*o2].secs[*s2].keep {
+                        mark(&mut live, &mut work, *o2, *s2);
+                    }
+                }
+            }
+        }
+        for oi in 0..l.objs.len() {
+            for si in 0..l.objs[oi].secs.len() {
+                let sec = &l.objs[oi].secs[si];
+                let follows = if sec.sel == 5 && sec.assoc > 0 {
+                    Some((oi, sec.assoc - 1))
+                } else {
+                    pdata_fn[oi][si]
+                };
+                if let Some((fo, fs)) = follows.filter(|_| sec.keep && !live[oi][si]) {
+                    if live[fo][fs] {
+                        mark(&mut live, &mut work, oi, si);
+                    }
+                }
+            }
+        }
+        if work.is_empty() {
+            break;
+        }
+    }
+    l.imp_used.iter_mut().for_each(|b| *b = false);
+    l.thunk_used.iter_mut().for_each(|b| *b = false);
+    for (oi, o) in l.objs.iter_mut().enumerate() {
+        for (si, s) in o.secs.iter_mut().enumerate() {
+            if s.keep && !live[oi][si] {
+                s.keep = false;
+            } else if s.keep {
+                for t in &l.targets[oi][si] {
+                    if let Target::Imp(k, is_imp) = t {
+                        l.imp_used[*k] = true;
+                        l.thunk_used[*k] |= !is_imp;
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
     // Associative COMDATs follow their parent.
     for o in &mut l.objs {
@@ -643,19 +747,15 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         }
     }
     // Resolve every relocation target (also marks the imports that are really used).
-    let mut sites = 0usize;
     for oi in 0..l.objs.len() {
         let mut per = vec![];
         for si in 0..l.objs[oi].secs.len() {
             let mut ts = vec![];
             if l.objs[oi].secs[si].keep {
                 for ri in 0..l.objs[oi].secs[si].relocs.len() {
-                    let (_, sym, ty) = l.objs[oi].secs[si].relocs[ri];
+                    let (_, sym, _) = l.objs[oi].secs[si].relocs[ri];
                     match l.resolve(oi, sym as usize, 0) {
-                        Ok(t) => {
-                            sites += (ty == 1 && !matches!(t, Target::Abs(_))) as usize;
-                            ts.push(t);
-                        }
+                        Ok(t) => ts.push(t),
                         Err(e) => {
                             l.unresolved.insert(e);
                             ts.push(Target::Abs(0));
@@ -682,6 +782,18 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
             l.unresolved.len(),
             v.join(", ")
         ));
+    }
+
+    gc_sections(&mut l, &entry_t, &tls_t);
+    let mut sites = 0usize;
+    for (oi, o) in l.objs.iter().enumerate() {
+        for (si, s) in o.secs.iter().enumerate() {
+            if s.keep {
+                for (r, t) in s.relocs.iter().zip(&l.targets[oi][si]) {
+                    sites += (r.2 == 1 && !matches!(t, Target::Abs(_))) as usize;
+                }
+            }
+        }
     }
 
     // Group the kept sections; order inside a group is by `$suffix`, then input order.

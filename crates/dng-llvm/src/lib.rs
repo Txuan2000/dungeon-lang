@@ -1535,10 +1535,10 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
     let p = cg.p;
     let f = &p.funcs[fid];
     let (ret, ps) = cg.user_sig(f);
-    // `align 32`: LLVM IR defaults to 16; small call/ret-bound functions (fib) ran ~10% slower when
-    // straddling a 32B fetch window, the C path happens to land aligned. Measured: 32 == 64 > 16.
+    // `align 64`: LLVM IR defaults to 16; small call/ret-bound functions (fib) run ~9% slower at some
+    // positions (32 mod 64 after the own-linker merge; 32 was enough on the zig/lld layout). Measured: 64 best.
     let header = format!(
-        "define {}{ret} @{}({}) #0 align 32 {{\nentry:\n",
+        "define {}{ret} @{}({}) #0 align 64 {{\nentry:\n",
         if cg.cbs[fid] { "" } else { "internal " },
         cg.fname(fid),
         ps.iter()
@@ -1674,6 +1674,11 @@ pub fn compile(p: &Program) -> Result<Compiled, String> {
         bodies,
         "define void @dng_clif_entry() #0 {{\n  call void @{}()\n  ret void\n}}\n\n",
         cg.fname(p.entry)
+    );
+    // `main` lives here (the helper unit only has `dng_helper_main`) so the helper can be merged with
+    // `-mlink-builtin-bitcode`, which links and internalizes just what this module references.
+    bodies.push_str(
+        "declare i32 @dng_helper_main()\n\ndefine i32 @main() #0 {\n  %r = call i32 @dng_helper_main()\n  ret i32 %r\n}\n\n",
     );
     let mut ir = String::from("target triple = \"x86_64-unknown-windows-gnu\"\n\n");
     ir.push_str(&cg.globals);

@@ -1268,10 +1268,28 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
   zig để link` và link bằng zig. Kiểm tra: `tests/pe_link_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
+- **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `[c-deps]` objects, không `libs`): helper C vẫn
+  biên dịch ra bitcode (`-flto`, cache theo nội dung); module `.ll` của người dùng biên dịch lại với
+  `-Xclang -mlink-builtin-bitcode -Xclang <helper bitcode>` (không `-flto`, có `-ffunction-sections -fdata-sections`)
+  nên cả hai thành MỘT module: clang chỉ kéo vào và internalize phần helper mà module người dùng dùng tới, rồi `-O3`
+  tối ưu chung (wrapper vẫn inline như LTO, phần còn lại của helper bị globaldce) và ra MỘT object COFF native, cache
+  theo nội dung + tên helper trong `~/.dng/cache/llvm/`. Vì `-mlink-builtin-bitcode` bỏ cái không ai tham chiếu,
+  `main` nằm trong module người dùng (forwarder gọi `dng_helper_main` của helper release; bản debug/clif vẫn là `main`).
+  Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
+  trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
+  từng byte giữa hai thư mục làm việc (`pe_link_diff.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
+  `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+- **Gom section không dùng** (`dng-link`, `gc_sections`, như `--gc-sections` của lld; áp dụng cho cả link debug):
+  đánh dấu từ entry, `_tls_used`, mọi `.CRT$*`/`.tls*`; section COMDAT liên kết và `.pdata$f` của đúng một hàm sống/chết
+  theo hàm (không bao giờ giữ hàm sống); import chỉ mã chết dùng thì bỏ. Không có bước này archive CRT (compiler_rt kéo
+  cả 154 KB) làm exe release 220 KB; có thì hello 13 KB, dictcount 17 KB, net echo 97 KB (zig/lld: 74/78/165 KB, vì zig
+  không gom `.pdata`/`.xdata` của hàm chết). Giới hạn thật: độ mịn là section, object build không có
+  `-ffunction-sections` hoặc `.pdata` gộp nhiều hàm (crt2.obj) giữ nguyên cả cục; chưa tách entry `.pdata`.
+  Hàm người dùng nay `align 64` (xem "Căn hàm"): với `align 32` fib chậm ~9% vì hàm rơi vào vị trí 32 mod 64.
 
 
 ### Căn hàm (07/12/2026)
-- Hàm người dùng sinh `define ... align 32` (mặc định IR là 16). `bench/fib` (chỉ call/ret) chậm hơn đường C ~7-10% (min-of-15: 476 vs 437 ms) dù mã máy gần như y hệt; nguyên nhân là vị trí hàm so với cửa sổ nạp lệnh, không phải chất lượng codegen. `align 32` và `align 64` đều đưa fib về ngang C (434/435 vs 437 ms), dictcount/sieve/nbody/strbuild không đổi (trong nhiễu). Đây là tinh chỉnh bố cục đo được, không phải bảo đảm: một thay đổi codegen khác có thể làm lệch lại.
+- Hàm người dùng sinh `define ... align 32` (mặc định IR là 16). `bench/fib` (chỉ call/ret) chậm hơn đường C ~7-10% (min-of-15: 476 vs 437 ms) dù mã máy gần như y hệt; nguyên nhân là vị trí hàm so với cửa sổ nạp lệnh, không phải chất lượng codegen. `align 32` và `align 64` đều đưa fib về ngang C (434/435 vs 437 ms), dictcount/sieve/nbody/strbuild không đổi (trong nhiễu). Đây là tinh chỉnh bố cục đo được, không phải bảo đảm: một thay đổi codegen khác có thể làm lệch lại. Sau khi release link bằng linker riêng (ráp đợt 2) fib với `align 32` chậm lại 478 vs 437 ms (vị trí hàm đổi), `align 64` đưa về 434; hiện dùng `align 64`.
 
 ## Giai đoạn 6 (MVP 5): LSP formatting + code action, `dng add` gói Dungeon
 

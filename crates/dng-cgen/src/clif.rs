@@ -406,15 +406,19 @@ __asm__(
     pub(super) fn helper_main(&self) -> String {
         let n = self.p.tests.len();
         if n == 0 {
-            return "
+            // release (no backtrace) = LLVM backend: `main` is a forwarder in the user module, so the
+            // helper's copy must be reachable from it (and not exported) for `-mlink-builtin-bitcode`.
+            let name = if self.bt { "main" } else { "dng_helper_main" };
+            return format!(
+                "
 void dng_clif_entry(void);
-int main(void) {
+int {name}(void) {{
     dng_rt_init();
     dng_clif_entry();
     return dng_rt_exit();
-}
+}}
 "
-            .into();
+            );
         }
         format!(
             "
