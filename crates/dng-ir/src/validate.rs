@@ -1124,6 +1124,10 @@ impl<'a> Cx<'a> {
                 [Ty::Scope, rx @ Ty::Receiver(_)] => want_ret(rx.clone()),
                 _ => Err(format!("{what}: expects (Scope, Receiver[T])")),
             },
+            Cancelled => {
+                self.expect_args(&what, got, &[])?;
+                want_ret(Ty::Bool)
+            }
             Sleep => {
                 self.expect_args(&what, got, &[INT])?;
                 want_ret(Ty::Receiver(Box::new(Ty::Int(IntTy::U8))))

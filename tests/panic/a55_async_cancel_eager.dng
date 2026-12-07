@@ -1,0 +1,17 @@
+# expect-panic: lỗi ngay khi khởi động
+import std.task
+
+async fn tick(name: str):
+    await task.sleep_ms(30)
+    print(f"{name} runs after the panic")
+
+async fn eager() -> int:
+    panic("lỗi ngay khi khởi động")
+
+async fn main():
+    await task.group(fn(g):
+        g.spawn(tick("early"))
+        g.spawn(eager())
+        g.spawn(tick("never spawned"))
+    )
+    print("không bao giờ tới đây")

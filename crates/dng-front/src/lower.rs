@@ -580,6 +580,53 @@ impl<'a, 'g> Lx<'a, 'g> {
             Val::Temp(l)
         }
     }
+    /// A suspension point (`Await`, `TaskGroup`) of an async function: `assign_temp`, then the check that
+    /// makes cancellation work. A task cancelled while suspended (a sibling in its group panicked) is
+    /// resumed past the point with `Cancelled()` true and no value; it then runs the drops of a `return`
+    /// (everything it owns, nothing it moved out) and finishes, so it runs no further user code. The
+    /// result temp is registered only afterwards: the check drops it explicitly (`asynclower` zeroes it
+    /// when there is no value).
+    fn suspend(&mut self, ty: &Ty, rv: Rvalue) -> Val {
+        if matches!(ty, Ty::Unit | Ty::Never) {
+            self.emit(S::Eval(rv));
+            self.cancel_check(None);
+            return Val::Unit;
+        }
+        let l = self.tmp(ty);
+        self.emit(S::Assign(local(l), rv));
+        self.cancel_check((!self.g.is_copy(ty)).then_some(l));
+        if self.g.is_copy(ty) {
+            Val::Op(cp(local(l)))
+        } else {
+            self.register(l);
+            Val::Temp(l)
+        }
+    }
+    fn cancel_check(&mut self, res: Option<LocalId>) {
+        let c = self.new_local("cancelled", ir::Ty::Bool);
+        self.emit(S::Assign(
+            local(c),
+            Rvalue::Builtin(ir::Builtin::Cancelled, vec![], ir::Ty::Bool),
+        ));
+        let then = self.sub(|s| {
+            if let Some(l) = res {
+                s.emit(S::Drop(local(l)));
+            }
+            s.exit_drops(0);
+            if s.ret_ir == ir::Ty::Unit {
+                s.emit(S::Return(None));
+            } else {
+                let r = s.new_local("ret", s.ret_ir.clone());
+                s.emit(S::Assign(local(r), Rvalue::Zero(s.ret_ir.clone())));
+                s.emit(S::Return(Some(cp(local(r)))));
+            }
+        });
+        self.emit(S::If {
+            cond: cp(local(c)),
+            then,
+            els: vec![],
+        });
+    }
     /// A list / array index operand as `int` (other integer types are cast first).
     fn index_op(&mut self, i: &Expr, base: &Place, bty: &Ty) -> Operand {
         let ity = self.ty(i);
@@ -1551,7 +1598,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     self.consume_expr(inner)
                 };
                 let it = self.pb.ir_ty(&ty);
-                self.assign_temp(&ty, Rvalue::Builtin(ir::Builtin::Await, vec![op], it))
+                self.suspend(&ty, Rvalue::Builtin(ir::Builtin::Await, vec![op], it))
             }
         }
     }
@@ -2017,7 +2064,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let f = self.fn_view(f, &aty);
                 let Ty::Task(r) = ty else { unreachable!() };
                 let it = self.pb.ir_ty(r);
-                self.assign_temp(r, Rvalue::Builtin(ir::Builtin::TaskGroup, vec![f], it))
+                self.suspend(r, Rvalue::Builtin(ir::Builtin::TaskGroup, vec![f], it))
             }
             CallRes::Sleep => {
                 let a = &args[0].value;

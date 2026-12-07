@@ -1231,6 +1231,7 @@ impl<'a> Gen<'a> {
             TaskGroup => format!("(await task_group({}))", v(self, 0)),
             GroupSpawn => format!("group_add({}, {})", v(self, 0), v(self, 1)),
             Sleep => format!("task_sleep({})", v(self, 0)),
+            Cancelled => "ABORT".to_string(),
             TaskSpawn | TaskWait | TaskYield | GroupNew | GroupWait | GroupEnd | RunLoop => {
                 self.fail(format!(
                     "nội bộ: {b:?} chỉ có sau `asynclower`, đích JavaScript không dùng"

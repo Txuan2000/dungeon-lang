@@ -168,6 +168,9 @@ static void dng_bt_fmt(char* b, size_t cap, const char* L) {
 #define DNG_BT_RESTORE() ((void)0)
 #endif
 
+#ifdef DNG_THREADS
+static void dng_task_cancel_on_panic(void);
+#endif
 static _Noreturn DNG_COLD void dng_panic_at(const char* L, const char* msg, int64_t len) {
 #ifndef DNG_NO_CB_CATCH
     if (dng_cb_jmp) {
@@ -212,6 +215,9 @@ static _Noreturn DNG_COLD void dng_panic_at(const char* L, const char* msg, int6
     }
 #endif
     fflush(stderr);
+#ifdef DNG_THREADS
+    dng_task_cancel_on_panic(); /* async: drop the frames of the group's other children before exiting */
+#endif
     exit(101);
 }
 static _Noreturn DNG_COLD void dng_panic_bytes(const char* msg, int64_t len) { dng_panic_at(dng_loc_p, msg, len); }
@@ -1020,6 +1026,7 @@ typedef struct dng_chan {
     int64_t head, len, cap;
     void* waiter; /* async: task to wake on send */
     void* group;  /* async: group notified on send */
+    void* task;   /* async: the unfinished task that will send the value (cancellation) */
     size_t elsz;
     void (*drop)(void*);
 } dng_chan;
@@ -1048,7 +1055,7 @@ static void dng_chan_send(dng_chan* c, const void* v) {
     c->len++;
     void* wk = c->waiter;
     void* grp = c->group;
-    c->waiter = c->group = NULL;
+    c->waiter = c->group = c->task = NULL;
     dng_cond_broadcast(&c->c);
     dng_unlock(&c->m);
     if (wk) dng_task_wake(wk);
@@ -1117,13 +1124,29 @@ static void dng_fmt_rx(dng_sb* sb, dng_chan* const* v) { (void)v; dng_sb_lit(sb,
    heap ordered by (deadline, creation order). `dng_io_wait` is the one place the loop blocks: the
    socket readiness of `std.net` plugs in there (poll / an IOCP with the timeout of the earliest timer). */
 
+/* Cancellation (see `dng_task_cancel_on_panic`): a task knows the group it is a child of (`grp`, in that
+   group's `children` list), the groups it owns while awaiting `task.group` (`groups`, innermost first)
+   and, during its eager first poll, the task that called it (`parent`). */
 typedef struct dng_task {
     dng_clo* clo;
     bool (*poll)(dng_clo*); /* per backend calling convention */
     struct dng_task* next;  /* ready queue link */
     bool queued;
+    bool eager;             /* running its first poll, inside the caller's call stack */
+    bool cancelled;         /* resumed only to unwind: `dng_task_cancelled()` */
+    uint8_t mark;           /* panic path: 1 = on the chain of the panicking task, 2 = cancelled, 3 = chain, handled */
+    struct dng_group* grp;
+    struct dng_task *gprev, *gnext, *parent;
+    struct dng_group* groups;
+    dng_chan* waiting;      /* future this task is suspended on */
 } dng_task;
-typedef struct dng_group { int64_t pending; dng_task* waiter; } dng_group;
+typedef struct dng_group {
+    int64_t pending;
+    dng_task* waiter;
+    dng_task* owner;
+    struct dng_group* up;
+    dng_task* children;
+} dng_group;
 typedef struct { int64_t at, seq; dng_chan* c; } dng_timer;
 
 static dng_task* dng_cur_task;
@@ -1166,12 +1189,21 @@ static void dng_group_done(void* p) {
     if (--g->pending == 0 && g->waiter) { dng_task_wake(g->waiter); g->waiter = NULL; }
 }
 static bool dng_poll_c(dng_clo* c) { return ((bool (*)(void**))c->code)(c->env); }
-static void dng_task_run(dng_task* t) {
+static void dng_group_unlink(dng_task* t) {
+    if (!t->grp) return;
+    if (t->gprev) t->gprev->gnext = t->gnext; else t->grp->children = t->gnext;
+    if (t->gnext) t->gnext->gprev = t->gprev;
+    t->grp = NULL;
+}
+static bool dng_task_cancelled(void) { return dng_cur_task && dng_cur_task->cancelled; }
+static bool dng_task_run(dng_task* t) { /* true: finished (t is freed) */
     dng_task* prev = dng_cur_task;
     dng_cur_task = t;
+    t->waiting = NULL;
     bool fin = t->poll(t->clo);
     dng_cur_task = prev;
-    if (fin) { dng_drop_clo(&t->clo); dng_free(t); }
+    if (fin) { dng_group_unlink(t); dng_drop_clo(&t->clo); dng_free(t); } else t->eager = false;
+    return fin;
 }
 /* Takes ownership of the poll closure and polls it once, right now (an async call runs eagerly
    until its first suspension). */
@@ -1180,22 +1212,42 @@ static void dng_task_spawn(dng_clo* c, bool (*poll)(dng_clo*)) {
     memset(t, 0, sizeof *t);
     t->clo = c;
     t->poll = poll;
+    t->parent = dng_cur_task;
+    if (c->envn > 0) { /* `asynclower` puts the result Sender first: the future knows its task */
+        dng_chan* tx = *(dng_chan**)c->env[0];
+        if (tx) tx->task = t;
+    }
     if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
-    dng_task_run(t);
+    t->eager = true;
+    dng_task_run(t); /* frees t when it finishes at once */
 }
 static void dng_task_wait(dng_chan* c) {
     dng_lock(&c->m);
     if (c->len > 0) dng_task_wake(dng_cur_task); else c->waiter = dng_cur_task;
+    dng_cur_task->waiting = c;
     dng_unlock(&c->m);
 }
 static dng_group* dng_group_new(void) {
     dng_group* g = (dng_group*)dng_alloc(sizeof *g);
     memset(g, 0, sizeof *g);
+    g->owner = dng_cur_task;
+    if (g->owner) { g->up = g->owner->groups; g->owner->groups = g; }
     return g;
 }
 static dng_chan* dng_group_add(dng_group* g, dng_chan* c) {
     dng_lock(&c->m);
-    if (c->len == 0) { c->group = g; g->pending++; }
+    if (c->len == 0) {
+        c->group = g;
+        g->pending++;
+        dng_task* t = (dng_task*)c->task;
+        if (t && !t->grp) { /* join the group's children list */
+            t->grp = g;
+            t->gprev = NULL;
+            t->gnext = g->children;
+            if (g->children) g->children->gprev = t;
+            g->children = t;
+        }
+    }
     dng_unlock(&c->m);
     return c;
 }
@@ -1204,7 +1256,14 @@ static bool dng_group_wait(dng_group* g) {
     g->waiter = dng_cur_task;
     return false;
 }
-static void dng_group_end(dng_group* g) { dng_free(g); }
+static void dng_group_end(dng_group* g) {
+    if (g->owner) {
+        dng_group** pp = &g->owner->groups;
+        while (*pp && *pp != g) pp = &(*pp)->up;
+        if (*pp) *pp = g->up;
+    }
+    dng_free(g);
+}
 static bool dng_timer_less(const dng_timer* a, const dng_timer* b) { return a->at < b->at || (a->at == b->at && a->seq < b->seq); }
 static dng_chan* dng_task_sleep(int64_t ms) {
     dng_chan* c = dng_chan_new(1, NULL);
@@ -1233,6 +1292,55 @@ static dng_timer dng_timer_pop(void) {
     }
     if (dng_ntimers > 0) dng_timers[i] = last;
     return top;
+}
+/* Structured cancellation, run by the panic path (after the message and backtrace are printed) when
+   no handler catches the panic. A panic in a child of `task.group` cancels the group: every other
+   child is resumed at its suspension point with `dng_task_cancelled()` true; the code the front end
+   emits after every `await` then runs the same drops as a `return` and finishes the task, so it runs no
+   user code and frees what it owns. Sub-groups of a cancelled child (and a task it awaits directly) are
+   cancelled first. Then the panic is re-raised in the group's awaiter, and so on up through enclosing
+   groups: the language has no way to catch a panic, so the re-raise ends the process (code 101, the
+   message/location/backtrace printed are the child's). The tasks on that chain (the panicking one and
+   the awaiters above it) are left as they are. A panic in `main` or a detached task cancels only the
+   groups it is itself inside. */
+static dng_task* dng_task_up(dng_task* y) { return y->grp ? y->grp->owner : (y->eager ? y->parent : NULL); }
+static void dng_task_cancel(dng_task* c) {
+    c->mark = 2;
+    for (dng_group* g = c->groups; g; g = g->up)
+        for (;;) {
+            dng_task* d = g->children;
+            while (d && d->mark) d = d->gnext;
+            if (!d) break;
+            dng_task_cancel(d);
+        }
+    if (c->waiting) { /* a task awaited directly (not through a group) goes with this one */
+        dng_chan* w = c->waiting;
+        c->waiting = NULL;
+        if (w->waiter == c) w->waiter = NULL;
+        if (w->task && !((dng_task*)w->task)->mark) dng_task_cancel((dng_task*)w->task);
+    }
+    c->cancelled = true;
+    if (!dng_task_run(c)) dng_group_unlink(c); /* did not finish: stays allocated */
+}
+static void dng_task_cancel_on_panic(void) {
+    dng_task* x = dng_cur_task;
+    if (!x) return;
+    for (dng_task* y = x; y && !y->mark; y = dng_task_up(y)) y->mark = 1;
+    dng_rq_head = dng_rq_tail = NULL; /* nothing but the cancelled tasks runs from here on */
+    for (dng_task* y = x; y && y->mark == 1; y = dng_task_up(y)) {
+        y->mark = 3;
+        for (dng_group* g = y->groups; g; g = g->up)
+            for (;;) {
+                dng_task* d = g->children;
+                while (d && d->mark) d = d->gnext;
+                if (!d) break;
+                dng_task_cancel(d);
+            }
+    }
+    while (dng_ntimers > 0) { dng_timer t = dng_timer_pop(); dng_drop_tx(&t.c); } /* stale sleepers */
+#ifdef DNG_ALLOC_CHECK
+    fprintf(stderr, "dng: live allocations after cancel: %lld\n", (long long)dng_live_allocs);
+#endif
 }
 #ifdef DNG_NET
 static int64_t dng_nwaiters;

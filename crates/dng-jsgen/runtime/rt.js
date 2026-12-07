@@ -24,6 +24,9 @@ function wout(s) {
 // `curLoc` is set just before the few extern runtime calls whose deep panics take no `L` (random, stdin).
 let curLoc = "";
 const PANIC = { panic: true };
+// Set by a panic / `os.exit`: async tasks still suspended (siblings in the group of the panicking child)
+// check it after every `await` (`Cancelled`) and return, so they run no further code.
+let ABORT = false;
 // Backtrace (same text as the C runtime's `dng_bt_fmt`): every function pushes its name and the call site its caller
 // stored in `btSite` (consumed, so a function entered from the runtime has none) and pops at each return.
 const BTF = [], BTS = [];
@@ -57,6 +60,7 @@ function panic(msg, L = curLoc) {
   flush();
   process.stderr.write("panic: " + msg + "\n" + (L ? "  tại " + L + "\n" : "") + bt_text(L));
   process.exitCode = 101;
+  ABORT = true;
   throw PANIC;
 }
 const ovf = (L) => panic("tràn số nguyên", L);
@@ -697,6 +701,7 @@ function x_dng_os_env(name, out) {
 function x_dng_os_exit(code) {
   flush();
   process.exitCode = Number(BigInt.asIntN(32, code));
+  ABORT = true;
   throw PANIC;
 }
 function x_dng_os_name(out) {
