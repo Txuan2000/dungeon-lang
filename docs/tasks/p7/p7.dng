@@ -16,6 +16,7 @@ import std.os
 import std.path
 import std.process
 import std.task
+import std.time
 
 ## @internal
 fn here() -> str:
@@ -196,7 +197,10 @@ fn cmd_prompt(id: str, retry: bool):
 ## Prompt đầy đủ của việc `id` (lần sửa nếu `retry`: kèm câu trả lời và báo cáo lần trước).
 fn build_prompt(id: str, retry: bool) -> str:
     let t = load_task(id)
-    var parts: list[str] = [read(f"{here()}/common.md").trim(), f"=== TASK {id}: {t.title} ==="]
+    var parts: list[str] = [read(f"{here()}/common.md").trim()]
+    if fs.exists(f"{here()}/lessons.md"):
+        parts.push(read(f"{here()}/lessons.md").trim())
+    parts.push(f"=== TASK {id}: {t.title} ===")
     var allowed = "Files you may change (any other path is rejected):"
     for a in t.allowed:
         allowed += "\n- " + a
@@ -536,6 +540,22 @@ fn run_checks(t: Task) -> (bool, list[str]):
             return (false, rep)
     return (true, rep)
 
+## Một dòng cho mỗi lần hỏi model trong `target/qwen-p7/log.tsv` (theo dõi tỉ lệ đạt theo việc và theo lần thử).
+fn log_attempt(id: str, n: int, retry: bool, prompt_bytes: int, reply_bytes: int, ms: int, ok: bool, report: str):
+    let p = state() + "/log.tsv"
+    if not fs.exists(p):
+        write(p, "unix_ms\ttask\tattempt\tretry\tprompt_bytes\treply_bytes\tms\tresult\tfirst_problem\n")
+    var first = ""
+    for line in report.lines():
+        if first == "" and (line.starts_with("KHÔNG") or line.contains("LỖI") or line.starts_with("FAIL") or line.starts_with("error")):
+            first = line.replace("\t", " ")
+    var result = "fail"
+    if ok:
+        result = "ok"
+    match fs.append_text(p, f"{time.unix_ms()}\t{id}\t{n}\t{retry}\t{prompt_bytes}\t{reply_bytes}\t{ms}\t{result}\t{first}\n"):
+        Ok(done) => assert(done)
+        Err(e) => io.eprint("p7: không ghi được log.tsv")
+
 ## @internal
 fn cmd_apply(id: str, reply_path: str) -> int:
     let t = load_task(id)
@@ -603,15 +623,34 @@ async fn main():
     if cmd == "prompt":
         cmd_prompt(id, args.contains("--retry"))
     elif cmd == "ask":
-        let prompt = build_prompt(id, args.contains("--retry"))
-        let d = f"{state()}/{id}"
-        write(d + "/prompt.txt", prompt)
-        print(f"đang hỏi model ({prompt.len()} byte prompt)...")
-        match await ask_model(prompt):
-            Err(e) => fail(e)
-            Ok(reply) =>
-                write(d + "/reply.md", reply)
-                os.exit(cmd_apply(id, d + "/reply.md"))
+        # --auto N: retry automatically (prompt with the previous answer + report) up to N attempts in total.
+        var tries = 1
+        var i = 0
+        while i < args.len():
+            if args[i] == "--auto" and i + 1 < args.len():
+                match args[i + 1].parse_int():
+                    Some(v) => tries = v
+                    None => fail("--auto cần một số")
+            i += 1
+        var retry = args.contains("--retry")
+        var n = 1
+        while true:
+            let prompt = build_prompt(id, retry)
+            let d = f"{state()}/{id}"
+            write(d + "/prompt.txt", prompt)
+            let plen = prompt.len()
+            print(f"lần {n}/{tries}: đang hỏi model ({plen} byte prompt)...")
+            let t0 = time.now_ms()
+            match await ask_model(prompt):
+                Err(e) => fail(e)
+                Ok(reply) =>
+                    write(d + "/reply.md", reply)
+                    let code = cmd_apply(id, d + "/reply.md")
+                    log_attempt(id, n, retry, plen, reply.len(), time.now_ms() - t0, code == 0, read(d + "/report.txt"))
+                    if code == 0 or n >= tries:
+                        os.exit(code)
+            retry = true
+            n += 1
     elif cmd == "apply":
         if args.len() < 3:
             fail("apply cần file câu trả lời")

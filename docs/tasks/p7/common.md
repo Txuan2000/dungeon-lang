@@ -17,7 +17,7 @@ fn main():
 ```
 API (paths relative to the repo root, with `/`):
 - edit.create(path, text)                    new file
-- edit.append(path, text)                    add text at the end of a file
+- edit.append(path, text)                    add text at the very end of a file (never use it to add a line in the middle)
 - edit.insert_after(path, anchor, text)      add text as new lines after the line where `anchor` ends
 - edit.insert_before(path, anchor, text)     add text as new lines before the line where `anchor` starts
 - edit.replace(path, old_text, new_text)     replace text
@@ -32,6 +32,7 @@ Dungeon language facts:
   There is no conditional expression (`a if c else b` does not exist): use `var` + `if`.
 - `match r:` arms `Ok(v) => ...` / `Err(e) => ...`; `enum E:` variants on indented lines; `impl T:` methods with
   `self` or `inout self`; `struct S:` fields `name: type`, built as `S(name=value)`.
+- `int` is 64-bit signed: literals must be in -9223372036854775808..9223372036854775807.
 - f-strings `f"{x}"`; casts are methods (`x.to_u8()`, `x.to_int()`), there is no `as`; bit ops `& | ^ << >>`;
   `panic("message")` stops the program; lists: `xs.push(v)`, `xs.len()`, `xs[i]`, `xs.slice(a, b)`.
 - `##` = public doc comment in Vietnamese (one before every public fn/type), `## @internal` before helpers;
