@@ -1,5 +1,6 @@
 //! `dng` CLI. All host access (processes, env, network, home dir) lives in `toolchain.rs`.
 
+mod add;
 mod cdeps;
 mod doc;
 mod lsp;
@@ -534,6 +535,9 @@ fn main() -> ExitCode {
         },
         "fmt" => fmt_cmd(rest).unwrap_or_else(fail),
         "doc" => doc::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
+        "add" if add::is_package_spec(rest) => {
+            add::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS)
+        }
         "add" => match rest {
             [name] => add_cmd(name).map_or_else(fail, |_| ExitCode::SUCCESS),
             _ => fail("cách dùng: dng add <tên>"),

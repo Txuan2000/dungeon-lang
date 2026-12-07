@@ -14,6 +14,7 @@ use std::error::Error;
 use std::ops::Range as ByteRange;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+mod actions;
 mod nav;
 
 type ServerResult<T> = Result<T, Box<dyn Error>>;
@@ -61,6 +62,8 @@ fn server_capabilities() -> ServerCapabilities {
         }),
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
         references_provider: Some(lsp_types::OneOf::Left(true)),
+        document_formatting_provider: Some(lsp_types::OneOf::Left(true)),
+        code_action_provider: Some(lsp_types::CodeActionProviderCapability::Simple(true)),
         rename_provider: Some(lsp_types::OneOf::Right(lsp_types::RenameOptions {
             prepare_provider: Some(true),
             work_done_progress_options: Default::default(),
@@ -174,6 +177,43 @@ fn handle_request(
                     )
                 });
             serde_json::to_value(found)?
+        }
+        "textDocument/formatting" => {
+            let params = serde_json::from_value::<lsp_types::DocumentFormattingParams>(
+                request.params.clone(),
+            )?;
+            // A file that does not parse (or that the formatter refuses) gets no edits.
+            let edits = documents
+                .get(&params.text_document.uri)
+                .and_then(|src| {
+                    let new = dng_fmt::format(src).ok()?;
+                    (new != *src).then(|| {
+                        vec![lsp_types::TextEdit {
+                            range: Range::new(
+                                Position::new(0, 0),
+                                offset_to_position(src, src.len()),
+                            ),
+                            new_text: new,
+                        }]
+                    })
+                })
+                .unwrap_or_default();
+            serde_json::to_value(edits)?
+        }
+        "textDocument/codeAction" => {
+            let params =
+                serde_json::from_value::<lsp_types::CodeActionParams>(request.params.clone())?;
+            let actions = documents
+                .get(&params.text_document.uri)
+                .map(|src| {
+                    actions::code_actions(
+                        src,
+                        &params.text_document.uri,
+                        &params.context.diagnostics,
+                    )
+                })
+                .unwrap_or_default();
+            serde_json::to_value(actions)?
         }
         "textDocument/completion" => {
             let params = serde_json::from_value::<CompletionParams>(request.params.clone())?;

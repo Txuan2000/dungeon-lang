@@ -493,3 +493,42 @@ fn lsp_resolves_path_deps_offline() {
     let bad = errors("import util\n\nfn main():\n    print(util.nope())\n");
     assert!(!bad.is_empty());
 }
+
+#[test]
+fn add_git_package_from_the_cache_and_lock() {
+    // the lock + sealed cache already know the archive (no network), dng.toml does not list it yet
+    let (app, home, sha, _tmp) = git_project("add_git", true);
+    let before = APP_TOML.to_string();
+    std::fs::write(app.join("dng.toml"), &before).unwrap();
+    let envs = [("USERPROFILE", home.as_path()), ("HOME", home.as_path())];
+    let o = dng_in(
+        &app,
+        &[
+            "add",
+            "gutil",
+            "--git",
+            "https://github.com/acme/gutil",
+            "--tag",
+            "v1.2.0",
+        ],
+        &envs,
+    );
+    assert!(o.status.success(), "{}", out(&o));
+    assert_eq!(
+        std::fs::read_to_string(app.join("dng.toml")).unwrap(),
+        format!("{before}\n[deps]\ngutil = {{ git = \"https://github.com/acme/gutil\", tag = \"v1.2.0\" }}\n")
+    );
+    let lock = std::fs::read_to_string(app.join("dng.lock")).unwrap();
+    assert!(lock.contains(&format!("sha256 = \"{sha}\"")), "{lock}");
+    let o = dng_in(&app, &["check"], &envs);
+    assert!(o.status.success(), "{}", out(&o));
+    // git without a tag is a usage error and changes nothing
+    let toml = std::fs::read_to_string(app.join("dng.toml")).unwrap();
+    let o = dng_in(
+        &app,
+        &["add", "other", "--git", "https://github.com/acme/other"],
+        &envs,
+    );
+    assert!(!o.status.success());
+    assert_eq!(std::fs::read_to_string(app.join("dng.toml")).unwrap(), toml);
+}

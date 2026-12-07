@@ -375,3 +375,102 @@ fn audit_is_clean_without_advisories() {
     let o = p.dng(&["audit", "--index", &f.base]);
     assert!(o.status.success(), "{}", out(&o));
 }
+
+// ---- dng add ----
+
+#[test]
+fn add_registry_package_writes_caret_and_locks_newest() {
+    let f = Fake::start();
+    f.publish(
+        "@acme/base",
+        &[
+            ("1.0.0", NONE, false),
+            ("1.2.5", NONE, false),
+            ("1.3.0", NONE, true),
+        ],
+    );
+    f.publish("@acme/other", &[("0.4.1", NONE, false)]);
+    let p = Proj::new("add_reg", &f.base, "");
+    let before = format!(
+        "# my app\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[registry]\nindex = \"{}\"\n\n[deps]\n# pinned\n\n[c-deps]\n",
+        f.base
+    );
+    std::fs::write(p.app.join("dng.toml"), &before).unwrap();
+    let o = p.dng(&["add", "@acme/base"]);
+    assert!(o.status.success(), "{}", out(&o));
+    let toml = std::fs::read_to_string(p.app.join("dng.toml")).unwrap();
+    assert_eq!(
+        toml,
+        before.replace("# pinned\n", "# pinned\n\"@acme/base\" = \"^1.2\"\n")
+    );
+    assert!(
+        p.lock()
+            .contains("[deps.\"@acme/base\"]\nversion = \"1.2.5\""),
+        "{}",
+        p.lock()
+    );
+    // explicit requirement
+    let o = p.dng(&["add", "@acme/other@0.4"]);
+    assert!(o.status.success(), "{}", out(&o));
+    let toml2 = std::fs::read_to_string(p.app.join("dng.toml")).unwrap();
+    assert_eq!(
+        toml2,
+        toml.replace("^1.2\"\n", "^1.2\"\n\"@acme/other\" = \"^0.4\"\n")
+    );
+    // duplicate: refused, files untouched
+    let lock = p.lock();
+    let o = p.dng(&["add", "@acme/base"]);
+    assert!(!o.status.success());
+    assert!(
+        out(&o).contains("đã có `@acme/base` trong [deps]"),
+        "{}",
+        out(&o)
+    );
+    assert_eq!(
+        std::fs::read_to_string(p.app.join("dng.toml")).unwrap(),
+        toml2
+    );
+    assert_eq!(p.lock(), lock);
+    // unknown package: error, dng.toml untouched
+    let o = p.dng(&["add", "@acme/nope"]);
+    assert!(!o.status.success());
+    assert_eq!(
+        std::fs::read_to_string(p.app.join("dng.toml")).unwrap(),
+        toml2
+    );
+}
+
+#[test]
+fn add_creates_deps_table_and_path_package() {
+    let f = Fake::start();
+    let p = Proj::new("add_path", &f.base, "");
+    let before = format!(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[registry]\nindex = \"{}\"",
+        f.base
+    );
+    std::fs::write(p.app.join("dng.toml"), &before).unwrap(); // no [deps], no final newline
+    let util = p.app.parent().unwrap().join("util");
+    std::fs::create_dir_all(util.join("src")).unwrap();
+    std::fs::write(
+        util.join("dng.toml"),
+        "[package]\nname = \"util\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(util.join("src/lib.dng"), "fn one() -> int:\n    return 1\n").unwrap();
+    let o = p.dng(&["add", "util", "--path", "../util"]);
+    assert!(o.status.success(), "{}", out(&o));
+    assert_eq!(
+        std::fs::read_to_string(p.app.join("dng.toml")).unwrap(),
+        format!("{before}\n\n[deps]\nutil = {{ path = \"../util\" }}\n")
+    );
+    std::fs::write(
+        p.app.join("src/main.dng"),
+        "import util\n\nfn main():\n    print(util.one())\n",
+    )
+    .unwrap();
+    let o = p.dng(&["check"]);
+    assert!(o.status.success(), "{}", out(&o));
+    let o = p.dng(&["add", "util", "--path", "../util"]);
+    assert!(!o.status.success());
+    assert!(out(&o).contains("đã có `util`"), "{}", out(&o));
+}
