@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: chỉ dùng trong `async fn`
+import std.task
+import std.thread
+
+async fn main():
+    thread.scope(fn(s):
+        s.spawn(fn(): task.sleep_ms(5))
+    )

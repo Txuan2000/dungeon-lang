@@ -1,0 +1,43 @@
+import std.task
+import std.thread
+
+fn work(seed: int) -> int:
+    var x = seed
+    for _ in range(20000):
+        x = (x * 1103515245 + 12345) % 2147483648
+    return x % 1000
+
+# a consumer awaits its own channel twice, with async work in between
+async fn consumer(id: int, rx: thread.Receiver[int]) -> int:
+    let a = await rx.recv()
+    await task.sleep_ms(1)
+    let b = await rx.recv()
+    return a + b + id
+
+async fn main():
+    let (t0, r0) = thread.channel[int]()
+    let (t1, r1) = thread.channel[int]()
+    let (t2, r2) = thread.channel[int]()
+    let (t3, r3) = thread.channel[int]()
+    # consumers 0 and 1 are suspended before the threads run; 2 and 3 start after the threads are done
+    let c0 = consumer(0, r0)
+    let c1 = consumer(1, r1)
+    # eight threads send concurrently, two values per consumer
+    thread.scope(fn(s):
+        s.spawn(fn(): t0.send(work(1)))
+        s.spawn(fn(): t1.send(work(2)))
+        s.spawn(fn(): t2.send(work(3)))
+        s.spawn(fn(): t3.send(work(4)))
+        s.spawn(fn(): t0.send(work(5)))
+        s.spawn(fn(): t1.send(work(6)))
+        s.spawn(fn(): t2.send(work(7)))
+        s.spawn(fn(): t3.send(work(8)))
+    )
+    let c2 = consumer(2, r2)
+    let c3 = consumer(3, r3)
+    let total = await c0 + await c1 + await c2 + await c3
+    var expect = 0 + 1 + 2 + 3
+    for k in range(1, 9):
+        expect += work(k)
+    print(total == expect)
+    print(total)

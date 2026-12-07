@@ -1,0 +1,13 @@
+# expect-panic: kênh đã đóng
+import std.task
+import std.thread
+
+fn make() -> thread.Receiver[int]:
+    let (tx, rx) = thread.channel[int]()
+    tx.send(1)
+    return rx
+
+async fn main():
+    let rx = make()
+    print(await rx.recv())
+    print(await rx.recv())

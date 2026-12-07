@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: `await` chỉ dùng được trong thân `async fn`
+import std.task
+import std.thread
+
+fn main():
+    let (tx, rx) = thread.channel[int]()
+    tx.send(1)
+    print(await rx.recv())

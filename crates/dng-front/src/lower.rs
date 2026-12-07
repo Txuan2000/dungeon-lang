@@ -1592,6 +1592,25 @@ impl<'a, 'g> Lx<'a, 'g> {
                 ) {
                     return self.expr(inner); // `await task.group(..)`: the value of the body
                 }
+                if matches!(
+                    self.t.res.get(&inner.id),
+                    Some(Res::Call(CallRes::Builtin(BM::Ir(
+                        ir::Builtin::ChannelRecv
+                    ))))
+                ) {
+                    // `await rx.recv()`: wait on a shared end of the channel (the IR `Await` consumes it)
+                    let ExprKind::Call { callee, .. } = &inner.kind else {
+                        unreachable!()
+                    };
+                    let ExprKind::Field(r, _) = &callee.kind else {
+                        unreachable!()
+                    };
+                    let rty = self.ty(r);
+                    let rv = self.expr(r);
+                    let op = self.consume(rv, &rty);
+                    let it = self.pb.ir_ty(&ty);
+                    return self.suspend(&ty, Rvalue::Builtin(ir::Builtin::Await, vec![op], it));
+                }
                 let op = if self.t.moves.contains(&inner.id) {
                     self.move_var(inner)
                 } else {

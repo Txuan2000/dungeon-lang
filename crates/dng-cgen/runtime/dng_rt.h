@@ -1028,6 +1028,8 @@ static void dng_cond_wait(dng_cond* c, dng_mutex* m) { pthread_cond_wait(c, m); 
 static void dng_cond_broadcast(dng_cond* c) { pthread_cond_broadcast(c); }
 #endif
 
+/* True on every thread started by `dng_scope_spawn`; false on the thread that runs `main` and the async executor. */
+static _Thread_local bool dng_in_thread;
 /* A thread spawned on a scope; owned by the scope, freed when the scope ends. */
 typedef struct dng_thread {
     dng_os_thread os;
@@ -1042,11 +1044,11 @@ typedef struct dng_thread {
 typedef struct dng_scope { dng_thread* threads; } dng_scope;
 
 #ifdef _WIN32
-static DWORD WINAPI dng_thread_main(LPVOID t) { dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); return 0; }
+static DWORD WINAPI dng_thread_main(LPVOID t) { dng_in_thread = true; dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); return 0; }
 static bool dng_os_start(dng_thread* t) { t->os = CreateThread(NULL, 0, dng_thread_main, t, 0, NULL); return t->os != NULL; }
 static void dng_os_join(dng_thread* t) { WaitForSingleObject(t->os, INFINITE); CloseHandle(t->os); }
 #else
-static void* dng_thread_main(void* t) { dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); return NULL; }
+static void* dng_thread_main(void* t) { dng_in_thread = true; dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); return NULL; }
 static bool dng_os_start(dng_thread* t) {
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -1103,6 +1105,7 @@ static void dng_fmt_jh(dng_sb* sb, dng_thread* const* v) { (void)v; dng_sb_lit(s
 
 /* Unbounded FIFO of `elsz`-byte values (ring buffer); shared by every Sender/Receiver end. */
 static void dng_task_wake(void* t);
+static void dng_wake(void* t);
 static void dng_group_done(void* g);
 typedef struct dng_chan {
     dng_mutex m;
@@ -1145,7 +1148,7 @@ static void dng_chan_send(dng_chan* c, const void* v) {
     c->waiter = c->group = c->task = NULL;
     dng_cond_broadcast(&c->c);
     dng_unlock(&c->m);
-    if (wk) dng_task_wake(wk);
+    if (wk) dng_wake(wk);
     if (grp) dng_group_done(grp);
 }
 static void dng_chan_take(dng_chan* c, void* out) {
@@ -1183,8 +1186,14 @@ static void dng_drop_tx(dng_chan** p) {
     *p = NULL;
     if (!c) return;
     dng_lock(&c->m);
-    if (--c->senders == 0) dng_cond_broadcast(&c->c); /* wake receivers: they panic */
+    void* wk = NULL;
+    if (--c->senders == 0) { /* wake receivers: they panic */
+        dng_cond_broadcast(&c->c);
+        wk = c->waiter; /* an async waiter retries and reports the closed channel (dng_task_wait) */
+        c->waiter = NULL;
+    }
     dng_unlock(&c->m);
+    if (wk) dng_wake(wk);
     dng_chan_release(c);
 }
 static void dng_drop_rx(dng_chan** p) {
@@ -1218,6 +1227,7 @@ typedef struct dng_task {
     dng_clo* clo;
     bool (*poll)(dng_clo*); /* per backend calling convention */
     struct dng_task* next;  /* ready queue link */
+    struct dng_task* rnext; /* remote wake list link (see dng_wake) */
     bool queued;
     bool eager;             /* running its first poll, inside the caller's call stack */
     bool cancelled;         /* resumed only to unwind: `dng_task_cancelled()` */
@@ -1271,6 +1281,42 @@ static void dng_task_wake(void* p) {
     if (dng_rq_tail) dng_rq_tail->next = t; else dng_rq_head = t;
     dng_rq_tail = t;
 }
+/* Thread safety of the executor. All executor state (ready queue, timers, groups, `dng_cur_task`, socket
+   waiters) belongs to the thread that runs `main`: only it polls tasks. `std.thread` threads can reach it
+   in exactly one way: `dng_chan_send` / `dng_drop_tx` on a channel an async task waits on (`await rx.recv()`),
+   which would call `dng_task_wake`. From a thread that wake goes to a mutex-protected list instead
+   (`dng_wake`); the executor thread moves it into the ready queue in `dng_run_ready`, i.e. before every
+   deadlock check. A thread cannot be alive while the loop idles: threads belong to a `thread.scope`, whose
+   body is plain code on the executor thread and joins them all before it returns, and the loop only runs from
+   `async fn main`'s suspension points. So nothing ever has to interrupt the loop's blocking wait (no
+   IOCP post / self-pipe), and "nothing runnable" is never decided while a remote waker could still exist.
+   Starting executor work from a thread (an `async fn` call, a sleep) is a runtime panic (`dng_exec_only`). */
+static dng_mutex dng_rmx;
+static bool dng_rinit;
+static dng_task* dng_rhead;
+static void dng_exec_only(void) {
+    if (dng_in_thread) {
+        dng_panic_cstr("không gọi được `async fn` / `task.sleep_ms` từ trong thread: executor chỉ chạy trên thread của `main`");
+    }
+}
+static void dng_wake(void* p) {
+    if (!dng_in_thread) { dng_task_wake(p); return; }
+    dng_task* t = (dng_task*)p;
+    dng_lock(&dng_rmx);
+    t->rnext = dng_rhead;
+    dng_rhead = t;
+    dng_unlock(&dng_rmx);
+}
+static void dng_remote_drain(void) {
+    if (!dng_rinit) return;
+    dng_lock(&dng_rmx);
+    dng_task* t = dng_rhead;
+    dng_rhead = NULL;
+    dng_unlock(&dng_rmx);
+    dng_task* rev = NULL; /* the list is LIFO: restore arrival order */
+    while (t) { dng_task* n = t->rnext; t->rnext = rev; rev = t; t = n; }
+    while (rev) { dng_task* n = rev->rnext; rev->rnext = NULL; dng_task_wake(rev); rev = n; }
+}
 static void dng_group_done(void* p) {
     dng_group* g = (dng_group*)p;
     if (--g->pending == 0 && g->waiter) { dng_task_wake(g->waiter); g->waiter = NULL; }
@@ -1295,6 +1341,7 @@ static bool dng_task_run(dng_task* t) { /* true: finished (t is freed) */
 /* Takes ownership of the poll closure and polls it once, right now (an async call runs eagerly
    until its first suspension). */
 static void dng_task_spawn(dng_clo* c, bool (*poll)(dng_clo*)) {
+    dng_exec_only();
     dng_task* t = (dng_task*)dng_alloc(sizeof *t);
     memset(t, 0, sizeof *t);
     t->clo = c;
@@ -1309,8 +1356,16 @@ static void dng_task_spawn(dng_clo* c, bool (*poll)(dng_clo*)) {
     dng_task_run(t); /* frees t when it finishes at once */
 }
 static void dng_task_wait(dng_chan* c) {
+    if (!dng_rinit) { dng_mutex_init(&dng_rmx); dng_rinit = true; } /* before any thread can hold a waiter */
     dng_lock(&c->m);
-    if (c->len > 0) dng_task_wake(dng_cur_task); else c->waiter = dng_cur_task;
+    if (c->len > 0) dng_task_wake(dng_cur_task);
+    else if (c->senders == 0) {
+        dng_unlock(&c->m);
+        dng_panic_cstr("kênh đã đóng: mọi Sender đã bị hủy");
+    } else if (c->waiter && c->waiter != dng_cur_task) {
+        dng_unlock(&c->m);
+        dng_panic_cstr("hai task cùng đợi một kênh: mỗi kênh chỉ có một task đợi tại một thời điểm");
+    } else c->waiter = dng_cur_task;
     dng_cur_task->waiting = c;
     dng_unlock(&c->m);
 }
@@ -1353,6 +1408,7 @@ static void dng_group_end(dng_group* g) {
 }
 static bool dng_timer_less(const dng_timer* a, const dng_timer* b) { return a->at < b->at || (a->at == b->at && a->seq < b->seq); }
 static dng_chan* dng_task_sleep(int64_t ms) {
+    dng_exec_only();
     dng_chan* c = dng_chan_new(1, NULL);
     if (dng_ntimers == dng_captimers) {
         dng_captimers = dng_captimers ? dng_captimers * 2 : 64;
@@ -1403,7 +1459,9 @@ static void dng_task_cancel(dng_task* c) {
     if (c->waiting) { /* a task awaited directly (not through a group) goes with this one */
         dng_chan* w = c->waiting;
         c->waiting = NULL;
+        dng_lock(&w->m);
         if (w->waiter == c) w->waiter = NULL;
+        dng_unlock(&w->m);
         if (w->task && !((dng_task*)w->task)->mark) dng_task_cancel((dng_task*)w->task);
     }
     c->cancelled = true;
@@ -1411,7 +1469,7 @@ static void dng_task_cancel(dng_task* c) {
 }
 static void dng_task_cancel_on_panic(void) {
     dng_task* x = dng_cur_task;
-    if (!x) return;
+    if (!x || dng_in_thread) return; /* a thread panic just ends the process: `dng_cur_task` is the executor's */
     for (dng_task* y = x; y && !y->mark; y = dng_task_up(y)) y->mark = 1;
     dng_rq_head = dng_rq_tail = NULL; /* nothing but the cancelled tasks runs from here on */
     for (dng_task* y = x; y && y->mark == 1; y = dng_task_up(y)) {
@@ -1439,12 +1497,16 @@ static int64_t dng_capwaiters;
 static void dng_net_poll(int64_t wait_ms);
 #endif
 static void dng_run_ready(void) {
-    while (dng_rq_head) {
-        dng_task* t = dng_rq_head;
-        dng_rq_head = t->next;
-        if (!dng_rq_head) dng_rq_tail = NULL;
-        t->queued = false;
-        dng_task_run(t);
+    for (;;) {
+        dng_remote_drain(); /* wakes sent by threads while the executor thread was in a thread.scope */
+        if (!dng_rq_head) return;
+        while (dng_rq_head) {
+            dng_task* t = dng_rq_head;
+            dng_rq_head = t->next;
+            if (!dng_rq_head) dng_rq_tail = NULL;
+            t->queued = false;
+            dng_task_run(t);
+        }
     }
 }
 static bool dng_chan_has(dng_chan* c) {
