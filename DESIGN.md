@@ -1270,15 +1270,22 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   so với đường C).
 - **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `[c-deps]` objects, không `libs`): helper C vẫn
   biên dịch ra bitcode (`-flto`, cache theo nội dung); module `.ll` của người dùng biên dịch lại với
-  `-Xclang -mlink-bitcode-file -Xclang <helper bitcode>` (không `-flto`) nên cả hai thành MỘT module, tối ưu `-O3`
-  cùng nhau (wrapper vẫn inline như LTO) và ra MỘT object COFF native, cache theo nội dung + tên helper trong
-  `~/.dng/cache/llvm/`. Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`),
-  nên zig chỉ còn là trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng
-  symbol, giống nhau từng byte giữa hai thư mục làm việc (`pe_link_diff.rs`). Lỗi linker hoặc có c-dep objects/`libs`
-  → in `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+  `-Xclang -mlink-builtin-bitcode -Xclang <helper bitcode>` (không `-flto`, có `-ffunction-sections -fdata-sections`)
+  nên cả hai thành MỘT module: clang chỉ kéo vào và internalize phần helper mà module người dùng dùng tới, rồi `-O3`
+  tối ưu chung (wrapper vẫn inline như LTO, phần còn lại của helper bị globaldce) và ra MỘT object COFF native, cache
+  theo nội dung + tên helper trong `~/.dng/cache/llvm/`. Vì `-mlink-builtin-bitcode` bỏ cái không ai tham chiếu,
+  `main` nằm trong module người dùng (forwarder gọi `dng_helper_main` của helper release; bản debug/clif vẫn là `main`).
+  Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
+  trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
+  từng byte giữa hai thư mục làm việc (`pe_link_diff.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
+  `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+- **Gom section không dùng** (`dng-link`, `gc_sections`, như `--gc-sections` của lld; áp dụng cho cả link debug):
+  đánh dấu từ entry, `_tls_used`, mọi `.CRT$*`/`.tls*`; section COMDAT liên kết và `.pdata$f` của đúng một hàm sống/chết
+  theo hàm (không bao giờ giữ hàm sống); import chỉ mã chết dùng thì bỏ. Không có bước này archive CRT (compiler_rt kéo
+  cả 154 KB) làm exe release 220 KB; có thì hello 13 KB, dictcount 17 KB, net echo 97 KB (zig/lld: 74/78/165 KB, vì zig
+  không gom `.pdata`/`.xdata` của hàm chết). Giới hạn thật: độ mịn là section, object build không có
+  `-ffunction-sections` hoặc `.pdata` gộp nhiều hàm (crt2.obj) giữ nguyên cả cục; chưa tách entry `.pdata`.
   Hàm người dùng nay `align 64` (xem "Căn hàm"): với `align 32` fib chậm ~9% vì hàm rơi vào vị trí 32 mod 64.
-  Giới hạn thật: `dng-link` chưa bỏ section không dùng (không gc-sections), nên exe release to hơn (~224 KB so với
-  ~75 KB của zig/lld; mọi hàm runtime không `static` của helper đều nằm lại); `[c-deps]`/`libs` vẫn cần zig để link.
 
 
 ### Căn hàm (07/12/2026)

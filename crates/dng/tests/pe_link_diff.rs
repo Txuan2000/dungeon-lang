@@ -95,9 +95,13 @@ fn llvm_release_own_pe_link_matches_c_release() {
         eprintln!("skip: windows-x64 + zig toolchain needed");
         return;
     }
+    // private cwd: `dng run` writes `build/windows-x64/<name>.exe` under it, and the other tests of this
+    // file run the same programs at the same time from the repo root (same exe path = sharing violations)
+    let cwd = std::env::temp_dir().join(format!("dng-llvm-rel-cwd-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).unwrap();
     let run = |file: &Path, backend: &str| {
         let o = Command::new(env!("CARGO_BIN_EXE_dng"))
-            .current_dir(root())
+            .current_dir(&cwd)
             .args(["run", "--release", "--backend", backend])
             .arg(file)
             .output()
@@ -179,6 +183,8 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
     let _ = std::fs::remove_file(tmp.join("a/x.exe"));
     let _ = std::fs::remove_file(tmp.join("b/c/x.exe"));
     assert!(a == b, "release PE differs between working directories");
+    // section GC in dng-link: zig/lld gives ~77 KB for this program, without GC the CRT archives made it 220 KB
+    assert!(a.len() < 64 * 1024, "release exe is {} bytes", a.len());
     let le32 = |o: usize| u32::from_le_bytes(a[o..o + 4].try_into().unwrap());
     let pe = le32(0x3c) as usize;
     assert_eq!(&a[pe..pe + 4], b"PE\0\0");

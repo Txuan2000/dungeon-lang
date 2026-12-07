@@ -1675,6 +1675,11 @@ pub fn compile(p: &Program) -> Result<Compiled, String> {
         "define void @dng_clif_entry() #0 {{\n  call void @{}()\n  ret void\n}}\n\n",
         cg.fname(p.entry)
     );
+    // `main` lives here (the helper unit only has `dng_helper_main`) so the helper can be merged with
+    // `-mlink-builtin-bitcode`, which links and internalizes just what this module references.
+    bodies.push_str(
+        "declare i32 @dng_helper_main()\n\ndefine i32 @main() #0 {\n  %r = call i32 @dng_helper_main()\n  ret i32 %r\n}\n\n",
+    );
     let mut ir = String::from("target triple = \"x86_64-unknown-windows-gnu\"\n\n");
     ir.push_str(&cg.globals);
     ir.push('\n');

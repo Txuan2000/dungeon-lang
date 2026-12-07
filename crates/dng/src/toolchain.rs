@@ -828,8 +828,7 @@ fn link_c(
             fs::create_dir_all(parent)
                 .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
         }
-        fs::copy(dir.join(tmp_out), out_exe)
-            .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+        copy_exe(&dir.join(tmp_out), out_exe)?;
         Ok(())
     })();
     if owned {
@@ -858,6 +857,23 @@ fn take_lock(lock: &Path) -> bool {
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|age| age.as_secs() > 600);
     stale && fs::remove_file(lock).is_ok() && create()
+}
+
+/// Copies a freshly linked exe to its final path. ERROR_SHARING_VIOLATION (32): another `dng run` of the
+/// same program may still be executing or scanning the previous exe at that path (two test processes
+/// building `build/windows-x64/<name>.exe` at once did exactly that), so wait for it like `own_link_pe`.
+fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
+    let mut tries = 0;
+    loop {
+        match fs::copy(src, dst) {
+            Ok(_) => return Ok(()),
+            Err(e) if e.raw_os_error() == Some(32) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => return Err(format!("không ghi được {}: {e}", dst.display())),
+        }
+    }
 }
 
 /// Cranelift debug backend (`--backend clif`): `helper_c` (runtime + per-type helpers + wrappers)
@@ -994,8 +1010,7 @@ pub fn link_clif(
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
     }
-    fs::copy(wd.dir.join("out.bin"), out_exe)
-        .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+    copy_exe(&wd.dir.join("out.bin"), out_exe)?;
     Ok(())
 }
 
@@ -1107,6 +1122,7 @@ pub fn link_llvm(
     {
         let abs = helper_o.to_string_lossy().to_string(); // under dng_home(): absolute
         let mut mh = Sha256::new();
+        mh.update("sections-gc        let mut mh = Sha256::new();"); // flags below are not part of the key
         mh.update(
             helper_o
                 .file_name()
@@ -1119,8 +1135,10 @@ pub fn link_llvm(
             "ll",
             &[
                 "-Wno-override-module",
+                "-ffunction-sections",
+                "-fdata-sections",
                 "-Xclang",
-                "-mlink-bitcode-file",
+                "-mlink-builtin-bitcode",
                 "-Xclang",
                 &abs,
             ],
@@ -1168,9 +1186,9 @@ pub fn link_llvm(
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
     }
-    let copied = fs::copy(&bin, out_exe);
+    let copied = copy_exe(&bin, out_exe);
     let _ = fs::remove_file(&bin);
-    copied.map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+    copied?;
     Ok(())
 }
 
