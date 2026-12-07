@@ -1021,7 +1021,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   sàng (như callback timer + microtask của JS); trong lúc task của timer đó chạy, đồng hồ cơ sở của timer mới là *hạn của
   timer đó* (không phải giờ thật), nên thứ tự sự kiện không phụ thuộc máy chậm tới đâu. Cùng hạn: theo thứ tự tạo.
 - Không busy-wait: khi chưa có gì chạy, `dng_io_wait(ms)` ngủ tới hạn gần nhất (`Sleep` Windows / `nanosleep` POSIX).
-  **`dng_io_wait` là chỗ cắm của `std.net`**: thay bằng `WSAPoll`/`poll` trên các socket đã đăng ký với timeout đó.
+  **`dng_io_wait` là chỗ cắm của `std.net`**: thay bằng `poll` (POSIX) / IOCP (Windows) trên các socket đã đăng ký với timeout đó.
 - Không còn gì chạy mà `main` chưa xong -> panic "bế tắc". Task rời rạc (handle bị bỏ, không thuộc nhóm) khi `main` xong
   thì bị bỏ dở (đã chạy tới điểm treo đầu).
 - Cranelift: `WrapOp::TaskSpawn` (con trỏ code của closure là stub `void(env, ret, argv)`, như `ScopeSpawn`); các builtin
@@ -1038,19 +1038,26 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   future cho người gọi); và kết quả `task.Task` của **mọi** lời gọi hàm bị bỏ đi (`s.read(10)` đứng một mình) là lỗi.
 - Runtime C (`dng_net_*` trong `dng_rt.h`, bật bằng `DNG_NET` khi chương trình dùng extern `dng_net_*`): socket
   non-blocking; mỗi thao tác thử ngay, chưa sẵn sàng thì trả 10 và vòng lặp trong `net.dng` `await dng_net_wait(fd, ev)`,
-  một future (kênh) đăng ký `(fd, ev, chan)` vào mảng waiter. `dng_run_loop` có waiter thì gọi `poll`/`WSAPoll` với timeout
+  một future (kênh) đăng ký `(fd, ev, chan)` vào mảng waiter (POSIX). `dng_run_loop` có waiter thì gọi `poll` với timeout
   = timer gần nhất (không có timer: vô hạn), gửi vào kênh của fd sẵn sàng theo thứ tự đăng ký rồi chạy hàng đợi như cũ.
+  **Windows: IOCP + AFD poll** (cách của libuv/mio/wepoll): mỗi `dng_net_wait` đặt một `IOCTL_AFD_POLL` một lần
+  (`NtDeviceIoControlFile` lấy bằng `GetProcAddress`, trên handle gốc `SIO_BASE_HANDLE` của socket; socket được gắn vào IOCP
+  một lần trong `dng_net_prep`); bản ghi waiter nằm trên heap và đi cùng gói hoàn tất, nên `dng_net_poll` là
+  `GetQueuedCompletionStatusEx` (timeout = timer gần nhất) rồi đánh thức đúng các waiter có gói: O(sự kiện), không quét
+  mọi socket. Thứ tự đánh thức là thứ tự hoàn tất của nhân, không phải thứ tự đăng ký. Connect hỏng báo qua
+  `CONNECT_FAIL` -> `ConnectionRefused` (không phụ thuộc Windows build 19041 như `WSAPoll`). `close` trên Windows không quét
+  waiter: đóng socket làm các poll treo hoàn tất (`LOCAL_CLOSE`), task thức dậy ở vòng sau và thấy lỗi khi thử lại.
   Không waiter: `dng_io_wait` ngủ như trước. Không còn timer lẫn waiter -> "bế tắc". `close` đánh thức waiter của fd đó
   (thử lại thấy lỗi). Windows: `WSAStartup` một lần, link `-lws2_32` (toolchain, chỉ khi dùng net). POSIX: `MSG_NOSIGNAL`.
 - JS: cùng hợp đồng qua `x_dng_net_*` trong `rt.js`; mỗi socket Node đệm byte nhận, `x_dng_net_wait` là Promise được
   giải phóng mỗi lần trạng thái đổi. `listen` đồng bộ nên dùng handle `tcp_wrap` (`process.binding`), chỉ nhận địa chỉ IP
   (và `localhost`). Cuối `main` (cả khi panic) `net_shutdown()` đóng mọi socket còn mở để Node thoát.
 - Tests: `tests/run/a56_net_{echo,errors,concurrent}`, `tests/panic/a56_net_conn_panic`, `tests/fail/a56_net_*`,
-  `crates/dng/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp).
-- Nợ: không epoll/kqueue/IOCP (mỗi vòng `poll` quét mọi waiter, O(n)); DNS đồng bộ (chặn) trong C; không UDP/TLS; không
+  `tests/run/a56_net_refused` (cổng loopback đóng -> `ConnectionRefused`), `crates/dng/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp; và đo chi phí: 3000 vòng echo với 10 vs 2000 socket rảnh phải xấp xỉ nhau, ~150 ms mỗi bên trên Windows).
+- Nợ: không epoll/kqueue (POSIX: mỗi vòng `poll` quét mọi waiter, O(n); Windows đã O(sự kiện) bằng IOCP); DNS đồng bộ (chặn) trong C; không UDP/TLS; không
   timeout cho từng thao tác (dùng `task.sleep_ms` + nhóm); không `read_bytes`; socket là số hiệu HĐH trần — dùng sau
   `close` là lỗi người dùng trên C (số hiệu có thể bị tái dùng; JS báo `Closed`); `connect` chỉ thử địa chỉ đầu tiên khi
-  đã bắt đầu kết nối; JS `write` không có backpressure; Windows < 10 build 19041: `WSAPoll` không báo lỗi connect.
+  đã bắt đầu kết nối; JS `write` không có backpressure; Windows: AFD poll là giao diện nhân không công bố (libuv/mio dùng); nếu gắn socket vào IOCP thất bại thì waiter treo (chưa kiểm).
 
 ### Giới hạn / nợ
 - Không hủy lan truyền (task con không bị hủy khi anh em panic: cả tiến trình thoát); không epoll/kqueue/IOCP, không DNS

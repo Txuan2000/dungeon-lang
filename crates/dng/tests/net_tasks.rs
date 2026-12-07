@@ -218,3 +218,85 @@ fn echo_server_serves_1000_open_connections_on_one_thread() {
         run_once(&dir, &exe);
     }
 }
+
+/// Server for the cost measurement: same echo server, `conns` connections.
+fn src_for(conns: usize) -> String {
+    SRC.replace("range(0, 1000)", &format!("range(0, {conns})"))
+}
+
+/// `idle` quiet connections plus one active one doing `rounds` echo round trips; returns the time of the
+/// round trips, or None when the OS refuses that many sockets.
+fn round_trips(dir: &Path, idle: usize, rounds: usize) -> Option<Duration> {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("echo.dng"), src_for(idle + 1)).unwrap();
+    let exe = build(dir, true, "c");
+    let _ = std::fs::remove_file(dir.join("addr.txt"));
+    let mut child = Command::new(&exe)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let t = Instant::now();
+    let addr = loop {
+        if let Ok(a) = std::fs::read_to_string(dir.join("addr.txt")) {
+            break a;
+        }
+        assert!(
+            t.elapsed().as_secs() < 20,
+            "server did not publish its address"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mut socks = Vec::with_capacity(idle + 1);
+    for _ in 0..=idle {
+        match TcpStream::connect(addr.trim()) {
+            Ok(s) => socks.push(s),
+            Err(e) => {
+                eprintln!("skip: cannot open {} sockets: {e}", idle + 1);
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut a = socks.pop().unwrap();
+    a.set_nodelay(true).unwrap();
+    a.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let start = Instant::now();
+    let mut buf = [0u8; 5];
+    for _ in 0..rounds {
+        a.write_all(b"ping\n").unwrap();
+        a.read_exact(&mut buf).unwrap();
+    }
+    let took = start.elapsed();
+    drop(a);
+    drop(socks);
+    assert!(
+        wait_exit(&mut child, Duration::from_secs(30)),
+        "server did not finish"
+    );
+    Some(took)
+}
+
+#[test]
+fn per_turn_cost_does_not_grow_with_idle_sockets() {
+    if !zig_installed() {
+        return;
+    }
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let rounds = 3000;
+    let Some(few) = round_trips(&base.join("net_cost_10"), 10, rounds) else {
+        return;
+    };
+    let Some(many) = round_trips(&base.join("net_cost_2000"), 2000, rounds) else {
+        return;
+    };
+    eprintln!("{rounds} round trips: 10 idle = {few:?}, 2000 idle = {many:?}");
+    // a scan of every socket per turn made this ratio grow with the idle count; allow generous noise
+    assert!(
+        many < few * 3 + Duration::from_millis(500),
+        "cost grows with idle sockets: {few:?} vs {many:?}"
+    );
+}

@@ -1115,7 +1115,7 @@ static void dng_fmt_rx(dng_sb* sb, dng_chan* const* v) { (void)v; dng_sb_lit(sb,
    (`dng_clo`) whose poll returns true when finished. `dng_chan_send` wakes the task registered by
    `dng_task_wait` (and notifies the group registered by `dng_group_add`). Timers live in a binary
    heap ordered by (deadline, creation order). `dng_io_wait` is the one place the loop blocks: the
-   socket readiness of `std.net` plugs in there (poll / WSAPoll with the timeout of the earliest timer). */
+   socket readiness of `std.net` plugs in there (poll / an IOCP with the timeout of the earliest timer). */
 
 typedef struct dng_task {
     dng_clo* clo;
@@ -1235,9 +1235,12 @@ static dng_timer dng_timer_pop(void) {
     return top;
 }
 #ifdef DNG_NET
+static int64_t dng_nwaiters;
+#ifndef _WIN32
 typedef struct { int64_t fd; int ev; dng_chan* c; } dng_waiter; /* ev: 0 = readable, 1 = writable */
 static dng_waiter* dng_waiters;
-static int64_t dng_nwaiters, dng_capwaiters;
+static int64_t dng_capwaiters;
+#endif
 static void dng_net_poll(int64_t wait_ms);
 #endif
 static void dng_run_ready(void) {
@@ -2360,7 +2363,7 @@ static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64
 /* ---------------------------------------------------------------- std.net (TCP, non-blocking, DNG_NET) */
 /* Every socket is non-blocking. The Dungeon side (std/net.dng) loops: try the operation, and on
    "not ready" (10) await `dng_net_wait(fd, ev)`, a future the event loop completes when `poll` /
-   `WSAPoll` reports the fd ready (see dng_run_loop). Error kinds (return codes): 1 refused, 2 address in use,
+   an AFD poll on an IOCP (Windows) reports the fd ready (see dng_run_loop). Error kinds (return codes): 1 refused, 2 address in use,
    3 closed / reset, 4 timed out, 5 other (message in `msg`), 10 not ready. Sockets are plain OS handles:
    using one after `close` is the caller's bug (a recycled number could then hit another socket). */
 #ifdef DNG_NET
@@ -2388,8 +2391,6 @@ static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
 #ifdef _WIN32
 typedef SOCKET dng_sock;
 #define DNG_BADSOCK INVALID_SOCKET
-#define DNG_POLLFD WSAPOLLFD
-#define dng_sys_poll(p, n, t) WSAPoll((p), (ULONG)(n), (t))
 #define dng_sock_close closesocket
 #define DNG_SEND_FLAGS 0
 #else
@@ -2402,8 +2403,6 @@ typedef SOCKET dng_sock;
 #include <unistd.h>
 typedef int dng_sock;
 #define DNG_BADSOCK (-1)
-#define DNG_POLLFD struct pollfd
-#define dng_sys_poll(p, n, t) poll((p), (nfds_t)(n), (t))
 #define dng_sock_close close
 #ifdef MSG_NOSIGNAL
 #define DNG_SEND_FLAGS MSG_NOSIGNAL
@@ -2412,16 +2411,39 @@ typedef int dng_sock;
 #endif
 #endif
 static bool dng_net_up;
-static DNG_POLLFD* dng_pfds;
-static int64_t dng_cappfds;
+#ifdef _WIN32
+/* Readiness on Windows: one-shot AFD polls (IOCTL_AFD_POLL on the socket's base handle, the mechanism of
+   libuv / mio / wepoll) whose completions land on one IOCP. A waiter is a heap record; its completion
+   packet carries it back, so a loop turn costs O(events), not O(registered sockets). Closing a socket
+   completes its polls (LOCAL_CLOSE / cancelled), which wakes the waiting tasks. */
+typedef LONG (__stdcall *dng_afd_ioctl_fn)(HANDLE, HANDLE, void*, void*, void*, ULONG, void*, ULONG, void*, ULONG);
+typedef struct { HANDLE h; ULONG events; LONG status; } dng_afd_h;
+typedef struct { LARGE_INTEGER timeout; ULONG n; ULONG exclusive; dng_afd_h h[1]; } dng_afd_info;
+typedef struct { OVERLAPPED ov; dng_afd_info info; dng_afd_info out; struct { LONG_PTR a, b; } iosb; dng_chan* c; } dng_afd_wait;
+static HANDLE dng_iocp;
+static dng_afd_ioctl_fn dng_afd_ioctl;
+#define DNG_AFD_READ (0x1 | 0x8 | 0x10 | 0x20 | 0x80 | 0x100)  /* receive|disconnect|abort|local close|accept|connect fail */
+#define DNG_AFD_WRITE (0x4 | 0x8 | 0x10 | 0x20 | 0x100)        /* send|disconnect|abort|local close|connect fail */
+#endif
 static void dng_net_init(void) {
     if (dng_net_up) return;
     dng_net_up = true;
 #ifdef _WIN32
     WSADATA d;
     WSAStartup(MAKEWORD(2, 2), &d);
+    dng_iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    dng_afd_ioctl = (dng_afd_ioctl_fn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtDeviceIoControlFile");
+    if (!dng_iocp || !dng_afd_ioctl) { fputs("std.net: không khởi tạo được IOCP\n", stderr); exit(1); }
 #endif
 }
+#ifdef _WIN32
+static HANDLE dng_net_base(dng_sock s) {
+    HANDLE b = (HANDLE)s;
+    DWORD n = 0;
+    WSAIoctl(s, 0x48000022 /* SIO_BASE_HANDLE */, NULL, 0, &b, sizeof b, &n, NULL, NULL);
+    return b;
+}
+#endif
 static int dng_net_errno(void) {
 #ifdef _WIN32
     return WSAGetLastError();
@@ -2460,10 +2482,12 @@ static int64_t dng_net_fail(int e, dng_str* msg) {
 #endif
     return 5;
 }
-static void dng_net_prep(dng_sock s) {
+/* 0, or an error code: a socket not attached to the IOCP would never get its poll completion (a hang) */
+static int dng_net_prep(dng_sock s) {
 #ifdef _WIN32
     u_long m = 1;
     ioctlsocket(s, FIONBIO, &m);
+    if (!CreateIoCompletionPort(dng_net_base(s), dng_iocp, 0, 0)) return (int)GetLastError();
 #else
     fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
     fcntl(s, F_SETFD, FD_CLOEXEC);
@@ -2472,6 +2496,7 @@ static void dng_net_prep(dng_sock s) {
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
 #endif
+    return 0;
 }
 static void dng_net_nodelay(dng_sock s) {
     int one = 1;
@@ -2501,10 +2526,48 @@ static int64_t dng_net_resolve(dng_str addr, bool passive, struct addrinfo** res
     if (rc != 0) { dng_net_text(msg, "không phân giải được địa chỉ"); return 5; }
     return 0;
 }
+#ifdef _WIN32
+static void dng_net_poll(int64_t wait_ms) {
+    OVERLAPPED_ENTRY e[64];
+    ULONG got = 0;
+    DWORD t = wait_ms < 0 ? INFINITE : (DWORD)(wait_ms > 0x7ffffff0 ? 0x7ffffff0 : wait_ms);
+    if (!GetQueuedCompletionStatusEx(dng_iocp, e, 64, &got, t, FALSE)) return; /* timeout: the loop turns again */
+    for (ULONG i = 0; i < got; i++) { /* any event (even error/hangup) lets the task retry its call */
+        dng_afd_wait* w = (dng_afd_wait*)e[i].lpOverlapped;
+        int64_t z = 0;
+        dng_chan_send(w->c, &z);
+        dng_drop_tx(&w->c);
+        free(w);
+        dng_nwaiters--;
+    }
+}
+static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+    dng_chan* c = dng_chan_new(8, NULL);
+    dng_chan* tx = c;
+    dng_afd_wait* w = fd < 0 ? NULL : (dng_afd_wait*)calloc(1, sizeof *w);
+    if (w) {
+        w->c = tx;
+        w->info.timeout.QuadPart = INT64_MAX;
+        w->info.n = 1;
+        w->info.h[0].h = dng_net_base((dng_sock)fd);
+        w->info.h[0].events = ev ? DNG_AFD_WRITE : DNG_AFD_READ;
+        LONG st = dng_afd_ioctl(w->info.h[0].h, NULL, NULL, &w->ov, &w->iosb, 0x00012024 /* IOCTL_AFD_POLL */,
+                                &w->info, (ULONG)sizeof w->info, &w->info, (ULONG)sizeof w->info);
+        if (st == 0 || st == 0x103 /* PENDING */) { dng_nwaiters++; return c; } /* a packet follows either way */
+        free(w); /* the call failed (e.g. a bad handle): wake now, the task's retry reports the error */
+    }
+    int64_t z = 0;
+    dng_chan_send(c, &z);
+    dng_drop_tx(&tx);
+    return c;
+}
+#else
+static struct pollfd* dng_pfds;
+static int64_t dng_cappfds;
 static void dng_net_poll(int64_t wait_ms) {
     if (dng_cappfds < dng_nwaiters) {
         dng_cappfds = dng_nwaiters * 2;
-        dng_pfds = (DNG_POLLFD*)realloc(dng_pfds, (size_t)dng_cappfds * sizeof(DNG_POLLFD)); /* process-lifetime state */
+        dng_pfds = (struct pollfd*)realloc(dng_pfds, (size_t)dng_cappfds * sizeof(struct pollfd)); /* process-lifetime state */
         if (!dng_pfds) dng_panic_oom();
     }
     for (int64_t i = 0; i < dng_nwaiters; i++) {
@@ -2513,7 +2576,7 @@ static void dng_net_poll(int64_t wait_ms) {
         dng_pfds[i].revents = 0;
     }
     int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
-    if (dng_sys_poll(dng_pfds, dng_nwaiters, t) <= 0) return; /* timeout, EINTR or error: the loop turns again */
+    if (poll(dng_pfds, (nfds_t)dng_nwaiters, t) <= 0) return; /* timeout, EINTR or error: the loop turns again */
     int64_t k = 0; /* wake in registration order; any event (even error/hangup) lets the task retry its call */
     for (int64_t i = 0; i < dng_nwaiters; i++) {
         if (dng_pfds[i].revents) {
@@ -2537,6 +2600,7 @@ static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
     dng_waiters[dng_nwaiters++] = w;
     return c;
 }
+#endif
 static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
     dng_net_init();
     struct addrinfo* ai = NULL;
@@ -2558,7 +2622,8 @@ static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
     }
     freeaddrinfo(ai);
     if (s == DNG_BADSOCK) return dng_net_fail(err, msg);
-    dng_net_prep(s);
+    int pe = dng_net_prep(s);
+    if (pe) { dng_sock_close(s); return dng_net_fail(pe, msg); }
     *fd = (int64_t)s;
     return 0;
 }
@@ -2583,7 +2648,8 @@ static int64_t dng_net_accept(int64_t fd, int64_t* out, dng_str* msg) {
 #endif
         return dng_net_fail(e, msg);
     }
-    dng_net_prep(s);
+    int pe = dng_net_prep(s);
+    if (pe) { dng_sock_close(s); return dng_net_fail(pe, msg); }
     dng_net_nodelay(s);
     *out = (int64_t)s;
     return 0;
@@ -2598,7 +2664,8 @@ static int64_t dng_net_connect(dng_str addr, int64_t* fd, dng_str* msg) {
     for (struct addrinfo* p = ai; p; p = p->ai_next) {
         dng_sock s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (s == DNG_BADSOCK) { err = dng_net_errno(); continue; }
-        dng_net_prep(s);
+        int pe = dng_net_prep(s);
+        if (pe) { err = pe; dng_sock_close(s); continue; }
         dng_net_nodelay(s);
         if (connect(s, p->ai_addr, (int)p->ai_addrlen) == 0) { *fd = (int64_t)s; res = 0; break; }
         err = dng_net_errno();
@@ -2651,6 +2718,7 @@ static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, 
 }
 static void dng_net_close(int64_t fd) {
     if (fd < 0) return;
+#ifndef _WIN32
     int64_t k = 0; /* tasks waiting on this fd wake up and see the error on retry */
     for (int64_t i = 0; i < dng_nwaiters; i++) {
         if (dng_waiters[i].fd == fd) {
@@ -2660,7 +2728,8 @@ static void dng_net_close(int64_t fd) {
         } else dng_waiters[k++] = dng_waiters[i];
     }
     dng_nwaiters = k;
-    dng_sock_close((dng_sock)fd);
+#endif
+    dng_sock_close((dng_sock)fd); /* Windows: pending polls complete on their own (LOCAL_CLOSE) */
 }
 #endif
 #endif

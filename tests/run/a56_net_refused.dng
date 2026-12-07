@@ -1,0 +1,26 @@
+import std.task
+import std.net
+
+# Cổng loopback đã đóng: connect báo ConnectionRefused (mọi lần, kể cả khi nhiều kết nối cùng chờ).
+
+async fn try_connect(addr: str) -> str:
+    match await net.connect(addr):
+        Ok(c) =>
+            c.close()
+            return "kết nối được?"
+        Err(e) =>
+            match e:
+                net.Error.ConnectionRefused => return "từ chối"
+                _ => return "lỗi khác: " + e.text()
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(f"listen: {e.text()}")
+        Ok(l) =>
+            let addr = l.local_addr()
+            l.close()
+            let a = try_connect(addr + "")
+            let b = try_connect(addr + "")
+            print(await a)
+            print(await b)
+            print(await try_connect(addr))
