@@ -1,0 +1,17 @@
+# expect-error-line: 13
+# hint: không bắt được tham chiếu
+import std.thread
+import std.task
+ref struct View:
+    item: ref str
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn main():
+    let xs = ["hello" + "x"]
+    let v = View(item=first(xs))
+    let f = fn() -> str: v.item
+    thread.scope(fn(s):
+        let h = s.spawn(f)
+        print(h.join())
+    )

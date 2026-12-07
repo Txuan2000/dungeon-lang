@@ -1,0 +1,19 @@
+# a closure that captures a ref struct / ref result is fine when passed straight to a call
+ref struct View:
+    item: ref str
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn apply(f: fn() -> str) -> str:
+    return f()
+
+fn main():
+    let xs = ["hello" + "x"]
+    let v = View(item=first(xs))
+    let r = first(xs)
+    print(apply(fn() -> str: v.item))
+    print(apply(fn() -> str: r + "!"))
+    let copy = v.item + ""
+    let f = fn() -> str: copy
+    print(f())

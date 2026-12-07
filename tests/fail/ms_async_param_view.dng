@@ -1,0 +1,20 @@
+# expect-error-line: 8
+# hint: `async fn` không được là `ref struct`
+import std.task
+
+ref struct View:
+    item: ref str
+
+async fn show(v: View) -> int:
+    return v.item.len()
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mk() -> task.Task[int]:
+    let xs = ["hello" + "x"]
+    let v = View(item=first(xs))
+    return show(v)
+
+async fn main():
+    print(await mk())

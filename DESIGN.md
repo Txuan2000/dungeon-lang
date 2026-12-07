@@ -402,6 +402,10 @@ Gỡ hai giới hạn của phần trên. Các quy tắc "chỉ được gọi h
   `var k = 10; let f = fn(): k; k = 99; f()` cho 10). Không có lifetime. Gán/`inout`/method `inout`
   lên biến bắt vẫn là lỗi. Tham số `fn` thường (mượn) không bắt được vào closure thoát — lỗi
   ``closure được lưu lại không bắt được tham số kiểu `fn` `` (dùng `owned f: fn(..)`).
+- **Tham chiếu không thoát (S1/F14):** closure thoát (`Ty::Clo`) không được bắt biến có kiểu chứa `ref struct`
+  (xuyên tuple/enum/list/struct) hay biến `let r = f(x)` với `f -> ref T` — lỗi ``closure được lưu lại không bắt được tham chiếu``.
+  Lambda là đối số trực tiếp của tham số `fn` (mượn) bắt được thoải mái. Vì closure lồng và `async fn`/thread đều
+  dựa vào cùng điểm kiểm (bắt biến của lambda thoát), một chỗ chặn được cả trả về, lưu field/list/Option, lồng nhau, qua `await`.
 - **Gọi:** `f(x)`, `xs[i](x)`, `make()(x)`, `s.cb(x)` (field kiểu `fn`). Gọi không tiêu thụ closure.
 - **So sánh `==`/in `print(f)` / f-string** giá trị `fn` (kể cả trong `list`/tuple/Option) → lỗi.
   (Struct/enum/tuple chứa `fn` cũng bị chặn: xem "Đợt xử lý giới hạn L2b".)

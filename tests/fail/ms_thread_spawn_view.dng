@@ -1,0 +1,16 @@
+# expect-error-line: 14
+# hint: không thỏa `Send`
+import std.thread
+import std.task
+ref struct View:
+    item: ref str
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn main():
+    let xs = ["hello" + "x"]
+    let v = View(item=first(xs))
+    thread.scope(fn(s):
+        let h = s.spawn(fn() -> str: v.item)
+        print(h.join())
+    )
