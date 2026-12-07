@@ -944,7 +944,7 @@ impl<'g> Cx<'g> {
                 let src = (!*mutable && matches!(pat.kind, PatKind::Ident(_)))
                     .then(|| self.ref_call_src(value))
                     .flatten()
-                    .and_then(|s| self.place_root(s));
+                    .and_then(|s| self.ref_root(s));
                 // `let v = View(item=f(x))`: `x`'s root stays frozen while `v` is live (same rule)
                 let view_roots = self.view_roots(value);
                 self.frozen
@@ -1242,11 +1242,19 @@ impl<'g> Cx<'g> {
                 roots.extend(
                     args.get(i)
                         .and_then(|a| self.ref_call_src(&a.value))
-                        .and_then(|s| self.place_root(s)),
+                        .and_then(|s| self.ref_root(s)),
                 );
             }
         }
         roots
+    }
+
+    /// Root variable a place or a (nested) `-> ref` call result borrows from.
+    fn ref_root(&self, e: &Expr) -> Option<VarId> {
+        match self.ref_call_src(e) {
+            Some(s) => self.ref_root(s),
+            None => self.place_root(e),
+        }
     }
 
     /// For a call of a `-> ref T` function: the argument the result borrows from.
@@ -2286,6 +2294,13 @@ impl<'g> Cx<'g> {
             let allowed = self.allow == Some(e.id);
             match self.inf.shallow(&self.t.vars[v].ty) {
                 Ty::Fn(..) if !allowed => self.err(not_passed(e.span)),
+                Ty::Group if !allowed || self.captured(v) => self.err(
+                    Diag::error(
+                        e.span,
+                        "`task.Group` chỉ dùng để gọi `.spawn` trong thân `task.group`",
+                    )
+                    .help("gọi `g.spawn(f(..))` trực tiếp trong thân lambda của `task.group`; không lưu, trả ra hay bắt `g` vào closure khác"),
+                ),
                 Ty::Scope if !allowed || self.captured(v) => self.err(
                     Diag::error(
                         e.span,
@@ -3129,6 +3144,7 @@ impl<'g> Cx<'g> {
                 return Ty::Err;
             }
         }
+        self.escapes.push((r.clone(), e.span));
         self.t.res.insert(e.id, Res::Call(CallRes::TaskGroup));
         Ty::Task(Box::new(r))
     }
@@ -4104,7 +4120,7 @@ impl<'g> Cx<'g> {
                 let borrowed: Vec<VarId> = match self.t.lambdas.get(&a.id) {
                     Some(l) => l.captures.iter().map(|c| c.0).collect(),
                     None if *mode == ParamMode::Borrow && !self.is_copy(t) => {
-                        self.place_root(a).into_iter().collect()
+                        self.ref_root(a).into_iter().collect()
                     }
                     None => vec![],
                 };
@@ -4222,7 +4238,7 @@ impl<'g> Cx<'g> {
                 let arg = &args[*i].value;
                 if self
                     .ref_call_src(arg)
-                    .and_then(|s| self.place_root(s))
+                    .and_then(|s| self.ref_root(s))
                     .is_none()
                 {
                     self.err(
@@ -4888,6 +4904,13 @@ impl<'g> Cx<'g> {
         }
         for (t, span) in std::mem::take(&mut self.escapes) {
             let t = self.inf.zonk(&t);
+            if holds_group(&t) {
+                self.err(
+                    Diag::error(span, "`task.Group` không được trả ra khỏi thân `task.group`")
+                        .help("nhóm task kết thúc cùng `task.group`; trả kết quả của các task (`await t`) thay vì `g`"),
+                );
+                continue;
+            }
             if !t.is_err() && not_send(g, &t, true, &mut vec![]) {
                 self.err(
                     Diag::error(
@@ -5279,6 +5302,15 @@ fn holds_fn(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
                 .flatten()
                 .any(|m| holds_fn(g, m, seen))
         }
+        _ => false,
+    }
+}
+
+fn holds_group(t: &Ty) -> bool {
+    match t {
+        Ty::Group => true,
+        Ty::List(e) | Ty::Array(e, _) => holds_group(e),
+        Ty::Tuple(ts) => ts.iter().any(holds_group),
         _ => false,
     }
 }

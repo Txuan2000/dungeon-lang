@@ -50,7 +50,7 @@ panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `
 | `swap(a, a)`, `swap(p.a, p.a)` | E0499 | R | S1 (gốc `p` trùng) | `fail/ms_swap_same_var`, `fail/ms_swap_same_field` |
 | `xs.extend(xs)` | E0502 | R | S1 (receiver `inout` + đối số) | `fail/ms_extend_self` |
 | `xs.push(xs[0])` | E0502 | C | đối số `owned` được sao chép trước khi gọi | `run/ms_value_copies` |
-| `-> ref` làm đối số cạnh `inout` cùng gốc | E0502 | **H** | S1 không nhìn lời gọi `-> ref` | `msafety/known_holes/ref_arg_then_inout`, `ref_arg_inout_self` |
+| `-> ref` làm đối số cạnh `inout` cùng gốc | E0502 | R | S1 coi kết quả `-> ref` (lồng nhau, dạng method) là mượn gốc của đối số nguồn; `let` cũng đóng băng gốc | `fail/ms_ref_call_arg_next_to_inout`, `ms_ref_call_arg_inout_self`, `ms_ref_call_nested_arg_next_to_inout`, `ms_ref_method_arg_next_to_inout`, `ms_ref_call_let_nested_then_push`; `run/ms_ref_call_arg_distinct_roots` |
 | Double free | (không thể ở safe Rust) | C | sở hữu duy nhất + move; bản sao không chia sẻ cấu trúc nào quan sát được | `run/ms_value_copies`, `run/26_value_semantics` |
 | Đọc biến chưa khởi tạo | E0381 | R | `let x` bắt buộc `=`; tên chưa khai báo là lỗi | `fail/ms_uninitialised_let`, `fail/ms_use_before_decl` |
 | Chỉ số ngoài biên | panic | P | kiểm biên mọi list/str/slice | `panic/02_index_out_of_range`, `09_slice_oob`, `ms_remove_out_of_range`, `ms_insert_out_of_range`, `ms_negative_index`, `ms_store_out_of_range`, `ms_nested_store_out_of_range`, `ms_slice_reversed`, `ms_str_slice_inside_char` |
@@ -65,7 +65,7 @@ panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `
 | Closure bắt ref thoát ra ngoài | E0373/E0597 | C/R | bắt **theo giá trị**; `fn` mượn không bắt vào closure thoát | `run/70_closure_escape`, `run/ms_value_copies`, `fail/54_stored_closure_captures_fn_param`, `fail/ms_closure_captures_borrowed_fn` |
 | Closure sửa biến bắt | E0594/E0596 | R | bắt chỉ đọc | `fail/29_closure_assign_capture`, `fail/ms_closure_mutates_capture` |
 | Ref qua `await` | (Send/Pin) | C/R | tham số async nhận theo giá trị, `inout` bị cấm | `run/ms_async_by_value`, `fail/a55_async_inout_param` |
-| `Group` sống lâu hơn `task.group` | E0597 | **H** | `Group` trả ra khỏi nhóm được | `msafety/known_holes/group_escapes_scope` |
+| `Group` sống lâu hơn `task.group` | E0597 | R | `task.Group` như `thread.Scope`: chỉ dùng làm receiver của `.spawn`, không trả/lưu/bắt vào closure | `fail/ms_group_escapes_scope` |
 | FFI: con trỏ thô / gọi C ngoài `unsafe:` | cần `unsafe` | R | `ptr` đọc/ghi, gọi C, đọc `union` cần `unsafe:` | `fail/23_c_call_outside_unsafe`, `24_ptr_read_outside_unsafe`, `25_unsafe_fn_without_safe`, `34_union_read_outside_unsafe` |
 | Tràn stack do đệ quy vô hạn | abort có thông báo | **H** | không có kiểm tra | `msafety/known_holes/stack_overflow` |
 

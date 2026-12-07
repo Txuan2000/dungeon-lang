@@ -1,0 +1,15 @@
+# expect-error-line: 15
+# hint: đang được mượn sửa
+# a `-> ref` call result passed as a borrowed argument next to an `inout` of the same root
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn g(a: str, xs: inout list[str]):
+    xs.clear()
+    xs.push("zzzzzzzzzzzzzzzzzzzzz")
+    print(a)
+    print(a.len())
+
+fn main():
+    var v = ["abcdefghijklmnopqrstuvwxyz"]
+    g(first(v), v)

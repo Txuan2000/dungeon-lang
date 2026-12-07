@@ -1,0 +1,14 @@
+# expect-error-line: 13
+# hint: duyệt theo chỉ số
+# let-bound nested ref call keeps the root frozen
+fn second(xs: list[str]) -> ref list[str]:
+    return xs
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn main():
+    var v = ["abcdefghijklmnopqrstuvwxyz"]
+    let a = first(second(v))
+    v.push("x")
+    print(a)

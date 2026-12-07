@@ -1,0 +1,20 @@
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn g(a: str, xs: inout list[str]):
+    xs.push(a)
+
+fn show(v: list[str]):
+    let x = first(v)
+    print(x)
+
+fn main():
+    var v = ["abc"]
+    var w = ["xyz"]
+    g(first(v), w)
+    print(w.len())
+    show(v)
+    v.push("def")
+    print(v.len())
+    g(first(w), v)
+    print(v.len())

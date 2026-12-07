@@ -54,7 +54,7 @@ lên gốc R (chính nó là inout, hoặc trong biểu thức con có lời g�
 j≠i nào được là place mượn non-Copy có gốc R hoặc cũng inout R. Đối số Copy được tính ra giá trị
 trước nên không xung đột (`xs.push(xs.len())` hợp lệ).
 **Đóng băng.** Trong thân `for x in <place gốc R>`, R bị đóng băng: mọi gán/`inout`/method
-`inout self` lên R là lỗi. Trong nhánh `match <place gốc R>` có binding non-Copy, R bị đóng băng.
+`inout self` lên R là lỗi. Trong nhánh `match <place gốc R>` có binding non-Copy, R bị đóng băng. Kết quả của lời gọi `-> ref` (kể cả lồng nhau hay dạng method) là mượn gốc của đối số nguồn: dùng nó làm đối số mượn cạnh một `inout` cùng gốc (`g(first(v), v)`, `v.push_from(v.first())`) là lỗi như `g(v[0], v)`.
 
 **ref struct.** Không được là kiểu field của struct/enum thường, không là phần tử `list`, không là
 đối số generic. (Không cần phân tích lifetime vì runtime str là view có refcount.)
@@ -972,7 +972,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   trả giá trị `R` (kể cả các `task.Task` do `g.spawn` trả về). `g.spawn(t: task.Task[T]) -> task.Task[T]` đăng ký task
   vào nhóm; sau khi thân chạy xong, `await task.group` đợi **mọi** task đã đăng ký (cả task do con đăng ký thêm vào cùng
   `g`) mới trả `R`. Task con không sống lâu hơn nhóm. `g` truyền được cho `async fn` (đệ quy qua spawn). Kết quả của con
-  lấy bằng `await h` với handle `h` đã trả ra ngoài (đã xong, không đợi). `task.group` bắt buộc `await` ngay.
+  lấy bằng `await h` với handle `h` đã trả ra ngoài (đã xong, không đợi). `task.group` bắt buộc `await` ngay. `g` giống `thread.Scope`: chỉ dùng làm receiver của `g.spawn(..)` ngay trong thân lambda; trả ra, lưu, hoặc bắt vào closure khác là lỗi biên dịch.
 - `await h` trên biến mượn (biến của `for h in list`) đợi một bản chia sẻ của cùng future: giá trị lấy một lần.
 - Lỗi (tiếng Việt, `tests/fail/a55_*`): `await` ngoài `async fn`; kết quả `task.Task` của lời gọi bị bỏ đi (`work()` đứng
   một mình = **lỗi**, không chỉ cảnh báo); gọi `async fn` trong hàm thường; `task.group` không `await`; `await` giá trị
