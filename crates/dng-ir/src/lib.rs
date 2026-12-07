@@ -390,6 +390,10 @@ pub enum Builtin {
     GroupSpawn,
     /// `(ms: int) -> Receiver[u8]`: a future that completes (value 0) after `ms` milliseconds.
     Sleep,
+    /// `() -> bool`: the current task was cancelled (a sibling in its group panicked). The front end
+    /// emits `if Cancelled() { <the drops of a `return`>; return }` right after every `Await` /
+    /// `TaskGroup`; `asynclower` resumes a cancelled task past its suspension point without a value.
+    Cancelled,
     // ---- produced by `asynclower` only (the stackful-free executor interface)
     /// `(poll: Clo([], bool)) -> unit`: create a task running `poll` (returns true when finished,
     /// false after registering what it waits for), take ownership of it and poll it once now.

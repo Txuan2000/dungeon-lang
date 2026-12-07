@@ -978,10 +978,15 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   một mình = **lỗi**, không chỉ cảnh báo); gọi `async fn` trong hàm thường; `task.group` không `await`; `await` giá trị
   không phải `task.Task`; `inout`/`fn` mượn trong tham số async; đối số kiểu không `Send` trong `g.spawn(f(args))`
   (cùng `not_send` như `thread.scope`: `ptr`, `ref struct`, `fn` mượn, `thread.Scope`/`JoinHandle`).
-- **Panic**: không có unwinding (mọi panic của Dungeon kết thúc tiến trình, mã 101) nên panic trong task con in thông điệp +
-  vị trí + backtrace rồi thoát ngay, các task khác không chạy tiếp. Đây là bản đơn giản hoá của "panic lan tới nơi `await`
-  group sau khi hủy/đợi các con khác". Trên JS, panic là promise bị reject mang `PANIC`: lan lên qua các `await` tới `main`;
-  task rời rạc bị bắt bởi `unhandledRejection` (cũng thoát 101).
+- **Panic và hủy lan truyền**: ngôn ngữ không có cách bắt panic (mọi panic kết thúc tiến trình, mã 101). Panic trong con của
+  `task.group` **hủy nhóm**: các con còn lại bị hủy tại điểm treo kế tiếp (không chạy thêm mã người dùng nào; khung của
+  chúng được dọn, mọi giá trị chúng sở hữu được giải phóng, nhóm con của chúng được hủy trước), rồi panic (cùng thông điệp +
+  vị trí + backtrace của con) được ném lại ở nơi `await task.group`, và cứ thế lên các nhóm bao ngoài (nếu nơi đó lại là con
+  của một nhóm). Vì không bắt được panic, "ném lại" = kết thúc tiến trình với mã 101. Panic ở `main` hoặc task rời rạc giữ
+  nguyên hành vi cũ (chỉ hủy các nhóm mà chính task đó đang nằm trong). Thông điệp được in **trước** khi hủy; không còn
+  đầu ra nào sau nó. Trên JS: `panic()`/`os.exit` đặt cờ `ABORT`; task đang treo thấy cờ sau `await` (`Cancelled`) và
+  `return` ngay; panic là promise bị reject mang `PANIC`, lan lên qua `await` tới `main`, task rời rạc bị bắt bởi
+  `unhandledRejection` (cũng thoát 101).
 - Backtrace trong task: là hàm async đang panic + (khi chạy lần đầu) chuỗi gọi đồng bộ; sau một lần `await` task được
   executor gọi lại nên chuỗi cha không còn (`trong f` / `gọi từ main`). JS: hàm async không có frame backtrace (vị trí
   `tại file:dòng:cột` vẫn có).
@@ -989,7 +994,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 ### IR (hợp đồng) và `dng_ir::asynclower`
 - Một future là `Receiver[T]` (kết quả `()` đi qua `Receiver[u8]` mang số 0). Hàm async: câu lệnh **đầu tiên** là
   `Builtin::AsyncFn(unit: bool)`, `Func.ret = Receiver[T]` còn toán hạng `Return` có kiểu `T`
-  (`dng_ir::validate::async_out`). Builtin mới trước lowering: `Await`, `TaskGroup`, `GroupSpawn`, `Sleep`; sau lowering
+  (`dng_ir::validate::async_out`). Builtin mới trước lowering: `Await`, `TaskGroup`, `GroupSpawn`, `Sleep`, `Cancelled` (`() -> bool`: task hiện tại bị hủy); sau lowering
   (chỉ do `asynclower` sinh): `TaskSpawn`, `TaskWait`, `TaskYield`, `GroupNew/Wait/End`, `RunLoop`. Không có kiểu IR mới
   (`Group` dùng `Ty::Scope`), `Func`/`Program` không thêm trường (test cũ giữ nguyên).
 - Backend JS **không** chạy `asynclower`: hàm async -> `async function`, `Await` -> `await`, `Sleep` -> `setTimeout`
@@ -999,6 +1004,12 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   là *mọi local của thân* — tham số chuyển vào, còn lại khởi tạo bằng `Zero`, hoặc trỏ vào một local giả nếu là `Ref` — rồi
   `TaskSpawn` chạy lần poll đầu và `return rx`) và thêm hàm **poll** (không tham số, trả `bool`: true = xong). Khung của
   task = môi trường của closure: poll thấy mỗi local `Li` là `Deref(Li)`; hết bộ nhớ khi task xong (closure bị drop).
+- Hủy: ngay sau mỗi `Await`/`TaskGroup` front end phát `if Cancelled() { <các Drop như một `return`>; return Zero }` (hàm
+  `suspend`/`cancel_check` trong `lower.rs`; temp kết quả được `Drop` tường minh rồi mới đăng ký). Task bị hủy được poll lại
+  ở điểm treo với cờ hủy: khối b của `await` (`asynclower`) bỏ qua `ChannelTryRecv`, `Zero` kết quả, `Drop` future và nhảy
+  tới khối nối tiếp, nơi đoạn kiểm tra trên dọn mọi thứ task còn sở hữu rồi hoàn tất như `return`. (Không thể drop cả
+  khung: temp đã bị move không được zero nên sẽ drop đôi.) Khung của poll đặt `Sender` kết quả **đầu tiên** (`env[0]`) để
+  runtime biết future nào thuộc task nào.
 - Thân poll: `loop { if state==0 {..} if state==1 {..} ... panic }`. Chỉ câu lệnh **chứa điểm treo** (`Await`,
   `TaskGroup`, kể cả lồng trong `If`/`Loop`/`Switch`) bị tách khối; còn lại sao chép nguyên (đã đổi place), `Break`/
   `Continue` của vòng bị tách thành goto (`state = k; continue`), `Return` thành dãy hoàn tất (gửi kết quả vào kênh, ghi
@@ -1008,13 +1019,26 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   khối b `ChannelTryRecv`, có giá trị thì đi tiếp, không thì chờ lại. `await task.group`: tạo nhóm, gọi thân, nhường một
   lần (`TaskYield`), rồi `GroupWait` đến khi `pending == 0`.
 - shortcut: mọi local nằm trong khung heap (không phân tích sống/chết) — bộ nhớ mỗi task ~ tổng kích thước local; 10 000 task
-  ngủ chung ~10 MB (`crates/dng/tests/async_tasks.rs`). Một biến `fn` mượn (closure không thoát) được tạo trước một `await`
-  rồi dùng sau đó sẽ trỏ vào stack đã mất (checker chỉ cho `fn` mượn làm đối số trực tiếp nên chỉ gặp khi đối số `fn` đứng
-  trước một `await` trong cùng danh sách đối số) — nợ.
+  ngủ chung ~10 MB (`crates/dng/tests/async_tasks.rs`).
+- **Giá trị mượn qua điểm treo** (đã sửa): mọi local (kể cả temp của danh sách đối số) nằm trong khung heap nên `ref`/
+  temp mượn sống qua `await`. Ca duy nhất trỏ ra ngoài khung là **môi trường của closure mượn** (`Rvalue::Closure`, ví dụ
+  `f(fn(x): x + k, await g())`): giá trị `fn` nằm trong khung nhưng mảng môi trường của nó nằm trên stack C của lần poll đã
+  kết thúc. Các capture của nó là con trỏ vào khung (vẫn hợp lệ), nên `asynclower` dựng lại mọi `Closure` có capture ở đầu
+  mỗi vòng của poll (`closure_sites`) — mỗi lần vào lại (sau điểm treo hay goto) môi trường được tạo lại trên stack hiện tại
+  trước khi dùng. Không có trường hợp nào bị từ chối. Test: `tests/run/a55_async_borrowed_fn`.
 
 ### Runtime C (`dng_rt.h`, dưới `DNG_THREADS`)
-- future = `dng_chan` (kênh có sẵn: drop glue theo kiểu, đếm tham chiếu) thêm `waiter` (task cần đánh thức) và `group`
-  (nhóm cần báo khi gửi). `dng_chan_send` đánh thức/báo sau khi gửi.
+- future = `dng_chan` (kênh có sẵn: drop glue theo kiểu, đếm tham chiếu) thêm `waiter` (task cần đánh thức), `group`
+  (nhóm cần báo khi gửi) và `task` (task chưa xong sẽ gửi giá trị; `dng_task_spawn` đọc `Sender` ở `env[0]`).
+  `dng_chan_send` đánh thức/báo sau khi gửi.
+- Hủy: `dng_task` có `grp` (nhóm mà nó là con, trong danh sách `children` của nhóm), `groups` (nhóm nó đang sở hữu khi
+  `await task.group`), `parent` (task gọi nó trong lần poll đầu eager), `waiting` (future đang treo), `cancelled`.
+  `dng_panic_at` (khi không có handler callback/Python) in thông điệp rồi gọi `dng_task_cancel_on_panic`: đánh dấu chuỗi
+  từ task panic đi lên (`grp->owner`, hoặc `parent` nếu còn trong lần poll eager), với mỗi task trên chuỗi poll cưỡng bức
+  mọi con chưa đánh dấu của các nhóm nó sở hữu với `cancelled = true` (đệ quy: nhóm con và task được `await` trực tiếp
+  trước), bỏ hàng đợi sẵn sàng, xả timer còn lại, rồi `exit(101)`. Task trên chuỗi (task panic và các nơi đang đợi nhóm)
+  không bị chạm tới. Build `DNG_ALLOC_CHECK` in thêm `dng: live allocations after cancel: N` (test dùng để chứng minh
+  khung bị hủy không rò).
 - Executor một thread: hàng đợi sẵn sàng FIFO (`dng_task_wake`), `dng_task_spawn(clo, poll)` poll ngay lần đầu,
   `dng_run_loop(rx)` chạy tới khi `rx` có giá trị. Timer: heap nhị phân theo (hạn, thứ tự tạo); `dng_task_sleep(ms)`
   trả kênh; tới hạn thì gửi 0 và drop sender. **Xác định**: mỗi lần chỉ bắn một timer tới hạn rồi chạy hết hàng đợi sẵn
@@ -1053,13 +1077,16 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   đã bắt đầu kết nối; JS `write` không có backpressure; Windows < 10 build 19041: `WSAPoll` không báo lỗi connect.
 
 ### Giới hạn / nợ
-- Không hủy lan truyền (task con không bị hủy khi anh em panic: cả tiến trình thoát); không epoll/kqueue/IOCP, không DNS
+- Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
+  nhóm của nó) và task rời rạc không thuộc nhóm không được dọn khung; không epoll/kqueue/IOCP, không DNS
   bất đồng bộ; không async closure/trait; không `task.run` (chỉ `async fn main`); `std.thread` + async không trộn được
   (kênh của thread không đánh thức executor).
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
-- Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy), `tests/panic/a55_*`, `tests/fail/a55_*`,
-  `crates/dng-front/tests/async_ir.rs`, `crates/dng/tests/async_tasks.rs` (10 000 task), `clif_diff` (C = Cranelift).
+- Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`
+  (panic con hủy anh em, nhóm lồng, panic eager), `tests/fail/a55_*`, `crates/dng-front/tests/async_ir.rs`,
+  `crates/dng/tests/async_tasks.rs` (10 000 task), `crates/dng/tests/async_cancel.rs` (khung bị hủy được giải phóng, đếm
+  allocation), `clif_diff` (C = Cranelift).
 
 ## LSP giai đoạn 5: member completion, references, rename, definition (06/12/2026)
 

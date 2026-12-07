@@ -1,0 +1,26 @@
+# expect-panic: lỗi sâu trong nhóm lồng
+import std.task
+
+async fn tick(name: str, ms: int):
+    await task.sleep_ms(ms)
+    print(f"{name} runs after the panic")
+
+async fn deep() -> int:
+    await task.sleep_ms(10)
+    panic("lỗi sâu trong nhóm lồng")
+
+async fn inner() -> int:
+    await task.group(fn(g):
+        g.spawn(tick("inner-sibling", 80))
+        g.spawn(deep())
+    )
+    print("inner continues after the panic")
+    return 1
+
+async fn main():
+    await task.group(fn(g):
+        g.spawn(tick("outer-sibling", 60))
+        g.spawn(inner())
+        g.spawn(tick("outer-late", 120))
+    )
+    print("không bao giờ tới đây")

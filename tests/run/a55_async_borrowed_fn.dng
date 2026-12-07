@@ -1,0 +1,30 @@
+import std.task
+
+fn apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+fn apply2(f: fn(int) -> int, g: fn(int) -> int, x: int) -> int:
+    return g(f(x))
+
+fn sum_with(xs: list[int], tag: str, n: int) -> int:
+    var t = n + tag.len()
+    for x in xs:
+        t += x
+    return t
+
+async fn slow(n: int) -> int:
+    await task.sleep_ms(5)
+    return n
+
+async fn main():
+    let k = 10
+    let s = "ab"
+    # the lambda is built before the `await` that follows it in the same argument list
+    print(apply(fn(x): x + k + s.len(), await slow(5)))
+    print(apply2(fn(x): x * 2, fn(x): x + k, await slow(3)))
+    var total = 0
+    for i in range(0, 3):
+        total += apply(fn(x): x * k, await slow(i + 1))
+    print(total)
+    # borrowed temporaries (`list`/`str` parameters) before an `await` live in the frame too
+    print(sum_with([1, 2, await slow(4)], "x" + s, await slow(1)))

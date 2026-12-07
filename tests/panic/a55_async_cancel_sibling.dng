@@ -1,0 +1,19 @@
+# expect-panic: con bị lỗi giữa chừng
+import std.task
+
+async fn slow(id: int) -> int:
+    await task.sleep_ms(100)
+    print(f"slow {id} runs after the panic")
+    return id
+
+async fn broken() -> int:
+    await task.sleep_ms(20)
+    panic("con bị lỗi giữa chừng")
+
+async fn main():
+    await task.group(fn(g):
+        g.spawn(slow(1))
+        g.spawn(broken())
+        g.spawn(slow(2))
+    )
+    print("không bao giờ tới đây")

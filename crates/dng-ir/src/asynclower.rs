@@ -440,6 +440,24 @@ impl<'a> Lw<'a> {
         ));
         self.push(Stmt::Return(Some(Operand::Const(Const::Bool(false)))));
         self.enter(b, true);
+        // cancelled: resume past the await without a value (`dst` zeroed, so dropping it is safe)
+        let mut cancel = vec![];
+        if let Some(d) = dst.filter(|_| *t != Ty::Unit) {
+            cancel.push(Stmt::Assign(self.rp(d), Rvalue::Zero(t.clone())));
+        }
+        cancel.push(Stmt::Drop(Self::sp(h)));
+        cancel.push(Stmt::Assign(Self::sp(h), Rvalue::Zero(rty.clone())));
+        cancel.extend(self.goto(r));
+        let cx = self.tmp("cancelled", Ty::Bool);
+        self.push(Stmt::Assign(
+            lcl(cx),
+            Rvalue::Builtin(Builtin::Cancelled, vec![], Ty::Bool),
+        ));
+        self.push(Stmt::If {
+            cond: cp(lcl(cx)),
+            then: cancel,
+            els: vec![],
+        });
         let opt = self.option_of(&elem);
         let o = self.tmp("o", Ty::Adt(opt));
         self.push(Stmt::Assign(
@@ -523,6 +541,29 @@ impl<'a> Lw<'a> {
     }
 }
 
+/// The `Closure` assignments of `stmts` (rewritten onto the frame), in order.
+fn closure_sites(stmts: &[Stmt], lw: &Lw, out: &mut Vec<Stmt>) {
+    for s in stmts {
+        match s {
+            Stmt::Assign(p @ Place::Local(_), r @ Rvalue::Closure(_, caps)) if !caps.is_empty() => {
+                out.push(Stmt::Assign(lw.rp(p), lw.rr(r)))
+            }
+            Stmt::If { then, els, .. } => {
+                closure_sites(then, lw, out);
+                closure_sites(els, lw, out);
+            }
+            Stmt::Loop(b) => closure_sites(b, lw, out),
+            Stmt::Switch { cases, default, .. } => {
+                for (_, b) in cases {
+                    closure_sites(b, lw, out);
+                }
+                closure_sites(default, lw, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn setloc(l: &str) -> Stmt {
     Stmt::Eval(Rvalue::Builtin(
         Builtin::SetLoc,
@@ -588,7 +629,10 @@ fn lower_one(p: &mut Program, fid: FuncId) {
     // dispatch loop
     let cond = lw.tmp("is_state", Ty::Bool);
     lw.cond = Some(cond);
+    // A borrowed closure's environment lives on the C stack of the poll call, which is gone after a
+    // suspension; its captures are pointers into the frame, so rebuild every one on each (re)entry.
     let mut body = vec![];
+    closure_sites(&orig.body[1..], &lw, &mut body);
     let blocks = std::mem::take(&mut lw.blocks);
     for (k, b) in blocks.into_iter().enumerate() {
         body.push(Stmt::Assign(
@@ -608,6 +652,11 @@ fn lower_one(p: &mut Program, fid: FuncId) {
     )));
     let env = lw.env.clone();
     let tx_pos = env.iter().position(|&e| e == lw.tx).unwrap();
+    // The frame's capture order puts the result `Sender` first: the runtime finds the future of a task
+    // there (`dng_task_spawn`) to cancel a group's children when one of them panics.
+    let mut order: Vec<usize> = (0..env.len()).collect(); // frame positions
+    order.remove(tx_pos);
+    order.insert(0, tx_pos);
     let env_tys: Vec<Ty> = env
         .iter()
         .map(|&e| match &lw.locals[e].ty {
@@ -624,7 +673,7 @@ fn lower_one(p: &mut Program, fid: FuncId) {
         extern_c: None,
         c_abi: false,
         c_varargs: false,
-        captures: env,
+        captures: order.iter().map(|&j| env[j]).collect(),
     };
     let tup = find_or_add(
         &mut p.types,
@@ -699,7 +748,7 @@ fn lower_one(p: &mut Program, fid: FuncId) {
     ));
     body.push(Stmt::Assign(
         lcl(clo_l),
-        Rvalue::CloNew(poll_id, (0..m).map(|j| cp(lcl(j))).collect()),
+        Rvalue::CloNew(poll_id, order.iter().map(|&j| cp(lcl(j))).collect()),
     ));
     body.push(Stmt::Eval(Rvalue::Builtin(
         Builtin::TaskSpawn,
