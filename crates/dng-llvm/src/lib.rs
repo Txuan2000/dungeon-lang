@@ -1535,8 +1535,10 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
     let p = cg.p;
     let f = &p.funcs[fid];
     let (ret, ps) = cg.user_sig(f);
+    // `align 32`: LLVM IR defaults to 16; small call/ret-bound functions (fib) ran ~10% slower when
+    // straddling a 32B fetch window, the C path happens to land aligned. Measured: 32 == 64 > 16.
     let header = format!(
-        "define {}{ret} @{}({}) #0 {{\nentry:\n",
+        "define {}{ret} @{}({}) #0 align 32 {{\nentry:\n",
         if cg.cbs[fid] { "" } else { "internal " },
         cg.fname(fid),
         ps.iter()
