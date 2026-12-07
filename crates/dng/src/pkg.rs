@@ -412,14 +412,12 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    fn tmp(name: &str) -> PathBuf {
-        let d = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join(format!("pkgunit_{name}_{}", std::process::id()));
-        fs::create_dir_all(&d).unwrap();
-        d
+    #[path = "../../../tests/common/mod.rs"]
+    mod common;
+
+    /// `<temp>/pkgunit_<name>_<pid>`, unsealed and removed when dropped.
+    fn tmp(name: &str) -> common::TmpDir {
+        common::TmpDir::new(&std::env::temp_dir(), "pkgunit_", name)
     }
 
     fn tar_gz(files: &[(&str, &str)]) -> Vec<u8> {

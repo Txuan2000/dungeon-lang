@@ -3,6 +3,8 @@
 //! Native steps are skipped without zig. No test touches the network: git packages come from a
 //! cache pre-seeded under a private HOME (the download path has unit tests in src/pkg.rs).
 
+mod common;
+
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
@@ -22,13 +24,9 @@ fn zig_installed() -> bool {
         .unwrap_or(false)
 }
 
-/// Fresh dir `target/tmp/pkg_<name>_<pid>` (previous runs of other pids are left alone).
-fn sandbox(name: &str) -> PathBuf {
-    let d =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pkg_{name}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+/// Fresh dir `<temp>/pkg_<name>_<pid>`, unsealed and removed when dropped.
+fn sandbox(name: &str) -> common::TmpDir {
+    common::TmpDir::new(&std::env::temp_dir(), "pkg_", name)
 }
 
 fn put(root: &Path, files: &[(&str, &str)]) {
@@ -350,7 +348,7 @@ fn tree_hash(files: &[(&str, &str)]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn git_project(name: &str, seed: bool) -> (PathBuf, PathBuf, String) {
+fn git_project(name: &str, seed: bool) -> (PathBuf, PathBuf, String, common::TmpDir) {
     let d = sandbox(name);
     let home = d.join("home");
     let sha = "ab".repeat(32);
@@ -378,12 +376,12 @@ fn git_project(name: &str, seed: bool) -> (PathBuf, PathBuf, String) {
         put(&cache, PKG_FILES);
         std::fs::write(cache.join(".dng-tree-sha256"), tree_hash(PKG_FILES)).unwrap();
     }
-    (d.join("app"), home, sha)
+    (d.join("app"), home, sha, d)
 }
 
 #[test]
 fn git_dep_from_cache_verified_against_the_lock() {
-    let (app, home, sha) = git_project("git_ok", true);
+    let (app, home, sha, _tmp) = git_project("git_ok", true);
     let envs = [("USERPROFILE", home.as_path()), ("HOME", home.as_path())];
     let o = dng_in(&app, &["check"], &envs);
     assert!(o.status.success(), "{}", out(&o));
@@ -404,7 +402,7 @@ fn git_dep_from_cache_verified_against_the_lock() {
 fn git_dep_offline_lsp_never_downloads() {
     // not cached: the LSP must report it, not fetch it (a fetch would fail on https here anyway,
     // but the message proves the offline path ran)
-    let (app, home, _) = git_project("git_lsp", false);
+    let (app, home, _, _tmp) = git_project("git_lsp", false);
     let file = app.join("src/main.dng");
     let src = std::fs::read_to_string(&file).unwrap();
     let diags = lsp_diagnostics(&app, &file, &src, &home);
