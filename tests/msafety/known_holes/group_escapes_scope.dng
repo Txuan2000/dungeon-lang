@@ -1,0 +1,17 @@
+# HOLE (structured concurrency): a `task.Group` can be returned out of `task.group(...)` and spawned on after the
+# group has finished. DESIGN.md: "Task con không sống lâu hơn nhóm". Expected: compile error (like
+# `thread.Scope` / `thread.JoinHandle` escaping). Actual: compiles and prints 15; no crash observed, but the
+# group's lifetime invariant is not enforced.
+import std.task
+
+async fn slow(n: int) -> int:
+    await task.sleep_ms(50)
+    return n
+
+async fn main():
+    let g = await task.group(fn(g):
+        return g
+    )
+    let t = g.spawn(slow(7))
+    let u = g.spawn(slow(8))
+    print(await t + await u)

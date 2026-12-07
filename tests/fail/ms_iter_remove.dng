@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: đóng băng
+fn main():
+    var xs = [1, 2, 3]
+    for x in xs:
+        if x == 2:
+            xs.remove(0)

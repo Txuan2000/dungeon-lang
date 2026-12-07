@@ -1,0 +1,6 @@
+# expect-error-line: 6
+# hint: đóng băng
+fn main():
+    var xs = ["a", "b"]
+    for x in xs:
+        xs[0] = "z"

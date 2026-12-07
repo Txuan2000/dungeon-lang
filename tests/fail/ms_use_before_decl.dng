@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: chưa xác định
+fn main():
+    print(y)
+    let y = 1

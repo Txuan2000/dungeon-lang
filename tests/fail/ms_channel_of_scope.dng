@@ -1,0 +1,9 @@
+# expect-error-line: 7
+# hint: không thỏa `Send`
+import std.thread
+
+fn main():
+    thread.scope(fn(s):
+        let (tx, rx) = thread.channel[thread.Scope]()
+        tx.send(s)
+    )

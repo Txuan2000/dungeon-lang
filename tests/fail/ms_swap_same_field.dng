@@ -1,0 +1,15 @@
+# expect-error-line: 14
+# hint: mượn sửa
+struct P:
+    a: int
+    b: int
+
+fn swap(a: inout int, b: inout int):
+    let t = a
+    a = b
+    b = t
+
+fn main():
+    var p = P(a=1, b=2)
+    swap(p.a, p.a)
+    swap(p.a, p.b)

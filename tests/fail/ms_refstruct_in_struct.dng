@@ -1,0 +1,10 @@
+# expect-error-line: 7
+# hint: ref struct
+ref struct View:
+    text: str
+
+struct Holder:
+    v: View
+
+fn main():
+    print("x")

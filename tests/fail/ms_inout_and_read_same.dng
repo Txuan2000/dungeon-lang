@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: mượn sửa
+fn f(a: inout list[int], b: list[int]):
+    a.push(b.len())
+
+fn main():
+    var xs = [1]
+    f(xs, xs)

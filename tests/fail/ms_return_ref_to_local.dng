@@ -1,0 +1,8 @@
+# expect-error-line: 3
+# hint: trả `ref` phải có đúng một tham số
+fn dangle() -> ref int:
+    let x = 5
+    return x
+
+fn main():
+    print(dangle())

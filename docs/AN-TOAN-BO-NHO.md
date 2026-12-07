@@ -1,0 +1,135 @@
+# An toàn bộ nhớ: Dungeon so với Rust
+
+Báo cáo cho người đã biết Rust. Phạm vi: các lớp lỗi mà borrow checker và hệ kiểu của Rust chặn, Dungeon
+chặn (hoặc làm cho không thể xảy ra) bằng cách nào, và chỗ nào còn hở. Mọi khẳng định bên dưới có một
+chương trình trong `tests/`; các chỗ hở nằm trong `tests/msafety/known_holes/` (không chạy bởi `run_all.sh`).
+
+## 1. Mô hình trong một trang
+
+- **Giá trị, không phải tham chiếu (mutable value semantics, như Hylo/Swift).** Gán, đưa vào list/field, bắt
+  vào closure, gửi qua channel, truyền cho `async fn` đều cho một **bản sao độc lập về ngữ nghĩa**. Không có
+  `&T`/`&mut T` lưu được, không có lifetime trong cú pháp. Bản sao thật sự (clone sâu, refcount của `str`, COW
+  nội bộ) là việc của runtime; người dùng chỉ thấy giá trị.
+- **Mượn chỉ tồn tại ở biên hàm.** Tham số mặc định = mượn đọc; `inout` = mượn sửa (cần place gốc `var`);
+  `owned` = nhận quyền sở hữu (biến cục bộ nguyên vẹn bị **move**, dùng lại là lỗi biên dịch). Mượn không
+  lưu vào biến, field hay list được, ngoại trừ hai cửa hẹp: biến binding của `for`/`match` (mượn vào place
+  được duyệt) và kết quả `-> ref T`.
+- **Hai quy tắc kiểm tra tĩnh thay cho borrow checker** (`crates/dng-front/src/check.rs`):
+  *độc quyền (S1)* trong một lời gọi, và *đóng băng* gốc R khi có binding mượn vào R còn sống (thân `for x in R`,
+  nhánh `match R`, biến giữ kết quả `-> ref` của R). Đóng băng = không gán/`inout`/gọi method `inout self` lên R.
+  Phân tích theo khối, không có lifetime suy diễn, nên **bảo thủ nhưng đơn giản**.
+- **Move** theo luồng điều khiển: nhánh, vòng lặp, `owned self`, `tx.send(v)`. Không có biến chưa khởi tạo
+  (`let x` bắt buộc có `= giá trị`). `ref struct` (view có refcount) không làm field/phần tử list/đối số generic.
+- **Thread/async**: `thread.scope` (không có `spawn` tách rời), `Send`/`Sync` ngầm (không thỏa nếu chứa
+  `ptr[T]`, `ref struct`, `thread.Scope`, `JoinHandle`, `fn` mượn), biến bắt chỉ đọc, `JoinHandle`/`Scope` không
+  thoát khỏi scope, tham số `async fn` nhận theo giá trị.
+- **Ranh giới tin cậy**: `ptr[T]` chỉ đọc/ghi trong `unsafe:`; hàm C gọi qua `@safe` hoặc trong `unsafe:`;
+  số học có kiểm tra tràn, mọi truy cập list/str có kiểm tra biên (panic, exit 101, có backtrace).
+
+## 2. Bảng đối chiếu
+
+Cột "Dungeon": **R** = bị từ chối khi biên dịch, **C** = bất khả thi do cấu trúc (thành bản sao), **P** =
+panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `tests/`.
+
+| Lớp lỗi | Rust | Dungeon | Cơ chế | Test |
+|---|---|---|---|---|
+| Dùng sau move (cơ bản) | E0382 | R | luồng move | `fail/01_use_after_move` |
+| Move có điều kiện | E0382 | R | move hợp nhất theo nhánh | `fail/ms_move_conditional` |
+| Move trong vòng lặp | E0382 | R | biến ngoài vòng bị move | `fail/ms_move_in_loop` |
+| `owned self` rồi dùng lại | E0382 | R | như trên | `fail/ms_move_owned_self` |
+| Dùng sau khi gửi qua channel | E0382 | R | `send(owned)` | `fail/ms_move_after_send` |
+| Trả tham chiếu tới biến cục bộ | E0106/E0515 | R | `-> ref` phải gắn với đúng một tham số mượn | `fail/ms_return_ref_to_local` |
+| Tham chiếu sống lâu hơn chủ (giữ `-> ref` rồi sửa chủ) | E0502/E0505 | R | đóng băng gốc | `fail/38_ref_result_freezes_argument`, `fail/ms_hold_ref_then_push`, `fail/ms_ref_then_reassign_owner`, `fail/ms_ref_method_then_mutate_field`, `fail/ms_ref_of_inout_param_then_push` |
+| Lưu ref vào struct sống lâu hơn | E0597 | R | `ref struct` không là field/phần tử/generic | `fail/08_ref_struct_in_list`, `fail/ms_refstruct_in_struct` |
+| Mượn bị buộc phải sống lâu qua giá trị | lifetime | C | không có mượn lưu được; closure/struct/list nhận bản sao | `run/ms_value_copies` |
+| Vô hiệu iterator: `push` khi duyệt | E0502 | R | đóng băng thân `for` | `fail/09_push_while_iterating` |
+| Vô hiệu iterator: `remove`/`clear`/gán phần tử/dict | E0502 | R | như trên | `fail/ms_iter_remove`, `ms_iter_clear`, `ms_iter_assign_element`, `ms_iter_dict_remove` |
+| Duyệt bản sao rồi sửa gốc; `d.keys()` rồi `remove` | (cần clone) | C | giá trị / `keys()` là list mới | `run/ms_value_copies` |
+| Hai `inout` cùng giá trị | E0499 | R | S1 | `fail/ms_two_inout_same` |
+| `inout` + đọc cùng giá trị | E0502 | R | S1 | `fail/ms_inout_and_read_same` |
+| `swap(a, a)`, `swap(p.a, p.a)` | E0499 | R | S1 (gốc `p` trùng) | `fail/ms_swap_same_var`, `fail/ms_swap_same_field` |
+| `xs.extend(xs)` | E0502 | R | S1 (receiver `inout` + đối số) | `fail/ms_extend_self` |
+| `xs.push(xs[0])` | E0502 | C | đối số `owned` được sao chép trước khi gọi | `run/ms_value_copies` |
+| `-> ref` làm đối số cạnh `inout` cùng gốc | E0502 | **H** | S1 không nhìn lời gọi `-> ref` | `msafety/known_holes/ref_arg_then_inout`, `ref_arg_inout_self` |
+| Double free | (không thể ở safe Rust) | C | sở hữu duy nhất + move; bản sao không chia sẻ cấu trúc nào quan sát được | `run/ms_value_copies`, `run/26_value_semantics` |
+| Đọc biến chưa khởi tạo | E0381 | R | `let x` bắt buộc `=`; tên chưa khai báo là lỗi | `fail/ms_uninitialised_let`, `fail/ms_use_before_decl` |
+| Chỉ số ngoài biên | panic | P | kiểm biên mọi list/str/slice | `panic/02_index_out_of_range`, `09_slice_oob`, `ms_remove_out_of_range`, `ms_insert_out_of_range`, `ms_negative_index`, `ms_store_out_of_range`, `ms_nested_store_out_of_range`, `ms_slice_reversed`, `ms_str_slice_inside_char` |
+| Đọc con trỏ null | (unsafe) | P | `ptr.read()` trong `unsafe:` kiểm null | `panic/08_null_read` |
+| Tràn số | panic (debug) | P | kiểm tràn luôn bật (trừ `@unchecked`, chỉ cho số học) | `panic/01_integer_overflow` |
+| Race: chia sẻ kiểu không `Send` | E0277 | R | `Send`/`Sync` ngầm | `fail/31_send_ptr`, `fail/50_spawn_nonsend_closure`, `fail/l2b_send_*`, `fail/ms_channel_of_scope`, `fail/ms_channel_of_ref_struct` |
+| Race: thread sửa biến bắt | E0596/E0373 | R | biến bắt chỉ đọc | `fail/53_mutate_capture_stored`, `fail/ms_spawn_mutates_capture`, `fail/ms_spawn_pushes_capture` |
+| Thread vay biến khai báo bên trong scope | E0373 | R | biến phải khai báo ngoài `thread.scope` | `fail/30_spawn_inner_var` |
+| `Scope`/`JoinHandle` thoát khỏi scope | E0597 | R | chỉ dùng làm receiver của `.spawn`; không trả ra | `fail/32_scope_escape`, `fail/ms_join_handle_escapes_scope` |
+| Nhiều thread đọc chung + gửi bản sao qua channel | (Arc) | C | đọc chỉ đọc, gửi bản sao; refcount `str`/channel atomic | `run/ms_threads_shared_read`, `run/51_thread_scope`, `run/71_closure_thread` |
+| Gửi `owned` trong thread vẫn lấy mất biến bắt | (move closure) | **H** | closure bắt-mượn rồi `owned` không clone | `msafety/known_holes/thread_send_capture_stolen`, `closure_owned_capture_stolen` |
+| Closure bắt ref thoát ra ngoài | E0373/E0597 | C/R | bắt **theo giá trị**; `fn` mượn không bắt vào closure thoát | `run/70_closure_escape`, `run/ms_value_copies`, `fail/54_stored_closure_captures_fn_param`, `fail/ms_closure_captures_borrowed_fn` |
+| Closure sửa biến bắt | E0594/E0596 | R | bắt chỉ đọc | `fail/29_closure_assign_capture`, `fail/ms_closure_mutates_capture` |
+| Ref qua `await` | (Send/Pin) | C/R | tham số async nhận theo giá trị, `inout` bị cấm | `run/ms_async_by_value`, `fail/a55_async_inout_param` |
+| `Group` sống lâu hơn `task.group` | E0597 | **H** | `Group` trả ra khỏi nhóm được | `msafety/known_holes/group_escapes_scope` |
+| FFI: con trỏ thô / gọi C ngoài `unsafe:` | cần `unsafe` | R | `ptr` đọc/ghi, gọi C, đọc `union` cần `unsafe:` | `fail/23_c_call_outside_unsafe`, `24_ptr_read_outside_unsafe`, `25_unsafe_fn_without_safe`, `34_union_read_outside_unsafe` |
+| Tràn stack do đệ quy vô hạn | abort có thông báo | **H** | không có kiểm tra | `msafety/known_holes/stack_overflow` |
+
+Tổng kết các test thêm trong đợt này: **28** `fail/ms_*` (R), **3** `run/ms_*` (C, mỗi file nhiều tình huống),
+**7** `panic/ms_*` (P), **6** chương trình hở. Các test `run` chạy qua C debug (đã có UBSan), Cranelift, `--release`
+(so release==debug) và JS nếu không dùng thread; kết quả đều khớp.
+
+## 3. Dungeon bảo đảm gì, và không bảo đảm gì
+
+**Bảo đảm (với mã người dùng không có `unsafe:`/`@safe` FFI, và với điều kiện runtime + mã C sinh ra đúng):**
+không dùng sau move, không double free, không đọc biến chưa khởi tạo, không vô hiệu iterator, không giữ
+view cạnh sửa của chủ trong các dạng được kiểm tra ở bảng, không data race trên biến người dùng (biến bắt chỉ đọc,
+chia sẻ chỉ qua giá trị/channel), mọi truy cập ngoài biên là panic có vị trí.
+
+**Không bảo đảm:**
+- **Runtime C (`dng_rt.h`) và mã C do compiler sinh được tin cậy.** Không có chứng minh hình thức; kiểm tra
+  bằng test, UBSan ở build debug, và (chưa làm) audit/fuzz — xem mục 5.
+- **`unsafe:` và `@safe`**: `ptr[T]` (`as_ptr`, `offset`, `read`, `write`) và hàm C do người viết khẳng định
+  an toàn. Dangling pointer sau khi list đổi chỗ bộ nhớ là việc của người viết khối `unsafe:`.
+  Chỉ có kiểm null lúc chạy.
+- **Các lỗ đã biết** (mục 4). Hai lỗ đầu (ref-làm-đối-số) là lỗ an toàn bộ nhớ thật: đọc vùng đã giải phóng
+  mà UBSan không bắt (cần ASan).
+- Tràn stack không được chẩn đoán; `dng run` trên Windows báo exit 0 cho chương trình chết vì tràn stack.
+- Deadlock, rò rỉ (refcount vòng tròn không xảy ra vì không có chia sẻ quan sát được), và `rx.recv()`
+  chờ vĩnh viễn không nằm trong phạm vi bảo đảm (Rust cũng không bảo đảm).
+
+## 4. Các lỗ đã biết (không sửa trong đợt này; bộ phận compiler quyết định)
+
+Mỗi file có chú thích `Expected`/`Actual`; chạy `bash tests/msafety/known_holes/run_known_holes.sh target/debug/dng`.
+
+1. `ref_arg_then_inout.dng`: `g(first(v), v)` với `g(a: str, xs: inout list[str])`. S1 chỉ nhìn place, không nhìn
+   lời gọi `-> ref`; `xs.clear()` giải phóng chuỗi mà `a` còn trỏ tới. **Use-after-free** (in ra chuỗi mới).
+2. `ref_arg_inout_self.dng`: cùng lớp, dạng method `b.reset(first(b.items))` với `inout self`.
+3. `closure_owned_capture_stolen.dng`: trong closure, truyền biến bắt vào tham số `owned` lẽ ra clone (DESIGN.md)
+   nhưng thực tế move ra khỏi môi trường closure: lần gọi thứ hai thấy list rỗng. Sai ngữ nghĩa, không UB quan sát được.
+4. `thread_send_capture_stolen.dng`: cùng nguyên nhân trong thread: `tx.send(words)` làm rỗng biến `words` (`let`)
+   của hàm bao ngoài, từ thread khác. Là **data race tiềm tàng** trên biến mà mô hình nói chỉ đọc.
+5. `stack_overflow.dng`: đệ quy vô hạn chết bằng `STATUS_STACK_OVERFLOW` không thông báo, mất stdout chưa flush;
+   `dng run` trả exit 0 do `code.clamp(0, 255)` ở `crates/dng/src/main.rs` biến mã âm thành 0.
+6. `group_escapes_scope.dng`: `task.Group` trả được ra khỏi `task.group(...)` rồi `spawn` tiếp, vi phạm "task con
+   không sống lâu hơn nhóm". Chưa thấy sập, nhưng bất biến không được thực thi.
+
+Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
+vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.
+
+## 5. Chưa làm được trên Windows, để chờ Linux
+
+Theo quyết định "chỉ Windows" nên các mục sau **chưa chạy**: ThreadSanitizer cho thread/async/channel;
+AddressSanitizer (UBSan đã có ở debug nhưng không bắt use-after-free của lỗ 1–2); fuzz phần sinh mã và so kết
+quả giữa các backend; audit `dng_rt.h`; Miri-tương-đương không có. Test `ms_threads_shared_read` được viết
+dạng stress để dùng lại cho TSan/ASan.
+
+## 6. Chi phí so với Rust
+
+- **Sao chép thay cho mượn.** `let b = a`, truyền vào closure, `xs.push(xs[0])`, gửi qua channel đều sao chép
+  (nhiều trường hợp được tối ưu: move của biến cục bộ cuối cùng, `str` refcount, COW). Rust trả giá bằng
+  annotation lifetime; Dungeon trả bằng bản sao và đôi khi bằng bộ nhớ/thời gian.
+- **`-> ref` rất hẹp.** Phải có đúng một tham số mượn non-Copy; kết quả đóng băng gốc tới hết khối; chỉ đọc;
+  không trả ra khỏi hàm, không `inout`; `ref struct` chỉ chứa ref qua đường hẹp. Không biểu diễn được struct
+  chứa tham chiếu tùy ý, iterator mượn, hay view lưu lâu như `&'a [T]` của Rust. Muốn sửa phần tử trong
+  khi duyệt phải duyệt theo chỉ số.
+- **Phân tích đóng băng theo khối nên bảo thủ**: nhiều chương trình đúng bị từ chối (vd. giữ view rồi sửa
+  field không liên quan của cùng gốc), và cũng là nguồn của lỗ 1–2 vì chưa phủ mọi đường mượn.
+- **Không có chia sẻ có kiểm soát** (`Rc`/`Arc`, `Mutex`): giao tiếp thread chỉ qua channel và kết quả `join`;
+  an toàn hơn nhưng ít biểu cảm.
+- **Đổi lại**: không có lifetime trong cú pháp, thông báo lỗi ngắn, và nhiều lớp lỗi trở thành "không thể xảy ra"
+  thay vì "bị chặn".

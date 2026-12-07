@@ -1,0 +1,4 @@
+# expect-panic: ranh giới ký tự
+fn main():
+    let s = "héllo"
+    print(s.slice(0, 2))

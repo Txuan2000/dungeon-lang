@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: đóng băng
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn main():
+    var xs = ["a"]
+    let h = first(xs)
+    xs.push("b")
+    print(h)

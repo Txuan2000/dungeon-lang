@@ -1,0 +1,6 @@
+# expect-error-line: 6
+# hint: đóng băng
+fn main():
+    var d = {"a": 1}
+    for k in d:
+        d.remove(k)

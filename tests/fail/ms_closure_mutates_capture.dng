@@ -1,0 +1,7 @@
+# expect-error-line: 6
+# hint: closure chỉ được đọc
+fn main():
+    var xs = [1]
+    let f = fn():
+        xs.push(2)
+    f()
