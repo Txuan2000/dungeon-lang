@@ -16,11 +16,11 @@ fn secure_bytes(n: int) -> list[u8]:
 
 ## @internal
 @extern("dng_rng_int")
-fn rng_int(state: inout int, lo: int, hi: int) -> int
+fn rng_int_raw(state: inout int, lo: int, hi: int) -> int
 
 ## @internal
 @extern("dng_rng_float")
-fn rng_float(state: inout int) -> float
+fn rng_float_raw(state: inout int) -> float
 
 ## Bộ sinh splitmix64 tất định. KHÔNG an toàn mật mã: dùng `secure_int` / `secure_bytes` cho bí mật.
 struct Rng:
@@ -33,8 +33,8 @@ fn rng(seed: int) -> Rng:
 impl Rng:
     ## Số nguyên kế tiếp trong `[lo, hi]`.
     fn next_int(inout self, lo: int, hi: int) -> int:
-        return rng_int(self.state, lo, hi)
+        return rng_int_raw(self.state, lo, hi)
 
     ## Số thực kế tiếp trong `[0, 1)`.
     fn next_float(inout self) -> float:
-        return rng_float(self.state)
+        return rng_float_raw(self.state)

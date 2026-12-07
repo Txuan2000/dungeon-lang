@@ -86,6 +86,7 @@ Gọi hàm cũng được dùng đối số có tên.
 std → lỗi chưa hỗ trợ. `std/prelude.dng` luôn được nạp: `enum Option[T]: Some(T) None` và
 `enum Result[T, E]: Ok(T) Err(E)` (thứ tự variant là hợp đồng với IR).
 `@extern("sym")` + `fn` không thân chỉ được dùng trong std → `Func::extern_c`.
+S7/S1: shim `@extern` tên `*_raw` hoặc `__*` (tin người gọi: biên `off`, NUL cuối `args`...) chỉ gọi được từ module std; mã người dùng gọi → lỗi biên dịch "hàm nội bộ của module std" (`FnDef::is_std_private`, `check.rs`), không có trong gợi ý của LSP/`dng doc`. `@extern` có tên công khai (`math.sin`, `io.write`, `time.now_ms`...) vẫn gọi được. Hàm `## @internal` thuần Dungeon chỉ ẩn khỏi tài liệu: chúng an toàn bộ nhớ nhờ kiểm tra của chính ngôn ngữ, không bị cấm. Runtime C/JS còn kiểm đối số (`dng_net_write`/`dng_tls_write` với `off`, `dng_proc_run` với `args` thiếu NUL) như lớp phòng thủ thứ hai.
 
 `std/fs.dng`:
 ```dng

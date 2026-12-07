@@ -915,6 +915,94 @@ fn fs_read_file_extern() {
     );
 }
 
+/// S1/A4/A9: the raw entry points validate their arguments before touching the fd / `args`.
+#[test]
+fn raw_externs_check_bounds() {
+    let mut x = F::default();
+    for (n, t) in [("fd", INT), ("data", Ty::Str), ("off", INT)] {
+        x.param(n, t);
+    }
+    x.param("n", r(INT));
+    x.param("msg", r(Ty::Str));
+    let mut wr = x.done("net.write_raw", INT, vec![]);
+    wr.extern_c = Some("dng_net_write".into());
+    let mut x = F::default();
+    x.param("cmd", Ty::Str);
+    x.param("args", Ty::Str);
+    x.param("timeout", INT);
+    x.param("code", r(INT));
+    for n in ["out", "err", "msg"] {
+        x.param(n, r(Ty::Str));
+    }
+    let mut pr = x.done("process.run_raw", INT, vec![]);
+    pr.extern_c = Some("dng_proc_run".into());
+    let mut f = F::default();
+    let (n, m, o, e, code, rc, t) = (
+        f.var("n", INT),
+        f.var("msg", Ty::Str),
+        f.var("o", Ty::Str),
+        f.var("e", Ty::Str),
+        f.var("code", INT),
+        f.var("rc", INT),
+        f.var("t", Ty::Str),
+    );
+    let (rn, rm, ro, re, rcode) = (
+        f.var("rn", r(INT)),
+        f.var("rm", r(Ty::Str)),
+        f.var("ro", r(Ty::Str)),
+        f.var("re", r(Ty::Str)),
+        f.var("rcode", r(INT)),
+    );
+    let mut body = vec![
+        set(l(rn), Rvalue::Ref(l(n))),
+        set(l(rm), Rvalue::Ref(l(m))),
+        set(l(ro), Rvalue::Ref(l(o))),
+        set(l(re), Rvalue::Ref(l(e))),
+        set(l(rcode), Rvalue::Ref(l(code))),
+    ];
+    for off in [100, -1] {
+        body.push(set(
+            l(rc),
+            Rvalue::Call(1, vec![ci(-1), cs("abc"), ci(off), cp(rn), cp(rm)]),
+        ));
+        body.extend(print_fmt(
+            t,
+            vec![
+                lit("write "),
+                val(cp(rc), INT),
+                lit(" "),
+                val(cp(m), Ty::Str),
+            ],
+        ));
+    }
+    body.push(set(
+        l(rc),
+        Rvalue::Call(
+            2,
+            vec![
+                cs("no_such_cmd"),
+                cs("abc"),
+                ci(0),
+                cp(rcode),
+                cp(ro),
+                cp(re),
+                cp(rm),
+            ],
+        ),
+    ));
+    body.extend(print_fmt(t, vec![lit("run "), val(cp(rc), INT)]));
+    body.extend([Stmt::Drop(l(m)), Stmt::Drop(l(o)), Stmt::Drop(l(e))]);
+    let main = f.done("main", Ty::Unit, body);
+    ok(
+        "raw_bounds",
+        &prog(vec![], vec![main, wr, pr]),
+        "write 5 độ lệch ghi ngoài bộ đệm
+write 5 độ lệch ghi ngoài bộ đệm
+run 4
+",
+    );
+}
+
 // ---------------------------------------------------------------- dict + format specs
 
 fn dict(k: Ty, v: Ty) -> Ty {

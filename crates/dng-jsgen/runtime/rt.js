@@ -717,6 +717,7 @@ function x_dng_proc_run(cmd, packed, timeout, code, out, err, msg) {
   if (process.platform === "win32" && /\.(bat|cmd)$|[. ]$/i.test(cmd)) {
     return fail(4n, "không chạy .bat/.cmd (sẽ qua cmd.exe); gọi trực tiếp chương trình .exe");
   }
+  if (packed !== "" && !packed.endsWith("\0")) return fail(4n, "tham số thiếu NUL kết thúc"); // S1: raw entry point
   let args = packed.split("\0").slice(0, -1);
   flush();
   // a program running itself (os.exe_path() is the .js file): re-run it with this node
@@ -912,7 +913,9 @@ function x_dng_net_write(fd, data, off, n, msg) {
   const o = NET.h.get(Number(fd));
   if (!o || o.kind !== "s" || o.closed) return 3n;
   if (o.err) return net_fail(o.err, msg);
-  const b = Buffer.from(data, "utf8").subarray(Number(off));
+  const all = Buffer.from(data, "utf8");
+  if (off < 0n || off > BigInt(all.length)) { msg.o[msg.k] = "độ lệch ghi ngoài bộ đệm"; return 5n; } // S1: raw entry point
+  const b = all.subarray(Number(off));
   o.sock.write(b); // shortcut: Node buffers without limit; the C runtime blocks the task instead
   n.o[n.k] = BigInt(b.length);
   return 0n;

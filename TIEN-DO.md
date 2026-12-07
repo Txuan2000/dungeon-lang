@@ -101,7 +101,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Gói | Gói chưa dùng được `[c-deps]`, gói git chưa có `[build] script`; dep gián tiếp có script phải khai lại ở `[deps]` gốc; LSP không kiểm hash cache; file chỉ mục chưa cache; chưa `dng publish`, chữ ký Ed25519, Actions tự kiểm/tự merge, kiểm `@chủ` ↔ tài khoản GitHub | 6 |
 | LSP | Phân tích lại cả project mỗi lần tìm tham chiếu/đổi tên (chưa cache); method qua bound generic không có tham chiếu/gợi ý; chưa đổi tên module/alias `import`; kiểm "tên đã có" thận trọng; chưa inlay hint | 6 |
 | An toàn bộ nhớ | `let x = first(v)` khóa `v` tới hết khối (chặt hơn NLL của Rust); chưa ASan/TSan/fuzz (không có trên Windows: zig không link ASan, gcc WinLibs không có libasan) | Khi có Linux |
-| Runtime (audit) | `dng_net_write` không kiểm `off` và `run_raw`/`write_raw` là `@extern` gọi được từ code người dùng; `dng_proc_run` giả định `args` kết thúc bằng NUL; `dng_net_read` biến ký tự UTF-8 bị cắt giữa hai gói TCP thành U+FFFD; `dng_dremove` O(n) mỗi lần xóa; seed hash cố định (HashDoS) | 6 |
+| Runtime (audit) | `dng_net_read` biến ký tự UTF-8 bị cắt giữa hai gói TCP thành U+FFFD; `dng_dremove` O(n) mỗi lần xóa; seed hash cố định (HashDoS) | 6 |
 | Linux | Build có gói phụ thuộc không tái lập khi đổi thư mục trên Linux (test `reproducible_with_a_dep_and_panic_location_is_package_relative` hỏng trên CI Linux, đạt trên Windows) | Khi quay lại Linux |
 | CI | Chạy tay (hết phút Actions); kiểm chứng tại máy, chỉ Windows | Khi có phút |
 

@@ -135,6 +135,15 @@ pub struct TraitDef {
     pub bounds: Vec<Vec<Bound>>,
 }
 
+impl FnDef {
+    /// S7/S1: a std `@extern` shim (`*_raw`, `__*`) trusts its caller (bounds, NUL ends), so only std may call it.
+    pub fn is_std_private(&self) -> bool {
+        self.extern_c.is_some()
+            && !self.c_abi
+            && (self.name.ends_with("_raw") || self.name.starts_with("__"))
+    }
+}
+
 pub struct Globals {
     pub modules: Vec<ModuleInfo>,
     pub adts: Vec<AdtDef>,
