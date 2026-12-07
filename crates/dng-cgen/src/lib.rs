@@ -1435,13 +1435,13 @@ static PyObject* dng_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static int64_t dng_dfind_{k}(const {c}* d, {kc} key) {{ if (d->icap == 0) return -1; uint64_t m = (uint64_t)d->icap - 1; uint32_t t = (uint32_t)({} >> 32); for (uint64_t h = t & m;; h = (h + 1) & m) {{ uint64_t e = (uint64_t)d->idx[h]; if (e == 0) return -1; if ((uint32_t)(e >> 32) == t && {}) return (int64_t)(uint32_t)e - 1; }} }}",
+            "static int64_t dng_dfind_{k}(const {c}* d, {kc} key) {{ if (d->icap == 0) return -1; uint64_t m = (uint64_t)d->icap - 1; uint64_t hv = {}; uint32_t t = (uint32_t)hv; for (uint64_t h = hv >> (64 - __builtin_ctzll((uint64_t)d->icap));; h = (h + 1) & m) {{ uint64_t e = (uint64_t)d->idx[h]; if (e == 0) return -1; if ((uint32_t)(e >> 32) == t && {}) return (int64_t)(uint32_t)e - 1; }} }}",
             hash("key"),
             eq("d->keys[(uint32_t)e - 1]", "key")
         );
         let _ = writeln!(
             o,
-            "static void dng_dslot_{k}({c}* d, int64_t i) {{ uint64_t m = (uint64_t)d->icap - 1; uint64_t t = {} >> 32; uint64_t h = t & m; while (d->idx[h] != 0) h = (h + 1) & m; d->idx[h] = (int64_t)((t << 32) | (uint64_t)(i + 1)); }}",
+            "static void dng_dslot_{k}({c}* d, int64_t i) {{ uint64_t m = (uint64_t)d->icap - 1; uint64_t hv = {}; uint64_t h = hv >> (64 - __builtin_ctzll((uint64_t)d->icap)); while (d->idx[h] != 0) h = (h + 1) & m; d->idx[h] = (int64_t)(((hv & 0xFFFFFFFFu) << 32) | (uint64_t)(i + 1)); }}",
             hash("d->keys[i]")
         );
         let _ = writeln!(
