@@ -3,7 +3,7 @@
 Cập nhật 04/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (07/12/2026, Windows tại máy): `cargo test --workspace` 439/439, `tests/run_all.sh` 433/433 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
+Đo lần cuối (07/12/2026, Windows tại máy): `cargo test --workspace` 439/439, `tests/run_all.sh` 494/494, `scripts/check_sanitize.sh` (UBSan + đếm cấp phát) 160/160 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
 `examples/raylib_game` build và chạy trên windows-x64.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
@@ -45,6 +45,11 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **07/12/2026 (trả nợ async):** closure mượn qua `await` không còn treo (env dựng lại mỗi vòng poll); `task.group` hủy
   các task anh em khi một task con panic (frame được giải phóng, đã kiểm bằng bộ đếm cấp phát + UBSan); `std.net` trên
   Windows chờ bằng IOCP thay `WSAPoll` (chi phí mỗi vòng không tăng theo số socket rảnh; connect thất bại báo đúng).
+- **07/12/2026 (đánh giá an toàn bộ nhớ, phần Windows):** `docs/AN-TOAN-BO-NHO.md` so với Rust: 28 ca bị từ chối lúc
+  biên dịch, 3 nhóm an toàn nhờ ngữ nghĩa giá trị, 7 ca panic lúc chạy; **6 lỗ hổng tìm được đã sửa hết** (`-> ref` cạnh
+  `inout` cùng gốc, `task.Group` thoát phạm vi → lỗi biên dịch; biến bắt truyền vào chỗ sở hữu → clone; tràn ngăn xếp →
+  `panic` + exit 101, `dng run` không còn báo 0). `docs/AUDIT-RUNTIME.md`: audit `dng_rt.h`, đã sửa đọc tràn heap khi
+  chuỗi C có UTF-8 cụt và tràn int64 của deadline; `scripts/check_sanitize.sh` chạy UBSan trên Windows.
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -84,7 +89,8 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; POSIX vẫn `poll` (chưa epoll/kqueue); DNS trong C đồng bộ; chưa TLS/UDP/timeout từng thao tác; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure | 6 |
 | Gói | Gói chưa dùng được `[c-deps]`, gói git chưa có `[build] script`; dep gián tiếp có script phải khai lại ở `[deps]` gốc; LSP không kiểm hash cache; file chỉ mục chưa cache; chưa `dng publish`, chữ ký Ed25519, Actions tự kiểm/tự merge, kiểm `@chủ` ↔ tài khoản GitHub | 6 |
 | LSP | Phân tích lại cả project mỗi lần tìm tham chiếu/đổi tên (chưa cache); method qua bound generic không có tham chiếu/gợi ý; chưa đổi tên module/alias `import`; kiểm "tên đã có" thận trọng; chưa format khi lưu, code action, inlay hint | 6 |
-| Test | Unit test `pkg::tests` để lại cây thư mục chỉ đọc trong `target/debug/deps/pkgunit_fetch_*` (chặn `git worktree remove`/`cargo clean` trên Windows) | Đợt kế tiếp |
+| An toàn bộ nhớ | Executor async không an toàn với thread: `std.thread` gửi vào future mà task async đang chờ có thể gây data race (cần chặn lúc biên dịch hoặc khóa executor); `let x = first(v)` khóa `v` tới hết khối (chặt hơn NLL của Rust); chưa ASan/TSan/fuzz (không có trên Windows: zig không link ASan, gcc WinLibs không có libasan) | Đợt kế tiếp (thread+async); còn lại khi có Linux |
+| Runtime (audit) | `dng_net_write` không kiểm `off` và `run_raw`/`write_raw` là `@extern` gọi được từ code người dùng; `dng_proc_run` giả định `args` kết thúc bằng NUL; `dng_net_read` biến ký tự UTF-8 bị cắt giữa hai gói TCP thành U+FFFD; `dng_dremove` O(n) mỗi lần xóa; seed hash cố định (HashDoS) | 6 |
 | Linux | Build có gói phụ thuộc không tái lập khi đổi thư mục trên Linux (test `reproducible_with_a_dep_and_panic_location_is_package_relative` hỏng trên CI Linux, đạt trên Windows) | Khi quay lại Linux |
 | CI | Chạy tay (hết phút Actions); kiểm chứng tại máy, chỉ Windows | Khi có phút |
 
