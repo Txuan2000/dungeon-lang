@@ -2,11 +2,13 @@
 //! in-process HTTP server serving a fake index and tarballs (loopback http is accepted; never the
 //! real registry). Each test has a private HOME, so the sealed cache is private too.
 
+mod common;
+
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -125,13 +127,13 @@ fn tar_gz(top: &str, files: &[(&str, &str)]) -> Vec<u8> {
 struct Proj {
     app: PathBuf,
     home: PathBuf,
+    _tmp: common::TmpDir, // dropped last: unseals and removes the private HOME
 }
 
 impl Proj {
     /// `deps`: lines of the `[deps]` table.
     fn new(name: &str, index: &str, deps: &str) -> Proj {
-        let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("reg_{name}_{}", std::process::id()));
+        let d = common::TmpDir::new(&std::env::temp_dir(), "reg_", name);
         let app = d.join("app");
         std::fs::create_dir_all(app.join("src")).unwrap();
         std::fs::write(
@@ -143,6 +145,7 @@ impl Proj {
         Proj {
             app,
             home: d.join("home"),
+            _tmp: d,
         }
     }
 
