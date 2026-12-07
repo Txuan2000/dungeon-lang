@@ -2409,6 +2409,7 @@ static wchar_t* dng_proc_find(const wchar_t* c, size_t cn) {
     }
 }
 static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    if (args.len > 0 && args.ptr[args.len - 1] != 0) return dng_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
     size_t cn = 0;
     wchar_t* c = (cmd.len > 0 && !memchr(cmd.ptr, 0, (size_t)cmd.len)) ? dng_proc_wide(cmd.ptr, cmd.len, &cn) : NULL;
     if (!c) return dng_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
@@ -2534,6 +2535,7 @@ extern char** environ;
 #define DNG_ENVIRON environ
 #endif
 static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    if (args.len > 0 && args.ptr[args.len - 1] != 0) return dng_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
     if (cmd.len == 0 || memchr(cmd.ptr, 0, (size_t)cmd.len)) return dng_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
     char* c = (char*)dng_pc_new(cmd);
     int64_t argc = 0;
@@ -2968,6 +2970,7 @@ static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg)
     return 0;
 }
 static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) {
+    if (off < 0 || off > data.len) { dng_net_text(msg, "độ lệch ghi ngoài bộ đệm"); return 5; } /* S1: raw entry point */
     int64_t left = data.len - off;
     if (left > 1 << 20) left = 1 << 20;
     int64_t w = (int64_t)send((dng_sock)fd, data.ptr + off, (int)left, DNG_SEND_FLAGS);
@@ -3414,6 +3417,7 @@ static int64_t dng_tls_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg)
     }
 }
 static int64_t dng_tls_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) {
+    if (off < 0 || off > data.len) return dng_tls_msg(msg, "độ lệch ghi ngoài bộ đệm");
     dng_tls* t = dng_tls_find(fd);
     if (!t) return dng_tls_msg(msg, "luồng TLS đã đóng");
     if (t->hs) {

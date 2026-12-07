@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: hàm nội bộ của module std
+import std.net
+
+fn main():
+    var n = 0
+    var m = ""
+    let r = net.write_raw(0, "abc", 100, n, m)
+    print(r)

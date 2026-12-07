@@ -574,7 +574,11 @@ impl<'g> Cx<'g> {
         let mut names: Vec<&String> = g.modules[m].scope.keys().collect();
         names.sort();
         let mut out = vec![];
-        for n in names.into_iter().filter(|n| !n.starts_with("__")) {
+        let hidden = |n: &String| {
+            n.starts_with("__")
+                || matches!(g.modules[m].scope[n].0, ItemRef::Fn(f) if g.fns[f].is_std_private())
+        };
+        for n in names.into_iter().filter(|n| !hidden(n)) {
             let (kind, text) = match g.modules[m].scope[n].0 {
                 ItemRef::Fn(f) => ("function", function_signature(g, &g.fns[f], None)),
                 ItemRef::Adt(a) if g.adts[a].is_enum => {
@@ -3594,6 +3598,18 @@ impl<'g> Cx<'g> {
             }
         }
         self.exclusivity(&excl);
+        if fd.is_std_private() && self.g.modules[self.module].user {
+            self.err(
+                Diag::error(
+                    e.span,
+                    format!(
+                        "`{}` là hàm nội bộ của module std `{}`, không gọi trực tiếp từ mã người dùng được",
+                        fd.name, self.g.modules[fd.module].name
+                    ),
+                )
+                .help("dùng API công khai của module (xem `dng doc`): hàm nội bộ không kiểm tra đối số như hàm bọc an toàn"),
+            );
+        }
         if fd.c_abi {
             self.need_unsafe(
                 e.span,
