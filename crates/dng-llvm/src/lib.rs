@@ -636,7 +636,7 @@ impl Fx<'_, '_> {
                 },
                 t => panic!("dng-llvm: VariantField on {t:?}"),
             },
-            Place::Index(i, _) => match peel(&self.place_ty(i)) {
+            Place::Index(i, _) | Place::IndexU(i, _) => match peel(&self.place_ty(i)) {
                 Ty::List(e) | Ty::Array(e, _) => (**e).clone(),
                 t => panic!("dng-llvm: Index on {t:?}"),
             },
@@ -667,7 +667,7 @@ impl Fx<'_, '_> {
                 let ft = self.place_ty(p);
                 Ok((self.gep(&a, off), ft))
             }
-            Place::Index(i, idx) => {
+            Place::Index(i, idx) | Place::IndexU(i, idx) => {
                 let (a, t) = self.place_addr(i)?;
                 let (a, t) = self.peel_addr(a, t);
                 let (iv, it) = self.operand(idx)?;
@@ -685,12 +685,14 @@ impl Fx<'_, '_> {
                         (len, self.load_tag("ptr", &a, 0, "hdrptr"))
                     }
                 };
-                let c = self.val(format!("icmp uge i64 {ix}, {len}"));
-                self.panic_if(
-                    &c,
-                    "dng_w_panic_index",
-                    &[("i64", ix.clone()), ("i64", len)],
-                );
+                if matches!(p, Place::Index(..)) {
+                    let c = self.val(format!("icmp uge i64 {ix}, {len}"));
+                    self.panic_if(
+                        &c,
+                        "dng_w_panic_index",
+                        &[("i64", ix.clone()), ("i64", len)],
+                    );
+                }
                 let elem = match lt(&et) {
                     Some(t) => t.to_string(),
                     None => format!("[{esz} x i8]"),

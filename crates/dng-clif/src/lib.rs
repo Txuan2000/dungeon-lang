@@ -657,7 +657,7 @@ impl Fx<'_, '_> {
                 },
                 t => panic!("dng-clif: VariantField on {t:?}"),
             },
-            Place::Index(i, _) => match peel(&self.place_ty(i)) {
+            Place::Index(i, _) | Place::IndexU(i, _) => match peel(&self.place_ty(i)) {
                 Ty::List(e) | Ty::Array(e, _) => (**e).clone(),
                 t => panic!("dng-clif: Index on {t:?}"),
             },
@@ -690,7 +690,7 @@ impl Fx<'_, '_> {
                 let a = self.b.ins().iadd_imm_s(a, off as i64);
                 Ok((a, ft))
             }
-            Place::Index(i, idx) => {
+            Place::Index(i, idx) | Place::IndexU(i, idx) => {
                 let (a, t) = self.place_addr(i)?;
                 let (a, t) = self.peel_addr(a, t);
                 let (iv, it) = self.operand(idx)?;
@@ -714,16 +714,18 @@ impl Fx<'_, '_> {
                         (len, self.load_at(types::I64, a, 0))
                     }
                 };
-                let c = self
-                    .b
-                    .ins()
-                    .icmp(IntCC::UnsignedGreaterThanOrEqual, ix, len);
-                self.panic_if(
-                    c,
-                    "dng_w_panic_index",
-                    &[ix, len],
-                    TrapCode::HEAP_OUT_OF_BOUNDS,
-                )?;
+                if matches!(p, Place::Index(..)) {
+                    let c = self
+                        .b
+                        .ins()
+                        .icmp(IntCC::UnsignedGreaterThanOrEqual, ix, len);
+                    self.panic_if(
+                        c,
+                        "dng_w_panic_index",
+                        &[ix, len],
+                        TrapCode::HEAP_OUT_OF_BOUNDS,
+                    )?;
+                }
                 let off = self.b.ins().imul_imm_s(ix, esz as i64);
                 Ok((self.b.ins().iadd(base, off), et))
             }

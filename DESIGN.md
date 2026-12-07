@@ -164,7 +164,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 suy từ ngữ cảnh). Khóa chỉ được là kiểu nguyên, `bool`, `char`, `str` — khác → lỗi "kiểu khóa của
 dict phải là số nguyên, bool, char hoặc str". Giá trị ngữ nghĩa như list (gán = bản sao). Giữ **thứ tự
 chèn** (output tái lập). `d[k]` đọc = bản sao, khóa vắng → panic "khóa không tồn tại: <k>";
-`d[k] = v` chèn hoặc thay; `d[k] op= v` = **một** lần tra băm: IR `DictRef(&dict, key) -> &V` (con trỏ tới ô giá trị, khóa vắng panic như `DictAt`; C `dng_dref_K`, JS `d_ref`) rồi tính tại chỗ qua `Deref` (kiểm tra tràn như `x op= v`). `for k in d:` duyệt khóa theo thứ tự chèn
+`d[k] = v` chèn hoặc thay; `d[k] op= v` = **một** lần tra băm (và `if d.contains(k): ... d[k] ...` được dng-opt gộp thành một lần: xem mục dng-opt cuối tệp): IR `DictRef(&dict, key) -> &V` (con trỏ tới ô giá trị, khóa vắng panic như `DictAt`; C `dng_dref_K`, JS `d_ref`) rồi tính tại chỗ qua `Deref` (kiểm tra tràn như `x op= v`). `for k in d:` duyệt khóa theo thứ tự chèn
 (dict bị đóng băng trong vòng lặp như list). Hiển thị `{"a": 1, "b": 2}`.
 Method (thêm vào bảng đóng): `d.len() d.is_empty() d.get(k) -> Option[V] d.contains(k) d.insert(k, v)
 d.remove(k) -> Option[V] d.keys() -> list[K] d.values() -> list[V] d.clear()` (insert/remove/clear cần inout).
@@ -1254,3 +1254,32 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
 - **Giới hạn**: chỉ windows-x64; thời gian link dài hơn đường C một chút (LTO toàn chương trình); object
   helper là bitcode nên thư viện runtime dựng sẵn (nếu có) cũng phải có bản bitcode để inline; mỗi biểu thức tạm
   có một `alloca` riêng nên khung stack của hàm lớn có thể to hơn bản C.
+
+## dng-opt: gộp tra dict, bỏ kiểm tra thừa trong vòng `range` (giai đoạn 6, MVP mục 4, 07/12/2026)
+
+Module `crates/dng-opt/src/fuse.rs`, chạy trong vòng lặp điểm bất động của `optimize`; ba bộ đếm mới trong `Stats`
+(`dict_fused`, `counter_unchecked`, `index_unchecked`). Nền chung là `Env`: đánh số giá trị ký hiệu trên mã thẳng
+(gán local thuần, `Ref(Local)`, `ListLen`, sao chép). Mọi câu lệnh khác (gọi hàm, ghi qua place, `Drop`, khối lồng)
+xoá sạch hiểu biết, nên một "sự kiện" chỉ dùng được khi mọi câu lệnh giữa hai điểm là gán local thuần. Local bị lấy
+địa chỉ hoặc có phép chiếu không được theo dõi (`Unk`, không bằng gì cả).
+
+- **Gộp tra dict.** `c = DictContains(d, k); if c: ... s = DictRef|DictAt(d, k)` (trong nhánh đúng, chỉ có gán local
+  thuần ở giữa, `d` và `k` cùng giá trị ở hai điểm) thành `t = DictFind(d, k); c = t >= 0` và `DictSlot(d, t, k)`:
+  một lần băm. Hai builtin IR mới, chỉ dng-opt tạo: `DictFind(&dict, key) -> int` (chỉ số ô, -1 nếu vắng; C
+  `dng_dfind_K`) và `DictSlot(&dict, int, key) -> &V` (con trỏ tới ô, không tra, không panic; C `&d->vals[i]`).
+  `DictAt` thành `DictSlot` + đọc `Use(Copy(*p))`/`Clone(*p)`. JS (Map không có chỉ số): `DictFind` = `has ? 0n : -1n`,
+  `DictSlot` = `d_ref` như `DictRef` (nên không nhanh hơn, vẫn đúng). Đúng vì không có insert/remove/clear/gán `d`
+  giữa hai điểm nên ô tìm được còn nguyên, và khoá có mặt (nhánh đúng của `contains`) nên `DictRef` không thể panic.
+  Backend Cranelift/LLVM không cần mã riêng: builtin đi qua wrapper C chung.
+- **Bỏ kiểm tra tràn của biến đếm.** Vòng `for i in range(..)` lowered thành `c < e; if: else break` rồi `c = c + 1`.
+  Nếu `c` là local thuần, ghi duy nhất của `c` trong thân là phép cộng 1 ở mức trên cùng, thì sau `c < e` phép
+  cộng không thể tràn: đổi `Add` thành `WrapAdd`.
+- **Bỏ kiểm tra chỉ số.** Thêm `Place::IndexU` (như `Index` nhưng backend không kiểm tra; chỉ dng-opt tạo). Dùng khi:
+  `c` bắt đầu từ hằng >= 0; `e` bằng `ListLen` của list `xs` lấy ngay trước vòng (không câu lệnh nào chen giữa
+  ngoài gán thuần), `e` không bị ghi trong thân; trong thân `xs` chỉ được đánh chỉ số hoặc đo `ListLen` (không gán,
+  không mượn, không move/clone/drop; mọi bí danh `Ref(xs)` chỉ là đối số đầu của builtin, và trong thân chỉ của
+  `ListLen`), nên độ dài cố định; chỉ số là giá trị `c` ngay sau phép so sánh (trước `c + 1`). Khi đó
+  `0 <= c < len`. `xs[i + 1]`, `range(3)`, list khác, thân có `push/pop/gán xs` đều giữ kiểm tra (panic y nguyên).
+  Hỗ trợ `xs` là list local và tham số `&list`.
+- Kiểm: `crates/dng-opt/tests/fuse.rs` (hình dạng được bỏ / được giữ), `tests/run/p6_perf_fusion`,
+  `tests/panic/p6_*` (panic còn nguyên chữ + vị trí), corpus `dng-opt` và `clif_diff`/`llvm_diff` (0 khác biệt).

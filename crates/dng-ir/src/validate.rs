@@ -655,7 +655,7 @@ impl<'a> Cx<'a> {
                     )
                 })
             }
-            Place::Index(i, idx) => {
+            Place::Index(i, idx) | Place::IndexU(i, idx) => {
                 let t = self.place(i)?;
                 let it = self.operand(idx)?;
                 if it != INT {
@@ -1351,8 +1351,8 @@ impl<'a> Cx<'a> {
                     }
                 }
             }
-            DictLen | DictGet | DictAt | DictRef | DictContains | DictInsert | DictRemove
-            | DictKeys | DictValues | DictClear => {
+            DictLen | DictGet | DictAt | DictRef | DictContains | DictFind | DictSlot
+            | DictInsert | DictRemove | DictKeys | DictValues | DictClear => {
                 let (k, v) = match got.first() {
                     Some(Ty::Ref(d)) => match &**d {
                         Ty::Dict(k, v) => ((**k).clone(), (**v).clone()),
@@ -1399,6 +1399,14 @@ impl<'a> Cx<'a> {
                     DictContains => {
                         self.expect_args(&what, got, &[dr, k])?;
                         want_ret(Ty::Bool)
+                    }
+                    DictFind => {
+                        self.expect_args(&what, got, &[dr, k])?;
+                        want_ret(INT)
+                    }
+                    DictSlot => {
+                        self.expect_args(&what, got, &[dr, INT, k])?;
+                        want_ret(Ty::Ref(Box::new(v)))
                     }
                     DictInsert => {
                         self.expect_args(&what, got, &[dr, k, v])?;
