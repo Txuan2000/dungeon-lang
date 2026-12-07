@@ -697,6 +697,11 @@ static dng_list_char dng_str_chars(dng_str s) {
 
 /* ---------------------------------------------------------------- dict support */
 
+/* now + ms without int64 overflow (ms <= 0 counts as 0): a huge timeout must mean "far away", not a wrapped past deadline. */
+static inline int64_t dng_deadline(int64_t now, int64_t ms) {
+    if (ms <= 0) return now;
+    return ms > INT64_MAX - now ? INT64_MAX : now + ms;
+}
 static void* dng_realloc_n(void* p, int64_t n, size_t elsz) {
     if (n < 0 || (uint64_t)n > (uint64_t)PTRDIFF_MAX / (elsz ? elsz : 1)) dng_panic_oom();
     return dng_realloc(p, (size_t)n * elsz);
@@ -780,11 +785,9 @@ static char* dng_cstr(dng_str s) {
     p[s.len] = 0;
     return p;
 }
-static dng_str dng_ptr_to_str(const void* p) {
-    dng_sb sb = { NULL, 0, 0 };
-    if (p) dng_sb_lit(&sb, (const char*)p, (int64_t)strlen((const char*)p));
-    return dng_sb_finish(&sb);
-}
+static dng_str dng_array_to_str(const void* data, int64_t n);
+/* NUL-terminated C string -> str; invalid UTF-8 becomes U+FFFD (a str must be valid: the decoders read ahead by lead byte). */
+static dng_str dng_ptr_to_str(const void* p) { return dng_array_to_str(p, p ? (int64_t)strlen((const char*)p) : 0); }
 /* `array[u8, N]` -> str: bytes up to the first NUL; each invalid byte becomes U+FFFD. */
 static dng_str dng_array_to_str(const void* data, int64_t n) {
     const unsigned char* p = (const unsigned char*)data;
@@ -1273,7 +1276,7 @@ static dng_chan* dng_task_sleep(int64_t ms) {
         if (!dng_timers) dng_panic_oom();
     }
     if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
-    dng_timer t = { dng_loop_now + (ms > 0 ? ms : 0), dng_timer_seq++, c };
+    dng_timer t = { dng_deadline(dng_loop_now, ms), dng_timer_seq++, c };
     int64_t i = dng_ntimers++;
     while (i > 0 && dng_timer_less(&t, &dng_timers[(i - 1) / 2])) { dng_timers[i] = dng_timers[(i - 1) / 2]; i = (i - 1) / 2; }
     dng_timers[i] = t;
@@ -2324,7 +2327,7 @@ static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64
     }
     CloseHandle(pi.hThread);
     dng_sb bufs[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
-    int64_t deadline = timeout_ms >= 0 ? dng_time_now_ms() + timeout_ms : 0;
+    int64_t deadline = timeout_ms >= 0 ? dng_deadline(dng_time_now_ms(), timeout_ms) : 0;
     bool timed = false;
     char chunk[65536];
     for (;;) {
@@ -2347,7 +2350,7 @@ static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64
     if (!timed) {
         int64_t left = timeout_ms >= 0 ? deadline - dng_time_now_ms() : -1;
         if (timeout_ms >= 0 && left < 0) left = 0;
-        if (WaitForSingleObject(pi.hProcess, left < 0 ? INFINITE : (unsigned long)left) != WAIT_OBJECT_0) timed = true;
+        if (WaitForSingleObject(pi.hProcess, left < 0 ? INFINITE : (unsigned long)(left > 0xfffffffeLL ? 0xfffffffeLL : left)) != WAIT_OBJECT_0) timed = true;
     }
     if (timed) {
         TerminateProcess(pi.hProcess, 1);
@@ -2421,7 +2424,7 @@ static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64
     }
     dng_sb bufs[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
     int fds[2] = { po[0], pe[0] };
-    int64_t deadline = timeout_ms >= 0 ? dng_time_now_ms() + timeout_ms : 0;
+    int64_t deadline = timeout_ms >= 0 ? dng_deadline(dng_time_now_ms(), timeout_ms) : 0;
     bool timed = false;
     char chunk[65536];
     while (fds[0] >= 0 || fds[1] >= 0) {
