@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: chuỗi chưa đóng
+fn main():
+    let a = r"abc
+    print(a)

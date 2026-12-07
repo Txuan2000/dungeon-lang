@@ -173,9 +173,11 @@ impl<'a> Lexer<'a> {
                         .find('\n')
                         .map_or(self.end, |i| lo + i)
                 }
-                '"' => self.string(false),
+                '"' => self.string(false, false),
                 '\'' => self.char_lit(),
-                'f' if self.peek2() == Some('"') => self.string(true),
+                'f' if self.peek2() == Some('"') => self.string(true, false),
+                'r' if self.peek2() == Some('"') => self.string(false, true),
+                'r' | 'f' if self.rf_prefix() => self.raw_f_err(),
                 c if c.is_ascii_digit() => self.number(),
                 c if is_ident_start(c) => {
                     while self.peek().is_some_and(is_ident_char) {
@@ -524,10 +526,28 @@ impl<'a> Lexer<'a> {
         );
     }
 
-    /// `"..."`, `"""..."""`, `f"..."`, `f"""..."""` (pos at `f` or the first quote).
-    fn string(&mut self, is_f: bool) {
+    fn rf_prefix(&self) -> bool {
+        let s = &self.src[self.pos..self.end];
+        s.starts_with("rf\"") || s.starts_with("fr\"")
+    }
+
+    /// `rf"..."` / `fr"..."`: report, then lex the rest as a raw string to avoid cascades.
+    fn raw_f_err(&mut self) {
+        self.err(
+            self.pos,
+            self.pos + 2,
+            "f-string thô (`rf\"...\"`/`fr\"...\"`) chưa được hỗ trợ",
+            "dùng `r\"...\"` (không có `{expr}`) hoặc `f\"...\"` (có escape)",
+        );
+        self.pos += 1;
+        self.string(false, true);
+    }
+
+    /// `"..."`, `"""..."""`, `f"..."`, `f"""..."""`, `r"..."`, `r"""..."""` (pos at `f`/`r` or the first quote).
+    /// Raw strings keep backslashes literally.
+    fn string(&mut self, is_f: bool, raw: bool) {
         let lo = self.pos;
-        if is_f {
+        if is_f || raw {
             self.pos += 1;
         }
         let triple = self.src[self.pos..self.end].starts_with("\"\"\"");
@@ -565,7 +585,7 @@ impl<'a> Lexer<'a> {
                 }
                 // CRLF inside a multi-line string is kept as `\n` (reproducible output).
                 Some('\r') if triple && self.peek2() == Some('\n') => self.pos += 1,
-                Some('\\') => {
+                Some('\\') if !raw => {
                     self.pos += 1;
                     if let Some(c) = self.escape() {
                         lit.push(c);

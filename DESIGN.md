@@ -176,6 +176,8 @@ Trong `{...}` được dùng literal chuỗi bằng dấu nháy còn lại hoặ
 
 **Chuỗi nhiều dòng.** `"""..."""` (cũng `f"""..."""`), escape như chuỗi thường, xuống dòng giữ nguyên.
 
+**Chuỗi thô.** `r"..."` (một dòng, không chứa `"`) và `r"""..."""` (nhiều dòng): không xử lý escape, `\` là ký tự thường. `r"""` giữ xuống dòng như `"""` (CRLF thành `\n`) và kết thúc ở `"""` đầu tiên. `r` phải dính liền `"`; `r` đứng riêng vẫn là định danh. `rf"..."`/`fr"..."` báo lỗi (chưa hỗ trợ). Giá trị là `str` thường nên backend không đổi.
+
 **Trait.** Method có thân trong `trait` là method mặc định; `impl Trait for T` thiếu method đó thì
 dùng thân mặc định (kiểm tra theo từng T, `self` có kiểu T).
 **impl cho kiểu generic.** `impl Stack[T]:` / `impl Show for Pair[A, B]:` — mỗi đối số kiểu là

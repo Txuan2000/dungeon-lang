@@ -170,8 +170,9 @@ fn scan(src: &str, i: usize) -> (K, usize) {
     let c = src[i..].chars().next().unwrap();
     match c {
         '#' => (K::Comment, src[i..].find('\n').map_or(b.len(), |n| i + n)),
-        '"' => (K::Str, scan_string(b, i, false)),
-        'f' if at(i + 1) == b'"' => (K::Str, scan_string(b, i + 1, true)),
+        '"' => (K::Str, scan_string(b, i, false, false)),
+        'f' if at(i + 1) == b'"' => (K::Str, scan_string(b, i + 1, true, false)),
+        'r' if at(i + 1) == b'"' => (K::Str, scan_string(b, i + 1, false, true)),
         '\'' => {
             let mut j = i + 1;
             while j < b.len() && j < i + 16 && !matches!(b[j], b'\'' | b'\n') {
@@ -223,7 +224,7 @@ fn scan(src: &str, i: usize) -> (K, usize) {
 
 /// `i` at the opening quote; returns the end offset (mirrors the lexer, incl. nested quotes in
 /// f-string `{...}`). Every return point is an ASCII delimiter or the end, so a char boundary.
-fn scan_string(b: &[u8], mut i: usize, is_f: bool) -> usize {
+fn scan_string(b: &[u8], mut i: usize, is_f: bool, raw: bool) -> usize {
     let triple = b[i..].starts_with(b"\"\"\"");
     i += if triple { 3 } else { 1 };
     while i < b.len() {
@@ -233,7 +234,7 @@ fn scan_string(b: &[u8], mut i: usize, is_f: bool) -> usize {
         match b[i] {
             b'\n' if !triple => return i,
             b'"' if !triple => return i + 1,
-            b'\\' => i += 2,
+            b'\\' if !raw => i += 2,
             b'{' if is_f && b.get(i + 1) == Some(&b'{') => i += 2,
             b'{' if is_f => i = scan_fexpr(b, i),
             _ => i += 1,

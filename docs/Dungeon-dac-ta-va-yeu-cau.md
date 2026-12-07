@@ -49,6 +49,7 @@ Cú pháp dựa trên thụt lề như Python, với từ khóa và cấu trúc 
 | Enum (sum type) | `enum Shape:` + các biến thể | Có dữ liệu kèm như Rust |
 | Pattern matching | `match x:` + `Pattern => ...` | Kiểm tra đủ mọi trường hợp |
 | Chuỗi định dạng | `f"{name}: {hp}"` | |
+| Chuỗi thô | `r"C:\dir\new"`, `r"""..."""` | Không xử lý escape; không có `rf"..."` |
 | Biên dịch có điều kiện | `when os == "linux":` | Đánh giá lúc biên dịch |
 | Import | `import std.fs`, `import c "x.h"` | Xem mục 10 |
 
@@ -477,7 +478,7 @@ Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột 
 | F13 | Gọi thư viện Rust (cbindgen), Python, C++ tập con | 6 |
 | F17 | Target `js`: backend sinh JavaScript cho tầng UI web | 6 |
 | F18 | Pass tối ưu riêng trên IR, tiến tới backend release tự viết | 6 |
-| F19 | `const` trong binding, `array[T, N]`, `@c_type`, `@c_partial`, `@c_union`, `@c_varargs`, `null_ptr()`, `p.cast[U]()` (mục 3.1, 10.1) | 3 |
+| F19 | `const` trong binding, `array[T, N]`, `@c_type`, `@c_partial`, `@c_union`, `@c_varargs`, `null_ptr()`, `p.cast[U]()`, chuỗi thô `r"..."`/`r"""..."""` (mục 3.1, 10.1) | 3 |
 | F20 | `@test`, `assert`, `assert_eq`; `dng test` | 4 |
 | F21 | `-> ref T`, `@unchecked`, `@safe`, `when os/arch` trong thân hàm, closure `fn(A) -> R + Send` (mục 3.1) | 2 |
 | F22 | `std.process`: chạy chương trình con không qua shell (mục 10.2) | 4 |
