@@ -1269,6 +1269,10 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   zig để link` và link bằng zig. Kiểm tra: `tests/pe_link_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
 
+
+### Căn hàm (07/12/2026)
+- Hàm người dùng sinh `define ... align 32` (mặc định IR là 16). `bench/fib` (chỉ call/ret) chậm hơn đường C ~7-10% (min-of-15: 476 vs 437 ms) dù mã máy gần như y hệt; nguyên nhân là vị trí hàm so với cửa sổ nạp lệnh, không phải chất lượng codegen. `align 32` và `align 64` đều đưa fib về ngang C (434/435 vs 437 ms), dictcount/sieve/nbody/strbuild không đổi (trong nhiễu). Đây là tinh chỉnh bố cục đo được, không phải bảo đảm: một thay đổi codegen khác có thể làm lệch lại.
+
 ## Giai đoạn 6 (MVP 5): LSP formatting + code action, `dng add` gói Dungeon
 
 - **LSP `textDocument/formatting`:** cả tài liệu, qua `dng_fmt::format` (cùng ngữ nghĩa `dng fmt`); file không parse
