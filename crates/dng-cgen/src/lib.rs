@@ -1041,6 +1041,8 @@ static PyObject* dng_pyout_$K(const $C* v) {
             Ty::JoinHandle(_) => "jh".into(),
             Ty::Sender(_) => "tx".into(),
             Ty::Receiver(_) => "rx".into(),
+            Ty::Rc(_, false) => "rc".into(),
+            Ty::Rc(_, true) => "arc".into(),
             Ty::Clo(..) => "clo".into(),
             Ty::Bool => "bool".into(),
             Ty::Char => "char".into(),
@@ -1066,9 +1068,9 @@ static PyObject* dng_pyout_$K(const $C* v) {
     fn cty(&mut self, t: &Ty) -> String {
         if matches!(
             t,
-            Ty::Scope | Ty::JoinHandle(_) | Ty::Sender(_) | Ty::Receiver(_)
+            Ty::Scope | Ty::JoinHandle(_) | Ty::Sender(_) | Ty::Receiver(_) | Ty::Rc(_, true)
         ) {
-            self.threads = true;
+            self.threads = true; // `Arc` needs the mutex
         }
         match t {
             Ty::Array(..) => format!("dng_{}", self.array_key(t)),
@@ -1078,6 +1080,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
             Ty::Scope => "dng_scope*".into(),
             Ty::JoinHandle(_) => "dng_thread*".into(),
             Ty::Sender(_) | Ty::Receiver(_) => "dng_chan*".into(),
+            Ty::Rc(..) => "dng_rc*".into(),
             Ty::Unit | Ty::Never => "void".into(),
             Ty::Bool => "bool".into(),
             Ty::Char => "uint32_t".into(),
@@ -2448,6 +2451,55 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 let rc = self.cty(ret);
                 self.clone_val(ret, &format!("(*({rc}*)dng_thread_join({h}))"))
             }
+            RcNew => {
+                let Ty::Rc(t, a) = ret else {
+                    panic!("dng-cgen: RcNew result {ret:?}")
+                };
+                let x = self.operand(f, &args[0]).0;
+                let (tmp, tc) = (self.fresh(), self.cty(t));
+                let drop = self.drop_fn(t);
+                let _ = write!(pre, "{tc} {tmp} = {x}; ");
+                format!("dng_rc_new(sizeof({tc}), {drop}, &{tmp}, {})", *a as u8)
+            }
+            RcGet | RcSet | RcBegin | RcEnd => {
+                let (c, ct) = self.operand_val(f, &args[0]);
+                let Ty::Rc(t, a) = ct else {
+                    panic!("dng-cgen: {b:?} on {ct:?}")
+                };
+                let (a, tc) = (a as u8, self.cty(&t));
+                let val = format!("(*({tc}*)dng_rc_val({c}))");
+                let loc = self.loc.clone();
+                match b {
+                    RcGet => {
+                        let tmp = self.fresh();
+                        let cl = self.clone_val(&t, &val);
+                        let _ = write!(
+                            pre,
+                            "{tc} {tmp}; dng_loc_p = {loc}; dng_rc_enter({c}, {a}); {tmp} = {cl}; dng_rc_leave({c}, {a}); "
+                        );
+                        tmp
+                    }
+                    RcSet => {
+                        let x = self.operand(f, &args[1]).0;
+                        let (tmp, old) = (self.fresh(), self.fresh());
+                        let drop = self.drop_stmt(&t, &old);
+                        let _ = write!(
+                            pre,
+                            "{tc} {tmp} = {x}; dng_loc_p = {loc}; dng_rc_enter({c}, {a}); {tc} {old} = {val}; {val} = {tmp}; dng_rc_leave({c}, {a}); {drop} "
+                        );
+                        "0".into()
+                    }
+                    RcBegin => {
+                        let _ = write!(pre, "dng_loc_p = {loc}; dng_rc_enter({c}, {a}); ");
+                        format!("(&{val})")
+                    }
+                    _ => {
+                        let _ = write!(pre, "dng_rc_leave({c}, {a}); ");
+                        "0".into()
+                    }
+                }
+            }
+            RcPtrEq => format!("({} == {})", v(self, 0), v(self, 1)),
             ChannelNew => {
                 let Ty::Adt(tup) = ret else {
                     panic!("dng-cgen: channel result {ret:?}")

@@ -186,6 +186,7 @@ fn immut(t: &Ty) -> bool {
             | Ty::Ref(_)
             | Ty::Fn(..)
             | Ty::Clo(..)
+            | Ty::Rc(..)
     )
 }
 
@@ -1246,6 +1247,28 @@ impl<'a> Gen<'a> {
                 ));
                 "null".into()
             }
+            RcNew => format!("rc_new({})", v(self, 0)),
+            RcGet => {
+                let (c, t) = self.operand_val(f, &args[0]);
+                let Ty::Rc(it, a) = t else {
+                    self.fail("nội bộ: RcGet trên kiểu không phải Rc".into());
+                    return "null".into();
+                };
+                let cl = self.clone_expr(&it, "x");
+                format!("rc_get({c}, (x) => {cl}, {}, {})", a, self.loc)
+            }
+            RcSet => {
+                let (c, t) = self.operand_val(f, &args[0]);
+                let a = matches!(t, Ty::Rc(_, true));
+                format!("rc_set({c}, {}, {a}, {})", v(self, 1), self.loc)
+            }
+            RcBegin => {
+                let (c, t) = self.operand_val(f, &args[0]);
+                let a = matches!(t, Ty::Rc(_, true));
+                format!("rc_begin({c}, {a}, {})", self.loc)
+            }
+            RcEnd => format!("rc_end({})", v(self, 0)),
+            RcPtrEq => format!("({} === {})", v(self, 0), v(self, 1)),
             ThreadScope | ScopeSpawn | JoinWait | ChannelNew | ChannelSend | ChannelRecv
             | ChannelTryRecv => {
                 self.fail(format!(

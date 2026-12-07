@@ -85,6 +85,10 @@ pub enum Ty {
     /// Channel ends, shared and thread-safe. Not Copy: Clone = refcount++ (atomic), Drop = --.
     Sender(Box<Ty>),
     Receiver(Box<Ty>),
+    /// `Rc[T]` (`false`) / `Arc[T]` (`true`, atomic count + lock): a pointer to a heap cell holding
+    /// one `T`. Not Copy: Clone = refcount++ (the SAME cell), Drop = refcount-- and, at zero, drop
+    /// the value and free. `Zero` = null (Drop ignores it). `T` never holds a ref.
+    Rc(Box<Ty>, bool),
     /// Escaping closure value `fn(params) -> ret` (owned, heap environment). NOT Copy: Clone =
     /// refcount++ (atomic), Drop = refcount-- and, at zero, drop the captured values and free.
     /// Made by `Rvalue::CloNew`; captures are held BY VALUE. `Zero` = null (Drop ignores it).
@@ -375,6 +379,15 @@ pub enum Builtin {
     ChannelSend, // (&Sender[T], owned v: T) -> unit
     ChannelRecv, // (&Receiver[T]) -> T; blocks until a value arrives
     ChannelTryRecv, // (&Receiver[T]) -> Option[T]; never blocks
+    // ---- Rc[T] / Arc[T] (first arg is `&Rc`). While a cell is entered (`RcBegin` .. `RcEnd`) any
+    // other op on it panics ("Rc/Arc đang được cập nhật"): Rc by a busy flag, Arc by a lock whose
+    // owner is checked (same thread re-entering panics instead of deadlocking).
+    RcNew,   // (owned v: T) -> Rc[T] (ret Ty = the Rc type, refcount 1)
+    RcGet,   // (&Rc[T]) -> T (a Clone of the value)
+    RcSet,   // (&Rc[T], owned v: T) -> unit (the old value is dropped)
+    RcBegin, // (&Rc[T]) -> &T: enter the cell (lock / busy flag), pointer to the value
+    RcEnd,   // (&Rc[T]) -> unit: leave the cell entered by `RcBegin`
+    RcPtrEq, // (&Rc[T], &Rc[T]) -> bool: same cell?
     // ---- async/await (5.5). A future is a `Receiver[T]` (`Receiver[u8]` carrying 0 for a unit
     // result): the producer sends once. Before `asynclower` runs (the JS backend never runs it) an
     // `async` function is marked by `AsyncFn` as its first statement; its `ret` is the future type
