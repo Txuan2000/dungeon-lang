@@ -3,7 +3,7 @@
 Cập nhật 04/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (07/12/2026, Windows tại máy): `cargo test --workspace` 437/437, `tests/run_all.sh` 424/424 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
+Đo lần cuối (07/12/2026, Windows tại máy): `cargo test --workspace` 439/439, `tests/run_all.sh` 433/433 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
 `examples/raylib_game` build và chạy trên windows-x64.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
@@ -42,6 +42,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   `dng update`, `dng audit`, repo chỉ mục `Txuan2000/dungeon-registry`); `async`/`await` (máy trạng thái, executor một
   thread, `task.group`, `task.sleep_ms`, Promise ở JS) và `std.net` (TCP, 1000 kết nối trên một thread);
   `run_all.sh` chạy song song.
+- **07/12/2026 (trả nợ async):** closure mượn qua `await` không còn treo (env dựng lại mỗi vòng poll); `task.group` hủy
+  các task anh em khi một task con panic (frame được giải phóng, đã kiểm bằng bộ đếm cấp phát + UBSan); `std.net` trên
+  Windows chờ bằng IOCP thay `WSAPoll` (chi phí mỗi vòng không tăng theo số socket rảnh; connect thất bại báo đúng).
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -77,10 +80,11 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Async | **An toàn:** giá trị `fn` mượn tạo trước một `await` trong cùng danh sách đối số có thể treo; chưa có IOCP/epoll/kqueue (mỗi vòng quét mọi socket chờ); panic trong task dừng cả chương trình, task anh em không bị hủy; chưa dùng chung `std.thread` với async; chưa có closure/trait async; task tách rời bị bỏ khi `main` xong | Đợt trả nợ kế tiếp (an toàn, IOCP, hủy lan truyền); còn lại 6 |
-| `std.net` | DNS trong C đồng bộ; chưa TLS/UDP/timeout từng thao tác; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure; Windows < 19041: `WSAPoll` không báo connect thất bại | 6 |
+| Async | Chưa dùng chung `std.thread` với async; chưa có closure/trait async; task tách rời bị bỏ khi `main` xong; panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic và task tách rời không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
+| `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; POSIX vẫn `poll` (chưa epoll/kqueue); DNS trong C đồng bộ; chưa TLS/UDP/timeout từng thao tác; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure | 6 |
 | Gói | Gói chưa dùng được `[c-deps]`, gói git chưa có `[build] script`; dep gián tiếp có script phải khai lại ở `[deps]` gốc; LSP không kiểm hash cache; file chỉ mục chưa cache; chưa `dng publish`, chữ ký Ed25519, Actions tự kiểm/tự merge, kiểm `@chủ` ↔ tài khoản GitHub | 6 |
 | LSP | Phân tích lại cả project mỗi lần tìm tham chiếu/đổi tên (chưa cache); method qua bound generic không có tham chiếu/gợi ý; chưa đổi tên module/alias `import`; kiểm "tên đã có" thận trọng; chưa format khi lưu, code action, inlay hint | 6 |
+| Test | Unit test `pkg::tests` để lại cây thư mục chỉ đọc trong `target/debug/deps/pkgunit_fetch_*` (chặn `git worktree remove`/`cargo clean` trên Windows) | Đợt kế tiếp |
 | Linux | Build có gói phụ thuộc không tái lập khi đổi thư mục trên Linux (test `reproducible_with_a_dep_and_panic_location_is_package_relative` hỏng trên CI Linux, đạt trên Windows) | Khi quay lại Linux |
 | CI | Chạy tay (hết phút Actions); kiểm chứng tại máy, chỉ Windows | Khi có phút |
 
