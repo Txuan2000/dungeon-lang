@@ -1254,3 +1254,17 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
 - **Giới hạn**: chỉ windows-x64; thời gian link dài hơn đường C một chút (LTO toàn chương trình); object
   helper là bitcode nên thư viện runtime dựng sẵn (nếu có) cũng phải có bản bitcode để inline; mỗi biểu thức tạm
   có một `alloca` riêng nên khung stack của hàm lớn có thể to hơn bản C.
+
+### Ráp đợt 2 (07/12/2026): mặc định trên windows-x64
+- **Release mặc định = LLVM** (`dng build|run --release` không có `--backend`): `try_llvm` chạy khi không `--backend c`/`clif`
+  và không `--python`; ngoài tập con (hoặc `dng emit-c`) in một dòng ghi chú rồi dùng C. Target khác windows-x64:
+  vẫn C, không ghi chú (chỉ `--backend llvm` tường minh mới báo). `import c`/`[c-deps]` vẫn đi đường LLVM (helper
+  `#include` header, object c-dep đưa vào lệnh link zig); header lệch layout → lùi về C như clif. `dng test` luôn là
+  build debug (không có `--release`).
+- **Link debug bằng linker riêng** (`toolchain::own_link_pe`): `link_clif` trên windows-x64 link object người dùng +
+  helper đã cache + các mảnh mingw CRT bằng `dng_link::link_pe_x86_64`. Các input CRT (crt2.obj, libmingw32/zigc/
+  compiler_rt, các `api-ms-win-crt-*.lib`, kernel32...) học một lần từ `zig cc -v` (dòng `lld-link`) rồi chép vào
+  `~/.dng/cache/clif/crtw-<zig>-{plain,net}/` (biến thể `net` thêm `-lws2_32`). Lỗi linker (input không hỗ trợ,
+  `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
+  zig để link` và link bằng zig. Kiểm tra: `tests/pe_link_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
+  so với đường C).
