@@ -1,0 +1,13 @@
+# expect-error-line: 10
+# hint: không bắt được tham chiếu
+ref struct View:
+    item: ref str
+
+struct Box:
+    f: fn() -> str
+
+fn keep(v: View) -> Box:
+    return Box(f=fn() -> str: v.item)
+
+fn main():
+    print("x")

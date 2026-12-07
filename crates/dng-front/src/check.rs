@@ -270,6 +270,8 @@ pub struct Cx<'g> {
     clo_origin: HashMap<VarId, NodeId>,
     /// the one expression allowed to build a `ref struct` with `ref` fields (`let v = View(..)`)
     ref_ctor: Option<NodeId>,
+    /// variables bound by `let r = f(x)` with `f -> ref T`: a borrow that no closure may keep
+    ref_bound: HashSet<VarId>,
     /// the operand of the `await` being checked (`task.group` must be awaited right away)
     await_direct: Option<NodeId>,
     /// `return f(..)` of a plain fn: the call whose `task.Task` result is handed to the caller (allowed for an `async fn` call).
@@ -357,6 +359,7 @@ fn check_fn_in(
         prints: vec![],
         clo_origin: HashMap::new(),
         ref_ctor: None,
+        ref_bound: HashSet::new(),
         await_direct: None,
         ret_direct: None,
         task_sends: vec![],
@@ -957,6 +960,11 @@ impl<'g> Cx<'g> {
                 match src {
                     Some(root) => {
                         self.bind_pat(pat, &t, PatMode::Bind);
+                        if let PatKind::Ident(n) = &pat.kind {
+                            if let Some(v) = self.lookup_var(n) {
+                                self.ref_bound.insert(v);
+                            }
+                        }
                         self.frozen.push((root, value.span));
                     }
                     None => {
@@ -2978,6 +2986,14 @@ impl<'g> Cx<'g> {
         if heap {
             // an escaping closure copies its captures: a borrowed `fn` view cannot be copied
             for (v, span) in &lc.captures {
+                // S1: a `ref struct` or a `-> ref` result is a borrow; the closure may outlive its owner
+                if self.ref_bound.contains(v) || holds_ref(self.g, &self.t.vars[*v].ty, &mut vec![])
+                {
+                    self.err(
+                        Diag::error(*span, "closure được lưu lại không bắt được tham chiếu (`ref struct` hoặc kết quả `-> ref`)")
+                            .help("tham chiếu chỉ sống ngắn hơn chủ của nó; truyền lambda trực tiếp làm đối số, hoặc copy giá trị ra trước khi bắt"),
+                    );
+                }
                 if matches!(self.inf.shallow(&self.t.vars[*v].ty), Ty::Fn(..)) {
                     self.err(
                         Diag::error(
@@ -5353,6 +5369,29 @@ fn holds_group(t: &Ty) -> bool {
         Ty::Group => true,
         Ty::List(e) | Ty::Array(e, _) => holds_group(e),
         Ty::Tuple(ts) => ts.iter().any(holds_group),
+        _ => false,
+    }
+}
+
+/// Does a value of type `t` hold a `ref struct` anywhere?
+fn holds_ref(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+    match t {
+        Ty::List(e) | Ty::Array(e, _) | Ty::Sender(e) | Ty::Receiver(e) => holds_ref(g, e, seen),
+        Ty::Dict(k, v) => holds_ref(g, k, seen) || holds_ref(g, v, seen),
+        Ty::Tuple(ts) => ts.iter().any(|t| holds_ref(g, t, seen)),
+        Ty::Adt(a, args) => {
+            if g.adts[*a].is_ref {
+                return true;
+            }
+            if seen.contains(t) {
+                return false;
+            }
+            seen.push(t.clone());
+            g.members(*a, args)
+                .iter()
+                .flatten()
+                .any(|m| holds_ref(g, m, seen))
+        }
         _ => false,
     }
 }

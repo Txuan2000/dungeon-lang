@@ -107,6 +107,13 @@ Mỗi file có chú thích `Expected`/`Actual`; chạy `bash tests/msafety/known
    `dng run` trả exit 0 do `code.clamp(0, 255)` ở `crates/dng/src/main.rs` biến mã âm thành 0.
 6. `group_escapes_scope.dng`: `task.Group` trả được ra khỏi `task.group(...)` rồi `spawn` tiếp, vi phạm "task con
    không sống lâu hơn nhóm". Chưa thấy sập, nhưng bất biến không được thực thi.
+7. **[ĐÃ SỬA]** F14/S1 `closure_captures_view` (nay `fail/ms_closure_captures_view` và các anh em `ms_closure_in_option`,
+   `ms_closure_view_in_list`, `ms_closure_captures_ref_result`, `ms_closure_nested_captures_view`,
+   `ms_closure_view_param_stored`, `ms_closure_view_in_async`): closure thoát bắt một `ref struct` (field `ref`) hoặc biến
+   `let r = f(x)` với `f -> ref T`, rồi bị trả/lưu ra khỏi hàm: `dng check` chấp nhận, chạy đọc bộ nhớ đã giải phóng.
+   Quy tắc: closure thoát (`Ty::Clo`, mọi lambda không phải đối số trực tiếp của tham số `fn`) không được bắt biến có kiểu
+   chứa `ref struct` (kể cả trong tuple/Option/list/struct) hay biến là kết quả `-> ref`; lambda truyền thẳng làm đối số
+   (mượn, không thoát) vẫn bắt được (`run/ms_closure_view_nonescaping`). Muốn giữ giá trị: copy ra trước (`v.item + ""`).
 
 Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
 vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.

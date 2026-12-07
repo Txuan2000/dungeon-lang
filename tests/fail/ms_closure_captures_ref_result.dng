@@ -1,0 +1,12 @@
+# expect-error-line: 9
+# hint: không bắt được tham chiếu
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mk() -> fn() -> str:
+    let xs = ["hello" + "x"]
+    let r = first(xs)
+    return fn() -> str: r
+
+fn main():
+    print(mk()())
