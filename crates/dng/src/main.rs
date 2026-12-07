@@ -744,8 +744,12 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     let objects = toolchain::build_objects(&deps, target, o.release)?;
     if o.python {
         toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
-    } else if o.release && o.llvm && try_llvm(&fe.program, target, &env, &objects, &out)? {
-        // built by the LLVM IR backend (hidden flag)
+    } else if o.release
+        && !o.c_only
+        && !o.clif
+        && try_llvm(&fe.program, target, &env, &objects, &out, o.llvm)?
+    {
+        // built by the LLVM IR backend (the default for windows-x64 release builds)
     } else if !o.release && !o.c_only && try_clif(&fe.program, target, &env, &objects, &out)? {
         // built by the Cranelift backend (the default for debug builds)
     } else {
@@ -824,7 +828,7 @@ fn try_clif(
     Ok(false)
 }
 
-/// `--backend llvm --release`: true if the LLVM IR backend built the program; false (after one
+/// Release builds (default on windows-x64; `--backend llvm` elsewhere reports a note): true if the LLVM IR backend built the program; false (after one
 /// note line) = use the C path.
 fn try_llvm(
     program: &dng_ir::Program,
@@ -832,8 +836,12 @@ fn try_llvm(
     env: &CEnv,
     objects: &[PathBuf],
     out: &Path,
+    explicit: bool,
 ) -> Result<bool, String> {
     let reason = if target.name != "windows-x64" {
+        if !explicit {
+            return Ok(false); // default release on other targets: C, nothing to report
+        }
         format!("target {}", target.name)
     } else {
         match dng_llvm::compile(program) {

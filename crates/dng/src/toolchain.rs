@@ -943,6 +943,13 @@ pub fn link_clif(
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
         }
     }
+    if target.os == "windows" && target.arch == "x86_64" && env.libs.is_empty() {
+        let net = helper_c.contains("#define DNG_NET 1"); // std.net: WinSock
+        match own_link_pe(&zig, &helper_o, user_obj, objects, net, out_exe) {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
+        }
+    }
     let mut h = Sha256::new();
     h.update(&key);
     h.update(user_obj);
@@ -1258,6 +1265,155 @@ fn own_link(
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// mingw CRT pieces for x86_64-windows-gnu, copied once per zig version (and per `-lws2_32`
+/// variant) out of zig's cache: `zig cc -v` of a trivial object prints the exact `lld-link`
+/// inputs. Files are stored as `NN-<name>` in link order; the user objects go after the leading
+/// run of objects (crt2.exe.o...), exactly where lld had the program's own object.
+fn win_crt_dir(zig: &Path, net: bool) -> Result<PathBuf, String> {
+    let clif = dng_home()?.join("cache").join("clif");
+    let dir = clif.join(format!(
+        "crtw-{ZIG_VERSION}-{}",
+        if net { "net" } else { "plain" }
+    ));
+    if dir.join("done").exists() {
+        return Ok(dir);
+    }
+    let tmp = clif.join(format!("crt.tmp{}", uniq()));
+    fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
+    let res = (|| {
+        fs::write(tmp.join("t.c"), "int main(void){return 0;}\n").map_err(|e| e.to_string())?;
+        let run = |args: &[&str]| -> Result<String, String> {
+            let out = zig_command(zig)?
+                .current_dir(&tmp)
+                .args(["cc", "-target", "x86_64-windows-gnu", "-Wl,-Brepro"])
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("không chạy được zig: {e}"))?;
+            let text = String::from_utf8_lossy(&out.stdout).to_string()
+                + &String::from_utf8_lossy(&out.stderr);
+            if out.status.success() {
+                Ok(text)
+            } else {
+                Err(format!("zig cc thất bại: {text}"))
+            }
+        };
+        run(&["-c", "-o", "t.o", "t.c"])?;
+        let mut args = vec!["-v", "-o", "t.exe", "t.o"];
+        if net {
+            args.push("-lws2_32");
+        }
+        let text = run(&args)?;
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("lld-link"))
+            .ok_or("không thấy dòng lld-link")?;
+        let mut n = 0;
+        for t in line.split_whitespace().skip(1) {
+            let p = tmp.join(t.trim_matches('"'));
+            if t.starts_with('-')
+                || t.starts_with('/')
+                || !p.is_file()
+                || !["o", "obj", "a", "lib"]
+                    .iter()
+                    .any(|x| p.extension().is_some_and(|e| e == *x))
+            {
+                continue;
+            }
+            let name = p.file_name().map(|s| s.to_string_lossy().to_string());
+            let name = name.unwrap_or_default();
+            // the program's own object marks where user inputs go
+            let stored = if name == "t.o" {
+                "t.o".to_string()
+            } else {
+                format!("{n:02}-{name}")
+            };
+            n += 1;
+            if stored != name {
+                fs::copy(&p, tmp.join(&stored)).map_err(|e| format!("không chép {t}: {e}"))?;
+            }
+        }
+        if n == 0 {
+            return Err("lld-link không có input".into());
+        }
+        let _ = fs::remove_file(tmp.join("t.c"));
+        let _ = fs::remove_file(tmp.join("t.exe"));
+        let _ = fs::remove_file(tmp.join("t.pdb"));
+        fs::write(tmp.join("done"), "").map_err(|e| e.to_string())?;
+        // another process may have completed the same copy meanwhile
+        if dir.join("done").exists() {
+            return Err(String::new());
+        }
+        fs::rename(&tmp, &dir).map_err(|e| e.to_string())
+    })();
+    if res.as_ref().is_err_and(|e| e.is_empty()) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Ok(dir);
+    }
+    if res.is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    res.map(|()| dir)
+}
+
+/// Links user object + helper object + mingw CRT with `dng-link` into a PE `out_exe`.
+fn own_link_pe(
+    zig: &Path,
+    helper_o: &Path,
+    user_obj: &[u8],
+    objects: &[PathBuf],
+    net: bool,
+    out_exe: &Path,
+) -> Result<(), String> {
+    let dir = win_crt_dir(zig, net)?;
+    let rd = |p: &Path, name: &str| {
+        fs::read(p)
+            .map(|data| dng_link::Input {
+                name: name.into(),
+                data,
+            })
+            .map_err(|e| format!("không đọc được {}: {e}", p.display()))
+    };
+    let fname = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| fname(p) == "t.o" || fname(p).starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    files.sort(); // `NN-` prefixes = link order; `t.o` sorts after digits, so place it by hand
+    let (own, libs): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|p| p.file_name().is_some_and(|n| n == "t.o"));
+    debug_assert!(own.len() == 1);
+    let mut inputs = vec![];
+    let mut rest = libs.into_iter().peekable();
+    // leading objects (crt2.exe.o ...) first, then the program, then the archives
+    while let Some(p) = rest.next_if(|p| p.extension().is_some_and(|e| e == "o" || e == "obj")) {
+        inputs.push(rd(&p, &fname(&p))?);
+    }
+    inputs.push(dng_link::Input {
+        name: "user.o".into(),
+        data: user_obj.to_vec(),
+    });
+    inputs.push(rd(helper_o, "helper.o")?);
+    for (i, o) in objects.iter().enumerate() {
+        inputs.push(rd(o, &format!("cdep{i}.o"))?);
+    }
+    for p in rest {
+        inputs.push(rd(&p, &fname(&p))?);
+    }
+    let exe = dng_link::link_pe_x86_64(&inputs, "mainCRTStartup", &[])?;
+    if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+    }
+    fs::write(out_exe, exe).map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))
 }
 
 /// S16 flags, debug and release alike. With musl, `-fPIE -pie` gives a static-pie (ET_DYN, no
