@@ -4,7 +4,7 @@ Cập nhật 07/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
 Đo lần cuối (07/12/2026, Windows tại máy, commit `d1ef06d`): `cargo test --workspace` 468/468, `tests/run_all.sh` 509/509, `scripts/check_sanitize.sh` (UBSan + đếm cấp phát) 168/168 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
-`examples/raylib_game` build và chạy trên windows-x64.
+`examples/raylib_game`: build trên windows-x64 được kiểm bằng test tự động (`crates/dng/tests/milestones.rs`, bỏ qua khi thiếu zig hoặc cache raylib); chạy thật 120 khung hình rồi thoát mã 0 (`DNG_DEMO_FRAMES=120`) chỉ kiểm khi bật `DNG_TEST_GUI=1` (mở cửa sổ; đã chạy tay đạt 07/12/2026). Người chơi vẫn cần thử bằng tay (phím, va chạm).
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
 
@@ -14,6 +14,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5 chưa đạt ở nối chuỗi (29× C) và dict (2,7×) |
 | 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz/sanitizer có job CI) | CI trên GitHub (repo riêng `Txuan2000/dungeon-lang`): đã xanh toàn bộ (06/12/2026); từ 07/12/2026 **chỉ chạy tay** (hết phút Actions) — kiểm chứng tại máy, chỉ Windows; Linux còn một lỗi đã biết (xem giới hạn) |
+| 3 — FFI C | ✅ Xong (F6 `import c`, F7 `[c-deps]` + `dng.lock`, S7, S8). **Mốc "game nhỏ dùng raylib"**: `examples/raylib_game` có test tự động — build windows-x64 (`milestones.rs::raylib_game_builds_for_windows`) và chạy 120 khung hình thoát mã 0 (`raylib_game_runs_headless_frames`, chỉ khi `DNG_TEST_GUI=1`); ví dụ `02_fizzbuzz` (mốc giai đoạn 1) so đầu ra trong `run_all.sh` | Test chạy game là opt-in (cần cửa sổ); chưa kiểm chơi bằng tay trong test; Linux/macOS raylib: xem giới hạn |
 | 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: chưa phát hành, stdlib còn tối thiểu. Hoàn thiện = std cốt lõi + phát hành `0.1.0-alpha` (bước 4.H trong kế hoạch). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
 | 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dng lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dng update`), S13 (`dng audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
 | 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dng add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dng-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP"; Rust/Python/C++ (F13, S9) |
