@@ -862,12 +862,13 @@ fn take_lock(lock: &Path) -> bool {
 /// Copies a freshly linked exe to its final path. ERROR_SHARING_VIOLATION (32): another `dng run` of the
 /// same program may still be executing or scanning the previous exe at that path (two test processes
 /// building `build/windows-x64/<name>.exe` at once did exactly that), so wait for it like `own_link_pe`.
+/// ERROR_USER_MAPPED_FILE (1224): the previous exe is still running (its image is mapped); same wait.
 fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
     let mut tries = 0;
     loop {
         match fs::copy(src, dst) {
             Ok(_) => return Ok(()),
-            Err(e) if e.raw_os_error() == Some(32) && tries < 50 => {
+            Err(e) if matches!(e.raw_os_error(), Some(32 | 1224)) && tries < 50 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
@@ -1488,12 +1489,13 @@ fn own_link_pe(
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
     }
     // ERROR_SHARING_VIOLATION (32): the previous exe at this path may still be closing or being
-    // scanned; give it a moment (the zig path gets this delay for free).
+    // scanned; give it a moment (the zig path gets this delay for free). 1224 (ERROR_USER_MAPPED_FILE):
+    // that exe is still running; wait the same way instead of falling back to zig.
     let mut tries = 0;
     loop {
         match fs::write(out_exe, &exe) {
             Ok(()) => return Ok(()),
-            Err(e) if e.raw_os_error() == Some(32) && tries < 50 => {
+            Err(e) if matches!(e.raw_os_error(), Some(32 | 1224)) && tries < 50 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
