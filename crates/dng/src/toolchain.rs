@@ -122,9 +122,51 @@ fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
     Ok((dist, dir))
 }
 
+/// Marker = line 1: pinned archive SHA-256; line 2: SHA-256 of the zig executable (added later).
 fn zig_installed(dist: &ZigDist, d: &Path) -> bool {
-    fs::read_to_string(d.join(MARKER)).is_ok_and(|m| m.trim() == dist.sha256)
+    fs::read_to_string(d.join(MARKER)).is_ok_and(|m| m.lines().next().map(str::trim) == Some(dist.sha256))
         && zig_exe(d).is_file()
+}
+
+/// SHA-256 hex of a file, streamed in 1 MiB chunks (zig.exe is ~190 MB).
+fn file_sha256(p: &Path) -> Result<String, String> {
+    let io = |e: std::io::Error| format!("không đọc được {}: {e}", p.display());
+    let mut f = fs::File::open(p).map_err(io)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).map_err(io)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+/// Compares the zig executable with the hash stored at install (marker line 2).
+/// shortcut: an install from before this check has no stored hash; it is trusted once and its hash
+/// stored (TOFU), so a tamper made before the first run after upgrading is not caught. Reinstall to fix.
+fn check_zig_exe(archive: &str, dir: &Path) -> Result<(), String> {
+    let actual = file_sha256(&zig_exe(dir))?;
+    let marker = dir.join(MARKER);
+    let stored = fs::read_to_string(&marker).unwrap_or_default();
+    match stored.lines().nth(1).map(str::trim) {
+        Some(want) if want == actual => Ok(()),
+        Some(want) => Err(format!(
+            "file zig trong {} đã bị thay đổi (SHA-256 không khớp với lúc cài), dừng lại\n  mong đợi: {want}\n  nhận được: {actual}\n  cài lại: xóa thư mục đó rồi chạy `dng toolchain install`",
+            dir.display()
+        )),
+        None => fs::write(&marker, format!("{archive}\n{actual}"))
+            .map_err(|e| format!("không ghi được dấu hash của zig: {e}")),
+    }
+}
+
+/// Re-hashes the zig executable once per process (a build calls zig many times) and returns its path.
+fn verified_zig(dist: &ZigDist, dir: &Path) -> Result<PathBuf, String> {
+    static CHECKED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    CHECKED.get_or_init(|| check_zig_exe(dist.sha256, dir)).clone()?;
+    Ok(zig_exe(dir))
 }
 
 /// The pinned zig; `download = false` (LSP) never touches the network.
@@ -134,7 +176,7 @@ pub fn find_zig(download: bool) -> Result<PathBuf, String> {
     }
     let (dist, dir) = zig_dist()?;
     if zig_installed(dist, &dir) {
-        Ok(zig_exe(&dir))
+        verified_zig(dist, &dir)
     } else {
         Err("chưa cài zig; chạy `dng toolchain install` hoặc `dng build` một lần".into())
     }
@@ -145,7 +187,7 @@ pub fn ensure_zig() -> Result<PathBuf, String> {
     let (dist, dir) = zig_dist()?;
     let root = dir.parent().unwrap_or(&dir).to_path_buf();
     if zig_installed(dist, &dir) {
-        return Ok(zig_exe(&dir));
+        return verified_zig(dist, &dir);
     }
     let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
     fs::create_dir_all(&root).map_err(|e| io("không tạo được ~/.dng/toolchain", e))?;
@@ -204,7 +246,8 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
         .find(|e| e.path().is_dir())
         .ok_or("file nén zig không có thư mục gốc")?
         .path();
-    fs::write(inner.join(MARKER), dist.sha256).map_err(|e| e.to_string())?;
+    let exe_sha = file_sha256(&zig_exe(&inner))?;
+    fs::write(inner.join(MARKER), format!("{}\n{exe_sha}", dist.sha256)).map_err(|e| e.to_string())?;
     // Another dng process (parallel builds/tests on first use) may have installed it meanwhile and be
     // using it: never delete a valid install, only a stale/partial one without a valid marker.
     // shortcut: check-then-remove still races if two installs finish in the same instant; add a lock file if seen.
@@ -1927,6 +1970,50 @@ mod tests {
             z.write_all(b"hi").unwrap();
         }
         z.finish().unwrap().into_inner()
+    }
+
+    const ARCHIVE: &str = "abababababababababababababababababababababababababababababababab";
+
+    /// A fake toolchain dir in a temp dir (no download): a stand-in zig executable plus a marker
+    /// holding only the archive hash (the state of an install from before the exe hash was stored).
+    fn fake_zig_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dng-zighash-{}", uniq()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(zig_exe(&dir), b"fake zig v1").unwrap();
+        fs::write(dir.join(MARKER), ARCHIVE).unwrap();
+        dir
+    }
+
+    #[test]
+    fn zig_exe_untouched_passes_and_tamper_is_refused() {
+        let dir = fake_zig_dir();
+        // old-format install: the first check stores the exe hash (TOFU), the next one passes
+        check_zig_exe(ARCHIVE, &dir).unwrap();
+        assert_eq!(fs::read_to_string(dir.join(MARKER)).unwrap().lines().count(), 2);
+        check_zig_exe(ARCHIVE, &dir).unwrap();
+        // tampered executable bytes: refused, with the reinstall hint
+        fs::write(zig_exe(&dir), b"fake zig v1 + evil payload").unwrap();
+        let err = check_zig_exe(ARCHIVE, &dir).unwrap_err();
+        assert!(err.contains("đã bị thay đổi") && err.contains("dng toolchain install"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zig_exe_install_format_is_accepted_and_tamper_refused() {
+        let dir = fake_zig_dir();
+        let exe_sha = file_sha256(&zig_exe(&dir)).unwrap();
+        fs::write(dir.join(MARKER), format!("{ARCHIVE}\n{exe_sha}")).unwrap();
+        // the pinned-archive check still reads line 1 only
+        assert!(zig_installed(
+            &ZigDist { host: "", url: "", sha256: ARCHIVE, size: 0 },
+            &dir
+        ));
+        check_zig_exe(ARCHIVE, &dir).unwrap();
+        fs::write(zig_exe(&dir), b"fake zig v1 X").unwrap();
+        let err = check_zig_exe(ARCHIVE, &dir).unwrap_err();
+        assert!(err.contains("đã bị thay đổi"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
