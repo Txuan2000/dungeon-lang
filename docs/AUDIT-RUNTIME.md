@@ -29,7 +29,12 @@ Kết luận: trên Windows chỉ có UBSan (zig). ASan/LSan/TSan không dùng �
 `.out` (run, stdin), hoặc mã 101 + thông điệp (panic). Chỉ xoá thư mục `mktemp` của chính nó (cùng cơ chế chặn như
 `check_reproducible.sh`). Khác với job CI Linux: không `-fwrapv` (như CI), không ASan.
 
-RESULTS_PLACEHOLDER
+Kết quả (build `dng` debug từ 8616432, UBSan có chẩn đoán + `DNG_ALLOC_CHECK`): 141 chương trình
+(110 `tests/run`, 31 `tests/panic` + `tests/stdin`) đạt 141/141; không có báo cáo UBSan, không rò rỉ/double free. Lần chạy
+đầu có 2 FAIL (`std_process*`) do lỗi của script (zig không thêm `.exe` nên `os.exe_path()` không tự spawn được; đã sửa
+đặt tên `prog.exe`), không phải lỗi runtime. Sau các sửa A1-A3, `tests/audit/*` (3 chương trình) cũng đạt. Độ phủ: UB số
+học/dịch bit/con trỏ null/căn lề trong C sinh ra và runtime; KHÔNG phủ đọc/ghi tràn heap, use-after-free, rò rỉ ngoài
+bộ đếm, race (cần ASan/TSan trên Linux). Thời gian: khoảng 25 phút nối tiếp (zig biên dịch ~5 s mỗi chương trình).
 
 ## 3. Phát hiện
 
