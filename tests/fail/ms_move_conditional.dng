@@ -1,0 +1,11 @@
+# expect-error-line: 11
+# hint: đã bị move
+fn eat(xs: owned list[int]) -> int:
+    return xs.len()
+
+fn main():
+    let xs = [1, 2, 3]
+    let flag = xs.len() > 2
+    if flag:
+        print(eat(xs))
+    print(xs.len())

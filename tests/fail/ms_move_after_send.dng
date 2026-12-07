@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: đã bị move
+import std.thread
+
+fn main():
+    let (tx, rx) = thread.channel[list[int]]()
+    let xs = [1, 2, 3]
+    tx.send(xs)
+    print(xs.len())

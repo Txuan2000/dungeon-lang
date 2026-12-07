@@ -1,0 +1,14 @@
+# expect-error-line: 13
+# hint: đóng băng
+struct Box:
+    items: list[str]
+
+impl Box:
+    fn first(self) -> ref str:
+        return self.items[0]
+
+fn main():
+    var b = Box(items=["hi"])
+    let s = b.first()
+    b.items.clear()
+    print(s)

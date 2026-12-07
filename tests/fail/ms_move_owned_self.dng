@@ -1,0 +1,13 @@
+# expect-error-line: 13
+# hint: đã bị move
+struct Token:
+    id: int
+
+impl Token:
+    fn burn(owned self) -> int:
+        return self.id
+
+fn main():
+    let t = Token(id=7)
+    print(t.burn())
+    print(t.id)

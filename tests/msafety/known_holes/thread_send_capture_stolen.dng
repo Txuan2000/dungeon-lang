@@ -1,0 +1,15 @@
+# HOLE (threads, same cause): `tx.send(words)` inside a spawned closure moves out of the *enclosing* variable
+# `words` (borrowed read-only by the thread) instead of cloning it. `words` is a `let` yet becomes empty,
+# and with two threads or a concurrent read this is a data race.
+# Expected: "2 ["a", "b"]". Actual: "0 ["a", "b"]".
+import std.thread
+
+fn main():
+    let words = ["a", "b"]
+    let (tx, rx) = thread.channel[list[str]]()
+    thread.scope(fn(s):
+        s.spawn(fn():
+            tx.send(words)
+        )
+    )
+    print(words.len(), rx.recv())

@@ -1,0 +1,17 @@
+# HOLE (same class as ref_arg_then_inout.dng, method form): `inout self` receiver + borrowed argument that is
+# a `-> ref` call into self.items. Expected: compile error. Actual: `keep` dangles after self.items.clear().
+struct Bag:
+    items: list[str]
+
+impl Bag:
+    fn reset(inout self, keep: str):
+        self.items.clear()
+        self.items.push("zzzzzzzzzzzzzzzzzzzzzzzzzzzz")
+        print(keep)
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn main():
+    var b = Bag(items=["abcdefghijklmnopqrstuvwxyz"])
+    b.reset(first(b.items))

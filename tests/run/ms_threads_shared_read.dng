@@ -1,0 +1,37 @@
+# memory safety: threads only read outer variables (captured read-only), results travel by value.
+# Stress version meant for the sanitizers: shared strings and lists cloned from many threads.
+import std.thread
+
+fn work(words: list[str], seed: int) -> int:
+    var acc = 0
+    var i = 0
+    while i < 2000:
+        let copy = words
+        acc += copy[(i + seed) % copy.len()].len()
+        i += 1
+    return acc
+
+fn main():
+    let words = ["alpha", "be", "gamma", "d", "epsilon"]
+    let total = thread.scope(fn(s):
+        let a = s.spawn(fn(): work(words, 0))
+        let b = s.spawn(fn(): work(words, 1))
+        let c = s.spawn(fn(): work(words, 2))
+        let d = s.spawn(fn(): work(words, 3))
+        return a.join() + b.join() + c.join() + d.join()
+    )
+    print(total)
+    let (tx, rx) = thread.channel[list[str]]()
+    thread.scope(fn(s):
+        s.spawn(fn():
+            var v = words
+            v.push("sent")
+            tx.send(v)
+        )
+        s.spawn(fn():
+            tx.send(words.slice(0, words.len()))
+        )
+    )
+    let first = rx.recv()
+    let second = rx.recv()
+    print(first.len() + second.len(), words.len())

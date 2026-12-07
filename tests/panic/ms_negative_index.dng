@@ -1,0 +1,5 @@
+# expect-panic: chỉ số ngoài phạm vi: -1
+fn main():
+    let xs = [1, 2]
+    let i = 0 - 1
+    print(xs[i])

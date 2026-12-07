@@ -1,0 +1,13 @@
+# expect-error-line: 8
+# hint: đóng băng
+fn first(xs: list[int]) -> ref int:
+    return xs[0]
+
+fn f(xs: inout list[int]):
+    let a = first(xs)
+    xs.push(1)
+    print(a)
+
+fn main():
+    var v = [1]
+    f(v)

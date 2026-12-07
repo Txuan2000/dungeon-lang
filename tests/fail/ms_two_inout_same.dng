@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: mượn sửa
+fn two(a: inout int, b: inout int):
+    a += 1
+    b += 1
+
+fn main():
+    var x = 1
+    two(x, x)

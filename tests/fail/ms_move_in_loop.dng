@@ -1,0 +1,12 @@
+# expect-error-line: 12
+# hint: bị move trong vòng lặp
+struct Gift:
+    name: str
+
+fn consume(g: owned Gift) -> str:
+    return g.name
+
+fn main():
+    let gift = Gift(name="book")
+    for i in range(0, 2):
+        print(consume(gift))

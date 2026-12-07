@@ -1,0 +1,48 @@
+# memory safety by construction: aliasing, iterator invalidation and double free become copies
+struct Bag:
+    items: list[str]
+
+fn consume(xs: owned list[int]) -> int:
+    return xs.len()
+
+fn main():
+    # xs.push(xs[0]): the argument is copied before the call (Rust: E0502)
+    var xs = ["a", "b"]
+    xs.push(xs[0])
+    var ys = [[1], [2]]
+    ys.push(ys[0])
+    ys[0].push(9)
+    print(xs)
+    print(ys)
+
+    # iterating a copy while mutating the original (Rust: iterator invalidation)
+    var nums = [1, 2, 3]
+    let snapshot = nums
+    for n in snapshot:
+        nums.push(n * 10)
+    print(snapshot)
+    print(nums)
+
+    # keys() is a list copy, so removing while walking it is fine
+    var d = {"a": 1, "b": 2, "c": 3}
+    for k in d.keys():
+        d.remove(k)
+    print(d.len())
+
+    # a copy owns its data: dropping or changing one never touches the other (no double free)
+    var b1 = Bag(items=["x", "y"])
+    var b2 = b1
+    b2.items.clear()
+    b2.items.push("z")
+    print(b1.items, b2.items)
+    let shared = [1, 2, 3]
+    print(consume(shared.slice(0, 2)), shared.len())
+    print(consume(shared))
+
+    # a closure keeps its own copy: later changes and clears of the original are invisible to it
+    var data = [1, 2, 3]
+    let size = fn(): data.len()
+    let whole = fn(): data
+    data.clear()
+    data.push(7)
+    print(size(), whole(), data)

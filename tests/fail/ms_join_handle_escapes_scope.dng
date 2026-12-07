@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: không được trả ra khỏi
+import std.thread
+
+fn main():
+    let h = thread.scope(fn(s):
+        return s.spawn(fn(): 42)
+    )
+    print(h.join())

@@ -1,0 +1,24 @@
+# memory safety: an async task owns its arguments, so the caller changing its own copy
+# across an await cannot dangle or race
+import std.task
+
+async fn total(xs: list[int]) -> int:
+    await task.sleep_ms(20)
+    return xs.len() * 100 + xs[0]
+
+async fn main():
+    var xs = [1, 2, 3]
+    let t = total(xs.slice(0, 3))
+    xs.clear()
+    xs.push(9)
+    print(await t)
+    print(xs)
+    let r = await task.group(fn(g):
+        var ys = [5, 6]
+        let a = g.spawn(total(ys.slice(0, 2)))
+        ys.push(7)
+        let b = g.spawn(total(ys.slice(0, 3)))
+        ys.clear()
+        return (a, b)
+    )
+    print(await r.0, await r.1)

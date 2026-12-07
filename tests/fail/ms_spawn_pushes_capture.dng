@@ -1,0 +1,11 @@
+# expect-error-line: 9
+# hint: closure chỉ được đọc
+import std.thread
+
+fn main():
+    var xs = [1]
+    thread.scope(fn(s):
+        s.spawn(fn():
+            xs.push(2)
+        )
+    )

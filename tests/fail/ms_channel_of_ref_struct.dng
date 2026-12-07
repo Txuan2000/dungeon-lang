@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: không thỏa `Send`
+import std.thread
+
+ref struct V:
+    t: str
+
+fn main():
+    let (tx, rx) = thread.channel[V]()

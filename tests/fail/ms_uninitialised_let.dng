@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: khởi tạo
+fn main():
+    let x: int
+    print(x)

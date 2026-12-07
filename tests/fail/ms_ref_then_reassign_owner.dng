@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: đóng băng
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn main():
+    var v = ["abc"]
+    let s = first(v)
+    v = []
+    print(s)
