@@ -20,21 +20,61 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 mod clif;
+mod rtsplit;
 pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp};
 
 const RUNTIME: &str = include_str!("../runtime/dng_rt.h");
 
+/// (declarations for programs, source of the precompiled library); see `rtsplit`.
+fn runtime_split() -> &'static (String, String) {
+    static S: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    S.get_or_init(|| rtsplit::split(RUNTIME))
+}
+
+/// `emit_c` / `emit_c_debug` for a program that links the precompiled runtime library instead of
+/// compiling the runtime: the unit starts with `#define DNG_RT_SPLIT 1` and the feature defines
+/// (`rt_flags`), then the runtime's declarations and `static inline` hot paths only.
+pub fn emit_c_split(program: &dng_ir::Program, debug: bool) -> String {
+    emit(program, "", None, debug, true)
+}
+
+/// `emit_helper_unit` that links the precompiled runtime library (see `emit_c_split`).
+pub fn emit_helper_unit_split(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
+    emit(program, "", Some(wraps), true, true)
+}
+
+/// The feature-define lines at the start of a unit made by `emit_c_split`: everything that selects a
+/// variant of the runtime library. `None` if `c` is not such a unit.
+pub fn rt_flags(c: &str) -> Option<String> {
+    if !c.starts_with("#define DNG_RT_SPLIT 1\n") {
+        return None;
+    }
+    let mut n = 0;
+    for l in c.split_inclusive('\n') {
+        if !l.starts_with("#define DNG_") {
+            break;
+        }
+        n += l.len();
+    }
+    Some(c[..n].to_string())
+}
+
+/// C source of the precompiled runtime library for the feature defines `flags` (from `rt_flags`).
+pub fn rt_lib_source(flags: &str) -> String {
+    format!("{flags}#define DNG_RT_LIB 1\n{}", runtime_split().1)
+}
+
 /// Returns one self-contained C translation unit (runtime included, `int main` included)
 /// that compiles with `zig cc -std=c11` for every supported target, with no warnings-as-errors.
 pub fn emit_c(program: &dng_ir::Program) -> String {
-    emit(program, "", None, false)
+    emit(program, "", None, false, false)
 }
 
 /// `emit_c` for debug builds: the program also keeps a shadow stack of active Dungeon functions and
 /// prints it (`trong f (x.dng:3)` / `gọi từ g (x.dng:8)`) after the location of a panic. Release
 /// builds use `emit_c`: the same code with the stack macros empty, so no run-time cost.
 pub fn emit_c_debug(program: &dng_ir::Program) -> String {
-    emit(program, "", None, true)
+    emit(program, "", None, true, false)
 }
 
 /// Python function symbols (and `DATA` symbols) of `python3.dll` the generated glue calls. The
@@ -195,17 +235,23 @@ static void dng_py_unknown_key(PyObject* o, const char* const* names, int n, con
 /// CPython extension entry point `PyInit_<module>` (stable ABI only, no Python.h; see
 /// `Gen::py_glue`). `module` must be a C identifier.
 pub fn emit_c_python(program: &dng_ir::Program, module: &str) -> String {
-    emit(program, module, None, false)
+    emit(program, module, None, false, false)
 }
 
 /// The *helper unit* of the Cranelift debug backend (`dng-clif`): runtime, every per-type helper,
 /// the non-static `dng_w_*` wrappers in `wraps` and layout `_Static_assert`s, but no user
 /// function bodies; `main` calls `dng_clif_entry` (defined by the Cranelift object).
 pub fn emit_helper_unit(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
-    emit(program, "", Some(wraps), true)
+    emit(program, "", Some(wraps), true, false)
 }
 
-fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>, bt: bool) -> String {
+fn emit(
+    program: &dng_ir::Program,
+    module: &str,
+    helper: Option<&[Wrap]>,
+    bt: bool,
+    split: bool,
+) -> String {
     let mut g = Gen {
         p: program,
         lists: Vec::new(),
@@ -355,6 +401,9 @@ return {cname}({args}); }}
     if net {
         g.threads = true; // sockets are futures of the async executor
     }
+    if split {
+        out.push_str("#define DNG_RT_SPLIT 1\n");
+    }
     if g.threads || os_random {
         out.push_str("#define DNG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
     }
@@ -370,10 +419,13 @@ return {cname}({args}); }}
     if bt {
         out.push_str("#define DNG_BT 1\n");
     }
+    if helper.is_some() && split {
+        out.push_str("#define DNG_CUSTOM_SJLJ 1\n"); // part of the library's variant (helper_prelude repeats it)
+    }
     if helper.is_some() {
         out.push_str(g.helper_prelude());
     }
-    out.push_str(RUNTIME);
+    out.push_str(if split { &runtime_split().0 } else { RUNTIME });
     for h in &program.c_headers {
         let _ = writeln!(out, "#include \"{h}\"");
     }

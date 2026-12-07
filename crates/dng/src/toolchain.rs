@@ -685,6 +685,20 @@ fn link_c(
     python: bool,
 ) -> Result<(), String> {
     let zig = ensure_zig()?;
+    // `emit_c_split` unit: link the precompiled runtime library instead of compiling the runtime.
+    let rt = match dng_cgen::rt_flags(c_src) {
+        Some(flags) if rt_split_ok(target) && !python => {
+            Some(rt_lib(&zig, target, release, true, &flags)?)
+        }
+        Some(_) => {
+            return Err("nội bộ: đơn vị C dùng runtime dựng sẵn cho target không hỗ trợ".into())
+        }
+        None => None,
+    };
+    let rt_used = rt.is_some();
+    let mut objects = objects.to_vec();
+    objects.extend(rt);
+    let objects = &objects[..];
     // A CPython extension must load into a normal (glibc) interpreter, not carry its own static musl.
     let glibc = format!("{}-linux-gnu", target.arch);
     let triple = if python && target.os == "linux" {
@@ -792,6 +806,9 @@ fn link_c(
         if triple.contains("-linux-gnu") {
             cmd.arg("-pthread"); // glibc < 2.34 keeps pthread_* in libpthread; the thread runtime needs it
         }
+        if rt_used {
+            cmd.arg("-Wl,--gc-sections");
+        }
         cmd.args(["-target", triple, "-o", tmp_out, "main.c"]);
         if python && target.os == "windows" {
             cmd.arg("python3.lib");
@@ -875,6 +892,16 @@ pub fn link_clif(
     objects: &[PathBuf],
 ) -> Result<(), String> {
     let zig = ensure_zig()?;
+    // `emit_helper_unit_split`: the runtime comes from the precompiled library.
+    let rt = match dng_cgen::rt_flags(helper_c) {
+        Some(flags) if rt_split_ok(target) => Some(rt_lib(&zig, target, false, false, &flags)?),
+        Some(_) => {
+            return Err(
+                "nội bộ: đơn vị helper dùng runtime dựng sẵn cho target không hỗ trợ".into(),
+            )
+        }
+        None => None,
+    };
     let mut h = Sha256::new();
     h.update(format!("{ZIG_VERSION}\0{}\0", target.triple));
     h.update(helper_c);
@@ -946,6 +973,10 @@ pub fn link_clif(
     let mut h = Sha256::new();
     h.update(&key);
     h.update(user_obj);
+    if let Some(l) = &rt {
+        h.update(l.to_string_lossy().as_bytes()); // content-addressed dir name (rt_lib)
+        h.update([3]);
+    }
     for p in objects {
         h.update(p.to_string_lossy().as_bytes()); // content-addressed names (build_objects)
         h.update([0]);
@@ -976,7 +1007,11 @@ pub fn link_clif(
     cmd.args(hardening(target, true))
         .args(["-o", "out.bin", "user.o"])
         .arg(&helper_o)
-        .args(objects);
+        .args(objects)
+        .args(&rt);
+    if rt.is_some() {
+        cmd.arg("-Wl,--gc-sections"); // the library's sections (-ffunction-sections) the program does not use
+    }
     cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
     cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
     if target.os == "windows" && helper_c.contains("#define DNG_NET 1") {
@@ -990,6 +1025,124 @@ pub fn link_clif(
     fs::copy(wd.dir.join("out.bin"), out_exe)
         .map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
     Ok(())
+}
+
+/// Compile flags of the runtime library (also the program's own, so inline code and library agree).
+fn rt_cflags(release: bool, ubsan: bool) -> [&'static str; 8] {
+    let opt = if release { "-O3" } else { "-O0" };
+    // debug: zig's default UBSan like a program's own C (its locations keep only the file name); `-s` at compile
+    // time: otherwise the object carries CodeView with zig's random tmp path (N3)
+    let sanitize = if ubsan && !release {
+        "-fsanitize-undefined-strip-path-components=-1"
+    } else {
+        "-fno-sanitize=undefined"
+    };
+    [
+        "-std=c11",
+        "-fno-strict-aliasing",
+        "-fwrapv",
+        opt,
+        "-s",
+        sanitize,
+        "-ffunction-sections",
+        "-fdata-sections",
+    ]
+}
+
+/// Compiles `src` with `cflags` and archives it as `<dir>/<out>`; every name is relative to `dir`.
+fn build_rt_lib(
+    zig: &Path,
+    target: &Target,
+    src: &str,
+    cflags: &[&str],
+    dir: &Path,
+    tmp: &str,
+) -> Result<(), String> {
+    let run = |mut cmd: Command, what: &str| -> Result<(), String> {
+        let out = cmd
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "{what} thất bại ({}); đây là lỗi nội bộ của runtime dựng sẵn.
+{}{}",
+            target.triple,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    };
+    fs::write(dir.join("rt.c"), src).map_err(|e| format!("không ghi được rt.c: {e}"))?;
+    let _ = fs::remove_file(dir.join("dngrt.o"));
+    let mut cmd = zig_command(zig)?;
+    cmd.current_dir(dir)
+        .arg("cc")
+        .args(cflags)
+        .args(["-c", "-target", target.triple])
+        .args(hardening(target, false))
+        .args(["-o", "dngrt.o", "rt.c"]);
+    run(cmd, "biên dịch runtime")?;
+    let mut cmd = zig_command(zig)?;
+    cmd.current_dir(dir).args(["ar", "rcsD", tmp, "dngrt.o"]);
+    run(cmd, "zig ar")?;
+    Ok(())
+}
+
+/// Targets whose programs may link the precompiled runtime library (`emit_c_split`).
+pub fn rt_split_ok(target: &Target) -> bool {
+    target.os == "windows" && target.arch == "x86_64"
+}
+
+/// The precompiled runtime library for the feature defines `flags`: built once by the pinned zig into
+/// `~/.dng/cache/rt/<zig>-<triple>-<debug|release>-<hash>/libdngrt.a` (a COFF archive with one object,
+/// `dngrt.o`), reproducibly (cwd-relative names, no debug info, deterministic `ar`). The hash covers the
+/// library source and the exact compile flags, so a changed runtime never reuses an old library.
+pub fn rt_lib(
+    zig: &Path,
+    target: &Target,
+    release: bool,
+    ubsan: bool,
+    flags: &str,
+) -> Result<PathBuf, String> {
+    let src = dng_cgen::rt_lib_source(flags);
+    let cflags = rt_cflags(release, ubsan);
+    let mut h = Sha256::new();
+    h.update(format!(
+        "{}\0{:?}\0{:?}\0",
+        target.triple,
+        cflags,
+        hardening(target, false)
+    ));
+    h.update(&src);
+    let name = format!(
+        "{ZIG_VERSION}-{}-{}-{}",
+        target.triple,
+        match (release, ubsan) {
+            (true, _) => "release",
+            (false, true) => "debug",
+            (false, false) => "debug-nosan",
+        },
+        &hex(&h.finalize())[..16]
+    );
+    let dir = dng_home()?.join("cache").join("rt").join(name);
+    let lib = dir.join("libdngrt.a");
+    if lib.exists() {
+        return Ok(lib);
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    let wd = WorkDir::new(&dir)?;
+    let tmp = format!("libdngrt.tmp{}.a", uniq());
+    build_rt_lib(zig, target, &src, &cflags, &wd.dir, &tmp)?;
+    // A concurrent dng may have produced the same library meanwhile; its content is identical.
+    if let Err(e) = fs::rename(wd.dir.join(&tmp), &lib) {
+        let _ = fs::remove_file(wd.dir.join(&tmp));
+        if !lib.exists() {
+            return Err(format!("không ghi được {}: {e}", lib.display()));
+        }
+    }
+    Ok(lib)
 }
 
 /// Where a build of a cache dir's input runs: the cache dir itself for the first build (zig's cache stays
@@ -1562,6 +1715,30 @@ mod tests {
             z.write_all(b"hi").unwrap();
         }
         z.finish().unwrap().into_inner()
+    }
+
+    /// N3 for the precompiled runtime: two builds in different directories give the same archive bytes.
+    #[test]
+    fn rt_lib_is_reproducible() {
+        let Ok(zig) = find_zig(false) else { return };
+        let t = crate::TARGETS
+            .iter()
+            .find(|t| t.name == "windows-x64")
+            .unwrap();
+        let src = dng_cgen::rt_lib_source("#define DNG_RT_SPLIT 1\n");
+        for (release, ubsan) in [(true, false), (false, true), (false, false)] {
+            let mut libs = vec![];
+            for name in ["dng-rtlib-repro-a", "dng-rtlib-repro-bb"] {
+                let dir = std::env::temp_dir().join(name);
+                fs::create_dir_all(&dir).unwrap();
+                build_rt_lib(&zig, t, &src, &rt_cflags(release, ubsan), &dir, "lib.a").unwrap();
+                libs.push(fs::read(dir.join("lib.a")).unwrap());
+            }
+            assert!(
+                libs[0] == libs[1],
+                "libdngrt.a differs ({release}, {ubsan})"
+            );
+        }
     }
 
     #[test]

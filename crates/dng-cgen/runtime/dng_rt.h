@@ -328,6 +328,14 @@ static _Noreturn DNG_COLD void dng_panic_cast(const char* L) { dng_panic_cstr_at
 static _Noreturn DNG_COLD void dng_panic_oom(void) { dng_panic_cstr_at(NULL, "hết bộ nhớ"); }
 
 /* ---------------------------------------------------------------- memory */
+/* Allocation paths stay visible to the compiler when the runtime is a precompiled library (`DNG_RT_SPLIT`):
+   inlining them lets LLVM keep a list/string builder in registers (sieve: +15% without it). Otherwise
+   (`static`) the compiler decides as before. */
+#ifdef DNG_RT_SPLIT
+#define DNG_HOT static inline
+#else
+#define DNG_HOT static
+#endif
 
 #ifdef DNG_ALLOC_CHECK
 /* Test-only: count live allocations; main() reports leaks / double frees. */
@@ -337,23 +345,23 @@ static int64_t dng_live_allocs = 0;
 #define DNG_COUNT(d) ((void)0)
 #endif
 
-static void* dng_alloc(size_t n) {
+DNG_HOT void* dng_alloc(size_t n) {
     void* p = malloc(n ? n : 1);
     if (!p) dng_panic_oom();
     DNG_COUNT(1);
     return p;
 }
-static void* dng_realloc(void* p, size_t n) {
+DNG_HOT void* dng_realloc(void* p, size_t n) {
     void* q = realloc(p, n ? n : 1);
     if (!q) dng_panic_oom();
     if (!p) DNG_COUNT(1);
     return q;
 }
-static void dng_free(void* p) {
+DNG_HOT void dng_free(void* p) {
     if (p) { DNG_COUNT(-1); free(p); }
 }
 /* Grow a list buffer so that one more element fits. */
-static void* dng_grow(void* data, int64_t* cap, size_t elsz) {
+DNG_HOT void* dng_grow(void* data, int64_t* cap, size_t elsz) {
     int64_t nc = *cap ? *cap * 2 : 4;
     if (nc < *cap || (uint64_t)nc > (uint64_t)PTRDIFF_MAX / (elsz ? elsz : 1)) dng_panic_oom();
     *cap = nc;
@@ -384,7 +392,7 @@ static inline dng_str dng_str_share(dng_str s, int64_t a, int64_t b) {
    uniquely owned heap str can be appended to in place (see dng_str_concat). */
 typedef struct dng_sb { int64_t* mem; int64_t len; int64_t cap; } dng_sb;
 
-static void dng_sb_reserve(dng_sb* sb, int64_t extra) {
+DNG_HOT void dng_sb_reserve(dng_sb* sb, int64_t extra) {
     if (sb->len + extra <= sb->cap) return;
     int64_t nc = sb->cap ? sb->cap : 16;
     while (nc < sb->len + extra) { nc *= 2; if (nc <= 0) dng_panic_oom(); }
@@ -399,7 +407,7 @@ static inline void dng_sb_lit(dng_sb* sb, const char* p, int64_t n) {
 }
 static inline void dng_sb_byte(dng_sb* sb, char c) { dng_sb_lit(sb, &c, 1); }
 static inline void dng_sb_str(dng_sb* sb, dng_str s) { dng_sb_lit(sb, s.ptr, s.len); }
-static dng_str dng_sb_finish(dng_sb* sb) {
+DNG_HOT dng_str dng_sb_finish(dng_sb* sb) {
     dng_str r = { NULL, 0, NULL };
     if (sb->len == 0) { dng_free(sb->mem); return r; }
     sb->mem[0] = 1; sb->mem[1] = sb->cap;

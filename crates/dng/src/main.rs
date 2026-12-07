@@ -713,6 +713,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let c = if o.python {
         dng_cgen::emit_c_python(&fe.program, &module)
+    } else if cmd != "emit-c" && toolchain::rt_split_ok(target) {
+        dng_cgen::emit_c_split(&fe.program, !o.release) // links the precompiled runtime library
     } else if o.release {
         dng_cgen::emit_c(&fe.program)
     } else {
@@ -788,7 +790,11 @@ fn try_clif(
         None => return Ok(false), // e.g. arm64 / wasm / macOS: C only, nothing to report
         Some(ct) => match dng_clif::compile(program, ct) {
             Ok(c) => {
-                let helper = dng_cgen::emit_helper_unit(program, &c.wraps);
+                let helper = if toolchain::rt_split_ok(target) {
+                    dng_cgen::emit_helper_unit_split(program, &c.wraps)
+                } else {
+                    dng_cgen::emit_helper_unit(program, &c.wraps)
+                };
                 match toolchain::link_clif(
                     &c.object,
                     &helper,

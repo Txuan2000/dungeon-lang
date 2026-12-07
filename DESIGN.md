@@ -1185,3 +1185,47 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   lặp, đệ quy, control không unwind phải rò, `_dng_bt_depth() == 0`), `crates/dng-cgen/tests/run.rs`
   (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dng,py}` (100k panic, debug + release, đếm bằng
   `_dng_live_allocs()` do `DNG_ALLOC_CHECK=1 dng build --python` thêm vào module; chỉ để test).
+
+## Runtime dựng sẵn cho windows-x64 (giai đoạn 6, MVP bước 1)
+
+Trước đây mọi build C (và "đơn vị helper" của Cranelift) biên dịch lại cả `dng_rt.h` (~3000 dòng) cùng chương trình.
+Với **windows-x64** (chỉ target này; mọi target khác giữ nguyên đường cũ) runtime giờ được biên dịch **một lần** thành
+thư viện tĩnh rồi link vào chương trình.
+
+### Cách tách (`crates/dng-cgen/src/rtsplit.rs`, cơ học, không đánh dấu trong header)
+- Mỗi dòng ở cột 0 bắt đầu bằng `static ` mà không phải `static inline ` là một "mục": hàm → trong bản *khai báo* chỉ còn
+  prototype (không `static`), biến (kể cả `_Thread_local`) → `extern T x;`. Trong bản *thư viện* chỉ bỏ `static`.
+- Ở lại trong header của chương trình (nên nhanh như cũ, release không chậm đi): macro, kiểu, mọi `static inline`
+  (số học có kiểm tra `DNG_INT_OPS`, `dng_str_eq`, …) và macro `DNG_FR_ENTER`, `DNG_BT_*`, `DNG_COUNT` truy cập biến TLS `extern`.
+- Per-program vẫn là: helper theo kiểu (list/dict/array/adt), thân hàm, `main`, glue, `#include` header C của `import c`.
+- `emit_c_split` / `emit_helper_unit_split` sinh đơn vị bắt đầu bằng `#define DNG_RT_SPLIT 1` rồi các dòng `#define DNG_*`
+  (`DNG_WINDOWS_H`, `DNG_THREADS`, `DNG_NET`, `DNG_BT`, `DNG_CUSTOM_SJLJ`) = **biến thể** của thư viện (`rt_flags`);
+  `rt_lib_source(flags)` = các define đó + `#define DNG_RT_LIB 1` + bản thư viện. `dng emit-c` và `--python` vẫn in/ dùng runtime đầy đủ.
+
+### Cache và tái lập (N2/N3)
+- Không nhúng trong `dng` (build.rs cần zig lúc `cargo build`, không có sẵn khi chưa tải): **dựng khi dùng lần đầu**, cache ở
+  `~/.dng/cache/rt/<zig>-x86_64-windows-gnu-<release|debug|debug-nosan>-<hash16>/libdngrt.a`; hash = cờ biên dịch + toàn bộ
+  mã nguồn thư viện, nên sửa runtime không bao giờ dùng nhầm bản cũ. `debug` = có UBSan như C debug cũ (build C),
+  `debug-nosan` = cho helper unit của Cranelift (vốn `-fno-sanitize=undefined`), `release` = `-O3`.
+- Biên dịch bằng `zig cc -c` trong thư mục làm việc (WorkDir, tên tương đối `rt.c`), `-g0` (không DWARF/comp_dir), rồi
+  `zig ar rcsD` (D = xác định). Test `rt_lib_is_reproducible` (toolchain.rs): hai thư mục khác nhau → cùng byte.
+- Build đồng thời: giữ khóa như `WorkDir`; bản dựng song song ghi ra tên tạm rồi `rename`.
+
+### Hợp đồng cho linker riêng (dng-link)
+- File: `libdngrt.a` = archive COFF (định dạng `ar` chuẩn, có symbol table) chứa **đúng một** object `dngrt.o`
+  (COFF x86_64, `-ffunction-sections -fdata-sections`: mỗi hàm/biến một section COMDAT, linker nên gc theo section;
+  zig link dùng `-Wl,--gc-sections`).
+- Link order: object chương trình (`main.o` hoặc `user.o` + helper `.o`), object c-deps, rồi `libdngrt.a`, rồi thư viện
+  hệ thống (mặc định của `zig cc` mingw: kernel32, ntdll, … và libc mingw; thêm `ws2_32` nếu có `#define DNG_NET 1`). Symbol: mọi hàm/biến `dng_*` không-static của runtime (ví dụ `dng_rt_init`, `dng_rt_exit`, `dng_panic_*`,
+  `dng_str_*`, `dng_sb_*`, biến TLS `dng_fr_top`, `dng_cb_jmp`, `dng_loc_p`, …); TLS dùng section `.tls` (cần TLS directory).
+  Backend Cranelift: `dng_sj_set`/`dng_sj_long` do helper unit định nghĩa (asm), thư viện chỉ tham chiếu.
+
+### Tối ưu và đo (windows-x64, máy tải nhiều nên nhiễu ±10%)
+- Đường cấp phát (`dng_alloc/realloc/free/grow`, `dng_sb_reserve/finish`) là `static inline` khi có `DNG_RT_SPLIT` (macro `DNG_HOT`): nếu
+  để thành lời gọi ngoài, `&list->cap` "thoát" và LLVM không còn giữ list trong thanh ghi (bench `sieve` chậm 15%); các target khác
+  vẫn `static` như cũ.
+- Thời gian `zig cc` (compile + link, min của 5 lần): `33_dungeon_sim --release` 325 → 217 ms; chương trình nhỏ và build debug
+  (UBSan runtime) gần như không đổi (~190 ms, chủ yếu là khởi động zig + link), vì clang vốn đã bỏ các hàm `static` không dùng.
+  Lần đầu mỗi biến thể thư viện tốn thêm ~2-3 s (một lần cho mỗi máy).
+- `bench/run.sh` 3 lần trước/sau (ms): dictcount 118/113, fib 442/438 (đo lại sau `DNG_HOT`: 445/485, thân hàm `fib` y hệt,
+  chênh do căn chỉnh/vị trí code trong exe), nbody 117/119, sieve 87/85, strbuild 55/56.
