@@ -1594,7 +1594,9 @@ fn define_stub(
     Ok(())
 }
 
-pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
+/// The subset checks shared with the LLVM IR backend (`dng-llvm`): `Err("chưa hỗ trợ: …")` when the
+/// program must stay on the C backend; else the reachable functions and the `CFnPtr` targets.
+pub fn supported(p: &Program) -> R<(Vec<FuncId>, Vec<bool>)> {
     if !p.exports.is_empty() {
         // shortcut: a Python extension is a glibc shared library whose glue calls the user
         // functions by C name with by-value C structs; it stays on the C backend.
@@ -1635,6 +1637,11 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
             check_ty(p, &l.ty, &mut seen)?;
         }
     }
+    Ok((funcs, cbs))
+}
+
+pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
+    let (funcs, cbs) = supported(p)?;
 
     let triple: target_lexicon::Triple = match target {
         Target::WindowsX64 => "x86_64-pc-windows-msvc",

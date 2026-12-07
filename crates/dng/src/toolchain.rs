@@ -992,6 +992,127 @@ pub fn link_clif(
     Ok(())
 }
 
+/// LLVM IR release backend (`--backend llvm`): the user module is textual LLVM IR compiled by the
+/// pinned zig's LLVM (`zig cc -c -O3 -flto`), the helper unit (runtime + wrappers) is compiled by zig
+/// the same way; both bitcode objects are cached by content in `~/.dng/cache/llvm/` and linked by zig
+/// (no `-flto` on the link line: that makes zig build its libc with LTO, which fails; lld does the
+/// whole-program optimization on the bitcode objects anyway).
+pub fn link_llvm(
+    user_ll: &str,
+    helper_c: &str,
+    out_exe: &Path,
+    target: &Target,
+    env: &CEnv,
+    headers: &[String],
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    let zig = ensure_zig()?;
+    let dir = dng_home()?.join("cache").join("llvm");
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    let run = |mut cmd: Command, what: &str| -> Result<(), String> {
+        let out = cmd
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "{what} thất bại ({}); đây là lỗi nội bộ của backend llvm.
+{}{}",
+            target.triple,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    };
+    // One cached object per distinct source: `src` is compiled in a private work dir.
+    let compile =
+        |src: &str, ext: &str, extra: &[&str], inputs: &Sha256| -> Result<PathBuf, String> {
+            let mut h = inputs.clone();
+            h.update(format!(
+                "llvm-lto\0{ZIG_VERSION}\0{}\0{ext}\0",
+                target.triple
+            ));
+            h.update(src);
+            let key = hex(&h.finalize())[..32].to_string();
+            let obj = dir.join(format!("{key}.o"));
+            if obj.exists() {
+                return Ok(obj);
+            }
+            let wd = WorkDir::new(&dir)?;
+            let name = format!("{key}.{ext}");
+            fs::write(wd.dir.join(&name), src)
+                .map_err(|e| format!("không ghi được {name}: {e}"))?;
+            let tmp = format!("{key}.tmp{}.o", uniq());
+            let mut cmd = zig_command(&zig)?;
+            // `-flto`: bitcode objects; lld (zig's linker) runs LTO at link time, so the helper's
+            // wrappers inline into the user code like the C backend's single translation unit.
+            cmd.current_dir(&wd.dir)
+                .args(["cc", "-O3", "-flto", "-c", "-target", target.triple]);
+            cmd.args(extra).args(["-o", &tmp, &name]);
+            run(cmd, HELPER_FAILED)?;
+            if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
+                let _ = fs::remove_file(wd.dir.join(&tmp));
+                if !obj.exists() {
+                    return Err(format!("không ghi được {}: {e}", obj.display()));
+                }
+            }
+            Ok(obj)
+        };
+    // `import c`: the helper includes the headers, so their content and search path are inputs.
+    let mut hin = Sha256::new();
+    for i in &env.include {
+        hin.update(i.to_string_lossy().as_bytes());
+        hin.update([0]);
+    }
+    for hd in headers {
+        for i in &env.include {
+            if let Ok(b) = fs::read(i.join(hd)) {
+                hin.update(&b);
+            }
+        }
+    }
+    let mut cflags = vec![
+        "-std=c11",
+        "-fno-strict-aliasing",
+        "-fwrapv",
+        "-fno-sanitize=undefined",
+    ];
+    cflags.extend(hardening(target, false));
+    let inc = env.include_args();
+    cflags.extend(inc.iter().map(String::as_str));
+    let helper_o = compile(helper_c, "c", &cflags, &hin)?;
+    let user_o = compile(user_ll, "ll", &["-Wno-override-module"], &Sha256::new())
+        .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))?;
+    let mut cmd = zig_command(&zig)?;
+    let bin = dir.join(format!("link{}.bin", uniq()));
+    cmd.current_dir(&dir)
+        .args(["cc", "-O3", "-s", "-target", target.triple]);
+    if target.os == "windows" {
+        cmd.arg("-Wl,-Brepro");
+    }
+    cmd.args(hardening(target, true))
+        .arg("-o")
+        .arg(&bin)
+        .arg(&user_o)
+        .arg(&helper_o)
+        .args(objects);
+    cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
+    cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+    if target.os == "windows" && helper_c.contains("#define DNG_NET 1") {
+        cmd.arg("-lws2_32"); // std.net: WinSock
+    }
+    run(cmd, "link")?;
+    if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+    }
+    let copied = fs::copy(&bin, out_exe);
+    let _ = fs::remove_file(&bin);
+    copied.map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
+    Ok(())
+}
+
 /// Where a build of a cache dir's input runs: the cache dir itself for the first build (zig's cache stays
 /// warm), or a private subdir with the same relative file names (byte-identical output, N3) while another
 /// dng process builds in that dir. Dropping it releases the lock or removes the subdir.

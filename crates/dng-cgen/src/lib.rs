@@ -205,6 +205,12 @@ pub fn emit_helper_unit(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
     emit(program, "", Some(wraps), true)
 }
 
+/// Helper unit of the LLVM IR release backend (`dng-llvm`): like `emit_helper_unit` but without
+/// the debug backtrace (the release C build has none, so panics print the same text).
+pub fn emit_helper_unit_release(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
+    emit(program, "", Some(wraps), false)
+}
+
 fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>, bt: bool) -> String {
     let mut g = Gen {
         p: program,
@@ -254,7 +260,9 @@ fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>, bt: bo
     if let Some(ws) = helper {
         bodies = g.wrappers(ws);
         // the Cranelift code calls these (it has no access to the runtime's TLS)
-        bodies.push_str("void dng_bt_enter(const char* f) { DNG_BT_ENTER(f); }\nvoid dng_bt_leave(void) { DNG_BT_LEAVE(); }\nvoid dng_bt_site(const char* l) { dng_bt_site_v = l; }\n");
+        if bt {
+            bodies.push_str("void dng_bt_enter(const char* f) { DNG_BT_ENTER(f); }\nvoid dng_bt_leave(void) { DNG_BT_LEAVE(); }\nvoid dng_bt_site(const char* l) { dng_bt_site_v = l; }\n");
+        }
     }
     let glue = if program.exports.is_empty() {
         String::new()
