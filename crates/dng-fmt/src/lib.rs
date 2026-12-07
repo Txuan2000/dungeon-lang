@@ -24,7 +24,16 @@ pub fn format(src: &str) -> Result<String, String> {
         Err(e) if needs_reindent(&src) => parse(&layout(&src, false)?).map_err(|_| e)?,
         Err(e) => return Err(e),
     };
-    let out = layout(&src, true)?;
+    let mut out = layout(&src, true)?;
+    // Malformed dedents (a line between two indent levels inside a lambda body) are read differently by the first and the
+    // second pass; settle to a fixed point so `format` stays idempotent (found by the S19 fuzz test).
+    for _ in 0..3 {
+        let again = layout(&out, true)?;
+        if again == out {
+            break;
+        }
+        out = again;
+    }
     match parse(&out) {
         Ok(ast) if ast == base => Ok(format!("{bom}{out}")),
         _ => Err("dng fmt: kết quả định dạng sẽ đổi nghĩa chương trình (lỗi của formatter), không ghi file".into()),

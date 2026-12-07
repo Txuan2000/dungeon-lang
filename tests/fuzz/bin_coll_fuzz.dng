@@ -1,0 +1,248 @@
+# S19 fuzz driver: std.bin put_* and list / dict operations with random keys and indices (valid calls only, checked
+# against a shadow model). usage: bin_coll_fuzz <seed> [iters].
+import std.bin
+import std.os
+import std.random
+
+fn arg(i: int, default: int) -> int:
+    let a = os.args()
+    if i < a.len():
+        match a[i].parse_int():
+            Some(v) => return v
+            None => return default
+    return default
+
+fn nop():
+    return
+
+fn die(seed: int, msg: str):
+    print(f"FAIL {seed}: {msg}")
+    os.exit(1)
+
+fn same(a: list[int], b: list[int]) -> bool:
+    if a.len() != b.len():
+        return false
+    for i in range(a.len()):
+        if a[i] != b[i]:
+            return false
+    return true
+
+fn ints(a: list[u8]) -> list[int]:
+    var out: list[int] = []
+    for x in a:
+        out.push(x.to_int())
+    return out
+
+fn le(buf: list[u8], at: int, n: int) -> int:
+    var v = 0
+    for i in range(n):
+        v = v * 256 + buf[at + n - 1 - i].to_int()
+    return v
+
+fn bin_one(seed: int, rng: inout random.Rng):
+    var buf: list[u8] = []
+    var want_len = 0
+    for i in range(rng.next_int(1, 12)):
+        let k = rng.next_int(0, 5)
+        let at = buf.len()
+        if k == 0:
+            let v = rng.next_int(0, 255)
+            bin.put_u8(buf, v)
+            if buf[at].to_int() != v:
+                die(seed, "put_u8")
+            want_len += 1
+        elif k == 1:
+            let v = rng.next_int(0, 65535)
+            bin.put_u16_le(buf, v)
+            bin.put_u16_be(buf, v)
+            if le(buf, at, 2) != v or buf[at + 2].to_int() * 256 + buf[at + 3].to_int() != v:
+                die(seed, f"put_u16 {v}")
+            want_len += 4
+        elif k == 2:
+            let v = rng.next_int(0, 4294967295)
+            bin.put_u32_le(buf, v)
+            if le(buf, at, 4) != v:
+                die(seed, f"put_u32_le {v}")
+            bin.put_u32_be(buf, v)
+            var be = 0
+            for j in range(4):
+                be = be * 256 + buf[at + 4 + j].to_int()
+            if be != v:
+                die(seed, f"put_u32_be {v}")
+            want_len += 8
+        elif k == 3:
+            let v = rng.next_int(-2147483648, 2147483647)
+            bin.put_i32_le(buf, v)
+            bin.put_i16_be(buf, v % 32768)
+            bin.put_i8(buf, v % 128)
+            var u = le(buf, at, 4)
+            if u >= 2147483648:
+                u -= 4294967296
+            if u != v:
+                die(seed, f"put_i32_le {v}")
+            want_len += 7
+        elif k == 4:
+            let v = rng.next_int(-9223372036854775807, 9223372036854775807)
+            bin.put_i64_le(buf, v)
+            bin.put_i64_be(buf, v)
+            let a = buf.slice(at, at + 8)
+            var r: list[u8] = []
+            for j in range(8):
+                r.push(buf[at + 15 - j])
+            if not same(ints(a), ints(r)):
+                die(seed, f"put_i64 le/be mirror {v}")
+            want_len += 16
+        else:
+            let v = rng.next_int(0, 9223372036854775807)
+            bin.put_u64_le(buf, v)
+            bin.put_u64_be(buf, v)
+            let a = buf.slice(at, at + 8)
+            var r: list[u8] = []
+            for j in range(8):
+                r.push(buf[at + 15 - j])
+            if not same(ints(a), ints(r)):
+                die(seed, f"put_u64 le/be mirror {v}")
+            want_len += 16
+        if buf.len() != want_len:
+            die(seed, f"bin length {buf.len()} != {want_len}")
+
+fn list_one(seed: int, rng: inout random.Rng):
+    var xs: list[int] = []
+    var model: list[int] = []
+    for step in range(rng.next_int(1, 60)):
+        let n = model.len()
+        let op = rng.next_int(0, 7)
+        let v = rng.next_int(-1000, 1000)
+        if op == 0:
+            xs.push(v)
+            model.push(v)
+        elif op == 1:
+            let got = xs.pop()
+            if n == 0:
+                match got:
+                    Some(g) => die(seed, "pop of empty")
+                    None => nop()
+            else:
+                match got:
+                    Some(g) =>
+                        if g != model[n - 1]:
+                            die(seed, "pop value")
+                    None => die(seed, "pop none")
+                model = model.slice(0, n - 1)
+        elif op == 2 and n > 0:
+            let i = rng.next_int(0, n - 1)
+            let r = xs.remove(i)
+            if r != model[i]:
+                die(seed, "remove value")
+            var m2 = model.slice(0, i)
+            m2.extend(model.slice(i + 1, n))
+            model = m2
+        elif op == 3:
+            let i = rng.next_int(0, n)
+            xs.insert(i, v)
+            var m2 = model.slice(0, i)
+            m2.push(v)
+            m2.extend(model.slice(i, n))
+            model = m2
+        elif op == 4 and n > 0:
+            let i = rng.next_int(0, n - 1)
+            xs[i] = v
+            model[i] = v
+        elif op == 5:
+            let a = rng.next_int(0, n)
+            let b = rng.next_int(a, n)
+            let sl = xs.slice(a, b)
+            if sl.len() != b - a:
+                die(seed, "list slice len")
+            xs.sort()
+            var sorted = model.slice(0, n)
+            sorted.sort()
+            model = sorted
+        elif op == 6:
+            xs.reverse()
+            model.reverse()
+        elif op == 7 and rng.next_int(0, 9) == 0:
+            xs.clear()
+            model.clear()
+        if not same(xs, model):
+            die(seed, f"list diverged at step {step}")
+
+fn dict_one(seed: int, rng: inout random.Rng):
+    var d: dict[str, int] = {}
+    var keys: list[str] = []
+    var vals: list[int] = []
+    let keyspace = rng.next_int(1, 40)
+    for step in range(rng.next_int(1, 300)):
+        let key = f"k{rng.next_int(0, keyspace)}é"
+        let v = rng.next_int(-1000, 1000)
+        let op = rng.next_int(0, 5)
+        match keys.index_of(key):
+            Some(i) =>
+                if op <= 2:
+                    d.insert(key, v)
+                    vals[i] = v
+                elif op == 3:
+                    match d.remove(key):
+                        Some(r) =>
+                            if r != vals[i]:
+                                die(seed, "dict remove value")
+                        None => die(seed, "dict remove missed")
+                    keys.remove(i)
+                    vals.remove(i)
+                elif op == 4:
+                    d[key] += 1
+                    vals[i] += 1
+                else:
+                    if d[key] != vals[i]:
+                        die(seed, "dict index value")
+            None =>
+                if op <= 2:
+                    d.insert(key, v)
+                    keys.push(key)
+                    vals.push(v)
+                elif op == 3:
+                    match d.remove(key):
+                        Some(r) => die(seed, "dict remove ghost")
+                        None => nop()
+                elif op == 4:
+                    d[key] = v
+                    keys.push(key)
+                    vals.push(v)
+                else:
+                    if d.contains(key):
+                        die(seed, "dict ghost key")
+                    match d.get(key):
+                        Some(r) => die(seed, "dict ghost key")
+                        None => nop()
+        if d.len() != keys.len():
+            die(seed, f"dict len {d.len()} != {keys.len()} at step {step}")
+        if rng.next_int(0, 50) == 0:
+            for k in d.keys():
+                if not keys.contains(k):
+                    die(seed, "dict key not in model")
+            if d.values().len() != keys.len():
+                die(seed, "dict values len")
+    var seen = 0
+    for k in d.keys():
+        let v = d[k]
+        match keys.index_of(k):
+            Some(i) =>
+                if vals[i] != v:
+                    die(seed, "dict iteration value")
+            None => die(seed, "dict iteration key")
+        seen += 1
+    if seen != keys.len():
+        die(seed, "dict iteration count")
+
+fn one(seed: int):
+    var rng = random.rng(seed)
+    bin_one(seed, rng)
+    list_one(seed, rng)
+    dict_one(seed, rng)
+
+fn main():
+    let seed0 = arg(0, 1)
+    let iters = arg(1, 200)
+    for i in range(iters):
+        one(seed0 + i)
+    print(f"ok {seed0}")
