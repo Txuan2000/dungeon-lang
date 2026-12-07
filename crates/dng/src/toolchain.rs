@@ -1413,7 +1413,19 @@ fn own_link_pe(
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
     }
-    fs::write(out_exe, exe).map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))
+    // ERROR_SHARING_VIOLATION (32): the previous exe at this path may still be closing or being
+    // scanned; give it a moment (the zig path gets this delay for free).
+    let mut tries = 0;
+    loop {
+        match fs::write(out_exe, &exe) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.raw_os_error() == Some(32) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => return Err(format!("không ghi được {}: {e}", out_exe.display())),
+        }
+    }
 }
 
 /// S16 flags, debug and release alike. With musl, `-fPIE -pie` gives a static-pie (ET_DYN, no
