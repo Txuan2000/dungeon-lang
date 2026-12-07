@@ -945,7 +945,7 @@ pub fn link_clif(
     }
     if target.os == "windows" && target.arch == "x86_64" && env.libs.is_empty() {
         let net = helper_c.contains("#define DNG_NET 1"); // std.net: WinSock
-        match own_link_pe(&zig, &helper_o, user_obj, objects, net, out_exe) {
+        match own_link_pe(&zig, Some(&helper_o), user_obj, objects, net, out_exe) {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
         }
@@ -1033,39 +1033,45 @@ pub fn link_llvm(
         ))
     };
     // One cached object per distinct source: `src` is compiled in a private work dir.
-    let compile =
-        |src: &str, ext: &str, extra: &[&str], inputs: &Sha256| -> Result<PathBuf, String> {
-            let mut h = inputs.clone();
-            h.update(format!(
-                "llvm-lto\0{ZIG_VERSION}\0{}\0{ext}\0",
-                target.triple
-            ));
-            h.update(src);
-            let key = hex(&h.finalize())[..32].to_string();
-            let obj = dir.join(format!("{key}.o"));
-            if obj.exists() {
-                return Ok(obj);
+    let compile = |src: &str,
+                   ext: &str,
+                   extra: &[&str],
+                   inputs: &Sha256,
+                   lto: bool|
+     -> Result<PathBuf, String> {
+        let mut h = inputs.clone();
+        h.update(format!(
+            "llvm-lto\0{ZIG_VERSION}\0{}\0{ext}\0{lto}\0",
+            target.triple
+        ));
+        h.update(src);
+        let key = hex(&h.finalize())[..32].to_string();
+        let obj = dir.join(format!("{key}.o"));
+        if obj.exists() {
+            return Ok(obj);
+        }
+        let wd = WorkDir::new(&dir)?;
+        let name = format!("{key}.{ext}");
+        fs::write(wd.dir.join(&name), src).map_err(|e| format!("không ghi được {name}: {e}"))?;
+        let tmp = format!("{key}.tmp{}.o", uniq());
+        let mut cmd = zig_command(&zig)?;
+        // `-flto`: bitcode objects; lld (zig's linker) runs LTO at link time, so the helper's
+        // wrappers inline into the user code like the C backend's single translation unit.
+        cmd.current_dir(&wd.dir)
+            .args(["cc", "-O3", "-c", "-target", target.triple]);
+        if lto {
+            cmd.arg("-flto");
+        }
+        cmd.args(extra).args(["-o", &tmp, &name]);
+        run(cmd, HELPER_FAILED)?;
+        if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
+            let _ = fs::remove_file(wd.dir.join(&tmp));
+            if !obj.exists() {
+                return Err(format!("không ghi được {}: {e}", obj.display()));
             }
-            let wd = WorkDir::new(&dir)?;
-            let name = format!("{key}.{ext}");
-            fs::write(wd.dir.join(&name), src)
-                .map_err(|e| format!("không ghi được {name}: {e}"))?;
-            let tmp = format!("{key}.tmp{}.o", uniq());
-            let mut cmd = zig_command(&zig)?;
-            // `-flto`: bitcode objects; lld (zig's linker) runs LTO at link time, so the helper's
-            // wrappers inline into the user code like the C backend's single translation unit.
-            cmd.current_dir(&wd.dir)
-                .args(["cc", "-O3", "-flto", "-c", "-target", target.triple]);
-            cmd.args(extra).args(["-o", &tmp, &name]);
-            run(cmd, HELPER_FAILED)?;
-            if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
-                let _ = fs::remove_file(wd.dir.join(&tmp));
-                if !obj.exists() {
-                    return Err(format!("không ghi được {}: {e}", obj.display()));
-                }
-            }
-            Ok(obj)
-        };
+        }
+        Ok(obj)
+    };
     // `import c`: the helper includes the headers, so their content and search path are inputs.
     let mut hin = Sha256::new();
     for i in &env.include {
@@ -1088,9 +1094,57 @@ pub fn link_llvm(
     cflags.extend(hardening(target, false));
     let inc = env.include_args();
     cflags.extend(inc.iter().map(String::as_str));
-    let helper_o = compile(helper_c, "c", &cflags, &hin)?;
-    let user_o = compile(user_ll, "ll", &["-Wno-override-module"], &Sha256::new())
-        .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))?;
+    let helper_o = compile(helper_c, "c", &cflags, &hin, true)?;
+    // Windows x64: the helper bitcode is merged into the user module before optimization
+    // (`-mlink-bitcode-file`, so the wrappers still inline) and emitted as ONE native COFF object,
+    // which our own PE linker links; zig/lld is then only the LLVM compiler.
+    // shortcut: `[c-deps]` objects and `env.libs` need zig's link, no own-linker path yet; upgrade
+    // when dng-link reads import libs / those objects.
+    if target.os == "windows"
+        && target.arch == "x86_64"
+        && objects.is_empty()
+        && env.libs.is_empty()
+    {
+        let abs = helper_o.to_string_lossy().to_string(); // under dng_home(): absolute
+        let mut mh = Sha256::new();
+        mh.update(
+            helper_o
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .as_bytes(),
+        );
+        let merged = compile(
+            user_ll,
+            "ll",
+            &[
+                "-Wno-override-module",
+                "-Xclang",
+                "-mlink-bitcode-file",
+                "-Xclang",
+                &abs,
+            ],
+            &mh,
+            false,
+        )
+        .and_then(|o| {
+            let net = helper_c.contains("#define DNG_NET 1"); // std.net: WinSock
+            let data = fs::read(&o).map_err(|e| format!("không đọc được {}: {e}", o.display()))?;
+            own_link_pe(&zig, None, &data, &[], net, out_exe)
+        });
+        match merged {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
+        }
+    }
+    let user_o = compile(
+        user_ll,
+        "ll",
+        &["-Wno-override-module"],
+        &Sha256::new(),
+        true,
+    )
+    .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))?;
     let mut cmd = zig_command(&zig)?;
     let bin = dir.join(format!("link{}.bin", uniq()));
     cmd.current_dir(&dir)
@@ -1361,7 +1415,7 @@ fn win_crt_dir(zig: &Path, net: bool) -> Result<PathBuf, String> {
 /// Links user object + helper object + mingw CRT with `dng-link` into a PE `out_exe`.
 fn own_link_pe(
     zig: &Path,
-    helper_o: &Path,
+    helper_o: Option<&Path>,
     user_obj: &[u8],
     objects: &[PathBuf],
     net: bool,
@@ -1401,7 +1455,9 @@ fn own_link_pe(
         name: "user.o".into(),
         data: user_obj.to_vec(),
     });
-    inputs.push(rd(helper_o, "helper.o")?);
+    if let Some(h) = helper_o {
+        inputs.push(rd(h, "helper.o")?);
+    }
     for (i, o) in objects.iter().enumerate() {
         inputs.push(rd(o, &format!("cdep{i}.o"))?);
     }
