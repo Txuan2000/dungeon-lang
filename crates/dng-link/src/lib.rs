@@ -12,6 +12,9 @@ use object::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod pe;
+pub use pe::{link_pe_x86_64, ImportLib};
+
 pub struct Input {
     pub name: String,
     pub data: Vec<u8>,
