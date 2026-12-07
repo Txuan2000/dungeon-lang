@@ -1,0 +1,45 @@
+import std.task
+import std.thread
+
+fn fib(n: int) -> int:
+    var a = 0
+    var b = 1
+    for _ in range(n):
+        let t = a + b
+        a = b
+        b = t
+    return a
+
+async fn waiter(name: str, rx: thread.Receiver[int]) -> int:
+    let v = await rx.recv()
+    print(f"{name} got {v}")
+    return v * 2
+
+async fn main():
+    # one thread; the consumer is already suspended when the thread sends
+    let (tx1, rx1) = thread.channel[int]()
+    let c1 = waiter("one", rx1)
+    thread.scope(fn(s):
+        s.spawn(fn(): tx1.send(fib(30)))
+    )
+    print(await c1)
+
+    # the value is there before the await starts
+    let (tx2, rx2) = thread.channel[int]()
+    thread.scope(fn(s):
+        s.spawn(fn(): tx2.send(fib(20)))
+    )
+    print(await waiter("two", rx2))
+
+    # one receiver awaited several times, three values from one thread
+    let (tx3, rx3) = thread.channel[int]()
+    thread.scope(fn(s):
+        s.spawn(fn():
+            for i in range(3):
+                tx3.send(fib(10 + i))
+        )
+    )
+    var sum = 0
+    for _ in range(3):
+        sum += await rx3.recv()
+    print(f"sum {sum}")

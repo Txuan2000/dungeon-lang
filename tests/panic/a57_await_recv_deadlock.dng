@@ -1,0 +1,8 @@
+# expect-panic: bế tắc
+import std.task
+import std.thread
+
+async fn main():
+    let (tx, rx) = thread.channel[int]()
+    print(await rx.recv())
+    tx.send(1)

@@ -22,7 +22,7 @@ chương trình trong `tests/`; các chỗ hở nằm trong `tests/msafety/known
   (`let x` bắt buộc có `= giá trị`). `ref struct` (view có refcount) không làm field/phần tử list/đối số generic.
 - **Thread/async**: `thread.scope` (không có `spawn` tách rời), `Send`/`Sync` ngầm (không thỏa nếu chứa
   `ptr[T]`, `ref struct`, `thread.Scope`, `JoinHandle`, `fn` mượn), biến bắt chỉ đọc, `JoinHandle`/`Scope` không
-  thoát khỏi scope, tham số `async fn` nhận theo giá trị.
+  thoát khỏi scope, tham số `async fn` nhận theo giá trị; executor chỉ chạy trên thread của `main`: thread gửi vào kênh mà task `await rx.recv()` thì chỉ xếp vào danh sách đánh thức có mutex, còn `async fn`/`task.sleep_ms` trong lambda bị từ chối (DESIGN.md "async/await", "Thread và async").
 - **Ranh giới tin cậy**: `ptr[T]` chỉ đọc/ghi trong `unsafe:`; hàm C gọi qua `@safe` hoặc trong `unsafe:`;
   số học có kiểm tra tràn, mọi truy cập list/str có kiểm tra biên (panic, exit 101, có backtrace).
 

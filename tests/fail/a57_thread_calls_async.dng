@@ -1,0 +1,14 @@
+# expect-error-line: 11
+# hint: lambda có thể chạy trên thread khác
+import std.task
+import std.thread
+
+async fn work() -> int:
+    return 1
+
+async fn main():
+    let r = thread.scope(fn(s):
+        let h = s.spawn(fn(): work())
+        return h.join()
+    )
+    print(await r)

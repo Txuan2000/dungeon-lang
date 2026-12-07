@@ -210,6 +210,8 @@ struct LamCx {
     watermark: VarId,
     params: Vec<VarId>,
     captures: Vec<(VarId, Span)>,
+    /// the body of `task.group(..)`: runs on the executor thread, so it may call `async fn`s
+    async_ok: bool,
 }
 
 struct LoopCx {
@@ -255,6 +257,8 @@ pub struct Cx<'g> {
     write_target: Option<NodeId>,
     /// lambdas being checked, innermost last
     lambdas: Vec<LamCx>,
+    /// the next lambda checked is the body of `task.group` (see `LamCx::async_ok`)
+    next_lambda_async: bool,
     /// the one expression allowed to name a `fn` value / `thread.Scope` (call argument / `.spawn`)
     allow: Option<NodeId>,
     /// types that must be `Send` (S5), and `thread.scope` results that must not hold a handle
@@ -346,6 +350,7 @@ fn check_fn_in(
         unsafe_depth: 0,
         write_target: None,
         lambdas: vec![],
+        next_lambda_async: false,
         allow: None,
         sends: vec![],
         escapes: vec![],
@@ -2011,6 +2016,13 @@ impl<'g> Cx<'g> {
                 self.await_direct = Some(inner.id);
                 let t = self.expr(inner);
                 self.await_direct = None;
+                if matches!(
+                    self.t.res.get(&inner.id),
+                    Some(Res::Call(CallRes::Builtin(BM::Ir(Builtin::ChannelRecv))))
+                ) {
+                    // `await rx.recv()`: suspends the task until a value arrives (a `std.thread` thread may send it)
+                    return t;
+                }
                 let r = self.inf.fresh(VarKind::Any);
                 if !self.inf.unify(&t, &Ty::Task(Box::new(r.clone()))) {
                     let m = format!(
@@ -2945,10 +2957,12 @@ impl<'g> Cx<'g> {
         let saved_ret = std::mem::replace(&mut self.t.ret, ret.clone());
         let saved_loops = std::mem::take(&mut self.loops);
         let saved = self.state();
+        let async_ok = std::mem::take(&mut self.next_lambda_async);
         self.lambdas.push(LamCx {
             watermark,
             params: pvars.clone(),
             captures: vec![],
+            async_ok,
         });
         // `fn(x): expr` returns expr; the block form returns only with `return`
         let expr_form = body.stmts.len() == 1 && body.stmts[0].span == body.span;
@@ -3078,6 +3092,13 @@ impl<'g> Cx<'g> {
         ret
     }
 
+    /// May the code being checked start executor work (call an `async fn`, `task.sleep_ms`)? Only an `async fn`
+    /// body and the `task.group` lambdas inside it run on the executor thread; any other lambda could be handed
+    /// to `thread.scope`, and the executor is not thread-safe (DESIGN.md "async/await", thread safety).
+    fn exec_ok(&self) -> bool {
+        self.g.fns[self.f].decl.is_async && self.lambdas.iter().all(|l| l.async_ok)
+    }
+
     /// Is the code being checked inside an `async fn` body (not in a lambda inside it)?
     fn in_async(&self) -> bool {
         self.g.fns[self.f].decl.is_async && self.lambdas.is_empty()
@@ -3131,7 +3152,9 @@ impl<'g> Cx<'g> {
         let want = Ty::Fn(vec![Ty::Group], Box::new(r.clone()));
         match args {
             [a] if a.name.is_none() => {
+                self.next_lambda_async = true;
                 self.fn_arg(&a.value, &want);
+                self.next_lambda_async = false;
             }
             _ => {
                 self.err(
@@ -3181,6 +3204,12 @@ impl<'g> Cx<'g> {
                 }
                 return Ty::Err;
             }
+        }
+        if !self.exec_ok() {
+            self.err(
+                Diag::error(e.span, "không gọi `task.sleep_ms` ngoài thân `async fn` được")
+                    .help("`task.sleep_ms` chỉ dùng trong `async fn` (hoặc lambda của `task.group`); lambda khác có thể chạy trên thread"),
+            );
         }
         self.t.res.insert(e.id, Res::Call(CallRes::Sleep));
         Ty::Task(Box::new(Ty::Unit))
@@ -3583,13 +3612,20 @@ impl<'g> Cx<'g> {
         }
         if fd.decl.is_async
             && self.await_direct != Some(e.id) // `await f()` outside async: reported by the await
-            && self.ret_direct != Some(e.id) // `return f()`: a plain fn hands the task to its caller
-            && !(self.g.fns[self.f].decl.is_async || !self.lambdas.is_empty())
+            && !(self.ret_direct == Some(e.id) && self.lambdas.is_empty()) // `return f()`: a plain fn hands the task to its caller
+            && !self.exec_ok()
         {
-            self.err(
-                Diag::error(e.span, format!("không gọi `async fn {}` ngoài `async fn` được", fd.name))
-                    .help("đặt lời gọi trong một `async fn` (rồi `await` nó) hoặc dùng `async fn main()` làm điểm vào"),
-            );
+            if self.lambdas.is_empty() {
+                self.err(
+                    Diag::error(e.span, format!("không gọi `async fn {}` ngoài `async fn` được", fd.name))
+                        .help("đặt lời gọi trong một `async fn` (rồi `await` nó) hoặc dùng `async fn main()` làm điểm vào"),
+                );
+            } else {
+                self.err(
+                    Diag::error(e.span, format!("không gọi `async fn {}` trong lambda này được: lambda có thể chạy trên thread khác, mà executor chỉ chạy trên thread của `main`", fd.name))
+                        .help("chỉ gọi `async fn` trong thân `async fn` hoặc trong lambda của `task.group`; thread gửi kết quả qua `thread.channel` rồi `await rx.recv()`"),
+                );
+            }
         }
         // generic instances and C functions are lowered only when called
         if !fd.generics.is_empty() || fd.c_abi {

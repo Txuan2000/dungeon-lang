@@ -1083,11 +1083,35 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `close` là lỗi người dùng trên C (số hiệu có thể bị tái dùng; JS báo `Closed`); `connect` chỉ thử địa chỉ đầu tiên khi
   đã bắt đầu kết nối; JS `write` không có backpressure; Windows: AFD poll là giao diện nhân không công bố (libuv/mio dùng); nếu gắn socket vào IOCP thất bại thì waiter treo (chưa kiểm).
 
+### Thread và async (an toàn executor)
+- **`await rx.recv()`** (`rx: thread.Receiver[T]`) treo task tới khi có một giá trị; `rx` không bị tiêu thụ (await giữ một bản
+  chia sẻ của đầu nhận, nên `await rx.recv()` lặp lại được). Kênh đóng hết Sender mà không có giá trị: panic `kênh đã đóng`;
+  hai task cùng đợi một kênh: panic. Mẫu dùng: task async tạo `thread.channel`, `await rx.recv()` (treo), rồi chạy
+  `thread.scope(fn(s): s.spawn(fn(): tx.send(tính_toán())))`; thread gửi kết quả, task được đánh thức khi executor chạy lại.
+- **Quy tắc**: mọi trạng thái executor (hàng đợi sẵn sàng, timer, nhóm, `dng_cur_task`, waiter socket) thuộc thread chạy `main`.
+  Thread của `std.thread` chỉ đụng được một đường: `dng_chan_send`/`dng_drop_tx` lên kênh có task đang đợi. Từ thread, việc
+  đánh thức đi qua danh sách đánh thức từ xa (mutex, `dng_wake`), executor chuyển vào hàng đợi ở đầu `dng_run_ready`; gửi từ
+  chính thread executor giữ đường nhanh (không khóa). `dng_task_wait` đăng ký waiter dưới khóa của kênh; `dng_task_cancel`
+  gỡ waiter dưới khóa.
+- **Vòng lặp không cần bị đánh thức từ thread**: thread chỉ sống trong `thread.scope`, thân scope là mã thường chạy trên thread
+  executor và join hết thread trước khi trả về; vòng lặp chỉ chạy từ điểm treo của `async fn main`. Nên vòng lặp không bao giờ
+  ngủ (IOCP/poll/Sleep) khi còn thread sống, không cần `PostQueuedCompletionStatus`/self-pipe, và "bế tắc" không bao giờ được
+  kết luận khi còn người đánh thức từ xa. Quy tắc sống: task đợi một kênh mà không còn ai gửi được (không timer, socket, task
+  sẵn sàng) là bế tắc như mọi future khác (`panic: bế tắc`).
+- **Bị từ chối (biên dịch)**: gọi `async fn` hoặc `task.sleep_ms` trong lambda không phải thân `async fn` / lambda của
+  `task.group` (đặc biệt trong thân `s.spawn(..)`): "không gọi `async fn f` trong lambda này được: lambda có thể chạy trên
+  thread khác" (`tests/fail/a57_thread_calls_async`, `a57_thread_sleeps`). Trước đây lambda nào cũng gọi được. `await` vẫn chỉ trong thân
+  `async fn`.
+- **Bị chặn (chạy)**: `async fn` hay timer bị khởi động từ thread bằng đường vòng (hàm thường `return f(..)` được gọi trong
+  thread) là panic `không gọi được async fn / task.sleep_ms từ trong thread` (`dng_exec_only`); panic trong thread không chạm
+  `dng_cur_task`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định); thread
+  không chạy song song với vòng lặp async (thread tính toán trong khi task khác chạy: chưa có, cần `spawn` tách rời).
+
 ### Giới hạn / nợ
 - Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
   nhóm của nó) và task rời rạc không thuộc nhóm không được dọn khung; không epoll/kqueue/IOCP, không DNS
-  bất đồng bộ; không async closure/trait; không `task.run` (chỉ `async fn main`); `std.thread` + async không trộn được
-  (kênh của thread không đánh thức executor).
+  bất đồng bộ; không async closure/trait; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async"; thread không chạy song song với vòng lặp
+  async (thread chỉ sống trong `thread.scope`, nên chưa offload song song với task khác).
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
 - Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`
