@@ -114,6 +114,10 @@ Mỗi file có chú thích `Expected`/`Actual`; chạy `bash tests/msafety/known
    Quy tắc: closure thoát (`Ty::Clo`, mọi lambda không phải đối số trực tiếp của tham số `fn`) không được bắt biến có kiểu
    chứa `ref struct` (kể cả trong tuple/Option/list/struct) hay biến là kết quả `-> ref`; lambda truyền thẳng làm đối số
    (mượn, không thoát) vẫn bắt được (`run/ms_closure_view_nonescaping`). Muốn giữ giá trị: copy ra trước (`v.item + ""`).
+   Cùng họ, đã sửa: `ms_async_param_view` (tham số `async fn` là `ref struct` có field `ref` rồi trả `Task` ra khỏi hàm: task sống lâu hơn nguồn view mượn; nay là lỗi),
+   `ms_thread_spawn_view`, `ms_thread_stored_closure_view` (thread: `ref struct` không `Send`, closure lưu lại bị chặn bởi quy tắc trên).
+   An toàn, ghim bằng `run/ms_ref_copies_safe`: bản sao của kết quả `-> ref` (`let w = r`, `var`, field struct, kết quả hàm, payload Option, tham số `async fn` kiểu `str`, closure `spawn` trong `thread.scope`) là `str` có refcount nên sở hữu dữ liệu.
+   `ref struct` có field `ref` không vào được Option/tuple/list/struct/generic nên không có đường `match` nào bắt ra view.
 
 Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
 vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.

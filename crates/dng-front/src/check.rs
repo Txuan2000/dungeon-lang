@@ -398,6 +398,21 @@ fn check_fn_in(
         );
     }
     for p in &fd.params {
+        // the task frame outlives the caller's `View(item=first(x))` borrow
+        if fd.decl.is_async && g.has_ref_field(&p.ty) {
+            cx.diags.push(
+                Diag::error(
+                    p.span,
+                    format!(
+                        "tham số `{}` của `async fn` không được là `ref struct` có field `ref`",
+                        p.name
+                    ),
+                )
+                .help(
+                    "task có thể sống lâu hơn nguồn mà view mượn; truyền giá trị thường (bản sao)",
+                ),
+            );
+        }
         if p.mode == ParamMode::Inout && g.has_ref_field(&p.ty) {
             cx.diags.push(
                 Diag::error(
