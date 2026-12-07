@@ -1,0 +1,17 @@
+# expect-error-line: 17
+# hint: đang được mượn sửa
+# method form of a ref call: v.first() borrows v
+struct Bag:
+    items: list[str]
+
+impl Bag:
+    fn first(self) -> ref str:
+        return self.items[0]
+
+fn g(a: str, b: inout Bag):
+    b.items.clear()
+    print(a)
+
+fn main():
+    var b = Bag(items=["abcdefghijklmnopqrstuvwxyz"])
+    g(b.first(), b)

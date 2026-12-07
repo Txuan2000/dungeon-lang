@@ -1,0 +1,16 @@
+# expect-error-line: 16
+# hint: đang được mượn sửa
+# nested ref calls: first(second(v)) still borrows v
+fn second(xs: list[str]) -> ref list[str]:
+    return xs
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn g(a: str, xs: inout list[str]):
+    xs.clear()
+    print(a)
+
+fn main():
+    var v = ["abcdefghijklmnopqrstuvwxyz"]
+    g(first(second(v)), v)

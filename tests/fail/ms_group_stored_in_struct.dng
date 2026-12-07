@@ -1,0 +1,12 @@
+# expect-error-line: 11
+# hint: chỉ dùng để gọi `.spawn`
+# a task.Group cannot be stored in a struct (only passed down to a function taking task.Group)
+import std.task
+
+struct Holder:
+    g: task.Group
+
+async fn main():
+    await task.group(fn(g):
+        let h = Holder(g=g)
+    )

@@ -1,0 +1,16 @@
+# expect-error-line: 12
+# hint: chỉ dùng để gọi `.spawn`
+# a task.Group must not escape the task.group body
+import std.task
+
+async fn slow(n: int) -> int:
+    await task.sleep_ms(50)
+    return n
+
+async fn main():
+    let g = await task.group(fn(g):
+        return g
+    )
+    let t = g.spawn(slow(7))
+    let u = g.spawn(slow(8))
+    print(await t + await u)

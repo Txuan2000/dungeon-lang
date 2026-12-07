@@ -1,5 +1,6 @@
-# HOLE (same class as ref_arg_then_inout.dng, method form): `inout self` receiver + borrowed argument that is
-# a `-> ref` call into self.items. Expected: compile error. Actual: `keep` dangles after self.items.clear().
+# expect-error-line: 18
+# hint: đang được mượn sửa
+# method form: `inout self` receiver + `-> ref` call result from the same root
 struct Bag:
     items: list[str]
 
