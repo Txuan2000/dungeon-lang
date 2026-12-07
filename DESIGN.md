@@ -1217,3 +1217,40 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   lặp, đệ quy, control không unwind phải rò, `_dng_bt_depth() == 0`), `crates/dng-cgen/tests/run.rs`
   (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dng,py}` (100k panic, debug + release, đếm bằng
   `_dng_live_allocs()` do `DNG_ALLOC_CHECK=1 dng build --python` thêm vào module; chỉ để test).
+
+## Backend LLVM IR (giai đoạn 6, MVP mục 3, 07/12/2026)
+
+Mục tiêu: build `--release` nhanh bằng LLVM mà không dựng LLVM riêng. Crate `dng-llvm`
+(`compile(&Program) -> Compiled { ir, wraps }`), cờ ẩn `dng build|run --release --backend llvm`, chỉ
+target windows-x64 (target khác và `--backend c` giữ đường C; mặc định release chưa đổi).
+
+- **Cùng khuôn với Cranelift**: lấy IR đã tối ưu + hạ async, sinh LLVM IR dạng chữ cho *thân hàm người dùng*;
+  mọi thứ phức tạp (chuỗi, list, dict, kênh, async runtime, closure drop/clone, format, panic) ở *đơn vị
+  helper* C (`dng_cgen::emit_helper_unit_release` = như `emit_helper_unit` nhưng không có backtrace, vì build
+  release C không có) và được gọi qua đúng các wrapper `dng_w_*` của Cranelift. Layout struct/enum/list… dùng
+  `Layouts` chung (C ABI, có `_Static_assert` trong helper). Quy ước gọi giữa hàm người dùng y hệt Cranelift:
+  vô hướng theo giá trị, aggregate theo con trỏ tới bản sao của callee, kết quả aggregate qua con trỏ ẩn.
+- **Tự làm trong IR**: số học có kiểm tra tràn (`llvm.{s,u}{add,sub,mul}.with.overflow` + nhánh lạnh gọi
+  `dng_w_panic_overflow` kèm chuỗi vị trí tĩnh), `/ % << >>`, ép kiểu có kiểm tra, so sánh, điều khiển luồng
+  (`br`/`switch`), local (mọi local là `alloca` ở entry; `mem2reg`/SROA đưa vô hướng vào thanh ghi), truy cập
+  field/variant theo offset, chỉ số list/mảng có kiểm tra biên, gọi hàm, closure (stub `void(env, ret, argv)`).
+  Hàm người dùng là `internal` nên LLVM inline được; thuộc tính `sspstrong` thay cho `-fstack-protector-strong`
+  mà đường C nhận từ cờ hardening.
+- **Phạm vi / quay về C**: kiểm tra tập con dùng chung với Cranelift (`dng_clif::supported`: chế độ python,
+  struct C opaque theo giá trị, hàm C variadic nhận closure, callback C giữ giá trị sở hữu) + chế độ test.
+  Quay về C in một dòng `ghi chú: backend llvm chưa hỗ trợ (lý do), dùng backend C`.
+- **Tự làm thêm cho tốc độ**: `ListLen`/`StrLen` (đọc `len`), nhánh nhanh của `ListPush` (`len < cap`; tăng
+  dung lượng vẫn qua wrapper), `FloatSqrt/Abs`, `IntAbs`, `CharIsDigit`, `PtrIsNull`; metadata `!tbaa` cho
+  vô hướng theo kiểu LLVM và cho header list/str (`len`/`data`) để LLVM đưa chúng ra khỏi vòng lặp (tắt khi
+  chương trình có union C, vì union đọc một vùng nhớ bằng nhiều kiểu).
+- **Toolchain** (`toolchain::link_llvm`): `zig cc -O3 -flto -c x.ll` (zig nhận `.ll`) và helper `zig cc -O3 -flto -c`
+  ra object bitcode, cache theo nội dung trong `~/.dng/cache/llvm/`; zig link *không* kèm `-flto` (kèm thì zig
+  dựng libc bằng LTO và lỗi `undefined symbol fdiml`), lld tự chạy LTO trên các object bitcode nên wrapper của
+  helper được inline vào mã người dùng như một translation unit của đường C. Không LTO thì dictcount chậm hơn C
+  ~30% (mỗi wrapper là một lời gọi không inline, struct list thoát địa chỉ nên không vào thanh ghi).
+- **Kiểm tra**: `crates/dng/tests/llvm_diff.rs` chạy `tests/run` + `tests/panic` bằng `--release --backend c`
+  và `--release --backend llvm`, so stdout/stderr/mã thoát từng byte; ngưỡng `MAX_FALLBACKS`. Đo tốc độ:
+  `BACKEND=llvm bash bench/run.sh` (so với `BACKEND=c`).
+- **Giới hạn**: chỉ windows-x64; thời gian link dài hơn đường C một chút (LTO toàn chương trình); object
+  helper là bitcode nên thư viện runtime dựng sẵn (nếu có) cũng phải có bản bitcode để inline; mỗi biểu thức tạm
+  có một `alloca` riêng nên khung stack của hàm lớn có thể to hơn bản C.
