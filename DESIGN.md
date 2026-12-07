@@ -659,6 +659,38 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
 **Bước B (xong 04/12/2026, crate `dng-link`; giới hạn xem TIEN-DO.md):** linker ELF tĩnh tự viết cho linux-x64 (object Cranelift + object helper + musl libc.a
 + crt do zig dựng sẵn một lần, cache), thay bước link của zig; khi đó mới bật mặc định cho debug linux.
 
+## Linker PE/COFF (giai đoạn 6, MVP, crate `dng-link`, `src/pe.rs`)
+
+`link_pe_x86_64(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String>`: linker Windows x64
+tự viết, thuần (bytes vào, bytes ra), cùng đầu vào cho cùng byte. Chưa nối vào `toolchain.rs` (việc của bước tích hợp);
+mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay về zig.
+
+- **Đầu vào:** object COFF x64 (`.obj`/`.o`), archive (`.a`/`.lib`, quét tìm tham chiếu chưa định nghĩa theo thứ tự
+  dòng lệnh; chỉ mục ký hiệu dựng lại bằng cách đọc bảng ký hiệu từng member nên không cần member `/`, kể cả weak external
+  vì llvm-ar cũng lập chỉ mục chúng: `___chkstk_ms` của compiler_rt, alias `.def`), import library dạng ngắn (short import,
+  như zig/llvm-dlltool tạo: CODE/DATA, theo tên/ordinal/no-prefix/undecorate) và `ImportLib {dll, symbols}` tổng hợp
+  sẵn (mọi hàm nhập theo tên; thunk `jmp [__imp_x]` chỉ sinh khi có tham chiếu tên trần `x`, `__imp_x` thì trỏ thẳng IAT).
+  Import library dạng dài (section `.idata$*`), `.rsrc`, bigobj, `.ctors/.dtors` kiểu gcc, ADDR32 (ảnh nền > 4 GB) → `Err`.
+- **Section:** gộp theo tên trước `$` (`.text .rdata .data .bss .pdata .xdata .CRT .tls`; lạ thì theo cờ), trong nhóm sắp theo
+  tên đầy đủ (`.tls` đứng trước `.tls$x`: `_tls_start` của tlssup phải mở đầu mẫu TLS; `.CRT$XCA < XCU < XCZ`). `.bss` + COMMON nằm
+  đuôi `.data`. COMDAT: ANY/SAME_SIZE/EXACT_MATCH giữ bản đầu, LARGEST giữ bản lớn nhất, NODUPLICATES lỗi, ASSOCIATIVE theo
+  section cha. Weak external dùng alias khi không ai định nghĩa mạnh. `/alternatename:` trong `.drectve`. `.debug*` bị bỏ.
+- **Relocation:** ADDR64 (+ bảng base reloc DIR64), ADDR32NB, REL32 và REL32_1..5, SECTION, SECREL. `.pdata` sắp theo
+  BeginAddress sau khi vá (bộ unwinder tìm nhị phân); `.xdata` giữ nguyên → SEH, handler tràn ngăn xếp, unwind đúng.
+  TLS: directory (data dir 9) lấy từ `_tls_used` của mingw `tlssup`; callback `.CRT$XL*`. `__CTOR_LIST__`/`__DTOR_LIST__` là
+  bảng rỗng `{0, 0}` (chương trình dùng `.ctors` thì `Err`), `__ImageBase`/`__image_base__` do linker định nghĩa.
+- **Header:** ảnh nền 0x140000000, DllCharacteristics = `HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE`
+  (0x8160), `LARGE_ADDRESS_AWARE`, subsystem console, stack 16 MB reserve (như `-STACK:16777216` của zig: đệ quy vô hạn thành
+  panic chứ không crash). TimeDateStamp = FNV-1a của ảnh (kiểu `/Brepro`). Không có DOS stub; PE header ở 0x40.
+- **Không làm (MVP):** GC section (`/OPT:REF`; lld cũng tắt khi `-DEBUG`), debug info/PDB, DLL, `.edata`, cookie GS riêng (dùng
+  `__stack_chk_*` của thư viện), pseudo-reloc auto-import của mingw cho dữ liệu DLL không `dllimport`.
+- **Kiểm tra** (`crates/dng-link/tests/pe.rs`, cần zig đã cài; bỏ qua có thông báo nếu không): đầu vào của các test CRT lấy đúng từ
+  dòng `lld-link` mà `zig cc -v` in ra, link bằng linker này rồi chạy EXE và so stdout/stderr/mã thoát với EXE do lld link:
+  chương trình tự do chỉ dùng kernel32, mingw CRT (printf/malloc/qsort), `_Thread_local` + `CreateThread`, C sinh ra từ
+  `dng emit-c` (`tests/pe_fixtures/*.c`: 01_arithmetic, 51_thread_scope, a56_net_refused với ws2_32, ms_stack_overflow);
+  đọc header PE bằng parser riêng (DYNAMICBASE, HIGHENTROPYVA, NXCOMPAT, thư mục reloc/pdata/IAT/TLS), kích thước mẫu TLS bằng lld,
+  link hai lần cho cùng byte. Lỗi đã gặp: thứ tự `.tls` sai làm mẫu TLS ngắn → hỏng bộ nhớ chập chờn theo môi trường.
+
 ## Đợt xử lý giới hạn L1 (04/12/2026)
 
 - **Module người dùng:** `import util` → `util.dng` cạnh file chính (chạy một file) hoặc `src/util.dng`
