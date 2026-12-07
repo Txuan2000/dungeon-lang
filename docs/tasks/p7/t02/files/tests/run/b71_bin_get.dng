@@ -1,0 +1,42 @@
+import std.bin
+
+# std.bin: đọc số nguyên (Result khi thiếu byte) và Reader đọc tuần tự.
+
+fn show(r: Result[int, bin.Error]) -> str:
+    match r:
+        Ok(v) => return f"{v}"
+        Err(e) => return "lỗi: " + e.text()
+
+fn main():
+    var b: list[u8] = []
+    bin.put_u16_le(b, 258)
+    bin.put_i16_be(b, -2)
+    bin.put_u32_be(b, 4294967295)
+    bin.put_i64_le(b, -5)
+    print(show(bin.get_u16_le(b, 0)))
+    print(show(bin.get_u16_be(b, 0)))
+    print(show(bin.get_i16_be(b, 2)))
+    print(show(bin.get_u16_be(b, 2)))
+    print(show(bin.get_u32_be(b, 4)))
+    print(show(bin.get_i32_be(b, 4)))
+    print(show(bin.get_i64_le(b, 8)))
+    print(show(bin.get_u64_le(b, 8)))
+    print(show(bin.get_u8(b, 16)))
+    print(show(bin.get_u16_le(b, -1)))
+    print(show(bin.get_u32_le(b, 13)))
+    var r = bin.reader(b)
+    print(show(r.read_u16_le()))
+    print(show(r.read_i16_be()))
+    print(show(r.read_u32_be()))
+    print(r.remaining())
+    print(show(r.read_i64_le()))
+    print(show(r.read_u8()))
+    print(r.remaining())
+    var r2 = bin.reader(b)
+    match r2.read_bytes(3):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match r2.read_bytes(20):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    print(r2.remaining())

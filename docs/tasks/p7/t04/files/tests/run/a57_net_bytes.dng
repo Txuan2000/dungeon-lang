@@ -1,0 +1,47 @@
+import std.task
+import std.net
+
+# TCP gửi/nhận list[u8]: đủ 256 giá trị byte (gồm cả byte không phải UTF-8) đi qua nguyên vẹn.
+
+async fn serve(l: net.Listener) -> str:
+    match await l.accept():
+        Err(e) => return "accept: " + e.text()
+        Ok(s) =>
+            var got: list[u8] = []
+            while got.len() < 512:
+                match await s.read_bytes(100):
+                    Ok(part) =>
+                        if part.len() == 0:
+                            break
+                        for x in part:
+                            got.push(x)
+                    Err(e) => return "read: " + e.text()
+            s.close()
+            var total = 0
+            for x in got:
+                total += x.to_int()
+            return f"nhận {got.len()} byte, tổng {total}, mẫu {got[0]} {got[255]} {got[256]} {got[511]}"
+
+async fn client(addr: str) -> str:
+    match await net.connect(addr):
+        Err(e) => return "connect: " + e.text()
+        Ok(c) =>
+            var data: list[u8] = []
+            for i in range(0, 512):
+                data.push((i % 256).to_u8())
+            match await c.write_bytes(data):
+                Ok(n) =>
+                    c.close()
+                    return f"gửi {n} byte"
+                Err(e) => return "write: " + e.text()
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Ok(l) =>
+            let addr = l.local_addr()
+            let server = serve(l)
+            let c = client(addr)
+            print(await c)
+            print(await server)
+            l.close()
+        Err(e) => print(f"listen: {e.text()}")
