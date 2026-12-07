@@ -1,26 +1,40 @@
-# Việc giai đoạn 7 cho Qwen
+# Việc giai đoạn 7 cho Qwen (code mode)
 
-Kế hoạch và danh sách việc đầy đủ: [docs/KE-HOACH-GIAI-DOAN-7.md](../../KE-HOACH-GIAI-DOAN-7.md), mục "MVP chi tiết".
+Kế hoạch và danh sách việc: [docs/KE-HOACH-GIAI-DOAN-7.md](../../KE-HOACH-GIAI-DOAN-7.md), mục "MVP chi tiết".
 
-## Chạy một việc
+Qwen không đọc repo và không gọi tool từng bước. Runner [p7.dng](p7.dng) (viết bằng Dungeon) ghép một prompt gồm quy
+tắc ([common.md](common.md)), đặc tả việc (`tNN/task.md`), test cố định (`tNN/files/`) và các đoạn code hiện tại cắt
+theo anchor. Qwen trả lời đúng một khối ```dng gọi module [edit.dng](edit.dng). Runner chạy khối đó, chỉ cho phép
+`import edit`, kiểm mọi thao tác trong bộ nhớ (chỉ file được phép, anchor khớp đúng một lần), chỉ ghi khi tất cả hợp
+lệ, cài test, build, chạy test, rồi in báo cáo ngắn. Lần sửa (`--retry`) chỉ gửi thêm câu trả lời và báo cáo trước.
 
-1. Tạo nhánh riêng cho việc từ `main` (trừ khi ghi khác ở bảng dưới):
-   `git switch -c qwen/p7-t01 main`
-2. Đưa cho Qwen nội dung `common.txt` rồi nội dung file việc (`t01_bin_put.txt`…), nối liền nhau.
-3. Qwen sửa file và commit trên nhánh đó. Không merge, không push.
-4. Báo Claude "review t01". Claude đọc diff, chạy lệnh kiểm, kiểm phạm vi file và test.
-   - Đạt: Claude merge `--no-ff` vào `main`.
-   - Chưa đạt: Claude ghi `review/t01.md`. Đưa file đó cho Qwen ("sửa theo review"), Qwen commit tiếp trên cùng
-     nhánh, rồi báo review lại.
+## Bắt đầu
 
-## Đợt 1 (prompt đã viết sẵn)
+1. Bật model trong một terminal riêng (để chạy suốt): `agent serve`. Lệnh này khởi động llama-server với
+   Qwen3.5-4B ở `127.0.0.1:8080` theo `%LOCALAPPDATA%\agent\config.toml`.
+2. Build `dng` từ repo (cần bản có chuỗi thô `r"""`): `cargo build -p dng` → `target/debug/dng.exe`.
+3. Tạo nhánh riêng cho việc: `git switch -c qwen/p7-t01 main`.
+4. Hỏi model và áp kết quả, một lệnh:
+   `target/debug/dng run docs/tasks/p7/p7.dng -- ask t01`
+5. `KẾT QUẢ: CHƯA ĐẠT` → `... -- ask t01 --retry` (2–3 lần là đủ; quá thì báo Claude).
+6. `KẾT QUẢ: ĐẠT` → commit trên nhánh (`git add -A && git commit -m "p7 t01: ..."`), báo Claude "review t01".
+   Claude review; đạt thì merge vào `main`, chưa đạt thì ghi `review/t01.md` để đưa lại cho Qwen.
 
-| Việc | File prompt | Nhánh tách từ | Ghi chú |
-| --- | --- | --- | --- |
-| t01 | `t01_bin_put.txt` | `main` | |
-| t02 | `t02_bin_get.txt` | `main` (sau khi t01 merge) | |
-| t03 | `t03_bin_float_str.txt` | `main` (sau khi t02 merge) | |
-| t04 | `t04_net_bytes_c.txt` | `main` (sau khi t01 merge) | Độc lập với t02, t03 |
-| t05 | `t05_net_bytes_js.txt` | `qwen/p7-t04` | Merge cùng t04: test `a57` chỉ đạt ở JS khi có t05 |
+Làm tay (không gọi server): `... -- prompt t01 > prompt.txt`, dán vào giao diện chat của llama-server
+(`http://127.0.0.1:8080`), lưu câu trả lời vào `reply.md`, rồi `... -- apply t01 reply.md`.
+`... -- check t01` chạy lại lệnh kiểm. Prompt, câu trả lời, báo cáo của lần gần nhất nằm trong `target/qwen-p7/t01/`.
+
+Biến môi trường: `P7_SERVER` (mặc định `127.0.0.1:8080`), `P7_DNG` (dng chạy câu trả lời; mặc định
+`target/debug/dng`), `P7_GIT` (thư mục cài Git, mặc định `C:/Program Files/Git`; `run_all.sh` chỉ chạy bằng Git Bash).
+
+## Đợt 1
+
+| Việc | Nhánh tách từ | Ghi chú |
+| --- | --- | --- |
+| t01 | `main` | std.bin: ghi số nguyên |
+| t02 | `main` (sau khi t01 merge) | std.bin: đọc số nguyên, `Reader` |
+| t03 | `main` (sau khi t02 merge) | std.bin: f32/f64, `from_str`/`to_str` |
+| t04 | `main` (sau khi t01 merge) | TCP `read_bytes`/`write_bytes` (C) |
+| t05 | `qwen/p7-t04` | Phía JS của t04; merge cùng t04 |
 
 Prompt các đợt sau được viết khi đợt trước đã merge, vì API thật có thể khác bản kế hoạch.

@@ -383,16 +383,31 @@ fn unique(text: str, s: str, what: str, p: str) -> Result[int, str]:
     if at.len() == 1:
         return Ok(at[0])
     if at.len() == 0:
+        # Closest lines: the most words of the anchor's first line in common (top 3, file order on ties).
         var hint = ""
-        let words = s.trim().split_whitespace()
-        if words.len() > 0:
-            var shown = 0
-            var n = 1
-            for line in text.lines():
-                if shown < 3 and line.contains(words[0]):
-                    hint += f"\n  dòng {n}: {line.trim()}"
-                    shown += 1
-                n += 1
+        let words = s.trim().lines()[0].split_whitespace()
+        var best: list[int] = []
+        var score: list[int] = []
+        let all = text.lines()
+        var n = 0
+        while n < all.len():
+            var k = 0
+            for w in words:
+                if all[n].contains(w):
+                    k += 1
+            if k > 0:
+                var pos = best.len()
+                while pos > 0 and score[pos - 1] < k:
+                    pos -= 1
+                if pos < 3:
+                    best.insert(pos, n)
+                    score.insert(pos, k)
+                    if best.len() > 3:
+                        let gone = best.pop()
+                        let gone_score = score.pop()
+            n += 1
+        for b in best:
+            hint += f"\n  dòng {b + 1}: {all[b].trim()}"
         if hint != "":
             hint = "\n  dòng gần giống:" + hint
         return Err(f"{what} khớp 0 lần trong `{p}`, cần đúng 1{hint}")
@@ -535,7 +550,14 @@ fn cmd_apply(id: str, reply_path: str) -> int:
         rep.push("KHÔNG ghi file nào: " + why)
     else:
         write(d + "/ops.txt", "")
-        let dng = env_or("P7_DNG", "dng")
+        # A dng built from this repo (raw strings); the npm release may be older.
+        var local = "target/debug/dng"
+        if os.name() == "windows":
+            local += ".exe"
+        var dflt = "dng"
+        if fs.exists(local):
+            dflt = local
+        let dng = env_or("P7_DNG", dflt)
         let o = run(dng, ["run", "--deny-unsafe", d + "/answer.dng", "--", d + "/ops.txt"], 120000)
         if o.code != 0:
             rep.push("KHÔNG ghi file nào: câu trả lời không chạy được\n" + short(o.stderr, 30))
