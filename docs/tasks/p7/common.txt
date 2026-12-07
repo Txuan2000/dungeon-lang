@@ -1,0 +1,18 @@
+You are editing the Dungeon language compiler repo (Rust workspace, current directory). You work on your own git branch; a reviewer checks your diff before anything is merged.
+
+RULES
+- Edit ONLY the files listed under FILES in the task. Do not edit any other file. Never edit or delete existing tests.
+- Copy the patterns the task points to (named functions in named files). Read them first. Do not invent helpers that do not exist; search for them before using them.
+- Dungeon syntax: indentation blocks like Python; `fn name(a: int, b: inout list[u8]) -> int:`; `var` mutable, `let` immutable; `match x:` with `Ok(v) =>` / `Err(e) =>` arms; f-strings `f"{x}"`; casts are methods (`x.to_u8()`, `x.to_int()`), there is no `as`; bit operators `& | ^ << >>`; `panic("message")` stops the program; `##` comment = public doc (Vietnamese), `#` = normal comment.
+- Std modules are files in crates/dng-front/std/*.dng. `@extern("dng_x") fn x(...)` declares a C runtime function from crates/dng-cgen/runtime/dng_rt.h; the same function for the JS target lives in crates/dng-jsgen/runtime/rt.js as `function x_dng_x(...)` and its name must be listed in `JS_EXTERNS` in crates/dng-jsgen/src/lib.rs.
+- Messages shown to users are Vietnamese; code comments are English. Files use LF line endings.
+- Test files are given in the task exactly: create them with exactly that content (including the .out file). Do not change expected outputs to match your code: fix your code.
+
+COMMANDS (Git Bash, from the repo root)
+- Build: `CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=target/qwen cargo build -p dng`
+- Run one program: `target/qwen/debug/dng run tests/run/NAME.dng`
+- Run the test cases of a task (native + JS + release, compares with .out): `DNG_TEST_JOBS=2 sh tests/run_all.sh /d/ws/rust/dungeon-lang/target/qwen/debug/dng FILTER` where FILTER is part of the test file name.
+- Never run commands that delete directories, and never run `python -` (it hangs on this machine).
+
+FINISH
+Commit on your branch with a one-line message `p7 tNN: <what>`. Then write a short summary: files changed, test results (copy the SUMMARY line), anything you could not do.

@@ -1,0 +1,87 @@
+TASK t04: `std.net` TCP send/receive raw bytes (`list[u8]`) instead of text, C runtime part. Today `Stream.read`/`write` use `str` and replace invalid UTF-8 with U+FFFD; binary game protocols need the raw bytes.
+
+FILES (edit only these)
+- crates/dng-front/std/net.dng
+- crates/dng-cgen/runtime/dng_rt.h
+- tests/run/a57_net_bytes.dng, tests/run/a57_net_bytes.out (NEW, content below)
+
+LOOK AT FIRST
+- crates/dng-front/std/net.dng: `read_raw`/`write_raw` declarations, `async fn read_fd`, `async fn write_fd`, `impl Stream` (`fn read`, `fn write`).
+- crates/dng-cgen/runtime/dng_rt.h: `static int64_t dng_net_read(` and `static int64_t dng_net_write(` (the real ones, used on Windows and POSIX), and their one-line wasm32 stubs (search `std.net không có trên wasm32`). `static void dng_random_fill` shows how an `inout list[u8]` arrives in C: `void*` to `struct { uint8_t* data; int64_t len, cap; }`.
+
+C (add right after the real `dng_net_write`, and add two matching one-line stubs right after the wasm32 stub of `dng_net_write`):
+- `static int64_t dng_net_read_bytes(int64_t fd, int64_t max, void* out, dng_str* msg)`: like `dng_net_read` but WITHOUT `MSG_PEEK` and WITHOUT the UTF-8 trimming: clamp max to 1..65536, one `recv` into a local buffer; on error return 10 when `dng_net_again(e)` else `dng_net_fail(e, msg)`; on success copy the n bytes into the (empty) list like `dng_random_fill` does (n == 0 leaves it empty = end of stream) and return 0.
+- `static int64_t dng_net_write_bytes(int64_t fd, void* data, int64_t off, int64_t* n, dng_str* msg)`: exactly `dng_net_write` but the bytes are `((struct {uint8_t* data; int64_t len, cap;}*)data)->data + off` and the length is that list's `len - off`.
+
+DUNGEON (net.dng)
+```
+@extern("dng_net_read_bytes")
+fn read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) -> int   # 0 ok (empty = end of stream), 10 not ready
+
+@extern("dng_net_write_bytes")
+fn write_bytes_raw(fd: int, data: inout list[u8], off: int, n: inout int, msg: inout str) -> int   # 0 ok (n > 0 bytes), 10 not ready
+```
+- `## @internal` `async fn read_bytes_fd(fd: int, max: int) -> Result[list[u8], Error]`: copy of `read_fd` with `var out: list[u8] = []`.
+- `## @internal` `async fn write_bytes_fd(fd: int, data: list[u8]) -> Result[int, Error]`: copy of `write_fd`; first `var d = data` (the extern needs an inout list), `total = d.len()`.
+- In `impl Stream`, next to `read`/`write`, with `##` Vietnamese docs:
+  - `fn read_bytes(self, max: int) -> task.Task[Result[list[u8], Error]]` (list rỗng = bên kia đã đóng)
+  - `fn write_bytes(self, data: list[u8]) -> task.Task[Result[int, Error]]` (ghi hết, trả số byte)
+  Implement them like `read`/`write` (they return `read_fd(...)` / `write_fd(...)`).
+
+TEST tests/run/a57_net_bytes.dng
+```
+import std.task
+import std.net
+
+# TCP gửi/nhận list[u8]: đủ 256 giá trị byte (gồm cả byte không phải UTF-8) đi qua nguyên vẹn.
+
+async fn serve(l: net.Listener) -> str:
+    match await l.accept():
+        Err(e) => return "accept: " + e.text()
+        Ok(s) =>
+            var got: list[u8] = []
+            while got.len() < 512:
+                match await s.read_bytes(100):
+                    Ok(part) =>
+                        if part.len() == 0:
+                            break
+                        for x in part:
+                            got.push(x)
+                    Err(e) => return "read: " + e.text()
+            s.close()
+            var total = 0
+            for x in got:
+                total += x.to_int()
+            return f"nhận {got.len()} byte, tổng {total}, mẫu {got[0]} {got[255]} {got[256]} {got[511]}"
+
+async fn client(addr: str) -> str:
+    match await net.connect(addr):
+        Err(e) => return "connect: " + e.text()
+        Ok(c) =>
+            var data: list[u8] = []
+            for i in range(0, 512):
+                data.push((i % 256).to_u8())
+            match await c.write_bytes(data):
+                Ok(n) =>
+                    c.close()
+                    return f"gửi {n} byte"
+                Err(e) => return "write: " + e.text()
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Ok(l) =>
+            let addr = l.local_addr()
+            let server = serve(l)
+            let c = client(addr)
+            print(await c)
+            print(await server)
+            l.close()
+        Err(e) => print(f"listen: {e.text()}")
+```
+tests/run/a57_net_bytes.out
+```
+gửi 512 byte
+nhận 512 byte, tổng 65280, mẫu 0 255 0 255
+```
+
+CHECK: build, then run natively only (the JS part is task t05): `target/qwen/debug/dng run tests/run/a57_net_bytes.dng` and `target/qwen/debug/dng run --release tests/run/a57_net_bytes.dng` must both print exactly the .out content. Also `DNG_TEST_JOBS=2 sh tests/run_all.sh /d/ws/rust/dungeon-lang/target/qwen/debug/dng a56_net` must still end with `fail=0` (old net tests unchanged).

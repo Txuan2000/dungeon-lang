@@ -1,0 +1,15 @@
+TASK t05: the JS target for t04 (`Stream.read_bytes` / `write_bytes`). t04 is merged: crates/dng-front/std/net.dng declares `@extern("dng_net_read_bytes")` and `@extern("dng_net_write_bytes")`, the C runtime has them, and tests/run/a57_net_bytes.dng passes natively. Every test program also runs with `--target js`, so the JS runtime needs the two functions.
+
+FILES (edit only these)
+- crates/dng-jsgen/runtime/rt.js: add `x_dng_net_read_bytes` right after `function x_dng_net_read`, and `x_dng_net_write_bytes` right after `function x_dng_net_write`.
+- crates/dng-jsgen/src/lib.rs: add `"dng_net_read_bytes"` and `"dng_net_write_bytes"` to `JS_EXTERNS` next to `"dng_net_read"`/`"dng_net_write"`.
+
+LOOK AT FIRST
+- rt.js `function x_dng_net_read(fd, max, out, msg)` and `function x_dng_net_write(fd, data, off, n, msg)`: socket table `NET.h`, buffered chunks `o.bufs` + `o.size`, `o.eof`, `o.err`, `net_fail`, and the backpressure resume at the end of `x_dng_net_read` (copy whatever it does after consuming data, e.g. resuming a paused socket).
+- Conventions: inout params are objects `{o, k}` (read/write `p.o[p.k]`); Dungeon `int` = BigInt (return codes like `0n`, `10n`, `3n`); a `list[u8]` is a JS array of Numbers.
+
+SEMANTICS
+- `x_dng_net_read_bytes(fd, max, out, msg)`: same as `x_dng_net_read` except: no UTF-8 whole-character trimming (take `n = min(max, available)` bytes exactly) and the result is `out.o[out.k] = Array.from(all.subarray(0, n))`; at end of stream with nothing buffered set `out.o[out.k] = []` and return `0n`.
+- `x_dng_net_write_bytes(fd, data, off, n, msg)`: same as `x_dng_net_write` except the bytes are `Buffer.from(data.o[data.k]).subarray(Number(off))` (data is an inout list).
+
+CHECK: build, then `DNG_TEST_JOBS=2 sh tests/run_all.sh /d/ws/rust/dungeon-lang/target/qwen/debug/dng a5` must end with `fail=0` (includes the `js` run of a57_net_bytes and all old a56 net tests).

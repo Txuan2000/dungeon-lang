@@ -1,0 +1,105 @@
+TASK t03: `std.bin` part 3: floating point (f32/f64 bits) and conversion between `list[u8]` and `str`. t01 and t02 are merged (crates/dng-front/std/bin.dng has put_*, get_*, Error {TooShort, BadUtf8}, Reader).
+
+FILES (edit only these)
+- crates/dng-front/std/bin.dng (append)
+- crates/dng-cgen/runtime/dng_rt.h: append the 6 C functions below right AFTER the function `dng_random_fill` (search for `static void dng_random_fill`).
+- crates/dng-jsgen/runtime/rt.js: append the 6 JS functions right AFTER `function x_dng_random_fill`.
+- crates/dng-jsgen/src/lib.rs: add the 6 names to the `JS_EXTERNS` list.
+- tests/run/b72_bin_float_str.dng, tests/run/b72_bin_float_str.out (NEW, content below)
+
+LOOK AT FIRST
+- C: `dng_random_fill` in dng_rt.h (how a `inout list[u8]` arrives: `void*` pointing to `struct { uint8_t* data; int64_t len, cap; }`, filled with `dng_realloc_n`); `dng_utf8_valid(const unsigned char*, int64_t)` and `dng_str_copy_n(const char*, int64_t)` in dng_rt.h; `dng_set_owned_str(dng_str* dst, dng_str v)` to store a new str into an `inout str`.
+- JS: `x_dng_random_fill` (inout param = object `{o, k}`, read/write `p.o[p.k]`; list[u8] = JS array of Numbers; Dungeon `int` = BigInt, `float` = Number, `str` = JS string); `new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })` is used elsewhere in rt.js for strict UTF-8.
+
+DUNGEON declarations (put the @extern ones under `## @internal` where they are helpers)
+```
+## Bit của số thực 64 bit (IEEE 754) dưới dạng int.
+@extern("dng_bin_f64_bits")
+fn f64_bits(x: float) -> int
+## Số thực 64 bit từ bit.
+@extern("dng_bin_f64_from_bits")
+fn f64_from_bits(b: int) -> float
+## Làm tròn `x` về f32 rồi trả 32 bit (0..4294967295).
+@extern("dng_bin_f32_bits")
+fn f32_bits(x: float) -> int
+## Số thực từ 32 bit thấp của `b` (đọc như f32).
+@extern("dng_bin_f32_from_bits")
+fn f32_from_bits(b: int) -> float
+## @internal
+@extern("dng_bin_from_str")
+fn from_str_raw(s: str, out: inout list[u8])          # out must be empty
+## @internal
+@extern("dng_bin_to_str")
+fn to_str_raw(b: inout list[u8], out: inout str) -> bool   # false = not valid UTF-8
+```
+Public pure-Dungeon functions:
+- put_f32_le / put_f32_be(buf: inout list[u8], x: float)  = put_u32_* of f32_bits(x)
+- put_f64_le / put_f64_be(buf: inout list[u8], x: float)  = put_u64_* of f64_bits(x)
+- get_f32_le / get_f32_be / get_f64_le / get_f64_be(buf: list[u8], off: int) -> Result[float, Error]
+- Reader: read_f32_le, read_f32_be, read_f64_le, read_f64_be (inout self) -> Result[float, Error] (same pos rules as t02)
+- fn from_str(s: str) -> list[u8]                    # the UTF-8 bytes of s
+- fn to_str(b: list[u8]) -> Result[str, Error]       # Err(BadUtf8) unless b is valid UTF-8 (copy b into a `var` to pass it inout)
+
+C semantics: f64 bits via `memcpy` between double and uint64_t (no pointer casts); f32 bits: `float f = (float)x;` then memcpy to uint32_t, return as int64_t (non-negative); f32_from_bits: low 32 bits -> uint32_t -> memcpy to float -> return (double). from_str: copy s.ptr/s.len bytes into the list (like dng_random_fill). to_str: if `dng_utf8_valid` fails return false; else `dng_set_owned_str(out, dng_str_copy_n(...))`, return true.
+JS semantics: use a `DataView` over an 8-byte ArrayBuffer (`setFloat64/getBigUint64`, `setFloat32/getUint32`, …); return BigInt for int results, Number for float; from_str: `Array.from(Buffer.from(s, "utf8"))`; to_str: strict TextDecoder, catch -> return false.
+
+TEST tests/run/b72_bin_float_str.dng
+```
+import std.bin
+
+# std.bin: số thực f32/f64 (little/big-endian) và chuyển list[u8] <-> str.
+
+fn main():
+    print(bin.f64_bits(1.0))
+    print(bin.f32_bits(1.0))
+    print(bin.f64_from_bits(4611686018427387904))
+    print(bin.f32_from_bits(1069547520))
+    var b: list[u8] = []
+    bin.put_f32_le(b, 1.5)
+    bin.put_f64_be(b, -2.0)
+    print(b)
+    match bin.get_f32_le(b, 0):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match bin.get_f64_be(b, 4):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match bin.get_f64_le(b, 6):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    var r = bin.reader(b)
+    match r.read_f32_le():
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match r.read_f64_be():
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    let s = bin.from_str("Aé")
+    print(s)
+    match bin.to_str(s):
+        Ok(t) => print(t)
+        Err(e) => print("lỗi: " + e.text())
+    var bad: list[u8] = []
+    bad.push(255.to_u8())
+    match bin.to_str(bad):
+        Ok(t) => print(t)
+        Err(e) => print("lỗi: " + e.text())
+```
+tests/run/b72_bin_float_str.out
+```
+4607182418800017408
+1065353216
+2.0
+1.5
+[0, 0, 192, 63, 192, 0, 0, 0, 0, 0, 0, 0]
+1.5
+-2.0
+lỗi: không đủ byte
+1.5
+-2.0
+[65, 195, 169]
+Aé
+lỗi: UTF-8 không hợp lệ
+```
+
+CHECK: build, then `DNG_TEST_JOBS=2 sh tests/run_all.sh /d/ws/rust/dungeon-lang/target/qwen/debug/dng b7` must end with `fail=0` (b70, b71, b72; each also runs through `--target js` and `--release`).

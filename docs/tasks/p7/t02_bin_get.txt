@@ -1,0 +1,114 @@
+TASK t02: `std.bin` part 2: read integers from a `list[u8]` (returns `Result`, never panics on short input) and a sequential `Reader`. t01 (the `put_*` functions in crates/dng-front/std/bin.dng) is already merged.
+
+FILES (edit only these)
+- crates/dng-front/std/bin.dng (append to it; do not change the t01 functions)
+- tests/run/b71_bin_get.dng, tests/run/b71_bin_get.out (NEW, content below)
+
+LOOK AT FIRST
+- crates/dng-front/std/bin.dng (t01 code), crates/dng-front/std/net.dng (`enum Error` + `impl Error: fn text(self) -> str` with `match self:`), crates/dng-front/std/random.dng (`struct Rng`, `fn rng(seed)` constructor, `impl Rng` with `fn next_int(inout self, ...)`).
+
+API
+```
+## Lỗi khi đọc dữ liệu nhị phân.
+enum Error:
+    TooShort
+    BadUtf8
+
+impl Error:
+    fn text(self) -> str      # TooShort -> "không đủ byte", BadUtf8 -> "UTF-8 không hợp lệ"
+```
+Free functions, `off` = byte offset of the first byte:
+- fn get_u8(buf: list[u8], off: int) -> Result[int, Error]
+- get_u16_le, get_u16_be, get_u32_le, get_u32_be, get_u64_le, get_u64_be
+- get_i8, get_i16_le, get_i16_be, get_i32_le, get_i32_be, get_i64_le, get_i64_be
+Rules: if `off < 0` or `off + size > buf.len()` return `Err(TooShort)`. Unsigned results are 0..2^bits-1 (u64: the 64 bits as an int, so equal to the i64 value). Signed results are sign-extended: for 8/16/32 bits, if v >= 2^(bits-1) then v - 2^bits.
+
+Reader:
+```
+## Đọc tuần tự từ đầu một list[u8].
+struct Reader:
+    buf: list[u8]
+    pos: int
+
+fn reader(buf: list[u8]) -> Reader        # pos = 0
+impl Reader:
+    fn remaining(self) -> int             # buf.len() - pos
+    fn read_u8(inout self) -> Result[int, Error]
+    # and read_u16_le, read_u16_be, ... read_i64_be: the same 17 names as get_* with `read_` instead of `get_`
+    fn read_bytes(inout self, n: int) -> Result[list[u8], Error]   # the next n bytes
+```
+Each read_* calls the matching get_* at `self.pos`; on Ok it advances `pos` by the size; on Err `pos` does not move.
+
+HOW (suggested): one `## @internal` helper `fn get_le(buf: list[u8], off: int, n: int) -> Result[int, Error]` (bounds check, then `v = v | (buf[off + i].to_int() << (8 * i))`) and `get_be` (most significant byte first); the public fns call them and sign-extend. `<<` wraps silently into the sign bit for 64-bit values (no panic), which is what u64/i64 need.
+
+TEST tests/run/b71_bin_get.dng
+```
+import std.bin
+
+# std.bin: đọc số nguyên (Result khi thiếu byte) và Reader đọc tuần tự.
+
+fn show(r: Result[int, bin.Error]) -> str:
+    match r:
+        Ok(v) => return f"{v}"
+        Err(e) => return "lỗi: " + e.text()
+
+fn main():
+    var b: list[u8] = []
+    bin.put_u16_le(b, 258)
+    bin.put_i16_be(b, -2)
+    bin.put_u32_be(b, 4294967295)
+    bin.put_i64_le(b, -5)
+    print(show(bin.get_u16_le(b, 0)))
+    print(show(bin.get_u16_be(b, 0)))
+    print(show(bin.get_i16_be(b, 2)))
+    print(show(bin.get_u16_be(b, 2)))
+    print(show(bin.get_u32_be(b, 4)))
+    print(show(bin.get_i32_be(b, 4)))
+    print(show(bin.get_i64_le(b, 8)))
+    print(show(bin.get_u64_le(b, 8)))
+    print(show(bin.get_u8(b, 16)))
+    print(show(bin.get_u16_le(b, -1)))
+    print(show(bin.get_u32_le(b, 13)))
+    var r = bin.reader(b)
+    print(show(r.read_u16_le()))
+    print(show(r.read_i16_be()))
+    print(show(r.read_u32_be()))
+    print(r.remaining())
+    print(show(r.read_i64_le()))
+    print(show(r.read_u8()))
+    print(r.remaining())
+    var r2 = bin.reader(b)
+    match r2.read_bytes(3):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match r2.read_bytes(20):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    print(r2.remaining())
+```
+tests/run/b71_bin_get.out
+```
+258
+513
+-2
+65534
+4294967295
+-1
+-5
+-5
+lỗi: không đủ byte
+lỗi: không đủ byte
+lỗi: không đủ byte
+258
+-2
+4294967295
+8
+-5
+lỗi: không đủ byte
+0
+[2, 1, 255]
+lỗi: không đủ byte
+13
+```
+
+CHECK: build, then `DNG_TEST_JOBS=2 sh tests/run_all.sh /d/ws/rust/dungeon-lang/target/qwen/debug/dng b7` must end with `fail=0` (runs b70 and b71).
