@@ -1318,3 +1318,29 @@ xoá sạch hiểu biết, nên một "sự kiện" chỉ dùng được khi m�
   Hỗ trợ `xs` là list local và tham số `&list`.
 - Kiểm: `crates/dng-opt/tests/fuse.rs` (hình dạng được bỏ / được giữ), `tests/run/p6_perf_fusion`,
   `tests/panic/p6_*` (panic còn nguyên chữ + vị trí), corpus `dng-opt` và `clif_diff`/`llvm_diff` (0 khác biệt).
+
+## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)
+
+`bench/dictcount` (3M lần tra/tăng, ~100k khoá `dict[int, int]`) chậm hơn bản C viết tay ~1.5x dù dng-opt đã gộp
+`contains` + truy cập thành một lần tra (xác nhận trên C sinh ra: một `dng_dfind` mỗi vòng, không còn `dng_dref`).
+Đo tách nguyên nhân (khoá ít 1003 thì ngang C; nhiều khoá thì chậm dần) cho thấy không phải chi phí tính toán, kiểm tra
+tràn hay bố cục `keys`/`vals`: thử AoS `{key,val}` và bảng "slot nội tuyến" (khoá+giá trị trong bảng, thứ tự qua mảng
+`order`) đều không nhanh hơn. Thủ phạm là **gom cụm của thăm dò tuyến tính**: `dng_hash_int` là nhân hằng Fibonacci,
+nhưng chỉ số bảng lấy `(hash >> 32) & mask` (bit giữa, nhân hằng cho bit giữa kém ngẫu nhiên), nên chuỗi thăm dò dài.
+Sửa (`dng_dfind_*`/`dng_dslot_*` trong `dng-cgen`): chỉ số = `hash >> (64 - log2(icap))` (bit cao, như bản C), thẻ
+lọc 32 bit = 32 bit thấp của hash (với khoá int 32 bit nhân hằng lẻ là song ánh nên thẻ phân biệt hoàn toàn; khoá `str`
+đã qua trộn splitmix). Ngữ nghĩa, thứ tự chèn, xoá, panic, seed không đổi; chỉ đổi cách chọn bit.
+
+Đo xen kẽ (min của 15, windows-x64, máy dùng chung nên chỉ so trong cùng vòng lặp; ms, cũ -> mới, C viết tay):
+
+| bench | LLVM cũ | LLVM mới | C viết tay | mới/C |
+|---|---|---|---|---|
+| dictcount | 100 | 72 | 62 | 1.16 |
+| dictcount (`--backend c`) | 95 | 72 | 61 | 1.18 |
+| fib | 438 | 437 | 303 | 1.44 (không đổi; không dùng dict) |
+| sieve | 81 | 82 | 71 | 1.15 (không đổi) |
+| nbody | 112 | 112 | 111 | 1.01 |
+| strbuild | 55 | 54 | 51 | 1.06 |
+
+dictcount: 1.6x -> 1.16x, đạt mục tiêu <= 1.3x. Phần dư còn lại là chuỗi tải phụ thuộc `idx -> keys/vals` (thiết kế
+thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không có.

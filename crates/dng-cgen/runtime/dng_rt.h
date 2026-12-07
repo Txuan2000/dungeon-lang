@@ -798,7 +798,7 @@ static inline uint64_t dng_hash_u64(uint64_t x) { /* splitmix64 finalizer */
     x = (x ^ (x >> 27)) * UINT64_C(0x94D049BB133111EB);
     return x ^ (x >> 31);
 }
-static inline uint64_t dng_hash_int(uint64_t x) { return x * UINT64_C(0x9E3779B97F4A7C15); } /* callers use the high bits */
+static inline uint64_t dng_hash_int(uint64_t x) { return x * UINT64_C(0x9E3779B97F4A7C15); } /* dict index = the high bits (top-bit linear probing; middle bits clustered badly), tag = the low 32 bits */
 static uint64_t dng_hash_str(dng_str s) { /* FNV-1a, then mixed so low bits are usable */
     uint64_t h = UINT64_C(0xCBF29CE484222325);
     for (int64_t i = 0; i < s.len; i++) { h ^= (unsigned char)s.ptr[i]; h *= UINT64_C(0x100000001B3); }
