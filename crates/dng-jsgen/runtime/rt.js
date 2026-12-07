@@ -597,13 +597,12 @@ function x_dng_fs_read_file(path, out, err) {
 function x_dng_random_fill(buf, n) {
   buf.o[buf.k] = n > 0n ? Array.from(require("crypto").randomBytes(Number(n))) : [];
 }
-// Runaway recursion: C dies with SIGSEGV and no message. Do the same instead of printing Node's RangeError trace:
-// flush stdout, then SIGSEGV (exit 139 from a shell) on POSIX, STATUS_STACK_OVERFLOW on Windows.
+// Runaway recursion: Node throws RangeError; report it like the native runtime (a panic: message, exit 101).
 function stack_crash(e) {
   if (!(e instanceof RangeError && /call stack/i.test(e.message))) return false;
   flush();
-  process.exitCode = process.platform === "win32" ? 0xc00000fd : 139;
-  if (process.platform !== "win32") process.kill(process.pid, "SIGSEGV");
+  process.stderr.write("panic: tràn ngăn xếp (đệ quy quá sâu)\n");
+  process.exitCode = 101;
   return true;
 }
 

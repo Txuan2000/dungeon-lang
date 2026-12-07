@@ -1,0 +1,12 @@
+# expect-panic: tràn ngăn xếp (đệ quy quá sâu)
+import std.thread
+
+fn f(n: int) -> int:
+    return f(n + 1) + 1
+
+fn main():
+    thread.scope(fn(s):
+        s.spawn(fn():
+            print(f(0))
+        )
+    )

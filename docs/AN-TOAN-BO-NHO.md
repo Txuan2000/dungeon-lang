@@ -61,13 +61,13 @@ panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `
 | Thread vay biến khai báo bên trong scope | E0373 | R | biến phải khai báo ngoài `thread.scope` | `fail/30_spawn_inner_var` |
 | `Scope`/`JoinHandle` thoát khỏi scope | E0597 | R | chỉ dùng làm receiver của `.spawn`; không trả ra | `fail/32_scope_escape`, `fail/ms_join_handle_escapes_scope` |
 | Nhiều thread đọc chung + gửi bản sao qua channel | (Arc) | C | đọc chỉ đọc, gửi bản sao; refcount `str`/channel atomic | `run/ms_threads_shared_read`, `run/51_thread_scope`, `run/71_closure_thread` |
-| Gửi `owned` trong thread vẫn lấy mất biến bắt | (move closure) | **H** | closure bắt-mượn rồi `owned` không clone | `msafety/known_holes/thread_send_capture_stolen`, `closure_owned_capture_stolen` |
+| Gửi/truyền `owned` biến bắt trong closure/thread | (move closure) | C | **đã sửa**: biến bắt truyền vào vị trí sở hữu luôn clone (checker không ghi nhận là move) | `run/ms_thread_send_capture`, `run/ms_closure_owned_capture` |
 | Closure bắt ref thoát ra ngoài | E0373/E0597 | C/R | bắt **theo giá trị**; `fn` mượn không bắt vào closure thoát | `run/70_closure_escape`, `run/ms_value_copies`, `fail/54_stored_closure_captures_fn_param`, `fail/ms_closure_captures_borrowed_fn` |
 | Closure sửa biến bắt | E0594/E0596 | R | bắt chỉ đọc | `fail/29_closure_assign_capture`, `fail/ms_closure_mutates_capture` |
 | Ref qua `await` | (Send/Pin) | C/R | tham số async nhận theo giá trị, `inout` bị cấm | `run/ms_async_by_value`, `fail/a55_async_inout_param` |
 | `Group` sống lâu hơn `task.group` | E0597 | **H** | `Group` trả ra khỏi nhóm được | `msafety/known_holes/group_escapes_scope` |
 | FFI: con trỏ thô / gọi C ngoài `unsafe:` | cần `unsafe` | R | `ptr` đọc/ghi, gọi C, đọc `union` cần `unsafe:` | `fail/23_c_call_outside_unsafe`, `24_ptr_read_outside_unsafe`, `25_unsafe_fn_without_safe`, `34_union_read_outside_unsafe` |
-| Tràn stack do đệ quy vô hạn | abort có thông báo | **H** | không có kiểm tra | `msafety/known_holes/stack_overflow` |
+| Tràn stack do đệ quy vô hạn | abort có thông báo | C | **đã sửa**: `panic: tràn ngăn xếp (đệ quy quá sâu)`, exit 101 (Windows: vectored handler + SetThreadStackGuarantee; POSIX: sigaltstack, chưa chạy thử trên POSIX; JS: RangeError). `dng run` không còn trả 0 khi native crash | `panic/ms_stack_overflow`, `ms_stack_overflow_thread`, `ms_stack_overflow_async` |
 
 Tổng kết các test thêm trong đợt này: **28** `fail/ms_*` (R), **3** `run/ms_*` (C, mỗi file nhiều tình huống),
 **7** `panic/ms_*` (P), **6** chương trình hở. Các test `run` chạy qua C debug (đã có UBSan), Cranelift, `--release`
@@ -99,11 +99,11 @@ Mỗi file có chú thích `Expected`/`Actual`; chạy `bash tests/msafety/known
 1. `ref_arg_then_inout.dng`: `g(first(v), v)` với `g(a: str, xs: inout list[str])`. S1 chỉ nhìn place, không nhìn
    lời gọi `-> ref`; `xs.clear()` giải phóng chuỗi mà `a` còn trỏ tới. **Use-after-free** (in ra chuỗi mới).
 2. `ref_arg_inout_self.dng`: cùng lớp, dạng method `b.reset(first(b.items))` với `inout self`.
-3. `closure_owned_capture_stolen.dng`: trong closure, truyền biến bắt vào tham số `owned` lẽ ra clone (DESIGN.md)
+3. **[ĐÃ SỬA]** `closure_owned_capture_stolen` (nay `run/ms_closure_owned_capture`): trong closure, truyền biến bắt vào tham số `owned` lẽ ra clone (DESIGN.md)
    nhưng thực tế move ra khỏi môi trường closure: lần gọi thứ hai thấy list rỗng. Sai ngữ nghĩa, không UB quan sát được.
-4. `thread_send_capture_stolen.dng`: cùng nguyên nhân trong thread: `tx.send(words)` làm rỗng biến `words` (`let`)
+4. **[ĐÃ SỬA]** `thread_send_capture_stolen` (nay `run/ms_thread_send_capture`): cùng nguyên nhân trong thread: `tx.send(words)` làm rỗng biến `words` (`let`)
    của hàm bao ngoài, từ thread khác. Là **data race tiềm tàng** trên biến mà mô hình nói chỉ đọc.
-5. `stack_overflow.dng`: đệ quy vô hạn chết bằng `STATUS_STACK_OVERFLOW` không thông báo, mất stdout chưa flush;
+5. **[ĐÃ SỬA]** `stack_overflow` (nay `panic/ms_stack_overflow*`): đệ quy vô hạn chết bằng `STATUS_STACK_OVERFLOW` không thông báo, mất stdout chưa flush;
    `dng run` trả exit 0 do `code.clamp(0, 255)` ở `crates/dng/src/main.rs` biến mã âm thành 0.
 6. `group_escapes_scope.dng`: `task.Group` trả được ra khỏi `task.group(...)` rồi `spawn` tiếp, vi phạm "task con
    không sống lâu hơn nhóm". Chưa thấy sập, nhưng bất biến không được thực thi.

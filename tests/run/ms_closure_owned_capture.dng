@@ -1,0 +1,34 @@
+fn take(xs: owned list[str]) -> int:
+    return xs.len()
+
+fn main():
+    let words = ["a", "b"]
+    let f = fn(): take(words)
+    print(f(), words.len())
+    print(f(), words.len())
+
+    # called 3 times; a non-escaping lambda that also returns / pushes the capture
+    let g = fn(): take(words) + take(words)
+    print(g(), g(), g())
+    let h = fn() -> list[str]: words
+    print(h().len(), h().len(), words.len())
+    escaping()
+
+fn make(tag: str) -> fn() -> int:
+    return fn(): take([tag, tag, tag])
+
+fn keep(base: list[str]) -> fn() -> int:
+    return fn(): take(base)
+
+fn run_twice(f: owned fn() -> int) -> int:
+    return f() + f()
+
+fn escaping():
+    let f = keep(["x", "y", "z"])
+    print(f(), f(), f())
+    let g = make("q")
+    print(g(), g())
+    print(run_twice(keep(["p"])))
+    let data = ["u", "v"]
+    let s = fn(): take(data)
+    print(run_twice(s), data.len())

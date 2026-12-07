@@ -1,0 +1,29 @@
+import std.thread
+
+fn main():
+    let words = ["a", "b"]
+    let (tx, rx) = thread.channel[list[str]]()
+    thread.scope(fn(s):
+        s.spawn(fn():
+            tx.send(words)
+        )
+    )
+    print(words.len(), rx.recv())
+
+    # two threads send the same capture concurrently (no data race, no theft), each sending it twice
+    let shared = ["x", "y", "z"]
+    let (tx2, rx2) = thread.channel[list[str]]()
+    thread.scope(fn(s):
+        s.spawn(fn():
+            tx2.send(shared)
+            tx2.send(shared)
+        )
+        s.spawn(fn():
+            tx2.send(shared)
+            tx2.send(shared)
+        )
+    )
+    var total = 0
+    for _ in [1, 2, 3, 4]:
+        total += rx2.recv().len()
+    print(shared.len(), total)

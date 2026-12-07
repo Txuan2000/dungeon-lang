@@ -145,7 +145,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 - `list[T]`: `{T* data; int64_t len; int64_t cap}`; clone = sao chép sâu.
 - Enum: `{uint32_t tag; union {...} u;}`. Giá trị toàn 0 luôn hợp lệ và Drop bỏ qua.
 - Hàm trả Unit/Never → `void` (Never thêm `_Noreturn`). Ref(T) → `T*`.
-- Panic: in `panic: <msg>` ra stderr, thoát mã 101. Thông báo: "tràn số nguyên", "chia cho 0",
+- Panic: in `panic: <msg>` ra stderr, thoát mã 101. Tràn ngăn xếp (đệ quy vô hạn) cũng thành panic `tràn ngăn xếp (đệ quy quá sâu)` + 101, không unwind (Windows: vectored exception handler; POSIX: sigaltstack; JS: RangeError). Thông báo: "tràn số nguyên", "chia cho 0",
   "chỉ số ngoài phạm vi: <i> (độ dài <n>)", "chuyển kiểu không vừa", "unreachable".
 - Windows: `SetConsoleOutputCP(65001)` lúc khởi động để in UTF-8.
 - Output không nhúng thời gian/đường dẫn (N3).
@@ -376,7 +376,7 @@ pattern. Không làm: Cranelift, linker tự viết (N1/N6), ký số + `self-up
 - **Bắt biến:** biến (local, tham số, `self`) của hàm/lambda bao ngoài dùng trong thân lambda được bắt
   bằng **mượn chỉ đọc**. Gán, truyền `inout`, gọi method `inout self` lên biến bắt → lỗi
   ``closure chỉ được đọc biến `x` bắt từ bên ngoài`` — help ``trả giá trị mới ra bằng `return`, hoặc gửi qua channel``.
-  Truyền biến bắt vào `owned` → clone ngầm (như tham số mượn). Độc quyền: lambda trong đối số của một lời
+  Truyền biến bắt vào `owned` (tham số, `tx.send`, trả về) → clone ngầm, không bao giờ move khỏi biến bắt hay biến bao ngoài (checker không ghi `moves` khi biến là biến bắt). Độc quyền: lambda trong đối số của một lời
   gọi tính là mượn đọc mọi gốc nó bắt (nên `f(x, fn(): x.len())` với `x` inout là lỗi như cũ).
 - Lambda không đệ quy, không generic riêng. Lambda lồng lambda được (bắt xuyên tầng).
 - Hạ IR: mỗi lambda → một `Func` tên `"<hàm bao>.lambda<N>"` (N đếm từ 0 trong hàm bao), biến bắt là các
