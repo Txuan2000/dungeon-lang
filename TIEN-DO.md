@@ -189,6 +189,7 @@ rồi `npm/publish.sh` (chạy `pack.sh`: build Windows + WSL, sinh THIRD-PARTY-
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dng\bin` / `~/.local/bin`).
+**Đã publish `0.1.0-alpha.2` lên npm (07/12/2026)** (giai đoạn 5 + MVP giai đoạn 6, commit `c899f2c`): cài thử từ npm trên Windows chạy đúng (debug + release LLVM, chữ ký hợp lệ); gói Linux chỉ thử `--version` + hello trong WSL. Gói nền tảng (~6 MB) mất ~5 phút mới hiện trên registry sau gói chính.
 
 Chữ ký số + `dng self-update` (S14): mỗi gói nền tảng chứa thêm `dng(.exe).sig` (Ed25519 thô 64 byte trên
 đúng bytes của binary) và `SHA256SUMS`; `pack.sh` ký + verify, bắt buộc env `DNG_SIGNING_KEY`. `dng self-update
