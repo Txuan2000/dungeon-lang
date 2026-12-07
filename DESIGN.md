@@ -1268,3 +1268,20 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
   zig để link` và link bằng zig. Kiểm tra: `tests/pe_link_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
+
+## Giai đoạn 6 (MVP 5): LSP formatting + code action, `dng add` gói Dungeon
+
+- **LSP `textDocument/formatting`:** cả tài liệu, qua `dng_fmt::format` (cùng ngữ nghĩa `dng fmt`); file không parse
+  được hoặc không đổi → không có edit. Extension VS Code bật `editor.formatOnSave` mặc định cho `[dungeon]`.
+- **LSP `textDocument/codeAction`** (`crates/dng/src/lsp/actions.rs`, quickfix gắn với diagnostic, khớp đúng
+  câu chữ của check.rs): (a) `kiểu không khớp: cần `W`, nhận `G`` với cả hai là kiểu số → thêm `.to_W()` (bọc
+  ngoặc nếu biểu thức ghép), chỉ khi method tồn tại trong bảng cast của check.rs (không có `to_f64`); (b) hàm
+  C gọi ngoài `unsafe:` → bọc câu lệnh trong `unsafe:`; hàm `unsafe:` không `@safe` → thêm `@safe` trước `fn`
+  (nếu định nghĩa nằm trong file này) hoặc bọc `unsafe:`; (c) `tên `x` chưa xác định` với `x` là module std →
+  chèn `import std.x` sau import cuối. Giới hạn: bọc `unsafe:` chỉ cho câu lệnh một dòng, không phải `let`/`var`
+  (biến sẽ ra khỏi phạm vi).
+- **`dng add`** (`crates/dng/src/add.rs`): `dng add @chủ/tên[@yêu-cầu]` (mặc định `^X.Y` của bản mới nhất chưa
+  yanked), `dng add tên --path DIR`, `dng add tên --git URL --tag T`, `--index URL`. Chèn đúng một dòng vào
+  `[deps]` (tạo bảng nếu thiếu; giữ nguyên comment, thứ tự, CRLF), giải bằng `pkg::resolve_with(Unlock::One)`
+  (bản mới nhất thỏa yêu cầu, không chạy build script) rồi mới ghi dng.toml; trùng tên → từ chối. Tên không
+  `@` và không cờ vẫn là danh mục C dep (`raylib`, `sqlite`).

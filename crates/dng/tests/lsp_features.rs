@@ -159,6 +159,8 @@ impl Lsp {
         let init = lsp.request("initialize", json!({"capabilities":{}}));
         let caps = &init["result"]["capabilities"];
         assert_eq!(caps["referencesProvider"], true);
+        assert_eq!(caps["documentFormattingProvider"], true);
+        assert_eq!(caps["codeActionProvider"], true);
         assert_eq!(caps["renameProvider"]["prepareProvider"], true);
         send(
             &mut lsp.tx,
@@ -648,4 +650,167 @@ fn main():
     let e = rename(&mut lsp, find(src, "(s: Shape)", 0, 1), "shape");
     assert_eq!(e.len(), 2, "{e:?}");
     lsp.finish();
+}
+
+// ---- formatting and code actions ----
+
+/// Diagnostics the server publishes for the document just opened (call right after `open`).
+fn published(lsp: &mut Lsp, rel: &str) -> Vec<Value> {
+    let uri = lsp.uri(rel);
+    loop {
+        let m = read(&mut lsp.rx);
+        if m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri {
+            return m["params"]["diagnostics"].as_array().unwrap().clone();
+        }
+    }
+}
+
+fn offset_at(text: &str, line: u64, ch: u64) -> usize {
+    let mut off = 0;
+    for _ in 0..line {
+        off += text[off..].find('\n').unwrap() + 1;
+    }
+    off + text[off..]
+        .chars()
+        .take(ch as usize)
+        .map(char::len_utf8)
+        .sum::<usize>()
+}
+
+/// Applies a WorkspaceEdit's edits (for the one document) to `text`.
+fn apply(text: &str, action: &Value) -> String {
+    let mut edits: Vec<Value> = action["edit"]["changes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    let key = |e: &Value| {
+        let p = &e["range"]["start"];
+        (
+            p["line"].as_u64().unwrap(),
+            p["character"].as_u64().unwrap(),
+        )
+    };
+    edits.sort_by_key(|e| std::cmp::Reverse(key(e)));
+    let mut out = text.to_string();
+    for e in edits {
+        let (s, t) = (&e["range"]["start"], &e["range"]["end"]);
+        let a = offset_at(
+            &out,
+            s["line"].as_u64().unwrap(),
+            s["character"].as_u64().unwrap(),
+        );
+        let b = offset_at(
+            &out,
+            t["line"].as_u64().unwrap(),
+            t["character"].as_u64().unwrap(),
+        );
+        out.replace_range(a..b, e["newText"].as_str().unwrap());
+    }
+    out
+}
+
+/// (title, fixed text) for every quick fix offered for the diagnostics of `text`.
+fn fixes(name: &str, text: &str) -> Vec<(String, String)> {
+    let mut lsp = Lsp::start(name, &[("a.dng", text)]);
+    lsp.open("a.dng", text);
+    let diags = published(&mut lsp, "a.dng");
+    assert!(!diags.is_empty(), "no diagnostics for {text}");
+    let range = diags[0]["range"].clone();
+    let r = lsp.request(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":lsp.uri("a.dng")},"range":range,"context":{"diagnostics":diags}}),
+    );
+    let out = r["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            assert_eq!(a["kind"], "quickfix");
+            (a["title"].as_str().unwrap().to_string(), apply(text, a))
+        })
+        .collect();
+    lsp.finish();
+    out
+}
+
+#[test]
+fn formatting_whole_document_and_refusing_broken_files() {
+    let mut lsp = Lsp::start("fmt", &[("a.dng", "")]);
+    let ugly = "fn main():\n  let x=1\n  print( x )\n";
+    lsp.open("a.dng", ugly);
+    let uri = lsp.uri("a.dng");
+    let q = json!({"textDocument":{"uri":uri},"options":{"tabSize":4,"insertSpaces":true}});
+    let r = lsp.request("textDocument/formatting", q.clone());
+    let e = &r["result"][0];
+    assert_eq!(e["newText"], "fn main():\n    let x = 1\n    print(x)\n");
+    assert_eq!(e["range"]["start"], json!({"line":0,"character":0}));
+    // already formatted: no edits
+    lsp.change("a.dng", "fn main():\n    print(1)\n");
+    assert_eq!(
+        lsp.request("textDocument/formatting", q.clone())["result"],
+        json!([])
+    );
+    // does not parse: no edits, no error
+    lsp.change("a.dng", "fn main(:\n  let x=\n");
+    let r = lsp.request("textDocument/formatting", q);
+    assert_eq!(r["result"], json!([]), "{r}");
+    lsp.finish();
+}
+
+#[test]
+fn quick_fix_numeric_conversion() {
+    let src = "fn main():\n    let a: i32 = 1\n    let b: int = a\n    print(b)\n";
+    let f = fixes("conv", src);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].1, src.replace("= a\n", "= a.to_int()\n"));
+    // compound expression is parenthesized; target type picks the method
+    let src = "fn main():\n    let a: i32 = 1\n    let c: u8 = a + a\n    print(c)\n";
+    let f = fixes("conv2", src);
+    assert_eq!(f[0].1, src.replace("= a + a", "= (a + a).to_u8()"));
+    // not numeric: no fix
+    let src = "fn main():\n    let s: str = 1\n    print(s)\n";
+    let mut lsp = Lsp::start("conv3", &[("a.dng", src)]);
+    lsp.open("a.dng", src);
+    let diags = published(&mut lsp, "a.dng");
+    let range = diags[0]["range"].clone();
+    let r = lsp.request(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":lsp.uri("a.dng")},"range":range,"context":{"diagnostics":diags}}),
+    );
+    assert_eq!(r["result"], json!([]), "{r}");
+    lsp.finish();
+}
+
+#[test]
+fn quick_fix_safe_and_unsafe_wrapping() {
+    let src = "fn f():\n    unsafe:\n        print(1)\n\nfn main():\n    f()\n";
+    let f = fixes("unsafe", src);
+    assert_eq!(f.len(), 2, "{f:?}");
+    let safe = f.iter().find(|(t, _)| t.contains("@safe")).unwrap();
+    assert_eq!(safe.1, format!("@safe\n{src}"));
+    let wrap = f.iter().find(|(t, _)| t.contains("unsafe:")).unwrap();
+    assert_eq!(
+        wrap.1,
+        src.replace("    f()\n", "    unsafe:\n        f()\n")
+    );
+}
+
+#[test]
+fn quick_fix_missing_std_import() {
+    let src = "fn main():\n    print(math.sin(1.0))\n";
+    let f = fixes("imp", src);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].1, format!("import std.math\n\n{src}"));
+    // after the existing imports
+    let src = "import std.io\n\nfn main():\n    print(math.sin(1.0))\n";
+    let f = fixes("imp2", src);
+    assert_eq!(
+        f[0].1,
+        src.replace("import std.io\n", "import std.io\nimport std.math\n")
+    );
 }
