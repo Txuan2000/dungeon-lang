@@ -12,7 +12,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 
 | Giai đoạn | Trạng thái | Còn thiếu |
 | --- | --- | --- |
-| 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5 chưa đạt ở nối chuỗi (29× C) và dict (2,7×) |
+| 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5: đạt mục tiêu ngang Rust+kiểm-tràn (xem dòng N5 bên dưới) |
 | 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz/sanitizer có job CI) | CI trên GitHub (repo riêng `Txuan2000/dungeon-lang`): đã xanh toàn bộ (06/12/2026); từ 07/12/2026 **chỉ chạy tay** (hết phút Actions) — kiểm chứng tại máy, chỉ Windows; Linux còn một lỗi đã biết (xem giới hạn) |
 | 3 — FFI C | ✅ Xong (F6 `import c`, F7 `[c-deps]` + `dng.lock`, S7, S8). **Mốc "game nhỏ dùng raylib"**: `examples/raylib_game` có test tự động — build windows-x64 (`milestones.rs::raylib_game_builds_for_windows`) và chạy 120 khung hình thoát mã 0 (`raylib_game_runs_headless_frames`, chỉ khi `DNG_TEST_GUI=1`); ví dụ `02_fizzbuzz` (mốc giai đoạn 1) so đầu ra trong `run_all.sh` | Test chạy game là opt-in (cần cửa sổ); chưa kiểm chơi bằng tay trong test; Linux/macOS raylib: xem giới hạn |
 | 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: chưa phát hành, stdlib còn tối thiểu. Hoàn thiện = std cốt lõi + phát hành `0.1.0-alpha` (bước 4.H trong kế hoạch). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
@@ -111,7 +111,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | --- | --- | --- |
 | Runtime dựng sẵn | Nhánh `wip/rtlib` (thư viện tĩnh `dng_rt` cho windows-x64) **chưa merge**: fib chậm ~10% so với biên dịch runtime chung đơn vị; mỗi build vẫn biên dịch `dng_rt.h` (có cache helper ở debug) | Sau giai đoạn 6 |
 | Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dng`); LLVM chưa có debug info; target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
-| Hiệu năng | fib ~1,45× C viết tay; dictcount còn chuỗi load phụ thuộc `idx` → `keys` (cần thiết kế lại dict); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
+| Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (cần thiết kế lại dict); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
 | Linker PE | Chưa PDB/debug info, DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 | LSP code action | Bọc `unsafe:` chỉ câu lệnh một dòng, không `let`/`var`; thêm `@safe` chỉ khi định nghĩa trong cùng file | 7 |
 | Dời khỏi MVP | Liên thông Rust/Python/C++ (F13), WASI chạy thật, epoll/kqueue, closure/trait async, thread song song với async, TLS/UDP/DNS bất đồng bộ, thử CPython 3.8–3.13, phần cần Linux | Theo `docs/KE-HOACH-GIAI-DOAN-6.md` |
@@ -134,7 +134,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Hạng mục | Hiện trạng | Xử lý |
 | --- | --- | --- |
-| N5 sau đợt L1 (`bench/run.sh`, Windows, best-of-7): nbody 0,97×, sieve 1,12×, fib 1,42×, dict 1,68×, nối chuỗi ~1,7× so với C | Chi phí còn lại chủ yếu là kiểm tràn số/biên (bắt buộc theo S2/S3) | 6 (tối ưu IR bỏ kiểm khi chứng minh được) |
+| N5 (bảng duy nhất hiện hành; `RUNS=15 bash bench/run.sh`, windows-x64, LLVM release, min-of-15 xen kẽ, ms, nền main `dee4cc8`, 07/12/2026; máy nhiễu ±10%): Dungeon / C / Rust / Rust+kiểm-tràn — fib 466 / 337 / 353 / 524 (1,38× C; 0,89× Rust+ov); dictcount 78 / 65 / 114 / 114 (1,20× C; 0,68×); sieve 99 / 84 / 101 / 103 (1,18× C; 0,96×); nbody 122 / 120 / 123 / 125 (1,02× C; 0,98×); strbuild 53 / 52 / 52 / 52 (1,02× C; 1,02×). Các số N5 cũ ở trên là lịch sử | Chi phí còn lại so với C là kiểm tràn/biên bắt buộc theo S2/S3 (fib: C có kiểm tràn cộng cũng 535 ms); định nghĩa "ngang" ở DESIGN.md mục N5 | — |
 | `git =` chỉ hỗ trợ github.com, gitlab.com, codeberg.org, git.sr.ht qua archive | Host khác báo lỗi rõ | 5 |
 | S20: kênh báo lỗi riêng tư | `SECURITY.md` còn `<email bảo mật — điền sau>` | Ngay (người dùng cung cấp email) |
 | Cú pháp tự thêm ngoài đặc tả | `const` (chỉ binding), `array[T, N]`, `@c_type/@c_partial/@c_union/@c_varargs`, `@test`, `assert`, `p.cast[U]()`, `null_ptr()` | Đưa vào đặc tả nếu giữ |

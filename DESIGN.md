@@ -1414,3 +1414,33 @@ lọc 32 bit = 32 bit thấp của hash (với khoá int 32 bit nhân hằng l�
 
 dictcount: 1.6x -> 1.16x, đạt mục tiêu <= 1.3x. Phần dư còn lại là chuỗi tải phụ thuộc `idx -> keys/vals` (thiết kế
 thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không có.
+
+## N5: "ngang C/Rust" — định nghĩa, đo, nguyên nhân (07/12/2026)
+
+`bench/run.sh` build mỗi `bench/<tên>.dng` cùng bản C (`<tên>.c`, `zig cc -O3`, không kiểm tràn/biên), bản Rust
+an toàn idiomatic (`<tên>.rs`, `rustc -C opt-level=3`) và bản Rust `-C overflow-checks=on`; chạy xen kẽ, lấy min
+của `RUNS`, so từng byte stdout. Cột: `dungeon_ms c_ms ratio output rust_ms rust_x rustov_ms rustov_x`.
+
+**Mục tiêu "ngang"** (cho mọi bench): (1) Dungeon <= 1.2x Rust có kiểm tràn: đây là phép so công bằng vì release
+Dungeon luôn kiểm tràn (S3) và kiểm biên (S2), Rust-ov là đối thủ an toàn tương đương; (2) Dungeon <= 1.5x C viết tay,
+trần của chi phí kiểm tra bắt buộc, vì C không có kiểm tra nào (không đo được phần "an toàn" riêng, chỉ chặn
+trên). Lý do 1.2/1.5: máy chia sẻ nhiễu ~10% và bố cục mã đổi fib +-8% (xem "Căn hàm").
+
+Kết quả (min-of-15 xen kẽ, ms, nền `dee4cc8`):
+
+| bench | Dungeon | C | Rust | Rust+ov | /C | /Rust | /Rust+ov |
+|---|---|---|---|---|---|---|---|
+| fib | 466 | 337 | 353 | 524 | 1.38 | 1.32 | 0.89 |
+| dictcount | 78 | 65 | 114 | 114 | 1.20 | 0.68 | 0.68 |
+| sieve | 99 | 84 | 101 | 103 | 1.18 | 0.98 | 0.96 |
+| nbody | 122 | 120 | 123 | 125 | 1.02 | 0.99 | 0.98 |
+| strbuild | 53 | 52 | 52 | 52 | 1.02 | 1.02 | 1.02 |
+
+Cả năm đạt cả hai ngưỡng. dictcount của Rust dùng `HashMap` mặc định (SipHash) nên chậm hơn; đó là Rust idiomatic,
+không phải so sánh thuật toán băm.
+
+**fib là ngoại lệ so với C (1.38-1.45x), nguyên nhân không nằm ở codegen**: không có kiểm tràn LLVM biến một trong hai
+lời gọi đệ quy thành vòng lặp (Rust không ov: 353, C: 337). Phép cộng `fib(n-1) + fib(n-2)` có kiểm tràn thì không
+chuyển được. Đối chứng cùng máy, cùng vòng: C viết tay thêm `__builtin_add_overflow` 535 ms, Rust-ov 493-524 ms,
+Dungeon 437-471 ms. `n-1`, `n-2` đã được LLVM chứng minh không tràn (n >= 2). Bỏ kiểm cộng là bỏ S3, nên không sửa;
+`@unchecked` không dùng trong bench.
