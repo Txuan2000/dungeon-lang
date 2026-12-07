@@ -241,27 +241,6 @@ fn read_file_errors_match_c_runtime() {
 }
 
 #[test]
-fn deep_recursion_behaves_like_c_crash() {
-    if !have_node() {
-        return;
-    }
-    let src = "fn f(n: int) -> int:\n    return f(n + 1) + 1\n\nfn main():\n    print(\"before\")\n    print(f(0))\n";
-    let out = run_src(src, "deeprec");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).replace('\r', ""),
-        "before\n"
-    );
-    assert!(!err.contains("RangeError") && err.is_empty(), "{err}");
-    assert!(!out.status.success());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        assert_eq!(out.status.signal(), Some(11));
-    }
-}
-
-#[test]
 fn deep_recursion_panics_like_native() {
     if !have_node() {
         return;
