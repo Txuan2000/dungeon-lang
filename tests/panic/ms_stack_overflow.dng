@@ -1,0 +1,10 @@
+# expect-panic: tràn ngăn xếp (đệ quy quá sâu)
+fn f(n: int) -> int:
+    if n % 100000 == 0:
+        print(n)
+    return f(n + 1) + 1
+
+fn main():
+    print("start")
+    print(f(0))
+    print("end")

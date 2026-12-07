@@ -703,7 +703,9 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             return Ok(ExitCode::SUCCESS);
         }
         let code = toolchain::run_node(&exec_path(&orig, &out)?, &o.rest)?;
-        return Ok(ExitCode::from(code.clamp(0, 255) as u8));
+        return Ok(ExitCode::from(
+            if code < 0 { 101 } else { code.min(255) } as u8
+        ));
     }
     lower_async(&mut fe.program)?;
     if o.release {
@@ -747,7 +749,10 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         return Ok(ExitCode::SUCCESS);
     }
     let code = toolchain::run_exe(&exec_path(&orig, &out)?, &o.rest)?;
-    Ok(ExitCode::from(code.clamp(0, 255) as u8))
+    // a native crash (negative NTSTATUS / signal) must never look like success
+    Ok(ExitCode::from(
+        if code < 0 { 101 } else { code.min(255) } as u8
+    ))
 }
 
 /// `async fn` -> state machines (every backend but JS), then re-validate the IR.

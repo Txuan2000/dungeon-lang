@@ -241,22 +241,17 @@ fn read_file_errors_match_c_runtime() {
 }
 
 #[test]
-fn deep_recursion_behaves_like_c_crash() {
+fn deep_recursion_panics_like_native() {
     if !have_node() {
         return;
     }
     let src = "fn f(n: int) -> int:\n    return f(n + 1) + 1\n\nfn main():\n    print(\"before\")\n    print(f(0))\n";
-    let out = run_src(src, "deeprec");
-    let err = String::from_utf8_lossy(&out.stderr);
+    let out = run_src(src, "deeprec2");
+    let err = String::from_utf8_lossy(&out.stderr).replace('\r', "");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).replace('\r', ""),
         "before\n"
     );
-    assert!(!err.contains("RangeError") && err.is_empty(), "{err}");
-    assert!(!out.status.success());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        assert_eq!(out.status.signal(), Some(11));
-    }
+    assert_eq!(err, "panic: tràn ngăn xếp (đệ quy quá sâu)\n");
+    assert_eq!(out.status.code(), Some(101));
 }

@@ -3465,6 +3465,8 @@ impl<'g> Cx<'g> {
                     let k = self.t.vars[v].kind;
                     if matches!(k, VKind::Local | VKind::Param(ParamMode::Owned))
                         && !self.is_copy(t)
+                        && !self.captured(v)
+                    // a capture is cloned, never moved out
                     {
                         self.t.moves.insert(a.id);
                         self.do_move(v, a.span);

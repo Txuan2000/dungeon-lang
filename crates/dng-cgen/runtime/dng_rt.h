@@ -1,4 +1,7 @@
 /* Dungeon C runtime (embedded by dng-cgen). All symbols are prefixed `dng_`. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1 /* pthread_getattr_np (stack overflow guard); implies _DEFAULT_SOURCE */
+#endif
 #if (defined(__linux__) || defined(__wasi__)) && !defined(_DEFAULT_SOURCE)
 #define _DEFAULT_SOURCE 1 /* std.fs/os/time: stat, dirent, clock_gettime, nanosleep under -std=c11 */
 #endif
@@ -238,6 +241,87 @@ static inline void dng_cabi_out(void) {
 }
 static _Noreturn DNG_COLD void dng_panic_cstr(const char* msg) { dng_panic_bytes(msg, (int64_t)strlen(msg)); }
 static _Noreturn DNG_COLD void dng_panic_cstr_at(const char* L, const char* msg) { dng_panic_at(L, msg, (int64_t)strlen(msg)); }
+
+/* ---- stack overflow: `panic: tràn ngăn xếp (đệ quy quá sâu)` on stderr, exit 101 (no unwinding, no frames dropped).
+   Windows: vectored exception handler + SetThreadStackGuarantee (the handler needs stack to run).
+   POSIX (not wasi): SIGSEGV/SIGBUS on a per-thread sigaltstack; only faults near the thread's stack limit count. */
+#define DNG_SO_MSG "panic: tr\xC3\xA0n ng\xC4\x83n x\xE1\xBA\xBFp (\xC4\x91\xE1\xBB\x87 quy qu\xC3\xA1 s\xC3\xA2u)\n"
+#if defined(_WIN32)
+#ifndef DNG_WINDOWS_H /* no <windows.h>: declare what we call (types compatible with the real prototypes) */
+__declspec(dllimport) void* __stdcall AddVectoredExceptionHandler(unsigned long, void*);
+__declspec(dllimport) int __stdcall SetThreadStackGuarantee(unsigned long*);
+__declspec(dllimport) void* __stdcall GetStdHandle(unsigned long);
+__declspec(dllimport) int __stdcall WriteFile(void*, const void*, unsigned long, unsigned long*, void*);
+__declspec(dllimport) void __stdcall ExitProcess(unsigned int);
+#endif
+/* EXCEPTION_POINTERS starts with a pointer to EXCEPTION_RECORD, whose first field is the DWORD code */
+static long __stdcall dng_so_handler(void* info) {
+    if (**(unsigned long**)info != 0xC00000FDUL) return 0; /* EXCEPTION_CONTINUE_SEARCH */
+    static volatile long once = 0;
+    if (__atomic_exchange_n(&once, 1, __ATOMIC_ACQ_REL)) for (;;) {} /* another thread is already exiting */
+    fflush(stdout);
+    unsigned long n;
+    WriteFile(GetStdHandle((unsigned long)-12), DNG_SO_MSG, (unsigned long)(sizeof DNG_SO_MSG - 1), &n, NULL);
+    ExitProcess(101);
+    return 0;
+}
+static void dng_stack_guard_thread(void) { unsigned long g = 65536; SetThreadStackGuarantee(&g); }
+static void dng_stack_guard_init(void) {
+#ifdef DNG_WINDOWS_H
+    AddVectoredExceptionHandler(1, (PVECTORED_EXCEPTION_HANDLER)dng_so_handler);
+#else
+    AddVectoredExceptionHandler(1, (void*)dng_so_handler);
+#endif
+    dng_stack_guard_thread();
+}
+#elif !defined(__wasi__) && !defined(__wasm__)
+#include <signal.h>
+#include <pthread.h>
+#include <unistd.h>
+static __thread char* dng_so_lo; /* lowest address of this thread's stack */
+static void dng_so_handler(int sig, siginfo_t* si, void* uc) {
+    (void)uc;
+    char* a = (char*)si->si_addr;
+    if (dng_so_lo && a >= dng_so_lo - ((size_t)1 << 20) && a < dng_so_lo + ((size_t)128 << 10)) {
+        fflush(stdout);
+        ssize_t r = write(2, DNG_SO_MSG, sizeof DNG_SO_MSG - 1);
+        (void)r;
+        _exit(101);
+    }
+    signal(sig, SIG_DFL); /* a real wild access: return and fault again with the default action */
+}
+static void dng_stack_guard_thread(void) {
+    size_t sz = (size_t)64 << 10;
+    stack_t ss;
+    ss.ss_sp = malloc(sz);
+    ss.ss_size = sz;
+    ss.ss_flags = 0;
+    if (ss.ss_sp) sigaltstack(&ss, NULL);
+#if defined(__linux__)
+    pthread_attr_t at;
+    void* lo = NULL;
+    size_t len = 0;
+    if (pthread_getattr_np(pthread_self(), &at) == 0) { pthread_attr_getstack(&at, &lo, &len); pthread_attr_destroy(&at); }
+    dng_so_lo = (char*)lo;
+#elif defined(__APPLE__)
+    pthread_t me = pthread_self();
+    dng_so_lo = (char*)pthread_get_stackaddr_np(me) - pthread_get_stacksize_np(me); /* addr is the top */
+#endif
+}
+static void dng_stack_guard_init(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = dng_so_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    dng_stack_guard_thread();
+}
+#else
+static void dng_stack_guard_thread(void) {}
+static void dng_stack_guard_init(void) {}
+#endif
 static _Noreturn DNG_COLD void dng_panic_overflow(const char* L) { dng_panic_cstr_at(L, "tràn số nguyên"); }
 static _Noreturn DNG_COLD void dng_panic_div0(const char* L) { dng_panic_cstr_at(L, "chia cho 0"); }
 static _Noreturn DNG_COLD void dng_panic_cast(const char* L) { dng_panic_cstr_at(L, "chuyển kiểu không vừa"); }
@@ -958,11 +1042,11 @@ typedef struct dng_thread {
 typedef struct dng_scope { dng_thread* threads; } dng_scope;
 
 #ifdef _WIN32
-static DWORD WINAPI dng_thread_main(LPVOID t) { ((dng_thread*)t)->run((dng_thread*)t); return 0; }
+static DWORD WINAPI dng_thread_main(LPVOID t) { dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); return 0; }
 static bool dng_os_start(dng_thread* t) { t->os = CreateThread(NULL, 0, dng_thread_main, t, 0, NULL); return t->os != NULL; }
 static void dng_os_join(dng_thread* t) { WaitForSingleObject(t->os, INFINITE); CloseHandle(t->os); }
 #else
-static void* dng_thread_main(void* t) { ((dng_thread*)t)->run((dng_thread*)t); return NULL; }
+static void* dng_thread_main(void* t) { dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); return NULL; }
 static bool dng_os_start(dng_thread* t) {
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -1591,6 +1675,7 @@ static double dng_math_round(double x) { return round(x); }
 /* ---- end str/list/math builtins ---- */
 
 static void dng_rt_init(void) {
+    dng_stack_guard_init();
 #ifdef _WIN32
     SetConsoleOutputCP(65001);
     SetConsoleCP(65001); /* std.io stdin */
