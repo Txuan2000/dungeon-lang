@@ -727,7 +727,7 @@ impl<'a> Gen<'a> {
                     ty,
                 }
             }
-            Place::Index(i, idx) => {
+            Place::Index(i, idx) | Place::IndexU(i, idx) => {
                 let q = self.place(f, i);
                 let (base, t) = deref_all(q.rd, &q.ty);
                 let (ix, _) = self.operand_val(f, idx);
@@ -1154,6 +1154,7 @@ impl<'a> Gen<'a> {
             }
             DictLen => format!("BigInt({}.size)", v(self, 0)),
             DictContains => format!("{}.has({})", v(self, 0), v(self, 1)),
+            DictFind => format!("({}.has({}) ? 0n : -1n)", v(self, 0), v(self, 1)),
             DictInsert => format!(
                 "{}.set({}, {})",
                 v(self, 0),
@@ -1172,14 +1173,15 @@ impl<'a> Gen<'a> {
                 let c = self.clone_expr(&vt, "x");
                 format!("Array.from({}.values(), (x) => {c})", v(self, 0))
             }
-            DictRef => {
+            DictRef | DictSlot => {
                 let (d, t) = self.operand_val(f, &args[0]);
                 let Ty::Dict(kt, _) = t else {
                     self.fail("nội bộ: dict builtin trên kiểu không phải dict".into());
                     return "null".into();
                 };
                 let fk = self.fmt_expr(&kt, "x");
-                format!("d_ref({d}, {}, (x) => {fk}, {})", v(self, 1), self.loc)
+                let key = v(self, if b == DictSlot { 2 } else { 1 });
+                format!("d_ref({d}, {key}, (x) => {fk}, {})", self.loc)
             }
             DictGet | DictAt => {
                 let (d, t) = self.operand_val(f, &args[0]);

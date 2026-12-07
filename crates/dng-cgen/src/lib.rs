@@ -532,9 +532,11 @@ fn walk_stmts<'s>(ss: &'s [Stmt], v: &mut dyn FnMut(&'s Stmt)) {
 fn place_root(p: &Place) -> LocalId {
     match p {
         Place::Local(l) => *l,
-        Place::Deref(i) | Place::Field(i, _) | Place::VariantField(i, ..) | Place::Index(i, _) => {
-            place_root(i)
-        }
+        Place::Deref(i)
+        | Place::Field(i, _)
+        | Place::VariantField(i, ..)
+        | Place::Index(i, _)
+        | Place::IndexU(i, _) => place_root(i),
     }
 }
 
@@ -1587,7 +1589,10 @@ static PyObject* dng_pyout_$K(const $C* v) {
             }
             for op in stmt_ops(s) {
                 if let Operand::Copy(
-                    pl @ (Place::Field(..) | Place::VariantField(..) | Place::Index(..)),
+                    pl @ (Place::Field(..)
+                    | Place::VariantField(..)
+                    | Place::Index(..)
+                    | Place::IndexU(..)),
                 ) = op
                 {
                     if !self.pod(&self.place_ty(f, pl)) {
@@ -1853,7 +1858,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 },
                 t => panic!("dng-cgen: VariantField on {t:?}"),
             },
-            Place::Index(i, _) => match peel(&self.place_ty(f, i)) {
+            Place::Index(i, _) | Place::IndexU(i, _) => match peel(&self.place_ty(f, i)) {
                 Ty::List(e) | Ty::Array(e, _) => (**e).clone(),
                 t => panic!("dng-cgen: Index on {t:?}"),
             },
@@ -1882,6 +1887,14 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 self.field_lv(id, *n, &format!("{e}."))
             }
             Place::VariantField(i, v, n) => format!("{}.u.v{v}.f{n}", self.place_deref(f, i).0),
+            Place::IndexU(i, idx) => {
+                let (l, t) = self.place_deref(f, i);
+                let (ix, _) = self.operand_val(f, idx);
+                match t {
+                    Ty::Array(..) => format!("{l}.v[{ix}]"),
+                    _ => format!("{l}.data[{ix}]"),
+                }
+            }
             Place::Index(i, idx) => {
                 let (l, t) = self.place_deref(f, i);
                 let (ix, _) = self.operand_val(f, idx);
@@ -2589,6 +2602,14 @@ static PyObject* dng_pyout_$K(const $C* v) {
             DictContains => {
                 let (d, _, _, k) = self.dict_arg(f, &args[0]);
                 format!("(dng_dfind_{k}({d}, {}) >= 0)", v(self, 1))
+            }
+            DictFind => {
+                let (d, _, _, k) = self.dict_arg(f, &args[0]);
+                format!("dng_dfind_{k}({d}, {})", v(self, 1))
+            }
+            DictSlot => {
+                let (d, ..) = self.dict_arg(f, &args[0]);
+                format!("(&{d}->vals[{}])", v(self, 1))
             }
             DictInsert => {
                 let (d, _, _, k) = self.dict_arg(f, &args[0]);

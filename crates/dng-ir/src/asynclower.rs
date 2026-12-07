@@ -202,6 +202,7 @@ impl<'a> Lw<'a> {
             Place::Field(b, n) => Place::Field(Box::new(self.rp(b)), *n),
             Place::VariantField(b, v, n) => Place::VariantField(Box::new(self.rp(b)), *v, *n),
             Place::Index(b, o) => Place::Index(Box::new(self.rp(b)), Box::new(self.ro(o))),
+            Place::IndexU(b, o) => Place::IndexU(Box::new(self.rp(b)), Box::new(self.ro(o))),
         }
     }
     fn ro(&self, o: &Operand) -> Operand {

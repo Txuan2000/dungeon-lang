@@ -389,7 +389,7 @@ fn place_indexed(p: &Place) -> bool {
     match p {
         Place::Local(_) => false,
         Place::Deref(b) | Place::Field(b, _) | Place::VariantField(b, ..) => place_indexed(b),
-        Place::Index(..) => true,
+        Place::Index(..) | Place::IndexU(..) => true,
     }
 }
 
