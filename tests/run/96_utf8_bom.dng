@@ -1,0 +1,3 @@
+﻿# Tệp lưu với UTF-8 BOM (Notepad): lexer phải bỏ qua BOM ở đầu file
+fn main():
+    print("bom ok")

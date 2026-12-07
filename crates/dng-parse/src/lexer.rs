@@ -77,7 +77,7 @@ struct Lexer<'a> {
     lambda_depth: Option<usize>,
 }
 
-/// Lex `src[lo..hi]` (offsets stay absolute). `in_brackets` starts in bracket mode
+/// Lex `src[lo..hi]` (offsets stay absolute; a UTF-8 BOM at offset 0, as Notepad writes, is skipped). `in_brackets` starts in bracket mode
 /// (no NEWLINE/INDENT), used for f-string `{...}` sub-expressions.
 pub fn lex(
     file: FileId,
@@ -89,7 +89,11 @@ pub fn lex(
     let mut lx = Lexer {
         src,
         file,
-        pos: lo,
+        pos: if lo == 0 && src.starts_with('\u{feff}') {
+            3
+        } else {
+            lo
+        },
         end: hi,
         toks: vec![],
         diags: vec![],

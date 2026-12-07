@@ -900,3 +900,12 @@ fn raw_strings() {
     assert!(e.contains("chưa được hỗ trợ"), "{e}");
     assert!(parse("fn main():\n    let a = fr\"x\"\n").is_err());
 }
+
+#[test]
+fn utf8_bom_at_start_is_skipped() {
+    let plain = ok("fn main():\n    print(1)\n");
+    let bom = ok("\u{feff}fn main():\n    print(1)\n");
+    assert_eq!(plain.items.len(), bom.items.len());
+    // only at offset 0: a BOM elsewhere is still an invalid character
+    assert!(parse("fn main():\n    \u{feff}print(1)\n").is_err());
+}

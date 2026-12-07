@@ -127,3 +127,11 @@ fn raw_strings_kept_verbatim() {
 "#;
     assert_eq!(format(s).as_deref(), Ok(s));
 }
+
+#[test]
+fn utf8_bom_is_kept() {
+    check(
+        "\u{feff}fn main():\n  print( 1 )\n",
+        "\u{feff}fn main():\n    print(1)\n",
+    );
+}

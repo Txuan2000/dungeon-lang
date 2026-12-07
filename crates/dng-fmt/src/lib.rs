@@ -11,6 +11,11 @@ use dng_ast::Diag;
 /// would not parse to the same AST (the formatter never changes meaning). Idempotent:
 /// `format(format(x)?) == format(x)`.
 pub fn format(src: &str) -> Result<String, String> {
+    // A leading UTF-8 BOM is kept byte for byte: set aside here, put back on the result.
+    let (bom, src) = match src.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", src),
+    };
     let src = src.replace("\r\n", "\n");
     let base = match parse(&src) {
         Ok(ast) => ast,
@@ -21,7 +26,7 @@ pub fn format(src: &str) -> Result<String, String> {
     };
     let out = layout(&src, true)?;
     match parse(&out) {
-        Ok(ast) if ast == base => Ok(out),
+        Ok(ast) if ast == base => Ok(format!("{bom}{out}")),
         _ => Err("dng fmt: kết quả định dạng sẽ đổi nghĩa chương trình (lỗi của formatter), không ghi file".into()),
     }
 }
