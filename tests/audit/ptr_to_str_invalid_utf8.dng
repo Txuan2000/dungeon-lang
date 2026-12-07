@@ -1,0 +1,8 @@
+# AUDIT A1: ptr[u8].to_str() copied C bytes without UTF-8 validation. A truncated sequence made
+# dng_utf8_decode read past the end of the str (heap over-read in chars()). Expected: invalid bytes -> U+FFFD.
+fn main():
+    var xs: list[u8] = [226, 130, 0]
+    unsafe:
+        let s = xs.as_ptr().to_str()
+        print(s.len())
+        print(s.chars().len())

@@ -1,0 +1,15 @@
+import std.os
+import std.process
+
+# AUDIT A3: dng_proc_run computed `now + timeout_ms` in int64: a huge timeout wrapped to a past deadline and the
+# child was reported as TimedOut at once. Expected: the quick child finishes normally.
+fn main():
+    let args = os.args()
+    if args.len() > 1 and args[0] == "--child":
+        print("quick")
+        os.exit(0)
+    match process.run_timeout(os.exe_path(), ["--child", "quick"], 9223372036854775807):
+        Ok(o) =>
+            print("ok", o.code)
+        Err(e) =>
+            print("BUG: error")
