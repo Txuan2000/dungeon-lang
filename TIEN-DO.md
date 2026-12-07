@@ -3,7 +3,7 @@
 Cập nhật 07/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (07/12/2026, Windows tại máy, commit `9ff045c`): `cargo test --workspace` 466/466, `tests/run_all.sh` 509/509, `scripts/check_sanitize.sh` (UBSan + đếm cấp phát) 168/168 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
+Đo lần cuối (07/12/2026, Windows tại máy, commit `d1ef06d`): `cargo test --workspace` 468/468, `tests/run_all.sh` 509/509, `scripts/check_sanitize.sh` (UBSan + đếm cấp phát) 168/168 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
 `examples/raylib_game` build và chạy trên windows-x64.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
@@ -59,6 +59,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   kiểm biên/tràn khi chứng minh được trong vòng `range(len(xs))`. LSP format khi lưu + code action (`.to_T()`,
   `unsafe:`/`@safe`, `import std.x`); `dng add @chủ/tên`. Bench (min-of-15, ms, LLVM / đường C): fib 434/437,
   dictcount 101/99, sieve 86/86, nbody 113/114, strbuild 54/55.
+- **07/12/2026 (trả nợ giai đoạn 6):** release windows-x64 link bằng linker PE riêng (helper gộp vào module LLVM của chương trình bằng `-mlink-builtin-bitcode`, một object native; zig chỉ còn biên dịch LLVM); linker PE có section GC (exe hello release ~13 KB, trước ~74 KB); dict lấy chỉ số từ bit cao của hash (dictcount 1,6× → 1,18× C viết tay). Bench release (`bench/run.sh`, best-of-15, Dungeon/C viết tay): dictcount 1,18×, fib 1,45×, nbody 1,00×, sieve 1,16×, strbuild 1,06×.
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -107,9 +108,9 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
 | Runtime dựng sẵn | Nhánh `wip/rtlib` (thư viện tĩnh `dng_rt` cho windows-x64) **chưa merge**: fib chậm ~10% so với biên dịch runtime chung đơn vị; mỗi build vẫn biên dịch `dng_rt.h` (có cache helper ở debug) | Sau giai đoạn 6 |
-| Release không zig | Release vẫn dùng zig: `zig cc -O3 -flto` biên dịch `.ll` + helper C thành bitcode và zig/lld link LTO (mốc "không gọi zig để link" mới đạt ở debug); chưa nhúng LLVM vào `dng`; LLVM chưa có debug info; target khác windows-x64 vẫn release qua C | Sau giai đoạn 6 |
-| Hiệu năng | dictcount ~1,5–1,6× C viết tay (mục tiêu ~1,3× chưa đạt); fib ~1,4× C viết tay; `align 32` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
-| Linker PE | Chưa PDB/debug info, DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache | 7 |
+| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dng`); LLVM chưa có debug info; target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
+| Hiệu năng | fib ~1,45× C viết tay; dictcount còn chuỗi load phụ thuộc `idx` → `keys` (cần thiết kế lại dict); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
+| Linker PE | Chưa PDB/debug info, DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 | LSP code action | Bọc `unsafe:` chỉ câu lệnh một dòng, không `let`/`var`; thêm `@safe` chỉ khi định nghĩa trong cùng file | 7 |
 | Dời khỏi MVP | Liên thông Rust/Python/C++ (F13), WASI chạy thật, epoll/kqueue, closure/trait async, thread song song với async, TLS/UDP/DNS bất đồng bộ, thử CPython 3.8–3.13, phần cần Linux | Theo `docs/KE-HOACH-GIAI-DOAN-6.md` |
 
