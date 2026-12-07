@@ -27,7 +27,7 @@ cargo build --release -p dng
 Binary nằm ở `target/release/dng` (Windows: `dng.exe`). Lần chạy đầu `dng` tự tải Zig ghim phiên bản và
 kiểm SHA-256 (Zig là trình biên dịch C mà `dng` dùng ở phía sau).
 
-Hoặc cài bản dựng sẵn (Windows x64, Linux x64; bản thử nghiệm `0.1.0-alpha.1` trên npm).
+Hoặc cài bản dựng sẵn (Windows x64, Linux x64; bản thử nghiệm `0.1.0-alpha.2` trên npm).
 
 - npm: `npm install -g @dungeon2k/dng` (gói `@dungeon2k/dng` kéo theo gói binary đúng nền tảng).
 - Bộ cài một lệnh, không cần Node: `sh scripts/install.sh` (Linux) hoặc `powershell -File scripts\install.ps1`
