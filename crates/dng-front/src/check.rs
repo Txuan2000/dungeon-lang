@@ -3530,7 +3530,11 @@ impl<'g> Cx<'g> {
                     } else if matches!(pt, Ty::Fn(..)) {
                         self.fn_arg(&a.value, &pt)
                     } else {
-                        self.expr_want(&a.value, &pt)
+                        // a `task.Group` may flow down into a child task (the group awaits it)
+                        self.allow = matches!(pt, Ty::Group).then_some(a.value.id);
+                        let t = self.expr_want(&a.value, &pt);
+                        self.allow = None;
+                        t
                     };
                     self.unify_at(a.value.span, &pt, &t);
                     self.arg_mode(&a.value, p.mode, &t);
