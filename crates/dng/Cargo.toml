@@ -29,3 +29,8 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
+
+[dev-dependencies]
+# local TLS server of tests/net_tls.rs (ring: no C toolchain needed); not part of the shipped binary
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }

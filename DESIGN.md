@@ -1088,7 +1088,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `"[::1]:0"`; cổng 0 = hệ điều hành chọn), `l.local_addr() -> str`, `await l.accept() -> Result[net.Stream, net.Error]`,
   `await net.connect(addr)`, `await s.read(max) -> Result[str, net.Error]` (`""` = EOF; UTF-8, byte sai thành U+FFFD,
   không cắt giữa một ký tự trừ khi `max` nhỏ hơn ký tự đó), `await s.write(data) -> Result[int, net.Error]` (ghi hết),
-  `s.close()`, `l.close()`. `net.Error`: `ConnectionRefused | AddrInUse | Closed | TimedOut | Other(str)`, `e.text()` tiếng Việt.
+  `s.close()`, `l.close()`. `net.Error`: `ConnectionRefused | AddrInUse | Closed | TimedOut | Other(str) | Tls(str)`, `e.text()` tiếng Việt.
 - `accept`/`connect`/`read`/`write` là hàm thường trả `task.Task[..]` (để `s.read(n)` không move `s`): thân là
   `return async_fn(self.fd, ..)`. Quy tắc mới của checker: `return f(..)` trong hàm thường được gọi `async fn` (chuyển
   future cho người gọi); và kết quả `task.Task` của **mọi** lời gọi hàm bị bỏ đi (`s.read(10)` đứng một mình) là lỗi.
@@ -1110,10 +1110,56 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (và `localhost`). Cuối `main` (cả khi panic) `net_shutdown()` đóng mọi socket còn mở để Node thoát.
 - Tests: `tests/run/a56_net_{echo,errors,concurrent}`, `tests/panic/a56_net_conn_panic`, `tests/fail/a56_net_*`,
   `tests/run/a56_net_refused` (cổng loopback đóng -> `ConnectionRefused`), `crates/dng/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp; và đo chi phí: 3000 vòng echo với 10 vs 2000 socket rảnh phải xấp xỉ nhau, ~150 ms mỗi bên trên Windows).
-- Nợ: không epoll/kqueue (POSIX: mỗi vòng `poll` quét mọi waiter, O(n); Windows đã O(sự kiện) bằng IOCP); DNS đồng bộ (chặn) trong C; không UDP/TLS; không
+- Nợ: không epoll/kqueue (POSIX: mỗi vòng `poll` quét mọi waiter, O(n); Windows đã O(sự kiện) bằng IOCP); DNS đồng bộ (chặn) trong C; không UDP; TLS chỉ phía khách (mục dưới); không
   timeout cho từng thao tác (dùng `task.sleep_ms` + nhóm); không `read_bytes`; socket là số hiệu HĐH trần — dùng sau
   `close` là lỗi người dùng trên C (số hiệu có thể bị tái dùng; JS báo `Closed`); `connect` chỉ thử địa chỉ đầu tiên khi
   đã bắt đầu kết nối; JS `write` không có backpressure; Windows: AFD poll là giao diện nhân không công bố (libuv/mio dùng); nếu gắn socket vào IOCP thất bại thì waiter treo (chưa kiểm).
+
+### TLS (std.net)
+- API: `await net.tls_connect(addr, server_name) -> Result[net.TlsStream, net.Error]` và `await net.tls_connect_ca(addr, server_name, ca_pem)`.
+  Cả hai: kết nối TCP (đường `connect_addr` cũ) rồi bắt tay TLS 1.2+ với SNI = `server_name`; chứng chỉ máy chủ phải
+  được tin cậy **và** khớp tên `server_name`. `tls_connect` tin kho chứng chỉ của hệ điều hành; `tls_connect_ca` chỉ tin
+  các CA trong chuỗi PEM (nhiều khối `CERTIFICATE` được; dùng cho CA riêng và test offline), vẫn kiểm tên. Không có chế độ
+  "bỏ qua kiểm tra": chứng chỉ sai là `Err`. `TlsStream` có `read(max)`, `write(data)`, `close()` cùng nghĩa với `Stream`
+  (UTF-8, `""` = hết luồng, `read` không cắt giữa một ký tự kể cả khi ký tự nằm vắt qua hai bản ghi TLS; `close` gửi
+  close_notify cố gắng hết sức rồi đóng socket).
+- Lỗi: thêm biến thể `net.Error.Tls(str)` (mã trả về 6 trong C). Đã grep mọi `.dng` (tests/, examples/, std): không chỗ nào
+  `match` đầy đủ trên `net.Error` ngoài `Error.text()` trong `net.dng` (đã thêm nhánh), nên thêm biến thể không làm vỡ gì.
+  Lỗi TCP trong lúc bắt tay (reset, ...) vẫn là biến thể TCP tương ứng; lỗi bắt tay/chứng chỉ/tên là `Tls(lý do tiếng Việt)`.
+- Cùng mô hình với TCP: máy trạng thái TLS nằm trong C (`dng_tls_*`), vòng lặp nằm trong Dungeon. `dng_tls_handshake` /
+  `read` / `write` trả 0, 10 (đợi đọc được), 11 (đợi ghi được) hoặc mã lỗi; `net.dng` `await dng_net_wait(fd, 0|1)` tương ứng,
+  nên bắt tay, đọc, ghi đều nhường cho task khác (test chạy 6 client đồng thời trong một chương trình). Trạng thái TLS của một
+  stream nằm trong bảng của runtime theo số hiệu socket (tra tuyến tính; đủ cho ít stream, đổi sang map khi cần hàng trăm).
+- **Windows: Schannel (SSPI)**. `AcquireCredentialsHandleW` với `SCH_CREDENTIALS` (Windows 10 1809+, có TLS 1.3), tự rơi về
+  `SCHANNEL_CRED` chỉ TLS 1.2 trên bản cũ hơn; tắt SSL2/3, TLS 1.0/1.1; `SCH_USE_STRONG_CRYPTO`; không dùng chứng chỉ máy khách
+  mặc định. Bắt tay là vòng `InitializeSecurityContextW` (xử lý `SEC_I_CONTINUE_NEEDED`, `SEC_E_INCOMPLETE_MESSAGE`, dữ liệu
+  `SECBUFFER_EXTRA` còn thừa sau bắt tay). Dữ liệu: `EncryptMessage` mỗi lần một bản ghi (<= `cbMaximumMessage`), `DecryptMessage`
+  với bộ đệm đọc dở; `SEC_I_CONTEXT_EXPIRED` (close_notify) = hết luồng; `SEC_I_RENEGOTIATE` (TLS 1.3: ticket/key update; TLS
+  1.2: thương lượng lại) được xử lý bằng cách đưa phần `EXTRA` qua lại vòng bắt tay.
+- **Kiểm tra chứng chỉ do runtime tự làm** (cờ `SCH_CRED_MANUAL_CRED_VALIDATION`), cả hai API cùng một đường: lấy chứng chỉ máy
+  chủ (`SECPKG_ATTR_REMOTE_CERT_CONTEXT`), dựng chuỗi bằng `CertGetCertificateChain` (engine mặc định = kho OS; với
+  `tls_connect_ca` là engine riêng có `hExclusiveRoot` chứa đúng các CA được đưa), rồi `CertVerifyCertificateChainPolicy(
+  CERT_CHAIN_POLICY_SSL)` với `pwszServerName` = `server_name`, `AUTHTYPE_SERVER`, EKU serverAuth. Kiểm tra xong mới trả
+  `Ok`, trước khi gửi byte ứng dụng nào. **Thu hồi chứng chỉ: không kiểm tra** (CRL/OCSP tải qua mạng đồng bộ sẽ chặn cả vòng sự
+  kiện; đã chọn "không" thay vì chặn); tải chứng chỉ trung gian qua AIA chỉ dùng cache (máy chủ phải gửi đủ chuỗi, như
+  phần lớn máy chủ thật). Nâng cấp: tải bất đồng bộ.
+- `secur32.dll`/`crypt32.dll` nạp **khi dùng TLS lần đầu** (`LoadLibraryExA`, chỉ System32, con trỏ hàm), không link tĩnh:
+  backend C không loại mã chết, nên phụ thuộc link sẽ đè lên mọi chương trình `std.net` (thêm hai DLL lúc khởi động và
+  `-lsecur32 -lcrypt32` ở cả linker riêng lẫn zig). Hệ quả: không đổi gì ở `toolchain.rs`; linker PE riêng đã được thử link
+  tĩnh hai thư viện này (zig tạo import lib từ `.def`) và chạy được nếu sau này cần.
+- **POSIX (Linux/macOS, backend C) và wasm: chưa hỗ trợ**: các hàm biên dịch được và trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng
+  này"))` (không có thư viện TLS trong toolchain; nợ ghi trong TIEN-DO.md, hướng đi: nhúng một bản TLS client nhỏ hoặc nạp
+  `libssl`/Security.framework).
+- JS: `tls.connect({socket, servername, ca, minVersion: "TLSv1.2"})` của Node bọc socket TCP đã kết nối (cùng hợp đồng 0/10);
+  Node tự kiểm chuỗi và tên (`rejectUnauthorized`), lỗi thành `Tls(thông báo của Node)`. Kho tin cậy của `tls_connect` là kho CA
+  gói sẵn của Node (không phải kho OS). `read` giữ lại một ký tự dở đến khi đủ byte.
+- Chưa có: TLS phía máy chủ, chứng chỉ máy khách (máy chủ đòi thì bắt tay tiếp tục không có chứng chỉ), ALPN (không HTTP/2), tái dùng
+  phiên, kiểm tra thu hồi, timeout bắt tay, phát hiện cắt cụt khi đối tác đóng TCP không gửi close_notify (đọc là hết luồng bình thường),
+  chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
+- Tests: `crates/dng/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
+  `dng`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
+  không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DNG_TEST_LIVE_TLS=1`.
+  Ví dụ `examples/https_get.dng`.
 
 ### Thread và async (an toàn executor)
 - **`await rx.recv()`** (`rx: thread.Receiver[T]`) treo task tới khi có một giá trị; `rx` không bị tiêu thụ (await giữ một bản
