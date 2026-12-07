@@ -18,7 +18,7 @@ có gói phụ thuộc).
 **Mốc nghiệm thu:** trên Windows, `dng build --release` một chương trình Dungeon thuần không gọi zig để biên dịch
 C hay link (zig chỉ còn là bộ tối ưu LLVM); mọi test đạt; hiệu năng ≥ bản C hiện tại; build tái lập vẫn giữ.
 
-**Trạng thái (07/12/2026):** đợt 2 phần ráp — release mặc định LLVM và link debug bằng linker PE riêng trên windows-x64 đã xong (xem DESIGN.md "Ráp đợt 2").
+**Trạng thái (07/12/2026): MVP xong** — cả 5 hạng mục đã merge; nợ còn lại ghi trong `TIEN-DO.md` ("Giai đoạn 6 — nợ từ MVP").
 
 **Đợt:** 1) runtime dựng sẵn ‖ linker PE/COFF (độc lập, test trên object) ‖ backend LLVM IR; 2) ráp: build Windows
 không zig + hiệu năng + LSP/`dng add`. Ước lượng 5–7 đợt, 6–9 giờ.
