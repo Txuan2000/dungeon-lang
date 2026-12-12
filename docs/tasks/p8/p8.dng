@@ -1,8 +1,8 @@
-## Runner "code mode" cho việc giai đoạn 7 của Qwen (docs/tasks/p7/README.md). Chạy từ gốc repo:
-##   dng run docs/tasks/p7/p7.dng -- prompt t01 [--retry]   (in prompt ra stdout)
-##   dng run docs/tasks/p7/p7.dng -- apply t01 reply.txt     (reply = toàn bộ câu trả lời của Qwen)
-##   dng run docs/tasks/p7/p7.dng -- check t01
-##   dng run docs/tasks/p7/p7.dng -- ask t01 [--retry]       (prompt -> llama-server cục bộ -> apply, một lệnh)
+## Runner "code mode" cho việc giai đoạn 8 của Qwen (docs/tasks/p8/README.md). Chạy từ gốc repo:
+##   dng run docs/tasks/p8/p8.dng -- prompt t01 [--retry]   (in prompt ra stdout)
+##   dng run docs/tasks/p8/p8.dng -- apply t01 reply.txt     (reply = toàn bộ câu trả lời của Qwen)
+##   dng run docs/tasks/p8/p8.dng -- check t01
+##   dng run docs/tasks/p8/p8.dng -- ask t01 [--retry]       (prompt -> llama-server cục bộ -> apply, một lệnh)
 ## Qwen không đọc repo: prompt chứa sẵn các đoạn code cần xem (cắt theo anchor). Câu trả lời là MỘT khối ```dng chỉ
 ## gọi module `edit`; runner chạy nó (chỉ được `import edit`), nhận các thao tác qua file, kiểm tất cả trong bộ nhớ
 ## (chỉ file được phép, anchor khớp đúng một lần), chỉ ghi khi tất cả hợp lệ, cài test cố định của việc, chạy lệnh
@@ -20,11 +20,11 @@ import std.time
 
 ## @internal
 fn here() -> str:
-    return "docs/tasks/p7"
+    return "docs/tasks/p8"
 
 ## @internal
 fn state() -> str:
-    return "target/qwen-p7"
+    return "target/qwen-p8"
 
 ## @internal
 fn ferr(e: fs.Error) -> str:
@@ -41,7 +41,7 @@ fn rtrim(s: str) -> str:
 
 ## @internal
 fn fail(msg: str):
-    io.eprint("p7: " + msg)
+    io.eprint("p8: " + msg)
     os.exit(2)
 
 ## @internal
@@ -251,9 +251,9 @@ fn dechunk(body: str) -> str:
         i = nl + 2 + size + 2
     return out
 
-## Gửi prompt tới llama-server (`P7_SERVER`, mặc định 127.0.0.1:8080, API kiểu OpenAI); trả nội dung trả lời.
+## Gửi prompt tới llama-server (`P8_SERVER`, mặc định 127.0.0.1:8080, API kiểu OpenAI); trả nội dung trả lời.
 async fn ask_model(prompt: str) -> Result[str, str]:
-    let server = env_or("P7_SERVER", "127.0.0.1:8080")
+    let server = env_or("P8_SERVER", "127.0.0.1:8080")
     let body = "{\"messages\":[{\"role\":\"user\",\"content\":" + json.to_str(json.Value.Str(prompt)) + "}],\"temperature\":0.2,\"chat_template_kwargs\":{\"enable_thinking\":false}}"
     let req = f"POST /v1/chat/completions HTTP/1.1\r\nHost: {server}\r\nContent-Type: application/json\r\nContent-Length: {body.len()}\r\nConnection: close\r\n\r\n" + body
     match await net.connect(server):
@@ -338,7 +338,7 @@ fn parse_ops(text: str) -> list[Op]:
     while i < text.len():
         let nl = find_from(text, "\n", i)
         let head = text.slice(i, nl).split(" ")
-        if head.len() != 5 or head[0] != "P7":
+        if head.len() != 5 or head[0] != "P8":
             fail("file thao tác hỏng")
         var lens: list[int] = []
         for k in [2, 3, 4]:
@@ -482,7 +482,7 @@ fn run(cmd: str, args: list[str], ms: int) -> process.Output:
 
 ## Một lệnh kiểm của việc: `build` hoặc `run_all FILTER`. Trả (đạt, báo cáo ngắn).
 fn check(name: str, arg: str) -> (bool, str):
-    let git = env_or("P7_GIT", "C:/Program Files/Git")
+    let git = env_or("P8_GIT", "C:/Program Files/Git")
     var exe = "target/qwen/debug/dng"
     if os.name() == "windows":
         exe += ".exe"
@@ -540,7 +540,7 @@ fn run_checks(t: Task) -> (bool, list[str]):
             return (false, rep)
     return (true, rep)
 
-## Một dòng cho mỗi lần hỏi model trong `target/qwen-p7/log.tsv` (theo dõi tỉ lệ đạt theo việc và theo lần thử).
+## Một dòng cho mỗi lần hỏi model trong `target/qwen-p8/log.tsv` (theo dõi tỉ lệ đạt theo việc và theo lần thử).
 fn log_attempt(id: str, n: int, retry: bool, prompt_bytes: int, reply_bytes: int, ms: int, ok: bool, report: str):
     let p = state() + "/log.tsv"
     if not fs.exists(p):
@@ -554,7 +554,7 @@ fn log_attempt(id: str, n: int, retry: bool, prompt_bytes: int, reply_bytes: int
         result = "ok"
     match fs.append_text(p, f"{time.unix_ms()}\t{id}\t{n}\t{retry}\t{prompt_bytes}\t{reply_bytes}\t{ms}\t{result}\t{first}\n"):
         Ok(done) => assert(done)
-        Err(e) => io.eprint("p7: không ghi được log.tsv")
+        Err(e) => io.eprint("p8: không ghi được log.tsv")
 
 ## @internal
 fn cmd_apply(id: str, reply_path: str) -> int:
@@ -577,7 +577,7 @@ fn cmd_apply(id: str, reply_path: str) -> int:
         var dflt = "dng"
         if fs.exists(local):
             dflt = local
-        let dng = env_or("P7_DNG", dflt)
+        let dng = env_or("P8_DNG", dflt)
         let o = run(dng, ["run", "--deny-unsafe", d + "/answer.dng", "--", d + "/ops.txt"], 120000)
         if o.code != 0:
             rep.push("KHÔNG ghi file nào: câu trả lời không chạy được\n" + short(o.stderr, 30))
@@ -617,7 +617,7 @@ fn cmd_apply(id: str, reply_path: str) -> int:
 async fn main():
     let args = os.args()
     if args.len() < 2 or not fs.exists(here() + "/common.md"):
-        fail("chạy từ gốc repo: dng run docs/tasks/p7/p7.dng -- prompt|ask|apply|check tNN [reply.txt|--retry]")
+        fail("chạy từ gốc repo: dng run docs/tasks/p8/p8.dng -- prompt|ask|apply|check tNN [reply.txt|--retry]")
     let cmd = args[0]
     let id = args[1]
     if cmd == "prompt":
