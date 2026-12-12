@@ -880,11 +880,6 @@ impl<'a> Parser<'a> {
                     "Dungeon không có `class`",
                     "dùng `struct` + `impl`, ở cấp ngoài cùng",
                 )),
-                "pass" if matches!(next, Tok::Newline) => Err(self.err(
-                    span,
-                    "Dungeon không có `pass`",
-                    "viết thân thật, hoặc `panic(\"TODO\")`",
-                )),
                 "try" | "except" | "finally" if matches!(next, Tok::Sym(":")) || next_is_word => {
                     Err(self.err(
                         span,
@@ -925,6 +920,8 @@ impl<'a> Parser<'a> {
             StmtKind::Break
         } else if self.eat("continue") {
             StmtKind::Continue
+        } else if self.eat("pass") {
+            StmtKind::Pass
         } else {
             let e = self.expr()?;
             let op = match self.tok() {
@@ -1159,6 +1156,25 @@ impl<'a> Parser<'a> {
     }
 
     pub fn expr(&mut self) -> P<Expr> {
+        let t = self.or_expr()?;
+        if self.eat("if") {
+            let cond = self.or_expr()?;
+            self.expect("else")?;
+            let e = self.expr()?;
+            let span = t.span.to(e.span);
+            return Ok(Expr {
+                id: self.id(),
+                kind: ExprKind::If {
+                    cond: Box::new(cond),
+                    then: Box::new(t),
+                    else_: Box::new(e),
+                },
+                span,
+            });
+        }
+        Ok(t)
+    }
+    fn or_expr(&mut self) -> P<Expr> {
         let mut l = self.and_expr()?;
         while self.eat("or") {
             let r = self.and_expr()?;

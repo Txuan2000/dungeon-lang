@@ -21,15 +21,14 @@ Cần sửa hợp đồng (`dng-ast`, `dng-ir`, chữ ký API)? Không tự sử
 ## Phạm vi đã chốt
 
 Làm: thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp (kiểm tra bằng
-thuật toán usefulness), `if/elif/else`, `while`, `for x in list` / `for i in range(a, b)`, `break`,
-`continue`, f-string, tuple, `list[T]`, generic (đơn hình hóa), `trait` + `impl Trait for T` +
-`impl T:`, bound `[T: Ord]`, `Option`/`Result`/`?`, `inout`/`owned`, lỗi dùng sau move, `ref struct`
-(chỉ kiểm tra luật vị trí), `when os/arch` (top-level và trong thân hàm), `unsafe:` (chỉ là khối),
-`import std.fs`, tràn số panic, kiểm tra biên.
+thuật toán usefulness), `if/elif/else`, biểu thức `a if cond else b`, `while`, `for x in list` / `for i in range(a, b)`, `break`,
+`continue`, `pass`, f-string (kể cả lồng), tuple, `list[T]`, `dict[K, V]`, generic (đơn hình hóa), `trait` + `impl Trait for T` +
+`impl T:`, trait có tham số kiểu, `Option`/`Result`/`?`, `inout`/`owned`, lỗi dùng sau move, `ref struct`, `-> ref T`,
+`@unchecked`, `when os/arch`, `unsafe:`, closure thoát, `std.thread.scope` + `channel`, `async`/`await`,
+FFI C (`import c`, `ptr[T]`, `@safe`), tràn số panic, kiểm tra biên, chuỗi thô `r"..."`/`r"""..."""`.
 
-Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): lambda/closure, `thread`, `async/await`,
-`import rust/py` (giai đoạn 6), `Rc/Arc`. (Trait có tham số kiểu: xem L2b.) `@export_python` → cảnh báo bỏ qua.
-`@unchecked` → chấp nhận, chưa có tác dụng. FFI C (`import c`, `ptr[T]`, `@safe`): xem "Giai đoạn 3".
+Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust/py` (giai đoạn 6), `Rc/Arc`.
+Chi tiết các giai đoạn sau (LSP, package, async/net, Cranelift/LLVM/JS/linker) nằm ở các mục tương ứng bên dưới.
 
 ## Ngữ nghĩa
 

@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: đã bị move
+fn take(s: owned str) -> str:
+    return s
+
+fn main():
+    let a = "hello"
+    let b = take(a) if false else "world"
+    print(b, a)

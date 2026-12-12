@@ -197,3 +197,47 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
         "HIGH_ENTROPY_VA|DYNAMIC_BASE|NX_COMPAT"
     );
 }
+
+/// N3: debug Cranelift builds (for both linux-x64 and windows-x64) must be byte-identical even
+/// when the identical source file lives in different absolute directories.
+#[test]
+fn debug_clif_reproducible_across_project_dirs() {
+    if !zig_installed() {
+        eprintln!("skip: zig toolchain needed");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("dng-clif-repro-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let src_text = "fn main():\n    let xs = [1, 2, 3]\n    print(xs.len())\n";
+    let dir_a = tmp.join("alpha");
+    let dir_b = tmp.join("beta/nested");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    let file_a = dir_a.join("h.dng");
+    let file_b = dir_b.join("h.dng");
+    std::fs::write(&file_a, src_text).unwrap();
+    std::fs::write(&file_b, src_text).unwrap();
+
+    for target in ["linux-x64", "windows-x64"] {
+        let out_a = dir_a.join(format!("out-{target}"));
+        let out_b = dir_b.join(format!("out-{target}"));
+        for (cwd, f, out) in [(&dir_a, &file_a, &out_a), (&dir_b, &file_b, &out_b)] {
+            let o = Command::new(env!("CARGO_BIN_EXE_dng"))
+                .current_dir(cwd)
+                .args(["build", "--backend", "clif", "--target", target, "-o"])
+                .arg(out)
+                .arg(f)
+                .output()
+                .expect("run dng");
+            assert!(
+                o.status.success(),
+                "{target}: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }
+        let a = std::fs::read(&out_a).unwrap();
+        let b = std::fs::read(&out_b).unwrap();
+        assert_eq!(a, b, "debug clif output differs across dirs for {target}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

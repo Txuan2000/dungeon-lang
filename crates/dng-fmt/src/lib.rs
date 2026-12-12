@@ -118,8 +118,8 @@ struct Line {
 
 const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while", "break",
-    "continue", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout", "owned",
-    "ref", "async", "await", "and", "or", "not", "true", "false",
+    "continue", "pass", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout",
+    "owned", "ref", "async", "await", "and", "or", "not", "true", "false",
 ];
 
 const SYMS: &[&str] = &[
