@@ -88,6 +88,8 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 | 4 — Toolchain một binary | ✅ **Xong. Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64. `run`/`build`/`check`/`emit-c`/`new`/`targets`/`test`/`fmt`/`add`/`self-update` (ký Ed25519 + checksum), lambda/closure, `std.thread.scope` + `channel` + `Send`/`Sync`, `--deny-unsafe`, hardening, Zig ghim hash, cross-compile 8 target, build tái lập | N1 chưa trọn: zig vẫn cần cho helper C, release và Windows; backend debug Cranelift + linker ELF tự viết (`--backend clif`, linux-x64) chưa là mặc định |
 | 5 — Trải nghiệm lập trình | `@export_python` (`dng build --python` → module Python, mốc của giai đoạn), `std.random` + `std.crypto`, `dng lsp` + extension VS Code: lỗi khi gõ, hover kiểu, outline, nhảy định nghĩa, gợi ý; thông báo lỗi có dòng/cột và cách sửa | async/await, registry, `audit` |
 | 6 — Mở rộng | Crate backend JS (`dng-jsgen`) và tối ưu IR (`dng-opt`) — chưa nối vào CLI | `--target js`, tối ưu ở `--release`, Rust/C++/Python |
+| 7 — Backend web | Chưa bắt đầu; mục tiêu là ứng dụng web mẫu có REST API, lưu dữ liệu và phục vụ trang tĩnh ([kế hoạch](docs/KE-HOACH-GIAI-DOAN-7.md)) | HTTP server cấp ứng dụng, định tuyến, middleware, JSON và pool cơ sở dữ liệu |
+| 8 — Server game | Chưa bắt đầu; kế hoạch chi tiết tại [docs/KE-HOACH-GIAI-DOAN-8.md](docs/KE-HOACH-GIAI-DOAN-8.md) | `bytes`, UDP, WebSocket, executor đa luồng và tải thử 1000 người chơi |
 
 ## Cấu trúc repository
 
