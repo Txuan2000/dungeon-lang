@@ -1,9 +1,9 @@
 # Tiến độ Dungeon
 
-Cập nhật 14/12/2026 (số đo ở dưới vẫn là của 07/12, chưa đo lại sau các commit 12/12). Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
+Cập nhật 14/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (07/12/2026, Windows tại máy, commit `d1ef06d`): `cargo test --workspace` 468/468, `tests/run_all.sh` 509/509, `scripts/check_sanitize.sh` (UBSan + đếm cấp phát) 168/168 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
+Đo lần cuối (14/12/2026, Windows tại máy, commit `144c667`): `cargo test --workspace --no-fail-fast` 485/485, `tests/run_all.sh` 552/552, clippy `-D warnings` sạch. `scripts/check_sanitize.sh` (UBSan + đếm cấp phát) chưa đo lại, số gần nhất là 168/168 ở 07/12 (`d1ef06d`).
 `examples/raylib_game`: build trên windows-x64 được kiểm bằng test tự động (`crates/dng/tests/milestones.rs`, bỏ qua khi thiếu zig hoặc cache raylib); chạy thật 120 khung hình rồi thoát mã 0 (`DNG_DEMO_FRAMES=120`) chỉ kiểm khi bật `DNG_TEST_GUI=1` (mở cửa sổ; đã chạy tay đạt 07/12/2026). Người chơi vẫn cần thử bằng tay (phím, va chạm).
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
