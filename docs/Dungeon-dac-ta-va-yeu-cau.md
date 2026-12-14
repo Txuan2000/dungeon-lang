@@ -98,6 +98,8 @@ Các cú pháp sau đã được cài đặt và thuộc về ngôn ngữ, dù c
 | Trả về tham chiếu | `fn first(xs: list[int]) -> ref int:` | Kết quả mượn từ tham số duy nhất kiểu reference; không cú pháp lifetime |
 | `ref struct` | `ref struct View:` + trường `item: ref T` | Chỉ sống trên stack (mục 4) |
 | Biên dịch có điều kiện | `when os == "linux" and arch == "x86_64":` | `os` và `arch` đánh giá lúc biên dịch; dùng ở top-level và trong thân hàm; `arch` nhận `x86_64`, `aarch64`, `riscv64`, `wasm32` |
+| Biểu thức `if` | `let y = a if cond else b` | Chọn một trong hai giá trị; hai nhánh phải cùng kiểu, chỉ nhánh được chọn chạy; kết hợp phải (`a if c else b if d else e`); điều kiện không được là biểu thức `if` trần |
+| Câu lệnh rỗng | `pass` | Thân khối không làm gì (`if`, `while`, nhánh `match`); `pass` là từ khóa nên không đặt tên biến/hàm là `pass` |
 | Tắt kiểm tràn số | `@unchecked` trước `fn` | Hàm đó quay vòng số nguyên thay vì panic (S3) |
 | Khối không an toàn | `unsafe:` | Bắt buộc cho thao tác con trỏ thô và hàm C; hàm tự kiểm tra an toàn được đánh dấu `@safe` (mục 10) |
 | Test | `@test` trước `fn name():` | Không tham số, không giá trị trả về, không generic; chạy bằng `dng test` |

@@ -132,6 +132,11 @@ impl<'a> Parser<'a> {
                 "tham số kiểu dùng ngoặc vuông, không dùng `<>`",
                 "viết `fn f[T](...)`, `list[T]`",
             ),
+            Tok::Kw(k) if what.contains("mẫu") => self.err(
+                span,
+                format!("`{k}` là từ khóa, không dùng làm tên được"),
+                "đặt tên khác",
+            ),
             Tok::Indent => self.err(
                 span,
                 "thụt lề không mong đợi",

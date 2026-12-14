@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: `pass` là từ khóa
+fn main():
+    let pass = 3
+    print(pass)

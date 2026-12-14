@@ -2094,8 +2094,21 @@ impl<'g> Cx<'g> {
         };
         let s2 = self.state();
         self.merge(vec![s1, s2]);
-        if want.is_none() {
-            self.unify_at(else_.span, &t1, &t2);
+        if want.is_none() && !self.inf.unify(&t1, &t2) {
+            // An unresolved numeric literal prints as `_`; say what it will default to.
+            let nm = |this: &Self, t: &Ty, e: &Expr| match (this.name(t).as_str(), &e.kind) {
+                ("_", ExprKind::Lit(Lit::Int(_))) => "int".to_string(),
+                ("_", ExprKind::Lit(Lit::Float(_))) => "float".to_string(),
+                (n, _) => n.to_string(),
+            };
+            let (a, b) = (nm(self, &t1, then), nm(self, &t2, else_));
+            self.err(
+                Diag::error(
+                    else_.span,
+                    format!("kiểu không khớp: hai nhánh của `if` biểu thức có kiểu `{a}` và `{b}`"),
+                )
+                .help("cả hai nhánh phải cùng kiểu"),
+            );
         }
         if matches!(self.inf.shallow(&t1), Ty::Never) {
             t2
