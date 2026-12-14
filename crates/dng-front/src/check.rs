@@ -886,6 +886,12 @@ impl<'g> Cx<'g> {
             self.t.expr_ty.insert(e.id, ty.clone());
             return ty;
         }
+        if let ExprKind::If { cond, then, else_ } = &e.kind {
+            self.spans.insert(e.id, e.span);
+            let t = self.if_expr(cond, then, else_, Some(want));
+            self.t.expr_ty.insert(e.id, t.clone());
+            return t;
+        }
         let t = self.expr(e);
         if let (Ty::Clo(_, _, ws), Ty::Clo(ps, r, gs)) =
             (self.inf.shallow(want), self.inf.shallow(&t))
@@ -1058,6 +1064,7 @@ impl<'g> Cx<'g> {
                 }
                 self.reachable = false;
             }
+            StmtKind::Pass => {}
             StmtKind::If { branches, else_ } => {
                 let mut outs = vec![];
                 for (c, b) in branches {
@@ -2005,6 +2012,7 @@ impl<'g> Cx<'g> {
                 Ty::Bool
             }
             ExprKind::Binary(op, a, b) => self.binary(e, *op, a, b),
+            ExprKind::If { cond, then, else_ } => self.if_expr(cond, then, else_, None),
             ExprKind::Tuple(es) => {
                 if es.is_empty() {
                     Ty::Unit
@@ -2062,6 +2070,50 @@ impl<'g> Cx<'g> {
                 self.arg_mode(inner, ParamMode::Owned, &t); // `await h` consumes the handle `h`
                 r
             }
+        }
+    }
+
+    fn if_expr(
+        &mut self,
+        cond: &'g Expr,
+        then: &'g Expr,
+        else_: &'g Expr,
+        want: Option<&Ty>,
+    ) -> Ty {
+        self.expect(cond, &Ty::Bool);
+        let entry = self.state();
+        let t1 = match want {
+            Some(w) => self.expect(then, w),
+            None => self.expr(then),
+        };
+        let s1 = self.state();
+        self.set_state(entry);
+        let t2 = match want {
+            Some(w) => self.expect(else_, w),
+            None => self.expr(else_),
+        };
+        let s2 = self.state();
+        self.merge(vec![s1, s2]);
+        if want.is_none() && !self.inf.unify(&t1, &t2) {
+            // An unresolved numeric literal prints as `_`; say what it will default to.
+            let nm = |this: &Self, t: &Ty, e: &Expr| match (this.name(t).as_str(), &e.kind) {
+                ("_", ExprKind::Lit(Lit::Int(_))) => "int".to_string(),
+                ("_", ExprKind::Lit(Lit::Float(_))) => "float".to_string(),
+                (n, _) => n.to_string(),
+            };
+            let (a, b) = (nm(self, &t1, then), nm(self, &t2, else_));
+            self.err(
+                Diag::error(
+                    else_.span,
+                    format!("kiểu không khớp: hai nhánh của `if` biểu thức có kiểu `{a}` và `{b}`"),
+                )
+                .help("cả hai nhánh phải cùng kiểu"),
+            );
+        }
+        if matches!(self.inf.shallow(&t1), Ty::Never) {
+            t2
+        } else {
+            t1
         }
     }
 

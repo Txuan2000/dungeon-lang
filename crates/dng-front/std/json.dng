@@ -343,3 +343,46 @@ fn to_str(v: Value) -> str:
     var out = ""
     write_value(v, out)
     return out
+
+## Lấy giá trị của trường `key` nếu `v` là `Obj` và có khóa đó; ngược lại `None`.
+fn get(v: Value, key: str) -> Option[Value]:
+    match v:
+        Value.Obj(d) =>
+            if d.contains(key):
+                return Some(d[key])
+            return None
+        _ => return None
+
+## Lấy phần tử thứ `i` nếu `v` là `Arr` và `0 <= i < độ dài`; ngược lại `None`.
+fn at(v: Value, i: int) -> Option[Value]:
+    match v:
+        Value.Arr(xs) =>
+            if i >= 0 and i < xs.len():
+                return Some(xs[i])
+            return None
+        _ => return None
+
+## Trả chuỗi bên trong nếu `v` là `Str`; ngược lại `None`.
+fn as_str(v: Value) -> Option[str]:
+    match v:
+        Value.Str(s) => return Some(s)
+        _ => return None
+
+## Trả số bên trong nếu `v` là `Num`; ngược lại `None`.
+fn as_num(v: Value) -> Option[float]:
+    match v:
+        Value.Num(x) => return Some(x)
+        _ => return None
+
+## Trả `bool` bên trong nếu `v` là `Bool`; ngược lại `None`.
+fn as_bool(v: Value) -> Option[bool]:
+    match v:
+        Value.Bool(b) => return Some(b)
+        _ => return None
+
+## Dựng `Value.Obj` từ danh sách cặp `(khóa, giá trị)` (giữ thứ tự chèn; khóa trùng lấy giá trị cuối).
+fn obj(pairs: list[(str, Value)]) -> Value:
+    var d: dict[str, Value] = {}
+    for (k, v) in pairs:
+        d[k] = v
+    return Value.Obj(d)

@@ -2066,6 +2066,10 @@ static void dng_io_read_all(dng_str* out) {
     dng_set_owned(out, &sb);
 }
 static void dng_io_write(dng_str s) { if (s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, stdout); }
+static void dng_io_flush(void) {
+    fflush(stdout);
+    fflush(stderr);
+}
 static void dng_io_eprint(dng_str s) {
     fflush(stdout);
     if (s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, stderr);

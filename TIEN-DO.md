@@ -1,9 +1,9 @@
 # Tiến độ Dungeon
 
-Cập nhật 07/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
+Cập nhật 14/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (07/12/2026, Windows tại máy, commit `d1ef06d`): `cargo test --workspace` 468/468, `tests/run_all.sh` 509/509, `scripts/check_sanitize.sh` (UBSan + đếm cấp phát) 168/168 (chương trình, panic, lỗi biên dịch, FFI, `dng test`, `dng fmt`, Python, mỗi chương trình thêm qua `--target js` và so release với debug), clippy `-D warnings` sạch.
+Đo lần cuối (14/12/2026, Windows tại máy, commit `03f421e`): `cargo test --workspace --no-fail-fast` 485/485, `tests/run_all.sh` 553/553, clippy `-D warnings` sạch. `scripts/check_sanitize.sh target/debug/dng` (UBSan + đếm cấp phát) 177/177.
 `examples/raylib_game`: build trên windows-x64 được kiểm bằng test tự động (`crates/dng/tests/milestones.rs`, bỏ qua khi thiếu zig hoặc cache raylib); chạy thật 120 khung hình rồi thoát mã 0 (`DNG_DEMO_FRAMES=120`) chỉ kiểm khi bật `DNG_TEST_GUI=1` (mở cửa sổ; đã chạy tay đạt 07/12/2026). Người chơi vẫn cần thử bằng tay (phím, va chạm).
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
@@ -63,6 +63,8 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   `unsafe:`/`@safe`, `import std.x`); `dng add @chủ/tên`. Bench (min-of-15, ms, LLVM / đường C): fib 434/437,
   dictcount 101/99, sieve 86/86, nbody 113/114, strbuild 54/55.
 - **07/12/2026 (trả nợ giai đoạn 6):** release windows-x64 link bằng linker PE riêng (helper gộp vào module LLVM của chương trình bằng `-mlink-builtin-bitcode`, một object native; zig chỉ còn biên dịch LLVM); linker PE có section GC (exe hello release ~13 KB, trước ~74 KB); dict lấy chỉ số từ bit cao của hash (dictcount 1,6× → 1,18× C viết tay). Bench release (`bench/run.sh`, best-of-15, Dungeon/C viết tay): dictcount 1,18×, fib 1,45×, nbody 1,00×, sieve 1,16×, strbuild 1,06×.
+- **14/12/2026:** email báo lỗi bảo mật đã điền vào `SECURITY.md` (S20); khóa ký phát hành đã được sao lưu ngoại tuyến.
+- **07–12/12/2026 (sau MVP giai đoạn 6):** `std.bin` ghi số nguyên `put_*` (u8…u64, i8…i64, LE/BE; việc p7 t01 do Qwen viết, đã review); biểu thức `if` (`let x = if c: a else: b`, kiểm kiểu và move giữa các nhánh; test `b73_pass_if_expr`, `fail/if_expr_*`); `std.json` thêm `get`/`at`/`as_str`/`as_num`/`as_bool`/`obj` (test 96); `io.flush()`; khóa cache helper C không còn chứa đường dẫn tuyệt đối của project (N3); thêm giai đoạn 7 Backend web vào lộ trình (F29), dời Server game sang giai đoạn 8; `other-request/` ghi góp ý từ dng-code.
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -137,7 +139,6 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | --- | --- | --- |
 | N5 (bảng duy nhất hiện hành; `RUNS=15 bash bench/run.sh`, windows-x64, LLVM release, min-of-15 xen kẽ, ms, nền main `dee4cc8`, 07/12/2026; máy nhiễu ±10%): Dungeon / C / Rust / Rust+kiểm-tràn — fib 466 / 337 / 353 / 524 (1,38× C; 0,89× Rust+ov); dictcount 78 / 65 / 114 / 114 (1,20× C; 0,68×); sieve 99 / 84 / 101 / 103 (1,18× C; 0,96×); nbody 122 / 120 / 123 / 125 (1,02× C; 0,98×); strbuild 53 / 52 / 52 / 52 (1,02× C; 1,02×). Các số N5 cũ ở trên là lịch sử | Chi phí còn lại so với C là kiểm tràn/biên bắt buộc theo S2/S3 (fib: C có kiểm tràn cộng cũng 535 ms); định nghĩa "ngang" ở DESIGN.md mục N5 | — |
 | `git =` chỉ hỗ trợ github.com, gitlab.com, codeberg.org, git.sr.ht qua archive | Host khác báo lỗi rõ | 5 |
-| S20: kênh báo lỗi riêng tư | `SECURITY.md` còn `<email bảo mật — điền sau>` | Ngay (người dùng cung cấp email) |
 | Cú pháp tự thêm ngoài đặc tả | `const` (chỉ binding), `array[T, N]`, `@c_type/@c_partial/@c_union/@c_varargs`, `@test`, `assert`, `p.cast[U]()`, `null_ptr()` | Đưa vào đặc tả nếu giữ |
 
 
@@ -147,7 +148,6 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | --- | --- | --- |
 | Backend clif: module Python (`--python`) vẫn qua C; chương trình có callback sở hữu giá trị heap lùi về C; c-dep có `libs` dùng zig link | 98/98 chương trình test đi clif | 5 |
 | Linker tự viết (static-PIE, linux-x64): chưa có IFUNC, link động, TLS descriptor; không gộp CIE, không tail-merge chuỗi; `SHF_MERGE` chỉ entsize 1; `.symtab` thiếu symbol do linker tạo; bỏ section debug nén; PIE báo lỗi với `R_X86_64_32` tới symbol cần dời hoặc `R_X86_64_64` trong section chỉ đọc | Gặp trường hợp chưa hỗ trợ → lùi về zig | 6 |
-| Khóa bí mật ký phát hành chỉ có một bản ở `%USERPROFILE%\.dng-release-key\` | Mất là không ký được bản cập nhật cho các bản đã cài → cần sao lưu ngoại tuyến | Ngay (việc của người giữ khóa) |
 
 ## Đợt 1 (04/12/2026) — đã xong
 

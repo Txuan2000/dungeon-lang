@@ -684,6 +684,7 @@ function x_dng_io_read_all(out) {
   STDIN_POS = b.length;
 }
 function x_dng_io_write(s) { wout(s); }
+function x_dng_io_flush() { flush(); }
 function x_dng_io_eprint(s) {
   flush();
   process.stderr.write(s + "\n");

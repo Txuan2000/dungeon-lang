@@ -882,6 +882,28 @@ fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
 /// object comes from `dng-clif`; zig only links the two.
 pub const HELPER_FAILED: &str = "biên dịch đơn vị helper";
 
+/// Hashes C header inputs for helper compilation without leaking absolute project dir paths into
+/// the cache key (N3). When `headers` is empty (`import c` not used), no header inputs apply.
+fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) {
+    if headers.is_empty() {
+        return;
+    }
+    for d in &env.defines {
+        h.update(d.as_bytes());
+        h.update([0]);
+    }
+    for hd in headers {
+        h.update(hd.as_bytes());
+        h.update([1]);
+        for i in &env.include {
+            if let Ok(b) = fs::read(i.join(hd)) {
+                h.update(&b);
+                h.update([2]);
+            }
+        }
+    }
+}
+
 pub fn link_clif(
     user_obj: &[u8],
     helper_c: &str,
@@ -895,18 +917,7 @@ pub fn link_clif(
     let mut h = Sha256::new();
     h.update(format!("{ZIG_VERSION}\0{}\0", target.triple));
     h.update(helper_c);
-    // `import c`: the helper includes the headers, so their content and search path are inputs.
-    for i in &env.include {
-        h.update(i.to_string_lossy().as_bytes());
-        h.update([0]);
-    }
-    for hd in headers {
-        for i in &env.include {
-            if let Ok(b) = fs::read(i.join(hd)) {
-                h.update(&b);
-            }
-        }
-    }
+    hash_c_headers(&mut h, env, headers);
     let key = hex(&h.finalize())[..32].to_string();
     let dir = dng_home()?.join("cache").join("clif");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
@@ -937,9 +948,11 @@ pub fn link_clif(
         cmd.current_dir(&wd.dir)
             .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv", "-O0"])
             .args(["-fno-sanitize=undefined", "-c", "-target", target.triple])
-            .args(hardening(target, false))
-            .args(env.include_args())
-            .args(["-o", &tmp, &format!("{key}.c")]);
+            .args(hardening(target, false));
+        if !headers.is_empty() {
+            cmd.args(env.include_args());
+        }
+        cmd.args(["-o", &tmp, &format!("{key}.c")]);
         run(cmd, HELPER_FAILED)?;
         // A concurrent dng may have produced the same object meanwhile; its content is identical.
         if let Err(e) = fs::rename(wd.dir.join(&tmp), &helper_o) {
@@ -1088,19 +1101,8 @@ pub fn link_llvm(
         }
         Ok(obj)
     };
-    // `import c`: the helper includes the headers, so their content and search path are inputs.
     let mut hin = Sha256::new();
-    for i in &env.include {
-        hin.update(i.to_string_lossy().as_bytes());
-        hin.update([0]);
-    }
-    for hd in headers {
-        for i in &env.include {
-            if let Ok(b) = fs::read(i.join(hd)) {
-                hin.update(&b);
-            }
-        }
-    }
+    hash_c_headers(&mut hin, env, headers);
     let mut cflags = vec![
         "-std=c11",
         "-fno-strict-aliasing",
@@ -1108,7 +1110,11 @@ pub fn link_llvm(
         "-fno-sanitize=undefined",
     ];
     cflags.extend(hardening(target, false));
-    let inc = env.include_args();
+    let inc = if headers.is_empty() {
+        vec![]
+    } else {
+        env.include_args()
+    };
     cflags.extend(inc.iter().map(String::as_str));
     let helper_o = compile(helper_c, "c", &cflags, &hin, true)?;
     // Windows x64: the helper bitcode is merged into the user module before optimization
@@ -1123,7 +1129,7 @@ pub fn link_llvm(
     {
         let abs = helper_o.to_string_lossy().to_string(); // under dng_home(): absolute
         let mut mh = Sha256::new();
-        mh.update("sections-gc        let mut mh = Sha256::new();"); // flags below are not part of the key
+        mh.update("sections-gc"); // flags below are not part of the key
         mh.update(
             helper_o
                 .file_name()

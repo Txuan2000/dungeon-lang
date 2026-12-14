@@ -912,6 +912,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     S::Continue
                 });
             }
+            StmtKind::Pass => {}
             StmtKind::If { branches, else_ } => self.lower_if(branches, else_.as_ref()),
             StmtKind::While { cond, body } => {
                 let depth = self.frames.len();
@@ -1549,6 +1550,50 @@ impl<'a, 'g> Lx<'a, 'g> {
                     BinOp::And | BinOp::Or => unreachable!(),
                 };
                 self.assign_temp(&ty, Rvalue::Bin(self.arith(bop, &ty), ao, bo))
+            }
+            ExprKind::If { cond, then, else_ } => {
+                let c = self.cond(cond);
+                let branch_ir = |this: &mut Self, branch: &Expr, dst: Option<usize>| {
+                    this.sub(|s| {
+                        s.push_frame(false);
+                        if let Some(res) = dst {
+                            if s.ty(branch) == Ty::Never {
+                                let _ = s.expr(branch);
+                            } else {
+                                let op = s.consume_expr(branch);
+                                s.emit(S::Assign(local(res), Rvalue::Use(op)));
+                            }
+                        } else {
+                            let _ = s.expr(branch);
+                        }
+                        s.pop_frame();
+                    })
+                };
+                if matches!(ty, Ty::Unit | Ty::Never) {
+                    let then_s = branch_ir(self, then, None);
+                    let els_s = branch_ir(self, else_, None);
+                    self.emit(S::If {
+                        cond: c,
+                        then: then_s,
+                        els: els_s,
+                    });
+                    Val::Unit
+                } else {
+                    let res = self.tmp(&ty);
+                    let then_s = branch_ir(self, then, Some(res));
+                    let els_s = branch_ir(self, else_, Some(res));
+                    self.emit(S::If {
+                        cond: c,
+                        then: then_s,
+                        els: els_s,
+                    });
+                    if self.g.is_copy(&ty) {
+                        Val::Op(cp(local(res)))
+                    } else {
+                        self.register(res);
+                        Val::Temp(res)
+                    }
+                }
             }
             ExprKind::Tuple(es) => {
                 if es.is_empty() {

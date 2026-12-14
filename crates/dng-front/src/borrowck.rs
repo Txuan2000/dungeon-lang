@@ -55,6 +55,7 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             v
         }
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => vec![a, b],
+        ExprKind::If { cond, then, else_ } => vec![cond, then, else_],
         ExprKind::Tuple(es) | ExprKind::List(es) => es.iter().collect(),
         ExprKind::Dict(kvs) => kvs.iter().flat_map(|(k, v)| [k, v]).collect(),
     }

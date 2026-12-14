@@ -316,7 +316,7 @@ pub fn unsafe_spans(b: &Block, out: &mut Vec<Span>) {
                     unsafe_spans(&a.body, out);
                 }
             }
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
         }
     }
 }

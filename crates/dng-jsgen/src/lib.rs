@@ -19,6 +19,7 @@ const JS_EXTERNS: &[&str] = &[
     "dng_io_read_line",
     "dng_io_read_all",
     "dng_io_write",
+    "dng_io_flush",
     "dng_io_eprint",
     "dng_os_args",
     "dng_os_env",

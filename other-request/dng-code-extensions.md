@@ -14,7 +14,7 @@ Các mục dưới đây là chỗ vướng gặp phải khi viết SDK và exte
 
 ---
 
-## 1. `io.flush()` — xả stdout chủ động · Ưu tiên: **Cao** · Trạng thái: Mới
+## 1. `io.flush()` — xả stdout chủ động · Ưu tiên: **Cao** · Trạng thái: Đã xong (nhánh `feat/agy`)
 
 **Hiện trạng.** `print` và `io.write` ghi qua `fwrite` mà không `fflush`
 (`crates/dng-cgen/runtime/dng_rt.h`: `dng_print_str`, `dng_io_write`). Khi stdout là **pipe** (không phải
@@ -37,7 +37,7 @@ Cài bằng `@extern("dng_io_flush")` → `fflush(stdout); fflush(stderr);`. Tù
 
 ---
 
-## 2. Câu lệnh rỗng (`pass`) · Ưu tiên: **Trung bình** · Trạng thái: Mới
+## 2. Câu lệnh rỗng (`pass`) · Ưu tiên: **Trung bình** · Trạng thái: Đã xong (nhánh `feat/agy`)
 
 **Hiện trạng.** Không có câu lệnh rỗng: `_ => pass` báo `tên 'pass' chưa xác định`. Nhánh `match` hay thân
 `if` không cần làm gì phải viết vòng (`continue` trong vòng lặp, hoặc tách hàm phụ trả về giá trị).
@@ -55,7 +55,7 @@ match json.parse(line):
 
 ---
 
-## 3. Biểu thức `if` · Ưu tiên: **Trung bình** · Trạng thái: Mới
+## 3. Biểu thức `if` · Ưu tiên: **Trung bình** · Trạng thái: Đã xong (`a if cond else b`, nhánh `feat/agy`)
 
 **Hiện trạng.** `let m = if mp < 10 then mp + 3 else mp - 9` (hay cú pháp tương đương) báo
 `cần biểu thức, nhưng gặp 'if'`. Phải viết `var` + `if` gán lại, làm mất `let` bất biến. Gặp ở thuật toán
@@ -70,7 +70,7 @@ Hai nhánh phải cùng kiểu; kiểm tra kiểu như nhánh của `match`.
 
 ---
 
-## 4. Tiện ích truy cập `json.Value` · Ưu tiên: **Trung bình** · Trạng thái: Mới
+## 4. Tiện ích truy cập `json.Value` · Ưu tiên: **Trung bình** · Trạng thái: Đã xong (`std/json.dng`, nhánh `feat/agy`)
 
 **Hiện trạng.** `std.json` có `parse`, `to_str`, `describe` nhưng chưa có hàm đọc trường. Lấy một chuỗi
 lồng hai cấp (`params.editor.path`) cần hai tầng `match` với `contains`; SDK phải tự viết `field` và
@@ -100,7 +100,7 @@ dng-code phải build extension ở luồng nền và hiện "đang chuẩn bị
 
 ---
 
-## 6. Nối `--target js` vào CLI · Ưu tiên: **Thấp** · Trạng thái: Mới
+## 6. Nối `--target js` vào CLI · Ưu tiên: **Thấp** · Trạng thái: Đã có sẵn (`dng run/build/check --target js`)
 
 **Hiện trạng.** `dng-jsgen` đã có nhưng chưa nối vào CLI (README, giai đoạn 6).
 
