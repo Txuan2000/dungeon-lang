@@ -406,14 +406,16 @@ pub fn offline_packages(file: &Path) -> Result<Vec<Package>, String> {
     resolve(&m, &root, true)
 }
 
+// File-level so `#[path]` resolves against this file's directory on every OS.
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-
-    #[path = "../../../tests/common/mod.rs"]
-    mod common;
 
     /// `<temp>/pkgunit_<name>_<pid>`, unsealed and removed when dropped.
     fn tmp(name: &str) -> common::TmpDir {
