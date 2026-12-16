@@ -5560,6 +5560,9 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
             "parse_float",
             "pad_left",
             "pad_right",
+            "strip_prefix",
+            "strip_suffix",
+            "count",
         ],
         Ty::List(_) => vec![
             "len",
