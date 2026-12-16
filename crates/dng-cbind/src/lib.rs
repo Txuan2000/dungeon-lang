@@ -280,8 +280,7 @@ impl Gen<'_> {
         let mut fns = Vec::new();
         for d in decls {
             let fixed = match d.kind {
-                Kind::ExternFn => None,
-                Kind::BodyFn => Some(R_BODY),
+                Kind::ExternFn | Kind::BodyFn => None,
                 Kind::InlineFn => Some(R_MACRO_FN),
                 Kind::Other => Some(R_OTHER),
                 Kind::Const { .. } => continue,
@@ -290,7 +289,20 @@ impl Gen<'_> {
                 self.skip(&d.name, r);
                 continue;
             }
-            match self.extern_fn(&d.name, &d.rest) {
+            // a `static inline` function translated with its body: the generated C includes the header, so the
+            // call reaches the inline definition; only the signature matters here
+            let sig = if matches!(d.kind, Kind::BodyFn) {
+                match body_fn_signature(&d.rest) {
+                    Some(sig) => sig,
+                    None => {
+                        self.skip(&d.name, R_BODY);
+                        continue;
+                    }
+                }
+            } else {
+                d.rest.clone()
+            };
+            match self.extern_fn(&d.name, &sig) {
                 Ok(text) if self.used.insert(d.name.clone()) => fns.push(text),
                 Ok(_) => self.skip(&d.name, R_DUP),
                 Err(r) => self.skip(&d.name, &r),
@@ -600,8 +612,15 @@ impl Gen<'_> {
         {
             return self.struct_literal(inner);
         }
-        let (as_ty, lit, is_float) = scalar(rhs)?;
-        let zty = ann.or(as_ty);
+        let (as_ty, lit, is_float) = match scalar(rhs) {
+            Some((t, l, f)) => (t.map(str::to_string), l, f),
+            None => {
+                // `(0xF0u | 0x0Fu)`, `1 << 4`, `A + 1`: integer expressions of literals and other macros
+                let (t, v) = eval_int(rhs, &|n| self.aliases.get(n).cloned(), 0)?;
+                (t, v.to_string(), false)
+            }
+        };
+        let zty = ann.or(as_ty.as_deref());
         let ty = match zty {
             Some(z) => self.map_ty(z, Ctx::Field, 0)?,
             None if is_float => "float".into(),
@@ -709,7 +728,17 @@ fn coerce(ty: &str, lit: String, is_float: bool) -> Option<String> {
     match ty {
         "f32" | "float" if is_float => Some(lit),
         "f32" | "float" => Some(format!("{lit}.0")),
-        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" if !is_float => Some(lit),
+        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" if !is_float => {
+            // an expression such as `ULONG_MAX` can name a wider type than the one it ends up with
+            let v: i128 = lit.parse().ok()?;
+            let bits: u32 = ty[1..].parse().ok()?;
+            let (lo, hi) = if ty.starts_with('i') {
+                (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+            } else {
+                (0, (1i128 << bits) - 1)
+            };
+            (lo..=hi).contains(&v).then_some(lit)
+        }
         _ => None,
     }
 }
@@ -748,6 +777,223 @@ fn scalar(s: &str) -> Option<(Option<&str>, String, bool)> {
             .all(|c| c.is_ascii_digit() || ".eE+-".contains(c))
         && lit.parse::<f64>().is_ok();
     is_float.then(|| (ty, format!("{neg}{lit}"), true))
+}
+
+/// `(params) callconv(.c) ret {body}` → `(params) ret;`
+fn body_fn_signature(rest: &str) -> Option<String> {
+    let close = matching_close(rest)?;
+    let after = &rest[close + 1..];
+    let head = &after[..after.find('{')?];
+    let head = head.trim();
+    let head = head.strip_prefix("callconv(.c)").unwrap_or(head).trim();
+    // translate-c renames the parameters of a function it translates with a body to `arg_<name>`
+    let params = split_top(&rest[1..close], &[','])
+        .into_iter()
+        .map(|p| {
+            let p = p.trim();
+            p.strip_prefix("arg_").unwrap_or(p).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("({params}) {head};"))
+}
+
+/// Integer macro expressions as translate-c writes them: `@as(T, n)`, `__helpers.cast(T, e)`, char literals,
+/// parentheses, unary `- ~ !`, `* / % + - << >> & ^ |`, and names of other integer macros. The type is the first
+/// one named (C's usual conversions are not modelled: the macros that matter are all one type).
+fn eval_int(
+    src: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    depth: u32,
+) -> Option<(Option<String>, i128)> {
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+        ty: Option<String>,
+        look: &'a dyn Fn(&str) -> Option<String>,
+        depth: u32,
+    }
+    impl P<'_> {
+        fn ws(&mut self) {
+            while self.b.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
+                self.i += 1;
+            }
+        }
+        fn eat(&mut self, t: &str) -> bool {
+            self.ws();
+            if self.b[self.i..].starts_with(t.as_bytes()) {
+                self.i += t.len();
+                true
+            } else {
+                false
+            }
+        }
+        /// a binary level: `ops` longest first; `next` parses the operand
+        fn level(&mut self, ops: &[&str], next: fn(&mut Self) -> Option<i128>) -> Option<i128> {
+            let mut l = next(self)?;
+            'outer: loop {
+                self.ws();
+                for op in ops {
+                    let rest = &self.b[self.i..];
+                    // `|` must not be the start of `||`, `&` of `&&`, `<` of `<=`: not part of the supported grammar
+                    if rest.starts_with(op.as_bytes())
+                        && !rest[op.len()..].starts_with(op.as_bytes())
+                    {
+                        self.i += op.len();
+                        let r = next(self)?;
+                        l = match *op {
+                            "*" => l.checked_mul(r)?,
+                            "/" => l.checked_div(r)?,
+                            "%" => l.checked_rem(r)?,
+                            "+" => l.checked_add(r)?,
+                            "-" => l.checked_sub(r)?,
+                            "<<" => l.checked_shl(u32::try_from(r).ok().filter(|n| *n < 100)?)?,
+                            ">>" => l.checked_shr(u32::try_from(r).ok().filter(|n| *n < 100)?)?,
+                            "&" => l & r,
+                            "^" => l ^ r,
+                            _ => l | r,
+                        };
+                        continue 'outer;
+                    }
+                }
+                return Some(l);
+            }
+        }
+        fn or(&mut self) -> Option<i128> {
+            self.level(&["|"], Self::xor)
+        }
+        fn xor(&mut self) -> Option<i128> {
+            self.level(&["^"], Self::and)
+        }
+        fn and(&mut self) -> Option<i128> {
+            self.level(&["&"], Self::shift)
+        }
+        fn shift(&mut self) -> Option<i128> {
+            self.level(&["<<", ">>"], Self::add)
+        }
+        fn add(&mut self) -> Option<i128> {
+            self.level(&["+", "-"], Self::mul)
+        }
+        fn mul(&mut self) -> Option<i128> {
+            self.level(&["*", "/", "%"], Self::unary)
+        }
+        fn unary(&mut self) -> Option<i128> {
+            if self.eat("-") {
+                return self.unary()?.checked_neg();
+            }
+            if self.eat("~") {
+                return Some(!self.unary()?);
+            }
+            self.atom()
+        }
+        fn typed(&mut self, open: &str) -> Option<i128> {
+            // `T, expr)`: remember the first type
+            let start = self.i;
+            let mut depth = 0;
+            while let Some(&c) = self.b.get(self.i) {
+                match c {
+                    b'(' | b'[' => depth += 1,
+                    b')' | b']' => depth -= 1,
+                    b',' if depth == 0 => break,
+                    _ => {}
+                }
+                self.i += 1;
+            }
+            let t = std::str::from_utf8(&self.b[start..self.i])
+                .ok()?
+                .trim()
+                .to_string();
+            let _ = open;
+            if self.ty.is_none() {
+                self.ty = Some(t);
+            }
+            self.i += 1; // the comma
+            let v = self.or()?;
+            self.eat(")").then_some(v)
+        }
+        fn atom(&mut self) -> Option<i128> {
+            self.ws();
+            if self.eat("@as(") {
+                return self.typed("@as(");
+            }
+            if self.eat("__helpers.cast(") {
+                return self.typed("cast(");
+            }
+            if self.eat("(") {
+                let v = self.or()?;
+                return self.eat(")").then_some(v);
+            }
+            let c = *self.b.get(self.i)?;
+            if c == b'\'' {
+                // 'a' or '\n'-style escapes of one byte
+                let r = &self.b[self.i + 1..];
+                let (v, n) = match r {
+                    [b'\\', b'n', b'\'', ..] => (10, 3),
+                    [b'\\', b't', b'\'', ..] => (9, 3),
+                    [b'\\', b'0', b'\'', ..] => (0, 3),
+                    [b'\\', b'\\', b'\'', ..] => (92, 3),
+                    [b'\\', b'\'', b'\'', ..] => (39, 3),
+                    [ch, b'\'', ..] if *ch != b'\\' && ch.is_ascii() => (i128::from(*ch), 2),
+                    _ => return None,
+                };
+                self.i += 1 + n;
+                return Some(v);
+            }
+            if c.is_ascii_digit() {
+                let st = self.i;
+                while self
+                    .b
+                    .get(self.i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                {
+                    self.i += 1;
+                }
+                let t = std::str::from_utf8(&self.b[st..self.i])
+                    .ok()?
+                    .to_ascii_lowercase();
+                return if let Some(h) = t.strip_prefix("0x") {
+                    i128::from_str_radix(h, 16).ok()
+                } else if let Some(o) = t.strip_prefix("0o") {
+                    i128::from_str_radix(o, 8).ok()
+                } else if let Some(b) = t.strip_prefix("0b") {
+                    i128::from_str_radix(b, 2).ok()
+                } else {
+                    t.parse().ok()
+                };
+            }
+            if c.is_ascii_alphabetic() || c == b'_' {
+                let st = self.i;
+                while self
+                    .b
+                    .get(self.i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                {
+                    self.i += 1;
+                }
+                let name = std::str::from_utf8(&self.b[st..self.i]).ok()?;
+                if self.depth >= 8 {
+                    return None;
+                }
+                let rhs = (self.look)(name)?;
+                let (t, v) = eval_int(&rhs, self.look, self.depth + 1)?;
+                if self.ty.is_none() {
+                    self.ty = t;
+                }
+                return Some(v);
+            }
+            None
+        }
+    }
+    let mut p = P {
+        b: src.as_bytes(),
+        i: 0,
+        ty: None,
+        look: lookup,
+        depth,
+    };
+    let v = p.or()?;
+    p.ws();
+    (p.i == p.b.len()).then_some((p.ty, v))
 }
 
 fn is_ident(s: &str) -> bool {

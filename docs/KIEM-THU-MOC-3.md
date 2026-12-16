@@ -17,15 +17,18 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 | Mảng cố định trong struct, union, hàm varargs | `tests/ffi/03_c_more` |
 | Handle mờ: `new` / dùng / `free` | `04_cases` (`handle`) |
 | Callback hàm thường; callback có `qsort` | `tests/run/55_c_qsort_callback`, `04_cases` (`callbacks`) |
-| Hằng macro: số nguyên, âm, thực, chuỗi | `04_cases` (`constants`) |
+| Hằng macro: số nguyên, âm, thực, chuỗi, ký tự | `04_cases` (`constants`) |
+| Macro là biểu thức số nguyên (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, ngoặc, ép kiểu, macro khác); ngoài phạm vi kiểu thì bỏ qua, không panic | `dng-cbind::macro_expressions`, `small_snapshot`, `04_cases` |
+| Hàm `static inline` trong header (gọi vào bản inline của header) | `small_snapshot`, `04_cases` (`dep_settings`) |
 | Enum `typedef` và có thẻ, giá trị tường minh (hằng là `i32`, tham số là `u32`: dùng `.to_u32()`) | `04_cases` (`enums`) |
 | Header của project (không qua `[c-deps]`) | `tests/fail/34_union_read_outside_unsafe` (cextra.h), `crates/dng/tests/lsp_c.rs` |
 | Header thiếu: lỗi nói rõ tên header | `c_deps_cases::a_missing_header_is_an_error` |
 
 **Chưa nhập được từ header (giới hạn đã biết, kiểm bằng thử):**
-- macro là biểu thức có toán tử/ép kiểu, ví dụ `(0xF0u | 0x0Fu)`; macro hằng đơn giản thì được;
-- hàm `static inline` định nghĩa ngay trong header;
-- hàm trả về struct có con trỏ hàm bên trong (`Ops c_ops(void)`); con trỏ hàm làm tham số thì được.
+- hàm trả về hoặc nhận struct có con trỏ hàm làm field (`Ops c_ops(void)`); con trỏ hàm làm tham số thì được. Dungeon chỉ có
+  callback là *tên hàm cấp cao nhất*, chưa có giá trị con trỏ hàm dùng được như field, nên cần một thay đổi thiết kế ngôn ngữ,
+  không chỉ trình nhập;
+- macro là biểu thức thực (float) hoặc dùng toán tử so sánh/logic/điều kiện `?:`.
 
 ## F7 — `[c-deps]`
 
@@ -44,8 +47,9 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 | Script build, quyền, giới hạn | `crates/dng/tests/script.rs`, `script_run.rs`, `s11_limits.rs` |
 | `[host-deps]` (X11/GL trên Linux) | `cdeps.rs::host_deps_*`, game raylib trên Linux |
 
-**Chưa kiểm tự động:** tải thật qua mạng và `SHA-256 không khớp` khi tải (cần máy chủ HTTPS; chỉ `https://` được phép, nên không dựng
-được máy chủ giả cục bộ). Phần so băm có test đơn vị; đường tải kiểm bằng tay với `dng add sqlite` và raylib.
+| Đường tải thật: băm sai thì dừng trước khi giải nén và không để lại gì; băm đúng thì giải nén một lần, lần sau lấy từ cache không gọi mạng; `https_only` từ chối URL http | `toolchain.rs::fetch_archive_checks_the_hash_before_extracting` (máy chủ HTTP cục bộ, `https_only = false` chỉ trong test) |
+
+**Chưa kiểm tự động:** TLS của lần tải (chứng chỉ máy chủ) và tải từ GitHub/sqlite.org thật; kiểm bằng tay với `dng add sqlite` và raylib.
 
 ## S7, S8 — an toàn
 
@@ -61,6 +65,6 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 ## Mốc — game raylib (`examples/raylib_game`)
 
 Build và chạy thật trên windows-x64 và linux-x64-gnu (`crates/dng/tests/milestones.rs`, chạy cần `DNG_TEST_GUI=1`). Kịch bản phím
-`DNG_DEMO_KEYS` (L R U D `.` và `r`) kiểm 15 trường hợp: bốn bức tường, đứng yên, ăn xu, bị quái đánh, thua (hp = 0), phím sau khi
+`DNG_DEMO_KEYS` (L R U D `.` và `r`) kiểm 15 trường hợp (mô hình luật chơi để tính kết quả mong đợi: `tests/support/raylib_game_model.py`): bốn bức tường, đứng yên, ăn xu, bị quái đánh, thua (hp = 0), phím sau khi
 thua bị bỏ qua, `R` chơi lại, thắng (đủ 4 xu), phím sau khi thắng bị bỏ qua, `R` sau khi thắng, `R` khi đang chơi không có tác dụng.
 macOS: chưa có (cần SDK Cocoa).

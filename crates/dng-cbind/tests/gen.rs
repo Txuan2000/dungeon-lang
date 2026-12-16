@@ -70,7 +70,6 @@ fn small_snapshot() {
     assert_eq!(
         interesting,
         [
-            "sq: hàm inline/có thân",
             "match: tên trùng từ khóa Dungeon",
             "ld_fn: kiểu không ánh xạ được: `c_longdouble`",
             "Tagged: tên trùng với khai báo khác",
@@ -259,4 +258,41 @@ fn const_struct_literal_with_array_fields() {
         assert!(src.contains(want), "missing:\n{want}\nin:\n{src}");
     }
     assert!(!src.contains("TOO_MANY"));
+}
+
+/// Integer macro expressions: evaluated, range-checked against the type they get, and never a panic.
+#[test]
+fn macro_expressions() {
+    let zig = "\
+pub const A = @as(c_uint, 0xF0) | @as(c_uint, 0x0F);
+pub const B = (A + @as(c_int, 1)) << @as(c_int, 2);
+pub const C = -(@as(c_int, 2) + @as(c_int, 3)) * @as(c_int, 4);
+pub const D = @as(c_int, 7) / @as(c_int, 2);
+pub const E = @as(c_int, 7) % @as(c_int, 4);
+pub const F = ~@as(c_uint, 0) & @as(c_uint, 0xFFFF);
+pub const G = '\\n';
+pub const WIDE = @as(c_ulong, 0xFFFFFFFF) * @as(c_ulong, 2);
+pub const DIV0 = @as(c_int, 1) / @as(c_int, 0);
+pub const SHL = @as(c_int, 1) << @as(c_int, 200);
+pub const UNKNOWN = NOT_DEFINED + @as(c_int, 1);
+pub const LOOP1 = LOOP2 + @as(c_int, 1);
+pub const LOOP2 = LOOP1 + @as(c_int, 1);
+pub const TRAIL = @as(c_int, 1) @as(c_int, 2);
+";
+    let b = gen(zig, "m.h");
+    for want in [
+        "const A: u32 = 255\n",
+        "const B: u32 = 1024\n",
+        "const C: i32 = -20\n",
+        "const D: i32 = 3\n",
+        "const E: i32 = 3\n",
+        "const F: u32 = 65535\n",
+        "const G: i32 = 10\n",
+    ] {
+        assert!(b.dng_src.contains(want), "{want}\n{}", b.dng_src);
+    }
+    for gone in ["WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL"] {
+        assert!(!b.dng_src.contains(&format!("const {gone}:")), "{gone}");
+        assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");
+    }
 }

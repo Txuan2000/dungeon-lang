@@ -9,6 +9,10 @@
 #define CASES_NEG (-7)
 #define CASES_PI 3.25
 #define CASES_NAME "cases-lib"
+#define CASES_MASK (0xF0u | 0x0Fu)
+#define CASES_SHIFT (1 << 4)
+#define CASES_DERIVED (CASES_MAX * 2 + CASES_SHIFT)
+#define CASES_CHAR 'z'
 
 /* enums: typedef'd and tagged, with explicit values */
 typedef enum Color { COLOR_RED, COLOR_GREEN = 5, COLOR_BLUE } Color;
@@ -64,6 +68,10 @@ int c_mode_value(enum Mode m);
 /* values that depend on c-deps settings */
 int c_factor(void);       /* CASES_FACTOR from `defines` */
 int c_feature_on(void);   /* CASES_ON from `defines` */
+
+/* static inline in a header: bound like any function, the call reaches the inline definition */
+static inline int c_sq(int x) { return x * x; }
+static inline void c_swap(int* a, int* b) { int t = *a; *a = *b; *b = t; }
 
 /* a second source file in the same dep */
 int c_from_second_file(void);

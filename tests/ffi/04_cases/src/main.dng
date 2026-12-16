@@ -1,11 +1,15 @@
 import c "cases.h" as k
 
-# ---- macro constants (int, negative, float, string) ----
+# ---- macro constants (int, negative, float, string, integer expressions, other macros, char) ----
 fn constants():
     print(k.CASES_MAX)
     print(k.CASES_NEG)
     print(k.CASES_PI)
     print(k.CASES_NAME)
+    print(k.CASES_MASK)
+    print(k.CASES_SHIFT)
+    print(k.CASES_DERIVED)
+    print(k.CASES_CHAR)
 
 # ---- enums: typedef'd and tagged ----
 fn enums():
@@ -106,13 +110,17 @@ fn callbacks():
         print(k.c_call_op(plus, 6, 7))
         print(k.c_call_op(times, 6, 7))
 
-# ---- c-deps settings: defines and a second source file ----
+# ---- c-deps settings (defines, a second source file) and static inline functions ----
 @safe
 fn dep_settings():
     unsafe:
         print(k.c_factor())
         print(k.c_feature_on())
         print(k.c_from_second_file())
+        print(k.c_sq(12))
+        var ab: list[i32] = [1, 2]
+        k.c_swap(ab.as_ptr(), ab.as_ptr().offset(1))
+        print(ab)
 
 fn main():
     constants()
