@@ -121,6 +121,10 @@ jobs:
         run: qemu-aarch64 ./build/linux-arm64/01_arithmetic > linux-arm64.stdout
       - name: Compare Linux ARM64 stdout
         run: cmp linux-arm64.stdout tests/run/01_arithmetic.out
+      - name: Whole tests/run suite under QEMU (arm64, riscv64)
+        run: |
+          bash scripts/check_qemu.sh linux-arm64 target/debug/dng
+          bash scripts/check_qemu.sh linux-riscv64 target/debug/dng
 
   # Spec §13 phase 4: the static musl dng alone in an empty FROM scratch image (no CA bundle, no /tmp, no
   # /etc) builds for linux-x64 and linux-arm64, downloading the pinned zig itself. Verified locally in WSL.
@@ -225,6 +229,8 @@ jobs:
           key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
       - name: Build dng
         run: cargo build -p dng
+      - name: ThreadSanitizer over the threaded programs
+        run: bash scripts/check_tsan.sh target/debug/dng
       - name: Run every program with sanitizers
         shell: bash
         run: |

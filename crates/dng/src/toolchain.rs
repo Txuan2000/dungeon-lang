@@ -802,6 +802,9 @@ fn link_c(
         if target.os == "windows" && c_src.contains("#define DNG_NET 1") {
             cmd.arg("-lws2_32"); // std.net: WinSock
         }
+        if needs_libdl(target, c_src) {
+            cmd.arg("-ldl"); // std.net TLS loads libssl at run time
+        }
         let out = cmd
             .stdin(Stdio::null())
             .output()
@@ -1019,6 +1022,9 @@ pub fn link_clif(
     if target.os == "windows" && helper_c.contains("#define DNG_NET 1") {
         cmd.arg("-lws2_32"); // std.net: WinSock
     }
+    if needs_libdl(target, helper_c) {
+        cmd.arg("-ldl"); // std.net TLS loads libssl at run time
+    }
     run(cmd, "link")?;
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
@@ -1188,6 +1194,9 @@ pub fn link_llvm(
     if target.os == "windows" && helper_c.contains("#define DNG_NET 1") {
         cmd.arg("-lws2_32"); // std.net: WinSock
     }
+    if needs_libdl(target, helper_c) {
+        cmd.arg("-ldl"); // std.net TLS loads libssl at run time
+    }
     run(cmd, "link")?;
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
@@ -1344,6 +1353,11 @@ fn own_link(
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// glibc before 2.34 keeps `dlopen` in libdl (the runtime's POSIX TLS opens libssl with it).
+fn needs_libdl(target: &Target, c_src: &str) -> bool {
+    target.os == "linux" && target.triple.contains("gnu") && c_src.contains("#define DNG_NET 1")
 }
 
 /// mingw CRT pieces for x86_64-windows-gnu, copied once per zig version (and per `-lws2_32`
@@ -1958,6 +1972,69 @@ mod tests {
         assert!(run("abs.zip", zip_with(&["/evil.c"])).is_err());
         assert!(!dir.parent().unwrap().join("evil.c").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// xorshift64: a fixed seed keeps a failure reproducible
+    fn mutate(seed: &mut u64, src: &[u8]) -> Vec<u8> {
+        let mut next = || {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed
+        };
+        let mut b = src.to_vec();
+        for _ in 0..1 + next() % 4 {
+            let i = (next() % b.len().max(1) as u64) as usize;
+            match next() % 4 {
+                0 if i < b.len() => b[i] ^= 1 << (next() % 8),
+                1 if i < b.len() => b[i] = next() as u8,
+                2 => b.truncate(i),
+                _ => b.insert(i.min(b.len()), next() as u8),
+            }
+        }
+        b
+    }
+
+    /// R-11: the archive extractors take bytes from the network. Mutated tar.gz / zip archives must never panic
+    /// and never write outside the target directory (the only entries beside it are the archive itself).
+    #[test]
+    fn extract_survives_mutated_archives() {
+        use std::io::Read as _;
+        use tar::EntryType::Regular;
+        let base = std::env::temp_dir().join(format!("dng-fuzz-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let mut raw_tar = vec![];
+        flate2::read::GzDecoder::new(&tgz(&[("top/a.c", Regular), ("top/sub/b.h", Regular)])[..])
+            .read_to_end(&mut raw_tar)
+            .unwrap();
+        let zip = zip_with(&["top/a.h", "top/dir/b.c"]);
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for i in 0..1500 {
+            let (bytes, url) = if i % 2 == 0 {
+                let mut gz = flate2::write::GzEncoder::new(vec![], Default::default());
+                gz.write_all(&mutate(&mut seed, &raw_tar)).unwrap();
+                (gz.finish().unwrap(), "https://x/a.tar.gz")
+            } else {
+                (mutate(&mut seed, &zip), "https://x/a.zip")
+            };
+            let work = base.join(i.to_string());
+            fs::create_dir_all(&work).unwrap();
+            fs::write(work.join("a"), &bytes).unwrap();
+            let _ = extract(&work.join("a"), url, &work.join("out"));
+            let mut names: Vec<_> = fs::read_dir(&work)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            assert!(
+                names == ["a"] || names == ["a", "out"],
+                "iteration {i}: {names:?}"
+            );
+            let _ = crate::release::extract_member(&bytes, "x");
+        }
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 1500);
+        let _ = fs::remove_dir_all(&base);
     }
 
     fn u16le(b: &[u8], at: usize) -> u16 {
