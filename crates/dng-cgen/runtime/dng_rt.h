@@ -282,6 +282,7 @@ static void dng_stack_guard_init(void) {
 #include <signal.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/resource.h>
 static __thread char* dng_so_lo; /* lowest address of this thread's stack */
 static void dng_so_handler(int sig, siginfo_t* si, void* uc) {
     (void)uc;
@@ -337,6 +338,22 @@ static void dng_stack_guard_init(void) {
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
     dng_stack_guard_thread();
+#if defined(__linux__)
+    /* main thread: musl's pthread_getattr_np reports only the stack mapped so far (~124 KiB), not what may still grow,
+       so the real fault lies ~8 MiB below `dng_so_lo` and was taken for a wild access (SIGSEGV, 139, not panic + 101).
+       The limit is the rlimit: lower `dng_so_lo` to top - rlimit (a no-op on glibc, which already reports that). */
+    pthread_attr_t at;
+    void* lo = NULL;
+    size_t len = 0;
+    struct rlimit rl;
+    if (pthread_getattr_np(pthread_self(), &at) == 0) {
+        pthread_attr_getstack(&at, &lo, &len);
+        pthread_attr_destroy(&at);
+        if (lo && getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && (size_t)rl.rlim_cur > len &&
+            (size_t)((char*)lo + len - (char*)0) > (size_t)rl.rlim_cur)
+            dng_so_lo = (char*)lo + len - (size_t)rl.rlim_cur;
+    }
+#endif
 }
 #else
 static void dng_stack_guard_thread(void) {}
