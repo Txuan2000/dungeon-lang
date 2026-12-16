@@ -1,0 +1,40 @@
+# cmd: cargo test --workspace --no-fail-fast --locked
+# start: 2026-12-14T18:15:51+00:00
+# Linux 6.18.58.1-microsoft-standard-WSL2 x86_64
+ Downloading crates ...
+  Downloaded pem v3.0.6
+   Compiling cranelift-assembler-x64 v0.138.0
+   Compiling deranged v0.5.9
+   Compiling num-conv v0.2.2
+   Compiling powerfmt v0.2.1
+   Compiling time-core v0.1.9
+   Compiling pem v3.0.6
+   Compiling dng-cbind v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-cbind)
+   Compiling dng-jsgen v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-jsgen)
+   Compiling dng-fmt v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-fmt)
+   Compiling dng-link v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-link)
+   Compiling dng-opt v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-opt)
+   Compiling dng-cgen v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-cgen)
+   Compiling time v0.3.55
+   Compiling dng-front v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-front)
+   Compiling cranelift-codegen v0.138.0
+   Compiling yasna v0.5.2
+   Compiling rcgen v0.13.2
+   Compiling dng-parse v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-parse)
+   Compiling dng-ir v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-ir)
+   Compiling dng-ast v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-ast)
+   Compiling cranelift-module v0.138.0
+   Compiling cranelift-frontend v0.138.0
+   Compiling cranelift-object v0.138.0
+   Compiling dng-clif v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-clif)
+   Compiling dng-llvm v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng-llvm)
+   Compiling dng v0.1.0-alpha.2 (/home/dungnt/dng-audit-src/crates/dng)
+error: couldn't find file `crates/dng/src/pkg/tests/../../../tests/common/mod.rs`
+   --> crates/dng/src/pkg.rs:416:5
+    |
+416 |     mod common;
+    |     ^^^^^^^^^^^
+
+error: could not compile `dng` (bin "dng" test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+# exit: 101

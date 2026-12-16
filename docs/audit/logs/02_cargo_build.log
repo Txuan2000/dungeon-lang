@@ -1,0 +1,13 @@
+# cmd: cargo build --workspace --locked
+# start: 2026-12-15T00:46:43+07:00
+   Compiling dng-ast v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-ast)
+   Compiling dng-cgen v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-cgen)
+   Compiling dng-jsgen v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-jsgen)
+   Compiling dng-parse v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-parse)
+   Compiling dng-clif v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-clif)
+   Compiling dng-fmt v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-fmt)
+   Compiling dng-front v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-front)
+   Compiling dng-llvm v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-llvm)
+   Compiling dng v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.30s
+# exit: 0

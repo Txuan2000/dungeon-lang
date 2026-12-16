@@ -1,0 +1,7 @@
+clippy exit 0
+fmt exit 0
+run_all exit 0
+SUMMARY pass=553 warn=0 fail=0
+repro exit 0
+ubsan exit 0
+sanitize: 177 passed, 0 failed

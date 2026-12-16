@@ -1,0 +1,739 @@
+FAIL run tests/run/01_arithmetic.dng
+
+=================================================================
+==2366==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/02_integer_types_casts.dng
+
+=================================================================
+==2378==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/03_fstrings_display.dng
+
+=================================================================
+==2388==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/04_if_elif_else.dng
+
+=================================================================
+==2484==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/05_while_break_continue.dng
+
+=================================================================
+==2522==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/06_for_range.dng
+
+=================================================================
+==2532==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/07_for_list.dng
+
+=================================================================
+==2542==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/08_structs.dng
+
+=================================================================
+==2552==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/09_enums_payload_match.dng
+
+=================================================================
+==2563==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/10_nested_match.dng
+
+=================================================================
+==2573==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/11_option.dng
+
+=================================================================
+==2583==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/12_result.dng
+
+=================================================================
+==2647==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/13_question_operator.dng
+
+=================================================================
+==2677==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/14_generic_trait_bound.dng
+
+=================================================================
+==2687==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/15_impl_self.dng
+
+=================================================================
+==2697==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/16_impl_inout_self.dng
+
+=================================================================
+==2707==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/17_impl_owned_self.dng
+
+=================================================================
+==2717==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/18_inout_param.dng
+
+=================================================================
+==2728==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/19_owned_param.dng
+
+=================================================================
+==2738==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/20_list_methods.dng
+
+=================================================================
+==2748==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/21_str_methods.dng
+
+=================================================================
+==2866==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/22_import_std_fs_missing.dng
+
+=================================================================
+==2880==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/23_implicit_last_expression.dng
+
+=================================================================
+==2890==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/24_implicit_match.dng
+
+=================================================================
+==2900==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/25_float_and_implicit_if.dng
+
+=================================================================
+==2924==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/26_value_semantics.dng
+
+=================================================================
+==2934==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/27_unicode.dng
+
+=================================================================
+==2944==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/28_tuple_concat.dng
+
+=================================================================
+==2954==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/29_when_bitwise.dng
+
+=================================================================
+==3039==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/30_question_success.dng
+
+=================================================================
+==3049==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/31_patterns_misc.dng
+
+=================================================================
+==3059==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/32_generic_two_types.dng
+
+=================================================================
+==3069==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/33_dungeon_sim.dng
+
+=================================================================
+==3091==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/34_dict_basic.dng
+
+=================================================================
+==3101==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/35_dict_iterate.dng
+
+=================================================================
+==3111==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/36_dict_value_semantics.dng
+
+=================================================================
+==3195==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/37_fstring_spec.dng
+
+=================================================================
+==3243==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/38_triple_string.dng
+
+=================================================================
+==3253==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/39_trait_default.dng
+
+=================================================================
+==3263==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/40_generic_impl.dng
+
+=================================================================
+==3276==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/41_explicit_type_args.dng
+
+=================================================================
+==3286==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/42_tuple_field.dng
+
+=================================================================
+==3296==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/43_c_stdlib.dng
+
+=================================================================
+==3342==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/44_c_string.dng
+
+=================================================================
+==3390==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/45_c_pointer_list.dng
+
+=================================================================
+==3403==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/46_c_null_pointer.dng
+
+=================================================================
+==3413==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/47_lambda_basic.dng
+
+=================================================================
+==3423==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/48_lambda_generic.dng
+
+=================================================================
+==3433==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/49_lambda_capture.dng
+
+=================================================================
+==3443==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/50_lambda_block.dng
+
+=================================================================
+==3453==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/51_thread_scope.dng
+==3517==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+ERROR: Failed to munmap
+FAIL run tests/run/52_channel_slice.dng
+==3577==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+==3577==Process memory map follows:
+	0x00007fff7000-0x00008fff7000	
+	0x00008fff7000-0x02008fff7000	
+	0x02008fff7000-0x10007fff8000	
+FAIL run tests/run/53_random.dng
+
+=================================================================
+==3594==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/54_crypto.dng
+
+=================================================================
+==3604==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/55_c_qsort_callback.dng
+
+=================================================================
+==3614==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/56_float_special.dng
+
+=================================================================
+==3624==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/57_lang_gaps_ref_unchecked.dng
+
+=================================================================
+==3634==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/58_ptr_eq.dng
+
+=================================================================
+==3644==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/59_str_append_inplace.dng
+
+=================================================================
+==3729==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/60_dict_many.dng
+
+=================================================================
+==3739==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/70_closure_escape.dng
+
+=================================================================
+==3749==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/71_closure_thread.dng
+==3771==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+ERROR: Failed to munmap
+FAIL run tests/run/72_fstring_nested_spec.dng
+
+=================================================================
+==3782==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/80_std_path.dng
+
+=================================================================
+==3792==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/81_std_fs.dng
+
+=================================================================
+==3838==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/82_std_os_time.dng
+
+=================================================================
+==3886==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/90_json_roundtrip.dng
+
+=================================================================
+==3932==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/91_json_errors.dng
+
+=================================================================
+==3942==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/92_json_large.dng
+
+=================================================================
+==3952==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/93_word_frequency.dng
+
+=================================================================
+==4039==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/94_csv_sum.dng
+
+=================================================================
+==4049==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/95_json_todo.dng
+
+=================================================================
+==4059==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/96_json_helpers.dng
+
+=================================================================
+==4069==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/96_utf8_bom.dng
+
+=================================================================
+==4079==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a55_async_borrowed_fn.dng
+
+=================================================================
+==4143==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a55_async_nested_groups.dng
+
+=================================================================
+==4173==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a55_async_ordering.dng
+
+=================================================================
+==4219==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a55_async_question.dng
+
+=================================================================
+==4229==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a55_async_recursion.dng
+
+=================================================================
+==4239==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a55_async_results.dng
+
+=================================================================
+==4323==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a56_net_concurrent.dng
+
+=================================================================
+==4345==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a56_net_echo.dng
+
+=================================================================
+==4430==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a56_net_errors.dng
+
+=================================================================
+==4475==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a56_net_refused.dng
+
+=================================================================
+==4488==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/a57_thread_await_basic.dng
+==4573==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+==4573==Process memory map follows:
+	0x00007fff7000-0x00008fff7000	
+	0x00008fff7000-0x02008fff7000	
+	0x02008fff7000-0x10007fff8000	
+FAIL run tests/run/a57_thread_await_many.dng
+==4583==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+ERROR: Failed to munmap
+FAIL run tests/run/b70_bin_put.dng
+
+=================================================================
+==4600==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/b73_pass_if_expr.dng
+
+=================================================================
+==4610==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_01_hello.dng
+
+=================================================================
+==4620==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_02_variables.dng
+
+=================================================================
+==4630==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_03_functions.dng
+
+=================================================================
+==4640==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_04_structs_enums.dng
+
+=================================================================
+==4705==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_05_option_result.dng
+
+=================================================================
+==4735==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_06_collections.dng
+
+=================================================================
+==4745==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_07_closures.dng
+
+=================================================================
+==4778==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_08_ownership.dng
+
+=================================================================
+==4800==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_10_files_json.dng
+
+=================================================================
+==4810==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_12_threads.dng
+==4820==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+ERROR: Failed to munmap
+FAIL run tests/run/hoc_14_ffi_c.dng
+
+=================================================================
+==4900==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_15_python.dng
+
+=================================================================
+==4930==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/hoc_16_formatting.dng
+
+=================================================================
+==4940==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/l2b_closure_call_forms.dng
+
+=================================================================
+==4950==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/l2b_generic_trait_bound_params.dng
+
+=================================================================
+==4960==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/l2b_generic_trait_concrete_impl.dng
+
+=================================================================
+==4970==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/l2b_generic_trait_default.dng
+
+=================================================================
+==4980==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/l2b_generic_trait_from.dng
+
+=================================================================
+==4990==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/l2b_generic_trait_overloads.dng
+
+=================================================================
+==5054==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/l2b_send_closure_types.dng
+==5084==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+ERROR: Failed to munmap
+FAIL run tests/run/l2b_trait_fn_param.dng
+
+=================================================================
+==5099==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/ms_async_by_value.dng
+
+=================================================================
+==5138==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/ms_closure_owned_capture.dng
+
+=================================================================
+==5157==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/ms_closure_view_nonescaping.dng
+
+=================================================================
+==5167==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/ms_ref_call_arg_distinct_roots.dng
+
+=================================================================
+==5177==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/ms_ref_copies_safe.dng
+==5262==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+==5262==Process memory map follows:
+	0x00007fff7000-0x00008fff7000	
+	0x00008fff7000-0x02008fff7000	
+	0x02008fff7000-0x10007fff8000	
+FAIL run tests/run/ms_thread_send_capture.dng
+==5272==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+==5272==Process memory map follows:
+	0x00007fff7000-0x00008fff7000	
+	0x00008fff7000-0x02008fff7000	
+	0x02008fff7000-0x10007fff8000	
+FAIL run tests/run/ms_threads_shared_read.dng
+==5282==ERROR: AddressSanitizer failed to deallocate 0x10000 (65536) bytes at address 0x531000028800 (error code: 22)
+ERROR: Failed to munmap
+FAIL run tests/run/ms_value_copies.dng
+
+=================================================================
+==5295==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/p6_perf_fusion.dng
+
+=================================================================
+==5307==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/raw_strings.dng
+
+=================================================================
+==5317==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/s51_list_methods.dng
+
+=================================================================
+==5383==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/s51_math.dng
+
+=================================================================
+==5413==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/s51_str_methods.dng
+
+=================================================================
+==5423==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/s52_dict_compound.dng
+
+=================================================================
+==5433==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/std_fs_rename_replace.dng
+
+=================================================================
+==5478==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/std_process.dng
+
+=================================================================
+==5488==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+FAIL run tests/run/std_process_timeout.dng
+
+=================================================================
+==5582==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 65536 byte(s) in 1 object(s) allocated from:
+asan+ubsan: pass=0 fail=126 gcc=13
