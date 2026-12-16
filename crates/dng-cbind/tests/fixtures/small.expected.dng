@@ -48,6 +48,7 @@ struct Ints:
 struct Mixed:
     count: i32
     data: array[f32, 4]
+    cb: cfn(i32)
     pts: ptr[Vec2]
     name: ptr[u8]
 
@@ -132,6 +133,9 @@ fn set_cb(cb: fn(i32))
 @c_varargs
 fn log_msg(level: i32, fmt: str)
 
+@extern("sq")
+fn sq(x: i32) -> i32
+
 @extern("params")
 fn params(type: i32, in_: i32, self_: f32)
 
@@ -199,3 +203,11 @@ const NAME: str = "abc"
 const ORIGIN: Vec2 = Vec2(x=1.0, y=2.0)
 const ORIGIN2: Vec2 = Vec2(x=3.0, y=-4.5)
 const HEXV: i32 = 255
+const M_MASK: u32 = 255
+const M_SHIFT: i32 = 16
+const M_SUM: i32 = 7
+const M_REF: i32 = 13
+const M_CAST: i32 = 5
+const M_CHAR: i32 = 97
+const M_NEG: i32 = -5
+const M_NOT: u32 = 15

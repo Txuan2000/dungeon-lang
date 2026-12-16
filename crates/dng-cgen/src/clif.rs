@@ -28,6 +28,8 @@ pub enum WrapOp {
     /// `ret = CFn(..)`, no args: the address of a C-ABI callback that forwards to the Cranelift
     /// function `dng_clifcb<id>` (same panic-catching shell as the C backend's `dng_cb<id>`).
     CFnPtr(FuncId),
+    /// `args = [CFn(..), params..]`: an indirect call through a C function pointer.
+    CallCFn,
     /// `args = [Fn([Scope], R)]`: closure code is `void code(env, ret, argv)` (see dng-clif).
     ThreadScope,
     /// `args = [Scope, Fn([], R)]`, `ret = JoinHandle(R)`.
@@ -666,6 +668,7 @@ static void dng_cdrop_{fid}(dng_clo* c) {{ struct dng_cenv_{fid}* e = (struct dn
                     WrapOp::Un(u) => Rvalue::Un(u, ops[0].clone()),
                     WrapOp::Cast => Rvalue::Cast(ops[0].clone(), w.ret.clone()),
                     WrapOp::Call(fid) => Rvalue::Call(fid, ops),
+                    WrapOp::CallCFn => Rvalue::CallCFn(ops[0].clone(), ops[1..].to_vec()),
                     WrapOp::Clone => Rvalue::Clone(Place::Local(0)),
                     _ => unreachable!(),
                 };

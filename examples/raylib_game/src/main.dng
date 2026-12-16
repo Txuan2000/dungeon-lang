@@ -24,6 +24,8 @@ struct Game:
     monsters: list[Monster]
     game_over: bool
     won: bool
+    script: list[char]  # DNG_DEMO_KEYS: một ký tự mỗi khung hình (L R U D, r = phím R, . = không bấm), dt cố định 1/60
+    frame: int
 
 @safe
 fn init_window(width: i32, height: i32, title: str):
@@ -128,23 +130,50 @@ impl Game:
             Monster(x=480.0, y=260.0, w=38.0, h=38.0, speed=95.0, direction=-1),
             Monster(x=650.0, y=190.0, w=32.0, h=32.0, speed=65.0, direction=1)
         ]
+    # phím đang giữ: bàn phím thật, hoặc kịch bản DNG_DEMO_KEYS khi có
+    fn held(self, key: i32) -> bool:
+        if self.script.len() == 0:
+            return key_down(key)
+        if self.frame >= self.script.len():
+            return false
+        let c = self.script[self.frame]
+        if key == rl.KEY_LEFT:
+            return c == 'L'
+        if key == rl.KEY_RIGHT:
+            return c == 'R'
+        if key == rl.KEY_UP:
+            return c == 'U'
+        if key == rl.KEY_DOWN:
+            return c == 'D'
+        return false
+    fn restart_pressed(self) -> bool:
+        if self.script.len() == 0:
+            return key_pressed(rl.KEY_R)
+        if self.frame >= self.script.len():
+            return false
+        return self.script[self.frame] == 'r'
+    fn step_time(self) -> f32:
+        if self.script.len() == 0:
+            return frame_time()
+        return 1.0 / 60.0
     fn player_rect(self) -> rl.Rectangle:
         return rl.Rectangle(x=self.px, y=self.py, width=28.0, height=28.0)
     fn update(inout self):
         if self.game_over or self.won:
-            if key_pressed(rl.KEY_R):
+            if self.restart_pressed():
                 self.reset()
+            self.frame += 1
             return
-        let dt = frame_time()
+        let dt = self.step_time()
         if self.hurt_timer > 0.0:
             self.hurt_timer -= dt
-        if key_down(rl.KEY_LEFT):
+        if self.held(rl.KEY_LEFT):
             self.px -= 180.0 * dt
-        if key_down(rl.KEY_RIGHT):
+        if self.held(rl.KEY_RIGHT):
             self.px += 180.0 * dt
-        if key_down(rl.KEY_UP):
+        if self.held(rl.KEY_UP):
             self.py -= 180.0 * dt
-        if key_down(rl.KEY_DOWN):
+        if self.held(rl.KEY_DOWN):
             self.py += 180.0 * dt
         if self.px < 0.0:
             self.px = 0.0
@@ -180,6 +209,7 @@ impl Game:
             self.game_over = true
         if self.score == 10 * self.coins.len().to_i32():
             self.won = true
+        self.frame += 1
     fn draw(self):
         begin_drawing()
         clear(rl.RAYWHITE)
@@ -215,12 +245,21 @@ fn demo_frames() -> int:
                 None => return -1
         None => return -1
 
+# DNG_DEMO_KEYS=LLUD..: kịch bản phím cho kiểm thử; game chạy hết kịch bản rồi in kết quả và thoát.
+fn demo_keys() -> list[char]:
+    match os.env("DNG_DEMO_KEYS"):
+        Some(v) => return v.chars()
+        None => return []
+
 fn main():
     init_window(800, 450, "Thoát hầm ngục")
-    set_target_fps(60)
-    var game = Game(px=390.0, py=210.0, hp=5, score=0, coins=[], monsters=[], game_over=false, hurt_timer=0.0, won=false)
+    var game = Game(px=390.0, py=210.0, hp=5, score=0, coins=[], monsters=[], game_over=false, hurt_timer=0.0, won=false, script=demo_keys(), frame=0)
     game.reset()
-    let limit = demo_frames()
+    if game.script.len() == 0:
+        set_target_fps(60)  # kịch bản phím chạy hết tốc độ (bước thời gian cố định)
+    var limit = demo_frames()
+    if game.script.len() > 0 and limit < 0:
+        limit = game.script.len()
     var frames = 0
     while not window_should_close():
         game.update()
@@ -228,4 +267,6 @@ fn main():
         frames += 1
         if limit >= 0 and frames >= limit:
             break
+    if game.script.len() > 0:
+        print(f"score={game.score} hp={game.hp} px={game.px.to_i32()} py={game.py.to_i32()} over={game.game_over} won={game.won}")
     close_window()

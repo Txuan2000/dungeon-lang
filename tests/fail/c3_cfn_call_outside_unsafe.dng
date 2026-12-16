@@ -1,0 +1,12 @@
+# expect-error-line: 12
+# hint: gọi con trỏ hàm C (`cfn`) phải nằm trong khối `unsafe:`
+import c "cfn.h" as k
+
+@safe
+fn make() -> k.Ops:
+    unsafe:
+        return k.get_ops()
+
+fn main():
+    let ops = make()
+    print(ops.add(1, 2))

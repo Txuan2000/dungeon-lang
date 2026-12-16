@@ -1,4 +1,4 @@
-.PHONY: build test lint fmt clean distclean
+.PHONY: build test lint fmt clean distclean clean-wsl distclean-wsl
 
 build:
 	cargo build -p dng
@@ -21,7 +21,18 @@ CRATES := dng dng-ast dng-cbind dng-cgen dng-clif dng-fmt dng-front dng-ir dng-j
 clean:
 	cargo clean $(addprefix -p ,$(CRATES))
 	rm -rf build tests/run/build fuzz/target fuzz/artifacts
+	@if command -v wsl >/dev/null 2>&1; then $(MAKE) --no-print-directory clean-wsl; fi
 
-# everything, including compiled dependencies (full rebuild afterwards); never touches ~/.dng (zig, caches)
+# WSL side (the Ubuntu distro used for Linux checks; its cargo target dir is ~/dngt, see CARGO_TARGET_DIR): the same
+# incremental clean of the workspace crates (dependencies stay compiled).
+WSL_DISTRO ?= Ubuntu-24.04
+clean-wsl:
+	-wsl -d $(WSL_DISTRO) --cd "$$(pwd -W)" -- bash -c '. "$$HOME/.cargo/env"; if [ -d "$$HOME/dngt" ]; then CARGO_TARGET_DIR=$$HOME/dngt cargo clean $(addprefix -p ,$(CRATES)); fi'
+
+# everything, including compiled dependencies (full rebuild afterwards), in Windows and WSL; never touches ~/.dng (zig, caches)
 distclean: clean
 	cargo clean
+	@if command -v wsl >/dev/null 2>&1; then $(MAKE) --no-print-directory distclean-wsl; fi
+
+distclean-wsl:
+	-wsl -d $(WSL_DISTRO) -- bash -c 'rm -rf "$$HOME/dngt"'

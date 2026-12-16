@@ -898,7 +898,7 @@ impl<'a> Gen<'a> {
                 let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
                 format!("(btSite = {}, {c}({}))", self.loc, a.join(", "))
             }
-            Rvalue::CFnPtr(_) => {
+            Rvalue::CFnPtr(_) | Rvalue::CallCFn(..) => {
                 self.fail("con trỏ hàm C (FFI) không chạy được trên đích JavaScript".into());
                 "null".into()
             }

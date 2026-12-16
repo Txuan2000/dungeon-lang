@@ -160,7 +160,7 @@ fn walk_rv(rv: &mut Rvalue, f: &mut dyn FnMut(Node)) {
         | Rvalue::CloNew(_, v)
         | Rvalue::Array(_, v) => v.iter_mut().for_each(|o| walk_op(o, f)),
         Rvalue::CloView(c) => walk_op(c, f),
-        Rvalue::CallFn(c, v) => {
+        Rvalue::CallFn(c, v) | Rvalue::CallCFn(c, v) => {
             walk_op(c, f);
             v.iter_mut().for_each(|o| walk_op(o, f));
         }
@@ -405,6 +405,7 @@ fn known_variant(out: &[Stmt], x: LocalId) -> Option<u32> {
             Rvalue::Ref(p) => root(p) == x,
             Rvalue::Call(..)
             | Rvalue::CallFn(..)
+            | Rvalue::CallCFn(..)
             | Rvalue::Builtin(..)
             | Rvalue::Closure(..)
             | Rvalue::CloNew(..)

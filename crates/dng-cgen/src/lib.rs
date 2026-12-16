@@ -496,7 +496,7 @@ fn rv_ops(rv: &Rvalue) -> Vec<&Operand> {
         | Closure(_, v)
         | CloNew(_, v)
         | Array(_, v) => v.iter().collect(),
-        CallFn(c, v) => std::iter::once(c).chain(v).collect(),
+        CallFn(c, v) | CallCFn(c, v) => std::iter::once(c).chain(v).collect(),
         Dict(_, _, kv) => kv.iter().flat_map(|(k, v)| [k, v]).collect(),
         Ref(_) | Clone(_) | CFnPtr(_) | Tag(_) | Format(_) | Zero(_) => vec![],
     }
@@ -1233,7 +1233,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
         match t {
             Ty::Unit | Ty::Never => String::new(),
             Ty::Ref(i) => self.fmt_stmt(i, &format!("(*{lv})"), sb),
-            Ty::Ptr(_) => format!("dng_sb_ptr({sb}, (const void*)({lv}));"),
+            Ty::Ptr(_) | Ty::CFn(..) => format!("dng_sb_ptr({sb}, (const void*)({lv}));"),
             _ => format!("dng_fmt_{}({sb}, &({lv}));", self.key(t)),
         }
     }
@@ -2000,6 +2000,16 @@ static PyObject* dng_pyout_$K(const $C* v) {
                     self.bt_site(),
                     a.join(", ")
                 )
+            }
+            Rvalue::CallCFn(c, args) => {
+                let (c, t) = self.operand_val(f, c);
+                let Ty::CFn(ps, ret) = t else {
+                    panic!("dng-cgen: CallCFn on {t:?}")
+                };
+                let ps: Vec<String> = ps.iter().map(|p| self.cty(p)).collect();
+                let ret = self.cty(&ret);
+                let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
+                format!("(({ret}(*)({}))({c}))({})", ps.join(", "), a.join(", "))
             }
             Rvalue::CloView(c) => {
                 let (c, _) = self.operand_val(f, c);

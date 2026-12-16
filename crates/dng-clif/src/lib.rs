@@ -1215,6 +1215,14 @@ impl Fx<'_, '_> {
                 let r = self.wrap_call(WrapOp::CloNew(*fid), &args, ct.clone(), &[code], &[])?;
                 Ok((r, ct))
             }
+            Rvalue::CallCFn(c, args) => {
+                let Ty::CFn(_, ret) = self.operand_val(c)?.1 else {
+                    return Err(unsupported("CallCFn trên giá trị không phải cfn"));
+                };
+                let ops: Vec<&Operand> = std::iter::once(c).chain(args).collect();
+                let r = self.wrap_ops(WrapOp::CallCFn, &ops, (*ret).clone())?;
+                Ok((r, *ret))
+            }
             Rvalue::CFnPtr(fid) => {
                 let callee = &prog.funcs[*fid];
                 let ps: Vec<Ty> = callee
