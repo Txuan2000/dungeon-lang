@@ -735,8 +735,12 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         c
     };
     if cmd == "emit-c" {
-        print!("{c}");
-        return Ok(ExitCode::SUCCESS);
+        use std::io::Write;
+        // `| head` closes the pipe early: that is the reader's choice, not an error (print! would panic)
+        return match std::io::stdout().lock().write_all(c.as_bytes()) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(Some(format!("không ghi được đầu ra: {e}"))),
+            _ => Ok(ExitCode::SUCCESS),
+        };
     }
     for (what, n) in unsafe_counts.iter().filter(|(_, n)| *n > 0) {
         eprintln!("unsafe: {n} khối trong {what}");
