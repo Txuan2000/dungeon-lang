@@ -80,7 +80,7 @@ fn programs() -> Vec<PathBuf> {
 #[test]
 fn host_backends_agree() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     // Warm the translate-c cache first: on a fresh machine (CI) the first `import c` program prints a
@@ -146,7 +146,7 @@ fn wsl_path(p: &Path) -> String {
 #[test]
 fn linux_backends_agree_under_wsl() {
     if !cfg!(windows) || !zig_installed() {
-        eprintln!("skip: needs Windows host + zig");
+        eprintln!("SKIPPED: needs Windows host + zig");
         return;
     }
     if !Command::new("wsl.exe")
@@ -155,7 +155,7 @@ fn linux_backends_agree_under_wsl() {
         .map(|o| o.status.success())
         .unwrap_or(false)
     {
-        eprintln!("skip: wsl.exe not usable");
+        eprintln!("SKIPPED: wsl.exe not usable");
         return;
     }
     let tmp = std::env::temp_dir().join(format!("dng-clif-linux-test-{}", std::process::id()));

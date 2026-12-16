@@ -1,5 +1,7 @@
 //! `dng` CLI. All host access (processes, env, network, home dir) lives in `toolchain.rs`.
 
+#![deny(unsafe_code)] // only `toolchain.rs` (Win32 job objects / handles) may opt out
+
 mod add;
 mod cdeps;
 mod doc;
@@ -8,6 +10,7 @@ mod pkg;
 mod registry;
 mod release;
 mod script;
+#[allow(unsafe_code)]
 mod toolchain;
 
 use cdeps::{valid_name, CEnv, Manifest, Resolved};
@@ -738,7 +741,9 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         use std::io::Write;
         // `| head` closes the pipe early: that is the reader's choice, not an error (print! would panic)
         return match std::io::stdout().lock().write_all(c.as_bytes()) {
-            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(Some(format!("không ghi được đầu ra: {e}"))),
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                Err(Some(format!("không ghi được đầu ra: {e}")))
+            }
             _ => Ok(ExitCode::SUCCESS),
         };
     }

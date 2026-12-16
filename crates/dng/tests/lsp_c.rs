@@ -43,7 +43,7 @@ fn read(r: &mut impl BufRead) -> Value {
 #[test]
 fn import_c_diagnostics_and_hover() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = std::env::temp_dir().join(format!("dng_lsp_c_{}", std::process::id()));

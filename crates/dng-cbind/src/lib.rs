@@ -4,6 +4,7 @@
 //!
 //! This is a line/bracket-oriented reader of the small Zig subset translate-c emits, not a
 //! general Zig parser: top-level declarations start at column 0 and end when brackets balance.
+#![forbid(unsafe_code)]
 
 use std::collections::{HashMap, HashSet};
 

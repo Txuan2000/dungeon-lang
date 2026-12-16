@@ -47,7 +47,7 @@ fn run(dir: &Path, name: &str, src: &str, backend: &str) -> (String, String, Opt
 #[test]
 fn inline_overflow_checks_match_c() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = std::env::temp_dir().join(format!("dng-clif-checks-{}", std::process::id()));

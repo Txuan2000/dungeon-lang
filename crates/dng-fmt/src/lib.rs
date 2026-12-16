@@ -4,6 +4,7 @@
 //! strings / f-strings byte for byte, then indentation is recomputed from the block structure
 //! (mirroring the lexer's INDENT/DEDENT + bracket + lambda-block rules), tokens are re-spaced
 //! and blank lines normalized. The result is re-parsed and its AST compared with the input's.
+#![forbid(unsafe_code)]
 
 use dng_ast::Diag;
 

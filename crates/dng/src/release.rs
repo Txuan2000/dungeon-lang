@@ -212,7 +212,7 @@ pub mod tests {
     use super::*;
 
     /// Secret seed of the TEST key (never signs real releases).
-    pub const TEST_SEED: &[u8] = include_bytes!("../tests/fixtures/dng-release.key");
+    pub const TEST_SEED: &[u8] = include_bytes!("../tests/fixtures/test-only-release.key");
 
     pub fn sign_bytes(seed: &[u8], data: &[u8]) -> Vec<u8> {
         let seed: [u8; 32] = seed.try_into().unwrap();

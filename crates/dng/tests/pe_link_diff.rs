@@ -45,7 +45,7 @@ fn dng_run(file: &Path, backend: &str) -> (Vec<u8>, String, Option<i32>) {
 #[test]
 fn own_pe_link_matches_zig_link() {
     if !cfg!(windows) || !zig_installed() {
-        eprintln!("skip: windows + zig toolchain needed");
+        eprintln!("SKIPPED: windows + zig toolchain needed");
         return;
     }
     let mut progs = vec![];
@@ -92,7 +92,7 @@ fn own_pe_link_matches_zig_link() {
 #[test]
 fn llvm_release_own_pe_link_matches_c_release() {
     if !cfg!(all(windows, target_arch = "x86_64")) || !zig_installed() {
-        eprintln!("skip: windows-x64 + zig toolchain needed");
+        eprintln!("SKIPPED: windows-x64 + zig toolchain needed");
         return;
     }
     // private cwd: `dng run` writes `build/windows-x64/<name>.exe` under it, and the other tests of this
@@ -161,7 +161,7 @@ fn llvm_release_own_pe_link_matches_c_release() {
 #[test]
 fn llvm_release_own_pe_hardened_stripped_reproducible() {
     if !cfg!(all(windows, target_arch = "x86_64")) || !zig_installed() {
-        eprintln!("skip: windows-x64 + zig toolchain needed");
+        eprintln!("SKIPPED: windows-x64 + zig toolchain needed");
         return;
     }
     let src = root().join("bench/dictcount.dng");
@@ -203,7 +203,7 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
 #[test]
 fn debug_clif_reproducible_across_project_dirs() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain needed");
+        eprintln!("SKIPPED: zig toolchain needed");
         return;
     }
     let tmp = std::env::temp_dir().join(format!("dng-clif-repro-{}", std::process::id()));

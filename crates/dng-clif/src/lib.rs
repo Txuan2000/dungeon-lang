@@ -14,6 +14,7 @@
 //! cold call of the panic wrapper). C structs are laid out in Rust and verified by
 //! `_Static_assert`s in the helper unit.
 //! `/ % << >>` and the checked integer/char/float->int casts are inline too (same messages).
+#![forbid(unsafe_code)]
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
