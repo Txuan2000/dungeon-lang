@@ -149,6 +149,8 @@ cách dùng:
   dng lsp                                           chạy language server qua stdio
   dng targets                                       liệt kê target
   dng self-update [--check]                         cập nhật dng (kiểm tra checksum + chữ ký số)
+  dng bindgen <header.h> [--target X]               in binding Dungeon sinh từ header C
+  dng toolchain install | keygen | sign | verify | cc   quản lý zig, khóa ký phát hành, biên dịch file C
   dng --version
 
 Không có file.dng: dùng dng.toml gần nhất từ thư mục hiện tại đi lên (src/main.dng).";

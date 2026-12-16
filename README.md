@@ -81,7 +81,7 @@ Lần chạy đầu tiên, `dng` tải Zig `0.17.1` vào `~/.dng/toolchain/zig-0
 
 Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md).
 
-Đo ngày 04/12/2026: `cargo test --workspace` 356/356, `tests/run_all.sh` 317/317, clippy `-D warnings` sạch. `examples/raylib_game` build và chạy trên windows-x64.
+Đo ngày 16/12/2026 (Windows, số mới nhất luôn ở [TIEN-DO.md](TIEN-DO.md)): `cargo test --workspace` 485/485, `tests/run_all.sh` 558/558, clippy `-D warnings` sạch. `examples/raylib_game` build trên windows-x64 (chạy thật là test opt-in).
 
 | Giai đoạn | Đã chạy được | Chưa làm |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ Hoặc đóng gói cục bộ:
 npm install --global @vscode/vsce
 cd editors/vscode
 vsce package
-code --install-extension dungeon-lang-0.1.0.vsix
+code --install-extension dungeon-lang-0.2.0.vsix
 ```
 
 Sau đó reload VS Code.

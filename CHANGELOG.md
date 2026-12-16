@@ -1,0 +1,26 @@
+# Changelog
+
+Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Phiên bản theo `[workspace.package]` trong `Cargo.toml`.
+
+## [Chưa phát hành]
+
+### Thêm
+- `str`: `strip_prefix`, `strip_suffix`, `count`.
+- `docs/KE-HOACH-LIEN-THONG-RUST-CPP.md` (kế hoạch F13/S9, chưa có code).
+
+### Sửa
+- Runtime POSIX: altstack của guard tràn ngăn xếp không còn rò 64 KiB mỗi thread (R-01), được trả lại cả khi thread thoát bằng `pthread_exit`/hủy.
+- `cargo test` biên dịch lại được trên Linux (R-03).
+- `dng emit-c | head` không còn panic, exit 101 (R-13).
+- LSP offline kiểm băm cache gói git trước khi tin (R-12).
+
+### Bảo mật / độ cứng
+- `#![forbid(unsafe_code)]` cho mọi crate trừ `dng`; trong `dng` chỉ `toolchain.rs` được dùng `unsafe` (R-16).
+- CI: `permissions: contents: read`, action ghim theo SHA (R-15).
+- Khóa thử trong fixture đổi tên `test-only-release.key`.
+
+## [0.1.0-alpha.2] — 2026-12-07
+Giai đoạn 5 + MVP giai đoạn 6 (xem `TIEN-DO.md`).
+
+## [0.1.0-alpha.1] — 2026-12-05
+Bản phát hành npm đầu tiên.
