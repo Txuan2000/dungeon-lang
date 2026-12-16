@@ -350,7 +350,7 @@ static void dng_stack_guard_init(void) {
         pthread_attr_getstack(&at, &lo, &len);
         pthread_attr_destroy(&at);
         if (lo && getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && (size_t)rl.rlim_cur > len &&
-            (size_t)((char*)lo + len - (char*)0) > (size_t)rl.rlim_cur)
+            (uintptr_t)lo + len > (uintptr_t)rl.rlim_cur)
             dng_so_lo = (char*)lo + len - (size_t)rl.rlim_cur;
     }
 #endif
@@ -1534,7 +1534,15 @@ static void dng_task_cancel_on_panic(void) {
 }
 #ifdef DNG_NET
 static int64_t dng_nwaiters;
-#ifndef _WIN32
+#if defined(__linux__)
+/* epoll: one slot per fd number holds at most one reader and one writer; cost per turn follows the ready sockets, not
+   the idle ones (R-05). A second waiter in the same direction wakes the first, which simply retries its call. */
+#include <sys/epoll.h>
+typedef struct { dng_chan* r; dng_chan* w; bool armed; } dng_slot;
+static dng_slot* dng_slots;
+static int64_t dng_capslots;
+static int dng_epfd = -1;
+#elif !defined(_WIN32)
 typedef struct { int64_t fd; int ev; dng_chan* c; } dng_waiter; /* ev: 0 = readable, 1 = writable */
 static dng_waiter* dng_waiters;
 static int64_t dng_capwaiters;
@@ -2870,6 +2878,63 @@ static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
     dng_drop_tx(&tx);
     return c;
 }
+#elif defined(__linux__)
+static void dng_slot_wake(dng_chan** c) {
+    if (!*c) return;
+    int64_t z = 0;
+    dng_chan_send(*c, &z);
+    dng_drop_tx(c);
+    *c = NULL;
+    dng_nwaiters--;
+}
+static void dng_slot_arm(int fd, dng_slot* sl) { /* (re)arm what is still pending; ONESHOT disarms the whole fd after a hit */
+    struct epoll_event e;
+    memset(&e, 0, sizeof e);
+    e.events = EPOLLONESHOT | (sl->r ? EPOLLIN : 0) | (sl->w ? EPOLLOUT : 0);
+    e.data.fd = fd;
+    if (epoll_ctl(dng_epfd, EPOLL_CTL_MOD, fd, &e) != 0) epoll_ctl(dng_epfd, EPOLL_CTL_ADD, fd, &e);
+    sl->armed = true;
+}
+static void dng_net_poll(int64_t wait_ms) {
+    struct epoll_event evs[256];
+    int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
+    int n = epoll_wait(dng_epfd, evs, 256, t);
+    if (n <= 0) return; /* timeout, EINTR or error: the loop turns again */
+    for (int i = 0; i < n; i++) { /* any event (even error/hangup) lets the task retry its call */
+        int fd = evs[i].data.fd;
+        if (fd < 0 || fd >= dng_capslots) continue;
+        dng_slot* sl = &dng_slots[fd];
+        sl->armed = false;
+        uint32_t ev = evs[i].events, bad = EPOLLERR | EPOLLHUP;
+        if (ev & (EPOLLIN | bad)) dng_slot_wake(&sl->r);
+        if (ev & (EPOLLOUT | bad)) dng_slot_wake(&sl->w);
+        if (sl->r || sl->w) dng_slot_arm(fd, sl);
+    }
+}
+static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+    dng_chan* c = dng_chan_new(8, NULL);
+    dng_chan* tx = c;
+    if (fd < 0 || fd > 0x3fffffff) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+    if (dng_epfd < 0) {
+        dng_epfd = epoll_create1(EPOLL_CLOEXEC);
+        if (dng_epfd < 0) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+    }
+    if (fd >= dng_capslots) {
+        int64_t cap = dng_capslots ? dng_capslots : 64;
+        while (cap <= fd) cap *= 2;
+        dng_slots = (dng_slot*)realloc(dng_slots, (size_t)cap * sizeof(dng_slot)); /* process-lifetime state */
+        if (!dng_slots) dng_panic_oom();
+        memset(dng_slots + dng_capslots, 0, (size_t)(cap - dng_capslots) * sizeof(dng_slot));
+        dng_capslots = cap;
+    }
+    dng_slot* sl = &dng_slots[fd];
+    dng_chan** mine = ev ? &sl->w : &sl->r;
+    dng_slot_wake(mine); /* a previous waiter in this direction retries */
+    *mine = tx;
+    dng_nwaiters++;
+    dng_slot_arm((int)fd, sl);
+    return c;
+}
 #else
 static struct pollfd* dng_pfds;
 static int64_t dng_cappfds;
@@ -3028,7 +3093,15 @@ static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, 
 }
 static void dng_net_close(int64_t fd) {
     if (fd < 0) return;
-#ifndef _WIN32
+#if defined(__linux__)
+    if (dng_epfd >= 0 && fd < dng_capslots) { /* tasks waiting on this fd wake up and see the error on retry */
+        dng_slot* sl = &dng_slots[fd];
+        epoll_ctl(dng_epfd, EPOLL_CTL_DEL, (int)fd, NULL);
+        sl->armed = false;
+        dng_slot_wake(&sl->r);
+        dng_slot_wake(&sl->w);
+    }
+#elif !defined(_WIN32)
     int64_t k = 0; /* tasks waiting on this fd wake up and see the error on retry */
     for (int64_t i = 0; i < dng_nwaiters; i++) {
         if (dng_waiters[i].fd == fd) {

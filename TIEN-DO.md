@@ -3,7 +3,7 @@
 Cập nhật 16/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (16/12/2026, Windows tại máy, nhánh `feedback/chatgpt`, trên `7e76d9a` + các commit sau): `cargo test --workspace --no-fail-fast` 485/485, `tests/run_all.sh` 558/558 (clippy chưa chạy lại ở lần đo này; lần trước 14/12 sạch). Linux chưa kiểm lại sau sửa R-01/R-03 (commit `2d2fb0e`). `scripts/check_sanitize.sh target/debug/dng` (UBSan + đếm cấp phát) 177/177.
+Đo lần cuối (16/12/2026, nhánh `feedback/chatgpt`): Windows `cargo test --workspace --no-fail-fast` 487/487, `tests/run_all.sh` 558/558, clippy `-D warnings` và `fmt --check` sạch. Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 481/481, `run_all.sh` 444/444. `cargo audit` sạch (một ngoại lệ có lý do trong `.cargo/audit.toml`). `scripts/check_sanitize.sh` (UBSan) chưa chạy lại sau các thay đổi runtime 16/12 (lần trước 14/12: 177/177).
 `examples/raylib_game`: build trên windows-x64 được kiểm bằng test tự động (`crates/dng/tests/milestones.rs`, bỏ qua khi thiếu zig hoặc cache raylib); chạy thật 120 khung hình rồi thoát mã 0 (`DNG_DEMO_FRAMES=120`) chỉ kiểm khi bật `DNG_TEST_GUI=1` (mở cửa sổ; đã chạy tay đạt 07/12/2026). Người chơi vẫn cần thử bằng tay (phím, va chạm).
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
@@ -65,7 +65,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **07/12/2026 (trả nợ giai đoạn 6):** release windows-x64 link bằng linker PE riêng (helper gộp vào module LLVM của chương trình bằng `-mlink-builtin-bitcode`, một object native; zig chỉ còn biên dịch LLVM); linker PE có section GC (exe hello release ~13 KB, trước ~74 KB); dict lấy chỉ số từ bit cao của hash (dictcount 1,6× → 1,18× C viết tay). Bench release (`bench/run.sh`, best-of-15, Dungeon/C viết tay): dictcount 1,18×, fib 1,45×, nbody 1,00×, sieve 1,16×, strbuild 1,06×.
 - **14/12/2026:** email báo lỗi bảo mật đã điền vào `SECURITY.md` (S20); khóa ký phát hành đã được sao lưu ngoại tuyến.
 - **07–12/12/2026 (sau MVP giai đoạn 6):** `std.bin` ghi số nguyên `put_*` (u8…u64, i8…i64, LE/BE; việc p7 t01 do Qwen viết, đã review); biểu thức `if` (`let x = if c: a else: b`, kiểm kiểu và move giữa các nhánh; test `b73_pass_if_expr`, `fail/if_expr_*`); `std.json` thêm `get`/`at`/`as_str`/`as_num`/`as_bool`/`obj` (test 96); `io.flush()`; khóa cache helper C không còn chứa đường dẫn tuyệt đối của project (N3); thêm giai đoạn 7 Backend web vào lộ trình (F29), dời Server game sang giai đoạn 8; `other-request/` ghi góp ý từ dng-code.
-- **16/12/2026:** method `str` mới `strip_prefix`, `strip_suffix`, `count` (test `std_str_strip_count`); kế hoạch liên thông Rust/C++/Python: [docs/KE-HOACH-LIEN-THONG-RUST-CPP.md](docs/KE-HOACH-LIEN-THONG-RUST-CPP.md) (F13, S9; chưa có code).
+- **16/12/2026 (xử lý góp ý audit, `docs/audit/RISK_REGISTER.md`):** R-02 tràn ngăn xếp thread chính dưới musl lại là panic + exit 101; R-05 `std.net` Linux dùng epoll (2000 socket rảnh: 172 ms so với 1093 ms); R-12/R-13/R-15/R-16, R-09 (`cargo audit` trong CI, `serde_json` 1.0.157), tài liệu và CHANGELOG/CONTRIBUTING. Còn mở: R-04 (CI tự động), R-07, R-10 (TLS POSIX), R-11 (fuzz/TSan), tag phát hành. Method `str` mới `strip_prefix`, `strip_suffix`, `count` (test `std_str_strip_count`); kế hoạch liên thông Rust/C++/Python: [docs/KE-HOACH-LIEN-THONG-RUST-CPP.md](docs/KE-HOACH-LIEN-THONG-RUST-CPP.md) (F13, S9; chưa có code).
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -106,7 +106,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | LSP | Phân tích lại cả project mỗi lần tìm tham chiếu/đổi tên (chưa cache); method qua bound generic không có tham chiếu/gợi ý; chưa đổi tên module/alias `import`; kiểm "tên đã có" thận trọng; chưa inlay hint | 6 |
 | An toàn bộ nhớ | `let x = first(v)` khóa `v` tới hết khối (chặt hơn NLL của Rust); chưa ASan/TSan/fuzz (không có trên Windows: zig không link ASan, gcc WinLibs không có libasan) | Khi có Linux |
 | Runtime (audit) | `dng_net_read` biến ký tự UTF-8 bị cắt giữa hai gói TCP thành U+FFFD; `dng_dremove` O(n) mỗi lần xóa; seed hash cố định (HashDoS) | 6 |
-| Linux | Build có gói phụ thuộc không tái lập khi đổi thư mục trên Linux (test `reproducible_with_a_dep_and_panic_location_is_package_relative` hỏng trên CI Linux, đạt trên Windows) | Khi quay lại Linux |
+| Linux | Đã kiểm lại 16/12 trên WSL2: toàn bộ test đạt (kể cả test tái lập có gói phụ thuộc). Chưa có CI tự động nên Linux chỉ được kiểm khi chạy tay | Khi có phút Actions |
 | CI | Chạy tay (hết phút Actions); kiểm chứng tại máy, chỉ Windows | Khi có phút |
 
 **Giai đoạn 6 — nợ từ MVP (07/12/2026)**

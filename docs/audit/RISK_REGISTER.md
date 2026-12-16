@@ -140,3 +140,26 @@ Tóm tắt:
 ## Vấn đề đã biết từ `TIEN-DO.md`, **không kiểm lại** trong đợt này (NOT_VERIFIED)
 
 Giới hạn async (chưa dùng chung với `std.thread`, task tách rời bị bỏ), TLS/UDP/DNS bất đồng bộ, `[c-deps]` trong gói, registry (`dng publish`, chữ ký chỉ mục), LSP phân tích lại toàn project mỗi lần tìm tham chiếu, `dng_net_read` cắt UTF-8 giữa hai gói TCP, `dng_dremove` O(n), seed hash cố định (HashDoS), `std.process` thừa kế handle trên Windows, Python 3.8–3.13 chưa thử, WASI chưa chạy runtime thật. Giữ nguyên trong danh sách nợ giai đoạn sau.
+
+## Cập nhật trạng thái (16/12/2026)
+
+| ID | Trạng thái |
+|---|---|
+| R-01 | ĐÃ SỬA (2d2fb0e, 3aea0cc) |
+| R-02 | ĐÃ SỬA (musl: giới hạn ngăn xếp lấy từ RLIMIT_STACK; WSL: 3 chương trình tràn ngăn xếp exit 101) |
+| R-03 | ĐÃ SỬA (2d2fb0e) |
+| R-04 | MỞ (chưa có phút Actions; đã thêm permissions + ghim SHA + job audit) |
+| R-05 | ĐÃ SỬA phần Linux (epoll; 2000 socket rảnh 172 ms so với 1093 ms); macOS còn poll |
+| R-06 | ĐÃ SỬA một phần (project_root không cần node; dòng SKIPPED: đếm được) |
+| R-07 | MỞ |
+| R-08 | ĐÃ SỬA một phần (CHANGELOG, CONTRIBUTING; chưa gắn tag) |
+| R-09 | ĐÃ SỬA (cargo audit trong CI; serde_json cập nhật; curve25519-dalek: backend serial) |
+| R-10 | MỞ |
+| R-11 | MỞ (chưa fuzz json/extract, chưa TSan) |
+| R-12 | ĐÃ SỬA |
+| R-13 | ĐÃ SỬA |
+| R-14 | ĐÃ SỬA |
+| R-15 | ĐÃ SỬA |
+| R-16 | ĐÃ SỬA |
+
+Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 481/481, `run_all.sh` 444/444. Windows: `run_all.sh` 558/558.

@@ -9,6 +9,8 @@
 - `docs/KE-HOACH-LIEN-THONG-RUST-CPP.md` (kế hoạch F13/S9, chưa có code).
 
 ### Sửa
+- `std.net` Linux dùng epoll: chi phí mỗi vòng không còn tăng theo số socket rảnh (R-05).
+- Tràn ngăn xếp thread chính dưới musl trả panic + exit 101 thay vì SIGSEGV (R-02).
 - Runtime POSIX: altstack của guard tràn ngăn xếp không còn rò 64 KiB mỗi thread (R-01), được trả lại cả khi thread thoát bằng `pthread_exit`/hủy.
 - `cargo test` biên dịch lại được trên Linux (R-03).
 - `dng emit-c | head` không còn panic, exit 101 (R-13).
