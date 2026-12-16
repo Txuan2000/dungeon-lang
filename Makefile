@@ -1,4 +1,4 @@
-.PHONY: build test lint fmt clean distclean clean-wsl distclean-wsl
+.PHONY: build test lint fmt verify verify-quick clean distclean clean-wsl distclean-wsl
 
 build:
 	cargo build -p dng
@@ -13,6 +13,13 @@ lint:
 
 fmt:
 	cargo fmt --all
+
+# every check on this machine and in WSL, then the list of what is still unchecked (exit 0 only when it is empty)
+verify:
+	bash scripts/verify_all.sh
+
+verify-quick:
+	bash scripts/verify_all.sh --quick
 
 CRATES := dng dng-ast dng-cbind dng-cgen dng-clif dng-fmt dng-front dng-ir dng-jsgen dng-link dng-llvm dng-opt dng-parse
 

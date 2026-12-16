@@ -30,6 +30,10 @@
 ## Làm việc trong repo
 
 - Ngôn ngữ trả lời và tài liệu: tiếng Việt. Thông báo lỗi của compiler cũng bằng tiếng Việt.
+- **Công cụ kiểm chứng đầy đủ: `make verify` (`scripts/verify_all.sh`)**: chạy fmt, clippy, test trên máy này và Linux (WSL), QEMU
+  arm64/riscv64, ASan/UBSan, TSan, game raylib, `cargo audit`, rồi in danh sách mọi thứ **chưa kiểm** (stage bị bỏ qua hoặc không chạy được)
+  và các giới hạn cố hữu (macOS, phần cứng thật, CI GitHub). Chỉ nói "xong, đã kiểm hết" khi nó exit 0; nếu còn UNCHECKED/NOTRUN thì
+  báo đúng danh sách đó cho người dùng, không tóm gọn thành "đã kiểm". `--quick` cho vòng lặp nhanh, `--rounds N` chạy lại stage chưa PASS.
 - Kiểm tra trước khi nói "xong": `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`, `bash tests/run_all.sh target/debug/dng`. Linux kiểm trong WSL (`CARGO_TARGET_DIR=$HOME/dngt`).
 - Sau khi sửa `dng_rt.h` hoặc `crates/dng-front/std/*.dng` phải `cargo build -p dng` trước khi chạy `dng emit-c` (chúng được nhúng).
