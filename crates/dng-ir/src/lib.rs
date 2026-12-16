@@ -12,6 +12,7 @@
 //!   code dereference it (`Builtin::PtrRead/PtrWrite/PtrOffset`).
 //! - Backends do the safety checks that are pure functions of an operation: integer overflow
 //!   and division by zero (S3), list index bounds (S2), string slice bounds, checked casts.
+#![forbid(unsafe_code)]
 
 pub type TypeId = usize; // index into Program::types
 pub type FuncId = usize; // index into Program::funcs

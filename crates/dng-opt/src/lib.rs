@@ -4,6 +4,7 @@
 //! Never done on purpose: folding an op that can panic (overflow, div by zero, bad shift,
 //! out-of-range cast, float->int cast that does not fit), producing inf/NaN/-0.0, removing anything
 //! that calls, allocates, moves or may index out of bounds.
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
 

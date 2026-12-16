@@ -11,6 +11,7 @@
 //!
 //! Every local lives in an entry-block `alloca` (byte arrays for aggregates); LLVM's mem2reg /
 //! SROA turn the scalar ones into registers. No debug backtrace calls (release build).
+#![forbid(unsafe_code)]
 
 use dng_cgen::{Layouts, Wrap, WrapOp};
 use dng_ir::*;

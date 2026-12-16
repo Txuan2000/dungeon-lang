@@ -91,6 +91,20 @@ fn zig_installed() -> bool {
         .unwrap_or(false)
 }
 
+fn libssl_installed() -> bool {
+    [
+        "/usr/lib/x86_64-linux-gnu",
+        "/lib/x86_64-linux-gnu",
+        "/usr/lib64",
+        "/usr/lib",
+    ]
+    .iter()
+    .filter_map(|d| std::fs::read_dir(d).ok())
+    .flatten()
+    .flatten()
+    .any(|e| e.file_name().to_string_lossy().starts_with("libssl.so."))
+}
+
 fn node_installed() -> bool {
     Command::new("node")
         .arg("--version")
@@ -179,7 +193,20 @@ fn serve(cfg: Arc<rustls::ServerConfig>, tcp: TcpStream, counter: Arc<AtomicUsiz
     while matches!(tls.read(&mut sink), Ok(n) if n > 0) {}
 }
 
+/// Linux builds that get TLS (glibc target: libssl is opened with dlopen; static musl has none).
 fn build(dir: &Path, name: &str, release: bool, backend: Option<&str>, js: bool) -> PathBuf {
+    let target = cfg!(target_os = "linux").then_some("linux-x64-gnu");
+    build_with(dir, name, release, backend, js, target)
+}
+
+fn build_with(
+    dir: &Path,
+    name: &str,
+    release: bool,
+    backend: Option<&str>,
+    js: bool,
+    target: Option<&str>,
+) -> PathBuf {
     let ext = if js {
         ".js"
     } else {
@@ -196,6 +223,9 @@ fn build(dir: &Path, name: &str, release: bool, backend: Option<&str>, js: bool)
         c.args(["--target", "js"]);
     } else if let Some(b) = backend {
         c.args(["--backend", b]);
+        if let Some(t) = target {
+            c.args(["--target", t]);
+        }
     }
     c.arg("-o").arg(&exe);
     if release {
@@ -247,6 +277,9 @@ fn configs() -> Vec<(bool, Option<&'static str>, bool)> {
         v.push((true, Some("llvm"), false)); // LLVM release
         v.push((true, Some("c"), false));
     }
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) && libssl_installed() {
+        v.push((false, Some("c"), false));
+    }
     if node_installed() {
         v.push((false, None, true));
     }
@@ -288,7 +321,10 @@ fn wrong_host_name_is_rejected_and_no_data_is_sent() {
         let exe = build(&dir, "one", release, backend, js);
         let out = run(&dir, &exe, js);
         assert!(
-            out.starts_with("err: lỗi TLS:") && (js || out.contains("tên máy chủ không khớp")),
+            out.starts_with("err: lỗi TLS:")
+                && (js
+                    || out.contains("tên máy chủ không khớp")
+                    || out.contains("hostname mismatch")),
             "{release} {backend:?} js={js}: {out}"
         );
     }
@@ -309,7 +345,8 @@ fn untrusted_ca_is_rejected() {
         let exe = build(&dir, "one", release, backend, js);
         let out = run(&dir, &exe, js);
         assert!(
-            out.starts_with("err: lỗi TLS:") && (js || out.contains("CA lạ")),
+            out.starts_with("err: lỗi TLS:")
+                && (js || out.contains("CA lạ") || out.contains("unable to get local issuer")),
             "{release} {backend:?} js={js}: {out}"
         );
     }
@@ -332,7 +369,7 @@ fn concurrent_clients_in_one_program() {
     }
 }
 
-/// Where C has no TLS library (POSIX) the calls must fail cleanly instead of failing to build.
+/// Where C has no TLS library (static musl) the calls must fail cleanly instead of failing to build.
 #[test]
 fn posix_c_backend_reports_tls_unsupported() {
     if !zig_installed() || cfg!(windows) {
@@ -341,7 +378,7 @@ fn posix_c_backend_reports_tls_unsupported() {
     let ca = make_ca("dng test CA");
     let srv = start_server(&ca);
     let dir = setup("posix", &ca.cert.pem(), &srv.addr, "localhost");
-    let exe = build(&dir, "one", false, Some("c"), false);
+    let exe = build_with(&dir, "one", false, Some("c"), false, None);
     let out = run(&dir, &exe, false);
     assert!(out.contains("TLS chưa hỗ trợ trên nền tảng này"), "{out}");
 }

@@ -1,0 +1,151 @@
+# CLI audit, 2026-12-15T01:11:02+07:00, dng dng 0.1.0-alpha.2 (zig 0.17.1), cwd=temp dir (outside repo)
+
+$ dng --version
+dng 0.1.0-alpha.2 (zig 0.17.1)
+[exit 0]
+
+$ dng help
+dng — trình biên dịch Dungeon
+
+cách dùng:
+  dng run [file.dng] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
+  dng run --target js [file.dng]                    sinh JavaScript rồi chạy bằng node
+  dng build [file.dng] [--release] [--target X] [-o out] [--deny-unsafe]
+  dng build --python [file.dng] ...                 module CPython (.pyd/.so) từ các hàm @export_python
+  dng check [file.dng] [--target X] [--deny-unsafe] chỉ kiểm tra lỗi, không cần zig
+[exit 0]
+
+$ dng targets
+linux-x64      x86_64-linux-musl    os=linux    arch=x86_64
+linux-arm64    aarch64-linux-musl   os=linux    arch=aarch64
+linux-riscv64  riscv64-linux-musl   os=linux    arch=riscv64
+linux-x64-gnu  x86_64-linux-gnu.2.31 os=linux    arch=x86_64
+linux-arm64-gnu aarch64-linux-gnu.2.31 os=linux    arch=aarch64
+windows-x64    x86_64-windows-gnu   os=windows  arch=x86_64  (host)
+windows-arm64  aarch64-windows-gnu  os=windows  arch=aarch64
+macos-x64      x86_64-macos         os=macos    arch=x86_64
+macos-arm64    aarch64-macos        os=macos    arch=aarch64
+wasm32         wasm32-wasi          os=wasi     arch=wasm32
+js             js                   os=none     arch=wasm32
+[exit 0]
+
+$ dng 
+dng — trình biên dịch Dungeon
+
+cách dùng:
+  dng run [file.dng] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
+  dng run --target js [file.dng]                    sinh JavaScript rồi chạy bằng node
+  dng build [file.dng] [--release] [--target X] [-o out] [--deny-unsafe]
+  dng build --python [file.dng] ...                 module CPython (.pyd/.so) từ các hàm @export_python
+  dng check [file.dng] [--target X] [--deny-unsafe] chỉ kiểm tra lỗi, không cần zig
+[exit 2]
+
+$ dng bogus
+lỗi: lệnh không tồn tại: `bogus`
+
+dng — trình biên dịch Dungeon
+
+cách dùng:
+  dng run [file.dng] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
+  dng run --target js [file.dng]                    sinh JavaScript rồi chạy bằng node
+  dng build [file.dng] [--release] [--target X] [-o out] [--deny-unsafe]
+[exit 2]
+
+$ dng new proj1
+đã tạo project `proj1` (cd proj1 && dng run)
+[exit 0]
+
+$ dng check
+[exit 0]
+
+$ dng run
+Xin chào từ proj1!
+[exit 0]
+
+$ dng build -o out1
+đã build: C:\Users\dungl\AppData\Local\Temp\cliaudit.Yt0Q\proj1\out1
+[exit 0]
+/usr/bin/bash: line 28: ./out1.exe: No such file or directory
+
+$ dng build --release -o out2
+đã build: C:\Users\dungl\AppData\Local\Temp\cliaudit.Yt0Q\proj1\out2
+[exit 0]
+/usr/bin/bash: line 28: ./out2.exe: No such file or directory
+
+$ dng emit-c
+#define DNG_BT 1
+/* Dungeon C runtime (embedded by dng-cgen). All symbols are prefixed `dng_`. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1 /* pthread_getattr_np (stack overflow guard); implies _DEFAULT_SOURCE */
+[exit 101]
+
+$ dng test src/t.dng
+test t_ok ... ok
+test t_bad ... LỖI
+    panic: assert_eq thất bại: 2 != 3
+      tại t.dng:7:5
+      trong t_bad (t.dng:7)
+kết quả: 1 đạt, 1 lỗi
+[exit 1]
+
+$ dng fmt --check src/f.dng
+src/f.dng
+[exit 1]
+
+$ dng fmt src/f.dng
+đã định dạng: src/f.dng
+[exit 0]
+
+$ dng fmt --check src/f.dng
+[exit 0]
+
+$ dng check src/bad.dng
+lỗi: kiểu không khớp: cần `int`, nhận `str`
+  --> src/bad.dng:2:18
+  |
+2 |     let x: int = "a"
+  |                  ^^^
+1 lỗi
+[exit 1]
+
+$ dng run src/p.dng
+panic: chỉ số ngoài phạm vi: 10 (độ dài 3)
+  tại p.dng:3:5
+  trong main (p.dng:3)
+[exit 101]
+
+$ dng run --target js src/main.dng
+Xin chào từ proj1!
+[exit 0]
+
+$ dng doc --out docs_out
+docs_out\prelude.md
+docs_out\fs.md
+docs_out\io.md
+[exit 0]
+16
+
+$ dng bindgen h.h
+# binding sinh tự động từ "h.h" bởi zig translate-c 0.17.1 — không sửa tay
+
+@extern("f")
+fn f(x: i32) -> i32
+
+const A: i32 = 1
+[exit 0]
+
+$ dng audit --offline
+audit: không có lỗ hổng (0 gói đã kiểm)
+[exit 0]
+
+$ dng self-update bogus
+lỗi: cách dùng: dng self-update [--check]
+[exit 1]
+
+$ dng add
+lỗi: cách dùng: dng add @chủ/tên[@phiên-bản] | dng add <tên> --path DIR | dng add <tên> --git URL --tag TAG [--index URL]
+[exit 1]
+
+$ dng new
+lỗi: cách dùng: dng new <tên>
+[exit 1]

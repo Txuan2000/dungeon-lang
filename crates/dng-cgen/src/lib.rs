@@ -14,6 +14,7 @@
 //! - C struct (`TypeDef.c_name`) -> `typedef <c_name> dng_t{i}_..;` (header's definition),
 //!   fields by their C names; POD (clone = copy, drop = nothing)
 //! - c_abi funcs call the header symbol directly (no prototype emitted)
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

@@ -1,0 +1,5 @@
+linux_01_build exit=0 secs=39
+linux_02_test exit=101 secs=39
+linux_03_run_all exit=1 secs=72
+linux_04_reproducible exit=0 secs=102
+DONE

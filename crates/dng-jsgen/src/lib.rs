@@ -6,6 +6,7 @@
 //! `Ref(T)` = `{o, k}` (the value lives at `o[k]`). Locals whose whole address is taken
 //! (`Rvalue::Ref(Place::Local)`) are boxed in a cell that is itself such a pointer.
 //! Naming: func `i` -> `f{i}`, local `i` -> `l{i}`, per-type helpers `cl{n}` / `fm{n}`.
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
 use std::collections::{BTreeSet, HashMap, HashSet};

@@ -1,5 +1,6 @@
 //! Shared contract: source map, diagnostics and the Dungeon AST.
 //! Produced by `dng-parse`, consumed by `dng-front`. Do not change without updating DESIGN.md.
+#![forbid(unsafe_code)]
 
 // ---------------------------------------------------------------- sources & spans
 
