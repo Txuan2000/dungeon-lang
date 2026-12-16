@@ -1,0 +1,130 @@
+import c "cases.h" as k
+
+# ---- macro constants (int, negative, float, string) ----
+fn constants():
+    print(k.CASES_MAX)
+    print(k.CASES_NEG)
+    print(k.CASES_PI)
+    print(k.CASES_NAME)
+
+# ---- enums: typedef'd and tagged ----
+fn enums():
+    print(k.COLOR_RED)
+    print(k.COLOR_GREEN)
+    print(k.COLOR_BLUE)
+    print(k.MODE_ON)
+
+@safe
+fn next_color(c: u32) -> u32:
+    unsafe:
+        return k.c_next_color(c)
+
+@safe
+fn mode_value(m: u32) -> int:
+    unsafe:
+        return k.c_mode_value(m).to_int()
+
+# ---- scalar widths ----
+@safe
+fn widths():
+    unsafe:
+        print(k.c_add_u8(200, 100))
+        print(k.c_neg_i16(-300))
+        print(k.c_mul_u32(70000, 70000))
+        print(k.c_big_i64())
+        print(k.c_big_u64())
+        print(k.c_half(5.0))
+        print(k.c_third(1.0))
+        print(k.c_is_even(10))
+        print(k.c_is_even(7))
+        print(k.c_upper(97))
+
+# ---- structs by value, nested ----
+@safe
+fn structs():
+    unsafe:
+        let v = k.c_vec_add(k.Vec2(x=1.0, y=2.0), k.Vec2(x=0.5, y=0.25))
+        print(v.x)
+        print(v.y)
+        let r = k.c_make_rect(1.0, 2.0, 3.0, 4.0, 9)
+        print(r.pos.x)
+        print(r.size.y)
+        print(r.id)
+        print(k.c_rect_area(r))
+
+# ---- strings ----
+@safe
+fn strings():
+    unsafe:
+        print(k.c_greeting().to_str())
+        print(k.c_strlen("Dungeon"))
+        print(k.c_count_char("banana", 97))
+
+# ---- pointers: out params, arrays, null ----
+@safe
+fn pointers():
+    unsafe:
+        var q: list[i32] = [0]
+        var r: list[i32] = [0]
+        k.c_divmod(17, 5, q.as_ptr(), r.as_ptr())
+        print(q[0])
+        print(r[0])
+        var xs: list[i32] = [1, 2, 3, 4]
+        print(k.c_sum_array(xs.as_ptr(), 4))
+        k.c_fill_array(xs.as_ptr(), 4, 7)
+        print(xs)
+        xs[2] = 9
+        let hit = k.c_find(xs.as_ptr(), 4, 9)
+        print(hit.is_null())
+        print(hit.read())
+        let miss = k.c_find(xs.as_ptr(), 4, 42)
+        print(miss.is_null())
+
+# ---- opaque handle: new / use / free ----
+@safe
+fn handle():
+    unsafe:
+        let c = k.c_counter_new(10)
+        k.c_counter_add(c, 5)
+        k.c_counter_add(c, 27)
+        print(k.c_counter_get(c))
+        k.c_counter_free(c)
+
+# ---- callbacks ----
+fn plus(a: i32, b: i32) -> i32:
+    return a + b
+
+fn times(a: i32, b: i32) -> i32:
+    return a * b
+
+@safe
+fn callbacks():
+    unsafe:
+        let xs: list[i32] = [1, 2, 3, 4]
+        print(k.c_fold(xs.as_ptr(), 4, 0, plus))
+        print(k.c_fold(xs.as_ptr(), 4, 1, times))
+        print(k.c_call_op(plus, 6, 7))
+        print(k.c_call_op(times, 6, 7))
+
+# ---- c-deps settings: defines and a second source file ----
+@safe
+fn dep_settings():
+    unsafe:
+        print(k.c_factor())
+        print(k.c_feature_on())
+        print(k.c_from_second_file())
+
+fn main():
+    constants()
+    enums()
+    print(next_color(k.COLOR_RED.to_u32()))
+    print(next_color(k.COLOR_BLUE.to_u32()))
+    print(mode_value(k.MODE_ON.to_u32()))
+    print(mode_value(k.MODE_OFF.to_u32()))
+    widths()
+    structs()
+    strings()
+    pointers()
+    handle()
+    callbacks()
+    dep_settings()

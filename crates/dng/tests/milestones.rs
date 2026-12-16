@@ -115,24 +115,94 @@ fn raylib_game_runs_headless_frames() {
             .unwrap_or("no result line")
             .to_string()
     };
-    assert_eq!(
-        play(&"L".repeat(300)),
-        "score=0 hp=5 px=0 py=210",
-        "left wall"
+    // Expected lines come from a model of `Game.update` (same rules, f32 steps of 3 px per frame) and were checked
+    // against the real game on windows-x64 and linux-x64-gnu. Start: (390, 210), hp 5, 4 coins, 3 monsters.
+    let rep = |c: &str, n: usize| c.repeat(n);
+    let over = format!(
+        "{}{}{}{}{}",
+        rep("R", 19),
+        rep("D", 11),
+        rep("L", 2),
+        rep("DL", 5),
+        rep(".L.L.L", 45)
     );
-    assert_eq!(
-        play(&"U".repeat(300)),
-        "score=0 hp=5 px=390 py=0",
-        "top wall"
+    let win = format!(
+        "{}{}{}{}{}",
+        rep("D", 35),
+        rep("L", 21),
+        rep("R", 120),
+        rep("U", 69),
+        rep("L", 187)
     );
-    assert_eq!(
-        play(&".".repeat(10)),
-        "score=0 hp=5 px=390 py=210",
-        "no keys, no movement"
+    let start = "score=0 hp=5 px=390 py=210 over=false won=false";
+    // where exactly the last hit lands depends on f32 rounding, so game over is checked by state, not position
+    let dead = play(&over);
+    assert!(
+        dead.starts_with("score=0 hp=0 ") && dead.ends_with("over=true won=false"),
+        "game over: {dead}"
     );
-    // 31 frames down (3 px each) and 25 left reach the coin at (320, 330) before any monster does
-    let to_coin = format!("{}{}", "D".repeat(31), "L".repeat(25));
-    assert_eq!(play(&to_coin), "score=10 hp=5 px=315 py=303", "coin");
+    let won = "score=40 hp=4 px=126 py=108 over=false won=true";
+    let cases: Vec<(&str, String, &str)> = vec![
+        (
+            "left wall",
+            rep("L", 300),
+            "score=0 hp=5 px=0 py=210 over=false won=false",
+        ),
+        (
+            "top wall",
+            rep("U", 300),
+            "score=0 hp=5 px=390 py=0 over=false won=false",
+        ),
+        (
+            "bottom wall",
+            rep("D", 300),
+            "score=0 hp=5 px=390 py=422 over=false won=false",
+        ),
+        // the right wall is also where monster 3 turns round: one hit on the way
+        (
+            "right wall",
+            rep("R", 300),
+            "score=0 hp=4 px=772 py=210 over=false won=false",
+        ),
+        ("no keys, no movement", rep(".", 10), start),
+        ("R means nothing while playing", rep("r", 5), start),
+        // 31 frames down (3 px each) and 25 left reach the coin at (320, 330) before any monster does
+        (
+            "coin",
+            format!("{}{}", rep("D", 31), rep("L", 25)),
+            "score=10 hp=5 px=315 py=303 over=false won=false",
+        ),
+        // standing in monster 2's lane: it crosses once and takes one hp, then 1 s of invulnerability
+        (
+            "monster hit",
+            format!("{}{}", rep("D", 14), rep(".", 100)),
+            "score=0 hp=4 px=390 py=252 over=false won=false",
+        ),
+        // following monster 2 closely: a hit every second until hp is 0; the keys after that do nothing
+        ("game over", over.clone(), &dead),
+        (
+            "keys ignored after game over",
+            format!("{over}{}", rep("U", 50)),
+            &dead,
+        ),
+        ("R restarts after game over", format!("{over}r"), start),
+        (
+            "play again after restart",
+            format!("{over}{}{}", rep("rL", 5), rep("L", 5)),
+            "score=0 hp=5 px=360 py=210 over=false won=false",
+        ),
+        // all four coins (one monster hit on the way)
+        ("win", win.clone(), won),
+        (
+            "keys ignored after winning",
+            format!("{win}{}", rep("U", 40)),
+            won,
+        ),
+        ("R restarts after winning", format!("{win}r"), start),
+    ];
+    for (name, keys, want) in cases {
+        assert_eq!(play(&keys), want, "{name}");
+    }
 }
 
 /// git must keep the BOM of the BOM test program (`.gitattributes` has only text normalization).

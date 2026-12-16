@@ -24,7 +24,7 @@ struct Game:
     monsters: list[Monster]
     game_over: bool
     won: bool
-    script: list[char]  # DNG_DEMO_KEYS: một ký tự mỗi khung hình (L R U D, . = không bấm), dt cố định 1/60
+    script: list[char]  # DNG_DEMO_KEYS: một ký tự mỗi khung hình (L R U D, r = phím R, . = không bấm), dt cố định 1/60
     frame: int
 
 @safe
@@ -146,6 +146,12 @@ impl Game:
         if key == rl.KEY_DOWN:
             return c == 'D'
         return false
+    fn restart_pressed(self) -> bool:
+        if self.script.len() == 0:
+            return key_pressed(rl.KEY_R)
+        if self.frame >= self.script.len():
+            return false
+        return self.script[self.frame] == 'r'
     fn step_time(self) -> f32:
         if self.script.len() == 0:
             return frame_time()
@@ -154,8 +160,9 @@ impl Game:
         return rl.Rectangle(x=self.px, y=self.py, width=28.0, height=28.0)
     fn update(inout self):
         if self.game_over or self.won:
-            if key_pressed(rl.KEY_R):
+            if self.restart_pressed():
                 self.reset()
+            self.frame += 1
             return
         let dt = self.step_time()
         if self.hurt_timer > 0.0:
@@ -246,9 +253,10 @@ fn demo_keys() -> list[char]:
 
 fn main():
     init_window(800, 450, "Thoát hầm ngục")
-    set_target_fps(60)
     var game = Game(px=390.0, py=210.0, hp=5, score=0, coins=[], monsters=[], game_over=false, hurt_timer=0.0, won=false, script=demo_keys(), frame=0)
     game.reset()
+    if game.script.len() == 0:
+        set_target_fps(60)  # kịch bản phím chạy hết tốc độ (bước thời gian cố định)
     var limit = demo_frames()
     if game.script.len() > 0 and limit < 0:
         limit = game.script.len()
@@ -260,5 +268,5 @@ fn main():
         if limit >= 0 and frames >= limit:
             break
     if game.script.len() > 0:
-        print(f"score={game.score} hp={game.hp} px={game.px.to_i32()} py={game.py.to_i32()}")
+        print(f"score={game.score} hp={game.hp} px={game.px.to_i32()} py={game.py.to_i32()} over={game.game_over} won={game.won}")
     close_window()

@@ -1,0 +1,6 @@
+# expect-error-line: 5
+# hint: thao tác `cast` trên con trỏ phải nằm trong khối `unsafe:`
+fn main():
+    let p: ptr[i32] = null_ptr[i32]()
+    let q = p.cast[u8]()
+    print(q.is_null())

@@ -1,0 +1,9 @@
+[package]
+name = "ffi_cases"
+version = "0.1.0"
+
+[c-deps.cases]
+path = "csrc"
+include = ["."]
+sources = ["cases.c", "more_cases.c"]
+defines = ["CASES_FACTOR=3", "CASES_ON"]
