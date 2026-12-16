@@ -83,6 +83,10 @@ impl<'g> ProgB<'g> {
                     ir::Ty::Fn(params, ret)
                 }
             }
+            Ty::CFn(ps, r) => ir::Ty::CFn(
+                ps.iter().map(|p| self.ir_ty(p)).collect(),
+                Box::new(self.ir_ty(r)),
+            ),
             Ty::Scope => ir::Ty::Scope,
             Ty::JoinHandle(e) => ir::Ty::JoinHandle(Box::new(self.ir_ty(e))),
             Ty::Sender(e) => ir::Ty::Sender(Box::new(self.ir_ty(e))),
@@ -2093,6 +2097,18 @@ impl<'a, 'g> Lx<'a, 'g> {
                 }
                 self.assign_temp(ty, Rvalue::CallFn(f, ops))
             }
+            CallRes::CallCFn => {
+                let cty = self.ty(callee);
+                let Ty::CFn(ps, _) = &cty else { unreachable!() };
+                let cv = self.expr(callee);
+                let f = self.read(cv, &cty);
+                let mut ops = vec![];
+                for (a, pt) in args.iter().zip(ps) {
+                    let av = self.expr(&a.value);
+                    ops.push(self.read(av, pt)); // C-ABI params are all by value
+                }
+                self.assign_temp(ty, Rvalue::CallCFn(f, ops))
+            }
             CallRes::CallExpr => {
                 let cty = self.ty(callee);
                 let Ty::Clo(ps, _, _) = &cty else {
@@ -2225,6 +2241,10 @@ impl<'a, 'g> Lx<'a, 'g> {
                 if matches!(pty, Ty::Fn(..)) && matches!(at, Ty::Clo(..)) {
                     let o = self.read(v, &at);
                     return self.fn_view(o, &at);
+                }
+                // a ready C function pointer given to a C callback parameter
+                if matches!(pty, Ty::Fn(..)) && matches!(at, Ty::CFn(..)) {
+                    return self.read(v, &at);
                 }
                 self.read(v, &pty)
             }

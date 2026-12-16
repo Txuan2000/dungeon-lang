@@ -513,6 +513,13 @@ impl Gen<'_> {
 
     fn map_ty(&self, t: &str, ctx: Ctx, depth: u32) -> Option<String> {
         let t = t.trim();
+        // a function pointer in a struct field or as a result is a `cfn(..)` value (parameters keep the
+        // callback form `fn(..)`: they are filled with the name of a Dungeon function)
+        if depth <= 16 && matches!(ctx, Ctx::Field | Ctx::Ret) {
+            if let Some(f) = self.fn_ptr(t, 0) {
+                return self.callback(f).map(|s| format!("c{s}"));
+            }
+        }
         if depth > 16 || t.contains("fn (") || t.contains("fn(") {
             return None; // function pointers (or an alias cycle)
         }

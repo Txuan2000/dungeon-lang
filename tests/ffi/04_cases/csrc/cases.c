@@ -35,6 +35,12 @@ void c_counter_free(Counter* c) { free(c); }
 int c_fold(const int* xs, int n, int init, BinOp f) { int acc = init; for (int i = 0; i < n; i++) acc = f(acc, xs[i]); return acc; }
 void c_each(const int* xs, int n, Visit f, void* user) { for (int i = 0; i < n; i++) f(xs[i], user); }
 int c_call_op(BinOp f, int a, int b) { return f(a, b); }
+static int add(int a, int b) { return a + b; }
+static int mul(int a, int b) { return a * b; }
+Ops c_ops(void) { Ops o = { add, mul, 0 }; return o; }
+Ops c_ops_empty(void) { Ops o = { NULL, NULL, 0 }; return o; }
+int c_apply(Ops o, int a, int b) { return (o.add ? o.add(a, b) : 0) + (o.mul ? o.mul(a, b) : 0); }
+BinOp c_pick(int which) { return which == 0 ? add : which == 1 ? mul : NULL; }
 
 Color c_next_color(Color c) { return c == COLOR_RED ? COLOR_GREEN : c == COLOR_GREEN ? COLOR_BLUE : COLOR_RED; }
 int c_mode_value(enum Mode m) { return m == MODE_ON ? 100 : 0; }

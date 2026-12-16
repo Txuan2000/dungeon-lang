@@ -17,6 +17,8 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 | Mảng cố định trong struct, union, hàm varargs | `tests/ffi/03_c_more` |
 | Handle mờ: `new` / dùng / `free` | `04_cases` (`handle`) |
 | Callback hàm thường; callback có `qsort` | `tests/run/55_c_qsort_callback`, `04_cases` (`callbacks`) |
+| Con trỏ hàm C làm giá trị `cfn(..)`: field struct, kết quả hàm, null, dựng từ tên hàm, gán lại field, đưa cho callback, gọi trong `unsafe:`; chạy giống nhau trên C, Cranelift, LLVM release | `04_cases` (`function_pointers`), `tests/run/97_cfn_values`, `dng-cbind::function_pointer_fields_and_results`, `dng-parse::cfn_types` |
+| `cfn`: gọi ngoài `unsafe:`, gán lambda, sai chữ ký đều bị từ chối | `tests/fail/c3_cfn_*` |
 | Hằng macro: số nguyên, âm, thực, chuỗi, ký tự | `04_cases` (`constants`) |
 | Macro là biểu thức số nguyên (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, ngoặc, ép kiểu, macro khác); ngoài phạm vi kiểu thì bỏ qua, không panic | `dng-cbind::macro_expressions`, `small_snapshot`, `04_cases` |
 | Hàm `static inline` trong header (gọi vào bản inline của header) | `small_snapshot`, `04_cases` (`dep_settings`) |
@@ -25,9 +27,6 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 | Header thiếu: lỗi nói rõ tên header | `c_deps_cases::a_missing_header_is_an_error` |
 
 **Chưa nhập được từ header (giới hạn đã biết, kiểm bằng thử):**
-- hàm trả về hoặc nhận struct có con trỏ hàm làm field (`Ops c_ops(void)`); con trỏ hàm làm tham số thì được. Dungeon chỉ có
-  callback là *tên hàm cấp cao nhất*, chưa có giá trị con trỏ hàm dùng được như field, nên cần một thay đổi thiết kế ngôn ngữ,
-  không chỉ trình nhập;
 - macro là biểu thức thực (float) hoặc dùng toán tử so sánh/logic/điều kiện `?:`.
 
 ## F7 — `[c-deps]`

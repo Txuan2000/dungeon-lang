@@ -48,6 +48,7 @@ struct Ints:
 struct Mixed:
     count: i32
     data: array[f32, 4]
+    cb: cfn(i32)
     pts: ptr[Vec2]
     name: ptr[u8]
 

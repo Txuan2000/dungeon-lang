@@ -5,6 +5,7 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- Kiểu `cfn(A, B) -> R`: con trỏ hàm C làm giá trị (field struct C, kết quả hàm C, đối số callback); tạo từ tên hàm, gọi trong `unsafe:`; `import c` nhập field/kết quả con trỏ hàm.
 - `str`: `strip_prefix`, `strip_suffix`, `count`.
 - `docs/KE-HOACH-LIEN-THONG-RUST-CPP.md` (kế hoạch F13/S9, chưa có code).
 

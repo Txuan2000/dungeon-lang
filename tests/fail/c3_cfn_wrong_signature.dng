@@ -1,0 +1,8 @@
+# expect-error-line: 7
+# hint: callback C phải là tên một hàm top-level có kiểu
+fn twice(x: i32) -> i32:
+    return x * 2
+
+fn main():
+    let f: cfn(i32, i32) -> i32 = twice
+    print(f.is_null())

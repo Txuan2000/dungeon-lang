@@ -110,6 +110,35 @@ fn callbacks():
         print(k.c_call_op(plus, 6, 7))
         print(k.c_call_op(times, 6, 7))
 
+# ---- C function pointers as values: struct fields, results, callbacks, calls (unsafe) ----
+@safe
+fn function_pointers():
+    unsafe:
+        let ops = k.c_ops()
+        print(ops.add(6, 7))
+        print(ops.mul(6, 7))
+        print(ops.add.is_null())
+        print(k.c_apply(ops, 3, 4))
+        # a field read from C is a valid callback argument
+        print(k.c_call_op(ops.mul, 5, 5))
+        # built in Dungeon from top-level function names, then used by C
+        let mine = k.Ops(add=plus, mul=times, calls=0)
+        print(k.c_apply(mine, 3, 4))
+        print(mine.add(10, 20))
+        # NULL pointers are visible and C copes with them
+        let none = k.c_ops_empty()
+        print(none.add.is_null())
+        print(none.mul.is_null())
+        print(k.c_apply(none, 3, 4))
+        # a pointer returned by C
+        let p = k.c_pick(1)
+        print(p(8, 9))
+        print(k.c_pick(2).is_null())
+        # reassigning a field
+        var o2 = k.c_ops()
+        o2.add = times
+        print(k.c_apply(o2, 3, 4))
+
 # ---- c-deps settings (defines, a second source file) and static inline functions ----
 @safe
 fn dep_settings():
@@ -135,4 +164,5 @@ fn main():
     pointers()
     handle()
     callbacks()
+    function_pointers()
     dep_settings()

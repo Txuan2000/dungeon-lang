@@ -1202,6 +1202,13 @@ impl Globals {
             Ty::Ptr(e) => format!("ptr[{}]", n(e)),
             Ty::Array(e, k) => format!("array[{}, {k}]", n(e)),
             Ty::Dict(k, v) => format!("dict[{}, {}]", n(k), n(v)),
+            Ty::CFn(ps, r) => {
+                let ps: Vec<String> = ps.iter().map(n).collect();
+                match **r {
+                    Ty::Unit => format!("cfn({})", ps.join(", ")),
+                    _ => format!("cfn({}) -> {}", ps.join(", "), n(r)),
+                }
+            }
             Ty::Fn(ps, r) | Ty::Clo(ps, r, _) => {
                 let ps: Vec<String> = ps.iter().map(n).collect();
                 let send = if matches!(t, Ty::Clo(.., true)) {
@@ -1371,6 +1378,21 @@ impl Globals {
                 Ty::Err
             }
             // outside a plain parameter: an escaping closure value
+            TypeExpr::Fn {
+                params,
+                ret,
+                c: true,
+                ..
+            } => Ty::CFn(
+                params
+                    .iter()
+                    .map(|t| self.resolve_ty(t, mid, gens, diags))
+                    .collect(),
+                Box::new(
+                    ret.as_ref()
+                        .map_or(Ty::Unit, |t| self.resolve_ty(t, mid, gens, diags)),
+                ),
+            ),
             TypeExpr::Fn {
                 params, ret, send, ..
             } => Ty::Clo(
@@ -1721,14 +1743,17 @@ impl Globals {
     ) -> Ty {
         match te {
             // `owned f: fn(..)` and `inout f: fn(..)` hold an escaping closure
-            TypeExpr::Fn { .. } if mode != ParamMode::Borrow => {
+            TypeExpr::Fn { c: false, .. } if mode != ParamMode::Borrow => {
                 self.resolve_ty(te, mid, gens, diags)
             }
+            // a C function pointer is a plain value in every parameter mode
+            TypeExpr::Fn { c: true, .. } => self.resolve_ty(te, mid, gens, diags),
             TypeExpr::Fn {
                 params,
                 ret,
                 send,
                 span,
+                ..
             } => {
                 if *send {
                     diags.push(

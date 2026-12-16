@@ -61,6 +61,13 @@ int c_fold(const int* xs, int n, int init, BinOp f);
 void c_each(const int* xs, int n, Visit f, void* user);
 int c_call_op(BinOp f, int a, int b);
 
+/* function pointers stored in a struct (a vtable): built in C, built in Dungeon, called from both sides */
+typedef struct Ops { BinOp add; BinOp mul; int calls; } Ops;
+Ops c_ops(void);                      /* both pointers set */
+Ops c_ops_empty(void);                /* both pointers NULL */
+int c_apply(Ops o, int a, int b);     /* C calls o.add(a, b) + o.mul(a, b), NULL-safe */
+BinOp c_pick(int which);              /* a function pointer as a result */
+
 /* enums in and out */
 Color c_next_color(Color c);
 int c_mode_value(enum Mode m);

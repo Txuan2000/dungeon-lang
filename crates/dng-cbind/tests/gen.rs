@@ -296,3 +296,31 @@ pub const TRAIL = @as(c_int, 1) @as(c_int, 2);
         assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");
     }
 }
+
+/// A function pointer in a struct field or as a result becomes `cfn(..)`; as a parameter it stays a callback `fn(..)`.
+#[test]
+fn function_pointer_fields_and_results() {
+    let zig = "\
+pub const BinOp = ?*const fn (c_int, c_int) callconv(.c) c_int;
+pub const Visit = ?*const fn (c_int, ?*anyopaque) callconv(.c) void;
+pub const struct_Ops = extern struct {
+    add: BinOp = null,
+    each: Visit = null,
+    calls: c_int = 0,
+};
+pub const Ops = struct_Ops;
+pub extern fn c_ops() Ops;
+pub extern fn c_pick(which: c_int) BinOp;
+pub extern fn c_use(o: Ops, f: BinOp) c_int;
+";
+    let b = gen(zig, "o.h");
+    for want in [
+        "    add: cfn(i32, i32) -> i32\n",
+        "    each: cfn(i32, ptr[u8])\n",
+        "fn c_ops() -> Ops\n",
+        "fn c_pick(which: i32) -> cfn(i32, i32) -> i32\n",
+        "fn c_use(o: Ops, f: fn(i32, i32) -> i32) -> i32\n",
+    ] {
+        assert!(b.dng_src.contains(want), "{want}\n{}", b.dng_src);
+    }
+}
