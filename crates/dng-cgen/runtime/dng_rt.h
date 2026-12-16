@@ -296,12 +296,14 @@ static void dng_so_handler(int sig, siginfo_t* si, void* uc) {
 }
 static __thread char dng_so_altstack[(size_t)64 << 10]; /* static TLS: nothing to free */
 static __thread stack_t dng_so_prev; /* what was registered before ours (a sanitizer's own, or none) */
+static __thread int dng_so_installed; /* ours is registered and dng_so_prev is valid */
 static void dng_stack_guard_thread(void) {
+    if (dng_so_installed) return;
     stack_t ss;
     ss.ss_sp = dng_so_altstack;
     ss.ss_size = sizeof dng_so_altstack;
     ss.ss_flags = 0;
-    sigaltstack(&ss, &dng_so_prev);
+    dng_so_installed = sigaltstack(&ss, &dng_so_prev) == 0; /* on failure the guard is simply off for this thread */
 #if defined(__linux__)
     pthread_attr_t at;
     void* lo = NULL;
@@ -313,8 +315,19 @@ static void dng_stack_guard_thread(void) {
     dng_so_lo = (char*)pthread_get_stackaddr_np(me) - pthread_get_stacksize_np(me); /* addr is the top */
 #endif
 }
-/* worker threads only, just before they exit: a runtime that owns the previous altstack (ASan) unmaps whatever is registered then */
-static void dng_stack_guard_thread_end(void) { sigaltstack(&dng_so_prev, NULL); }
+/* worker threads only, as a pthread cleanup handler (normal return, pthread_exit, cancellation): a runtime that owns the
+   previous altstack (ASan) unmaps whatever is registered when the thread dies, so hand it back; if that fails, disable ours */
+static void dng_stack_guard_thread_end(void* unused) {
+    (void)unused;
+    if (!dng_so_installed) return;
+    dng_so_installed = 0;
+    if (sigaltstack(&dng_so_prev, NULL) != 0) {
+        stack_t off;
+        memset(&off, 0, sizeof off);
+        off.ss_flags = SS_DISABLE;
+        sigaltstack(&off, NULL);
+    }
+}
 static void dng_stack_guard_init(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -327,7 +340,7 @@ static void dng_stack_guard_init(void) {
 }
 #else
 static void dng_stack_guard_thread(void) {}
-static void dng_stack_guard_thread_end(void) {}
+static void dng_stack_guard_thread_end(void* unused) { (void)unused; }
 static void dng_stack_guard_init(void) {}
 #endif
 static _Noreturn DNG_COLD void dng_panic_overflow(const char* L) { dng_panic_cstr_at(L, "tràn số nguyên"); }
@@ -1056,7 +1069,14 @@ static DWORD WINAPI dng_thread_main(LPVOID t) { dng_in_thread = true; dng_stack_
 static bool dng_os_start(dng_thread* t) { t->os = CreateThread(NULL, 0, dng_thread_main, t, 0, NULL); return t->os != NULL; }
 static void dng_os_join(dng_thread* t) { WaitForSingleObject(t->os, INFINITE); CloseHandle(t->os); }
 #else
-static void* dng_thread_main(void* t) { dng_in_thread = true; dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); dng_stack_guard_thread_end(); return NULL; }
+static void* dng_thread_main(void* t) {
+    dng_in_thread = true;
+    dng_stack_guard_thread();
+    pthread_cleanup_push(dng_stack_guard_thread_end, NULL);
+    ((dng_thread*)t)->run((dng_thread*)t);
+    pthread_cleanup_pop(1);
+    return NULL;
+}
 static bool dng_os_start(dng_thread* t) {
     pthread_attr_t a;
     pthread_attr_init(&a);
