@@ -9,6 +9,7 @@
 - `docs/KE-HOACH-LIEN-THONG-RUST-CPP.md` (kế hoạch F13/S9, chưa có code).
 
 ### Sửa
+- `examples/raylib_game` chạy thật trên Linux (X11); `DNG_DEMO_KEYS` cho kiểm thử phím; `dng add raylib` có bảng Linux.
 - `std.net` TLS client trên Linux glibc và macOS: nạp OpenSSL 1.1+/3 bằng `dlopen` (R-10). Linux musl tĩnh và wasm vẫn trả `Err`; dùng `--target linux-x64-gnu`.
 - `scripts/check_qemu.sh` (cả bộ `tests/run` dưới QEMU arm64/riscv64) và `scripts/check_tsan.sh` (R-07, R-11); test đột biến cho `std.json` và giải nén tar/zip.
 - `std.net` Linux dùng epoll: chi phí mỗi vòng không còn tăng theo số socket rảnh (R-05).

@@ -797,7 +797,7 @@ pub fn lock_dep(root: &Path, dep: &CDep) -> Result<(), String> {
 pub const CATALOG: &[(&str, &str)] = &[
     (
         "raylib",
-        r#"# raylib 5.5, bản desktop (GLFW). Đã build thử bằng zig cc trên windows-x64.
+        r#"# raylib 5.5, bản desktop (GLFW). Đã build và chạy thật trên windows-x64 và linux-x64-gnu (X11).
 [c-deps.raylib]
 url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
 sha256 = "aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e"
@@ -816,6 +816,17 @@ defines = ["PLATFORM_DESKTOP", "GRAPHICS_API_OPENGL_33", "_GNU_SOURCE", "GL_SILE
 [c-deps.raylib.windows]
 sources = ["src/rglfw.c"]
 libs = ["opengl32", "gdi32", "winmm"]
+
+# Linux (X11): rglfw.c dùng header X11/GL của máy host nên cần `[host-deps]` và target glibc:
+#   dng build --target linux-x64-gnu     (chạy trên chính máy Linux đó, vd. WSL; không cross-compile được)
+[c-deps.raylib.linux]
+sources = ["src/rglfw.c"]
+defines = ["_GLFW_X11"]
+
+[host-deps.linux]
+system = ["x11", "xrandr", "xi", "xinerama", "xcursor", "gl", "m", "dl", "pthread", "rt"]
+include = ["/usr/include"]
+lib_dirs = ["/usr/lib/x86_64-linux-gnu"]
 "#,
     ),
     (
