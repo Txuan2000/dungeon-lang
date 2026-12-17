@@ -81,7 +81,6 @@ fn small_snapshot() {
             "set_vcb: kiểu không ánh xạ được: `VCallback`",
             "pair_cb: kiểu không ánh xạ được: `?*const fn (v: Vec2, p: [*c]Vec2, x: c_longdouble) callconv(.c) void`",
             "SQ: macro hàm",
-            "BIGU: hằng/macro không dịch được",
             "as: tên trùng từ khóa Dungeon",
         ]
     );
@@ -287,6 +286,11 @@ pub const LOOP2 = LOOP1 + @as(c_int, 1);
 pub const TRAIL = @as(c_int, 1) @as(c_int, 2);
 pub const MIXED = -@as(c_int, 4) / @as(c_uint, 2);
 pub const NOCOMMA = @as(c_int);
+pub const WRAP = (@as(c_uint, 0x1F) << @as(c_int, 28)) >> @as(c_int, 28);
+pub const HALF = __helpers.div(@as(c_int, 7), @as(c_int, 2));
+pub const REM = __helpers.rem(@as(c_int, 7), @as(c_int, 4));
+pub const BIG = __helpers.promoteIntLiteral(c_int, 0x7FFFFFFF, .hex);
+pub const DEEP = ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((@as(c_int, 1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
 ";
     let b = gen(zig, "m.h");
     for want in [
@@ -297,11 +301,15 @@ pub const NOCOMMA = @as(c_int);
         "const E: i32 = 3\n",
         "const F: u32 = 65535\n",
         "const G: i32 = 10\n",
+        "const HALF: i32 = 3\n",
+        "const REM: i32 = 3\n",
+        "const BIG: i32 = 2147483647\n",
     ] {
         assert!(b.dng_src.contains(want), "{want}\n{}", b.dng_src);
     }
     for gone in [
-        "WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL", "MIXED", "NOCOMMA",
+        "WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL", "MIXED", "NOCOMMA", "WRAP",
+        "DEEP",
     ] {
         assert!(!b.dng_src.contains(&format!("const {gone}:")), "{gone}");
         assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");

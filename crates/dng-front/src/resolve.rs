@@ -1383,16 +1383,47 @@ impl Globals {
                 ret,
                 c: true,
                 ..
-            } => Ty::CFn(
-                params
+            } => {
+                // a C function pointer's parameters and result are C types (DESIGN.md: "A/R là kiểu C")
+                let c_ok = |t: &Ty| match t {
+                    Ty::Adt(a, _) => self.adts[*a].c_name.is_some() && !self.adts[*a].opaque,
+                    t => matches!(
+                        t,
+                        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_) | Ty::CFn(..) | Ty::Err
+                    ),
+                };
+                let check = |te: &TypeExpr, t: Ty, diags: &mut Vec<Diag>| {
+                    if c_ok(&t) {
+                        return t;
+                    }
+                    diags.push(
+                        Diag::error(
+                            te.span(),
+                            format!(
+                                "`cfn(..)`: `{}` không phải kiểu C; tham số và kết quả chỉ là số, bool, `ptr`, struct C hoặc `cfn`",
+                                self.ty_name_g(&t, gens)
+                            ),
+                        )
+                        .help("dữ liệu Dungeon (str, list, struct thường, kiểu generic) không đi qua con trỏ hàm C được"),
+                    );
+                    Ty::Err
+                };
+                let ps = params
                     .iter()
-                    .map(|t| self.resolve_ty(t, mid, gens, diags))
-                    .collect(),
-                Box::new(
-                    ret.as_ref()
-                        .map_or(Ty::Unit, |t| self.resolve_ty(t, mid, gens, diags)),
-                ),
-            ),
+                    .map(|t| {
+                        let r = self.resolve_ty(t, mid, gens, diags);
+                        check(t, r, diags)
+                    })
+                    .collect();
+                let r = match ret {
+                    None => Ty::Unit,
+                    Some(t) => match self.resolve_ty(t, mid, gens, diags) {
+                        Ty::Unit => Ty::Unit,
+                        r => check(t, r, diags),
+                    },
+                };
+                Ty::CFn(ps, Box::new(r))
+            }
             TypeExpr::Fn {
                 params, ret, send, ..
             } => Ty::Clo(

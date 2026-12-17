@@ -40,6 +40,14 @@ fn host_target() -> Option<&'static str> {
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64"))
         && Path::new("/usr/include/X11/Xlib.h").exists()
         && Path::new("/usr/include/GL/gl.h").exists()
+        && [
+            "X11/extensions/Xrandr.h",
+            "X11/extensions/Xinerama.h",
+            "X11/extensions/XInput2.h",
+            "X11/Xcursor/Xcursor.h",
+        ]
+        .iter()
+        .all(|h| Path::new("/usr/include").join(h).exists())
     {
         Some("linux-x64-gnu")
     } else {

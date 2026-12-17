@@ -203,6 +203,7 @@ const NAME: str = "abc"
 const ORIGIN: Vec2 = Vec2(x=1.0, y=2.0)
 const ORIGIN2: Vec2 = Vec2(x=3.0, y=-4.5)
 const HEXV: i32 = 255
+const BIGU: u32 = 4000000000
 const M_MASK: u32 = 255
 const M_SHIFT: i32 = 16
 const M_SUM: i32 = 7

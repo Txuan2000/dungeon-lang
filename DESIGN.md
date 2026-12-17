@@ -610,8 +610,9 @@ nằm trong `unsafe:` như giai đoạn 3.
 - Kiểu mới `cfn(A, B) -> R` (bỏ `-> R` khi void): con trỏ hàm C, chỉ là địa chỉ mã (không có môi trường nên không
   phải closure), Copy, có thể null (`f.is_null()`, không cần `unsafe`). `A`/`R` là kiểu C: số, bool, `ptr`, struct C,
   `cfn`. Khác `fn(..)`: `fn` là closure/callback mượn, không lưu được vào struct C.
-- **Tạo** (an toàn): từ tên hàm top-level không generic có đúng chữ ký, tham số mượn, kiểu C — ở bất kỳ chỗ nào kiểu
-  mong đợi là `cfn` (`let f: cfn(i32) -> i32 = twice`, gán, đối số, field khi dựng struct C). Lambda/closure/chữ ký sai →
+- **Tạo** (an toàn): từ tên hàm top-level không generic có đúng chữ ký, tham số mượn, kiểu C — ở các chỗ đã biết kiểu
+  mong đợi là `cfn` (`let f: cfn(i32) -> i32 = twice`, gán, đối số, field khi dựng struct C, `return`); chưa có trong
+  phần tử của literal list/tuple (viết từng `let` rồi đưa vào). Lambda/closure/chữ ký sai →
   lỗi ``callback C phải là tên một hàm top-level có kiểu `cfn(..)` ``. Hoặc đọc từ field struct C / kết quả hàm C.
 - **Dùng**: truyền cho tham số callback `fn(..)` của hàm C (cùng chữ ký), lưu, so null. **Gọi** `f(a, b)` /
   `s.field(a, b)` chỉ trong `unsafe:` (con trỏ có thể null hoặc treo, như `ptr[T]`; S1/S8): lỗi ``gọi con trỏ hàm C

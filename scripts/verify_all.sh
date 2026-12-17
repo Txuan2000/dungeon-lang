@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Chuỗi kiểm chứng đầy đủ: chạy mọi công cụ kiểm tra trên máy này (Windows/macOS/Linux) và, khi máy là Windows, cả Linux qua WSL,
 # rồi gom MỌI thứ "bị bỏ qua / chưa kiểm" thành một danh sách. Chỉ báo xong (exit 0) khi danh sách đó rỗng.
+# Cần bash >= 4 (mảng kết hợp); macOS cài `brew install bash`.
 #
 #   scripts/verify_all.sh [--quick] [--no-gui] [--only a,b] [--skip a,b] [--rounds N] [--list]
 #
@@ -15,6 +16,7 @@
 # Exit: 0 = mọi stage PASS, không UNCHECKED/NOTRUN; 1 = có FAIL; 2 = không FAIL nhưng còn UNCHECKED/NOTRUN.
 # Luôn in thêm danh sách "giới hạn cố hữu" (macOS, arm64 thật, CI GitHub...): việc cần máy khác, không tự làm được ở đây.
 # Log từng stage: $VERIFY_OUT (mặc định: thư mục tạm của mktemp). Không xóa gì ngoài thư mục đó.
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "verify_all.sh cần bash >= 4 (đang $BASH_VERSION)" >&2; exit 64; }
 set -u
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"

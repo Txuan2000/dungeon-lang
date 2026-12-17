@@ -829,6 +829,7 @@ fn eval_int(
         ty: Option<String>,
         uns: bool,
         neg: bool,
+        nest: u32,
         look: &'a dyn Fn(&str) -> Option<String>,
         depth: u32,
     }
@@ -879,6 +880,12 @@ fn eval_int(
                             _ => l | r,
                         };
                         self.neg |= l < 0;
+                        // C wraps an unsigned result; that is not modelled, so such an expression is rejected
+                        if let Some(b) = self.ty.as_deref().and_then(unsigned_bits) {
+                            if l < 0 || l >> b != 0 {
+                                return None;
+                            }
+                        }
                         continue 'outer;
                     }
                 }
@@ -904,6 +911,17 @@ fn eval_int(
             self.level(&["*", "/", "%"], Self::unary)
         }
         fn unary(&mut self) -> Option<i128> {
+            // every nesting (parentheses, casts, unary operators) goes through here: bound the recursion
+            self.nest += 1;
+            let r = if self.nest > 64 {
+                None
+            } else {
+                self.unary_inner()
+            };
+            self.nest -= 1;
+            r
+        }
+        fn unary_inner(&mut self) -> Option<i128> {
             if self.eat("-") {
                 let v = self.unary()?.checked_neg()?;
                 self.neg |= v < 0;
@@ -914,7 +932,7 @@ fn eval_int(
             }
             self.atom()
         }
-        fn typed(&mut self) -> Option<i128> {
+        fn typed(&mut self, promote: bool) -> Option<i128> {
             // `T, expr)`: remember the first type
             let start = self.i;
             let mut depth = 0;
@@ -938,15 +956,42 @@ fn eval_int(
             }
             self.i += 1; // the comma
             let v = self.or()?;
+            if promote {
+                // `promoteIntLiteral(T, n, .hex)`: the radix tag does not change the value
+                self.eat(",").then_some(())?;
+                self.eat(".").then_some(())?;
+                while self.b.get(self.i).is_some_and(u8::is_ascii_alphabetic) {
+                    self.i += 1;
+                }
+            }
             self.eat(")").then_some(v)
         }
         fn atom(&mut self) -> Option<i128> {
             self.ws();
             if self.eat("@as(") {
-                return self.typed();
+                return self.typed(false);
+            }
+            if self.eat("__helpers.promoteIntLiteral(") {
+                return self.typed(true);
+            }
+            // translate-c writes `/` and `%` of macros as helper calls (C truncating semantics)
+            for (head, div) in [("__helpers.div(", true), ("__helpers.rem(", false)] {
+                if self.eat(head) {
+                    let a = self.or()?;
+                    self.eat(",").then_some(())?;
+                    let b = self.or()?;
+                    self.eat(")").then_some(())?;
+                    let v = if div {
+                        a.checked_div(b)?
+                    } else {
+                        a.checked_rem(b)?
+                    };
+                    self.neg |= v < 0;
+                    return Some(v);
+                }
             }
             if self.eat("__helpers.cast(") {
-                return self.typed();
+                return self.typed(false);
             }
             if self.eat("(") {
                 let v = self.or()?;
@@ -1021,12 +1066,24 @@ fn eval_int(
         ty: None,
         uns: false,
         neg: false,
+        nest: 0,
         look: lookup,
         depth,
     };
     let v = p.or()?;
     p.ws();
     (p.i == p.b.len() && !(p.uns && (p.neg || v < 0))).then_some((p.ty, v))
+}
+
+/// Width of an unsigned integer type name (`c_ulong`/`usize`: the wider 64, so only an overflow of both is caught).
+fn unsigned_bits(t: &str) -> Option<u32> {
+    match t {
+        "c_uchar" | "u8" => Some(8),
+        "c_ushort" | "u16" => Some(16),
+        "c_uint" | "u32" => Some(32),
+        t if is_unsigned_ty(t) => Some(64),
+        _ => None,
+    }
 }
 
 fn is_unsigned_ty(t: &str) -> bool {

@@ -20,7 +20,7 @@
 
 - Tính năng mới đụng tới con trỏ, FFI, thread, bộ nhớ: viết trong đầu bài toán "ngoài `unsafe:` có thể gây UB không?" trước khi code, và
   ghi câu trả lời vào `DESIGN.md`. Phải có test `tests/fail/` chứng minh thao tác nguy hiểm bị chặn ngoài `unsafe:`.
-- Mỗi thay đổi runtime C (`crates/dng-cgen/runtime/dng_rt.h`) phải chạy lại ASan+UBSan (`scripts/check_sanitize.sh` hoặc vòng lặp trong
+- Mỗi thay đổi runtime C (`crates/dng-cgen/runtime/dng_rt.h`) phải chạy lại ASan+UBSan+LSan (`scripts/check_asan.sh`; `scripts/check_sanitize.sh` chỉ có UBSan, hoặc vòng lặp trong
   job `sanitize` của CI) và TSan (`scripts/check_tsan.sh`) nếu có thread.
 - Crate Rust: `#![forbid(unsafe_code)]` trừ `crates/dng/src/toolchain.rs` (cần `unsafe` cho Win32). Không thêm `unsafe` Rust ở nơi khác.
 - Quyết định đã có theo tinh thần này: con trỏ C `ptr[T]` chỉ dereference trong `unsafe:`; `cfn(..)` (con trỏ hàm C) chỉ **gọi** trong
