@@ -2003,13 +2003,23 @@ static PyObject* dng_pyout_$K(const $C* v) {
             }
             Rvalue::CallCFn(c, args) => {
                 let (c, t) = self.operand_val(f, c);
-                let Ty::CFn(ps, ret) = t else {
+                let Ty::CFn(ps, rt) = t else {
                     panic!("dng-cgen: CallCFn on {t:?}")
                 };
                 let ps: Vec<String> = ps.iter().map(|p| self.cty(p)).collect();
-                let ret = self.cty(&ret);
+                let ret = self.cty(&rt);
                 let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
-                format!("(({ret}(*)({}))({c}))({})", ps.join(", "), a.join(", "))
+                // like `c_call`: a panic in a Dungeon callback reached through this pointer is parked by its
+                // wrapper (it returns zero); `dng_cabi_out` re-raises it here instead of losing it
+                let call = format!("(({ret}(*)({}))({c}))({})", ps.join(", "), a.join(", "));
+                let _ = write!(pre, "dng_cabi_in(); ");
+                if matches!(*rt, Ty::Unit | Ty::Never) {
+                    let _ = write!(pre, "{call}; dng_cabi_out(); ");
+                    return "0".into();
+                }
+                let r = self.fresh();
+                let _ = write!(pre, "{ret} {r} = {call}; dng_cabi_out(); ");
+                r
             }
             Rvalue::CloView(c) => {
                 let (c, _) = self.operand_val(f, c);

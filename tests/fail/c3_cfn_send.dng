@@ -1,0 +1,14 @@
+# expect-error-line: 13
+# hint: không thỏa `Send`
+import std.thread
+
+fn twice(x: i32) -> i32:
+    return x * 2
+
+struct Ops:
+    f: cfn(i32) -> i32
+
+fn main():
+    let o = Ops(f=twice)
+    let (tx, rx) = thread.channel[Ops]()
+    tx.send(o)

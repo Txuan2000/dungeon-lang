@@ -1162,35 +1162,86 @@ fn project_headers(
     Ok((idents, statics, toolchain::hex(&h.finalize())))
 }
 
-/// Names of functions declared `static` (`static inline int f(...)`). shortcut: a token scan, not a C parser:
-/// a `static` inside a comment can add a name; the effect is only that a body function is bound.
+/// Names of functions declared `static` (`static inline int f(...)`). shortcut: a token scan, not a C parser
+/// (comments are stripped, strings are not): a `static` in a string literal can add a name, and then a plain
+/// `inline` function of that name is bound and fails at link time; raise it if headers do that.
 fn static_fns(src: &str, out: &mut HashSet<String>) {
-    let mut rest = src;
+    let src = strip_c_comments(src);
+    let mut rest = src.as_str();
     while let Some(i) = rest.find("static") {
         let (before, after) = rest.split_at(i);
         let after = &after[6..];
         let word_start = !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
         let word_end = !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
         if word_start && word_end {
-            if let Some(end) = after.find(['(', ';', '{', '=']) {
-                if after[end..].starts_with('(') {
-                    let name: String = after[..end]
-                        .trim_end()
-                        .chars()
-                        .rev()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect();
-                    if !name.is_empty() {
-                        out.insert(name);
-                    }
-                }
+            if let Some(name) = fn_name_after(after) {
+                out.insert(name);
             }
         }
         rest = after;
     }
+}
+
+/// The function name in `<specifiers> name(` : the last identifier before the first `(` that does not belong to
+/// `__attribute__((..))`/`__declspec(..)`; `None` for a variable (`;`, `{`, `=` first).
+fn fn_name_after(decl: &str) -> Option<String> {
+    let mut s = decl;
+    loop {
+        let end = s.find(['(', ';', '{', '='])?;
+        if !s[end..].starts_with('(') {
+            return None;
+        }
+        let name: String = s[..end]
+            .trim_end()
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if name == "__attribute__" || name == "__declspec" {
+            // skip the balanced parentheses of the attribute
+            let mut depth = 0;
+            let mut stop = None;
+            for (k, c) in s[end..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            stop = Some(end + k + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            s = &s[stop?..];
+            continue;
+        }
+        return (!name.is_empty()).then_some(name);
+    }
+}
+
+/// `src` without `/* .. */` and `// ..` comments (newlines kept).
+fn strip_c_comments(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find('/') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if let Some(body) = tail.strip_prefix("/*") {
+            rest = body.find("*/").map_or("", |e| &body[e + 2..]);
+        } else if tail.starts_with("//") {
+            rest = tail.find('\n').map_or("", |e| &tail[e..]);
+        } else {
+            out.push('/');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Identifiers of C source text, skipping comments and string/char literals.
@@ -1753,11 +1804,11 @@ mod run_grant_tests {
     fn static_fns_finds_only_static_functions() {
         let mut out = HashSet::new();
         static_fns(
-            "static inline int sq(int x) { return x; }\ninline int plain(int x);\nstatic int counter = 0;\nstatic const char *name(void);\nint static_like(void);\n",
+            "/* static foo(int) is old */ static inline __attribute__((always_inline)) int att(int x) { return x; }\n// static nope(int)\nstatic inline int sq(int x) { return x; }\ninline int plain(int x);\nstatic int counter = 0;\nstatic const char *name(void);\nint static_like(void);\n",
             &mut out,
         );
         let mut got: Vec<_> = out.into_iter().collect();
         got.sort();
-        assert_eq!(got, ["name", "sq"]);
+        assert_eq!(got, ["att", "name", "sq"]);
     }
 }

@@ -632,7 +632,12 @@ impl Gen<'_> {
             Some((t, l, f)) => (t.map(str::to_string), l, f),
             None => {
                 // `(0xF0u | 0x0Fu)`, `1 << 4`, `A + 1`: integer expressions of literals and other macros
-                let (t, v) = eval_int(rhs, &|n| self.aliases.get(n).cloned(), 0)?;
+                let (t, v) = eval_int(
+                    rhs,
+                    &|n| self.aliases.get(n).cloned(),
+                    0,
+                    &std::cell::Cell::new(2000),
+                )?;
                 (t, v.to_string(), false)
             }
         };
@@ -822,6 +827,7 @@ fn eval_int(
     src: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
     depth: u32,
+    budget: &std::cell::Cell<u32>, // macro expansions left for the whole expression (a fan-out of 10^8 must not hang)
 ) -> Option<(Option<String>, i128)> {
     struct P<'a> {
         b: &'a [u8],
@@ -830,6 +836,7 @@ fn eval_int(
         uns: bool,
         neg: bool,
         nest: u32,
+        budget: &'a std::cell::Cell<u32>,
         look: &'a dyn Fn(&str) -> Option<String>,
         depth: u32,
     }
@@ -1045,11 +1052,12 @@ fn eval_int(
                     self.i += 1;
                 }
                 let name = std::str::from_utf8(&self.b[st..self.i]).ok()?;
-                if self.depth >= 8 {
+                if self.depth >= 8 || self.budget.get() == 0 {
                     return None;
                 }
+                self.budget.set(self.budget.get() - 1);
                 let rhs = (self.look)(name)?;
-                let (t, v) = eval_int(&rhs, self.look, self.depth + 1)?;
+                let (t, v) = eval_int(&rhs, self.look, self.depth + 1, self.budget)?;
                 self.uns |= t.as_deref().is_some_and(is_unsigned_ty);
                 self.neg |= v < 0;
                 if self.ty.is_none() {
@@ -1067,6 +1075,7 @@ fn eval_int(
         uns: false,
         neg: false,
         nest: 0,
+        budget,
         look: lookup,
         depth,
     };

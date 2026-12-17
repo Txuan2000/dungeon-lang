@@ -5575,7 +5575,7 @@ fn not_send(g: &Globals, t: &Ty, handles_only: bool, seen: &mut Vec<Ty>) -> bool
     match t {
         Ty::Scope | Ty::JoinHandle(_) => true,
         Ty::Clo(.., true) => false,
-        Ty::Ptr(_) | Ty::Fn(..) | Ty::Clo(..) => !handles_only,
+        Ty::Ptr(_) | Ty::CFn(..) | Ty::Fn(..) | Ty::Clo(..) => !handles_only,
         Ty::List(e) | Ty::Sender(e) | Ty::Receiver(e) => not_send(g, e, handles_only, seen),
         Ty::Dict(k, v) => not_send(g, k, handles_only, seen) || not_send(g, v, handles_only, seen),
         Ty::Tuple(ts) => ts.iter().any(|t| not_send(g, t, handles_only, seen)),
