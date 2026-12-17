@@ -164,12 +164,24 @@ fn cross_targets_get_the_right_machine_code() {
 /// A url dep: with the archive's tree already in the sealed cache (keyed by its SHA-256) nothing is downloaded.
 #[test]
 fn url_dep_is_served_from_the_sealed_cache() {
-    let sha = "5eed00000000000000000000000000000000000000000000000000000000c0de";
+    // a hash per process: two runs sharing one home directory must not delete each other's tree
+    let sha = format!(
+        "{:064x}",
+        0x5eed_0000_0000_0000_u64 + u64::from(std::process::id())
+    );
+    let sha = sha.as_str();
     #[allow(deprecated)]
     let Some(home) = std::env::home_dir() else {
         return;
     };
     let cache = home.join(".dng").join("cache").join("src").join(sha);
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(cache.clone());
     let _ = fs::remove_dir_all(&cache);
     fs::create_dir_all(&cache).unwrap();
     fs::write(cache.join("lib.h"), HEADER).unwrap();
@@ -178,7 +190,6 @@ fn url_dep_is_served_from_the_sealed_cache() {
     let dir = project("url", &[("dng.toml", &m), ("src/main.dng", MAIN)]);
     let got = run_ok(&dir);
     let lock = fs::read_to_string(dir.join("dng.lock")).unwrap_or_default();
-    let _ = fs::remove_dir_all(&cache);
     assert_eq!(got, "77");
     assert!(lock.contains(sha), "dng.lock records the hash: {lock}");
 }

@@ -819,6 +819,7 @@ libs = ["opengl32", "gdi32", "winmm"]
 
 # Linux (X11): rglfw.c dùng header X11/GL của máy host nên cần `[host-deps]` và target glibc:
 #   dng build --target linux-x64-gnu     (chạy trên chính máy Linux đó, vd. WSL; không cross-compile được)
+# Đường dẫn dưới đây là của Debian/Ubuntu x64; Fedora/Arch (`/usr/lib64`, `/usr/lib`) phải sửa `lib_dirs`.
 [c-deps.raylib.linux]
 sources = ["src/rglfw.c"]
 defines = ["_GLFW_X11"]
@@ -1075,12 +1076,12 @@ pub fn binding(
         .iter()
         .map(|i| i.join(header))
         .find(|p| p.is_file());
-    let (only, key) = match found {
+    let (only, statics, key) = match found {
         Some(p) => {
-            let (idents, key) = project_headers(&p, &env.include)?;
-            (Some(idents), key)
+            let (idents, statics, key) = project_headers(&p, &env.include)?;
+            (Some(idents), Some(statics), key)
         }
-        None => (None, String::new()),
+        None => (None, None, String::new()),
     };
     let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key)?;
     let baseline = toolchain::translate_c(&zig, target, env, None, "")?;
@@ -1093,6 +1094,7 @@ pub fn binding(
         },
         ptr_bits: if target.arch == "wasm32" { 32 } else { 64 },
         only: only.as_ref(),
+        static_fns: statics.as_ref(),
     };
     Ok(dng_cbind::generate(&zig_src, &baseline, &opts))
 }
@@ -1102,10 +1104,10 @@ pub fn binding(
 fn project_headers(
     header: &Path,
     include: &[PathBuf],
-) -> Result<(HashSet<String>, String), String> {
+) -> Result<(HashSet<String>, HashSet<String>, String), String> {
     let mut seen = HashSet::new();
     let mut todo = vec![header.to_path_buf()];
-    let (mut idents, mut h) = (HashSet::new(), Sha256::new());
+    let (mut idents, mut statics, mut h) = (HashSet::new(), HashSet::new(), Sha256::new());
     while let Some(p) = todo.pop() {
         let canon = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
         if !seen.insert(canon) {
@@ -1155,8 +1157,40 @@ fn project_headers(
             }
         }
         c_idents(&text, &mut idents);
+        static_fns(&text, &mut statics);
     }
-    Ok((idents, toolchain::hex(&h.finalize())))
+    Ok((idents, statics, toolchain::hex(&h.finalize())))
+}
+
+/// Names of functions declared `static` (`static inline int f(...)`). shortcut: a token scan, not a C parser:
+/// a `static` inside a comment can add a name; the effect is only that a body function is bound.
+fn static_fns(src: &str, out: &mut HashSet<String>) {
+    let mut rest = src;
+    while let Some(i) = rest.find("static") {
+        let (before, after) = rest.split_at(i);
+        let after = &after[6..];
+        let word_start = !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let word_end = !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        if word_start && word_end {
+            if let Some(end) = after.find(['(', ';', '{', '=']) {
+                if after[end..].starts_with('(') {
+                    let name: String = after[..end]
+                        .trim_end()
+                        .chars()
+                        .rev()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    if !name.is_empty() {
+                        out.insert(name);
+                    }
+                }
+            }
+        }
+        rest = after;
+    }
 }
 
 /// Identifiers of C source text, skipping comments and string/char literals.
@@ -1499,12 +1533,12 @@ b = {{ git = \"https://github.com/o/b\", tag = \"v1\" }}
         )
         .unwrap();
         let include = [dir.clone(), dir.join("inc")];
-        let (ids, _) = project_headers(&dir.join("inc/sub/d.h"), &include).unwrap();
+        let (ids, _, _) = project_headers(&dir.join("inc/sub/d.h"), &include).unwrap();
         assert!(ids.contains("c_fn"));
-        let (ids, _) = project_headers(&dir.join("inc/o.h"), &include).unwrap();
+        let (ids, _, _) = project_headers(&dir.join("inc/o.h"), &include).unwrap();
         assert!(!ids.contains("outside_fn"));
         let _ = fs::remove_file(dir.join("../dng-outside.h"));
-        let (ids, key) = project_headers(&dir.join("a.h"), &include).unwrap();
+        let (ids, _, key) = project_headers(&dir.join("a.h"), &include).unwrap();
         for want in ["a_fn", "A_STR", "B", "x", "include", "stdio", "N"] {
             assert!(ids.contains(want), "{want}");
         }
@@ -1513,7 +1547,7 @@ b = {{ git = \"https://github.com/o/b\", tag = \"v1\" }}
         }
         // editing a sub-header changes the translate-c cache key
         fs::write(dir.join("inc/sub/b.h"), "typedef struct B { int y; } B;\n").unwrap();
-        assert_ne!(project_headers(&dir.join("a.h"), &include).unwrap().1, key);
+        assert_ne!(project_headers(&dir.join("a.h"), &include).unwrap().2, key);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1713,5 +1747,17 @@ mod run_grant_tests {
         for v in ["\"git\"", "[1]", "[[\"git\"]]"] {
             assert!(bad(v).contains("danh sách chuỗi"), "{v}: {}", bad(v));
         }
+    }
+
+    #[test]
+    fn static_fns_finds_only_static_functions() {
+        let mut out = HashSet::new();
+        static_fns(
+            "static inline int sq(int x) { return x; }\ninline int plain(int x);\nstatic int counter = 0;\nstatic const char *name(void);\nint static_like(void);\n",
+            &mut out,
+        );
+        let mut got: Vec<_> = out.into_iter().collect();
+        got.sort();
+        assert_eq!(got, ["name", "sq"]);
     }
 }

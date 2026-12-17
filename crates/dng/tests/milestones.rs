@@ -91,6 +91,13 @@ fn raylib_game_runs_headless_frames() {
         println!("SKIP raylib_game_runs_headless_frames: no runnable target on this host");
         return;
     };
+    if target.starts_with("linux")
+        && std::env::var_os("DISPLAY").is_none()
+        && std::env::var_os("WAYLAND_DISPLAY").is_none()
+    {
+        println!("SKIP raylib_game_runs_headless_frames: no DISPLAY/WAYLAND_DISPLAY");
+        return;
+    }
     let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("raylib_game_run_{target}"));
     build_game(&exe, target);
     let o = Command::new(&exe)

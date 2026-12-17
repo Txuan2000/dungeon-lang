@@ -19,6 +19,10 @@ pub struct Opts<'a> {
     /// the project's own header files); everything else is skipped with reason
     /// "không khai báo trong header của project". `None` for system headers (`math.h`).
     pub only: Option<&'a std::collections::HashSet<String>>,
+    /// Names declared `static` in the project's headers. A function translated with a body is bound only if
+    /// it is in this set: a plain `inline` function has no external symbol in C99, so calling it can fail to
+    /// link. `None` (system headers): no body function is bound.
+    pub static_fns: Option<&'a std::collections::HashSet<String>>,
 }
 
 pub struct Binding {
@@ -292,7 +296,9 @@ impl Gen<'_> {
             // a `static inline` function translated with its body: the generated C includes the header, so the
             // call reaches the inline definition; only the signature matters here
             let sig = if matches!(d.kind, Kind::BodyFn) {
-                match body_fn_signature(&d.rest) {
+                match body_fn_signature(&d.rest)
+                    .filter(|_| self.opts.static_fns.is_some_and(|f| f.contains(&d.name)))
+                {
                     Some(sig) => sig,
                     None => {
                         self.skip(&d.name, R_BODY);
@@ -551,6 +557,9 @@ impl Gen<'_> {
         if let (Some(r), Ctx::Field) = (t.strip_prefix('['), ctx) {
             let (n, elem) = r.split_once(']')?;
             let n: u32 = n.parse().ok().filter(|&n| n > 0)?;
+            if self.fn_ptr(elem.trim(), 0).is_some() {
+                return None; // an array of function pointers: `cfn` is not an array element type
+            }
             let elem = self.map_ty(elem, Ctx::Field, depth + 1)?;
             return Some(format!("array[{elem}, {n}]"));
         }
@@ -806,8 +815,9 @@ fn body_fn_signature(rest: &str) -> Option<String> {
 }
 
 /// Integer macro expressions as translate-c writes them: `@as(T, n)`, `__helpers.cast(T, e)`, char literals,
-/// parentheses, unary `- ~ !`, `* / % + - << >> & ^ |`, and names of other integer macros. The type is the first
-/// one named (C's usual conversions are not modelled: the macros that matter are all one type).
+/// parentheses, unary `- ~`, `* / % + - << >> & ^ |`, and names of other integer macros. The type is the first
+/// one named. C's usual conversions are not modelled, so an expression that mixes an unsigned type with a
+/// negative value is rejected (the value would differ from C's) instead of being bound with a wrong number.
 fn eval_int(
     src: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
@@ -817,6 +827,8 @@ fn eval_int(
         b: &'a [u8],
         i: usize,
         ty: Option<String>,
+        uns: bool,
+        neg: bool,
         look: &'a dyn Fn(&str) -> Option<String>,
         depth: u32,
     }
@@ -828,7 +840,11 @@ fn eval_int(
         }
         fn eat(&mut self, t: &str) -> bool {
             self.ws();
-            if self.b[self.i..].starts_with(t.as_bytes()) {
+            if self
+                .b
+                .get(self.i..)
+                .is_some_and(|r| r.starts_with(t.as_bytes()))
+            {
                 self.i += t.len();
                 true
             } else {
@@ -854,12 +870,15 @@ fn eval_int(
                             "%" => l.checked_rem(r)?,
                             "+" => l.checked_add(r)?,
                             "-" => l.checked_sub(r)?,
-                            "<<" => l.checked_shl(u32::try_from(r).ok().filter(|n| *n < 100)?)?,
+                            "<<" => l.checked_mul(
+                                1i128.checked_shl(u32::try_from(r).ok().filter(|n| *n < 100)?)?,
+                            )?,
                             ">>" => l.checked_shr(u32::try_from(r).ok().filter(|n| *n < 100)?)?,
                             "&" => l & r,
                             "^" => l ^ r,
                             _ => l | r,
                         };
+                        self.neg |= l < 0;
                         continue 'outer;
                     }
                 }
@@ -886,14 +905,16 @@ fn eval_int(
         }
         fn unary(&mut self) -> Option<i128> {
             if self.eat("-") {
-                return self.unary()?.checked_neg();
+                let v = self.unary()?.checked_neg()?;
+                self.neg |= v < 0;
+                return Some(v);
             }
             if self.eat("~") {
-                return Some(!self.unary()?);
+                return Some(!self.unary()?); // `~0u & mask` is fine: only results of operators set `neg`
             }
             self.atom()
         }
-        fn typed(&mut self, open: &str) -> Option<i128> {
+        fn typed(&mut self) -> Option<i128> {
             // `T, expr)`: remember the first type
             let start = self.i;
             let mut depth = 0;
@@ -906,11 +927,12 @@ fn eval_int(
                 }
                 self.i += 1;
             }
+            self.b.get(self.i)?; // no comma: malformed
             let t = std::str::from_utf8(&self.b[start..self.i])
                 .ok()?
                 .trim()
                 .to_string();
-            let _ = open;
+            self.uns |= is_unsigned_ty(&t);
             if self.ty.is_none() {
                 self.ty = Some(t);
             }
@@ -921,10 +943,10 @@ fn eval_int(
         fn atom(&mut self) -> Option<i128> {
             self.ws();
             if self.eat("@as(") {
-                return self.typed("@as(");
+                return self.typed();
             }
             if self.eat("__helpers.cast(") {
-                return self.typed("cast(");
+                return self.typed();
             }
             if self.eat("(") {
                 let v = self.or()?;
@@ -983,6 +1005,8 @@ fn eval_int(
                 }
                 let rhs = (self.look)(name)?;
                 let (t, v) = eval_int(&rhs, self.look, self.depth + 1)?;
+                self.uns |= t.as_deref().is_some_and(is_unsigned_ty);
+                self.neg |= v < 0;
                 if self.ty.is_none() {
                     self.ty = t;
                 }
@@ -995,12 +1019,21 @@ fn eval_int(
         b: src.as_bytes(),
         i: 0,
         ty: None,
+        uns: false,
+        neg: false,
         look: lookup,
         depth,
     };
     let v = p.or()?;
     p.ws();
-    (p.i == p.b.len()).then_some((p.ty, v))
+    (p.i == p.b.len() && !(p.uns && (p.neg || v < 0))).then_some((p.ty, v))
+}
+
+fn is_unsigned_ty(t: &str) -> bool {
+    t == "usize"
+        || t.starts_with("c_u")
+        || t.strip_prefix('u')
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn is_ident(s: &str) -> bool {

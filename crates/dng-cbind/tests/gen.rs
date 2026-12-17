@@ -4,6 +4,9 @@ const BASELINE: &str = include_str!("fixtures/baseline.zig");
 const SMALL: &str = include_str!("fixtures/small.zig");
 const RAYLIB: &str = include_str!("fixtures/raylib.zig");
 
+static STATICS: std::sync::LazyLock<std::collections::HashSet<String>> =
+    std::sync::LazyLock::new(|| ["sq".to_string()].into());
+
 fn gen(zig: &str, header: &str) -> Binding {
     generate(
         zig,
@@ -13,6 +16,7 @@ fn gen(zig: &str, header: &str) -> Binding {
             c_long_bits: 32,
             ptr_bits: 64,
             only: None,
+            static_fns: Some(&*STATICS),
         },
     )
 }
@@ -100,6 +104,7 @@ fn long_and_size_follow_target() {
             c_long_bits: 64,
             ptr_bits: 32,
             only: None,
+            static_fns: Some(&*STATICS),
         },
     );
     assert!(b
@@ -160,6 +165,7 @@ fn only_filters_non_project_names() {
             c_long_bits: 32,
             ptr_bits: 64,
             only: Some(&only),
+            static_fns: None,
         },
     );
     check_shape(&b.dng_src);
@@ -218,6 +224,7 @@ fn referenced_struct_named_like_a_function_is_renamed() {
             c_long_bits: 32,
             ptr_bits: 64,
             only: Some(&only),
+            static_fns: None,
         },
     );
     assert!(
@@ -278,6 +285,8 @@ pub const UNKNOWN = NOT_DEFINED + @as(c_int, 1);
 pub const LOOP1 = LOOP2 + @as(c_int, 1);
 pub const LOOP2 = LOOP1 + @as(c_int, 1);
 pub const TRAIL = @as(c_int, 1) @as(c_int, 2);
+pub const MIXED = -@as(c_int, 4) / @as(c_uint, 2);
+pub const NOCOMMA = @as(c_int);
 ";
     let b = gen(zig, "m.h");
     for want in [
@@ -291,7 +300,9 @@ pub const TRAIL = @as(c_int, 1) @as(c_int, 2);
     ] {
         assert!(b.dng_src.contains(want), "{want}\n{}", b.dng_src);
     }
-    for gone in ["WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL"] {
+    for gone in [
+        "WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL", "MIXED", "NOCOMMA",
+    ] {
         assert!(!b.dng_src.contains(&format!("const {gone}:")), "{gone}");
         assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");
     }
@@ -312,6 +323,10 @@ pub const Ops = struct_Ops;
 pub extern fn c_ops() Ops;
 pub extern fn c_pick(which: c_int) BinOp;
 pub extern fn c_use(o: Ops, f: BinOp) c_int;
+pub const struct_Table = extern struct {
+    handlers: [4]BinOp = @import(\"std\").mem.zeroes([4]BinOp),
+    n: c_int = 0,
+};
 ";
     let b = gen(zig, "o.h");
     for want in [
@@ -323,4 +338,30 @@ pub extern fn c_use(o: Ops, f: BinOp) c_int;
     ] {
         assert!(b.dng_src.contains(want), "{want}\n{}", b.dng_src);
     }
+    // an array of function pointers is not a mappable field: no `array[cfn(..), N]` may be emitted
+    assert!(!b.dng_src.contains("array[cfn"), "{}", b.dng_src);
+}
+
+/// A function translated with a body is bound only when the project's header declares it `static`:
+/// a plain `inline` has no external symbol in C99.
+#[test]
+fn body_function_needs_static() {
+    let with = |statics: Option<&std::collections::HashSet<String>>| {
+        generate(
+            SMALL,
+            BASELINE,
+            &Opts {
+                header: "small.h",
+                c_long_bits: 32,
+                ptr_bits: 64,
+                only: None,
+                static_fns: statics,
+            },
+        )
+    };
+    assert!(with(Some(&*STATICS)).dng_src.contains("fn sq("));
+    assert!(!with(None).dng_src.contains("fn sq("));
+    assert!(!with(Some(&std::collections::HashSet::new()))
+        .dng_src
+        .contains("fn sq("));
 }

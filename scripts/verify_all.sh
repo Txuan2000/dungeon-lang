@@ -127,12 +127,16 @@ run_stage() {
 
 # Dòng bỏ qua CÓ CHỦ ĐÍCH: không tính là chưa kiểm, vì theo thiết kế không áp dụng hoặc đã được stage khác phủ.
 # Mỗi luật: "stage-regex|line-regex|lý do|điều kiện"; điều kiện (tùy chọn) là một hàm, rỗng = luôn đúng.
-host_has_node() { ! grep -qE 'node not found|node không có|node not installed' "$out/run-all.log" "$out/cargo-test.log" 2>/dev/null && [ "${status[run-all]:-}" = PASS ] && [ "${status[cargo-test]:-}" = PASS ]; }
-gui_ran_host() { [ "${status[gui]:-}" = PASS ]; }
-gui_ran_linux() { [ "${status[l-gui]:-}" = PASS ]; }
+# điều kiện đọc raw[] (kết quả chạy), không đọc status[]: phân loại bên dưới có thể đã đổi status sang UNCHECKED
+declare -A raw
+host_has_node() { ! grep -qE 'node not found|node không có|node not installed' "$out/run-all.log" "$out/cargo-test.log" 2>/dev/null && [ "${raw[run-all]:-}" = PASS ] && [ "${raw[cargo-test]:-}" = PASS ]; }
+gui_ran_host() { [ "${raw[gui]:-}" = PASS ]; }
+gui_ran_linux() { [ "${raw[l-gui]:-}" = PASS ]; }
 allow=(
     '^run-all$|SKIP js .*\(FFI\)|đích JS không hỗ trợ FFI C (theo thiết kế)|'
-    '^l-|[Ww]indows|test chỉ dành cho Windows; đã chạy ở stage host|'
+    '^l-|needs [Ww]indows host|test chỉ dành cho Windows; đã chạy ở stage host|'
+    '^l-|needs windows-x64 host|test chỉ dành cho Windows; đã chạy ở stage host|'
+    '^l-|windows(-x64)? \+ zig toolchain needed|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|node|nhánh JS cần node: stage host đã chạy nó|host_has_node'
     '^cargo-test$|DNG_TEST_GUI=1|test mở cửa sổ: stage gui đã chạy nó|gui_ran_host'
     '^l-cargo-test$|DNG_TEST_GUI=1|test mở cửa sổ: stage l-gui đã chạy nó|gui_ran_linux'
@@ -179,6 +183,7 @@ while :; do
 done
 
 # ---- phân loại dòng bỏ qua: PASS + còn dòng không được phép => UNCHECKED
+for k in "${!status[@]}"; do raw[$k]="${status[$k]}"; done
 for i in "${!names[@]}"; do
     n="${names[$i]}"
     [ "${status[$n]:-}" = PASS ] || continue

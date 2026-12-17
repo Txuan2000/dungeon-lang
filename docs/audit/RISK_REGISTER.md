@@ -148,7 +148,7 @@ Giới hạn async (chưa dùng chung với `std.thread`, task tách rời bị 
 | R-01 | ĐÃ SỬA (2d2fb0e, 3aea0cc) |
 | R-02 | ĐÃ SỬA (musl: giới hạn ngăn xếp lấy từ RLIMIT_STACK; WSL: 3 chương trình tràn ngăn xếp exit 101) |
 | R-03 | ĐÃ SỬA (2d2fb0e) |
-| R-04 | MỞ (chưa có phút Actions; đã thêm permissions + ghim SHA + job audit) |
+| R-04 | MỞ (chưa có phút Actions; đã thêm permissions + ghim SHA + job audit). 17/12/2026: chủ dự án quyết định không tính là nợ của giai đoạn; rủi ro vẫn mở, kiểm chứng tại máy bằng `make verify` |
 | R-05 | ĐÃ SỬA phần Linux (epoll; 2000 socket rảnh 172 ms so với 1093 ms); macOS còn poll |
 | R-06 | ĐÃ SỬA một phần (project_root không cần node; dòng SKIPPED: đếm được) |
 | R-07 | ĐÃ SỬA một phần (`scripts/check_qemu.sh`: cả 128 chương trình `tests/run` chạy thật dưới QEMU linux-arm64 và linux-riscv64, 128/128 mỗi bên; macOS, Windows arm64 và wasm32-wasi vẫn chưa chạy) |
