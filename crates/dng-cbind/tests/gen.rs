@@ -290,18 +290,22 @@ pub const WRAP = (@as(c_uint, 0x1F) << @as(c_int, 28)) >> @as(c_int, 28);
 pub const HALF = __helpers.div(@as(c_int, 7), @as(c_int, 2));
 pub const REM = __helpers.rem(@as(c_int, 7), @as(c_int, 4));
 pub const BIG = __helpers.promoteIntLiteral(c_int, 0x7FFFFFFF, .hex);
+pub const ASPECT = __helpers.div(__helpers.cast(f32, @as(c_int, 800)), @as(c_int, 450));
+pub const UHALF = __helpers.div(~@as(c_uint, 0), @as(c_uint, 2));
+pub const NARROW = @as(c_int, 1) + __helpers.cast(u8, @as(c_int, 300));
+pub const BOOLSUM = @as(c_int, 1) + __helpers.cast(bool, @as(c_int, 5));
 pub const DEEP = ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((@as(c_int, 1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
 ";
     let b = gen(zig, "m.h");
     for want in [
         "const A: u32 = 255\n",
-        "const B: u32 = 1024\n",
         "const C: i32 = -20\n",
         "const D: i32 = 3\n",
         "const E: i32 = 3\n",
         "const F: u32 = 65535\n",
         "const G: i32 = 10\n",
         "const HALF: i32 = 3\n",
+        "const UHALF: u32 = 2147483647\n",
         "const REM: i32 = 3\n",
         "const BIG: i32 = 2147483647\n",
     ] {
@@ -309,7 +313,7 @@ pub const DEEP = (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((
     }
     for gone in [
         "WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL", "MIXED", "NOCOMMA", "WRAP",
-        "DEEP",
+        "DEEP", "B", "ASPECT", "NARROW", "BOOLSUM",
     ] {
         assert!(!b.dng_src.contains(&format!("const {gone}:")), "{gone}");
         assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");

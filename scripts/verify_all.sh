@@ -99,8 +99,7 @@ run_linux() {
     fi
 }
 
-# dòng nào trong log là "bị bỏ qua"
-skip_lines() { grep -E '(^|[^A-Za-z])(SKIP|SKIPPED)([^A-Za-z]|$)|bỏ qua' "$1" 2>/dev/null | grep -v 'test result:' | sed 's/^[[:space:]]*//' | sort -u; }
+skip_lines() { grep -iE '(^|[^a-z])(skip|skipped|skipping)([^a-z]|$)|bỏ qua' "$1" 2>/dev/null | grep -vE 'test result:|^test .* \.\.\. ok|[^0-9]0 skipped' | sed 's/^[[:space:]]*//' | sort -u; }
 
 run_stage() {
     local i="$1" name="${names[$1]}" log="$out/${names[$1]}.log"
@@ -135,6 +134,12 @@ host_has_node() { ! grep -qE 'node not found|node không có|node not installed'
 gui_ran_host() { [ "${raw[gui]:-}" = PASS ]; }
 gui_ran_linux() { [ "${raw[l-gui]:-}" = PASS ]; }
 allow=(
+    '^(l-)?cargo-test$|^skipped .*wasm32|đích wasm không có std.thread (theo thiết kế)|'
+    '^(l-)?cargo-test$|^skipped .*JavaScript|đích JS không hỗ trợ FFI C (theo thiết kế)|'
+    '^(l-)?cargo-test$|^skipped .*không nạp được header C|đích wasm/JS không đọc header C (theo thiết kế)|'
+    '^(l-)?cargo-test$|^[a-z/]+: [0-9]+ passed, [0-9]+ skipped|dòng tổng hợp của các dòng skipped riêng lẻ ở trên|'
+    '^(l-)?cargo-test$|DNG_TEST_REAL_TARBALLS not set|cài gói ký thật qua mạng: nằm trong giới hạn cố hữu|'
+    '^l-|PE tests need a Windows host|test PE chỉ dành cho Windows; đã chạy ở stage host|'
     '^run-all$|SKIP js .*\(FFI\)|đích JS không hỗ trợ FFI C (theo thiết kế)|'
     '^l-|needs [Ww]indows host|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|needs windows-x64 host|test chỉ dành cho Windows; đã chạy ở stage host|'

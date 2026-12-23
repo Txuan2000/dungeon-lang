@@ -21,7 +21,10 @@ for f in tests/run/*.dng; do
     gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
         || { echo "FAIL compile $f"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
     ASAN_OPTIONS=detect_leaks=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" <"$inp"
-    if grep -qE 'Sanitizer|runtime error' "$work/e"; then
+    rc=$?
+    if [ "$rc" != 0 ]; then
+        echo "FAIL exit $rc $f"; head -3 "$work/e"; fail=$((fail + 1))
+    elif grep -qE 'Sanitizer|runtime error' "$work/e"; then
         echo "FAIL sanitizer $f"; grep -E -m3 'Sanitizer|runtime error' "$work/e"; fail=$((fail + 1))
     elif ! cmp -s "$work/o" <(tr -d '\r' <"${f%.dng}.out"); then
         echo "FAIL output $f"; head -5 "$work/e"; fail=$((fail + 1))

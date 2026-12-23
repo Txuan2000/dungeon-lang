@@ -1162,11 +1162,8 @@ fn project_headers(
     Ok((idents, statics, toolchain::hex(&h.finalize())))
 }
 
-/// Names of functions declared `static` (`static inline int f(...)`). shortcut: a token scan, not a C parser
-/// (comments are stripped, strings are not): a `static` in a string literal can add a name, and then a plain
-/// `inline` function of that name is bound and fails at link time; raise it if headers do that.
 fn static_fns(src: &str, out: &mut HashSet<String>) {
-    let src = strip_c_comments(src);
+    let src = unconditional_text(&strip_c_comments(src));
     let mut rest = src.as_str();
     while let Some(i) = rest.find("static") {
         let (before, after) = rest.split_at(i);
@@ -1222,6 +1219,30 @@ fn fn_name_after(decl: &str) -> Option<String> {
         }
         return (!name.is_empty()).then_some(name);
     }
+}
+
+fn unconditional_text(src: &str) -> String {
+    let guard = src
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix('#'))
+        .is_some_and(|d| {
+            let d = d.trim_start();
+            d.starts_with("ifndef") || d.starts_with("if ")
+        });
+    let (mut depth, mut out) = (0usize, String::new());
+    for line in src.lines() {
+        let dir = line.trim_start().strip_prefix('#').map(str::trim_start);
+        match dir {
+            Some(d) if d.starts_with("if") => depth += 1,
+            Some(d) if d.starts_with("endif") => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if dir.is_none() && depth <= usize::from(guard) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// `src` without `/* .. */` and `// ..` comments (newlines kept).
@@ -1804,7 +1825,7 @@ mod run_grant_tests {
     fn static_fns_finds_only_static_functions() {
         let mut out = HashSet::new();
         static_fns(
-            "/* static foo(int) is old */ static inline __attribute__((always_inline)) int att(int x) { return x; }\n// static nope(int)\nstatic inline int sq(int x) { return x; }\ninline int plain(int x);\nstatic int counter = 0;\nstatic const char *name(void);\nint static_like(void);\n",
+            "#ifndef T_H\n#define T_H\n#ifdef USE_STATIC\nstatic inline int cond(int x) { return x; }\n#else\ninline int cond(int x) { return x; }\n#endif\n/* static foo(int) is old */ static inline __attribute__((always_inline)) int att(int x) { return x; }\n// static nope(int)\nstatic inline int sq(int x) { return x; }\ninline int plain(int x);\nstatic int counter = 0;\nstatic const char *name(void);\nint static_like(void);\n#endif\n",
             &mut out,
         );
         let mut got: Vec<_> = out.into_iter().collect();

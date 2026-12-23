@@ -819,15 +819,11 @@ fn body_fn_signature(rest: &str) -> Option<String> {
     Some(format!("({params}) {head};"))
 }
 
-/// Integer macro expressions as translate-c writes them: `@as(T, n)`, `__helpers.cast(T, e)`, char literals,
-/// parentheses, unary `- ~`, `* / % + - << >> & ^ |`, and names of other integer macros. The type is the first
-/// one named. C's usual conversions are not modelled, so an expression that mixes an unsigned type with a
-/// negative value is rejected (the value would differ from C's) instead of being bound with a wrong number.
 fn eval_int(
     src: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
     depth: u32,
-    budget: &std::cell::Cell<u32>, // macro expansions left for the whole expression (a fan-out of 10^8 must not hang)
+    budget: &std::cell::Cell<u32>,
 ) -> Option<(Option<String>, i128)> {
     struct P<'a> {
         b: &'a [u8],
@@ -859,14 +855,12 @@ fn eval_int(
                 false
             }
         }
-        /// a binary level: `ops` longest first; `next` parses the operand
         fn level(&mut self, ops: &[&str], next: fn(&mut Self) -> Option<i128>) -> Option<i128> {
             let mut l = next(self)?;
             'outer: loop {
                 self.ws();
                 for op in ops {
                     let rest = &self.b[self.i..];
-                    // `|` must not be the start of `||`, `&` of `&&`, `<` of `<=`: not part of the supported grammar
                     if rest.starts_with(op.as_bytes())
                         && !rest[op.len()..].starts_with(op.as_bytes())
                     {
@@ -887,7 +881,6 @@ fn eval_int(
                             _ => l | r,
                         };
                         self.neg |= l < 0;
-                        // C wraps an unsigned result; that is not modelled, so such an expression is rejected
                         if let Some(b) = self.ty.as_deref().and_then(unsigned_bits) {
                             if l < 0 || l >> b != 0 {
                                 return None;
@@ -918,7 +911,6 @@ fn eval_int(
             self.level(&["*", "/", "%"], Self::unary)
         }
         fn unary(&mut self) -> Option<i128> {
-            // every nesting (parentheses, casts, unary operators) goes through here: bound the recursion
             self.nest += 1;
             let r = if self.nest > 64 {
                 None
@@ -935,12 +927,15 @@ fn eval_int(
                 return Some(v);
             }
             if self.eat("~") {
-                return Some(!self.unary()?); // `~0u & mask` is fine: only results of operators set `neg`
+                let v = !self.unary()?;
+                return Some(match self.ty.as_deref().and_then(unsigned_bits) {
+                    Some(b) => v & ((1i128 << b) - 1),
+                    None => v,
+                });
             }
             self.atom()
         }
         fn typed(&mut self, promote: bool) -> Option<i128> {
-            // `T, expr)`: remember the first type
             let start = self.i;
             let mut depth = 0;
             while let Some(&c) = self.b.get(self.i) {
@@ -952,19 +947,25 @@ fn eval_int(
                 }
                 self.i += 1;
             }
-            self.b.get(self.i)?; // no comma: malformed
+            self.b.get(self.i)?;
             let t = std::str::from_utf8(&self.b[start..self.i])
                 .ok()?
                 .trim()
                 .to_string();
+            let (lo, hi) = int_range(&t)?;
+            if self.ty.as_ref().is_some_and(|f| *f != t) {
+                return None;
+            }
             self.uns |= is_unsigned_ty(&t);
             if self.ty.is_none() {
                 self.ty = Some(t);
             }
-            self.i += 1; // the comma
+            self.i += 1;
             let v = self.or()?;
+            if v < lo || v > hi {
+                return None;
+            }
             if promote {
-                // `promoteIntLiteral(T, n, .hex)`: the radix tag does not change the value
                 self.eat(",").then_some(())?;
                 self.eat(".").then_some(())?;
                 while self.b.get(self.i).is_some_and(u8::is_ascii_alphabetic) {
@@ -981,7 +982,6 @@ fn eval_int(
             if self.eat("__helpers.promoteIntLiteral(") {
                 return self.typed(true);
             }
-            // translate-c writes `/` and `%` of macros as helper calls (C truncating semantics)
             for (head, div) in [("__helpers.div(", true), ("__helpers.rem(", false)] {
                 if self.eat(head) {
                     let a = self.or()?;
@@ -1006,7 +1006,6 @@ fn eval_int(
             }
             let c = *self.b.get(self.i)?;
             if c == b'\'' {
-                // 'a' or '\n'-style escapes of one byte
                 let r = &self.b[self.i + 1..];
                 let (v, n) = match r {
                     [b'\\', b'n', b'\'', ..] => (10, 3),
@@ -1058,6 +1057,11 @@ fn eval_int(
                 self.budget.set(self.budget.get() - 1);
                 let rhs = (self.look)(name)?;
                 let (t, v) = eval_int(&rhs, self.look, self.depth + 1, self.budget)?;
+                if let (Some(a), Some(b)) = (&self.ty, &t) {
+                    if a != b {
+                        return None;
+                    }
+                }
                 self.uns |= t.as_deref().is_some_and(is_unsigned_ty);
                 self.neg |= v < 0;
                 if self.ty.is_none() {
@@ -1082,6 +1086,22 @@ fn eval_int(
     let v = p.or()?;
     p.ws();
     (p.i == p.b.len() && !(p.uns && (p.neg || v < 0))).then_some((p.ty, v))
+}
+
+fn int_range(t: &str) -> Option<(i128, i128)> {
+    let signed = |b: u32| Some((-(1i128 << (b - 1)), (1i128 << (b - 1)) - 1));
+    let unsigned = |b: u32| Some((0, (1i128 << b) - 1));
+    match t {
+        "c_char" | "c_schar" | "i8" => signed(8),
+        "c_uchar" | "u8" => unsigned(8),
+        "c_short" | "i16" => signed(16),
+        "c_ushort" | "u16" => unsigned(16),
+        "c_int" | "i32" => signed(32),
+        "c_uint" | "u32" => unsigned(32),
+        "c_long" | "c_longlong" | "i64" | "isize" => signed(64),
+        "c_ulong" | "c_ulonglong" | "u64" | "usize" => unsigned(64),
+        _ => None,
+    }
 }
 
 /// Width of an unsigned integer type name (`c_ulong`/`usize`: the wider 64, so only an overflow of both is caught).
