@@ -1,0 +1,10 @@
+# expect-error-line: 8
+# hint: không bắt được `thread.JoinHandle
+import std.thread
+
+fn main():
+    let f = thread.scope(fn(s):
+        let h = s.spawn(fn(): 41)
+        return fn() -> int: h.join()
+    )
+    print(f())
