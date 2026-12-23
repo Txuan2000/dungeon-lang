@@ -5,7 +5,7 @@
 2. `cargo test --workspace` và `bash tests/run_all.sh target/debug/dng` xanh. Test tự bỏ qua in dòng `SKIPPED:`
    (`cargo test -- --nocapture 2>&1 | grep -c SKIPPED`): ghi số bị bỏ qua và lý do vào mô tả PR.
 3. Windows: `bash scripts/check_sanitize.sh target/debug/dng` (UBSan). Đổi runtime POSIX (`dng_rt.h`): chạy thêm trên
-   Linux (WSL hoặc CI), kèm vòng ASan.
+   Linux (CI GitHub), kèm vòng ASan.
 4. Lỗi sửa kèm test tái hiện được lỗi trước khi sửa; không nới lỏng test cũ hay đổi `.out` cho "qua".
 
 ## Quy ước

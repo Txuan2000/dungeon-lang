@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Chuỗi kiểm chứng đầy đủ: chạy mọi công cụ kiểm tra trên máy này (Windows/macOS/Linux) và, khi máy là Windows, cả Linux qua WSL,
+# Chuỗi kiểm chứng đầy đủ: chạy mọi công cụ kiểm tra trên máy này; Linux do CI GitHub kiểm, `--linux` để chạy cả Linux qua WSL,
 # rồi gom MỌI thứ "bị bỏ qua / chưa kiểm" thành một danh sách. Chỉ báo xong (exit 0) khi danh sách đó rỗng.
 # Cần bash >= 4 (mảng kết hợp); macOS cài `brew install bash`.
 #
-#   scripts/verify_all.sh [--quick] [--no-gui] [--only a,b] [--skip a,b] [--rounds N] [--list]
+#   scripts/verify_all.sh [--quick] [--no-gui] [--linux] [--only a,b] [--skip a,b] [--rounds N] [--list]
 #
 #   --quick     chỉ fmt, clippy, build, cargo-test, run-all (không sanitizer, QEMU, GUI, WSL)
 #   --no-gui    không chạy phần mở cửa sổ (game raylib); sẽ được báo là CHƯA KIỂM
+#   --linux     trên máy không phải Linux: chạy thêm các stage Linux qua WSL (mặc định không đụng tới WSL)
 #   --only/--skip  chọn/loại stage theo tên (xem --list)
 #   --rounds N  sau mỗi vòng chỉ chạy lại stage FAIL (chập chờn/quá giờ), tối đa N vòng; UNCHECKED/NOTRUN không đổi khi chạy lại
 #   --list      in danh sách stage rồi thoát
@@ -23,17 +24,16 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root" || exit 1
 WSL_DISTRO="${WSL_DISTRO:-Ubuntu-24.04}"
 case "$(uname -s)" in Linux) on_linux=1 ;; *) on_linux=0 ;; esac
-have_wsl=0
-if [ "$on_linux" = 0 ] && command -v wsl.exe >/dev/null 2>&1 && wsl.exe -d "$WSL_DISTRO" -- true >/dev/null 2>&1; then have_wsl=1; fi
 
 out="${VERIFY_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 
-quick=0; gui=1; rounds=1; only=""; skip=""; list=0
+quick=0; gui=1; rounds=1; linux=0; only=""; skip=""; list=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --quick) quick=1 ;;
         --no-gui) gui=0 ;;
+        --linux) linux=1 ;;
         --only) only="$2"; shift ;;
         --skip) skip="$2"; shift ;;
         --rounds) rounds="$2"; shift ;;
@@ -42,6 +42,15 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+[ "$on_linux" = 0 ] || linux=1
+have_wsl=0
+if [ "$linux" = 1 ] && [ "$on_linux" = 0 ] && [ "$list" = 0 ]; then
+    export DNG_TEST_WSL=1
+    if command -v wsl.exe >/dev/null 2>&1 && wsl.exe -d "$WSL_DISTRO" -- true >/dev/null 2>&1; then have_wsl=1; fi
+else
+    unset DNG_TEST_WSL
+fi
 
 # ---- stage table: name | where (host = máy này, linux = Linux: native hoặc WSL) | quick? | command
 names=(); where=(); isq=(); cmds=()
@@ -68,6 +77,7 @@ inherent=(
     "macOS (x64/arm64): chưa có máy; raylib macOS cần SDK Cocoa"
     "Windows arm64 và wasm32-wasi: build được nhưng chưa chạy thật (không có máy/runtime)"
     "linux-arm64/riscv64 chạy dưới QEMU, chưa chạy trên phần cứng thật"
+    "Linux (test, QEMU, ASan, TSan): CI GitHub kiểm; chạy tại máy bằng \`--linux\`"
     "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"
 )
@@ -79,7 +89,8 @@ fi
 
 declare -A status note
 in_list() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-wanted() { # name quick
+wanted() { # name quick where
+    [ "$linux" = 1 ] || [ "$3" = host ] || return 1
     [ -z "$only" ] || in_list "$1" "$only" || return 1
     [ -z "$skip" ] || ! in_list "$1" "$skip" || return 1
     [ "$quick" = 0 ] || [ "$2" = 1 ] || return 1
@@ -131,6 +142,7 @@ run_stage() {
 # điều kiện đọc raw[] (kết quả chạy), không đọc status[]: phân loại bên dưới có thể đã đổi status sang UNCHECKED
 declare -A raw
 host_has_node() { ! grep -qE 'node not found|node không có|node not installed' "$out/run-all.log" "$out/cargo-test.log" 2>/dev/null && [ "${raw[run-all]:-}" = PASS ] && [ "${raw[cargo-test]:-}" = PASS ]; }
+linux_on_ci() { [ "$linux" = 0 ]; }
 gui_ran_host() { [ "${raw[gui]:-}" = PASS ]; }
 gui_ran_linux() { [ "${raw[l-gui]:-}" = PASS ]; }
 allow=(
@@ -139,6 +151,8 @@ allow=(
     '^(l-)?cargo-test$|^skipped .*không nạp được header C|đích wasm/JS không đọc header C (theo thiết kế)|'
     '^(l-)?cargo-test$|^[a-z/]+: [0-9]+ passed, [0-9]+ skipped|dòng tổng hợp của các dòng skipped riêng lẻ ở trên|'
     '^(l-)?cargo-test$|DNG_TEST_REAL_TARBALLS not set|cài gói ký thật qua mạng: nằm trong giới hạn cố hữu|'
+    '^cargo-test$|WSL|chạy binary Linux: CI GitHub kiểm|linux_on_ci'
+    '^cargo-test$|no readelf|đọc ELF bằng readelf của Linux: CI GitHub kiểm|linux_on_ci'
     '^l-|PE tests need a Windows host|test PE chỉ dành cho Windows; đã chạy ở stage host|'
     '^run-all$|SKIP js .*\(FFI\)|đích JS không hỗ trợ FFI C (theo thiết kế)|'
     '^l-|needs [Ww]indows host|test chỉ dành cho Windows; đã chạy ở stage host|'
@@ -165,7 +179,7 @@ open_skips() {
 }
 
 pending=()
-for i in "${!names[@]}"; do wanted "${names[$i]}" "${isq[$i]}" && pending+=("$i"); done
+for i in "${!names[@]}"; do wanted "${names[$i]}" "${isq[$i]}" "${where[$i]}" && pending+=("$i"); done
 [ "${#pending[@]}" -gt 0 ] || { echo "không có stage nào được chọn" >&2; exit 64; }
 
 round=1

@@ -14,7 +14,7 @@ lint:
 fmt:
 	cargo fmt --all
 
-# every check on this machine and in WSL, then the list of what is still unchecked (exit 0 only when it is empty)
+# every check on this machine (Linux runs on GitHub CI; scripts/verify_all.sh --linux adds WSL), then the list of what is still unchecked (exit 0 only when it is empty)
 verify:
 	bash scripts/verify_all.sh
 
