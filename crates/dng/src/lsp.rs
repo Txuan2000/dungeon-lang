@@ -685,6 +685,7 @@ fn type_name(ty: &TypeExpr) -> String {
     match ty {
         TypeExpr::Named { path, .. } => path.join("."),
         TypeExpr::Tuple { .. } => "()".to_string(),
+        TypeExpr::Fn { c: true, .. } => "cfn".to_string(),
         TypeExpr::Fn { .. } => "fn".to_string(),
         TypeExpr::Len { value, .. } => value.to_string(),
     }

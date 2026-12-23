@@ -12,6 +12,7 @@
 //!   code dereference it (`Builtin::PtrRead/PtrWrite/PtrOffset`).
 //! - Backends do the safety checks that are pure functions of an operation: integer overflow
 //!   and division by zero (S3), list index bounds (S2), string slice bounds, checked casts.
+#![forbid(unsafe_code)]
 
 pub type TypeId = usize; // index into Program::types
 pub type FuncId = usize; // index into Program::funcs
@@ -85,9 +86,6 @@ pub enum Ty {
     /// Channel ends, shared and thread-safe. Not Copy: Clone = refcount++ (atomic), Drop = --.
     Sender(Box<Ty>),
     Receiver(Box<Ty>),
-    /// `Rc[T]` (`false`) / `Arc[T]` (`true`, atomic count + lock): a pointer to a heap cell holding
-    /// one `T`. Not Copy: Clone = refcount++ (the SAME cell), Drop = refcount-- and, at zero, drop
-    /// the value and free. `Zero` = null (Drop ignores it). `T` never holds a ref.
     Rc(Box<Ty>, bool),
     /// Escaping closure value `fn(params) -> ret` (owned, heap environment). NOT Copy: Clone =
     /// refcount++ (atomic), Drop = refcount-- and, at zero, drop the captured values and free.
@@ -379,15 +377,12 @@ pub enum Builtin {
     ChannelSend, // (&Sender[T], owned v: T) -> unit
     ChannelRecv, // (&Receiver[T]) -> T; blocks until a value arrives
     ChannelTryRecv, // (&Receiver[T]) -> Option[T]; never blocks
-    // ---- Rc[T] / Arc[T] (first arg is `&Rc`). While a cell is entered (`RcBegin` .. `RcEnd`) any
-    // other op on it panics ("Rc/Arc đang được cập nhật"): Rc by a busy flag, Arc by a lock whose
-    // owner is checked (same thread re-entering panics instead of deadlocking).
-    RcNew,   // (owned v: T) -> Rc[T] (ret Ty = the Rc type, refcount 1)
-    RcGet,   // (&Rc[T]) -> T (a Clone of the value)
-    RcSet,   // (&Rc[T], owned v: T) -> unit (the old value is dropped)
-    RcBegin, // (&Rc[T]) -> &T: enter the cell (lock / busy flag), pointer to the value
-    RcEnd,   // (&Rc[T]) -> unit: leave the cell entered by `RcBegin`
-    RcPtrEq, // (&Rc[T], &Rc[T]) -> bool: same cell?
+    RcNew,
+    RcGet,
+    RcSet,
+    RcBegin,
+    RcEnd,
+    RcPtrEq,
     // ---- async/await (5.5). A future is a `Receiver[T]` (`Receiver[u8]` carrying 0 for a unit
     // result): the producer sends once. Before `asynclower` runs (the JS backend never runs it) an
     // `async` function is marked by `AsyncFn` as its first statement; its `ret` is the future type
@@ -471,6 +466,9 @@ pub enum Rvalue {
     /// C function pointer (`Ty::CFn`) to a top-level function with no captures whose params and
     /// ret are C-ABI types (all params by value). Backends emit a C-ABI wrapper if needed.
     CFnPtr(FuncId),
+    /// Call through a C function pointer: (operand of type `Ty::CFn`, args by value). Unsafe in the source
+    /// language (the pointer may be null or dangle); the backends emit a C-ABI indirect call.
+    CallCFn(Operand, Vec<Operand>),
     /// Fixed-size array literal: element type, exactly N elements (moved in).
     Array(Ty, Vec<Operand>),
     /// Enum tag of an Adt enum place, as u32 (compare with Const::Int(_, U32)).

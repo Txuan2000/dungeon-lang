@@ -234,6 +234,7 @@ impl<'a> Lw<'a> {
             Rvalue::Clone(p) => Rvalue::Clone(self.rp(p)),
             Rvalue::Closure(f, a) => Rvalue::Closure(*f, self.ros(a)),
             Rvalue::CallFn(c, a) => Rvalue::CallFn(self.ro(c), self.ros(a)),
+            Rvalue::CallCFn(c, a) => Rvalue::CallCFn(self.ro(c), self.ros(a)),
             Rvalue::CloNew(f, a) => Rvalue::CloNew(*f, self.ros(a)),
             Rvalue::CloView(c) => Rvalue::CloView(self.ro(c)),
             Rvalue::CFnPtr(f) => Rvalue::CFnPtr(*f),

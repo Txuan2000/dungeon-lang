@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: không thỏa `Send`
+import std.thread
+
+fn main():
+    let r = rc("x")
+    thread.scope(fn(s):
+        s.spawn(fn(): r.get().len())
+    )

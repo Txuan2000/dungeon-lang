@@ -14,6 +14,7 @@
 //! cold call of the panic wrapper). C structs are laid out in Rust and verified by
 //! `_Static_assert`s in the helper unit.
 //! `/ % << >>` and the checked integer/char/float->int casts are inline too (same messages).
+#![forbid(unsafe_code)]
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
@@ -1214,6 +1215,14 @@ impl Fx<'_, '_> {
                 let ct = Ty::Clo(ps.collect(), Box::new(callee.ret.clone()));
                 let r = self.wrap_call(WrapOp::CloNew(*fid), &args, ct.clone(), &[code], &[])?;
                 Ok((r, ct))
+            }
+            Rvalue::CallCFn(c, args) => {
+                let Ty::CFn(_, ret) = self.operand_val(c)?.1 else {
+                    return Err(unsupported("CallCFn trên giá trị không phải cfn"));
+                };
+                let ops: Vec<&Operand> = std::iter::once(c).chain(args).collect();
+                let r = self.wrap_ops(WrapOp::CallCFn, &ops, (*ret).clone())?;
+                Ok((r, *ret))
             }
             Rvalue::CFnPtr(fid) => {
                 let callee = &prog.funcs[*fid];

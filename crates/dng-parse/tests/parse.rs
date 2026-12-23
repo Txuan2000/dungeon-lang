@@ -521,12 +521,16 @@ fn err_bad_indent() {
     has(&errs("fn main():\nprint(1)\n"), 2, "khối thụt lề");
 }
 #[test]
-fn err_def_class_pass() {
+fn err_def_class() {
     let e = errs("def f(x: int):\n    pass\n\nclass Foo:\n    x: int\n");
     has(&e, 1, "dùng `fn`");
-    has(&e, 2, "panic(\"TODO\")");
     has(&e, 4, "struct");
     has(&errs("async def f():\n    g()\n"), 1, "async fn");
+}
+
+#[test]
+fn pass_and_if_expr_parse() {
+    ok("fn f(x: int) -> int:\n    if x < 0:\n        pass\n    elif x == 0:\n        pass\n    else:\n        pass\n    while false:\n        pass\n    match x:\n        0 => pass\n        _ =>\n            pass\n    let y = 1 if x > 0 else 2 if x == 0 else 3\n    let d = {\"a\": 1} if x > 0 else {\"b\": 2}\n    return y\n");
 }
 #[test]
 fn err_braces() {
@@ -908,4 +912,31 @@ fn utf8_bom_at_start_is_skipped() {
     assert_eq!(plain.items.len(), bom.items.len());
     // only at offset 0: a BOM elsewhere is still an invalid character
     assert!(parse("fn main():\n    \u{feff}print(1)\n").is_err());
+}
+
+/// `cfn(..)` is a C function pointer type; plain `fn(..)` and an identifier named `cfn` stay what they were.
+#[test]
+fn cfn_types() {
+    let m = ok(
+        "fn f(a: cfn(int, str) -> bool, b: cfn(), c: fn(int)) -> cfn(int) -> int:\n    return a\n",
+    );
+    let f = first_fn(&m);
+    let Some(TypeExpr::Fn { params, ret, c, .. }) = &f.params[0].ty else {
+        panic!()
+    };
+    assert!(*c && params.len() == 2 && ret.is_some());
+    assert!(
+        matches!(&f.params[1].ty, Some(TypeExpr::Fn { c: true, params, .. }) if params.is_empty())
+    );
+    assert!(matches!(
+        &f.params[2].ty,
+        Some(TypeExpr::Fn { c: false, .. })
+    ));
+    assert!(matches!(&f.ret, Some(TypeExpr::Fn { c: true, .. })));
+    // `cfn` not followed by `(` is an ordinary type name
+    let m = ok("fn g(x: cfn):\n    pass\n");
+    assert!(matches!(
+        &first_fn(&m).params[0].ty,
+        Some(TypeExpr::Named { .. })
+    ));
 }

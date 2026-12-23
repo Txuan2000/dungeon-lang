@@ -1,0 +1,14 @@
+import std.thread
+
+fn main():
+    var total = 0
+    for round in range(0, 250):
+        let n = thread.scope(fn(s):
+            let a = s.spawn(fn(): 1)
+            let b = s.spawn(fn(): 2)
+            let c = s.spawn(fn(): 3)
+            let d = s.spawn(fn(): 4)
+            return a.join() + b.join() + c.join() + d.join()
+        )
+        total += n
+    print(total)

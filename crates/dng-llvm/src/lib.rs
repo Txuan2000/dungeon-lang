@@ -11,6 +11,7 @@
 //!
 //! Every local lives in an entry-block `alloca` (byte arrays for aggregates); LLVM's mem2reg /
 //! SROA turn the scalar ones into registers. No debug backtrace calls (release build).
+#![forbid(unsafe_code)]
 
 use dng_cgen::{Layouts, Wrap, WrapOp};
 use dng_ir::*;
@@ -1160,6 +1161,14 @@ impl Fx<'_, '_> {
                 let code = format!("@dng_cl{fid}");
                 let r = self.wrap_call(WrapOp::CloNew(*fid), &args, ct.clone(), &[code], &[])?;
                 Ok((r, ct))
+            }
+            Rvalue::CallCFn(c, args) => {
+                let Ty::CFn(_, ret) = self.operand_val(c)?.1 else {
+                    return Err(unsupported("CallCFn trên giá trị không phải cfn"));
+                };
+                let ops: Vec<&Operand> = std::iter::once(c).chain(args).collect();
+                let r = self.wrap_ops(WrapOp::CallCFn, &ops, (*ret).clone())?;
+                Ok((r, *ret))
             }
             Rvalue::CFnPtr(fid) => {
                 let callee = &prog.funcs[*fid];

@@ -1,0 +1,10 @@
+# expect-error-line: 7
+# hint: chỉ được đọc biến
+fn main():
+    let o = rc([rc("a")])
+    o.update(fn(v: inout list[Rc[str]]):
+        v[0].update(fn(w: inout str):
+            v.clear()
+            w = w + "c"
+        )
+    )

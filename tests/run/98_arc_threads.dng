@@ -1,0 +1,41 @@
+import std.thread
+
+struct Stats:
+    hits: int
+    names: list[str]
+
+fn work(st: Arc[Stats], id: int):
+    for i in range(200):
+        st.update(fn(v: inout Stats):
+            v.hits += 1
+            if i == 0:
+                v.names.push(f"w{id}")
+        )
+
+fn main():
+    let st = arc(Stats(hits=0, names=[]))
+    thread.scope(fn(s):
+        for id in range(8):
+            let job = fn(): work(st, id)
+            s.spawn(job)
+    )
+    let end = st.get()
+    print(end.hits, end.names.len())
+
+    let word = arc("a" + "b")
+    let (tx, rx) = thread.channel[Arc[str]]()
+    thread.scope(fn(s):
+        s.spawn(fn():
+            for i in range(100):
+                word.set(f"n{i}")
+                tx.send(word)
+        )
+        s.spawn(fn():
+            for i in range(100):
+                let w = word.get()
+                assert(w.len() >= 2)
+        )
+        for i in range(100):
+            assert(rx.recv().ptr_eq(word))
+    )
+    print(word.get())

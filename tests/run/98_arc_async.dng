@@ -1,0 +1,16 @@
+import std.task
+
+async fn worker(log: Arc[list[str]], id: int):
+    for i in range(3):
+        await task.sleep_ms(1)
+        log.update(fn(v: inout list[str]): v.push(f"{id}"))
+
+async fn main():
+    let log: Arc[list[str]] = arc([])
+    await task.group(fn(g):
+        for id in range(4):
+            g.spawn(worker(log, id))
+    )
+    print(log.get().len())
+    let e = arc(true)
+    print(e.ptr_eq(e))

@@ -379,7 +379,6 @@ function d_ref(m, k, fk, L) {
   if (!m.has(k)) panic("khóa không tồn tại: " + fk(k), L);
   return { o: { get v() { return m.get(k); }, set v(x) { m.set(k, x); } }, k: "v" };
 }
-// Rc[T] / Arc[T]: a shared cell `{v, b}` (no refcount: the JS GC frees it); `b` = inside rc_begin..rc_end
 function rc_new(x) {
   return { v: x, b: false };
 }
@@ -707,6 +706,7 @@ function x_dng_io_read_all(out) {
   STDIN_POS = b.length;
 }
 function x_dng_io_write(s) { wout(s); }
+function x_dng_io_flush() { flush(); }
 function x_dng_io_eprint(s) {
   flush();
   process.stderr.write(s + "\n");

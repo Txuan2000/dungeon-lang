@@ -254,7 +254,7 @@ fn round_trips(dir: &Path, idle: usize, rounds: usize) -> Option<Duration> {
         match TcpStream::connect(addr.trim()) {
             Ok(s) => socks.push(s),
             Err(e) => {
-                eprintln!("skip: cannot open {} sockets: {e}", idle + 1);
+                eprintln!("SKIPPED: cannot open {} sockets: {e}", idle + 1);
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;

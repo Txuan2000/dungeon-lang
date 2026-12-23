@@ -4,6 +4,9 @@ const BASELINE: &str = include_str!("fixtures/baseline.zig");
 const SMALL: &str = include_str!("fixtures/small.zig");
 const RAYLIB: &str = include_str!("fixtures/raylib.zig");
 
+static STATICS: std::sync::LazyLock<std::collections::HashSet<String>> =
+    std::sync::LazyLock::new(|| ["sq".to_string()].into());
+
 fn gen(zig: &str, header: &str) -> Binding {
     generate(
         zig,
@@ -13,6 +16,7 @@ fn gen(zig: &str, header: &str) -> Binding {
             c_long_bits: 32,
             ptr_bits: 64,
             only: None,
+            static_fns: Some(&*STATICS),
         },
     )
 }
@@ -70,7 +74,6 @@ fn small_snapshot() {
     assert_eq!(
         interesting,
         [
-            "sq: hàm inline/có thân",
             "match: tên trùng từ khóa Dungeon",
             "ld_fn: kiểu không ánh xạ được: `c_longdouble`",
             "Tagged: tên trùng với khai báo khác",
@@ -78,7 +81,6 @@ fn small_snapshot() {
             "set_vcb: kiểu không ánh xạ được: `VCallback`",
             "pair_cb: kiểu không ánh xạ được: `?*const fn (v: Vec2, p: [*c]Vec2, x: c_longdouble) callconv(.c) void`",
             "SQ: macro hàm",
-            "BIGU: hằng/macro không dịch được",
             "as: tên trùng từ khóa Dungeon",
         ]
     );
@@ -101,6 +103,7 @@ fn long_and_size_follow_target() {
             c_long_bits: 64,
             ptr_bits: 32,
             only: None,
+            static_fns: Some(&*STATICS),
         },
     );
     assert!(b
@@ -161,6 +164,7 @@ fn only_filters_non_project_names() {
             c_long_bits: 32,
             ptr_bits: 64,
             only: Some(&only),
+            static_fns: None,
         },
     );
     check_shape(&b.dng_src);
@@ -219,6 +223,7 @@ fn referenced_struct_named_like_a_function_is_renamed() {
             c_long_bits: 32,
             ptr_bits: 64,
             only: Some(&only),
+            static_fns: None,
         },
     );
     assert!(
@@ -259,4 +264,116 @@ fn const_struct_literal_with_array_fields() {
         assert!(src.contains(want), "missing:\n{want}\nin:\n{src}");
     }
     assert!(!src.contains("TOO_MANY"));
+}
+
+/// Integer macro expressions: evaluated, range-checked against the type they get, and never a panic.
+#[test]
+fn macro_expressions() {
+    let zig = "\
+pub const A = @as(c_uint, 0xF0) | @as(c_uint, 0x0F);
+pub const B = (A + @as(c_int, 1)) << @as(c_int, 2);
+pub const C = -(@as(c_int, 2) + @as(c_int, 3)) * @as(c_int, 4);
+pub const D = @as(c_int, 7) / @as(c_int, 2);
+pub const E = @as(c_int, 7) % @as(c_int, 4);
+pub const F = ~@as(c_uint, 0) & @as(c_uint, 0xFFFF);
+pub const G = '\\n';
+pub const WIDE = @as(c_ulong, 0xFFFFFFFF) * @as(c_ulong, 2);
+pub const DIV0 = @as(c_int, 1) / @as(c_int, 0);
+pub const SHL = @as(c_int, 1) << @as(c_int, 200);
+pub const UNKNOWN = NOT_DEFINED + @as(c_int, 1);
+pub const LOOP1 = LOOP2 + @as(c_int, 1);
+pub const LOOP2 = LOOP1 + @as(c_int, 1);
+pub const TRAIL = @as(c_int, 1) @as(c_int, 2);
+pub const MIXED = -@as(c_int, 4) / @as(c_uint, 2);
+pub const NOCOMMA = @as(c_int);
+pub const WRAP = (@as(c_uint, 0x1F) << @as(c_int, 28)) >> @as(c_int, 28);
+pub const HALF = __helpers.div(@as(c_int, 7), @as(c_int, 2));
+pub const REM = __helpers.rem(@as(c_int, 7), @as(c_int, 4));
+pub const BIG = __helpers.promoteIntLiteral(c_int, 0x7FFFFFFF, .hex);
+pub const ASPECT = __helpers.div(__helpers.cast(f32, @as(c_int, 800)), @as(c_int, 450));
+pub const UHALF = __helpers.div(~@as(c_uint, 0), @as(c_uint, 2));
+pub const NARROW = @as(c_int, 1) + __helpers.cast(u8, @as(c_int, 300));
+pub const BOOLSUM = @as(c_int, 1) + __helpers.cast(bool, @as(c_int, 5));
+pub const DEEP = ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((@as(c_int, 1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+";
+    let b = gen(zig, "m.h");
+    for want in [
+        "const A: u32 = 255\n",
+        "const C: i32 = -20\n",
+        "const D: i32 = 3\n",
+        "const E: i32 = 3\n",
+        "const F: u32 = 65535\n",
+        "const G: i32 = 10\n",
+        "const HALF: i32 = 3\n",
+        "const UHALF: u32 = 2147483647\n",
+        "const REM: i32 = 3\n",
+        "const BIG: i32 = 2147483647\n",
+    ] {
+        assert!(b.dng_src.contains(want), "{want}\n{}", b.dng_src);
+    }
+    for gone in [
+        "WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL", "MIXED", "NOCOMMA", "WRAP",
+        "DEEP", "B", "ASPECT", "NARROW", "BOOLSUM",
+    ] {
+        assert!(!b.dng_src.contains(&format!("const {gone}:")), "{gone}");
+        assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");
+    }
+}
+
+/// A function pointer in a struct field or as a result becomes `cfn(..)`; as a parameter it stays a callback `fn(..)`.
+#[test]
+fn function_pointer_fields_and_results() {
+    let zig = "\
+pub const BinOp = ?*const fn (c_int, c_int) callconv(.c) c_int;
+pub const Visit = ?*const fn (c_int, ?*anyopaque) callconv(.c) void;
+pub const struct_Ops = extern struct {
+    add: BinOp = null,
+    each: Visit = null,
+    calls: c_int = 0,
+};
+pub const Ops = struct_Ops;
+pub extern fn c_ops() Ops;
+pub extern fn c_pick(which: c_int) BinOp;
+pub extern fn c_use(o: Ops, f: BinOp) c_int;
+pub const struct_Table = extern struct {
+    handlers: [4]BinOp = @import(\"std\").mem.zeroes([4]BinOp),
+    n: c_int = 0,
+};
+";
+    let b = gen(zig, "o.h");
+    for want in [
+        "    add: cfn(i32, i32) -> i32\n",
+        "    each: cfn(i32, ptr[u8])\n",
+        "fn c_ops() -> Ops\n",
+        "fn c_pick(which: i32) -> cfn(i32, i32) -> i32\n",
+        "fn c_use(o: Ops, f: fn(i32, i32) -> i32) -> i32\n",
+    ] {
+        assert!(b.dng_src.contains(want), "{want}\n{}", b.dng_src);
+    }
+    // an array of function pointers is not a mappable field: no `array[cfn(..), N]` may be emitted
+    assert!(!b.dng_src.contains("array[cfn"), "{}", b.dng_src);
+}
+
+/// A function translated with a body is bound only when the project's header declares it `static`:
+/// a plain `inline` has no external symbol in C99.
+#[test]
+fn body_function_needs_static() {
+    let with = |statics: Option<&std::collections::HashSet<String>>| {
+        generate(
+            SMALL,
+            BASELINE,
+            &Opts {
+                header: "small.h",
+                c_long_bits: 32,
+                ptr_bits: 64,
+                only: None,
+                static_fns: statics,
+            },
+        )
+    };
+    assert!(with(Some(&*STATICS)).dng_src.contains("fn sq("));
+    assert!(!with(None).dng_src.contains("fn sq("));
+    assert!(!with(Some(&std::collections::HashSet::new()))
+        .dng_src
+        .contains("fn sq("));
 }

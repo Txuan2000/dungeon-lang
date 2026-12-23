@@ -46,8 +46,8 @@ pub struct Token {
 
 const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while", "break",
-    "continue", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout", "owned",
-    "ref", "async", "await", "and", "or", "not", "true", "false",
+    "continue", "pass", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout",
+    "owned", "ref", "async", "await", "and", "or", "not", "true", "false",
 ];
 
 // Longest first. `{ } ; !` are not Dungeon syntax; they are lexed so the parser can explain.
@@ -348,6 +348,14 @@ impl<'a> Lexer<'a> {
 
     /// Is a `{` here an expression (dict literal) rather than a Rust-style block brace?
     fn dict_position(&self) -> bool {
+        if matches!(self.toks.last().map(|t| &t.tok), Some(Tok::Kw("else"))) {
+            // `else` after a newline/dedent starts a statement block (`else {`); mid-line it is
+            // the `else` of `a if cond else { ... }` so `{` is a dict literal.
+            return !matches!(
+                self.toks.iter().rev().nth(1).map(|t| &t.tok),
+                None | Some(Tok::Newline | Tok::Indent | Tok::Dedent)
+            );
+        }
         !matches!(
             self.toks.last().map(|t| &t.tok),
             Some(
@@ -358,7 +366,7 @@ impl<'a> Lexer<'a> {
                     | Tok::Char(_)
                     | Tok::FStr(_)
                     | Tok::Sym(")" | "]" | ">" | ">>" | "?")
-                    | Tok::Kw("else" | "unsafe" | "true" | "false")
+                    | Tok::Kw("unsafe" | "true" | "false")
             )
         )
     }

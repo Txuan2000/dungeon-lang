@@ -41,3 +41,19 @@ fn emit_c_release_is_optimized() {
     assert!(d.status.success() && r.status.success());
     assert_ne!(d.stdout, r.stdout);
 }
+
+#[test]
+fn emit_c_closed_pipe_exits_cleanly() {
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(env!("CARGO_BIN_EXE_dng"))
+        .args(["emit-c", "tests/run/33_dungeon_sim.dng"])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(c.stdout.take()); // reader goes away at once, like `| head -0`
+    let out = c.wait_with_output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
+    assert_ne!(out.status.code(), Some(101));
+}

@@ -19,7 +19,7 @@ Dungeon là ngôn ngữ mới, chưa có trong dữ liệu huấn luyện. Khôn
 
 Lambda/closure và `thread` đã được hỗ trợ. Closure chỉ được truyền trực tiếp vào tham số kiểu
 `fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`, `import rust`/`import py` (giai đoạn 6),
-`Rc`/`Arc`, `@export_python`, trait có tham số kiểu, và lưu closure.
+`@export_python`, trait có tham số kiểu, và lưu closure.
 
 Viết hàm `@test` cho code và chạy `dng test`; chạy `dng fmt` trước khi hoàn tất.
 Chỉ chia sẻ dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.

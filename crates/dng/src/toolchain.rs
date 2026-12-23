@@ -802,6 +802,9 @@ fn link_c(
         if target.os == "windows" && c_src.contains("#define DNG_NET 1") {
             cmd.arg("-lws2_32"); // std.net: WinSock
         }
+        if needs_libdl(target, c_src) {
+            cmd.arg("-ldl"); // std.net TLS loads libssl at run time
+        }
         let out = cmd
             .stdin(Stdio::null())
             .output()
@@ -882,6 +885,28 @@ fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
 /// object comes from `dng-clif`; zig only links the two.
 pub const HELPER_FAILED: &str = "biên dịch đơn vị helper";
 
+/// Hashes C header inputs for helper compilation without leaking absolute project dir paths into
+/// the cache key (N3). When `headers` is empty (`import c` not used), no header inputs apply.
+fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) {
+    if headers.is_empty() {
+        return;
+    }
+    for d in &env.defines {
+        h.update(d.as_bytes());
+        h.update([0]);
+    }
+    for hd in headers {
+        h.update(hd.as_bytes());
+        h.update([1]);
+        for i in &env.include {
+            if let Ok(b) = fs::read(i.join(hd)) {
+                h.update(&b);
+                h.update([2]);
+            }
+        }
+    }
+}
+
 pub fn link_clif(
     user_obj: &[u8],
     helper_c: &str,
@@ -895,18 +920,7 @@ pub fn link_clif(
     let mut h = Sha256::new();
     h.update(format!("{ZIG_VERSION}\0{}\0", target.triple));
     h.update(helper_c);
-    // `import c`: the helper includes the headers, so their content and search path are inputs.
-    for i in &env.include {
-        h.update(i.to_string_lossy().as_bytes());
-        h.update([0]);
-    }
-    for hd in headers {
-        for i in &env.include {
-            if let Ok(b) = fs::read(i.join(hd)) {
-                h.update(&b);
-            }
-        }
-    }
+    hash_c_headers(&mut h, env, headers);
     let key = hex(&h.finalize())[..32].to_string();
     let dir = dng_home()?.join("cache").join("clif");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
@@ -937,9 +951,11 @@ pub fn link_clif(
         cmd.current_dir(&wd.dir)
             .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv", "-O0"])
             .args(["-fno-sanitize=undefined", "-c", "-target", target.triple])
-            .args(hardening(target, false))
-            .args(env.include_args())
-            .args(["-o", &tmp, &format!("{key}.c")]);
+            .args(hardening(target, false));
+        if !headers.is_empty() {
+            cmd.args(env.include_args());
+        }
+        cmd.args(["-o", &tmp, &format!("{key}.c")]);
         run(cmd, HELPER_FAILED)?;
         // A concurrent dng may have produced the same object meanwhile; its content is identical.
         if let Err(e) = fs::rename(wd.dir.join(&tmp), &helper_o) {
@@ -1005,6 +1021,9 @@ pub fn link_clif(
     cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
     if target.os == "windows" && helper_c.contains("#define DNG_NET 1") {
         cmd.arg("-lws2_32"); // std.net: WinSock
+    }
+    if needs_libdl(target, helper_c) {
+        cmd.arg("-ldl"); // std.net TLS loads libssl at run time
     }
     run(cmd, "link")?;
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -1088,19 +1107,8 @@ pub fn link_llvm(
         }
         Ok(obj)
     };
-    // `import c`: the helper includes the headers, so their content and search path are inputs.
     let mut hin = Sha256::new();
-    for i in &env.include {
-        hin.update(i.to_string_lossy().as_bytes());
-        hin.update([0]);
-    }
-    for hd in headers {
-        for i in &env.include {
-            if let Ok(b) = fs::read(i.join(hd)) {
-                hin.update(&b);
-            }
-        }
-    }
+    hash_c_headers(&mut hin, env, headers);
     let mut cflags = vec![
         "-std=c11",
         "-fno-strict-aliasing",
@@ -1108,7 +1116,11 @@ pub fn link_llvm(
         "-fno-sanitize=undefined",
     ];
     cflags.extend(hardening(target, false));
-    let inc = env.include_args();
+    let inc = if headers.is_empty() {
+        vec![]
+    } else {
+        env.include_args()
+    };
     cflags.extend(inc.iter().map(String::as_str));
     let helper_o = compile(helper_c, "c", &cflags, &hin, true)?;
     // Windows x64: the helper bitcode is merged into the user module before optimization
@@ -1123,7 +1135,7 @@ pub fn link_llvm(
     {
         let abs = helper_o.to_string_lossy().to_string(); // under dng_home(): absolute
         let mut mh = Sha256::new();
-        mh.update("sections-gc        let mut mh = Sha256::new();"); // flags below are not part of the key
+        mh.update("sections-gc"); // flags below are not part of the key
         mh.update(
             helper_o
                 .file_name()
@@ -1181,6 +1193,9 @@ pub fn link_llvm(
     cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
     if target.os == "windows" && helper_c.contains("#define DNG_NET 1") {
         cmd.arg("-lws2_32"); // std.net: WinSock
+    }
+    if needs_libdl(target, helper_c) {
+        cmd.arg("-ldl"); // std.net TLS loads libssl at run time
     }
     run(cmd, "link")?;
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -1338,6 +1353,11 @@ fn own_link(
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// glibc before 2.34 keeps `dlopen` in libdl (the runtime's POSIX TLS opens libssl with it).
+fn needs_libdl(target: &Target, c_src: &str) -> bool {
+    target.os == "linux" && target.triple.contains("gnu") && c_src.contains("#define DNG_NET 1")
 }
 
 /// mingw CRT pieces for x86_64-windows-gnu, copied once per zig version (and per `-lws2_32`
@@ -1952,6 +1972,137 @@ mod tests {
         assert!(run("abs.zip", zip_with(&["/evil.c"])).is_err());
         assert!(!dir.parent().unwrap().join("evil.c").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// One-shot-per-connection HTTP server on loopback serving `body`; returns its URL and a stop flag.
+    fn serve(body: Vec<u8>, hits: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
+        use std::io::Read as _;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/lib.tar.gz", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { return };
+                let mut req = [0u8; 2048];
+                let _ = c.read(&mut req);
+                hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = c.write_all(&body);
+            }
+        });
+        url
+    }
+
+    /// S10 on the real download path (plain http on loopback: the production callers pass `https_only = true`):
+    /// a wrong hash stops before extraction and caches nothing; the right hash extracts once and is then served from
+    /// the cache without touching the network.
+    #[test]
+    fn fetch_archive_checks_the_hash_before_extracting() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tar::EntryType::Regular;
+        let archive = tgz(&[("top/lib.c", Regular)]);
+        let real = hex(&Sha256::digest(&archive));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let url = serve(archive, hits.clone());
+        let root = std::env::temp_dir().join(format!("dng-fetch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let wrong = "0".repeat(63) + "1";
+        let e = fetch_archive(&root, &url, Some(&wrong), false, None).unwrap_err();
+        assert!(
+            e.contains("không khớp") && e.contains(&wrong) && e.contains(&real),
+            "{e}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let left: Vec<_> = fs::read_dir(&root).unwrap().flatten().collect();
+        assert!(left.is_empty(), "a rejected download left {left:?}");
+
+        // no expected hash yet (first use): the hash is reported, the tree lands under it
+        let (dir, sha) = fetch_archive(&root, &url, None, false, None).unwrap();
+        assert_eq!(sha, real);
+        assert_eq!(fs::read(dir.join("lib.c")).unwrap(), b"hi");
+
+        // with the hash known the sealed tree is used and the server is not asked again
+        let before = hits.load(Ordering::SeqCst);
+        let (again, _) = fetch_archive(&root, &url, Some(&real), false, None).unwrap();
+        assert_eq!(again, dir);
+        assert_eq!(hits.load(Ordering::SeqCst), before);
+
+        // https_only (what the product uses) refuses the plain-http URL
+        let other = std::env::temp_dir().join(format!("dng-fetch2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&other);
+        fs::create_dir_all(&other).unwrap();
+        assert!(fetch_archive(&other, &url, Some(&real), true, None).is_err());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    /// xorshift64: a fixed seed keeps a failure reproducible
+    fn mutate(seed: &mut u64, src: &[u8]) -> Vec<u8> {
+        let mut next = || {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed
+        };
+        let mut b = src.to_vec();
+        for _ in 0..1 + next() % 4 {
+            let i = (next() % b.len().max(1) as u64) as usize;
+            match next() % 4 {
+                0 if i < b.len() => b[i] ^= 1 << (next() % 8),
+                1 if i < b.len() => b[i] = next() as u8,
+                2 => b.truncate(i),
+                _ => b.insert(i.min(b.len()), next() as u8),
+            }
+        }
+        b
+    }
+
+    /// R-11: the archive extractors take bytes from the network. Mutated tar.gz / zip archives must never panic
+    /// and never write outside the target directory (the only entries beside it are the archive itself).
+    #[test]
+    fn extract_survives_mutated_archives() {
+        use std::io::Read as _;
+        use tar::EntryType::Regular;
+        let base = std::env::temp_dir().join(format!("dng-fuzz-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let mut raw_tar = vec![];
+        flate2::read::GzDecoder::new(&tgz(&[("top/a.c", Regular), ("top/sub/b.h", Regular)])[..])
+            .read_to_end(&mut raw_tar)
+            .unwrap();
+        let zip = zip_with(&["top/a.h", "top/dir/b.c"]);
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for i in 0..1500 {
+            let (bytes, url) = if i % 2 == 0 {
+                let mut gz = flate2::write::GzEncoder::new(vec![], Default::default());
+                gz.write_all(&mutate(&mut seed, &raw_tar)).unwrap();
+                (gz.finish().unwrap(), "https://x/a.tar.gz")
+            } else {
+                (mutate(&mut seed, &zip), "https://x/a.zip")
+            };
+            let work = base.join(i.to_string());
+            fs::create_dir_all(&work).unwrap();
+            fs::write(work.join("a"), &bytes).unwrap();
+            let _ = extract(&work.join("a"), url, &work.join("out"));
+            let mut names: Vec<_> = fs::read_dir(&work)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            assert!(
+                names == ["a"] || names == ["a", "out"],
+                "iteration {i}: {names:?}"
+            );
+            let _ = crate::release::extract_member(&bytes, "x");
+        }
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 1500);
+        let _ = fs::remove_dir_all(&base);
     }
 
     fn u16le(b: &[u8], at: usize) -> u16 {

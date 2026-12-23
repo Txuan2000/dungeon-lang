@@ -83,7 +83,7 @@ fn programs() -> Vec<PathBuf> {
 #[test]
 fn llvm_matches_c_release() {
     if !cfg!(all(windows, target_arch = "x86_64")) || !zig_installed() {
-        eprintln!("skip: needs windows-x64 host + zig");
+        eprintln!("SKIPPED: needs windows-x64 host + zig");
         return;
     }
     // Warm the translate-c cache first: on a fresh machine (CI) the first `import c` program prints a

@@ -1,0 +1,11 @@
+# expect-error-line: 9
+# hint: không chứa được tham chiếu
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn main():
+    var xs = ["a"]
+    let f = first(xs)
+    let r = rc(f)
+    xs.clear()
+    print(r.get())

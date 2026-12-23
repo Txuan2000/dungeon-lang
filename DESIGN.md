@@ -21,15 +21,14 @@ Cần sửa hợp đồng (`dng-ast`, `dng-ir`, chữ ký API)? Không tự sử
 ## Phạm vi đã chốt
 
 Làm: thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp (kiểm tra bằng
-thuật toán usefulness), `if/elif/else`, `while`, `for x in list` / `for i in range(a, b)`, `break`,
-`continue`, f-string, tuple, `list[T]`, generic (đơn hình hóa), `trait` + `impl Trait for T` +
-`impl T:`, bound `[T: Ord]`, `Option`/`Result`/`?`, `inout`/`owned`, lỗi dùng sau move, `ref struct`
-(chỉ kiểm tra luật vị trí), `when os/arch` (top-level và trong thân hàm), `unsafe:` (chỉ là khối),
-`import std.fs`, tràn số panic, kiểm tra biên.
+thuật toán usefulness), `if/elif/else`, biểu thức `a if cond else b`, `while`, `for x in list` / `for i in range(a, b)`, `break`,
+`continue`, `pass`, f-string (kể cả lồng), tuple, `list[T]`, `dict[K, V]`, generic (đơn hình hóa), `trait` + `impl Trait for T` +
+`impl T:`, trait có tham số kiểu, `Option`/`Result`/`?`, `inout`/`owned`, lỗi dùng sau move, `ref struct`, `-> ref T`,
+`@unchecked`, `when os/arch`, `unsafe:`, closure thoát, `std.thread.scope` + `channel`, `async`/`await`,
+FFI C (`import c`, `ptr[T]`, `@safe`), tràn số panic, kiểm tra biên, chuỗi thô `r"..."`/`r"""..."""`.
 
-Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): lambda/closure, `thread`, `async/await`,
-`import rust/py` (giai đoạn 6), `Rc/Arc`. (Trait có tham số kiểu: xem L2b.) `@export_python` → cảnh báo bỏ qua.
-`@unchecked` → chấp nhận, chưa có tác dụng. FFI C (`import c`, `ptr[T]`, `@safe`): xem "Giai đoạn 3".
+Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust/py` (giai đoạn 6).
+Chi tiết các giai đoạn sau (LSP, package, async/net, Cranelift/LLVM/JS/linker) nằm ở các mục tương ứng bên dưới.
 
 ## Ngữ nghĩa
 
@@ -602,9 +601,43 @@ nằm trong `unsafe:` như giai đoạn 3.
 - **Callback**: tham số kiểu con trỏ hàm `?*const fn (A, B) callconv(.c) R` (thẳng hoặc qua typedef như
   `AudioCallback`) → tham số kiểu `fn(A, B) -> R` của hàm `@extern` (bỏ `-> R` khi void). Kiểu trong
   callback ánh xạ như kiểu trả về (mọi con trỏ → `ptr[T]`, không bao giờ `str`/`inout`). Con trỏ hàm
-  có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct kiểu con trỏ hàm vẫn bị bỏ.
+  có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct và kết quả trả về kiểu con trỏ hàm → kiểu `cfn(A, B) -> R` (xem "Giá trị con trỏ hàm C").
 - **Lọc `only` (sửa)**: kiểu (struct/union) mà một item được giữ tham chiếu tới luôn được giữ, kể cả
   khi tên của nó chỉ có trong header hệ thống (ví dụ `FILE` → `@c_type("FILE") struct FILE` opaque).
+
+### Chia sẻ có kiểm soát: `Rc[T]` / `Arc[T]` (23/12/2026)
+
+- `rc(v)` / `arc(v)` tạo ô nhớ chia sẻ giữ một `T` (biến cục bộ `v` bị move vào). Copy một `Rc` là thêm một chủ của **cùng** ô,
+  không copy giá trị. Method: `get()` trả bản copy của `T`; `set(v)`; `update(fn(v: inout T): ...)` sửa tại chỗ; `ptr_eq(r)`.
+- **Ngoài `unsafe:` không gây UB vì**: không có thao tác nào trả tham chiếu vào ô; con trỏ tới giá trị chỉ tồn tại trong
+  `update`, và mọi thao tác lên ô đang `update` đều panic (`Rc đang được cập nhật`). Lambda của `update` chỉ đọc biến bắt, nên
+  không thay được chủ của ô đang mở.
+- `Rc` đếm thường, không `Send` (nên không đưa được vào `thread` hay `task.group`). `Arc` đếm nguyên tử + mutex, `Send` khi `T: Send`; cùng thread vào lại thì panic thay vì treo.
+- Không chứa được `ref struct`, kết quả `-> ref`, `thread.Scope`, `thread.JoinHandle`, `task.Group` (kiểm sau suy luận kiểu, cho
+  từng thể hiện của hàm generic), vì ô sống lâu hơn chủ của chúng.
+- Closure được lưu lại cũng không bắt được các handle đó: trước 23/12/2026 closure bắt `JoinHandle` trả ra khỏi
+  `thread.scope` đọc bộ nhớ đã giải phóng.
+- Không in, không so `==`, không làm khóa dict. `Arc` không có trên wasm32. JS: ô thường, GC thu hồi.
+- Giới hạn: chu trình `Rc` rò bộ nhớ (chưa có `Weak`); hai thread `update` hai `Arc` lồng nhau ngược thứ tự thì treo; hủy
+  chuỗi `Rc` quá dài thì panic tràn ngăn xếp. Cả ba đều không phải UB.
+
+### Giá trị con trỏ hàm C: `cfn(A, B) -> R` (16/12/2026)
+
+- Kiểu mới `cfn(A, B) -> R` (bỏ `-> R` khi void): con trỏ hàm C, chỉ là địa chỉ mã (không có môi trường nên không
+  phải closure), Copy, có thể null (`f.is_null()`, không cần `unsafe`). `A`/`R` là kiểu C: số, bool, `ptr`, struct C,
+  `cfn`. Khác `fn(..)`: `fn` là closure/callback mượn, không lưu được vào struct C.
+- **Tạo** (an toàn): từ tên hàm top-level không generic có đúng chữ ký, tham số mượn, kiểu C — ở các chỗ đã biết kiểu
+  mong đợi là `cfn` (`let f: cfn(i32) -> i32 = twice`, gán, đối số, field khi dựng struct C, `return`); chưa có trong
+  phần tử của literal list/tuple (viết từng `let` rồi đưa vào). Lambda/closure/chữ ký sai →
+  lỗi ``callback C phải là tên một hàm top-level có kiểu `cfn(..)` ``. Hoặc đọc từ field struct C / kết quả hàm C.
+- **Dùng**: truyền cho tham số callback `fn(..)` của hàm C (cùng chữ ký), lưu, so null. **Gọi** `f(a, b)` /
+  `s.field(a, b)` chỉ trong `unsafe:` (con trỏ có thể null hoặc treo, như `ptr[T]`; S1/S8): lỗi ``gọi con trỏ hàm C
+  (`cfn`) phải nằm trong khối `unsafe:` ``.
+- IR: `Ty::CFn` (đã có), `Rvalue::CFnPtr` (tạo từ tên hàm), `Rvalue::CallCFn(f, args)` (gọi gián tiếp, đối số theo
+  giá trị). C: `((R(*)(A,B))f)(a,b)`; Cranelift/LLVM: wrapper `WrapOp::CallCFn`. `--target js`: lỗi như mọi FFI C.
+  Hiển thị: `ptr(0x…)`/`ptr(null)`.
+- `cfn` không `Send` (hàm C có thể phụ thuộc thread); panic trong callback Dungeon được ném lại sau khi lời gọi `cfn` trở về.
+- Chưa làm: tạo con trỏ null từ Dungeon (`null_cfn`) và so sánh `==` hai `cfn`.
 
 ### Ngôn ngữ (dng-front, dng-parse)
 

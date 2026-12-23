@@ -14,6 +14,7 @@
 //! - C struct (`TypeDef.c_name`) -> `typedef <c_name> dng_t{i}_..;` (header's definition),
 //!   fields by their C names; POD (clone = copy, drop = nothing)
 //! - c_abi funcs call the header symbol directly (no prototype emitted)
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -495,7 +496,7 @@ fn rv_ops(rv: &Rvalue) -> Vec<&Operand> {
         | Closure(_, v)
         | CloNew(_, v)
         | Array(_, v) => v.iter().collect(),
-        CallFn(c, v) => std::iter::once(c).chain(v).collect(),
+        CallFn(c, v) | CallCFn(c, v) => std::iter::once(c).chain(v).collect(),
         Dict(_, _, kv) => kv.iter().flat_map(|(k, v)| [k, v]).collect(),
         Ref(_) | Clone(_) | CFnPtr(_) | Tag(_) | Format(_) | Zero(_) => vec![],
     }
@@ -1070,7 +1071,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
             t,
             Ty::Scope | Ty::JoinHandle(_) | Ty::Sender(_) | Ty::Receiver(_) | Ty::Rc(_, true)
         ) {
-            self.threads = true; // `Arc` needs the mutex
+            self.threads = true;
         }
         match t {
             Ty::Array(..) => format!("dng_{}", self.array_key(t)),
@@ -1235,7 +1236,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
         match t {
             Ty::Unit | Ty::Never => String::new(),
             Ty::Ref(i) => self.fmt_stmt(i, &format!("(*{lv})"), sb),
-            Ty::Ptr(_) => format!("dng_sb_ptr({sb}, (const void*)({lv}));"),
+            Ty::Ptr(_) | Ty::CFn(..) => format!("dng_sb_ptr({sb}, (const void*)({lv}));"),
             _ => format!("dng_fmt_{}({sb}, &({lv}));", self.key(t)),
         }
     }
@@ -2002,6 +2003,26 @@ static PyObject* dng_pyout_$K(const $C* v) {
                     self.bt_site(),
                     a.join(", ")
                 )
+            }
+            Rvalue::CallCFn(c, args) => {
+                let (c, t) = self.operand_val(f, c);
+                let Ty::CFn(ps, rt) = t else {
+                    panic!("dng-cgen: CallCFn on {t:?}")
+                };
+                let ps: Vec<String> = ps.iter().map(|p| self.cty(p)).collect();
+                let ret = self.cty(&rt);
+                let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
+                // like `c_call`: a panic in a Dungeon callback reached through this pointer is parked by its
+                // wrapper (it returns zero); `dng_cabi_out` re-raises it here instead of losing it
+                let call = format!("(({ret}(*)({}))({c}))({})", ps.join(", "), a.join(", "));
+                let _ = write!(pre, "dng_cabi_in(); ");
+                if matches!(*rt, Ty::Unit | Ty::Never) {
+                    let _ = write!(pre, "{call}; dng_cabi_out(); ");
+                    return "0".into();
+                }
+                let r = self.fresh();
+                let _ = write!(pre, "{ret} {r} = {call}; dng_cabi_out(); ");
+                r
             }
             Rvalue::CloView(c) => {
                 let (c, _) = self.operand_val(f, c);

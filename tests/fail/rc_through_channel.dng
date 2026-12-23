@@ -1,0 +1,8 @@
+# expect-error-line: 6
+# hint: không thỏa `Send`
+import std.thread
+
+fn main():
+    let (tx, rx) = thread.channel[Rc[int]]()
+    tx.send(rc(1))
+    print(rx.recv().get())

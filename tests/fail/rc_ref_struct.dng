@@ -1,0 +1,14 @@
+# expect-error-line: 12
+# hint: giữ tham chiếu
+ref struct View:
+    xs: list[int]
+
+fn view(xs: list[int]) -> ref list[int]:
+    return xs
+
+fn main():
+    var xs = [1]
+    let v = View(xs=view(xs))
+    let r = rc(v)
+    xs.push(2)
+    print(r.get().xs.len())

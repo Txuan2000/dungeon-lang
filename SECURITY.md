@@ -6,7 +6,7 @@ Chỉ phát hành `0.1.x` hiện tại được hỗ trợ với bản vá bảo
 
 ## Báo cáo lỗ hổng
 
-Hãy báo cáo riêng tư đến `<email bảo mật — điền sau>`. Không mở issue công khai nếu chưa được phối hợp công bố.
+Hãy báo cáo riêng tư đến `dungliemtuc@gmail.com`. Không mở issue công khai nếu chưa được phối hợp công bố.
 
 Trong báo cáo, vui lòng cung cấp:
 
@@ -34,15 +34,13 @@ Không tự động xem như lỗ hổng những báo cáo chỉ mô tả lỗi 
 - Trao đổi với người báo cáo để thống kê phiên bản bị ảnh hưởng và thời điểm công bố.
 - Công bố phối hợp sau khi có bản vá hoặc biện pháp giảm thiểu; không công bố chi tiết khai thác trước thời điểm đó.
 
-## Tính chất bảo mật dự kiến
+## Tính chất bảo mật hiện tại
 
-Danh mục đầy đủ nằm trong [đặc tả §14.1, S1–S20](docs/Dungeon-dac-ta-va-yeu-cau.md), gồm an toàn ngôn ngữ, FFI, chuỗi cung ứng và output.
+Danh mục đầy đủ nằm trong [đặc tả §14.1, S1–S21](docs/Dungeon-dac-ta-va-yeu-cau.md), gồm an toàn ngôn ngữ, FFI, chuỗi cung ứng và output.
 
-- **S2 — kiểm tra biên:** đã triển khai cho truy cập `list`, chuỗi và slice trong runtime/compiler hiện tại.
-- **S3 — tràn số nguyên:** đã triển khai cơ chế tràn panic ở debug và release; phép quay vòng yêu cầu hàm wrapping.
-- **S4 — không biến chưa khởi tạo:** đã triển khai cho binding: `let` bắt buộc có giá trị và không được dùng trước khi gán.
-- **S10 — xác thực toolchain:** Zig `0.17.1` được tải qua HTTPS và kiểm tra SHA-256 ghim trước khi giải nén; sai hash dừng cài đặt.
-- **S19 — fuzz và sanitizer:** triển khai một phần. CI fuzz lexer/parser bằng hai target; CI C chưa chạy sanitizer/runtime như yêu cầu đầy đủ.
-- **S1 và các S khác:** ownership và khả năng an toàn bộ nhớ là mục tiêu giai đoạn 2, không đồng nghĩa mọi yêu cầu S1–S18 đã được hoàn thành. FFI, package, output hardening, secrets và web security vẫn còn kế hoạch.
+- **S1–S8 (ngôn ngữ & FFI C):** ownership `inout`/`owned`, `ref struct`, cấm biến chưa khởi tạo, kiểm biên và tràn số (debug + release), `Send`, đếm `unsafe:`/`--deny-unsafe`, `@safe`/`ptr[T]`/`unsafe:` cho FFI C đều đã triển khai (các lỗ đã phát hiện ở `docs/AN-TOAN-BO-NHO.md` và `AUDIT-RUNTIME` A4/A9 đã vá).
+- **S10, S11, S14, S15, S16, S17 (chuỗi cung ứng & output):** tải HTTPS + SHA-256 trong `dng.lock`, sandbox build script với `[permissions]`, ký Ed25519 + `dng self-update`, `dng lsp` chạy offline không thực thi code, hardening PIE/NX/RELRO/stack protector, `std.random`/`std.crypto` từ OS & hằng thời gian đã có; S12 (registry phía server/`dng publish`) và S9 (`import py`) còn nợ.
+- **S18, S19 (web & quy trình):** `--target js` không dùng `eval`, nhưng chưa có tầng template web tự escape HTML; có fuzz lexer/parser và script `check_sanitize.sh` (UBSan trên Windows), nhưng chưa fuzz stdlib/runtime và chưa chạy ASan/TSan trên Linux.
+- **S20 (kênh báo cáo riêng tư):** quy trình đã có trong file này, email liên hệ riêng tư đã điền (`dungliemtuc@gmail.com`).
 
-**Tóm tắt:** Phiên bản được hỗ trợ là `0.1.x`; báo cáo qua email riêng tư `<email bảo mật — điền sau>`, xác nhận trong 7 ngày và hướng tới bản vá trong 90 ngày.
+**Tóm tắt:** Phiên bản được hỗ trợ là `0.1.x`; báo cáo qua email riêng tư `dungliemtuc@gmail.com`, xác nhận trong 7 ngày và hướng tới bản vá trong 90 ngày.

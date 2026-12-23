@@ -28,6 +28,9 @@ pub enum Ty {
     Array(Box<Ty>, u32),
     /// `fn(A, B) -> R` (phase 4): parameter type only; params are read-only borrows. Copy.
     Fn(Vec<Ty>, Box<Ty>),
+    /// `cfn(A, B) -> R`: a C function pointer (code address only, may be null). Copy. Params and return are
+    /// C-ABI types. Made from the name of a top-level fn or read from a C struct field; calling it needs `unsafe:`.
+    CFn(Vec<Ty>, Box<Ty>),
     /// Escaping closure `fn(A, B) -> R` in any position but a plain (borrowed) parameter, or an
     /// `owned` parameter: heap closure capturing by value. NOT Copy (Clone = refcount++).
     /// Unifies with `Fn` (a `Clo` may be passed to a `fn` parameter as a borrowed view).
@@ -40,7 +43,6 @@ pub enum Ty {
     JoinHandle(Box<Ty>),
     Sender(Box<Ty>),
     Receiver(Box<Ty>),
-    /// `Rc[T]` (false) / `Arc[T]` (true): shared cell, copying shares it. Not Copy.
     Rc(Box<Ty>, bool),
     /// `task.Task[T]`: a started async call (a future); `await` consumes it. Not Copy.
     Task(Box<Ty>),
@@ -64,6 +66,10 @@ impl Ty {
             Ty::Rc(t, a) => Ty::Rc(Box::new(t.subst(args)), *a),
             Ty::Task(t) => Ty::Task(Box::new(t.subst(args))),
             Ty::Fn(ps, r) => Ty::Fn(
+                ps.iter().map(|t| t.subst(args)).collect(),
+                Box::new(r.subst(args)),
+            ),
+            Ty::CFn(ps, r) => Ty::CFn(
                 ps.iter().map(|t| t.subst(args)).collect(),
                 Box::new(r.subst(args)),
             ),
@@ -92,7 +98,9 @@ impl Ty {
             | Ty::Receiver(t)
             | Ty::Rc(t, _) => t.any(f),
             Ty::Dict(k, v) => k.any(f) || v.any(f),
-            Ty::Fn(ps, r) | Ty::Clo(ps, r, _) => ps.iter().any(|t| t.any(f)) || r.any(f),
+            Ty::Fn(ps, r) | Ty::CFn(ps, r) | Ty::Clo(ps, r, _) => {
+                ps.iter().any(|t| t.any(f)) || r.any(f)
+            }
             Ty::Tuple(ts) | Ty::Adt(_, ts) => ts.iter().any(|t| t.any(f)),
             _ => false,
         }
@@ -147,6 +155,10 @@ impl Infer {
                 ps.iter().map(|t| self.zonk(t)).collect(),
                 Box::new(self.zonk(&r)),
             ),
+            Ty::CFn(ps, r) => Ty::CFn(
+                ps.iter().map(|t| self.zonk(t)).collect(),
+                Box::new(self.zonk(&r)),
+            ),
             Ty::Clo(ps, r, s) => Ty::Clo(
                 ps.iter().map(|t| self.zonk(t)).collect(),
                 Box::new(self.zonk(&r)),
@@ -170,7 +182,7 @@ impl Infer {
             | Ty::Receiver(e)
             | Ty::Rc(e, _) => self.occurs(v, &e),
             Ty::Dict(k, w) => self.occurs(v, &k) || self.occurs(v, &w),
-            Ty::Fn(ps, r) | Ty::Clo(ps, r, _) => {
+            Ty::Fn(ps, r) | Ty::CFn(ps, r) | Ty::Clo(ps, r, _) => {
                 ps.iter().any(|t| self.occurs(v, t)) || self.occurs(v, &r)
             }
             Ty::Tuple(ts) | Ty::Adt(_, ts) => ts.iter().any(|t| self.occurs(v, t)),
@@ -220,6 +232,11 @@ impl Infer {
                     && xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
                     && self.unify(r1, r2)
             }
+            (Ty::CFn(xs, r1), Ty::CFn(ys, r2)) => {
+                xs.len() == ys.len()
+                    && xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
+                    && self.unify(r1, r2)
+            }
             (Ty::Dict(k1, v1), Ty::Dict(k2, v2)) => self.unify(k1, k2) && self.unify(v1, v2),
             (Ty::Tuple(xs), Ty::Tuple(ys)) => {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
@@ -261,6 +278,7 @@ pub fn is_copy(t: &Ty) -> bool {
             | Ty::Ptr(_)
             | Ty::Array(..)
             | Ty::Fn(..)
+            | Ty::CFn(..)
             | Ty::Scope
             | Ty::Group
     )

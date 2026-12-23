@@ -1,0 +1,4 @@
+# expect-error-line: 4
+# hint: không dùng được cho kiểu
+fn main():
+    print(rc(1) == rc(1))

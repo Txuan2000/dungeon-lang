@@ -1,0 +1,85 @@
+struct Node:
+    name: str
+    kids: list[Rc[Node]]
+    next: Option[Rc[Node]]
+
+struct Pair:
+    a: Rc[int]
+    b: str
+
+fn bump(r: Rc[int]):
+    r.update(fn(v: inout int):
+        v += 1
+    )
+
+fn take(r: owned Rc[str]) -> int:
+    return r.get().len()
+
+fn main():
+    let a = rc(1)
+    let b = a
+    bump(a)
+    a.update(fn(v: inout int):
+        v += 10
+        v *= 2
+    )
+    print(b.get())
+    b.set(7)
+    print(a.get(), a.ptr_eq(b), a.ptr_eq(rc(7)))
+
+    let xs = rc([1, 2, 3])
+    let ys = xs
+    ys.update(fn(v: inout list[int]): v.push(4))
+    print(xs.get(), xs.get().len())
+    var copy = xs.get()
+    copy.push(99)
+    print(xs.get())
+
+    let leaf = rc(Node(name="leaf", kids=[], next=None))
+    let root = rc(Node(name="root", kids=[leaf, leaf], next=Some(leaf)))
+    leaf.update(fn(n: inout Node):
+        n.name = n.name + "!"
+    )
+    for k in root.get().kids:
+        print(k.get().name)
+    root.get().kids[0].update(fn(n: inout Node):
+        n.name = "x" + n.name
+    )
+    match root.get().next:
+        Some(n) => print(n.get().name)
+        None => print("none")
+
+    let p = Pair(a=a, b="p")
+    let q = p
+    q.a.set(100)
+    print(p.a.get(), a.get())
+
+    let s = rc("abc" + "def")
+    let t = s
+    print(take(s))
+    print(t.get())
+
+    var d: dict[str, Rc[list[str]]] = {}
+    d["k"] = rc(["v"])
+    d["k"].update(fn(v: inout list[str]): v.push("w"))
+    print(d["k"].get())
+
+    let nested = rc(rc(5))
+    nested.get().update(fn(v: inout int):
+        v += 1
+    )
+    print(nested.get().get())
+    nested.update(fn(r: inout Rc[int]):
+        r = rc(9)
+    )
+    print(nested.get().get())
+
+    let outer = rc([rc("one"), rc("two")])
+    outer.get()[1].update(fn(w: inout str):
+        outer.set([])
+        w = w + "?"
+    )
+    print(outer.get().len())
+
+    let f = rc(fn(x: int) -> int: x * 3)
+    print(f.get()(5))

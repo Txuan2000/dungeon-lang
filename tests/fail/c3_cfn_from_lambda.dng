@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: sai kiểu khi gán
+fn twice(x: i32) -> i32:
+    return x * 2
+
+fn main():
+    let sq = fn(x: i32): x * x
+    var f: cfn(i32) -> i32 = twice
+    f = sq
+    print(f.is_null())
