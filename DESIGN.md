@@ -620,6 +620,7 @@ nằm trong `unsafe:` như giai đoạn 3.
 - IR: `Ty::CFn` (đã có), `Rvalue::CFnPtr` (tạo từ tên hàm), `Rvalue::CallCFn(f, args)` (gọi gián tiếp, đối số theo
   giá trị). C: `((R(*)(A,B))f)(a,b)`; Cranelift/LLVM: wrapper `WrapOp::CallCFn`. `--target js`: lỗi như mọi FFI C.
   Hiển thị: `ptr(0x…)`/`ptr(null)`.
+- `cfn` không `Send` (hàm C có thể phụ thuộc thread); panic trong callback Dungeon được ném lại sau khi lời gọi `cfn` trở về.
 - Chưa làm: tạo con trỏ null từ Dungeon (`null_cfn`) và so sánh `==` hai `cfn`.
 
 ### Ngôn ngữ (dng-front, dng-parse)

@@ -1,6 +1,6 @@
 # Mốc 3 (FFI C): ma trận kiểm thử
 
-Mỗi yêu cầu của giai đoạn 3 (F6, F7, S7, S8, mốc game raylib) và test chứng minh nó. Cập nhật 16/12/2026.
+Mỗi yêu cầu của giai đoạn 3 (F6, F7, S7, S8, mốc game raylib) và test chứng minh nó. Cập nhật 23/12/2026.
 Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo test -p dng --test c_deps_cases --test milestones`
 (`DNG_TEST_GUI=1` để chạy game).
 
@@ -20,7 +20,7 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 | Con trỏ hàm C làm giá trị `cfn(..)`: field struct, kết quả hàm, null, dựng từ tên hàm, gán lại field, đưa cho callback, gọi trong `unsafe:`; chạy giống nhau trên C, Cranelift, LLVM release | `04_cases` (`function_pointers`), `tests/run/97_cfn_values`, `dng-cbind::function_pointer_fields_and_results`, `dng-parse::cfn_types` |
 | `cfn`: gọi ngoài `unsafe:`, gán lambda, sai chữ ký đều bị từ chối | `tests/fail/c3_cfn_*` |
 | Hằng macro: số nguyên, âm, thực, chuỗi, ký tự | `04_cases` (`constants`) |
-| Macro là biểu thức số nguyên (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, ngoặc, ép kiểu, macro khác); ngoài phạm vi kiểu thì bỏ qua, không panic | `dng-cbind::macro_expressions`, `small_snapshot`, `04_cases` |
+| Macro là biểu thức số nguyên (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, ngoặc, ép kiểu, macro khác), cả biểu thức cùng một kiểu số nguyên; ngoài phạm vi kiểu, trộn kiểu hoặc ép sang kiểu không phải số nguyên thì bỏ qua, không panic | `dng-cbind::macro_expressions`, `small_snapshot`, `04_cases` |
 | Hàm `static inline` trong header (gọi vào bản inline của header) | `small_snapshot`, `04_cases` (`dep_settings`) |
 | Enum `typedef` và có thẻ, giá trị tường minh (hằng là `i32`, tham số là `u32`: dùng `.to_u32()`) | `04_cases` (`enums`) |
 | Header của project (không qua `[c-deps]`) | `tests/fail/34_union_read_outside_unsafe` (cextra.h), `crates/dng/tests/lsp_c.rs` |
