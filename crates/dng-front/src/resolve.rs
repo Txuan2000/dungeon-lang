@@ -1556,13 +1556,6 @@ impl Globals {
                             if !argc(1, diags) {
                                 return Ty::Err;
                             }
-                            if n == "Arc" && self.target.arch == "wasm32" {
-                                diags.push(
-                                    Diag::error(*span, "`Arc` không có trên wasm32")
-                                        .help("dùng `Rc` (wasm32 không có thread)"),
-                                );
-                                return Ty::Err;
-                            }
                             return Ty::Rc(Box::new(rargs[0].clone()), n == "Arc");
                         }
                         "ptr" => {

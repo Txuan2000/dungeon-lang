@@ -1634,12 +1634,14 @@ static dng_rc* dng_rc_new(size_t elsz, void (*drop)(void*), const void* v, bool 
     return c;
 }
 static void dng_rc_enter(dng_rc* c, bool atomic) {
+#ifdef DNG_THREADS
     if (!atomic) {
-        if (c->busy) dng_panic_cstr("Rc đang được cập nhật");
+#endif
+        if (c->busy) dng_panic_cstr(atomic ? "Arc đang được cập nhật" : "Rc đang được cập nhật");
         c->busy = 1;
+#ifdef DNG_THREADS
         return;
     }
-#ifdef DNG_THREADS
     if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) == (void*)&dng_rc_tid)
         dng_panic_cstr("Arc đang được cập nhật");
     dng_lock(&c->m);
@@ -1647,11 +1649,16 @@ static void dng_rc_enter(dng_rc* c, bool atomic) {
 #endif
 }
 static void dng_rc_leave(dng_rc* c, bool atomic) {
-    if (!atomic) { c->busy = 0; return; }
 #ifdef DNG_THREADS
-    __atomic_store_n(&c->owner, NULL, __ATOMIC_RELEASE);
-    dng_unlock(&c->m);
+    if (atomic) {
+        __atomic_store_n(&c->owner, NULL, __ATOMIC_RELEASE);
+        dng_unlock(&c->m);
+        return;
+    }
+#else
+    (void)atomic;
 #endif
+    c->busy = 0;
 }
 static void dng_rc_release(dng_rc* c, bool atomic) {
     int64_t n = atomic ? DNG_ATOMIC_ADD(&c->refs, -1) : --c->refs;

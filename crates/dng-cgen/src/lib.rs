@@ -224,6 +224,7 @@ fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>, bt: bo
         cbs: BTreeSet::new(),
         tmp: 0,
         threads: false,
+        arcs: false,
         tramps: BTreeSet::new(),
         thread_helpers: BTreeMap::new(),
         hoist: String::new(),
@@ -364,7 +365,7 @@ return {cname}({args}); }}
     if net {
         g.threads = true; // sockets are futures of the async executor
     }
-    if g.threads || os_random {
+    if g.threads || g.arcs || os_random {
         out.push_str("#define DNG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
     }
     if !program.exports.is_empty() && helper.is_none() {
@@ -372,6 +373,8 @@ return {cname}({args}); }}
     }
     if g.threads {
         out.push_str("#define DNG_THREADS 1\n");
+    } else if g.arcs {
+        out.push_str("#ifndef __wasm__\n#define DNG_THREADS 1\n#endif\n");
     }
     if net {
         out.push_str("#define DNG_NET 1\n");
@@ -675,6 +678,7 @@ struct Gen<'a> {
     tmp: usize,
     /// A thread type is used: the runtime is compiled with `DNG_THREADS`.
     threads: bool,
+    arcs: bool,
     /// Capture-less functions used as closures: need a `(void** env, params...)` trampoline.
     tramps: BTreeSet<FuncId>,
     /// Per-type thread/channel helpers (`dng_dropv_K`, `dng_run_K`) by name -> definition.
@@ -1069,10 +1073,11 @@ static PyObject* dng_pyout_$K(const $C* v) {
     fn cty(&mut self, t: &Ty) -> String {
         if matches!(
             t,
-            Ty::Scope | Ty::JoinHandle(_) | Ty::Sender(_) | Ty::Receiver(_) | Ty::Rc(_, true)
+            Ty::Scope | Ty::JoinHandle(_) | Ty::Sender(_) | Ty::Receiver(_)
         ) {
             self.threads = true;
         }
+        self.arcs |= matches!(t, Ty::Rc(_, true));
         match t {
             Ty::Array(..) => format!("dng_{}", self.array_key(t)),
             Ty::CFn(..) => "void*".into(), // converts to the header's function-pointer type

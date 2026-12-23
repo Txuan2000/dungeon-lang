@@ -617,7 +617,7 @@ nằm trong `unsafe:` như giai đoạn 3.
   từng thể hiện của hàm generic), vì ô sống lâu hơn chủ của chúng.
 - Closure được lưu lại cũng không bắt được các handle đó: trước 23/12/2026 closure bắt `JoinHandle` trả ra khỏi
   `thread.scope` đọc bộ nhớ đã giải phóng.
-- Không in, không so `==`, không làm khóa dict. `Arc` không có trên wasm32. JS: ô thường, GC thu hồi.
+- Không in, không so `==`, không làm khóa dict. JS: ô thường, GC thu hồi.
 - Giới hạn: chu trình `Rc` rò bộ nhớ (chưa có `Weak`); hai thread `update` hai `Arc` lồng nhau ngược thứ tự thì treo; hủy
   chuỗi `Rc` quá dài thì panic tràn ngăn xếp. Cả ba đều không phải UB.
 

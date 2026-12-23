@@ -3596,12 +3596,6 @@ impl<'g> Cx<'g> {
             callee_span,
             PendingHoverKind::Text(format!("fn {n}[T](v: T) -> {tn}[T]")),
         );
-        if atomic && self.g.target.arch == "wasm32" {
-            self.err(
-                Diag::error(e.span, "`arc` không có trên wasm32")
-                    .help("dùng `rc` (wasm32 không có thread)"),
-            );
-        }
         if args.len() != 1 || args[0].name.is_some() {
             self.err(Diag::error(
                 e.span,
