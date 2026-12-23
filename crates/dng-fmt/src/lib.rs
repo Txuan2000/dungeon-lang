@@ -4,6 +4,7 @@
 //! strings / f-strings byte for byte, then indentation is recomputed from the block structure
 //! (mirroring the lexer's INDENT/DEDENT + bracket + lambda-block rules), tokens are re-spaced
 //! and blank lines normalized. The result is re-parsed and its AST compared with the input's.
+#![forbid(unsafe_code)]
 
 use dng_ast::Diag;
 
@@ -127,8 +128,8 @@ struct Line {
 
 const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while", "break",
-    "continue", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout", "owned",
-    "ref", "async", "await", "and", "or", "not", "true", "false",
+    "continue", "pass", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout",
+    "owned", "ref", "async", "await", "and", "or", "not", "true", "false",
 ];
 
 const SYMS: &[&str] = &[

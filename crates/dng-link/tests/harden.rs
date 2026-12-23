@@ -3,6 +3,7 @@
 //! absent); programs run under WSL on a Windows host (skipped when WSL is not usable).
 
 use dng_link::{link_static_pie_x86_64, link_static_x86_64, Input};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -73,8 +74,6 @@ fn inp(name: &str, data: Vec<u8>) -> Input {
 
 /// Runs `prog args` (on a Windows host through WSL). None = cannot run here.
 fn host(prog: &str, args: &[&str]) -> Option<(Vec<u8>, Option<i32>)> {
-    // wsl.exe without an installed distro (e.g. GitHub's Windows runners) prints its error on stdout
-    // and exits -1, so probe once instead of guessing from each run's output.
     static WSL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if cfg!(windows)
         && !*WSL.get_or_init(|| {
@@ -94,7 +93,19 @@ fn host(prog: &str, args: &[&str]) -> Option<(Vec<u8>, Option<i32>)> {
     } else {
         c = Command::new(prog);
     }
-    let o = c.args(args).stdin(Stdio::null()).output().ok()?;
+    c.args(args).stdin(Stdio::null());
+    let mut busy_retries = 0;
+    let o = loop {
+        match c.output() {
+            Ok(o) => break o,
+            Err(e) if e.kind() == ErrorKind::NotFound => return None,
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && busy_retries < 100 => {
+                busy_retries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => panic!("{prog}: {e}"),
+        }
+    };
     if cfg!(windows) && !o.stderr.is_empty() && o.status.code() != Some(0) && o.stdout.is_empty() {
         return None;
     }
@@ -325,7 +336,7 @@ fn static_pie_headers() {
     let got = s.iter().find(|x| x.0 == ".got").unwrap();
     assert!(got.1 + got.2 <= va + sz, ".got inside RELRO");
     // readelf agrees (flags and relocations)
-    let f = c.dir.join("ours.out");
+    let f = c.dir.join("headers.out");
     std::fs::write(&f, e).unwrap();
     if let Some(d) = tool(&["readelf", "-dW"], &f) {
         assert!(d.contains("BIND_NOW"), "{d}");
@@ -375,7 +386,7 @@ fn symbols_unwind_tables_and_debug_info() {
     let Some(c) = musl_pie() else {
         return eprintln!("skip: no zig");
     };
-    let f = c.dir.join("ours.out");
+    let f = c.dir.join("symbols.out");
     std::fs::write(&f, &c.ours).unwrap();
     let Some(syms) = tool(&["readelf", "-sW"], &f) else {
         return eprintln!("skip: no readelf");

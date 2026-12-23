@@ -1,0 +1,6 @@
+# expect-error-line: 5
+# hint: thao tác `as_ptr` trên con trỏ phải nằm trong khối `unsafe:`
+fn main():
+    let xs: list[i32] = [1, 2]
+    let p = xs.as_ptr()
+    print(p.is_null())

@@ -1,0 +1,10 @@
+01_cargo_check exit=0 secs=11
+02_cargo_build exit=0 secs=13
+03_cargo_build_release exit=0 secs=147
+04_cargo_test exit=0 secs=825
+05_cargo_clippy exit=0 secs=14
+06_cargo_fmt_check exit=0 secs=1
+07_run_all exit=0 secs=130
+08_check_sanitize exit=0 secs=163
+09_cargo_tree_dups exit=0 secs=1
+DONE

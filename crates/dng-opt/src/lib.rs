@@ -4,6 +4,7 @@
 //! Never done on purpose: folding an op that can panic (overflow, div by zero, bad shift,
 //! out-of-range cast, float->int cast that does not fit), producing inf/NaN/-0.0, removing anything
 //! that calls, allocates, moves or may index out of bounds.
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
 
@@ -159,7 +160,7 @@ fn walk_rv(rv: &mut Rvalue, f: &mut dyn FnMut(Node)) {
         | Rvalue::CloNew(_, v)
         | Rvalue::Array(_, v) => v.iter_mut().for_each(|o| walk_op(o, f)),
         Rvalue::CloView(c) => walk_op(c, f),
-        Rvalue::CallFn(c, v) => {
+        Rvalue::CallFn(c, v) | Rvalue::CallCFn(c, v) => {
             walk_op(c, f);
             v.iter_mut().for_each(|o| walk_op(o, f));
         }
@@ -404,6 +405,7 @@ fn known_variant(out: &[Stmt], x: LocalId) -> Option<u32> {
             Rvalue::Ref(p) => root(p) == x,
             Rvalue::Call(..)
             | Rvalue::CallFn(..)
+            | Rvalue::CallCFn(..)
             | Rvalue::Builtin(..)
             | Rvalue::Closure(..)
             | Rvalue::CloNew(..)

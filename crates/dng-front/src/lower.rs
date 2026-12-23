@@ -83,6 +83,10 @@ impl<'g> ProgB<'g> {
                     ir::Ty::Fn(params, ret)
                 }
             }
+            Ty::CFn(ps, r) => ir::Ty::CFn(
+                ps.iter().map(|p| self.ir_ty(p)).collect(),
+                Box::new(self.ir_ty(r)),
+            ),
             Ty::Scope => ir::Ty::Scope,
             Ty::JoinHandle(e) => ir::Ty::JoinHandle(Box::new(self.ir_ty(e))),
             Ty::Sender(e) => ir::Ty::Sender(Box::new(self.ir_ty(e))),
@@ -912,6 +916,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     S::Continue
                 });
             }
+            StmtKind::Pass => {}
             StmtKind::If { branches, else_ } => self.lower_if(branches, else_.as_ref()),
             StmtKind::While { cond, body } => {
                 let depth = self.frames.len();
@@ -1550,6 +1555,50 @@ impl<'a, 'g> Lx<'a, 'g> {
                 };
                 self.assign_temp(&ty, Rvalue::Bin(self.arith(bop, &ty), ao, bo))
             }
+            ExprKind::If { cond, then, else_ } => {
+                let c = self.cond(cond);
+                let branch_ir = |this: &mut Self, branch: &Expr, dst: Option<usize>| {
+                    this.sub(|s| {
+                        s.push_frame(false);
+                        if let Some(res) = dst {
+                            if s.ty(branch) == Ty::Never {
+                                let _ = s.expr(branch);
+                            } else {
+                                let op = s.consume_expr(branch);
+                                s.emit(S::Assign(local(res), Rvalue::Use(op)));
+                            }
+                        } else {
+                            let _ = s.expr(branch);
+                        }
+                        s.pop_frame();
+                    })
+                };
+                if matches!(ty, Ty::Unit | Ty::Never) {
+                    let then_s = branch_ir(self, then, None);
+                    let els_s = branch_ir(self, else_, None);
+                    self.emit(S::If {
+                        cond: c,
+                        then: then_s,
+                        els: els_s,
+                    });
+                    Val::Unit
+                } else {
+                    let res = self.tmp(&ty);
+                    let then_s = branch_ir(self, then, Some(res));
+                    let els_s = branch_ir(self, else_, Some(res));
+                    self.emit(S::If {
+                        cond: c,
+                        then: then_s,
+                        els: els_s,
+                    });
+                    if self.g.is_copy(&ty) {
+                        Val::Op(cp(local(res)))
+                    } else {
+                        self.register(res);
+                        Val::Temp(res)
+                    }
+                }
+            }
             ExprKind::Tuple(es) => {
                 if es.is_empty() {
                     return Val::Unit;
@@ -2048,6 +2097,18 @@ impl<'a, 'g> Lx<'a, 'g> {
                 }
                 self.assign_temp(ty, Rvalue::CallFn(f, ops))
             }
+            CallRes::CallCFn => {
+                let cty = self.ty(callee);
+                let Ty::CFn(ps, _) = &cty else { unreachable!() };
+                let cv = self.expr(callee);
+                let f = self.read(cv, &cty);
+                let mut ops = vec![];
+                for (a, pt) in args.iter().zip(ps) {
+                    let av = self.expr(&a.value);
+                    ops.push(self.read(av, pt)); // C-ABI params are all by value
+                }
+                self.assign_temp(ty, Rvalue::CallCFn(f, ops))
+            }
             CallRes::CallExpr => {
                 let cty = self.ty(callee);
                 let Ty::Clo(ps, _, _) = &cty else {
@@ -2180,6 +2241,10 @@ impl<'a, 'g> Lx<'a, 'g> {
                 if matches!(pty, Ty::Fn(..)) && matches!(at, Ty::Clo(..)) {
                     let o = self.read(v, &at);
                     return self.fn_view(o, &at);
+                }
+                // a ready C function pointer given to a C callback parameter
+                if matches!(pty, Ty::Fn(..)) && matches!(at, Ty::CFn(..)) {
+                    return self.read(v, &at);
                 }
                 self.read(v, &pty)
             }

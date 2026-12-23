@@ -1,0 +1,39 @@
+fn noop():
+    pass
+
+fn classify(n: int) -> str:
+    if n < 0:
+        pass
+    elif n == 0:
+        pass
+    else:
+        pass
+    return "neg" if n < 0 else "zero" if n == 0 else "pos"
+
+fn pick_non_empty(xs: list[str], fallback: str) -> str:
+    return xs[0] if xs.len() > 0 else fallback
+
+fn must_pos(x: int) -> int:
+    return x if x > 0 else panic("not positive")
+
+fn main():
+    noop()
+    while false:
+        pass
+    unsafe:
+        pass
+    match Some(1):
+        Some(_) => pass
+        None =>
+            pass
+    print(classify(-5), classify(0), classify(9))
+    let empty: list[str] = []
+    let full = ["ok", "more"]
+    print(pick_non_empty(empty, "none"), pick_non_empty(full, "none"))
+    let d = {"a": 1} if true else {"b": 2}
+    print(d["a"])
+    let xs: list[int] = [1, 2] if false else [3, 4]
+    print(xs)
+    print(must_pos(42))
+    let f = fn(x: int): x * 2 if x > 0 else 0
+    print(f(5), f(-1))

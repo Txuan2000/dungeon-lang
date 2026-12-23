@@ -47,6 +47,32 @@ fn __str_replace(s: str, old: str, new: str) -> str:
     out += s.slice(pos, s.len())
     return out
 
+## Bỏ `prefix` ở đầu chuỗi nếu có, ngược lại `None`.
+fn __str_strip_prefix(s: str, prefix: str) -> Option[str]:
+    if s.starts_with(prefix):
+        return Some(s.slice(prefix.len(), s.len()))
+    return None
+
+## Bỏ `suffix` ở cuối chuỗi nếu có, ngược lại `None`.
+fn __str_strip_suffix(s: str, suffix: str) -> Option[str]:
+    if s.ends_with(suffix):
+        return Some(s.slice(0, s.len() - suffix.len()))
+    return None
+
+## Số lần `needle` xuất hiện (không chồng lấn); `needle` rỗng cho 0.
+fn __str_count(s: str, needle: str) -> int:
+    if needle.len() == 0:
+        return 0
+    var n = 0
+    var pos = 0
+    while true:
+        let i = __str_find_raw(s, needle, pos)
+        if i < 0:
+            break
+        n += 1
+        pos = i + needle.len()
+    return n
+
 ## Chữ hoa (ánh xạ 1-1 cho Latin-1, Latin mở rộng-A, Hy Lạp, Cyrillic; không có `ß` thành `SS`).
 fn __str_to_upper(s: str) -> str:
     var out = ""

@@ -69,7 +69,7 @@ fn scratch(name: &str) -> PathBuf {
 #[test]
 fn escaping_closures() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = scratch("clo");
@@ -187,7 +187,7 @@ fn main():
 #[test]
 fn c_callbacks_with_structs_and_panics() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let ok = cb_project("cb-ok", &cb_main(false));
@@ -205,7 +205,7 @@ fn c_callbacks_with_structs_and_panics() {
 #[test]
 fn c_dep_projects() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let mut n = 0;
@@ -225,7 +225,7 @@ fn c_dep_projects() {
 #[test]
 fn test_mode() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     for (name, code) in [("pass", 0), ("mixed", 1)] {
@@ -258,7 +258,7 @@ fn test_mode() {
 #[test]
 fn large_stack_frame() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = scratch("frame");
@@ -288,7 +288,7 @@ fn wsl_path(p: &Path) -> String {
 #[test]
 fn linux_features_under_wsl() {
     if !cfg!(windows) || !zig_installed() {
-        eprintln!("skip: needs Windows host + zig");
+        eprintln!("SKIPPED: needs Windows host + zig");
         return;
     }
     if !Command::new("wsl.exe")
@@ -297,7 +297,7 @@ fn linux_features_under_wsl() {
         .map(|o| o.status.success())
         .unwrap_or(false)
     {
-        eprintln!("skip: wsl.exe not usable");
+        eprintln!("SKIPPED: wsl.exe not usable");
         return;
     }
     let tmp = scratch("linux");
@@ -346,7 +346,7 @@ fn linux_features_under_wsl() {
 #[test]
 fn owning_callback_stays_on_c() {
     if !zig_installed() {
-        eprintln!("skip: zig toolchain not installed");
+        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = scratch("cbown");

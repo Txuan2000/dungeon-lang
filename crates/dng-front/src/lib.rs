@@ -1,4 +1,5 @@
 //! Name resolution, type checking, ownership checking, lowering AST -> IR. Owner: frontend agent.
+#![forbid(unsafe_code)]
 use dng_ast::{Diag, FileId, Module, Severity, SourceMap, Span};
 use std::collections::HashMap;
 

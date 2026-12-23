@@ -14,6 +14,10 @@ fn write(s: str)   # to stdout, no line break
 @extern("dng_io_eprint")
 fn eprint(s: str)   # to stderr, with a line break
 
+## Xả bộ đệm stdout (và stderr) ngay.
+@extern("dng_io_flush")
+fn flush()
+
 ## Một dòng stdin, bỏ `\n` / `\r\n`; `None` khi hết input. UTF-8 sai gây panic.
 fn read_line() -> Option[str]:
     var line = ""
