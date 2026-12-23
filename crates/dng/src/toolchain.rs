@@ -1974,6 +1974,74 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// One-shot-per-connection HTTP server on loopback serving `body`; returns its URL and a stop flag.
+    fn serve(body: Vec<u8>, hits: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
+        use std::io::Read as _;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/lib.tar.gz", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { return };
+                let mut req = [0u8; 2048];
+                let _ = c.read(&mut req);
+                hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = c.write_all(&body);
+            }
+        });
+        url
+    }
+
+    /// S10 on the real download path (plain http on loopback: the production callers pass `https_only = true`):
+    /// a wrong hash stops before extraction and caches nothing; the right hash extracts once and is then served from
+    /// the cache without touching the network.
+    #[test]
+    fn fetch_archive_checks_the_hash_before_extracting() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tar::EntryType::Regular;
+        let archive = tgz(&[("top/lib.c", Regular)]);
+        let real = hex(&Sha256::digest(&archive));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let url = serve(archive, hits.clone());
+        let root = std::env::temp_dir().join(format!("dng-fetch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let wrong = "0".repeat(63) + "1";
+        let e = fetch_archive(&root, &url, Some(&wrong), false, None).unwrap_err();
+        assert!(
+            e.contains("không khớp") && e.contains(&wrong) && e.contains(&real),
+            "{e}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let left: Vec<_> = fs::read_dir(&root).unwrap().flatten().collect();
+        assert!(left.is_empty(), "a rejected download left {left:?}");
+
+        // no expected hash yet (first use): the hash is reported, the tree lands under it
+        let (dir, sha) = fetch_archive(&root, &url, None, false, None).unwrap();
+        assert_eq!(sha, real);
+        assert_eq!(fs::read(dir.join("lib.c")).unwrap(), b"hi");
+
+        // with the hash known the sealed tree is used and the server is not asked again
+        let before = hits.load(Ordering::SeqCst);
+        let (again, _) = fetch_archive(&root, &url, Some(&real), false, None).unwrap();
+        assert_eq!(again, dir);
+        assert_eq!(hits.load(Ordering::SeqCst), before);
+
+        // https_only (what the product uses) refuses the plain-http URL
+        let other = std::env::temp_dir().join(format!("dng-fetch2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&other);
+        fs::create_dir_all(&other).unwrap();
+        assert!(fetch_archive(&other, &url, Some(&real), true, None).is_err());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&other);
+    }
+
     /// xorshift64: a fixed seed keeps a failure reproducible
     fn mutate(seed: &mut u64, src: &[u8]) -> Vec<u8> {
         let mut next = || {

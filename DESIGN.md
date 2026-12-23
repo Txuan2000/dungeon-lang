@@ -601,9 +601,27 @@ nằm trong `unsafe:` như giai đoạn 3.
 - **Callback**: tham số kiểu con trỏ hàm `?*const fn (A, B) callconv(.c) R` (thẳng hoặc qua typedef như
   `AudioCallback`) → tham số kiểu `fn(A, B) -> R` của hàm `@extern` (bỏ `-> R` khi void). Kiểu trong
   callback ánh xạ như kiểu trả về (mọi con trỏ → `ptr[T]`, không bao giờ `str`/`inout`). Con trỏ hàm
-  có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct kiểu con trỏ hàm vẫn bị bỏ.
+  có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct và kết quả trả về kiểu con trỏ hàm → kiểu `cfn(A, B) -> R` (xem "Giá trị con trỏ hàm C").
 - **Lọc `only` (sửa)**: kiểu (struct/union) mà một item được giữ tham chiếu tới luôn được giữ, kể cả
   khi tên của nó chỉ có trong header hệ thống (ví dụ `FILE` → `@c_type("FILE") struct FILE` opaque).
+
+### Giá trị con trỏ hàm C: `cfn(A, B) -> R` (16/12/2026)
+
+- Kiểu mới `cfn(A, B) -> R` (bỏ `-> R` khi void): con trỏ hàm C, chỉ là địa chỉ mã (không có môi trường nên không
+  phải closure), Copy, có thể null (`f.is_null()`, không cần `unsafe`). `A`/`R` là kiểu C: số, bool, `ptr`, struct C,
+  `cfn`. Khác `fn(..)`: `fn` là closure/callback mượn, không lưu được vào struct C.
+- **Tạo** (an toàn): từ tên hàm top-level không generic có đúng chữ ký, tham số mượn, kiểu C — ở các chỗ đã biết kiểu
+  mong đợi là `cfn` (`let f: cfn(i32) -> i32 = twice`, gán, đối số, field khi dựng struct C, `return`); chưa có trong
+  phần tử của literal list/tuple (viết từng `let` rồi đưa vào). Lambda/closure/chữ ký sai →
+  lỗi ``callback C phải là tên một hàm top-level có kiểu `cfn(..)` ``. Hoặc đọc từ field struct C / kết quả hàm C.
+- **Dùng**: truyền cho tham số callback `fn(..)` của hàm C (cùng chữ ký), lưu, so null. **Gọi** `f(a, b)` /
+  `s.field(a, b)` chỉ trong `unsafe:` (con trỏ có thể null hoặc treo, như `ptr[T]`; S1/S8): lỗi ``gọi con trỏ hàm C
+  (`cfn`) phải nằm trong khối `unsafe:` ``.
+- IR: `Ty::CFn` (đã có), `Rvalue::CFnPtr` (tạo từ tên hàm), `Rvalue::CallCFn(f, args)` (gọi gián tiếp, đối số theo
+  giá trị). C: `((R(*)(A,B))f)(a,b)`; Cranelift/LLVM: wrapper `WrapOp::CallCFn`. `--target js`: lỗi như mọi FFI C.
+  Hiển thị: `ptr(0x…)`/`ptr(null)`.
+- `cfn` không `Send` (hàm C có thể phụ thuộc thread); panic trong callback Dungeon được ném lại sau khi lời gọi `cfn` trở về.
+- Chưa làm: tạo con trỏ null từ Dungeon (`null_cfn`) và so sánh `==` hai `cfn`.
 
 ### Ngôn ngữ (dng-front, dng-parse)
 

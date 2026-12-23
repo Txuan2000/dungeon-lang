@@ -1,0 +1,25 @@
+# expect-panic: boom
+import c "stdlib.h"
+
+# A Dungeon function reached through a `cfn` inside a callback that C is running: its panic must surface
+# as a panic of the whole program, not be swallowed by the callback wrapper (which would return 0).
+
+fn boom(x: i32) -> i32:
+    panic("boom")
+
+@safe
+fn cmp(a: ptr[u8], b: ptr[u8]) -> i32:
+    let g: cfn(i32) -> i32 = boom
+    unsafe:
+        let r = g(1)
+        # swallowed panic: g returned 0 and the callback goes on, so the message would become "late"
+        if r == 0:
+            panic("late")
+        return r
+
+@safe
+fn main():
+    var xs = [3, 1, 2]
+    unsafe:
+        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, cmp)
+    print("not reached")

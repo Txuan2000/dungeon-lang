@@ -19,6 +19,10 @@ pub struct Opts<'a> {
     /// the project's own header files); everything else is skipped with reason
     /// "không khai báo trong header của project". `None` for system headers (`math.h`).
     pub only: Option<&'a std::collections::HashSet<String>>,
+    /// Names declared `static` in the project's headers. A function translated with a body is bound only if
+    /// it is in this set: a plain `inline` function has no external symbol in C99, so calling it can fail to
+    /// link. `None` (system headers): no body function is bound.
+    pub static_fns: Option<&'a std::collections::HashSet<String>>,
 }
 
 pub struct Binding {
@@ -280,8 +284,7 @@ impl Gen<'_> {
         let mut fns = Vec::new();
         for d in decls {
             let fixed = match d.kind {
-                Kind::ExternFn => None,
-                Kind::BodyFn => Some(R_BODY),
+                Kind::ExternFn | Kind::BodyFn => None,
                 Kind::InlineFn => Some(R_MACRO_FN),
                 Kind::Other => Some(R_OTHER),
                 Kind::Const { .. } => continue,
@@ -290,7 +293,22 @@ impl Gen<'_> {
                 self.skip(&d.name, r);
                 continue;
             }
-            match self.extern_fn(&d.name, &d.rest) {
+            // a `static inline` function translated with its body: the generated C includes the header, so the
+            // call reaches the inline definition; only the signature matters here
+            let sig = if matches!(d.kind, Kind::BodyFn) {
+                match body_fn_signature(&d.rest)
+                    .filter(|_| self.opts.static_fns.is_some_and(|f| f.contains(&d.name)))
+                {
+                    Some(sig) => sig,
+                    None => {
+                        self.skip(&d.name, R_BODY);
+                        continue;
+                    }
+                }
+            } else {
+                d.rest.clone()
+            };
+            match self.extern_fn(&d.name, &sig) {
                 Ok(text) if self.used.insert(d.name.clone()) => fns.push(text),
                 Ok(_) => self.skip(&d.name, R_DUP),
                 Err(r) => self.skip(&d.name, &r),
@@ -501,6 +519,13 @@ impl Gen<'_> {
 
     fn map_ty(&self, t: &str, ctx: Ctx, depth: u32) -> Option<String> {
         let t = t.trim();
+        // a function pointer in a struct field or as a result is a `cfn(..)` value (parameters keep the
+        // callback form `fn(..)`: they are filled with the name of a Dungeon function)
+        if depth <= 16 && matches!(ctx, Ctx::Field | Ctx::Ret) {
+            if let Some(f) = self.fn_ptr(t, 0) {
+                return self.callback(f).map(|s| format!("c{s}"));
+            }
+        }
         if depth > 16 || t.contains("fn (") || t.contains("fn(") {
             return None; // function pointers (or an alias cycle)
         }
@@ -532,6 +557,9 @@ impl Gen<'_> {
         if let (Some(r), Ctx::Field) = (t.strip_prefix('['), ctx) {
             let (n, elem) = r.split_once(']')?;
             let n: u32 = n.parse().ok().filter(|&n| n > 0)?;
+            if self.fn_ptr(elem.trim(), 0).is_some() {
+                return None; // an array of function pointers: `cfn` is not an array element type
+            }
             let elem = self.map_ty(elem, Ctx::Field, depth + 1)?;
             return Some(format!("array[{elem}, {n}]"));
         }
@@ -600,8 +628,20 @@ impl Gen<'_> {
         {
             return self.struct_literal(inner);
         }
-        let (as_ty, lit, is_float) = scalar(rhs)?;
-        let zty = ann.or(as_ty);
+        let (as_ty, lit, is_float) = match scalar(rhs) {
+            Some((t, l, f)) => (t.map(str::to_string), l, f),
+            None => {
+                // `(0xF0u | 0x0Fu)`, `1 << 4`, `A + 1`: integer expressions of literals and other macros
+                let (t, v) = eval_int(
+                    rhs,
+                    &|n| self.aliases.get(n).cloned(),
+                    0,
+                    &std::cell::Cell::new(2000),
+                )?;
+                (t, v.to_string(), false)
+            }
+        };
+        let zty = ann.or(as_ty.as_deref());
         let ty = match zty {
             Some(z) => self.map_ty(z, Ctx::Field, 0)?,
             None if is_float => "float".into(),
@@ -709,7 +749,17 @@ fn coerce(ty: &str, lit: String, is_float: bool) -> Option<String> {
     match ty {
         "f32" | "float" if is_float => Some(lit),
         "f32" | "float" => Some(format!("{lit}.0")),
-        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" if !is_float => Some(lit),
+        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" if !is_float => {
+            // an expression such as `ULONG_MAX` can name a wider type than the one it ends up with
+            let v: i128 = lit.parse().ok()?;
+            let bits: u32 = ty[1..].parse().ok()?;
+            let (lo, hi) = if ty.starts_with('i') {
+                (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+            } else {
+                (0, (1i128 << bits) - 1)
+            };
+            (lo..=hi).contains(&v).then_some(lit)
+        }
         _ => None,
     }
 }
@@ -748,6 +798,328 @@ fn scalar(s: &str) -> Option<(Option<&str>, String, bool)> {
             .all(|c| c.is_ascii_digit() || ".eE+-".contains(c))
         && lit.parse::<f64>().is_ok();
     is_float.then(|| (ty, format!("{neg}{lit}"), true))
+}
+
+/// `(params) callconv(.c) ret {body}` → `(params) ret;`
+fn body_fn_signature(rest: &str) -> Option<String> {
+    let close = matching_close(rest)?;
+    let after = &rest[close + 1..];
+    let head = &after[..after.find('{')?];
+    let head = head.trim();
+    let head = head.strip_prefix("callconv(.c)").unwrap_or(head).trim();
+    // translate-c renames the parameters of a function it translates with a body to `arg_<name>`
+    let params = split_top(&rest[1..close], &[','])
+        .into_iter()
+        .map(|p| {
+            let p = p.trim();
+            p.strip_prefix("arg_").unwrap_or(p).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("({params}) {head};"))
+}
+
+fn eval_int(
+    src: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    depth: u32,
+    budget: &std::cell::Cell<u32>,
+) -> Option<(Option<String>, i128)> {
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+        ty: Option<String>,
+        uns: bool,
+        neg: bool,
+        nest: u32,
+        budget: &'a std::cell::Cell<u32>,
+        look: &'a dyn Fn(&str) -> Option<String>,
+        depth: u32,
+    }
+    impl P<'_> {
+        fn ws(&mut self) {
+            while self.b.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
+                self.i += 1;
+            }
+        }
+        fn eat(&mut self, t: &str) -> bool {
+            self.ws();
+            if self
+                .b
+                .get(self.i..)
+                .is_some_and(|r| r.starts_with(t.as_bytes()))
+            {
+                self.i += t.len();
+                true
+            } else {
+                false
+            }
+        }
+        fn level(&mut self, ops: &[&str], next: fn(&mut Self) -> Option<i128>) -> Option<i128> {
+            let mut l = next(self)?;
+            'outer: loop {
+                self.ws();
+                for op in ops {
+                    let rest = &self.b[self.i..];
+                    if rest.starts_with(op.as_bytes())
+                        && !rest[op.len()..].starts_with(op.as_bytes())
+                    {
+                        self.i += op.len();
+                        let r = next(self)?;
+                        l = match *op {
+                            "*" => l.checked_mul(r)?,
+                            "/" => l.checked_div(r)?,
+                            "%" => l.checked_rem(r)?,
+                            "+" => l.checked_add(r)?,
+                            "-" => l.checked_sub(r)?,
+                            "<<" => l.checked_mul(
+                                1i128.checked_shl(u32::try_from(r).ok().filter(|n| *n < 100)?)?,
+                            )?,
+                            ">>" => l.checked_shr(u32::try_from(r).ok().filter(|n| *n < 100)?)?,
+                            "&" => l & r,
+                            "^" => l ^ r,
+                            _ => l | r,
+                        };
+                        self.neg |= l < 0;
+                        if let Some(b) = self.ty.as_deref().and_then(unsigned_bits) {
+                            if l < 0 || l >> b != 0 {
+                                return None;
+                            }
+                        }
+                        continue 'outer;
+                    }
+                }
+                return Some(l);
+            }
+        }
+        fn or(&mut self) -> Option<i128> {
+            self.level(&["|"], Self::xor)
+        }
+        fn xor(&mut self) -> Option<i128> {
+            self.level(&["^"], Self::and)
+        }
+        fn and(&mut self) -> Option<i128> {
+            self.level(&["&"], Self::shift)
+        }
+        fn shift(&mut self) -> Option<i128> {
+            self.level(&["<<", ">>"], Self::add)
+        }
+        fn add(&mut self) -> Option<i128> {
+            self.level(&["+", "-"], Self::mul)
+        }
+        fn mul(&mut self) -> Option<i128> {
+            self.level(&["*", "/", "%"], Self::unary)
+        }
+        fn unary(&mut self) -> Option<i128> {
+            self.nest += 1;
+            let r = if self.nest > 64 {
+                None
+            } else {
+                self.unary_inner()
+            };
+            self.nest -= 1;
+            r
+        }
+        fn unary_inner(&mut self) -> Option<i128> {
+            if self.eat("-") {
+                let v = self.unary()?.checked_neg()?;
+                self.neg |= v < 0;
+                return Some(v);
+            }
+            if self.eat("~") {
+                let v = !self.unary()?;
+                return Some(match self.ty.as_deref().and_then(unsigned_bits) {
+                    Some(b) => v & ((1i128 << b) - 1),
+                    None => v,
+                });
+            }
+            self.atom()
+        }
+        fn typed(&mut self, promote: bool) -> Option<i128> {
+            let start = self.i;
+            let mut depth = 0;
+            while let Some(&c) = self.b.get(self.i) {
+                match c {
+                    b'(' | b'[' => depth += 1,
+                    b')' | b']' => depth -= 1,
+                    b',' if depth == 0 => break,
+                    _ => {}
+                }
+                self.i += 1;
+            }
+            self.b.get(self.i)?;
+            let t = std::str::from_utf8(&self.b[start..self.i])
+                .ok()?
+                .trim()
+                .to_string();
+            let (lo, hi) = int_range(&t)?;
+            if self.ty.as_ref().is_some_and(|f| *f != t) {
+                return None;
+            }
+            self.uns |= is_unsigned_ty(&t);
+            if self.ty.is_none() {
+                self.ty = Some(t);
+            }
+            self.i += 1;
+            let v = self.or()?;
+            if v < lo || v > hi {
+                return None;
+            }
+            if promote {
+                self.eat(",").then_some(())?;
+                self.eat(".").then_some(())?;
+                while self.b.get(self.i).is_some_and(u8::is_ascii_alphabetic) {
+                    self.i += 1;
+                }
+            }
+            self.eat(")").then_some(v)
+        }
+        fn atom(&mut self) -> Option<i128> {
+            self.ws();
+            if self.eat("@as(") {
+                return self.typed(false);
+            }
+            if self.eat("__helpers.promoteIntLiteral(") {
+                return self.typed(true);
+            }
+            for (head, div) in [("__helpers.div(", true), ("__helpers.rem(", false)] {
+                if self.eat(head) {
+                    let a = self.or()?;
+                    self.eat(",").then_some(())?;
+                    let b = self.or()?;
+                    self.eat(")").then_some(())?;
+                    let v = if div {
+                        a.checked_div(b)?
+                    } else {
+                        a.checked_rem(b)?
+                    };
+                    self.neg |= v < 0;
+                    return Some(v);
+                }
+            }
+            if self.eat("__helpers.cast(") {
+                return self.typed(false);
+            }
+            if self.eat("(") {
+                let v = self.or()?;
+                return self.eat(")").then_some(v);
+            }
+            let c = *self.b.get(self.i)?;
+            if c == b'\'' {
+                let r = &self.b[self.i + 1..];
+                let (v, n) = match r {
+                    [b'\\', b'n', b'\'', ..] => (10, 3),
+                    [b'\\', b't', b'\'', ..] => (9, 3),
+                    [b'\\', b'0', b'\'', ..] => (0, 3),
+                    [b'\\', b'\\', b'\'', ..] => (92, 3),
+                    [b'\\', b'\'', b'\'', ..] => (39, 3),
+                    [ch, b'\'', ..] if *ch != b'\\' && ch.is_ascii() => (i128::from(*ch), 2),
+                    _ => return None,
+                };
+                self.i += 1 + n;
+                return Some(v);
+            }
+            if c.is_ascii_digit() {
+                let st = self.i;
+                while self
+                    .b
+                    .get(self.i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                {
+                    self.i += 1;
+                }
+                let t = std::str::from_utf8(&self.b[st..self.i])
+                    .ok()?
+                    .to_ascii_lowercase();
+                return if let Some(h) = t.strip_prefix("0x") {
+                    i128::from_str_radix(h, 16).ok()
+                } else if let Some(o) = t.strip_prefix("0o") {
+                    i128::from_str_radix(o, 8).ok()
+                } else if let Some(b) = t.strip_prefix("0b") {
+                    i128::from_str_radix(b, 2).ok()
+                } else {
+                    t.parse().ok()
+                };
+            }
+            if c.is_ascii_alphabetic() || c == b'_' {
+                let st = self.i;
+                while self
+                    .b
+                    .get(self.i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                {
+                    self.i += 1;
+                }
+                let name = std::str::from_utf8(&self.b[st..self.i]).ok()?;
+                if self.depth >= 8 || self.budget.get() == 0 {
+                    return None;
+                }
+                self.budget.set(self.budget.get() - 1);
+                let rhs = (self.look)(name)?;
+                let (t, v) = eval_int(&rhs, self.look, self.depth + 1, self.budget)?;
+                if let (Some(a), Some(b)) = (&self.ty, &t) {
+                    if a != b {
+                        return None;
+                    }
+                }
+                self.uns |= t.as_deref().is_some_and(is_unsigned_ty);
+                self.neg |= v < 0;
+                if self.ty.is_none() {
+                    self.ty = t;
+                }
+                return Some(v);
+            }
+            None
+        }
+    }
+    let mut p = P {
+        b: src.as_bytes(),
+        i: 0,
+        ty: None,
+        uns: false,
+        neg: false,
+        nest: 0,
+        budget,
+        look: lookup,
+        depth,
+    };
+    let v = p.or()?;
+    p.ws();
+    (p.i == p.b.len() && !(p.uns && (p.neg || v < 0))).then_some((p.ty, v))
+}
+
+fn int_range(t: &str) -> Option<(i128, i128)> {
+    let signed = |b: u32| Some((-(1i128 << (b - 1)), (1i128 << (b - 1)) - 1));
+    let unsigned = |b: u32| Some((0, (1i128 << b) - 1));
+    match t {
+        "c_char" | "c_schar" | "i8" => signed(8),
+        "c_uchar" | "u8" => unsigned(8),
+        "c_short" | "i16" => signed(16),
+        "c_ushort" | "u16" => unsigned(16),
+        "c_int" | "i32" => signed(32),
+        "c_uint" | "u32" => unsigned(32),
+        "c_long" | "c_longlong" | "i64" | "isize" => signed(64),
+        "c_ulong" | "c_ulonglong" | "u64" | "usize" => unsigned(64),
+        _ => None,
+    }
+}
+
+/// Width of an unsigned integer type name (`c_ulong`/`usize`: the wider 64, so only an overflow of both is caught).
+fn unsigned_bits(t: &str) -> Option<u32> {
+    match t {
+        "c_uchar" | "u8" => Some(8),
+        "c_ushort" | "u16" => Some(16),
+        "c_uint" | "u32" => Some(32),
+        t if is_unsigned_ty(t) => Some(64),
+        _ => None,
+    }
+}
+
+fn is_unsigned_ty(t: &str) -> bool {
+    t == "usize"
+        || t.starts_with("c_u")
+        || t.strip_prefix('u')
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn is_ident(s: &str) -> bool {

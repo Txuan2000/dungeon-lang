@@ -605,7 +605,11 @@ impl<'a> Parser<'a> {
             });
         }
         self.no_ampersand()?;
-        if self.eat("fn") {
+        let cfn = self.is_ident("cfn") && self.nth_is(1, "(");
+        if cfn {
+            self.bump();
+        }
+        if cfn || self.eat("fn") {
             self.expect("(")?;
             let params = self.comma(")", |p| p.ty())?;
             let ret = if self.eat("->") {
@@ -623,6 +627,7 @@ impl<'a> Parser<'a> {
                 params,
                 ret,
                 send,
+                c: cfn,
                 span: self.since(lo),
             });
         }

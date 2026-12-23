@@ -459,6 +459,9 @@ pub enum Rvalue {
     /// C function pointer (`Ty::CFn`) to a top-level function with no captures whose params and
     /// ret are C-ABI types (all params by value). Backends emit a C-ABI wrapper if needed.
     CFnPtr(FuncId),
+    /// Call through a C function pointer: (operand of type `Ty::CFn`, args by value). Unsafe in the source
+    /// language (the pointer may be null or dangle); the backends emit a C-ABI indirect call.
+    CallCFn(Operand, Vec<Operand>),
     /// Fixed-size array literal: element type, exactly N elements (moved in).
     Array(Ty, Vec<Operand>),
     /// Enum tag of an Adt enum place, as u32 (compare with Const::Int(_, U32)).

@@ -339,6 +339,8 @@ pub enum TypeExpr {
         params: Vec<TypeExpr>,
         ret: Option<Box<TypeExpr>>,
         send: bool,
+        /// `cfn(..) -> R`: a C function pointer (a plain code address, no environment), not a closure.
+        c: bool,
         span: Span,
     },
 }
