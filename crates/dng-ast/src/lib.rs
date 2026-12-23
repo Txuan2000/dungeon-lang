@@ -1,5 +1,6 @@
 //! Shared contract: source map, diagnostics and the Dungeon AST.
 //! Produced by `dng-parse`, consumed by `dng-front`. Do not change without updating DESIGN.md.
+#![forbid(unsafe_code)]
 
 // ---------------------------------------------------------------- sources & spans
 
@@ -338,6 +339,8 @@ pub enum TypeExpr {
         params: Vec<TypeExpr>,
         ret: Option<Box<TypeExpr>>,
         send: bool,
+        /// `cfn(..) -> R`: a C function pointer (a plain code address, no environment), not a closure.
+        c: bool,
         span: Span,
     },
 }
@@ -394,6 +397,7 @@ pub enum StmtKind {
     Return(Option<Expr>),
     Break,
     Continue,
+    Pass,
     If {
         branches: Vec<(Expr, Block)>,
         else_: Option<Block>,
@@ -540,6 +544,12 @@ pub enum ExprKind {
     Try(Box<Expr>), // e?
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
+    /// `then if cond else else_`
+    If {
+        cond: Box<Expr>,
+        then: Box<Expr>,
+        else_: Box<Expr>,
+    },
     Tuple(Vec<Expr>),        // (a, b); `()` = unit value
     List(Vec<Expr>),         // [a, b]
     Dict(Vec<(Expr, Expr)>), // {k: v, ...}; `{}` = empty dict

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# ThreadSanitizer over every tests/run program that uses threads (std.thread / std.task / std.net), built by the
+# pinned zig (`zig cc -fsanitize=thread`), Linux only (R-11: there was no TSan at all). A data race makes TSan print
+# "WARNING: ThreadSanitizer" and the program fails. usage: check_tsan.sh <dng-binary> [name-filter]
+set -u
+[ "$#" -ge 1 ] || { echo "usage: $0 <dng-binary> [name-filter]" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "SKIPPED: TSan needs Linux"; exit 0; }
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+dng="$1"; filter="${2:-}"
+case "$dng" in /*) ;; *) dng="$PWD/$dng" ;; esac
+zig="${DNG_ZIG:-$HOME/.dng/toolchain/zig-0.17.1/zig}"
+[ -x "$zig" ] || { echo "zig not found: $zig" >&2; exit 2; }
+work="$(mktemp -d)"
+case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
+trap 'rm -rf "$work"' EXIT
+cd "$repo_root" || exit 1
+pass=0; fail=0
+for f in $(grep -lE '^import std\.(thread|task|net)' tests/run/*.dng); do
+    [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
+    [ -f "${f%.dng}.in" ] && continue
+    "$dng" emit-c "$f" > "$work/main.c" 2> "$work/log" || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
+    if ! "$zig" cc -std=c11 -fno-strict-aliasing -g -O1 -fsanitize=thread "$work/main.c" -o "$work/prog" -lm -lpthread -ldl > "$work/log" 2>&1; then
+        echo "FAIL build $f"; tail -n 5 "$work/log"; fail=$((fail + 1)); continue
+    fi
+    timeout 120 "$work/prog" </dev/null > "$work/out" 2> "$work/err"
+    if grep -q 'ThreadSanitizer' "$work/err"; then
+        echo "FAIL tsan $f"; head -n 30 "$work/err"; fail=$((fail + 1))
+    else pass=$((pass + 1)); fi
+done
+echo "tsan: $pass clean, $fail failed"
+[ "$fail" = 0 ]

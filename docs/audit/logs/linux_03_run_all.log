@@ -1,0 +1,446 @@
+# cmd: bash tests/run_all.sh /home/dungnt/dng-audit-target/debug/dng
+# start: 2026-12-14T18:16:30+00:00
+# Linux 6.18.58.1-microsoft-standard-WSL2 x86_64
+PASS examples/02_fizzbuzz.dng
+PASS tests/run/01_arithmetic.dng
+PASS tests/run/02_integer_types_casts.dng
+PASS tests/run/03_fstrings_display.dng
+PASS tests/run/04_if_elif_else.dng
+PASS tests/run/05_while_break_continue.dng
+PASS tests/run/06_for_range.dng
+PASS tests/run/07_for_list.dng
+PASS tests/run/08_structs.dng
+PASS tests/run/09_enums_payload_match.dng
+PASS tests/run/10_nested_match.dng
+PASS tests/run/11_option.dng
+PASS tests/run/12_result.dng
+PASS tests/run/13_question_operator.dng
+PASS tests/run/14_generic_trait_bound.dng
+PASS tests/run/15_impl_self.dng
+PASS tests/run/16_impl_inout_self.dng
+PASS tests/run/17_impl_owned_self.dng
+PASS tests/run/18_inout_param.dng
+PASS tests/run/19_owned_param.dng
+PASS tests/run/20_list_methods.dng
+PASS tests/run/21_str_methods.dng
+PASS tests/run/22_import_std_fs_missing.dng
+PASS tests/run/23_implicit_last_expression.dng
+PASS tests/run/24_implicit_match.dng
+PASS tests/run/25_float_and_implicit_if.dng
+PASS tests/run/26_value_semantics.dng
+PASS tests/run/27_unicode.dng
+PASS tests/run/28_tuple_concat.dng
+PASS tests/run/29_when_bitwise.dng
+PASS tests/run/30_question_success.dng
+PASS tests/run/31_patterns_misc.dng
+PASS tests/run/32_generic_two_types.dng
+PASS tests/run/33_dungeon_sim.dng
+PASS tests/run/34_dict_basic.dng
+PASS tests/run/35_dict_iterate.dng
+PASS tests/run/36_dict_value_semantics.dng
+PASS tests/run/37_fstring_spec.dng
+PASS tests/run/38_triple_string.dng
+PASS tests/run/39_trait_default.dng
+PASS tests/run/40_generic_impl.dng
+PASS tests/run/41_explicit_type_args.dng
+PASS tests/run/42_tuple_field.dng
+PASS tests/run/43_c_stdlib.dng
+PASS tests/run/44_c_string.dng
+PASS tests/run/45_c_pointer_list.dng
+PASS tests/run/46_c_null_pointer.dng
+PASS tests/run/47_lambda_basic.dng
+PASS tests/run/48_lambda_generic.dng
+PASS tests/run/49_lambda_capture.dng
+PASS tests/run/50_lambda_block.dng
+PASS tests/run/51_thread_scope.dng
+PASS tests/run/52_channel_slice.dng
+PASS tests/run/53_random.dng
+PASS tests/run/54_crypto.dng
+PASS tests/run/55_c_qsort_callback.dng
+PASS tests/run/56_float_special.dng
+PASS tests/run/57_lang_gaps_ref_unchecked.dng
+PASS tests/run/58_ptr_eq.dng
+PASS tests/run/59_str_append_inplace.dng
+PASS tests/run/60_dict_many.dng
+PASS tests/run/70_closure_escape.dng
+PASS tests/run/71_closure_thread.dng
+PASS tests/run/72_fstring_nested_spec.dng
+PASS tests/run/80_std_path.dng
+PASS tests/run/81_std_fs.dng
+PASS tests/run/82_std_os_time.dng
+PASS tests/run/90_json_roundtrip.dng
+PASS tests/run/91_json_errors.dng
+PASS tests/run/92_json_large.dng
+PASS tests/run/93_word_frequency.dng
+PASS tests/run/94_csv_sum.dng
+PASS tests/run/95_json_todo.dng
+PASS tests/run/96_json_helpers.dng
+PASS tests/run/96_utf8_bom.dng
+PASS tests/run/a55_async_borrowed_fn.dng
+PASS tests/run/a55_async_nested_groups.dng
+PASS tests/run/a55_async_ordering.dng
+PASS tests/run/a55_async_question.dng
+PASS tests/run/a55_async_recursion.dng
+PASS tests/run/a55_async_results.dng
+PASS tests/run/a56_net_concurrent.dng
+PASS tests/run/a56_net_echo.dng
+PASS tests/run/a56_net_errors.dng
+PASS tests/run/a56_net_refused.dng
+PASS tests/run/a57_thread_await_basic.dng
+PASS tests/run/a57_thread_await_many.dng
+PASS tests/run/b70_bin_put.dng
+PASS tests/run/b73_pass_if_expr.dng
+PASS tests/run/hoc_01_hello.dng
+PASS tests/run/hoc_02_variables.dng
+PASS tests/run/hoc_03_functions.dng
+PASS tests/run/hoc_04_structs_enums.dng
+PASS tests/run/hoc_05_option_result.dng
+PASS tests/run/hoc_06_collections.dng
+PASS tests/run/hoc_07_closures.dng
+PASS tests/run/hoc_08_ownership.dng
+PASS tests/run/hoc_10_files_json.dng
+PASS tests/run/hoc_12_threads.dng
+PASS tests/run/hoc_14_ffi_c.dng
+PASS tests/run/hoc_15_python.dng
+PASS tests/run/hoc_16_formatting.dng
+PASS tests/run/l2b_closure_call_forms.dng
+PASS tests/run/l2b_generic_trait_bound_params.dng
+PASS tests/run/l2b_generic_trait_concrete_impl.dng
+PASS tests/run/l2b_generic_trait_default.dng
+PASS tests/run/l2b_generic_trait_from.dng
+PASS tests/run/l2b_generic_trait_overloads.dng
+PASS tests/run/l2b_send_closure_types.dng
+PASS tests/run/l2b_trait_fn_param.dng
+PASS tests/run/ms_async_by_value.dng
+PASS tests/run/ms_closure_owned_capture.dng
+PASS tests/run/ms_closure_view_nonescaping.dng
+PASS tests/run/ms_ref_call_arg_distinct_roots.dng
+PASS tests/run/ms_ref_copies_safe.dng
+PASS tests/run/ms_thread_send_capture.dng
+PASS tests/run/ms_threads_shared_read.dng
+PASS tests/run/ms_value_copies.dng
+PASS tests/run/p6_perf_fusion.dng
+PASS tests/run/raw_strings.dng
+PASS tests/run/s51_list_methods.dng
+PASS tests/run/s51_math.dng
+PASS tests/run/s51_str_methods.dng
+PASS tests/run/s52_dict_compound.dng
+PASS tests/run/std_fs_rename_replace.dng
+PASS tests/run/std_process.dng
+PASS tests/run/std_process_timeout.dng
+PASS tests/ffi/01_counter/
+PASS tests/ffi/02_vec_struct/
+PASS tests/ffi/03_c_more/
+PASS tests/panic/01_integer_overflow.dng
+PASS tests/panic/02_index_out_of_range.dng
+PASS tests/panic/03_division_by_zero.dng
+PASS tests/panic/04_failing_cast.dng
+PASS tests/panic/05_explicit_panic.dng
+PASS tests/panic/06_u8_overflow.dng
+PASS tests/panic/07_dict_missing_key.dng
+PASS tests/panic/08_null_read.dng
+PASS tests/panic/09_slice_oob.dng
+PASS tests/panic/10_thread_panic.dng
+PASS tests/panic/11_assert_eq.dng
+PASS tests/panic/12_unchecked_only_inside.dng
+PASS tests/panic/13_c_callback_panic.dng
+PASS tests/panic/50_negative_format_width.dng
+PASS tests/panic/60_loc_overflow_after_call.dng
+PASS tests/panic/61_loc_index_in_function.dng
+PASS tests/panic/62_loc_explicit_panic_branch.dng
+PASS tests/panic/63_loc_assert.dng
+PASS tests/panic/64_dict_compound_missing_key.dng
+PASS tests/panic/65_dict_compound_overflow.dng
+PASS tests/panic/66_backtrace_nested.dng
+PASS tests/panic/67_backtrace_closure.dng
+PASS tests/panic/a55_async_cancel_eager.dng
+PASS tests/panic/a55_async_cancel_nested.dng
+PASS tests/panic/a55_async_cancel_sibling.dng
+PASS tests/panic/a55_async_child_panic.dng
+PASS tests/panic/a55_async_index_in_task.dng
+PASS tests/panic/a56_net_conn_panic.dng
+PASS tests/panic/a57_await_closed_channel.dng
+PASS tests/panic/a57_await_recv_deadlock.dng
+PASS tests/panic/b70_bin_range.dng
+PASS tests/panic/b70_bin_range_i8.dng
+PASS tests/panic/ms_insert_out_of_range.dng
+PASS tests/panic/ms_negative_index.dng
+PASS tests/panic/ms_nested_store_out_of_range.dng
+PASS tests/panic/ms_remove_out_of_range.dng
+PASS tests/panic/ms_slice_reversed.dng
+FAIL tests/panic/ms_stack_overflow.dng (exit 139)
+FAIL tests/panic/ms_stack_overflow_async.dng (exit 139)
+PASS tests/panic/ms_stack_overflow_thread.dng
+PASS tests/panic/ms_store_out_of_range.dng
+PASS tests/panic/ms_str_slice_inside_char.dng
+PASS tests/panic/p6_dict_removed_between.dng
+PASS tests/panic/p6_index_after_pop.dng
+PASS tests/panic/p6_index_i_plus_1.dng
+PASS tests/fail/01_use_after_move.dng
+PASS tests/fail/02_let_to_inout.dng
+PASS tests/fail/03_field_assignment_non_inout_self.dng
+PASS tests/fail/04_nonexhaustive_match.dng
+PASS tests/fail/05_int_str_mismatch.dng
+PASS tests/fail/06_missing_return_path.dng
+PASS tests/fail/07_question_in_int_fn.dng
+PASS tests/fail/08_ref_struct_in_list.dng
+PASS tests/fail/09_push_while_iterating.dng
+PASS tests/fail/10_unknown_name.dng
+PASS tests/fail/11_ambiguous_variant.dng
+PASS tests/fail/12_wrong_argument_count.dng
+PASS tests/fail/13_missing_struct_field.dng
+PASS tests/fail/14_reassign_let.dng
+PASS tests/fail/15_add_int_float.dng
+PASS tests/fail/16_dict_list_key.dng
+PASS tests/fail/17_format_spec_int_precision.dng
+PASS tests/fail/18_generic_method_without_bound.dng
+PASS tests/fail/19_generic_less_without_ord.dng
+PASS tests/fail/20_recursive_struct.dng
+PASS tests/fail/21_recursive_enum.dng
+PASS tests/fail/22_impl_missing_required_method.dng
+PASS tests/fail/23_c_call_outside_unsafe.dng
+PASS tests/fail/24_ptr_read_outside_unsafe.dng
+PASS tests/fail/25_unsafe_fn_without_safe.dng
+PASS tests/fail/27_const_in_user_code.dng
+PASS tests/fail/28_store_lambda.dng
+PASS tests/fail/29_closure_assign_capture.dng
+PASS tests/fail/30_spawn_inner_var.dng
+PASS tests/fail/31_send_ptr.dng
+PASS tests/fail/32_scope_escape.dng
+PASS tests/fail/33_test_signature.dng
+PASS tests/fail/34_union_read_outside_unsafe.dng
+PASS tests/fail/35_array_literal_count.dng
+PASS tests/fail/36_callback_lambda.dng
+PASS tests/fail/37_varargs_bad_arg.dng
+PASS tests/fail/38_ref_result_freezes_argument.dng
+PASS tests/fail/50_spawn_nonsend_closure.dng
+PASS tests/fail/51_print_fn_value.dng
+PASS tests/fail/52_compare_fn_values.dng
+PASS tests/fail/53_mutate_capture_stored.dng
+PASS tests/fail/54_stored_closure_captures_fn_param.dng
+PASS tests/fail/a55_async_call_discarded.dng
+PASS tests/fail/a55_async_call_in_sync_fn.dng
+PASS tests/fail/a55_async_inout_param.dng
+PASS tests/fail/a55_await_non_task.dng
+PASS tests/fail/a55_await_outside_async.dng
+PASS tests/fail/a55_group_not_awaited.dng
+PASS tests/fail/a55_spawn_non_send.dng
+PASS tests/fail/a56_net_read_not_awaited.dng
+PASS tests/fail/a56_net_result_not_unwrapped.dng
+PASS tests/fail/a57_await_recv_outside_async.dng
+PASS tests/fail/a57_thread_calls_async.dng
+PASS tests/fail/a57_thread_sleeps.dng
+PASS tests/fail/if_expr_move_in_branch.dng
+PASS tests/fail/if_expr_type_mismatch.dng
+PASS tests/fail/l2b_fstring_list_of_struct_with_fn.dng
+PASS tests/fail/l2b_print_enum_payload_fn.dng
+PASS tests/fail/l2b_print_struct_with_fn.dng
+PASS tests/fail/l2b_print_tuple_with_fn.dng
+PASS tests/fail/l2b_send_lambda_captures_nonsend.dng
+PASS tests/fail/l2b_send_list_element_plain.dng
+PASS tests/fail/l2b_send_plain_to_send_return.dng
+PASS tests/fail/l2b_send_struct_field_plain.dng
+PASS tests/fail/l2b_trait_ambiguous_overload.dng
+PASS tests/fail/l2b_trait_arg_count.dng
+PASS tests/fail/l2b_trait_bound_args_unmet.dng
+PASS tests/fail/l2b_trait_dup_impl.dng
+PASS tests/fail/l2b_trait_impl_overlap_concrete_generic.dng
+PASS tests/fail/l2b_trait_impl_sig_mismatch.dng
+PASS tests/fail/l2b_trait_param_bound_impl.dng
+PASS tests/fail/l2b_trait_param_bound_use.dng
+PASS tests/fail/ms_async_param_view.dng
+PASS tests/fail/ms_channel_of_ref_struct.dng
+PASS tests/fail/ms_channel_of_scope.dng
+PASS tests/fail/ms_closure_captures_borrowed_fn.dng
+PASS tests/fail/ms_closure_captures_ref_result.dng
+PASS tests/fail/ms_closure_captures_view.dng
+PASS tests/fail/ms_closure_in_option.dng
+PASS tests/fail/ms_closure_mutates_capture.dng
+PASS tests/fail/ms_closure_nested_captures_view.dng
+PASS tests/fail/ms_closure_view_in_async.dng
+PASS tests/fail/ms_closure_view_in_list.dng
+PASS tests/fail/ms_closure_view_param_stored.dng
+PASS tests/fail/ms_extend_self.dng
+PASS tests/fail/ms_group_escapes_scope.dng
+PASS tests/fail/ms_group_stored_in_struct.dng
+PASS tests/fail/ms_hold_ref_then_push.dng
+PASS tests/fail/ms_inout_and_read_same.dng
+PASS tests/fail/ms_iter_assign_element.dng
+PASS tests/fail/ms_iter_clear.dng
+PASS tests/fail/ms_iter_dict_remove.dng
+PASS tests/fail/ms_iter_remove.dng
+PASS tests/fail/ms_join_handle_escapes_scope.dng
+PASS tests/fail/ms_move_after_send.dng
+PASS tests/fail/ms_move_conditional.dng
+PASS tests/fail/ms_move_in_loop.dng
+PASS tests/fail/ms_move_owned_self.dng
+PASS tests/fail/ms_ref_call_arg_inout_self.dng
+PASS tests/fail/ms_ref_call_arg_next_to_inout.dng
+PASS tests/fail/ms_ref_call_let_nested_then_push.dng
+PASS tests/fail/ms_ref_call_nested_arg_next_to_inout.dng
+PASS tests/fail/ms_ref_method_arg_next_to_inout.dng
+PASS tests/fail/ms_ref_method_then_mutate_field.dng
+PASS tests/fail/ms_ref_of_inout_param_then_push.dng
+PASS tests/fail/ms_ref_then_reassign_owner.dng
+PASS tests/fail/ms_refstruct_in_struct.dng
+PASS tests/fail/ms_return_ref_to_local.dng
+PASS tests/fail/ms_spawn_mutates_capture.dng
+PASS tests/fail/ms_spawn_pushes_capture.dng
+PASS tests/fail/ms_swap_same_field.dng
+PASS tests/fail/ms_swap_same_var.dng
+PASS tests/fail/ms_thread_spawn_view.dng
+PASS tests/fail/ms_thread_stored_closure_view.dng
+PASS tests/fail/ms_two_inout_same.dng
+PASS tests/fail/ms_uninitialised_let.dng
+PASS tests/fail/ms_use_before_decl.dng
+PASS tests/fail/pass_as_name.dng
+PASS tests/fail/raw_f_unsupported.dng
+PASS tests/fail/raw_unterminated.dng
+PASS tests/fail/s51_join_non_str_list.dng
+PASS tests/fail/s51_sort_by_wrong_closure.dng
+PASS tests/fail/s51_sort_non_ord.dng
+PASS tests/fail/s52_contains_non_eq_message.dng
+PASS tests/fail/s52_sort_non_ord_message.dng
+PASS tests/fail/std_extern_fn_value.dng
+PASS tests/fail/std_extern_fs_read_file_raw.dng
+PASS tests/fail/std_extern_net_write_raw.dng
+PASS tests/fail/std_extern_process_run_raw.dng
+PASS tests/test_cmd/mixed.dng
+PASS tests/test_cmd/pass.dng
+PASS tests/fmt/01_spacing.in.dng
+PASS tests/fmt/02_indent_blank_lines.in.dng
+PASS tests/fmt/03_comments_strings.in.dng
+PASS tests/python
+PASS tests/python/leak (debug)
+PASS tests/python/leak (release)
+SKIP --target js (node not found)
+PASS release==debug examples/02_fizzbuzz.dng
+PASS release==debug tests/run/01_arithmetic.dng
+PASS release==debug tests/run/02_integer_types_casts.dng
+PASS release==debug tests/run/03_fstrings_display.dng
+PASS release==debug tests/run/04_if_elif_else.dng
+PASS release==debug tests/run/05_while_break_continue.dng
+PASS release==debug tests/run/06_for_range.dng
+PASS release==debug tests/run/07_for_list.dng
+PASS release==debug tests/run/08_structs.dng
+PASS release==debug tests/run/09_enums_payload_match.dng
+PASS release==debug tests/run/10_nested_match.dng
+PASS release==debug tests/run/11_option.dng
+PASS release==debug tests/run/12_result.dng
+PASS release==debug tests/run/13_question_operator.dng
+PASS release==debug tests/run/14_generic_trait_bound.dng
+PASS release==debug tests/run/15_impl_self.dng
+PASS release==debug tests/run/16_impl_inout_self.dng
+PASS release==debug tests/run/17_impl_owned_self.dng
+PASS release==debug tests/run/18_inout_param.dng
+PASS release==debug tests/run/19_owned_param.dng
+PASS release==debug tests/run/20_list_methods.dng
+PASS release==debug tests/run/21_str_methods.dng
+PASS release==debug tests/run/22_import_std_fs_missing.dng
+PASS release==debug tests/run/23_implicit_last_expression.dng
+PASS release==debug tests/run/24_implicit_match.dng
+PASS release==debug tests/run/25_float_and_implicit_if.dng
+PASS release==debug tests/run/26_value_semantics.dng
+PASS release==debug tests/run/27_unicode.dng
+PASS release==debug tests/run/28_tuple_concat.dng
+PASS release==debug tests/run/29_when_bitwise.dng
+PASS release==debug tests/run/30_question_success.dng
+PASS release==debug tests/run/31_patterns_misc.dng
+PASS release==debug tests/run/32_generic_two_types.dng
+PASS release==debug tests/run/33_dungeon_sim.dng
+PASS release==debug tests/run/34_dict_basic.dng
+PASS release==debug tests/run/35_dict_iterate.dng
+PASS release==debug tests/run/36_dict_value_semantics.dng
+PASS release==debug tests/run/37_fstring_spec.dng
+PASS release==debug tests/run/38_triple_string.dng
+PASS release==debug tests/run/39_trait_default.dng
+PASS release==debug tests/run/40_generic_impl.dng
+PASS release==debug tests/run/41_explicit_type_args.dng
+PASS release==debug tests/run/42_tuple_field.dng
+PASS release==debug tests/run/46_c_null_pointer.dng
+PASS release==debug tests/run/47_lambda_basic.dng
+PASS release==debug tests/run/48_lambda_generic.dng
+PASS release==debug tests/run/49_lambda_capture.dng
+PASS release==debug tests/run/50_lambda_block.dng
+PASS release==debug tests/run/51_thread_scope.dng
+PASS release==debug tests/run/52_channel_slice.dng
+PASS release==debug tests/run/53_random.dng
+PASS release==debug tests/run/54_crypto.dng
+PASS release==debug tests/run/56_float_special.dng
+PASS release==debug tests/run/57_lang_gaps_ref_unchecked.dng
+PASS release==debug tests/run/58_ptr_eq.dng
+PASS release==debug tests/run/59_str_append_inplace.dng
+PASS release==debug tests/run/60_dict_many.dng
+PASS release==debug tests/run/70_closure_escape.dng
+PASS release==debug tests/run/71_closure_thread.dng
+PASS release==debug tests/run/72_fstring_nested_spec.dng
+PASS release==debug tests/run/80_std_path.dng
+PASS release==debug tests/run/81_std_fs.dng
+PASS release==debug tests/run/82_std_os_time.dng
+PASS release==debug tests/run/90_json_roundtrip.dng
+PASS release==debug tests/run/91_json_errors.dng
+PASS release==debug tests/run/92_json_large.dng
+PASS release==debug tests/run/93_word_frequency.dng
+PASS release==debug tests/run/94_csv_sum.dng
+PASS release==debug tests/run/95_json_todo.dng
+PASS release==debug tests/run/96_json_helpers.dng
+PASS release==debug tests/run/96_utf8_bom.dng
+PASS release==debug tests/run/a55_async_borrowed_fn.dng
+PASS release==debug tests/run/a55_async_nested_groups.dng
+PASS release==debug tests/run/a55_async_ordering.dng
+PASS release==debug tests/run/a55_async_question.dng
+PASS release==debug tests/run/a55_async_recursion.dng
+PASS release==debug tests/run/a55_async_results.dng
+PASS release==debug tests/run/a56_net_concurrent.dng
+PASS release==debug tests/run/a56_net_echo.dng
+PASS release==debug tests/run/a56_net_errors.dng
+PASS release==debug tests/run/a56_net_refused.dng
+PASS release==debug tests/run/a57_thread_await_basic.dng
+PASS release==debug tests/run/a57_thread_await_many.dng
+PASS release==debug tests/run/b70_bin_put.dng
+PASS release==debug tests/run/b73_pass_if_expr.dng
+PASS release==debug tests/run/hoc_01_hello.dng
+PASS release==debug tests/run/hoc_02_variables.dng
+PASS release==debug tests/run/hoc_03_functions.dng
+PASS release==debug tests/run/hoc_04_structs_enums.dng
+PASS release==debug tests/run/hoc_05_option_result.dng
+PASS release==debug tests/run/hoc_06_collections.dng
+PASS release==debug tests/run/hoc_07_closures.dng
+PASS release==debug tests/run/hoc_08_ownership.dng
+PASS release==debug tests/run/hoc_10_files_json.dng
+PASS release==debug tests/run/hoc_12_threads.dng
+PASS release==debug tests/run/hoc_15_python.dng
+PASS release==debug tests/run/hoc_16_formatting.dng
+PASS release==debug tests/run/l2b_closure_call_forms.dng
+PASS release==debug tests/run/l2b_generic_trait_bound_params.dng
+PASS release==debug tests/run/l2b_generic_trait_concrete_impl.dng
+PASS release==debug tests/run/l2b_generic_trait_default.dng
+PASS release==debug tests/run/l2b_generic_trait_from.dng
+PASS release==debug tests/run/l2b_generic_trait_overloads.dng
+PASS release==debug tests/run/l2b_send_closure_types.dng
+PASS release==debug tests/run/l2b_trait_fn_param.dng
+PASS release==debug tests/run/ms_async_by_value.dng
+PASS release==debug tests/run/ms_closure_owned_capture.dng
+PASS release==debug tests/run/ms_closure_view_nonescaping.dng
+PASS release==debug tests/run/ms_ref_call_arg_distinct_roots.dng
+PASS release==debug tests/run/ms_ref_copies_safe.dng
+PASS release==debug tests/run/ms_thread_send_capture.dng
+PASS release==debug tests/run/ms_threads_shared_read.dng
+PASS release==debug tests/run/ms_value_copies.dng
+PASS release==debug tests/run/p6_perf_fusion.dng
+PASS release==debug tests/run/raw_strings.dng
+PASS release==debug tests/run/s51_list_methods.dng
+PASS release==debug tests/run/s51_math.dng
+PASS release==debug tests/run/s51_str_methods.dng
+PASS release==debug tests/run/s52_dict_compound.dng
+PASS release==debug tests/run/std_fs_rename_replace.dng
+PASS release==debug tests/run/std_process.dng
+PASS release==debug tests/run/std_process_timeout.dng
+PASS stdin c tests/stdin/01_read_line.dng
+PASS stdin release tests/stdin/01_read_line.dng
+PASS stdin c tests/stdin/02_read_all.dng
+PASS stdin release tests/stdin/02_read_all.dng
+PASS stdin c tests/stdin/hoc_11_stdin_sum.dng
+PASS stdin release tests/stdin/hoc_11_stdin_sum.dng
+SUMMARY pass=438 warn=0 fail=2
+# exit: 1

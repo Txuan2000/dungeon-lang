@@ -1,4 +1,5 @@
 //! Lexer (INDENT/DEDENT) + recursive-descent parser for Dungeon. Owner: parser agent.
+#![forbid(unsafe_code)]
 use dng_ast::{Diag, FileId, Module, NodeId, Severity};
 
 mod lexer;

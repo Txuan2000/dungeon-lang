@@ -1,5 +1,7 @@
 //! `dng` CLI. All host access (processes, env, network, home dir) lives in `toolchain.rs`.
 
+#![deny(unsafe_code)] // only `toolchain.rs` (Win32 job objects / handles) may opt out
+
 mod add;
 mod cdeps;
 mod doc;
@@ -8,6 +10,7 @@ mod pkg;
 mod registry;
 mod release;
 mod script;
+#[allow(unsafe_code)]
 mod toolchain;
 
 use cdeps::{valid_name, CEnv, Manifest, Resolved};
@@ -146,6 +149,8 @@ cách dùng:
   dng lsp                                           chạy language server qua stdio
   dng targets                                       liệt kê target
   dng self-update [--check]                         cập nhật dng (kiểm tra checksum + chữ ký số)
+  dng bindgen <header.h> [--target X]               in binding Dungeon sinh từ header C
+  dng toolchain install | keygen | sign | verify | cc   quản lý zig, khóa ký phát hành, biên dịch file C
   dng --version
 
 Không có file.dng: dùng dng.toml gần nhất từ thư mục hiện tại đi lên (src/main.dng).";
@@ -735,8 +740,14 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         c
     };
     if cmd == "emit-c" {
-        print!("{c}");
-        return Ok(ExitCode::SUCCESS);
+        use std::io::Write;
+        // `| head` closes the pipe early: that is the reader's choice, not an error (print! would panic)
+        return match std::io::stdout().lock().write_all(c.as_bytes()) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                Err(Some(format!("không ghi được đầu ra: {e}")))
+            }
+            _ => Ok(ExitCode::SUCCESS),
+        };
     }
     for (what, n) in unsafe_counts.iter().filter(|(_, n)| *n > 0) {
         eprintln!("unsafe: {n} khối trong {what}");

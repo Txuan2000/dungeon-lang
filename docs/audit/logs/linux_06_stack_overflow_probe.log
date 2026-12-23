@@ -1,0 +1,20 @@
+== run 
+exit=139
+== run --backend c
+exit=139
+== run --backend clif
+exit=139
+== release
+exit=139
+bash: line 1: 75895 Segmentation fault      (core dumped) /tmp/so_rel > /dev/null 2> /tmp/e.txt
+== ulimit -s: 8192
+# expect-panic: tràn ngăn xếp (đệ quy quá sâu)
+fn f(n: int) -> int:
+    if n % 100000 == 0:
+        print(n)
+    return f(n + 1) + 1
+
+fn main():
+    print("start")
+    print(f(0))
+    print("end")

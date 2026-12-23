@@ -1,5 +1,5 @@
-## API sửa file cho câu trả lời của Qwen (docs/tasks/p7/README.md). Mỗi lệnh chỉ ghi một bản ghi vào file thao
-## tác (đường dẫn là tham số đầu tiên của chương trình); runner `p7.dng` kiểm tra mọi bản ghi rồi mới sửa file thật.
+## API sửa file cho câu trả lời của Qwen (docs/tasks/p8/README.md). Mỗi lệnh chỉ ghi một bản ghi vào file thao
+## tác (đường dẫn là tham số đầu tiên của chương trình); runner `p8.dng` kiểm tra mọi bản ghi rồi mới sửa file thật.
 ## Một dòng xuống dòng ngay sau dấu nháy mở của mỗi chuỗi văn bản được bỏ qua.
 
 import std.fs
@@ -20,7 +20,7 @@ fn record(op: str, path: str, a: str, b: str):
         panic("edit: thiếu đường dẫn file thao tác")
     let x = strip_nl(a)
     let y = strip_nl(b)
-    let rec = f"P7 {op} {path.len()} {x.len()} {y.len()}\n" + path + x + y + "\n"
+    let rec = f"P8 {op} {path.len()} {x.len()} {y.len()}\n" + path + x + y + "\n"
     match fs.append_text(args[0], rec):
         Ok(done) => assert(done)
         Err(e) => panic("edit: không ghi được file thao tác")

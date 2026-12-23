@@ -264,7 +264,7 @@
                 },
                 {
                     "name": "keyword.control.dungeon",
-                    "match": "\\b(?:return|for|in|while|break|continue|if|elif|else|match|await)\\b"
+                    "match": "\\b(?:return|for|in|while|break|continue|pass|if|elif|else|match|await)\\b"
                 },
                 {
                     "name": "keyword.control.directive.dungeon",

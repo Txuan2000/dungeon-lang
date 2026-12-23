@@ -219,6 +219,7 @@ pub fn resolve_with(
                     if !dir.is_dir() {
                         return Err(not_cached());
                     }
+                    verify(&dir, &dep.name)?; // the LSP must not trust a cache tree edited after sealing (R-12)
                     (dir, sha)
                 } else {
                     if expected.is_none() {
@@ -406,14 +407,16 @@ pub fn offline_packages(file: &Path) -> Result<Vec<Package>, String> {
     resolve(&m, &root, true)
 }
 
+// File-level so `#[path]` resolves against this file's directory on every OS.
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-
-    #[path = "../../../tests/common/mod.rs"]
-    mod common;
 
     /// `<temp>/pkgunit_<name>_<pid>`, unsealed and removed when dropped.
     fn tmp(name: &str) -> common::TmpDir {
@@ -506,5 +509,37 @@ mod tests {
         let (shown, path) = module_file(&p, &["a", "b"]);
         assert_eq!(shown, "util/src/a/b.dng");
         assert!(path.ends_with("src/a/b.dng"));
+    }
+
+    #[test]
+    fn offline_resolve_rejects_a_tampered_git_cache() {
+        let sha = format!("r12{}{}", std::process::id(), "0".repeat(40));
+        let dir = toolchain::pkg_cache_dir(&sha).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        for (rel, body) in FILES {
+            let f = dir.join(rel.strip_prefix("util-1/").unwrap());
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, body).unwrap();
+        }
+        seal(&dir).unwrap();
+        let url = "https://github.com/o/util/archive/refs/tags/v1.tar.gz";
+        let root = tmp("offline-r12");
+        fs::write(
+            root.join("dng.lock"),
+            format!("[deps.util]\nurl = \"{url}\"\nsha256 = \"{sha}\"\n"),
+        )
+        .unwrap();
+        let toml = "[package]\nname = \"app\"\n[deps]\nutil = { git = \"https://github.com/o/util\", tag = \"v1\" }\n";
+        let m = cdeps::parse_manifest(toml, "linux").unwrap();
+        assert!(resolve(&m, &root, true).is_ok());
+        let f = dir.join("src/lib.dng");
+        let mut perm = fs::metadata(&f).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        fs::set_permissions(&f, perm).unwrap();
+        fs::write(&f, "fn one() -> int:\n    return 666\n").unwrap();
+        let e = resolve(&m, &root, true).unwrap_err();
+        let _ = fs::remove_dir_all(&dir); // best effort: sealed files are read-only on some hosts
+        assert!(e.contains("bị sửa"), "{e}");
     }
 }
