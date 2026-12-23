@@ -29,6 +29,7 @@ struct ZigDist {
     host: &'static str,
     url: &'static str,
     sha256: &'static str,
+    exe_sha256: &'static str,
     size: u64,
 }
 
@@ -38,41 +39,48 @@ const ZIG_DISTS: &[ZigDist] = &[
         host: "x86_64-windows",
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
         sha256: "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
+        exe_sha256: "8d6f248cdb0fc2ecd5e17c5282ef3f8a4b614beac12e6d27d12462cde59fe56b",
         size: 100343666,
     },
     ZigDist {
         host: "aarch64-windows",
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-windows-0.17.1.zip",
         sha256: "4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15",
+        exe_sha256: "656322ca411d3003dce9225e20b934c83bb56b4746a567860a8f18e7c0f5adc3",
         size: 96063469,
     },
     ZigDist {
         host: "x86_64-linux",
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
         sha256: "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+        exe_sha256: "58959f01285c05a74276f09327b551d42ed6006bf325a78dc661a024e314987b",
         size: 57411036,
     },
     ZigDist {
         host: "aarch64-linux",
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
         sha256: "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+        exe_sha256: "e7eef14c4b674845fa65bbd6ad0dbf82037f6cb4364db7973ed23579a5fc26c0",
         size: 52977364,
     },
     ZigDist {
         host: "x86_64-macos",
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz",
         sha256: "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
+        exe_sha256: "f1790ce0249d3cf539e695fbda027bde282464e701429ff3ea8a5253dece3cf0",
         size: 59496824,
     },
     ZigDist {
         host: "aarch64-macos",
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
         sha256: "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+        exe_sha256: "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
         size: 54001240,
     },
 ];
 
 const MARKER: &str = ".dng-sha256";
+const ZIG_CHECKED: &str = ".dng-exe-ok";
 
 /// `~/.dng`; when the home dir is unknown or not writable (empty containers, read-only HOME)
 /// `./.dng-cache` under the current directory. HOME is the only input, decided once per process.
@@ -122,13 +130,11 @@ fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
     Ok((dist, dir))
 }
 
-/// Marker = line 1: pinned archive SHA-256; line 2: SHA-256 of the zig executable (added later).
 fn zig_installed(dist: &ZigDist, d: &Path) -> bool {
-    fs::read_to_string(d.join(MARKER)).is_ok_and(|m| m.lines().next().map(str::trim) == Some(dist.sha256))
+    fs::read_to_string(d.join(MARKER)).is_ok_and(|m| m.trim() == dist.sha256)
         && zig_exe(d).is_file()
 }
 
-/// SHA-256 hex of a file, streamed in 1 MiB chunks (zig.exe is ~190 MB).
 fn file_sha256(p: &Path) -> Result<String, String> {
     let io = |e: std::io::Error| format!("không đọc được {}: {e}", p.display());
     let mut f = fs::File::open(p).map_err(io)?;
@@ -144,28 +150,37 @@ fn file_sha256(p: &Path) -> Result<String, String> {
     Ok(hex(&h.finalize()))
 }
 
-/// Compares the zig executable with the hash stored at install (marker line 2).
-/// shortcut: an install from before this check has no stored hash; it is trusted once and its hash
-/// stored (TOFU), so a tamper made before the first run after upgrading is not caught. Reinstall to fix.
-fn check_zig_exe(archive: &str, dir: &Path) -> Result<(), String> {
-    let actual = file_sha256(&zig_exe(dir))?;
-    let marker = dir.join(MARKER);
-    let stored = fs::read_to_string(&marker).unwrap_or_default();
-    match stored.lines().nth(1).map(str::trim) {
-        Some(want) if want == actual => Ok(()),
-        Some(want) => Err(format!(
-            "file zig trong {} đã bị thay đổi (SHA-256 không khớp với lúc cài), dừng lại\n  mong đợi: {want}\n  nhận được: {actual}\n  cài lại: xóa thư mục đó rồi chạy `dng toolchain install`",
-            dir.display()
-        )),
-        None => fs::write(&marker, format!("{archive}\n{actual}"))
-            .map_err(|e| format!("không ghi được dấu hash của zig: {e}")),
-    }
+fn zig_checked_stamp(want: &str, exe: &Path) -> Option<String> {
+    let m = fs::metadata(exe).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    Some(format!("{want} {} {}", m.len(), t.ok()?.as_nanos()))
 }
 
-/// Re-hashes the zig executable once per process (a build calls zig many times) and returns its path.
+fn check_zig_exe(want: &str, dir: &Path) -> Result<(), String> {
+    let exe = zig_exe(dir);
+    let stamp_file = dir.join(ZIG_CHECKED);
+    let stamp = zig_checked_stamp(want, &exe);
+    if stamp.is_some() && fs::read_to_string(&stamp_file).ok() == stamp {
+        return Ok(());
+    }
+    let actual = file_sha256(&exe)?;
+    if actual != want {
+        return Err(format!(
+            "file zig trong {} đã bị thay đổi hoặc hỏng (SHA-256 không khớp bản chính thức), dừng lại\n  mong đợi: {want}\n  nhận được: {actual}\n  cài lại: xóa thư mục đó rồi chạy `dng toolchain install`",
+            dir.display()
+        ));
+    }
+    if let Some(s) = stamp {
+        let _ = fs::write(&stamp_file, s);
+    }
+    Ok(())
+}
+
 fn verified_zig(dist: &ZigDist, dir: &Path) -> Result<PathBuf, String> {
     static CHECKED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-    CHECKED.get_or_init(|| check_zig_exe(dist.sha256, dir)).clone()?;
+    CHECKED
+        .get_or_init(|| check_zig_exe(dist.exe_sha256, dir))
+        .clone()?;
     Ok(zig_exe(dir))
 }
 
@@ -203,7 +218,7 @@ pub fn ensure_zig() -> Result<PathBuf, String> {
             zig_exe(&dir).display()
         ));
     }
-    Ok(zig_exe(&dir))
+    verified_zig(dist, &dir)
 }
 
 fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
@@ -246,8 +261,7 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
         .find(|e| e.path().is_dir())
         .ok_or("file nén zig không có thư mục gốc")?
         .path();
-    let exe_sha = file_sha256(&zig_exe(&inner))?;
-    fs::write(inner.join(MARKER), format!("{}\n{exe_sha}", dist.sha256)).map_err(|e| e.to_string())?;
+    fs::write(inner.join(MARKER), dist.sha256).map_err(|e| e.to_string())?;
     // Another dng process (parallel builds/tests on first use) may have installed it meanwhile and be
     // using it: never delete a valid install, only a stale/partial one without a valid marker.
     // shortcut: check-then-remove still races if two installs finish in the same instant; add a lock file if seen.
@@ -1992,47 +2006,34 @@ mod tests {
         z.finish().unwrap().into_inner()
     }
 
-    const ARCHIVE: &str = "abababababababababababababababababababababababababababababababab";
-
-    /// A fake toolchain dir in a temp dir (no download): a stand-in zig executable plus a marker
-    /// holding only the archive hash (the state of an install from before the exe hash was stored).
-    fn fake_zig_dir() -> PathBuf {
+    #[test]
+    fn zig_exe_is_checked_against_the_pinned_hash() {
         let dir = std::env::temp_dir().join(format!("dng-zighash-{}", uniq()));
-        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(zig_exe(&dir), b"fake zig v1").unwrap();
-        fs::write(dir.join(MARKER), ARCHIVE).unwrap();
-        dir
-    }
+        let exe = zig_exe(&dir);
+        let stamp = dir.join(ZIG_CHECKED);
+        fs::write(&exe, b"fake zig v1").unwrap();
+        let want = file_sha256(&exe).unwrap();
 
-    #[test]
-    fn zig_exe_untouched_passes_and_tamper_is_refused() {
-        let dir = fake_zig_dir();
-        // old-format install: the first check stores the exe hash (TOFU), the next one passes
-        check_zig_exe(ARCHIVE, &dir).unwrap();
-        assert_eq!(fs::read_to_string(dir.join(MARKER)).unwrap().lines().count(), 2);
-        check_zig_exe(ARCHIVE, &dir).unwrap();
-        // tampered executable bytes: refused, with the reinstall hint
-        fs::write(zig_exe(&dir), b"fake zig v1 + evil payload").unwrap();
-        let err = check_zig_exe(ARCHIVE, &dir).unwrap_err();
-        assert!(err.contains("đã bị thay đổi") && err.contains("dng toolchain install"), "{err}");
-        let _ = fs::remove_dir_all(&dir);
-    }
+        check_zig_exe(&want, &dir).unwrap();
+        assert!(stamp.is_file());
+        check_zig_exe(&want, &dir).unwrap();
 
-    #[test]
-    fn zig_exe_install_format_is_accepted_and_tamper_refused() {
-        let dir = fake_zig_dir();
-        let exe_sha = file_sha256(&zig_exe(&dir)).unwrap();
-        fs::write(dir.join(MARKER), format!("{ARCHIVE}\n{exe_sha}")).unwrap();
-        // the pinned-archive check still reads line 1 only
-        assert!(zig_installed(
-            &ZigDist { host: "", url: "", sha256: ARCHIVE, size: 0 },
-            &dir
-        ));
-        check_zig_exe(ARCHIVE, &dir).unwrap();
-        fs::write(zig_exe(&dir), b"fake zig v1 X").unwrap();
-        let err = check_zig_exe(ARCHIVE, &dir).unwrap_err();
-        assert!(err.contains("đã bị thay đổi"), "{err}");
+        fs::write(&stamp, "partial").unwrap();
+        check_zig_exe(&want, &dir).unwrap();
+        assert_ne!(fs::read_to_string(&stamp).unwrap(), "partial");
+
+        fs::write(&exe, b"fake zig v1 + payload").unwrap();
+        let err = check_zig_exe(&want, &dir).unwrap_err();
+        assert!(
+            err.contains("đã bị thay đổi") && err.contains("dng toolchain install"),
+            "{err}"
+        );
+        assert!(check_zig_exe(&want, &dir).is_err());
+
+        fs::write(&exe, b"fake zig v1").unwrap();
+        check_zig_exe(&want, &dir).unwrap();
+        assert!(check_zig_exe(&"0".repeat(64), &dir).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
