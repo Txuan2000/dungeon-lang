@@ -21,7 +21,6 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) win=1; exe=.exe; target_default="x86
 zig="${DNG_ZIG:-$zig_default}"
 target="${DNG_SAN_TARGET:-$target_default}"
 libs=""; [ "$win" = 1 ] && libs="-lws2_32"
-# CI (Linux) has gcc and no pinned zig: use gcc with the same flags when zig is absent
 use_gcc=0; [ -x "$zig" ] || { command -v gcc >/dev/null || { echo "neither zig ($zig) nor gcc found" >&2; exit 2; }; use_gcc=1; libs="-lm -pthread"; }
 
 work="$(mktemp -d)"

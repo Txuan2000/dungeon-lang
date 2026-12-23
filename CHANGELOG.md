@@ -7,11 +7,13 @@
 ### Thêm
 - Kiểu `cfn(A, B) -> R`: con trỏ hàm C làm giá trị (field struct C, kết quả hàm C, đối số callback); tạo từ tên hàm, gọi trong `unsafe:`; `import c` nhập field/kết quả con trỏ hàm.
 - `make verify` (`scripts/verify_all.sh`): chạy mọi kiểm tra trên Windows và Linux (WSL), liệt kê phần chưa kiểm; `scripts/check_asan.sh` (ASan+UBSan+LSan).
+- Fuzz tại máy cho lexer/parser/`dng fmt` (`crates/dng-fmt/tests/fuzz.rs`) và stdlib (`tests/fuzz`, `scripts/fuzz_local.sh`, UBSan + bộ đếm cấp phát); là stage `fuzz` của `make verify`.
 - `str`: `strip_prefix`, `strip_suffix`, `count`.
 - `docs/KE-HOACH-LIEN-THONG-RUST-CPP.md` (kế hoạch F13/S9, chưa có code).
 
 ### Sửa
 - `import c`: nhập hàm `static inline` trong header và macro là biểu thức số nguyên (`|`, `<<`, `~`, ngoặc, macro khác); hằng ngoài phạm vi kiểu, hoặc biểu thức trộn nhiều kiểu số nguyên, bị bỏ qua thay vì làm hỏng build hay nhận giá trị sai.
+- `dng fmt`: `5. 6` không còn bị dán thành `5.6`; dòng nối sau thân lambda trong ngoặc giữ đúng mức thụt lề; không còn kéo dòng thụt lề sai vào thân lambda.
 - `examples/raylib_game` chạy thật trên Linux (X11); `DNG_DEMO_KEYS` cho kiểm thử phím; `dng add raylib` có bảng Linux.
 - `std.net` TLS client trên Linux glibc và macOS: nạp OpenSSL 1.1+/3 bằng `dlopen` (R-10). Linux musl tĩnh và wasm vẫn trả `Err`; dùng `--target linux-x64-gnu`.
 - `scripts/check_qemu.sh` (cả bộ `tests/run` dưới QEMU arm64/riscv64) và `scripts/check_tsan.sh` (R-07, R-11); test đột biến cho `std.json` và giải nén tar/zip.

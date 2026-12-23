@@ -22,8 +22,9 @@ impl Rng {
 }
 
 const TOKENS: &[&str] = &[
-    "    ", "\n", ":", "fn f():", "if x:", "match x:", "A => 1", "(", ")", "[", "]", "fn(s):", "\"", "f\"{", "}", "#c",
-    "\t", "\r\n", "x", "1", "=>", "elif y:", "else:", "  ", "\\", "'", "\"\"\"", "r\"", "0x", "1e", "..", "->", "@",
+    "    ", "\n", ":", "fn f():", "if x:", "match x:", "A => 1", "(", ")", "[", "]", "fn(s):",
+    "\"", "f\"{", "}", "#c", "\t", "\r\n", "x", "1", "=>", "elif y:", "else:", "  ", "\\", "'",
+    "\"\"\"", "r\"", "0x", "1e", "..", "->", "@",
 ];
 
 fn corpus() -> Vec<Vec<u8>> {
@@ -31,11 +32,19 @@ fn corpus() -> Vec<Vec<u8>> {
     let mut files: Vec<PathBuf> = Vec::new();
     for dir in ["fuzz/corpus/parse", "tests/run"] {
         if let Ok(rd) = std::fs::read_dir(root.join(dir)) {
-            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_none_or(|e| e != "out")));
+            files.extend(
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_file() && p.extension().is_none_or(|e| e != "out")),
+            );
         }
     }
     files.sort();
-    let v: Vec<Vec<u8>> = files.iter().filter_map(|p| std::fs::read(p).ok()).filter(|b| b.len() < 20_000).collect();
+    let v: Vec<Vec<u8>> = files
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .filter(|b| b.len() < 20_000)
+        .collect();
     assert!(!v.is_empty(), "no corpus found");
     v
 }
@@ -66,13 +75,19 @@ fn mutate(rng: &mut Rng, corpus: &[Vec<u8>]) -> Vec<u8> {
                 b.splice(at..at, t.iter().copied());
             }
             5 if n > 0 => {
-                // indentation change on one line: add or strip leading spaces
                 let at = rng.below(n);
-                let ls = b[..at].iter().rposition(|&c| c == b'\n').map_or(0, |p| p + 1);
+                let ls = b[..at]
+                    .iter()
+                    .rposition(|&c| c == b'\n')
+                    .map_or(0, |p| p + 1);
                 if rng.below(2) == 0 {
                     b.splice(ls..ls, std::iter::repeat_n(b' ', 1 + rng.below(6)));
                 } else {
-                    let k = b[ls..].iter().take(1 + rng.below(6)).take_while(|&&c| c == b' ').count();
+                    let k = b[ls..]
+                        .iter()
+                        .take(1 + rng.below(6))
+                        .take_while(|&&c| c == b' ')
+                        .count();
                     b.drain(ls..ls + k);
                 }
             }
@@ -88,13 +103,11 @@ fn mutate(rng: &mut Rng, corpus: &[Vec<u8>]) -> Vec<u8> {
 }
 
 fn token_soup(rng: &mut Rng) -> Vec<u8> {
-    (0..rng.below(80)).flat_map(|_| TOKENS[rng.below(TOKENS.len())].bytes()).collect()
+    (0..rng.below(80))
+        .flat_map(|_| TOKENS[rng.below(TOKENS.len())].bytes())
+        .collect()
 }
-
-static REFUSED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
-
-/// Returns a failure description, if any.
-fn check(seed: u64, input: &[u8]) -> Option<String> {
+fn check(input: &[u8]) -> Option<String> {
     let src = String::from_utf8_lossy(input).into_owned();
     let r = catch_unwind(AssertUnwindSafe(|| {
         let mut next_id = 0;
@@ -111,12 +124,7 @@ fn check(seed: u64, input: &[u8]) -> Option<String> {
                 Ok(_) => Some("fmt not idempotent".to_string()),
                 Err(e) => Some(format!("fmt output no longer formats: {e}")),
             },
-            // `Err` for ordinary syntax errors is fine; the formatter's own "would change the AST" error is a bug.
-            // It refuses to write (nothing is lost), so by default it is only counted and listed; DNG_FUZZ_STRICT=1 fails.
-            Err(e) if e.contains("lỗi của formatter") => {
-                REFUSED.lock().unwrap().push(seed);
-                std::env::var("DNG_FUZZ_STRICT").ok().map(|_| format!("formatter refused (would change the AST): {e}"))
-            }
+            Err(e) if e.contains("lỗi của formatter") => Some(e),
             Err(_) => None,
         }
     }));
@@ -128,41 +136,74 @@ fn check(seed: u64, input: &[u8]) -> Option<String> {
 
 #[test]
 fn fuzz_lexer_parser_formatter() {
-    let iters: u64 = std::env::var("DNG_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(3000);
-    let seed0: u64 = std::env::var("DNG_FUZZ_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let iters: u64 = std::env::var("DNG_FUZZ_ITERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3000);
+    let seed0: u64 = std::env::var("DNG_FUZZ_SEED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
     let corpus = corpus();
-    // big stack: deeply nested inputs must hit the parser's depth limit, not the thread's
     let h = std::thread::Builder::new()
         .stack_size(256 << 20)
         .spawn(move || {
             std::panic::set_hook(Box::new(|_| {}));
             for seed in seed0..seed0 + iters {
                 let mut rng = Rng(seed);
-                let input = if rng.below(8) == 0 { token_soup(&mut rng) } else { mutate(&mut rng, &corpus) };
-                if let Some(why) = check(seed, &input) {
+                let input = if rng.below(8) == 0 {
+                    token_soup(&mut rng)
+                } else {
+                    mutate(&mut rng, &corpus)
+                };
+                if let Some(why) = check(&input) {
                     let _ = std::panic::take_hook();
-                    let _ = std::fs::write(std::env::temp_dir().join(format!("dng-fuzz-{seed}.dng")), &input);
-                    return Err(format!("seed {seed}: {why}; input saved to temp dir dng-fuzz-{seed}.dng"));
+                    let _ = std::fs::write(
+                        std::env::temp_dir().join(format!("dng-fuzz-{seed}.dng")),
+                        &input,
+                    );
+                    return Err(format!(
+                        "seed {seed}: {why}; input saved to temp dir dng-fuzz-{seed}.dng"
+                    ));
                 }
             }
             Ok(())
         })
         .unwrap();
     let r = h.join().unwrap();
-    let refused = REFUSED.lock().unwrap();
-    if !refused.is_empty() {
-        eprintln!("dng fmt refused {} inputs as AST-changing (known limitation, first seeds {:?})", refused.len(), &refused[..refused.len().min(10)]);
-    }
     if let Err(e) = r {
         panic!("{e}");
     }
 }
 
-/// Found by the fuzzer (seed 189): a 2-space dedent inside a lambda body made the first pass print `let b=s...`.
 #[test]
-fn regression_dedent_between_levels_in_lambda_body() {
+fn regression_dedent_between_levels_in_lambda_body_is_an_error() {
     let src = "fn main():\n    let t = f(fn(s):\n        let a = 1\n  let b = 2\n        return a\n    )\n";
-    let a = dng_fmt::format(src).unwrap();
-    assert!(a.contains("let b = 2"), "{a}");
+    assert!(dng_fmt::format(src).is_err());
+}
+
+#[test]
+fn regression_bom_after_a_blank_line_is_an_error() {
+    assert!(dng_fmt::format("   \n\u{feff}# a\n").is_err());
+}
+
+#[test]
+fn regression_number_dot_number_is_not_joined_into_a_float() {
+    let a = dng_fmt::format("fn main():\n    let t = [4, 5.  6]\n    let u = t1.0\n").unwrap();
+    assert!(a.contains("[4, 5. 6]") && a.contains("t1.0"), "{a}");
     assert_eq!(dng_fmt::format(&a).unwrap(), a);
+}
+
+#[test]
+fn regression_continuation_after_a_lambda_body_stays_outside_the_body() {
+    for tail in ["+ b.join()", ", 1"] {
+        let src = format!("fn main():\n    let r = f(fn(s):\n        g(s)\n    {tail}\n    )\n");
+        assert_eq!(dng_fmt::format(&src).unwrap(), src);
+    }
+}
+
+#[test]
+fn regression_unindented_lambda_body_is_not_pulled_into_a_block() {
+    let body_outside = "fn main():\n    f(fn(s):\n   let h = g(1)\n    )\n";
+    assert!(dng_fmt::format(body_outside).is_err());
 }

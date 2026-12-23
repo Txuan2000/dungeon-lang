@@ -22,19 +22,12 @@ pub fn format(src: &str) -> Result<String, String> {
         Ok(ast) => ast,
         // Tabs / 2-space indentation are lexer errors; their meaning is the Python-style
         // relative indentation, so the baseline is the re-indented (but not re-spaced) source.
-        Err(e) if needs_reindent(&src) => parse(&layout(&src, false)?).map_err(|_| e)?,
+        Err(e) if needs_reindent(&src) && !src.trim_start().starts_with('\u{feff}') => {
+            parse(&layout(&src, false)?).map_err(|_| e)?
+        }
         Err(e) => return Err(e),
     };
-    let mut out = layout(&src, true)?;
-    // Malformed dedents (a line between two indent levels inside a lambda body) are read differently by the first and the
-    // second pass; settle to a fixed point so `format` stays idempotent (found by the S19 fuzz test).
-    for _ in 0..3 {
-        let again = layout(&out, true)?;
-        if again == out {
-            break;
-        }
-        out = again;
-    }
+    let out = layout(&src, true)?;
     match parse(&out) {
         Ok(ast) if ast == base => Ok(format!("{bom}{out}")),
         _ => Err("dng fmt: kết quả định dạng sẽ đổi nghĩa chương trình (lỗi của formatter), không ghi file".into()),
@@ -387,12 +380,18 @@ fn layout(src: &str, respace: bool) -> Result<String, String> {
             };
         } else {
             let mut in_block = tracking;
+            let mut ended_lambda_header = None;
             if tracking {
                 let w = line.width;
-                if matches!(frames.last(), Some(&Frame::Block(n, _)) if n == indents.len())
-                    && w <= top.0
-                {
-                    frames.pop(); // lambda body never indented: back to bracket mode
+                let unopened_lambda = match frames.last() {
+                    Some(&Frame::Block(n, header)) if n == indents.len() && w <= top.0 => {
+                        Some(header)
+                    }
+                    _ => None,
+                };
+                if unopened_lambda.is_some() {
+                    frames.pop();
+                    ended_lambda_header = unopened_lambda;
                     in_block = false;
                 } else if w > top.0 {
                     indents.push((w, push_new(&indents, &frames)));
@@ -405,9 +404,12 @@ fn layout(src: &str, respace: bool) -> Result<String, String> {
                             ));
                         }
                         indents.pop();
-                        if matches!(frames.last(), Some(&Frame::Block(n, _)) if n == indents.len())
-                        {
-                            frames.pop(); // lambda body ended; rest of this line is inside brackets
+                        if let Some(&Frame::Block(n, header)) = frames.last() {
+                            if n != indents.len() {
+                                continue;
+                            }
+                            frames.pop();
+                            ended_lambda_header = Some(header);
                             stmt = indents.last().unwrap().1;
                             in_block = false;
                             break;
@@ -419,6 +421,8 @@ fn layout(src: &str, respace: bool) -> Result<String, String> {
             indent = if in_block {
                 stmt = indents.last().unwrap().1;
                 stmt
+            } else if let (Some(header), false) = (ended_lambda_header, first.k == K::Close) {
+                header
             } else {
                 bracket(&frames, first.k == K::Close, stmt)
             };
@@ -427,6 +431,7 @@ fn layout(src: &str, respace: bool) -> Result<String, String> {
         let last_code = line.toks.iter().rposition(|t| t.k != K::Comment);
         let mut text = String::new();
         let mut prev: Option<P> = None;
+        let mut number_then_dot = false;
         for (ti, t) in line.toks.iter().enumerate() {
             let s = &src[t.lo..t.hi];
             if t.k == K::Comment {
@@ -444,9 +449,11 @@ fn layout(src: &str, respace: bool) -> Result<String, String> {
                 unary: s == "-" && !prev.as_ref().is_some_and(operand_end),
                 named: s == "=" && matches!(frames.last(), Some(Frame::Br(b'(', _))),
             };
-            if prev.is_some_and(|p| space(&p, &cur)) {
+            let would_join_float = number_then_dot && t.k == K::Num;
+            if would_join_float || prev.is_some_and(|p| space(&p, &cur)) {
                 text.push(' ');
             }
+            number_then_dot = s == "." && prev.is_some_and(|p| p.k == K::Num);
             text.push_str(s);
             prev = Some(cur);
             match t.k {
