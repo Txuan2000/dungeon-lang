@@ -68,7 +68,7 @@ inherent=(
     "macOS (x64/arm64): chưa có máy; raylib macOS cần SDK Cocoa"
     "Windows arm64 và wasm32-wasi: build được nhưng chưa chạy thật (không có máy/runtime)"
     "linux-arm64/riscv64 chạy dưới QEMU, chưa chạy trên phần cứng thật"
-    "CI trên GitHub: chạy tay (hết phút Actions), các job chưa chạy trên runner"
+    "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"
 )
 
