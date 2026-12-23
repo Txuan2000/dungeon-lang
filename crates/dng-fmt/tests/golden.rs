@@ -115,3 +115,23 @@ fn fstring_nested_format_spec_is_kept() {
     let src = "fn main():\n    let b = f\"{d:>{w}}\"\n";
     assert_eq!(format(src).as_deref(), Ok(src));
 }
+
+#[test]
+fn raw_strings_kept_verbatim() {
+    let s = r#"fn main():
+    let a = r"a\nb\"
+    let b = r"""x\ y
+  {z}   "q"
+"""
+    let r = 1
+"#;
+    assert_eq!(format(s).as_deref(), Ok(s));
+}
+
+#[test]
+fn utf8_bom_is_kept() {
+    check(
+        "\u{feff}fn main():\n  print( 1 )\n",
+        "\u{feff}fn main():\n    print(1)\n",
+    );
+}

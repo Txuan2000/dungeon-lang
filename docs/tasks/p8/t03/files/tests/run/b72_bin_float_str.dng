@@ -1,0 +1,39 @@
+import std.bin
+
+# std.bin: số thực f32/f64 (little/big-endian) và chuyển list[u8] <-> str.
+
+fn main():
+    print(bin.f64_bits(1.0))
+    print(bin.f32_bits(1.0))
+    print(bin.f64_from_bits(4611686018427387904))
+    print(bin.f32_from_bits(1069547520))
+    var b: list[u8] = []
+    bin.put_f32_le(b, 1.5)
+    bin.put_f64_be(b, -2.0)
+    print(b)
+    match bin.get_f32_le(b, 0):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match bin.get_f64_be(b, 4):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match bin.get_f64_le(b, 6):
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    var r = bin.reader(b)
+    match r.read_f32_le():
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    match r.read_f64_be():
+        Ok(x) => print(x)
+        Err(e) => print("lỗi: " + e.text())
+    let s = bin.from_str("Aé")
+    print(s)
+    match bin.to_str(s):
+        Ok(t) => print(t)
+        Err(e) => print("lỗi: " + e.text())
+    var bad: list[u8] = []
+    bad.push(255.to_u8())
+    match bin.to_str(bad):
+        Ok(t) => print(t)
+        Err(e) => print("lỗi: " + e.text())

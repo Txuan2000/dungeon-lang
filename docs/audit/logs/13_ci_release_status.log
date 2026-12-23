@@ -1,0 +1,42 @@
+$ gh run list -L 8
+completed	failure	lsp nav: resolve [deps] packages offline for references/rename/defini…	CI	wip/pkg	push	47713581422	18m17s	2026-12-06T23:01:06Z
+completed	failure	runtime: no unsigned "< 0" in abs/shift checks (gcc -Wtype-limits)	CI	main	push	47713137118	21m39s	2026-12-06T22:56:35Z
+completed	cancelled	Merge wip/pyleak: panic-unwind tests for Python exports, 100k-panic l…	CI	main	push	47711825545	16m9s	2026-12-06T22:43:30Z
+completed	failure	5.5 async: JS corpus compiles as wasm32, drop the std.task wasm32 rej…	CI	wip/async	push	47711380448	5m14s	2026-12-06T22:39:02Z
+completed	cancelled	5.4 part 2: registry packages (static index, MVS), dng update, dng audit	CI	wip/pkg	push	47711238895	22m6s	2026-12-06T22:37:34Z
+completed	cancelled	Merge branch 'main' into wip/pkg	CI	wip/pkg	push	47706002293	1h12m44s	2026-12-06T21:46:56Z
+completed	failure	Merge wip/traits: generic traits — default methods, bounds on trait p…	CI	main	push	47705988776	18m19s	2026-12-06T21:46:47Z
+completed	success	python leak test: --alloc-check flag instead of DNG_ALLOC_CHECK env (N2)	CI	wip/pyleak	push	47705969333	32m19s	2026-12-06T21:46:35Z
+
+$ gh run list --workflow ci.yml -L 3 --json conclusion,headSha,createdAt,event
+[{"conclusion":"failure","createdAt":"2026-12-06T23:01:06Z","event":"push","headSha":"ae6e55689d144f04d5faf8b45238db562cc3b76f"},{"conclusion":"failure","createdAt":"2026-12-06T22:56:35Z","event":"push","headSha":"a15d328ef1039430f2100a6ead6f6410288a3097"},{"conclusion":"cancelled","createdAt":"2026-12-06T22:43:30Z","event":"push","headSha":"f9a022227531009a81edf5bdef28e58710897cf2"}]
+
+$ npm view @dungeon2k/dng version dist-tags
+version = '0.1.0-alpha.2'
+dist-tags = { latest: '0.1.0-alpha.2' }
+$ gh run view 47713137118 --json jobs (name/conclusion)
+lint	success
+test-windows (other-crates)	success
+test-linux	success
+test-windows (run_all)	failure
+test-windows (dng-integration)	success
+test-windows (dng-unit)	success
+repro-linux	success
+scratch	success
+fuzz	success
+cross	success
+sanitize	success
+repro-windows	skipped
+repro-compare	skipped
+
+$ gh run view 47705969333 (last success) jobs
+test (windows-latest)	success
+lint	success
+test (ubuntu-latest)	success
+scratch	success
+repro (ubuntu-latest)	success
+sanitize	success
+cross	success
+repro (windows-latest)	success
+fuzz	success
+repro-compare	success

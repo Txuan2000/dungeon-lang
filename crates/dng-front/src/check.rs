@@ -75,6 +75,8 @@ pub enum CallRes {
     CallFn(VarId),
     /// call of an arbitrary expression (the callee) of type `fn(..)`: `fs[0](x)`, `s.cb(x)`
     CallExpr,
+    /// call of an expression of type `cfn(..)` (a C function pointer); only inside `unsafe:`
+    CallCFn,
     /// `thread.scope(body)`; result type = the call's type
     ThreadScope,
     /// `thread.channel[T]()`; result type = the call's type
@@ -270,6 +272,8 @@ pub struct Cx<'g> {
     clo_origin: HashMap<VarId, NodeId>,
     /// the one expression allowed to build a `ref struct` with `ref` fields (`let v = View(..)`)
     ref_ctor: Option<NodeId>,
+    /// variables bound by `let r = f(x)` with `f -> ref T`: a borrow that no closure may keep
+    ref_bound: HashSet<VarId>,
     /// the operand of the `await` being checked (`task.group` must be awaited right away)
     await_direct: Option<NodeId>,
     /// `return f(..)` of a plain fn: the call whose `task.Task` result is handed to the caller (allowed for an `async fn` call).
@@ -357,6 +361,7 @@ fn check_fn_in(
         prints: vec![],
         clo_origin: HashMap::new(),
         ref_ctor: None,
+        ref_bound: HashSet::new(),
         await_direct: None,
         ret_direct: None,
         task_sends: vec![],
@@ -395,6 +400,21 @@ fn check_fn_in(
         );
     }
     for p in &fd.params {
+        // the task frame outlives the caller's `View(item=first(x))` borrow
+        if fd.decl.is_async && g.has_ref_field(&p.ty) {
+            cx.diags.push(
+                Diag::error(
+                    p.span,
+                    format!(
+                        "tham số `{}` của `async fn` không được là `ref struct` có field `ref`",
+                        p.name
+                    ),
+                )
+                .help(
+                    "task có thể sống lâu hơn nguồn mà view mượn; truyền giá trị thường (bản sao)",
+                ),
+            );
+        }
         if p.mode == ParamMode::Inout && g.has_ref_field(&p.ty) {
             cx.diags.push(
                 Diag::error(
@@ -574,7 +594,11 @@ impl<'g> Cx<'g> {
         let mut names: Vec<&String> = g.modules[m].scope.keys().collect();
         names.sort();
         let mut out = vec![];
-        for n in names.into_iter().filter(|n| !n.starts_with("__")) {
+        let hidden = |n: &String| {
+            n.starts_with("__")
+                || matches!(g.modules[m].scope[n].0, ItemRef::Fn(f) if g.fns[f].is_std_private())
+        };
+        for n in names.into_iter().filter(|n| !hidden(n)) {
             let (kind, text) = match g.modules[m].scope[n].0 {
                 ItemRef::Fn(f) => ("function", function_signature(g, &g.fns[f], None)),
                 ItemRef::Adt(a) if g.adts[a].is_enum => {
@@ -864,6 +888,19 @@ impl<'g> Cx<'g> {
             self.t.expr_ty.insert(e.id, ty.clone());
             return ty;
         }
+        if let ExprKind::If { cond, then, else_ } = &e.kind {
+            self.spans.insert(e.id, e.span);
+            let t = self.if_expr(cond, then, else_, Some(want));
+            self.t.expr_ty.insert(e.id, t.clone());
+            return t;
+        }
+        // a top-level fn name where a `cfn(..)` is expected becomes its C function pointer
+        if matches!(self.inf.shallow(want), Ty::CFn(..))
+            && matches!(&e.kind, ExprKind::Name(_))
+            && matches!(self.resolve_path(e), Some(P::Fn(_)))
+        {
+            return self.c_callback(e, want);
+        }
         let t = self.expr(e);
         if let (Ty::Clo(_, _, ws), Ty::Clo(ps, r, gs)) =
             (self.inf.shallow(want), self.inf.shallow(&t))
@@ -957,6 +994,11 @@ impl<'g> Cx<'g> {
                 match src {
                     Some(root) => {
                         self.bind_pat(pat, &t, PatMode::Bind);
+                        if let PatKind::Ident(n) = &pat.kind {
+                            if let Some(v) = self.lookup_var(n) {
+                                self.ref_bound.insert(v);
+                            }
+                        }
                         self.frozen.push((root, value.span));
                     }
                     None => {
@@ -1031,6 +1073,7 @@ impl<'g> Cx<'g> {
                 }
                 self.reachable = false;
             }
+            StmtKind::Pass => {}
             StmtKind::If { branches, else_ } => {
                 let mut outs = vec![];
                 for (c, b) in branches {
@@ -1345,9 +1388,12 @@ impl<'g> Cx<'g> {
     }
 
     fn assign(&mut self, s: &'g Stmt, target: &'g Expr, op: AssignOp, value: &'g Expr) {
-        // a list literal needs the target's type first (it may be an array)
+        // a list literal needs the target's type first (it may be an array); so does a function name
+        // (it becomes a C function pointer when the target is a `cfn(..)`)
         let mut pre = None;
-        if matches!(value.kind, ExprKind::List(_)) {
+        let fn_name = matches!(&value.kind, ExprKind::Name(n) if self.lookup_var(n).is_none())
+            && matches!(self.resolve_path(value), Some(P::Fn(_)));
+        if matches!(value.kind, ExprKind::List(_)) || fn_name {
             pre = match &target.kind {
                 ExprKind::Field(..) | ExprKind::Index(..) => {
                     self.write_target = (op == AssignOp::Set).then(|| write_root(target));
@@ -1978,6 +2024,7 @@ impl<'g> Cx<'g> {
                 Ty::Bool
             }
             ExprKind::Binary(op, a, b) => self.binary(e, *op, a, b),
+            ExprKind::If { cond, then, else_ } => self.if_expr(cond, then, else_, None),
             ExprKind::Tuple(es) => {
                 if es.is_empty() {
                     Ty::Unit
@@ -2035,6 +2082,50 @@ impl<'g> Cx<'g> {
                 self.arg_mode(inner, ParamMode::Owned, &t); // `await h` consumes the handle `h`
                 r
             }
+        }
+    }
+
+    fn if_expr(
+        &mut self,
+        cond: &'g Expr,
+        then: &'g Expr,
+        else_: &'g Expr,
+        want: Option<&Ty>,
+    ) -> Ty {
+        self.expect(cond, &Ty::Bool);
+        let entry = self.state();
+        let t1 = match want {
+            Some(w) => self.expect(then, w),
+            None => self.expr(then),
+        };
+        let s1 = self.state();
+        self.set_state(entry);
+        let t2 = match want {
+            Some(w) => self.expect(else_, w),
+            None => self.expr(else_),
+        };
+        let s2 = self.state();
+        self.merge(vec![s1, s2]);
+        if want.is_none() && !self.inf.unify(&t1, &t2) {
+            // An unresolved numeric literal prints as `_`; say what it will default to.
+            let nm = |this: &Self, t: &Ty, e: &Expr| match (this.name(t).as_str(), &e.kind) {
+                ("_", ExprKind::Lit(Lit::Int(_))) => "int".to_string(),
+                ("_", ExprKind::Lit(Lit::Float(_))) => "float".to_string(),
+                (n, _) => n.to_string(),
+            };
+            let (a, b) = (nm(self, &t1, then), nm(self, &t2, else_));
+            self.err(
+                Diag::error(
+                    else_.span,
+                    format!("kiểu không khớp: hai nhánh của `if` biểu thức có kiểu `{a}` và `{b}`"),
+                )
+                .help("cả hai nhánh phải cùng kiểu"),
+            );
+        }
+        if matches!(self.inf.shallow(&t1), Ty::Never) {
+            t2
+        } else {
+            t1
         }
     }
 
@@ -2855,6 +2946,9 @@ impl<'g> Cx<'g> {
                     {
                         return self.call_fn_value(e, callee, v, &ps, *r, args);
                     }
+                    if matches!(self.inf.shallow(&self.t.vars[v].ty), Ty::CFn(..)) {
+                        return self.call_clo_expr(e, callee, args);
+                    }
                     self.record_hover(callee.span, PendingHoverKind::Variable(v));
                     let tn = self.name(&self.t.vars[v].ty.clone());
                     self.err(Diag::error(
@@ -2978,6 +3072,14 @@ impl<'g> Cx<'g> {
         if heap {
             // an escaping closure copies its captures: a borrowed `fn` view cannot be copied
             for (v, span) in &lc.captures {
+                // S1: a `ref struct` or a `-> ref` result is a borrow; the closure may outlive its owner
+                if self.ref_bound.contains(v) || holds_ref(self.g, &self.t.vars[*v].ty, &mut vec![])
+                {
+                    self.err(
+                        Diag::error(*span, "closure được lưu lại không bắt được tham chiếu (`ref struct` hoặc kết quả `-> ref`)")
+                            .help("tham chiếu chỉ sống ngắn hơn chủ của nó; truyền lambda trực tiếp làm đối số, hoặc copy giá trị ra trước khi bắt"),
+                    );
+                }
                 if matches!(self.inf.shallow(&self.t.vars[*v].ty), Ty::Fn(..)) {
                     self.err(
                         Diag::error(
@@ -3052,6 +3154,7 @@ impl<'g> Cx<'g> {
         let ct = self.expr(callee);
         match self.inf.shallow(&ct) {
             Ty::Clo(ps, r, _) => self.call_clo_typed(e, &ps, *r, args),
+            Ty::CFn(ps, r) => self.call_cfn(e, &ps, *r, args),
             Ty::Err => {
                 for a in args {
                     self.expr(&a.value);
@@ -3066,6 +3169,43 @@ impl<'g> Cx<'g> {
                 Ty::Err
             }
         }
+    }
+
+    /// `f(a, b)` where `f` has type `cfn(A, B) -> R`: a call through a C function pointer. The pointer may be null
+    /// or dangle (it can come from C), so, like `ptr[T]` operations, it is only allowed inside `unsafe:`.
+    fn call_cfn(&mut self, e: &'g Expr, ps: &[Ty], ret: Ty, args: &'g [Arg]) -> Ty {
+        self.need_unsafe(
+            e.span,
+            "gọi con trỏ hàm C (`cfn`) phải nằm trong khối `unsafe:`".into(),
+            "bọc lời gọi trong `unsafe:` bên trong một hàm `@safe`".into(),
+        );
+        if args.len() != ps.len() {
+            self.err(Diag::error(
+                e.span,
+                format!(
+                    "con trỏ hàm C nhận {} đối số, nhận {}",
+                    ps.len(),
+                    args.len()
+                ),
+            ));
+        }
+        let mut excl = vec![];
+        for (i, a) in args.iter().enumerate() {
+            if a.name.is_some() {
+                self.err(Diag::error(
+                    a.span,
+                    "con trỏ hàm C không nhận đối số có tên",
+                ));
+            }
+            let t = match ps.get(i) {
+                Some(p) => self.expect(&a.value, p),
+                None => self.expr(&a.value),
+            };
+            excl.push((&a.value, ParamMode::Borrow, t));
+        }
+        self.exclusivity(&excl);
+        self.t.res.insert(e.id, Res::Call(CallRes::CallCFn));
+        ret
     }
 
     /// Arguments of a call through an already checked callee expression (`CallRes::CallExpr`).
@@ -3567,7 +3707,12 @@ impl<'g> Cx<'g> {
                         self.allow = None;
                         t
                     };
-                    self.unify_at(a.value.span, &pt, &t);
+                    // a C callback parameter `fn(..)` also takes a ready `cfn(..)` value of the same signature
+                    let want = match (&pt, self.inf.shallow(&t)) {
+                        (Ty::Fn(ps, r), Ty::CFn(..)) => Ty::CFn(ps.clone(), r.clone()),
+                        _ => pt.clone(),
+                    };
+                    self.unify_at(a.value.span, &want, &t);
                     self.arg_mode(&a.value, p.mode, &t);
                     excl.push((&a.value, p.mode, t));
                 }
@@ -3594,6 +3739,18 @@ impl<'g> Cx<'g> {
             }
         }
         self.exclusivity(&excl);
+        if fd.is_std_private() && self.g.modules[self.module].user {
+            self.err(
+                Diag::error(
+                    e.span,
+                    format!(
+                        "`{}` là hàm nội bộ của module std `{}`, không gọi trực tiếp từ mã người dùng được",
+                        fd.name, self.g.modules[fd.module].name
+                    ),
+                )
+                .help("dùng API công khai của module (xem `dng doc`): hàm nội bộ không kiểm tra đối số như hàm bọc an toàn"),
+            );
+        }
         if fd.c_abi {
             self.need_unsafe(
                 e.span,
@@ -3667,10 +3824,15 @@ impl<'g> Cx<'g> {
     /// exactly that signature, borrow-mode params and C-ABI types (lowered to `CFnPtr`).
     fn c_callback(&mut self, a: &'g Expr, want: &Ty) -> Ty {
         let want = self.inf.zonk(want);
-        let Ty::Fn(ps, r) = &want else { unreachable!() };
+        let (Ty::Fn(ps, r) | Ty::CFn(ps, r)) = &want else {
+            unreachable!()
+        };
         let c_ok = |t: &Ty| match t {
             Ty::Adt(a, _) => self.g.adts[*a].c_name.is_some() && !self.g.adts[*a].opaque,
-            t => matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_)),
+            t => matches!(
+                t,
+                Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_) | Ty::CFn(..)
+            ),
         };
         let f = match &a.kind {
             ExprKind::Name(_) => match self.resolve_path(a) {
@@ -3699,6 +3861,27 @@ impl<'g> Cx<'g> {
                 self.t.res.insert(a.id, Res::CFnPtr(f));
                 self.t.expr_ty.insert(a.id, want.clone());
                 want
+            }
+            // not a function name: a value that already is a C function pointer (a local, a field read from a C
+            // struct, a call result) of the same type is a valid callback too
+            None if !matches!(&a.kind, ExprKind::Lambda { .. })
+                && !matches!(&a.kind, ExprKind::Name(n) if self.lookup_var(n).is_none()) =>
+            {
+                let cty = Ty::CFn(ps.clone(), r.clone());
+                let t = self.expr(a);
+                if self.inf.unify(&cty, &t) {
+                    // the argument keeps its own `cfn` type; the call site compares it with the parameter
+                    return cty;
+                }
+                let m = format!(
+                    "callback C phải là tên một hàm top-level có kiểu `{}`",
+                    self.name(&want)
+                );
+                self.err(Diag::error(a.span, m).help(format!(
+                    "hoặc một giá trị kiểu `{}` (con trỏ hàm C lấy từ C)",
+                    self.name(&cty)
+                )));
+                Ty::Err
             }
             None => {
                 let m = format!(
@@ -4429,6 +4612,13 @@ impl<'g> Cx<'g> {
                         .insert(callee.id, Ty::Clo(ps.clone(), r.clone(), s));
                     return self.call_clo_typed(e, &ps, *r, args);
                 }
+                if let Ty::CFn(ps, r) = ad.fields[i].1.subst(targs) {
+                    self.t.res.insert(callee.id, Res::Field(i));
+                    self.t
+                        .expr_ty
+                        .insert(callee.id, Ty::CFn(ps.clone(), r.clone()));
+                    return self.call_cfn(e, &ps, *r, args);
+                }
             }
         }
         if rs == Ty::Err {
@@ -4732,6 +4922,7 @@ impl<'g> Cx<'g> {
                 "try_recv" => (BM::Ir(B::ChannelTryRecv), vec![], opt((**t).clone()), false),
                 _ => return None,
             },
+            Ty::CFn(..) if m == "is_null" => (BM::Ir(B::PtrIsNull), vec![], Ty::Bool, false),
             Ty::Ptr(el) => {
                 let el = (**el).clone();
                 let u8_el = self.inf.shallow(&el) == Ty::Int(IntTy::U8);
@@ -5357,11 +5548,34 @@ fn holds_group(t: &Ty) -> bool {
     }
 }
 
+/// Does a value of type `t` hold a `ref struct` anywhere?
+fn holds_ref(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+    match t {
+        Ty::List(e) | Ty::Array(e, _) | Ty::Sender(e) | Ty::Receiver(e) => holds_ref(g, e, seen),
+        Ty::Dict(k, v) => holds_ref(g, k, seen) || holds_ref(g, v, seen),
+        Ty::Tuple(ts) => ts.iter().any(|t| holds_ref(g, t, seen)),
+        Ty::Adt(a, args) => {
+            if g.adts[*a].is_ref {
+                return true;
+            }
+            if seen.contains(t) {
+                return false;
+            }
+            seen.push(t.clone());
+            g.members(*a, args)
+                .iter()
+                .flatten()
+                .any(|m| holds_ref(g, m, seen))
+        }
+        _ => false,
+    }
+}
+
 fn not_send(g: &Globals, t: &Ty, handles_only: bool, seen: &mut Vec<Ty>) -> bool {
     match t {
         Ty::Scope | Ty::JoinHandle(_) => true,
         Ty::Clo(.., true) => false,
-        Ty::Ptr(_) | Ty::Fn(..) | Ty::Clo(..) => !handles_only,
+        Ty::Ptr(_) | Ty::CFn(..) | Ty::Fn(..) | Ty::Clo(..) => !handles_only,
         Ty::List(e) | Ty::Sender(e) | Ty::Receiver(e) => not_send(g, e, handles_only, seen),
         Ty::Dict(k, v) => not_send(g, k, handles_only, seen) || not_send(g, v, handles_only, seen),
         Ty::Tuple(ts) => ts.iter().any(|t| not_send(g, t, handles_only, seen)),
@@ -5438,6 +5652,9 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
             "parse_float",
             "pad_left",
             "pad_right",
+            "strip_prefix",
+            "strip_suffix",
+            "count",
         ],
         Ty::List(_) => vec![
             "len",
@@ -5475,6 +5692,7 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
             vec!["is_null", "read", "write", "offset", "to_str"]
         }
         Ty::Ptr(_) => vec!["is_null", "read", "write", "offset"],
+        Ty::CFn(..) => vec!["is_null"],
         Ty::Dict(..) => vec![
             "len", "is_empty", "get", "contains", "insert", "remove", "keys", "values", "clear",
         ],

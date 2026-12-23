@@ -1,5 +1,8 @@
 //! `dng` CLI. All host access (processes, env, network, home dir) lives in `toolchain.rs`.
 
+#![deny(unsafe_code)] // only `toolchain.rs` (Win32 job objects / handles) may opt out
+
+mod add;
 mod cdeps;
 mod doc;
 mod lsp;
@@ -7,6 +10,7 @@ mod pkg;
 mod registry;
 mod release;
 mod script;
+#[allow(unsafe_code)]
 mod toolchain;
 
 use cdeps::{valid_name, CEnv, Manifest, Resolved};
@@ -145,6 +149,8 @@ cách dùng:
   dng lsp                                           chạy language server qua stdio
   dng targets                                       liệt kê target
   dng self-update [--check]                         cập nhật dng (kiểm tra checksum + chữ ký số)
+  dng bindgen <header.h> [--target X]               in binding Dungeon sinh từ header C
+  dng toolchain install | keygen | sign | verify | cc   quản lý zig, khóa ký phát hành, biên dịch file C
   dng --version
 
 Không có file.dng: dùng dng.toml gần nhất từ thư mục hiện tại đi lên (src/main.dng).";
@@ -163,6 +169,9 @@ struct Opts {
     clif: bool,
     /// `--backend c`: never use the Cranelift backend.
     c_only: bool,
+    /// hidden `--backend llvm` (with `--release`, windows-x64): textual LLVM IR through zig's LLVM,
+    /// falling back to C with one note line when the program is outside its subset.
+    llvm: bool,
     rest: Vec<String>,
 }
 
@@ -177,6 +186,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         alloc_check: false,
         clif: false,
         c_only: false,
+        llvm: false,
         rest: vec![],
     };
     let mut it = args.iter();
@@ -191,8 +201,9 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--python" => o.python = true,
             "--alloc-check" => o.alloc_check = true,
             "--backend" => match it.next().map(String::as_str) {
-                Some("clif") => (o.clif, o.c_only) = (true, false),
-                Some("c") => (o.clif, o.c_only) = (false, true),
+                Some("clif") => (o.clif, o.c_only, o.llvm) = (true, false, false),
+                Some("c") => (o.clif, o.c_only, o.llvm) = (false, true, false),
+                Some("llvm") => (o.clif, o.c_only, o.llvm) = (false, false, true),
                 _ => return Err("--backend nhận `c` hoặc `clif`".into()),
             },
             "--target" => o.target = Some(it.next().ok_or("--target cần một giá trị")?.clone()),
@@ -529,6 +540,9 @@ fn main() -> ExitCode {
         },
         "fmt" => fmt_cmd(rest).unwrap_or_else(fail),
         "doc" => doc::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
+        "add" if add::is_package_spec(rest) => {
+            add::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS)
+        }
         "add" => match rest {
             [name] => add_cmd(name).map_or_else(fail, |_| ExitCode::SUCCESS),
             _ => fail("cách dùng: dng add <tên>"),
@@ -656,7 +670,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         )));
     }
     let js = target.name == "js";
-    if js && (cmd == "emit-c" || o.clif) {
+    if js && (cmd == "emit-c" || o.clif || o.llvm) {
         return Err(Some("target js chỉ có `build`, `run` và `check`".into()));
     }
     let orig = enter_project_root(&o.file)?;
@@ -713,8 +727,6 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let c = if o.python {
         dng_cgen::emit_c_python(&fe.program, &module)
-    } else if cmd != "emit-c" && toolchain::rt_split_ok(target) {
-        dng_cgen::emit_c_split(&fe.program, !o.release) // links the precompiled runtime library
     } else if o.release {
         dng_cgen::emit_c(&fe.program)
     } else {
@@ -728,8 +740,14 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         c
     };
     if cmd == "emit-c" {
-        print!("{c}");
-        return Ok(ExitCode::SUCCESS);
+        use std::io::Write;
+        // `| head` closes the pipe early: that is the reader's choice, not an error (print! would panic)
+        return match std::io::stdout().lock().write_all(c.as_bytes()) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                Err(Some(format!("không ghi được đầu ra: {e}")))
+            }
+            _ => Ok(ExitCode::SUCCESS),
+        };
     }
     for (what, n) in unsafe_counts.iter().filter(|(_, n)| *n > 0) {
         eprintln!("unsafe: {n} khối trong {what}");
@@ -741,6 +759,12 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     let objects = toolchain::build_objects(&deps, target, o.release)?;
     if o.python {
         toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
+    } else if o.release
+        && !o.c_only
+        && !o.clif
+        && try_llvm(&fe.program, target, &env, &objects, &out, o.llvm)?
+    {
+        // built by the LLVM IR backend (the default for windows-x64 release builds)
     } else if !o.release && !o.c_only && try_clif(&fe.program, target, &env, &objects, &out)? {
         // built by the Cranelift backend (the default for debug builds)
     } else {
@@ -790,14 +814,17 @@ fn try_clif(
         None => return Ok(false), // e.g. arm64 / wasm / macOS: C only, nothing to report
         Some(ct) => match dng_clif::compile(program, ct) {
             Ok(c) => {
-                let helper = if toolchain::rt_split_ok(target) {
+                let units = if toolchain::separate_runtime(target) {
                     dng_cgen::emit_helper_unit_split(program, &c.wraps)
                 } else {
-                    dng_cgen::emit_helper_unit(program, &c.wraps)
+                    dng_cgen::HelperUnits {
+                        helper: dng_cgen::emit_helper_unit(program, &c.wraps),
+                        separate_runtime: None,
+                    }
                 };
                 match toolchain::link_clif(
                     &c.object,
-                    &helper,
+                    &units,
                     out,
                     target,
                     env,
@@ -820,6 +847,51 @@ fn try_clif(
         },
     };
     eprintln!("ghi chú: backend clif chưa hỗ trợ ({reason}), dùng backend C");
+    Ok(false)
+}
+
+/// Release builds (default on windows-x64; `--backend llvm` elsewhere reports a note): true if the LLVM IR backend built the program; false (after one
+/// note line) = use the C path.
+fn try_llvm(
+    program: &dng_ir::Program,
+    target: &Target,
+    env: &CEnv,
+    objects: &[PathBuf],
+    out: &Path,
+    explicit: bool,
+) -> Result<bool, String> {
+    let reason = if target.name != "windows-x64" {
+        if !explicit {
+            return Ok(false); // default release on other targets: C, nothing to report
+        }
+        format!("target {}", target.name)
+    } else {
+        match dng_llvm::compile(program) {
+            Ok(c) => {
+                let helper = dng_cgen::emit_helper_unit_release(program, &c.wraps);
+                match toolchain::link_llvm(
+                    &c.ir,
+                    &helper,
+                    out,
+                    target,
+                    env,
+                    &program.c_headers,
+                    objects,
+                ) {
+                    Ok(()) => return Ok(true),
+                    Err(e)
+                        if !program.c_headers.is_empty()
+                            && e.starts_with(toolchain::HELPER_FAILED) =>
+                    {
+                        "layout/biên dịch header C".to_string()
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(r) => r.trim_start_matches("chưa hỗ trợ: ").to_string(),
+        }
+    };
+    eprintln!("ghi chú: backend llvm chưa hỗ trợ ({reason}), dùng backend C");
     Ok(false)
 }
 

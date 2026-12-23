@@ -135,6 +135,15 @@ pub struct TraitDef {
     pub bounds: Vec<Vec<Bound>>,
 }
 
+impl FnDef {
+    /// S7/S1: a std `@extern` shim (`*_raw`, `__*`) trusts its caller (bounds, NUL ends), so only std may call it.
+    pub fn is_std_private(&self) -> bool {
+        self.extern_c.is_some()
+            && !self.c_abi
+            && (self.name.ends_with("_raw") || self.name.starts_with("__"))
+    }
+}
+
 pub struct Globals {
     pub modules: Vec<ModuleInfo>,
     pub adts: Vec<AdtDef>,
@@ -307,7 +316,7 @@ pub fn unsafe_spans(b: &Block, out: &mut Vec<Span>) {
                     unsafe_spans(&a.body, out);
                 }
             }
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
         }
     }
 }
@@ -1193,6 +1202,13 @@ impl Globals {
             Ty::Ptr(e) => format!("ptr[{}]", n(e)),
             Ty::Array(e, k) => format!("array[{}, {k}]", n(e)),
             Ty::Dict(k, v) => format!("dict[{}, {}]", n(k), n(v)),
+            Ty::CFn(ps, r) => {
+                let ps: Vec<String> = ps.iter().map(n).collect();
+                match **r {
+                    Ty::Unit => format!("cfn({})", ps.join(", ")),
+                    _ => format!("cfn({}) -> {}", ps.join(", "), n(r)),
+                }
+            }
             Ty::Fn(ps, r) | Ty::Clo(ps, r, _) => {
                 let ps: Vec<String> = ps.iter().map(n).collect();
                 let send = if matches!(t, Ty::Clo(.., true)) {
@@ -1362,6 +1378,52 @@ impl Globals {
                 Ty::Err
             }
             // outside a plain parameter: an escaping closure value
+            TypeExpr::Fn {
+                params,
+                ret,
+                c: true,
+                ..
+            } => {
+                // a C function pointer's parameters and result are C types (DESIGN.md: "A/R là kiểu C")
+                let c_ok = |t: &Ty| match t {
+                    Ty::Adt(a, _) => self.adts[*a].c_name.is_some() && !self.adts[*a].opaque,
+                    t => matches!(
+                        t,
+                        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_) | Ty::CFn(..) | Ty::Err
+                    ),
+                };
+                let check = |te: &TypeExpr, t: Ty, diags: &mut Vec<Diag>| {
+                    if c_ok(&t) {
+                        return t;
+                    }
+                    diags.push(
+                        Diag::error(
+                            te.span(),
+                            format!(
+                                "`cfn(..)`: `{}` không phải kiểu C; tham số và kết quả chỉ là số, bool, `ptr`, struct C hoặc `cfn`",
+                                self.ty_name_g(&t, gens)
+                            ),
+                        )
+                        .help("dữ liệu Dungeon (str, list, struct thường, kiểu generic) không đi qua con trỏ hàm C được"),
+                    );
+                    Ty::Err
+                };
+                let ps = params
+                    .iter()
+                    .map(|t| {
+                        let r = self.resolve_ty(t, mid, gens, diags);
+                        check(t, r, diags)
+                    })
+                    .collect();
+                let r = match ret {
+                    None => Ty::Unit,
+                    Some(t) => match self.resolve_ty(t, mid, gens, diags) {
+                        Ty::Unit => Ty::Unit,
+                        r => check(t, r, diags),
+                    },
+                };
+                Ty::CFn(ps, Box::new(r))
+            }
             TypeExpr::Fn {
                 params, ret, send, ..
             } => Ty::Clo(
@@ -1712,14 +1774,17 @@ impl Globals {
     ) -> Ty {
         match te {
             // `owned f: fn(..)` and `inout f: fn(..)` hold an escaping closure
-            TypeExpr::Fn { .. } if mode != ParamMode::Borrow => {
+            TypeExpr::Fn { c: false, .. } if mode != ParamMode::Borrow => {
                 self.resolve_ty(te, mid, gens, diags)
             }
+            // a C function pointer is a plain value in every parameter mode
+            TypeExpr::Fn { c: true, .. } => self.resolve_ty(te, mid, gens, diags),
             TypeExpr::Fn {
                 params,
                 ret,
                 send,
                 span,
+                ..
             } => {
                 if *send {
                     diags.push(

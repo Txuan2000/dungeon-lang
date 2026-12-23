@@ -14,6 +14,7 @@
 //! cold call of the panic wrapper). C structs are laid out in Rust and verified by
 //! `_Static_assert`s in the helper unit.
 //! `/ % << >>` and the checked integer/char/float->int casts are inline too (same messages).
+#![forbid(unsafe_code)]
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
@@ -657,7 +658,7 @@ impl Fx<'_, '_> {
                 },
                 t => panic!("dng-clif: VariantField on {t:?}"),
             },
-            Place::Index(i, _) => match peel(&self.place_ty(i)) {
+            Place::Index(i, _) | Place::IndexU(i, _) => match peel(&self.place_ty(i)) {
                 Ty::List(e) | Ty::Array(e, _) => (**e).clone(),
                 t => panic!("dng-clif: Index on {t:?}"),
             },
@@ -690,7 +691,7 @@ impl Fx<'_, '_> {
                 let a = self.b.ins().iadd_imm_s(a, off as i64);
                 Ok((a, ft))
             }
-            Place::Index(i, idx) => {
+            Place::Index(i, idx) | Place::IndexU(i, idx) => {
                 let (a, t) = self.place_addr(i)?;
                 let (a, t) = self.peel_addr(a, t);
                 let (iv, it) = self.operand(idx)?;
@@ -714,16 +715,18 @@ impl Fx<'_, '_> {
                         (len, self.load_at(types::I64, a, 0))
                     }
                 };
-                let c = self
-                    .b
-                    .ins()
-                    .icmp(IntCC::UnsignedGreaterThanOrEqual, ix, len);
-                self.panic_if(
-                    c,
-                    "dng_w_panic_index",
-                    &[ix, len],
-                    TrapCode::HEAP_OUT_OF_BOUNDS,
-                )?;
+                if matches!(p, Place::Index(..)) {
+                    let c = self
+                        .b
+                        .ins()
+                        .icmp(IntCC::UnsignedGreaterThanOrEqual, ix, len);
+                    self.panic_if(
+                        c,
+                        "dng_w_panic_index",
+                        &[ix, len],
+                        TrapCode::HEAP_OUT_OF_BOUNDS,
+                    )?;
+                }
                 let off = self.b.ins().imul_imm_s(ix, esz as i64);
                 Ok((self.b.ins().iadd(base, off), et))
             }
@@ -1212,6 +1215,14 @@ impl Fx<'_, '_> {
                 let r = self.wrap_call(WrapOp::CloNew(*fid), &args, ct.clone(), &[code], &[])?;
                 Ok((r, ct))
             }
+            Rvalue::CallCFn(c, args) => {
+                let Ty::CFn(_, ret) = self.operand_val(c)?.1 else {
+                    return Err(unsupported("CallCFn trên giá trị không phải cfn"));
+                };
+                let ops: Vec<&Operand> = std::iter::once(c).chain(args).collect();
+                let r = self.wrap_ops(WrapOp::CallCFn, &ops, (*ret).clone())?;
+                Ok((r, *ret))
+            }
             Rvalue::CFnPtr(fid) => {
                 let callee = &prog.funcs[*fid];
                 let ps: Vec<Ty> = callee
@@ -1594,7 +1605,9 @@ fn define_stub(
     Ok(())
 }
 
-pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
+/// The subset checks shared with the LLVM IR backend (`dng-llvm`): `Err("chưa hỗ trợ: …")` when the
+/// program must stay on the C backend; else the reachable functions and the `CFnPtr` targets.
+pub fn supported(p: &Program) -> R<(Vec<FuncId>, Vec<bool>)> {
     if !p.exports.is_empty() {
         // shortcut: a Python extension is a glibc shared library whose glue calls the user
         // functions by C name with by-value C structs; it stays on the C backend.
@@ -1635,6 +1648,11 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
             check_ty(p, &l.ty, &mut seen)?;
         }
     }
+    Ok((funcs, cbs))
+}
+
+pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
+    let (funcs, cbs) = supported(p)?;
 
     let triple: target_lexicon::Triple = match target {
         Target::WindowsX64 => "x86_64-pc-windows-msvc",

@@ -22,6 +22,10 @@
 #ifdef DNG_NET
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#define SECURITY_WIN32
+#include <sspi.h>
+#include <schannel.h>
+#include <wincrypt.h>
 #endif
 #endif
 
@@ -278,6 +282,7 @@ static void dng_stack_guard_init(void) {
 #include <signal.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/resource.h>
 static __thread char* dng_so_lo; /* lowest address of this thread's stack */
 static void dng_so_handler(int sig, siginfo_t* si, void* uc) {
     (void)uc;
@@ -290,13 +295,16 @@ static void dng_so_handler(int sig, siginfo_t* si, void* uc) {
     }
     signal(sig, SIG_DFL); /* a real wild access: return and fault again with the default action */
 }
+static __thread char dng_so_altstack[(size_t)64 << 10]; /* static TLS: nothing to free */
+static __thread stack_t dng_so_prev; /* what was registered before ours (a sanitizer's own, or none) */
+static __thread int dng_so_installed; /* ours is registered and dng_so_prev is valid */
 static void dng_stack_guard_thread(void) {
-    size_t sz = (size_t)64 << 10;
+    if (dng_so_installed) return;
     stack_t ss;
-    ss.ss_sp = malloc(sz);
-    ss.ss_size = sz;
+    ss.ss_sp = dng_so_altstack;
+    ss.ss_size = sizeof dng_so_altstack;
     ss.ss_flags = 0;
-    if (ss.ss_sp) sigaltstack(&ss, NULL);
+    dng_so_installed = sigaltstack(&ss, &dng_so_prev) == 0; /* on failure the guard is simply off for this thread */
 #if defined(__linux__)
     pthread_attr_t at;
     void* lo = NULL;
@@ -308,6 +316,19 @@ static void dng_stack_guard_thread(void) {
     dng_so_lo = (char*)pthread_get_stackaddr_np(me) - pthread_get_stacksize_np(me); /* addr is the top */
 #endif
 }
+/* worker threads only, as a pthread cleanup handler (normal return, pthread_exit, cancellation): a runtime that owns the
+   previous altstack (ASan) unmaps whatever is registered when the thread dies, so hand it back; if that fails, disable ours */
+static void dng_stack_guard_thread_end(void* unused) {
+    (void)unused;
+    if (!dng_so_installed) return;
+    dng_so_installed = 0;
+    if (sigaltstack(&dng_so_prev, NULL) != 0) {
+        stack_t off;
+        memset(&off, 0, sizeof off);
+        off.ss_flags = SS_DISABLE;
+        sigaltstack(&off, NULL);
+    }
+}
 static void dng_stack_guard_init(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -317,9 +338,26 @@ static void dng_stack_guard_init(void) {
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
     dng_stack_guard_thread();
+#if defined(__linux__)
+    /* main thread: musl's pthread_getattr_np reports only the stack mapped so far (~124 KiB), not what may still grow,
+       so the real fault lies ~8 MiB below `dng_so_lo` and was taken for a wild access (SIGSEGV, 139, not panic + 101).
+       The limit is the rlimit: lower `dng_so_lo` to top - rlimit (a no-op on glibc, which already reports that). */
+    pthread_attr_t at;
+    void* lo = NULL;
+    size_t len = 0;
+    struct rlimit rl;
+    if (pthread_getattr_np(pthread_self(), &at) == 0) {
+        pthread_attr_getstack(&at, &lo, &len);
+        pthread_attr_destroy(&at);
+        if (lo && getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && (size_t)rl.rlim_cur > len &&
+            (uintptr_t)lo + len > (uintptr_t)rl.rlim_cur)
+            dng_so_lo = (char*)lo + len - (size_t)rl.rlim_cur;
+    }
+#endif
 }
 #else
 static void dng_stack_guard_thread(void) {}
+static void dng_stack_guard_thread_end(void* unused) { (void)unused; }
 static void dng_stack_guard_init(void) {}
 #endif
 static _Noreturn DNG_COLD void dng_panic_overflow(const char* L) { dng_panic_cstr_at(L, "tràn số nguyên"); }
@@ -328,14 +366,6 @@ static _Noreturn DNG_COLD void dng_panic_cast(const char* L) { dng_panic_cstr_at
 static _Noreturn DNG_COLD void dng_panic_oom(void) { dng_panic_cstr_at(NULL, "hết bộ nhớ"); }
 
 /* ---------------------------------------------------------------- memory */
-/* Allocation paths stay visible to the compiler when the runtime is a precompiled library (`DNG_RT_SPLIT`):
-   inlining them lets LLVM keep a list/string builder in registers (sieve: +15% without it). Otherwise
-   (`static`) the compiler decides as before. */
-#ifdef DNG_RT_SPLIT
-#define DNG_HOT static inline
-#else
-#define DNG_HOT static
-#endif
 
 #ifdef DNG_ALLOC_CHECK
 /* Test-only: count live allocations; main() reports leaks / double frees. */
@@ -345,23 +375,23 @@ static int64_t dng_live_allocs = 0;
 #define DNG_COUNT(d) ((void)0)
 #endif
 
-DNG_HOT void* dng_alloc(size_t n) {
+static void* dng_alloc(size_t n) {
     void* p = malloc(n ? n : 1);
     if (!p) dng_panic_oom();
     DNG_COUNT(1);
     return p;
 }
-DNG_HOT void* dng_realloc(void* p, size_t n) {
+static void* dng_realloc(void* p, size_t n) {
     void* q = realloc(p, n ? n : 1);
     if (!q) dng_panic_oom();
     if (!p) DNG_COUNT(1);
     return q;
 }
-DNG_HOT void dng_free(void* p) {
+static void dng_free(void* p) {
     if (p) { DNG_COUNT(-1); free(p); }
 }
 /* Grow a list buffer so that one more element fits. */
-DNG_HOT void* dng_grow(void* data, int64_t* cap, size_t elsz) {
+static void* dng_grow(void* data, int64_t* cap, size_t elsz) {
     int64_t nc = *cap ? *cap * 2 : 4;
     if (nc < *cap || (uint64_t)nc > (uint64_t)PTRDIFF_MAX / (elsz ? elsz : 1)) dng_panic_oom();
     *cap = nc;
@@ -392,7 +422,7 @@ static inline dng_str dng_str_share(dng_str s, int64_t a, int64_t b) {
    uniquely owned heap str can be appended to in place (see dng_str_concat). */
 typedef struct dng_sb { int64_t* mem; int64_t len; int64_t cap; } dng_sb;
 
-DNG_HOT void dng_sb_reserve(dng_sb* sb, int64_t extra) {
+static void dng_sb_reserve(dng_sb* sb, int64_t extra) {
     if (sb->len + extra <= sb->cap) return;
     int64_t nc = sb->cap ? sb->cap : 16;
     while (nc < sb->len + extra) { nc *= 2; if (nc <= 0) dng_panic_oom(); }
@@ -407,7 +437,7 @@ static inline void dng_sb_lit(dng_sb* sb, const char* p, int64_t n) {
 }
 static inline void dng_sb_byte(dng_sb* sb, char c) { dng_sb_lit(sb, &c, 1); }
 static inline void dng_sb_str(dng_sb* sb, dng_str s) { dng_sb_lit(sb, s.ptr, s.len); }
-DNG_HOT dng_str dng_sb_finish(dng_sb* sb) {
+static dng_str dng_sb_finish(dng_sb* sb) {
     dng_str r = { NULL, 0, NULL };
     if (sb->len == 0) { dng_free(sb->mem); return r; }
     sb->mem[0] = 1; sb->mem[1] = sb->cap;
@@ -806,7 +836,7 @@ static inline uint64_t dng_hash_u64(uint64_t x) { /* splitmix64 finalizer */
     x = (x ^ (x >> 27)) * UINT64_C(0x94D049BB133111EB);
     return x ^ (x >> 31);
 }
-static inline uint64_t dng_hash_int(uint64_t x) { return x * UINT64_C(0x9E3779B97F4A7C15); } /* callers use the high bits */
+static inline uint64_t dng_hash_int(uint64_t x) { return x * UINT64_C(0x9E3779B97F4A7C15); } /* dict index = the high bits (top-bit linear probing; middle bits clustered badly), tag = the low 32 bits */
 static uint64_t dng_hash_str(dng_str s) { /* FNV-1a, then mixed so low bits are usable */
     uint64_t h = UINT64_C(0xCBF29CE484222325);
     for (int64_t i = 0; i < s.len; i++) { h ^= (unsigned char)s.ptr[i]; h *= UINT64_C(0x100000001B3); }
@@ -1056,7 +1086,14 @@ static DWORD WINAPI dng_thread_main(LPVOID t) { dng_in_thread = true; dng_stack_
 static bool dng_os_start(dng_thread* t) { t->os = CreateThread(NULL, 0, dng_thread_main, t, 0, NULL); return t->os != NULL; }
 static void dng_os_join(dng_thread* t) { WaitForSingleObject(t->os, INFINITE); CloseHandle(t->os); }
 #else
-static void* dng_thread_main(void* t) { dng_in_thread = true; dng_stack_guard_thread(); ((dng_thread*)t)->run((dng_thread*)t); return NULL; }
+static void* dng_thread_main(void* t) {
+    dng_in_thread = true;
+    dng_stack_guard_thread();
+    pthread_cleanup_push(dng_stack_guard_thread_end, NULL);
+    ((dng_thread*)t)->run((dng_thread*)t);
+    pthread_cleanup_pop(1);
+    return NULL;
+}
 static bool dng_os_start(dng_thread* t) {
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -1497,7 +1534,15 @@ static void dng_task_cancel_on_panic(void) {
 }
 #ifdef DNG_NET
 static int64_t dng_nwaiters;
-#ifndef _WIN32
+#if defined(__linux__)
+/* epoll: one slot per fd number holds at most one reader and one writer; cost per turn follows the ready sockets, not
+   the idle ones (R-05). A second waiter in the same direction wakes the first, which simply retries its call. */
+#include <sys/epoll.h>
+typedef struct { dng_chan* r; dng_chan* w; bool armed; } dng_slot;
+static dng_slot* dng_slots;
+static int64_t dng_capslots;
+static int dng_epfd = -1;
+#elif !defined(_WIN32)
 typedef struct { int64_t fd; int ev; dng_chan* c; } dng_waiter; /* ev: 0 = readable, 1 = writable */
 static dng_waiter* dng_waiters;
 static int64_t dng_capwaiters;
@@ -2070,6 +2115,10 @@ static void dng_io_read_all(dng_str* out) {
     dng_set_owned(out, &sb);
 }
 static void dng_io_write(dng_str s) { if (s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, stdout); }
+static void dng_io_flush(void) {
+    fflush(stdout);
+    fflush(stderr);
+}
 static void dng_io_eprint(dng_str s) {
     fflush(stdout);
     if (s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, stderr);
@@ -2413,6 +2462,7 @@ static wchar_t* dng_proc_find(const wchar_t* c, size_t cn) {
     }
 }
 static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    if (args.len > 0 && args.ptr[args.len - 1] != 0) return dng_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
     size_t cn = 0;
     wchar_t* c = (cmd.len > 0 && !memchr(cmd.ptr, 0, (size_t)cmd.len)) ? dng_proc_wide(cmd.ptr, cmd.len, &cn) : NULL;
     if (!c) return dng_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
@@ -2538,6 +2588,7 @@ extern char** environ;
 #define DNG_ENVIRON environ
 #endif
 static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64_t* code, dng_str* out, dng_str* err, dng_str* msg) {
+    if (args.len > 0 && args.ptr[args.len - 1] != 0) return dng_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
     if (cmd.len == 0 || memchr(cmd.ptr, 0, (size_t)cmd.len)) return dng_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
     char* c = (char*)dng_pc_new(cmd);
     int64_t argc = 0;
@@ -2827,6 +2878,63 @@ static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
     dng_drop_tx(&tx);
     return c;
 }
+#elif defined(__linux__)
+static void dng_slot_wake(dng_chan** c) {
+    if (!*c) return;
+    int64_t z = 0;
+    dng_chan_send(*c, &z);
+    dng_drop_tx(c);
+    *c = NULL;
+    dng_nwaiters--;
+}
+static void dng_slot_arm(int fd, dng_slot* sl) { /* (re)arm what is still pending; ONESHOT disarms the whole fd after a hit */
+    struct epoll_event e;
+    memset(&e, 0, sizeof e);
+    e.events = EPOLLONESHOT | (sl->r ? EPOLLIN : 0) | (sl->w ? EPOLLOUT : 0);
+    e.data.fd = fd;
+    if (epoll_ctl(dng_epfd, EPOLL_CTL_MOD, fd, &e) != 0) epoll_ctl(dng_epfd, EPOLL_CTL_ADD, fd, &e);
+    sl->armed = true;
+}
+static void dng_net_poll(int64_t wait_ms) {
+    struct epoll_event evs[256];
+    int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
+    int n = epoll_wait(dng_epfd, evs, 256, t);
+    if (n <= 0) return; /* timeout, EINTR or error: the loop turns again */
+    for (int i = 0; i < n; i++) { /* any event (even error/hangup) lets the task retry its call */
+        int fd = evs[i].data.fd;
+        if (fd < 0 || fd >= dng_capslots) continue;
+        dng_slot* sl = &dng_slots[fd];
+        sl->armed = false;
+        uint32_t ev = evs[i].events, bad = EPOLLERR | EPOLLHUP;
+        if (ev & (EPOLLIN | bad)) dng_slot_wake(&sl->r);
+        if (ev & (EPOLLOUT | bad)) dng_slot_wake(&sl->w);
+        if (sl->r || sl->w) dng_slot_arm(fd, sl);
+    }
+}
+static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+    dng_chan* c = dng_chan_new(8, NULL);
+    dng_chan* tx = c;
+    if (fd < 0 || fd > 0x3fffffff) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+    if (dng_epfd < 0) {
+        dng_epfd = epoll_create1(EPOLL_CLOEXEC);
+        if (dng_epfd < 0) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+    }
+    if (fd >= dng_capslots) {
+        int64_t cap = dng_capslots ? dng_capslots : 64;
+        while (cap <= fd) cap *= 2;
+        dng_slots = (dng_slot*)realloc(dng_slots, (size_t)cap * sizeof(dng_slot)); /* process-lifetime state */
+        if (!dng_slots) dng_panic_oom();
+        memset(dng_slots + dng_capslots, 0, (size_t)(cap - dng_capslots) * sizeof(dng_slot));
+        dng_capslots = cap;
+    }
+    dng_slot* sl = &dng_slots[fd];
+    dng_chan** mine = ev ? &sl->w : &sl->r;
+    dng_slot_wake(mine); /* a previous waiter in this direction retries */
+    *mine = tx;
+    dng_nwaiters++;
+    dng_slot_arm((int)fd, sl);
+    return c;
+}
 #else
 static struct pollfd* dng_pfds;
 static int64_t dng_cappfds;
@@ -2972,6 +3080,7 @@ static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg)
     return 0;
 }
 static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) {
+    if (off < 0 || off > data.len) { dng_net_text(msg, "độ lệch ghi ngoài bộ đệm"); return 5; } /* S1: raw entry point */
     int64_t left = data.len - off;
     if (left > 1 << 20) left = 1 << 20;
     int64_t w = (int64_t)send((dng_sock)fd, data.ptr + off, (int)left, DNG_SEND_FLAGS);
@@ -2984,7 +3093,15 @@ static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, 
 }
 static void dng_net_close(int64_t fd) {
     if (fd < 0) return;
-#ifndef _WIN32
+#if defined(__linux__)
+    if (dng_epfd >= 0 && fd < dng_capslots) { /* tasks waiting on this fd wake up and see the error on retry */
+        dng_slot* sl = &dng_slots[fd];
+        epoll_ctl(dng_epfd, EPOLL_CTL_DEL, (int)fd, NULL);
+        sl->armed = false;
+        dng_slot_wake(&sl->r);
+        dng_slot_wake(&sl->w);
+    }
+#elif !defined(_WIN32)
     int64_t k = 0; /* tasks waiting on this fd wake up and see the error on retry */
     for (int64_t i = 0; i < dng_nwaiters; i++) {
         if (dng_waiters[i].fd == fd) {
@@ -2996,6 +3113,701 @@ static void dng_net_close(int64_t fd) {
     dng_nwaiters = k;
 #endif
     dng_sock_close((dng_sock)fd); /* Windows: pending polls complete on their own (LOCAL_CLOSE) */
+}
+#endif
+#endif
+
+/* ---------------------------------------------------------------- std.net TLS client */
+/* A TLS stream is a connected `std.net` socket plus a state record kept here (looked up by the fd). Same
+   contract as the TCP calls: 0 ok, 10 wants the socket readable, 11 wants it writable, 6 TLS error (message in
+   `msg`), 1-5 as for TCP. The Dungeon side loops and awaits `dng_net_wait`. Windows: Schannel (SSPI), TLS 1.2+,
+   the certificate is validated by this code (CertGetCertificateChain + CERT_CHAIN_POLICY_SSL with the host name)
+   against the OS store, or only against the given PEM CA(s) through a chain engine with an exclusive root.
+   shortcut: no revocation checking (a CRL/OCSP fetch would block the event loop) and CA-issuer (AIA) downloads are
+   cache-only; upgrade with an async fetch. shortcut: static musl and wasm have no TLS (dlopen is a stub there). */
+#ifdef DNG_NET
+#if defined(__wasm__) || (defined(__linux__) && !defined(__GLIBC__))
+static int64_t dng_tls_unsupported(dng_str* msg) {
+    const char* t = "TLS chưa hỗ trợ trên nền tảng này (musl tĩnh / wasm; trên Linux dùng --target linux-x64-gnu)";
+    dng_set_owned_str(msg, dng_str_copy_n(t, (int64_t)strlen(t)));
+    return 6;
+}
+static int64_t dng_tls_start(int64_t fd, dng_str name, dng_str ca, int64_t use_ca, dng_str* msg) { (void)fd; (void)name; (void)ca; (void)use_ca; return dng_tls_unsupported(msg); }
+static int64_t dng_tls_handshake(int64_t fd, dng_str* msg) { (void)fd; return dng_tls_unsupported(msg); }
+static int64_t dng_tls_read(int64_t fd, int64_t max, dng_str* o, dng_str* msg) { (void)fd; (void)max; (void)o; return dng_tls_unsupported(msg); }
+static int64_t dng_tls_write(int64_t fd, dng_str d, int64_t off, int64_t* n, dng_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dng_tls_unsupported(msg); }
+static int64_t dng_tls_flush(int64_t fd, dng_str* msg) { (void)fd; return dng_tls_unsupported(msg); }
+static void dng_tls_close(int64_t fd) { dng_net_close(fd); }
+#elif !defined(_WIN32)
+/* POSIX with a dynamic libc (glibc, macOS, BSD): OpenSSL/LibreSSL 1.1+ opened with dlopen at run time, so building
+   needs no OpenSSL headers or libraries and a program that never calls `tls_connect` never needs libssl. The
+   certificate chain and the host name are verified by OpenSSL during the handshake (SSL_VERIFY_PEER + SSL_set1_host)
+   against the system trust store, or only against the given PEM CA(s). TLS 1.2+. The socket is the non-blocking
+   `std.net` one, so WANT_READ / WANT_WRITE map straight to 10 / 11.
+   shortcut: no revocation checking; an IP-literal host name is matched as a DNS name (use a name); a close without
+   close_notify reads as a clean end of stream (same as Windows). Not available on static musl (dlopen is a stub
+   there): build with `--target linux-x64-gnu`. Only tested with glibc/OpenSSL 3; macOS is untested. */
+#include <dlfcn.h>
+typedef struct {
+    void* (*client_method)(void); void* (*ctx_new)(void*); void (*ctx_free)(void*); long (*ctx_ctrl)(void*, int, long, void*);
+    int (*ctx_default_paths)(void*); void* (*ctx_store)(void*); void* (*ssl_new)(void*); void (*ssl_free)(void*);
+    int (*set_fd)(void*, int); long (*ssl_ctrl)(void*, int, long, void*); int (*set1_host)(void*, const char*);
+    void (*set_verify)(void*, int, void*); int (*connect)(void*); int (*read)(void*, void*, int); int (*write)(void*, const void*, int);
+    int (*shutdown)(void*); int (*get_error)(const void*, int); long (*verify_result)(const void*);
+    unsigned long (*err_get)(void); void (*err_str)(unsigned long, char*, size_t); void (*err_clear)(void);
+    void* (*bio_mem)(const void*, int); int (*bio_free)(void*); void* (*pem_x509)(void*, void*, void*, void*);
+    int (*store_add)(void*, void*); void (*x509_free)(void*); const char* (*verify_str)(long);
+} dng_tls_api;
+static dng_tls_api dng_tlsa;
+static int dng_tls_loaded; /* 0 not tried, 1 ready, -1 no usable libssl */
+static void* dng_tls_open(const char* const* names) {
+    for (; *names; names++) { void* h = dlopen(*names, RTLD_NOW | RTLD_LOCAL); if (h) return h; }
+    return NULL;
+}
+static int dng_tls_load(void) {
+    if (dng_tls_loaded) return dng_tls_loaded > 0;
+    static const char* const ssl_names[] = { "libssl.so.3", "libssl.so.1.1", "libssl.3.dylib", "/opt/homebrew/lib/libssl.3.dylib",
+        "/usr/local/opt/openssl@3/lib/libssl.3.dylib", "libssl.so", NULL };
+    static const char* const cr_names[] = { "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.3.dylib", "/opt/homebrew/lib/libcrypto.3.dylib",
+        "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib", "libcrypto.so", NULL };
+    void* s = dng_tls_open(ssl_names);
+    void* c = dng_tls_open(cr_names);
+    dng_tls_loaded = -1;
+    if (!s || !c) return 0;
+    dng_tls_api* a = &dng_tlsa;
+#define DNG_SYM(h, f, name) if (!(*(void**)&a->f = dlsym(h, name))) return 0
+    DNG_SYM(s, client_method, "TLS_client_method"); DNG_SYM(s, ctx_new, "SSL_CTX_new"); DNG_SYM(s, ctx_free, "SSL_CTX_free");
+    DNG_SYM(s, ctx_ctrl, "SSL_CTX_ctrl"); DNG_SYM(s, ctx_default_paths, "SSL_CTX_set_default_verify_paths");
+    DNG_SYM(s, ctx_store, "SSL_CTX_get_cert_store"); DNG_SYM(s, ssl_new, "SSL_new"); DNG_SYM(s, ssl_free, "SSL_free");
+    DNG_SYM(s, set_fd, "SSL_set_fd"); DNG_SYM(s, ssl_ctrl, "SSL_ctrl"); DNG_SYM(s, set1_host, "SSL_set1_host");
+    DNG_SYM(s, set_verify, "SSL_set_verify"); DNG_SYM(s, connect, "SSL_connect"); DNG_SYM(s, read, "SSL_read");
+    DNG_SYM(s, write, "SSL_write"); DNG_SYM(s, shutdown, "SSL_shutdown"); DNG_SYM(s, get_error, "SSL_get_error");
+    DNG_SYM(s, verify_result, "SSL_get_verify_result");
+    DNG_SYM(c, err_get, "ERR_get_error"); DNG_SYM(c, err_str, "ERR_error_string_n"); DNG_SYM(c, err_clear, "ERR_clear_error");
+    DNG_SYM(c, bio_mem, "BIO_new_mem_buf"); DNG_SYM(c, bio_free, "BIO_free"); DNG_SYM(c, pem_x509, "PEM_read_bio_X509");
+    DNG_SYM(c, store_add, "X509_STORE_add_cert"); DNG_SYM(c, x509_free, "X509_free"); DNG_SYM(c, verify_str, "X509_verify_cert_error_string");
+#undef DNG_SYM
+    dng_tls_loaded = 1;
+    return 1;
+}
+typedef struct { int64_t fd; void *ctx, *ssl; int hs, eof; unsigned char* pl; size_t pl_len, pl_off, pl_cap; } dng_tls;
+static dng_tls** dng_tls_tab; /* shortcut: linear lookup by fd, like the Windows side; use a map beyond hundreds of streams */
+static size_t dng_tls_ntab;
+static int64_t dng_tls_msg(dng_str* msg, const char* t) {
+    dng_set_owned_str(msg, dng_str_copy_n(t, (int64_t)strlen(t)));
+    return 6;
+}
+static dng_tls* dng_tls_find(int64_t fd) {
+    for (size_t i = 0; i < dng_tls_ntab; i++) if (dng_tls_tab[i]->fd == fd) return dng_tls_tab[i];
+    return NULL;
+}
+static void dng_tls_free(dng_tls* t) {
+    if (t->ssl) dng_tlsa.ssl_free(t->ssl);
+    if (t->ctx) dng_tlsa.ctx_free(t->ctx);
+    free(t->pl);
+    free(t);
+}
+/* OpenSSL's verdict for a failed call -> 10/11 (retry when the socket is ready), 3 (end of stream), 6 (error) */
+static int64_t dng_tls_status(dng_tls* t, int rc, dng_str* msg) {
+    int e = dng_tlsa.get_error(t->ssl, rc);
+    if (e == 2) return 10;
+    if (e == 3) return 11;
+    if (e == 6) return 3; /* ZERO_RETURN: close_notify */
+    unsigned long q = dng_tlsa.err_get();
+    if (e == 5 && q == 0 && rc == 0) return 3; /* SYSCALL, no error queued: the peer closed without close_notify */
+    char b[320], d[200];
+    d[0] = 0;
+    if (q) dng_tlsa.err_str(q, d, sizeof d);
+    else snprintf(d, sizeof d, "mã %d, errno %d", e, errno);
+    long v = dng_tlsa.verify_result(t->ssl);
+    if (v) snprintf(b, sizeof b, "%s (%s)", d, dng_tlsa.verify_str(v));
+    else snprintf(b, sizeof b, "%s", d);
+    return dng_tls_msg(msg, b);
+}
+static int64_t dng_tls_start(int64_t fd, dng_str name, dng_str ca, int64_t use_ca, dng_str* msg) {
+    if (!dng_tls_load()) return dng_tls_msg(msg, "không nạp được OpenSSL (cần libssl/libcrypto 1.1+; trên Linux musl tĩnh dùng --target linux-x64-gnu)");
+    if (name.len == 0 || name.len > 253 || memchr(name.ptr, 0, (size_t)name.len)) return dng_tls_msg(msg, "tên máy chủ TLS không hợp lệ");
+    if (use_ca && (ca.len <= 0 || ca.len > 0x7fffffff)) return dng_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)");
+    char nm[254];
+    memcpy(nm, name.ptr, (size_t)name.len);
+    nm[name.len] = 0;
+    signal(SIGPIPE, SIG_IGN); /* SSL_write on a closed peer must fail with an error, not kill the process */
+    dng_tls* t = (dng_tls*)calloc(1, sizeof *t);
+    if (!t) dng_panic_oom();
+    t->fd = fd;
+    t->hs = 1;
+    dng_tlsa.err_clear();
+    t->ctx = dng_tlsa.ctx_new(dng_tlsa.client_method());
+    if (!t->ctx) { dng_tls_free(t); return dng_tls_msg(msg, "SSL_CTX_new thất bại"); }
+    dng_tlsa.ctx_ctrl(t->ctx, 123, 0x0303, NULL); /* SSL_CTRL_SET_MIN_PROTO_VERSION: TLS 1.2 */
+    dng_tlsa.ctx_ctrl(t->ctx, 33, 3, NULL);       /* SSL_CTRL_MODE: partial writes, moving write buffer */
+    if (use_ca) {
+        void* bio = dng_tlsa.bio_mem(ca.ptr, (int)ca.len);
+        int count = 0;
+        void* x;
+        while (bio && (x = dng_tlsa.pem_x509(bio, NULL, NULL, NULL)) != NULL) {
+            if (dng_tlsa.store_add(dng_tlsa.ctx_store(t->ctx), x) == 1) count++;
+            dng_tlsa.x509_free(x);
+        }
+        if (bio) dng_tlsa.bio_free(bio);
+        dng_tlsa.err_clear(); /* the loop ends on the "no start line" error at the end of the PEM text */
+        if (count == 0) { dng_tls_free(t); return dng_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)"); }
+    } else if (dng_tlsa.ctx_default_paths(t->ctx) != 1) {
+        dng_tls_free(t);
+        return dng_tls_msg(msg, "không nạp được kho chứng chỉ gốc của hệ thống");
+    }
+    t->ssl = dng_tlsa.ssl_new(t->ctx);
+    if (!t->ssl) { dng_tls_free(t); return dng_tls_msg(msg, "SSL_new thất bại"); }
+    dng_tlsa.set_verify(t->ssl, 1, NULL); /* SSL_VERIFY_PEER */
+    dng_tlsa.set1_host(t->ssl, nm);
+    dng_tlsa.ssl_ctrl(t->ssl, 55, 0, nm); /* SSL_CTRL_SET_TLSEXT_HOSTNAME: SNI */
+    if (dng_tlsa.set_fd(t->ssl, (int)fd) != 1) { dng_tls_free(t); return dng_tls_msg(msg, "SSL_set_fd thất bại"); }
+    dng_tls_tab = (dng_tls**)realloc(dng_tls_tab, (dng_tls_ntab + 1) * sizeof *dng_tls_tab);
+    if (!dng_tls_tab) dng_panic_oom();
+    dng_tls_tab[dng_tls_ntab++] = t;
+    return 0;
+}
+static int64_t dng_tls_handshake(int64_t fd, dng_str* msg) {
+    dng_tls* t = dng_tls_find(fd);
+    if (!t) return dng_tls_msg(msg, "luồng TLS chưa khởi tạo");
+    if (!t->hs) return 0;
+    dng_tlsa.err_clear();
+    int rc = dng_tlsa.connect(t->ssl);
+    if (rc == 1) { t->hs = 0; return 0; }
+    int64_t r = dng_tls_status(t, rc, msg);
+    return r == 3 ? dng_tls_msg(msg, "máy chủ đóng kết nối trong lúc bắt tay TLS") : r;
+}
+static int64_t dng_tls_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg) {
+    dng_tls* t = dng_tls_find(fd);
+    if (!t) return dng_tls_msg(msg, "luồng TLS đã đóng");
+    if (max < 1) max = 1;
+    if (max > 65536) max = 65536;
+    for (;;) {
+        if (t->hs) {
+            int64_t r = dng_tls_handshake(fd, msg);
+            if (r) return r;
+        }
+        size_t avail = t->pl_len - t->pl_off;
+        if (avail > 0 || t->eof) {
+            size_t n = avail < (size_t)max ? avail : (size_t)max, k = n;
+            const unsigned char* p = t->pl + t->pl_off;
+            for (size_t j = 1; j <= 3 && j <= n; j++) { /* whole characters only (see dng_net_read) */
+                unsigned char b = p[n - j];
+                if ((b & 0xC0) == 0x80) continue;
+                size_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+                if (need > j) k = n - j;
+                break;
+            }
+            if (k == 0 && n > 0) {
+                if (n < (size_t)max && !t->eof) goto more; /* only a character's first bytes: wait for the rest */
+                k = n;
+            }
+            dng_sb sb = { NULL, 0, 0 };
+            dng_sb_lit(&sb, (const char*)p, (int64_t)k);
+            dng_set_owned_str(out, dng_proc_text(&sb));
+            t->pl_off += k;
+            if (t->pl_off == t->pl_len) t->pl_off = t->pl_len = 0;
+            return 0;
+        }
+    more:
+        if (t->pl_cap - t->pl_len < (size_t)max) {
+            t->pl_cap = t->pl_len + (size_t)max;
+            t->pl = (unsigned char*)realloc(t->pl, t->pl_cap);
+            if (!t->pl) dng_panic_oom();
+        }
+        dng_tlsa.err_clear();
+        int n = dng_tlsa.read(t->ssl, t->pl + t->pl_len, (int)max);
+        if (n > 0) { t->pl_len += (size_t)n; continue; }
+        int64_t r = dng_tls_status(t, n, msg);
+        if (r == 3) { t->eof = 1; continue; }
+        return r;
+    }
+}
+static int64_t dng_tls_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) {
+    if (off < 0 || off > data.len) return dng_tls_msg(msg, "độ lệch ghi ngoài bộ đệm");
+    dng_tls* t = dng_tls_find(fd);
+    if (!t) return dng_tls_msg(msg, "luồng TLS đã đóng");
+    if (t->hs) {
+        int64_t r = dng_tls_handshake(fd, msg);
+        if (r) return r;
+    }
+    int64_t chunk = data.len - off;
+    if (chunk > 16384) chunk = 16384; /* one record; a retry after 10/11 passes the same length, as SSL_write requires */
+    if (chunk == 0) { *n = 0; return 0; }
+    dng_tlsa.err_clear();
+    int rc = dng_tlsa.write(t->ssl, data.ptr + off, (int)chunk);
+    if (rc > 0) { *n = rc; return 0; }
+    int64_t r = dng_tls_status(t, rc, msg);
+    return r == 3 ? dng_tls_msg(msg, "kết nối TLS đã đóng") : r;
+}
+static int64_t dng_tls_flush(int64_t fd, dng_str* msg) {
+    if (!dng_tls_find(fd)) return dng_tls_msg(msg, "luồng TLS đã đóng");
+    return 0; /* OpenSSL keeps no queue of its own beyond the retried SSL_write */
+}
+static void dng_tls_close(int64_t fd) {
+    dng_tls* t = dng_tls_find(fd);
+    if (t) {
+        if (!t->hs) { dng_tlsa.err_clear(); dng_tlsa.shutdown(t->ssl); } /* best-effort close_notify, never blocks */
+        for (size_t i = 0; i < dng_tls_ntab; i++)
+            if (dng_tls_tab[i] == t) { dng_tls_tab[i] = dng_tls_tab[--dng_tls_ntab]; break; }
+        dng_tls_free(t);
+    }
+    dng_net_close(fd);
+}
+#else
+/* SCH_CREDENTIALS (Windows 10 1809+, selects TLS 1.3) is hidden behind an NTDDI check in mingw's schannel.h: own copies */
+typedef struct { DWORD cAlpnIds; void* rgstrAlpnIds; DWORD grbitDisabledProtocols; DWORD cDisabledCrypto; void* pDisabledCrypto; DWORD dwFlags; } dng_tls_params;
+typedef struct { DWORD dwVersion; DWORD dwCredFormat; DWORD cCreds; PCCERT_CONTEXT* paCred; HCERTSTORE hRootStore; DWORD cMappers; void** aphMappers; DWORD dwSessionLifespan; DWORD dwFlags; DWORD cTlsParameters; dng_tls_params* pTlsParameters; } dng_sch_credentials;
+#ifndef SP_PROT_TLS1_3_CLIENT
+#define SP_PROT_TLS1_3_CLIENT 0x00002000
+#endif
+#ifndef SCH_USE_STRONG_CRYPTO
+#define SCH_USE_STRONG_CRYPTO 0x00400000
+#endif
+typedef struct {
+    int64_t fd;
+    CredHandle cred;
+    CtxtHandle ctx;
+    int has_cred, has_ctx;
+    int hs, first, verified, eof, need_in, cred_retry;
+    WCHAR* name;
+    HCERTSTORE ca; /* NULL = the OS trust store */
+    SecPkgContext_StreamSizes sz;
+    unsigned char *in, *out, *pl; /* ciphertext received / ciphertext to send / plaintext not yet read */
+    size_t in_len, in_cap, out_len, out_off, out_cap, pl_len, pl_off, pl_cap;
+} dng_tls;
+static dng_tls** dng_tls_tab; /* shortcut: linear lookup by fd; fine for the few TLS streams of one process, use a map beyond hundreds */
+static size_t dng_tls_ntab;
+/* secur32 / crypt32 are loaded on the first TLS use (LoadLibraryEx from System32 only), not linked: the C
+   program has no dead-code elimination, so a link-time dependency would burden every `std.net` program. The
+   header prototypes stay; each call below goes through a pointer of the same name prefixed `dng_f_`. */
+#define DNG_TLS_FNS(X)     X(secur32, AcquireCredentialsHandleW) X(secur32, FreeCredentialsHandle) X(secur32, InitializeSecurityContextW)     X(secur32, DeleteSecurityContext) X(secur32, EncryptMessage) X(secur32, DecryptMessage)     X(secur32, QueryContextAttributesW) X(secur32, ApplyControlToken) X(secur32, FreeContextBuffer)     X(crypt32, CertOpenStore) X(crypt32, CertCloseStore) X(crypt32, CertAddEncodedCertificateToStore)     X(crypt32, CertCreateCertificateChainEngine) X(crypt32, CertFreeCertificateChainEngine)     X(crypt32, CertGetCertificateChain) X(crypt32, CertFreeCertificateChain)     X(crypt32, CertVerifyCertificateChainPolicy) X(crypt32, CertFreeCertificateContext) X(crypt32, CryptStringToBinaryA)
+#define DNG_TLS_DECL(lib, name) static void* dng_f_##name;
+DNG_TLS_FNS(DNG_TLS_DECL)
+#define AcquireCredentialsHandleW ((SECURITY_STATUS(SEC_ENTRY*)(SEC_WCHAR*, SEC_WCHAR*, unsigned long, void*, void*, SEC_GET_KEY_FN, void*, PCredHandle, PTimeStamp))dng_f_AcquireCredentialsHandleW)
+#define FreeCredentialsHandle ((SECURITY_STATUS(SEC_ENTRY*)(PCredHandle))dng_f_FreeCredentialsHandle)
+#define InitializeSecurityContextW ((SECURITY_STATUS(SEC_ENTRY*)(PCredHandle, PCtxtHandle, SEC_WCHAR*, unsigned long, unsigned long, unsigned long, PSecBufferDesc, unsigned long, PCtxtHandle, PSecBufferDesc, unsigned long*, PTimeStamp))dng_f_InitializeSecurityContextW)
+#define DeleteSecurityContext ((SECURITY_STATUS(SEC_ENTRY*)(PCtxtHandle))dng_f_DeleteSecurityContext)
+#define EncryptMessage ((SECURITY_STATUS(SEC_ENTRY*)(PCtxtHandle, unsigned long, PSecBufferDesc, unsigned long))dng_f_EncryptMessage)
+#define DecryptMessage ((SECURITY_STATUS(SEC_ENTRY*)(PCtxtHandle, PSecBufferDesc, unsigned long, unsigned long*))dng_f_DecryptMessage)
+#define QueryContextAttributesW ((SECURITY_STATUS(SEC_ENTRY*)(PCtxtHandle, unsigned long, void*))dng_f_QueryContextAttributesW)
+#define ApplyControlToken ((SECURITY_STATUS(SEC_ENTRY*)(PCtxtHandle, PSecBufferDesc))dng_f_ApplyControlToken)
+#define FreeContextBuffer ((SECURITY_STATUS(SEC_ENTRY*)(void*))dng_f_FreeContextBuffer)
+#define CertOpenStore ((HCERTSTORE(WINAPI*)(LPCSTR, DWORD, HCRYPTPROV_LEGACY, DWORD, const void*))dng_f_CertOpenStore)
+#define CertCloseStore ((BOOL(WINAPI*)(HCERTSTORE, DWORD))dng_f_CertCloseStore)
+#define CertAddEncodedCertificateToStore ((BOOL(WINAPI*)(HCERTSTORE, DWORD, const BYTE*, DWORD, DWORD, PCCERT_CONTEXT*))dng_f_CertAddEncodedCertificateToStore)
+#define CertCreateCertificateChainEngine ((BOOL(WINAPI*)(PCERT_CHAIN_ENGINE_CONFIG, HCERTCHAINENGINE*))dng_f_CertCreateCertificateChainEngine)
+#define CertFreeCertificateChainEngine ((void(WINAPI*)(HCERTCHAINENGINE))dng_f_CertFreeCertificateChainEngine)
+#define CertGetCertificateChain ((BOOL(WINAPI*)(HCERTCHAINENGINE, PCCERT_CONTEXT, LPFILETIME, HCERTSTORE, PCERT_CHAIN_PARA, DWORD, LPVOID, PCCERT_CHAIN_CONTEXT*))dng_f_CertGetCertificateChain)
+#define CertFreeCertificateChain ((void(WINAPI*)(PCCERT_CHAIN_CONTEXT))dng_f_CertFreeCertificateChain)
+#define CertVerifyCertificateChainPolicy ((BOOL(WINAPI*)(LPCSTR, PCCERT_CHAIN_CONTEXT, PCERT_CHAIN_POLICY_PARA, PCERT_CHAIN_POLICY_STATUS))dng_f_CertVerifyCertificateChainPolicy)
+#define CertFreeCertificateContext ((BOOL(WINAPI*)(PCCERT_CONTEXT))dng_f_CertFreeCertificateContext)
+#define CryptStringToBinaryA ((BOOL(WINAPI*)(LPCSTR, DWORD, DWORD, BYTE*, DWORD*, DWORD*, DWORD*))dng_f_CryptStringToBinaryA)
+static int dng_tls_loaded; /* 1 = every function resolved, -1 = failed */
+static int dng_tls_load(void) {
+    if (dng_tls_loaded) return dng_tls_loaded > 0;
+    dng_tls_loaded = -1;
+    HMODULE secur32 = LoadLibraryExA("secur32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE crypt32 = LoadLibraryExA("crypt32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!secur32 || !crypt32) return 0;
+#define DNG_TLS_LOAD(lib, name) if (!(dng_f_##name = (void*)GetProcAddress(lib, #name))) return 0;
+    DNG_TLS_FNS(DNG_TLS_LOAD)
+    dng_tls_loaded = 1;
+    return 1;
+}
+#define DNG_TLS_ERR_CAP 4096
+
+static int64_t dng_tls_msg(dng_str* msg, const char* t) {
+    dng_set_owned_str(msg, dng_str_copy_n(t, (int64_t)strlen(t)));
+    return 6;
+}
+static int64_t dng_tls_err(dng_str* msg, const char* fmt, unsigned long code) {
+    char b[200];
+    snprintf(b, sizeof b, fmt, code);
+    dng_set_owned_str(msg, dng_str_copy_n(b, (int64_t)strlen(b)));
+    return 6;
+}
+static dng_tls* dng_tls_find(int64_t fd) {
+    for (size_t i = 0; i < dng_tls_ntab; i++)
+        if (dng_tls_tab[i]->fd == fd) return dng_tls_tab[i];
+    return NULL;
+}
+static void dng_tls_grow(unsigned char** p, size_t* cap, size_t need) {
+    if (*cap >= need) return;
+    size_t c = *cap ? *cap : 4096;
+    while (c < need) c *= 2;
+    unsigned char* q = (unsigned char*)realloc(*p, c);
+    if (!q) dng_panic_oom();
+    *p = q;
+    *cap = c;
+}
+/* 0 = got bytes, 10 = would block, 3 = peer closed, else a TCP error code */
+static int64_t dng_tls_recv(dng_tls* t, dng_str* msg) {
+    dng_tls_grow(&t->in, &t->in_cap, t->in_len + 16384);
+    int n = recv((dng_sock)t->fd, (char*)t->in + t->in_len, 16384, 0);
+    if (n > 0) { t->in_len += (size_t)n; t->need_in = 0; return 0; }
+    if (n == 0) return 3;
+    int e = dng_net_errno();
+    return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
+}
+/* sends the pending ciphertext: 0 all sent, 11 would block */
+static int64_t dng_tls_flush_out(dng_tls* t, dng_str* msg) {
+    while (t->out_off < t->out_len) {
+        size_t left = t->out_len - t->out_off;
+        int w = send((dng_sock)t->fd, (const char*)t->out + t->out_off, (int)(left > (1u << 20) ? (1u << 20) : left), 0);
+        if (w < 0) {
+            int e = dng_net_errno();
+            return dng_net_again(e) ? 11 : dng_net_fail(e, msg);
+        }
+        t->out_off += (size_t)w;
+    }
+    t->out_off = t->out_len = 0;
+    return 0;
+}
+static void dng_tls_queue(dng_tls* t, const void* p, size_t n) {
+    dng_tls_grow(&t->out, &t->out_cap, t->out_len + n);
+    memcpy(t->out + t->out_len, p, n);
+    t->out_len += n;
+}
+static const char* dng_tls_status_text(unsigned long s) {
+    switch (s) {
+    case 0x80090331: return "không thương lượng được phiên bản/bộ mã TLS (cần TLS 1.2 trở lên)";
+    case 0x80090325: return "chứng chỉ không được tin cậy";
+    case 0x80090322: return "tên máy chủ không khớp chứng chỉ";
+    case 0x80090308: return "dữ liệu TLS không hợp lệ";
+    case 0x80090326: return "máy chủ gửi cảnh báo TLS nghiêm trọng";
+    default: return "";
+    }
+}
+static int64_t dng_tls_fail_sec(dng_str* msg, const char* what, SECURITY_STATUS s) {
+    char b[240];
+    snprintf(b, sizeof b, "%s thất bại (0x%08lX) %s", what, (unsigned long)s, dng_tls_status_text((unsigned long)s));
+    dng_set_owned_str(msg, dng_str_copy_n(b, (int64_t)strlen(b)));
+    return 6;
+}
+static int64_t dng_tls_verify(dng_tls* t, dng_str* msg) {
+    PCCERT_CONTEXT cert = NULL;
+    if (QueryContextAttributesW(&t->ctx, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &cert) != SEC_E_OK || !cert)
+        return dng_tls_msg(msg, "máy chủ không gửi chứng chỉ");
+    HCERTCHAINENGINE eng = NULL; /* NULL = the current user's default engine (OS store) */
+    int64_t rc = 6;
+    PCCERT_CHAIN_CONTEXT chain = NULL;
+    if (t->ca) {
+        CERT_CHAIN_ENGINE_CONFIG cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.cbSize = sizeof cfg;
+        cfg.hExclusiveRoot = t->ca;
+        if (!CertCreateCertificateChainEngine(&cfg, &eng)) {
+            rc = dng_tls_err(msg, "không tạo được bộ kiểm tra chuỗi chứng chỉ (%lu)", GetLastError());
+            goto done;
+        }
+    }
+    static char* usage[] = { (char*)szOID_PKIX_KP_SERVER_AUTH };
+    CERT_CHAIN_PARA cp;
+    memset(&cp, 0, sizeof cp);
+    cp.cbSize = sizeof cp;
+    cp.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+    cp.RequestedUsage.Usage.cUsageIdentifier = 1;
+    cp.RequestedUsage.Usage.rgpszUsageIdentifier = usage;
+    if (!CertGetCertificateChain(eng, cert, NULL, cert->hCertStore, &cp, CERT_CHAIN_CACHE_END_CERT | CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, NULL, &chain)) {
+        rc = dng_tls_err(msg, "không dựng được chuỗi chứng chỉ (%lu)", GetLastError());
+        goto done;
+    }
+    SSL_EXTRA_CERT_CHAIN_POLICY_PARA sp;
+    memset(&sp, 0, sizeof sp);
+    sp.cbSize = sizeof sp;
+    sp.dwAuthType = AUTHTYPE_SERVER;
+    sp.pwszServerName = t->name;
+    CERT_CHAIN_POLICY_PARA pp;
+    memset(&pp, 0, sizeof pp);
+    pp.cbSize = sizeof pp;
+    pp.pvExtraPolicyPara = &sp;
+    CERT_CHAIN_POLICY_STATUS ps;
+    memset(&ps, 0, sizeof ps);
+    ps.cbSize = sizeof ps;
+    if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &ps)) {
+        rc = dng_tls_err(msg, "không kiểm tra được chứng chỉ máy chủ (%lu)", GetLastError());
+        goto done;
+    }
+    if (ps.dwError == 0) { rc = 0; goto done; }
+    switch (ps.dwError) {
+    case 0x800B010F: rc = dng_tls_err(msg, "tên máy chủ không khớp chứng chỉ (0x%08lX)", ps.dwError); break;
+    case 0x800B0109: rc = dng_tls_err(msg, "chứng chỉ máy chủ không được tin cậy: CA lạ (0x%08lX)", ps.dwError); break;
+    case 0x800B0101: rc = dng_tls_err(msg, "chứng chỉ máy chủ đã hết hạn (0x%08lX)", ps.dwError); break;
+    case 0x800B0100: case 0x800B0004: rc = dng_tls_err(msg, "chứng chỉ máy chủ không dùng được cho TLS (0x%08lX)", ps.dwError); break;
+    default: rc = dng_tls_err(msg, "chứng chỉ máy chủ không hợp lệ (0x%08lX)", ps.dwError); break;
+    }
+done:
+    if (chain) CertFreeCertificateChain(chain);
+    if (eng) CertFreeCertificateChainEngine(eng);
+    CertFreeCertificateContext(cert);
+    return rc;
+}
+#define DNG_TLS_ISC_FLAGS (ISC_REQ_SEQUENCE_DETECT | ISC_REQ_REPLAY_DETECT | ISC_REQ_CONFIDENTIALITY | ISC_RET_EXTENDED_ERROR | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_STREAM | ISC_REQ_MANUAL_CRED_VALIDATION)
+/* One step of the handshake (also used for post-handshake messages, e.g. TLS 1.3 tickets): 0 = done. */
+static int64_t dng_tls_hs(dng_tls* t, dng_str* msg) {
+    for (;;) {
+        int64_t r = dng_tls_flush_out(t, msg);
+        if (r) return r;
+        if (!t->hs) return 0;
+        if (!t->first && (t->in_len == 0 || t->need_in)) {
+            r = dng_tls_recv(t, msg);
+            if (r == 3) return dng_tls_msg(msg, "máy chủ đóng kết nối trong lúc bắt tay TLS");
+            if (r) return r;
+        }
+        SecBuffer ib[2] = { { (ULONG)t->in_len, SECBUFFER_TOKEN, t->in }, { 0, SECBUFFER_EMPTY, NULL } };
+        SecBufferDesc id = { SECBUFFER_VERSION, 2, ib };
+        SecBuffer ob[3] = { { 0, SECBUFFER_TOKEN, NULL }, { 0, SECBUFFER_ALERT, NULL }, { 0, SECBUFFER_EMPTY, NULL } };
+        SecBufferDesc od = { SECBUFFER_VERSION, 3, ob };
+        DWORD attrs = 0;
+        SECURITY_STATUS s = InitializeSecurityContextW(&t->cred, t->has_ctx ? &t->ctx : NULL, t->name, DNG_TLS_ISC_FLAGS, 0, 0,
+                                                       t->first ? NULL : &id, 0, t->has_ctx ? NULL : &t->ctx, &od, &attrs, NULL);
+        if (t->first && (s == SEC_E_OK || s == SEC_I_CONTINUE_NEEDED)) t->has_ctx = 1;
+        for (int i = 0; i < 3; i++) {
+            if (!ob[i].pvBuffer) continue;
+            if (ob[i].BufferType == SECBUFFER_TOKEN && ob[i].cbBuffer && s >= 0) dng_tls_queue(t, ob[i].pvBuffer, ob[i].cbBuffer);
+            FreeContextBuffer(ob[i].pvBuffer);
+        }
+        if (s == SEC_E_INCOMPLETE_MESSAGE) { t->need_in = 1; continue; }
+        if (s == SEC_I_INCOMPLETE_CREDENTIALS) { /* the server asks for a client certificate; we have none: carry on without */
+            if (t->cred_retry++ < 3) continue;
+            return dng_tls_msg(msg, "máy chủ yêu cầu chứng chỉ máy khách (chưa hỗ trợ)");
+        }
+        if (s != SEC_E_OK && s != SEC_I_CONTINUE_NEEDED) return dng_tls_fail_sec(msg, "bắt tay TLS", s);
+        size_t used = t->first ? 0 : t->in_len;
+        if (!t->first && ib[1].BufferType == SECBUFFER_EXTRA) used = t->in_len - ib[1].cbBuffer;
+        t->first = 0;
+        if (used) {
+            memmove(t->in, t->in + used, t->in_len - used);
+            t->in_len -= used;
+        }
+        if (s == SEC_I_CONTINUE_NEEDED) {
+            if (used == 0 && t->in_len) t->need_in = 1; /* nothing consumed: wait for more bytes */
+            continue;
+        }
+        if (!t->verified) {
+            r = dng_tls_verify(t, msg);
+            if (r) return r;
+            t->verified = 1;
+        }
+        if (QueryContextAttributesW(&t->ctx, SECPKG_ATTR_STREAM_SIZES, &t->sz) != SEC_E_OK) return dng_tls_msg(msg, "không lấy được kích thước bản ghi TLS");
+        t->hs = 0;
+    }
+}
+static void dng_tls_free(dng_tls* t) {
+    if (t->has_ctx) DeleteSecurityContext(&t->ctx);
+    if (t->has_cred) FreeCredentialsHandle(&t->cred);
+    if (t->ca) CertCloseStore(t->ca, 0);
+    free(t->name);
+    free(t->in);
+    free(t->out);
+    free(t->pl);
+    free(t);
+}
+static void dng_tls_forget(dng_tls* t) {
+    for (size_t i = 0; i < dng_tls_ntab; i++)
+        if (dng_tls_tab[i] == t) { dng_tls_tab[i] = dng_tls_tab[--dng_tls_ntab]; break; }
+}
+/* PEM text -> in-memory store with every CERTIFICATE block; NULL when there is none or one is malformed */
+static HCERTSTORE dng_tls_pem_store(const char* p, size_t n) {
+    HCERTSTORE st = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    if (!st) return NULL;
+    static const char B[] = "-----BEGIN CERTIFICATE-----", E[] = "-----END CERTIFICATE-----";
+    int count = 0;
+    size_t i = 0;
+    while (i < n) {
+        const char* b = NULL;
+        for (size_t k = i; k + sizeof B - 1 <= n; k++)
+            if (memcmp(p + k, B, sizeof B - 1) == 0) { b = p + k; break; }
+        if (!b) break;
+        const char* e = NULL;
+        for (const char* k = b; k + sizeof E - 1 <= p + n; k++)
+            if (memcmp(k, E, sizeof E - 1) == 0) { e = k + sizeof E - 1; break; }
+        if (!e) { count = 0; break; }
+        DWORD len = 0;
+        unsigned char* der = NULL;
+        if (!CryptStringToBinaryA(b, (DWORD)(e - b), CRYPT_STRING_BASE64HEADER, NULL, &len, NULL, NULL) || len == 0 ||
+            !(der = (unsigned char*)malloc(len)) ||
+            !CryptStringToBinaryA(b, (DWORD)(e - b), CRYPT_STRING_BASE64HEADER, der, &len, NULL, NULL) ||
+            !CertAddEncodedCertificateToStore(st, X509_ASN_ENCODING, der, len, CERT_STORE_ADD_ALWAYS, NULL)) {
+            free(der);
+            count = 0;
+            break;
+        }
+        free(der);
+        count++;
+        i = (size_t)(e - p);
+    }
+    if (count == 0) { CertCloseStore(st, 0); return NULL; }
+    return st;
+}
+static int64_t dng_tls_start(int64_t fd, dng_str name, dng_str ca, int64_t use_ca, dng_str* msg) {
+    if (!dng_tls_load()) return dng_tls_msg(msg, "không nạp được secur32/crypt32 (Schannel)");
+    if (name.len == 0 || name.len > 253 || memchr(name.ptr, 0, (size_t)name.len)) return dng_tls_msg(msg, "tên máy chủ TLS không hợp lệ");
+    dng_tls* t = (dng_tls*)calloc(1, sizeof *t);
+    if (!t) dng_panic_oom();
+    t->fd = fd;
+    t->hs = 1;
+    t->first = 1;
+    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.ptr, (int)name.len, NULL, 0);
+    if (wn <= 0) { free(t); return dng_tls_msg(msg, "tên máy chủ TLS không phải UTF-8 hợp lệ"); }
+    t->name = (WCHAR*)calloc((size_t)wn + 1, sizeof(WCHAR));
+    if (!t->name) dng_panic_oom();
+    MultiByteToWideChar(CP_UTF8, 0, name.ptr, (int)name.len, t->name, wn);
+    if (use_ca) {
+        t->ca = dng_tls_pem_store(ca.ptr, (size_t)ca.len);
+        if (!t->ca) { dng_tls_free(t); return dng_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)"); }
+    }
+    TimeStamp ts;
+    dng_sch_credentials sc;
+    dng_tls_params tp;
+    memset(&sc, 0, sizeof sc);
+    memset(&tp, 0, sizeof tp);
+    tp.grbitDisabledProtocols = SP_PROT_SSL2_CLIENT | SP_PROT_SSL3_CLIENT | SP_PROT_TLS1_0_CLIENT | SP_PROT_TLS1_1_CLIENT; /* TLS 1.2+ only */
+    sc.dwVersion = 5; /* SCH_CREDENTIALS_VERSION */
+    sc.dwFlags = SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_MANUAL_CRED_VALIDATION | SCH_USE_STRONG_CRYPTO;
+    sc.cTlsParameters = 1;
+    sc.pTlsParameters = &tp;
+    SECURITY_STATUS s = AcquireCredentialsHandleW(NULL, (SEC_WCHAR*)UNISP_NAME_W, SECPKG_CRED_OUTBOUND, NULL, &sc, NULL, NULL, &t->cred, &ts);
+    if (s != SEC_E_OK) { /* before Windows 10 1809 / Server 2019: the legacy structure, TLS 1.2 only */
+        SCHANNEL_CRED lc;
+        memset(&lc, 0, sizeof lc);
+        lc.dwVersion = SCHANNEL_CRED_VERSION;
+        lc.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT;
+        lc.dwFlags = SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_MANUAL_CRED_VALIDATION | SCH_USE_STRONG_CRYPTO;
+        s = AcquireCredentialsHandleW(NULL, (SEC_WCHAR*)UNISP_NAME_W, SECPKG_CRED_OUTBOUND, NULL, &lc, NULL, NULL, &t->cred, &ts);
+    }
+    if (s != SEC_E_OK) { dng_tls_free(t); return dng_tls_fail_sec(msg, "AcquireCredentialsHandle", s); }
+    t->has_cred = 1;
+    dng_tls_tab = (dng_tls**)realloc(dng_tls_tab, (dng_tls_ntab + 1) * sizeof *dng_tls_tab); /* process-lifetime state */
+    if (!dng_tls_tab) dng_panic_oom();
+    dng_tls_tab[dng_tls_ntab++] = t;
+    return 0;
+}
+static int64_t dng_tls_handshake(int64_t fd, dng_str* msg) {
+    dng_tls* t = dng_tls_find(fd);
+    if (!t) return dng_tls_msg(msg, "luồng TLS chưa khởi tạo");
+    return dng_tls_hs(t, msg);
+}
+static int64_t dng_tls_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg) {
+    dng_tls* t = dng_tls_find(fd);
+    if (!t) return dng_tls_msg(msg, "luồng TLS đã đóng");
+    if (max < 1) max = 1;
+    if (max > 65536) max = 65536;
+    for (;;) {
+        if (t->hs) {
+            int64_t r = dng_tls_hs(t, msg);
+            if (r) return r;
+        }
+        size_t avail = t->pl_len - t->pl_off;
+        if (avail > 0 || t->eof) {
+            size_t n = avail < (size_t)max ? avail : (size_t)max, k = n;
+            const unsigned char* p = t->pl + t->pl_off;
+            for (size_t j = 1; j <= 3 && j <= n; j++) { /* whole characters only (see dng_net_read) */
+                unsigned char b = p[n - j];
+                if ((b & 0xC0) == 0x80) continue;
+                size_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+                if (need > j) k = n - j;
+                break;
+            }
+            if (k == 0 && n > 0) {
+                if (n < (size_t)max && !t->eof) goto more; /* only a character's first bytes: wait for the rest */
+                k = n; /* max smaller than the character, or end of stream: hand out what there is */
+            }
+            dng_sb sb = { NULL, 0, 0 };
+            dng_sb_lit(&sb, (const char*)p, (int64_t)k);
+            dng_set_owned_str(out, dng_proc_text(&sb));
+            t->pl_off += k;
+            if (t->pl_off == t->pl_len) t->pl_off = t->pl_len = 0;
+            return 0;
+        }
+    more:
+        if (t->in_len > 0 && !t->need_in) {
+            SecBuffer b[4] = { { (ULONG)t->in_len, SECBUFFER_DATA, t->in }, { 0, SECBUFFER_EMPTY, NULL }, { 0, SECBUFFER_EMPTY, NULL }, { 0, SECBUFFER_EMPTY, NULL } };
+            SecBufferDesc d = { SECBUFFER_VERSION, 4, b };
+            SECURITY_STATUS s = DecryptMessage(&t->ctx, &d, 0, NULL);
+            if (s == SEC_E_INCOMPLETE_MESSAGE) { t->need_in = 1; continue; }
+            if (s != SEC_E_OK && s != SEC_I_RENEGOTIATE && s != SEC_I_CONTEXT_EXPIRED) return dng_tls_fail_sec(msg, "giải mã TLS", s);
+            size_t extra = 0;
+            for (int i = 1; i < 4; i++) { /* [0] is the header on success but still the raw record on CONTEXT_EXPIRED */
+                if (b[i].BufferType == SECBUFFER_DATA && b[i].cbBuffer) {
+                    dng_tls_grow(&t->pl, &t->pl_cap, t->pl_len + b[i].cbBuffer);
+                    memcpy(t->pl + t->pl_len, b[i].pvBuffer, b[i].cbBuffer);
+                    t->pl_len += b[i].cbBuffer;
+                } else if (b[i].BufferType == SECBUFFER_EXTRA) extra = b[i].cbBuffer;
+            }
+            memmove(t->in, t->in + t->in_len - extra, extra);
+            t->in_len = extra;
+            if (s == SEC_I_CONTEXT_EXPIRED) { t->eof = 1; t->in_len = 0; }
+            if (s == SEC_I_RENEGOTIATE) { /* TLS 1.3 post-handshake message (ticket, key update) or TLS 1.2 renegotiation: run it through the handshake */
+                t->hs = 1;
+                t->need_in = 0;
+            }
+            continue;
+        }
+        int64_t r = dng_tls_recv(t, msg);
+        if (r == 3) { t->eof = 1; continue; } /* shortcut: a close without close_notify reads as a clean end of stream (truncation is not detected); upgrade when a protocol needs it */
+        if (r) return r;
+    }
+}
+static int64_t dng_tls_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) {
+    if (off < 0 || off > data.len) return dng_tls_msg(msg, "độ lệch ghi ngoài bộ đệm");
+    dng_tls* t = dng_tls_find(fd);
+    if (!t) return dng_tls_msg(msg, "luồng TLS đã đóng");
+    if (t->hs) {
+        int64_t r = dng_tls_hs(t, msg);
+        if (r) return r;
+    }
+    int64_t r = dng_tls_flush_out(t, msg);
+    if (r) return r;
+    size_t chunk = (size_t)(data.len - off);
+    if (chunk > t->sz.cbMaximumMessage) chunk = t->sz.cbMaximumMessage;
+    size_t hdr = t->sz.cbHeader, trl = t->sz.cbTrailer;
+    dng_tls_grow(&t->out, &t->out_cap, hdr + chunk + trl);
+    memcpy(t->out + hdr, data.ptr + off, chunk);
+    SecBuffer b[4] = { { (ULONG)hdr, SECBUFFER_STREAM_HEADER, t->out }, { (ULONG)chunk, SECBUFFER_DATA, t->out + hdr },
+                       { (ULONG)trl, SECBUFFER_STREAM_TRAILER, t->out + hdr + chunk }, { 0, SECBUFFER_EMPTY, NULL } };
+    SecBufferDesc d = { SECBUFFER_VERSION, 4, b };
+    SECURITY_STATUS s = EncryptMessage(&t->ctx, 0, &d, 0);
+    if (s != SEC_E_OK) return dng_tls_fail_sec(msg, "mã hóa TLS", s);
+    t->out_off = 0;
+    t->out_len = (size_t)b[0].cbBuffer + b[1].cbBuffer + b[2].cbBuffer;
+    *n = (int64_t)chunk;
+    r = dng_tls_flush_out(t, msg);
+    return r == 11 ? 0 : r; /* the record is queued; the next call (or dng_tls_flush) sends the rest */
+}
+static int64_t dng_tls_flush(int64_t fd, dng_str* msg) {
+    dng_tls* t = dng_tls_find(fd);
+    if (!t) return dng_tls_msg(msg, "luồng TLS đã đóng");
+    return dng_tls_flush_out(t, msg);
+}
+static void dng_tls_close(int64_t fd) {
+    dng_tls* t = dng_tls_find(fd);
+    if (t) {
+        while (t->out_off < t->out_len) { /* best effort: whatever is still queued goes out first */
+            int w = send((dng_sock)fd, (const char*)t->out + t->out_off, (int)(t->out_len - t->out_off), 0);
+            if (w <= 0) break;
+            t->out_off += (size_t)w;
+        }
+        if (t->has_ctx && t->verified && !t->hs && t->out_off == t->out_len) { /* best-effort close_notify */
+            DWORD type = SCHANNEL_SHUTDOWN;
+            SecBuffer cb = { sizeof type, SECBUFFER_TOKEN, &type };
+            SecBufferDesc cd = { SECBUFFER_VERSION, 1, &cb };
+            if (ApplyControlToken(&t->ctx, &cd) == SEC_E_OK) {
+                SecBuffer ob[2] = { { 0, SECBUFFER_TOKEN, NULL }, { 0, SECBUFFER_EMPTY, NULL } };
+                SecBufferDesc od = { SECBUFFER_VERSION, 2, ob };
+                DWORD attrs = 0;
+                SECURITY_STATUS s = InitializeSecurityContextW(&t->cred, &t->ctx, t->name, DNG_TLS_ISC_FLAGS, 0, 0, NULL, 0, &t->ctx, &od, &attrs, NULL);
+                if (ob[0].pvBuffer) {
+                    if (s >= 0 && ob[0].cbBuffer) send((dng_sock)fd, (const char*)ob[0].pvBuffer, (int)ob[0].cbBuffer, 0);
+                    FreeContextBuffer(ob[0].pvBuffer);
+                }
+            }
+        }
+        dng_tls_forget(t);
+        dng_tls_free(t);
+    }
+    dng_net_close(fd);
 }
 #endif
 #endif

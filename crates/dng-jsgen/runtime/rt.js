@@ -684,6 +684,7 @@ function x_dng_io_read_all(out) {
   STDIN_POS = b.length;
 }
 function x_dng_io_write(s) { wout(s); }
+function x_dng_io_flush() { flush(); }
 function x_dng_io_eprint(s) {
   flush();
   process.stderr.write(s + "\n");
@@ -717,6 +718,7 @@ function x_dng_proc_run(cmd, packed, timeout, code, out, err, msg) {
   if (process.platform === "win32" && /\.(bat|cmd)$|[. ]$/i.test(cmd)) {
     return fail(4n, "không chạy .bat/.cmd (sẽ qua cmd.exe); gọi trực tiếp chương trình .exe");
   }
+  if (packed !== "" && !packed.endsWith("\0")) return fail(4n, "tham số thiếu NUL kết thúc"); // S1: raw entry point
   let args = packed.split("\0").slice(0, -1);
   flush();
   // a program running itself (os.exe_path() is the .js file): re-run it with this node
@@ -912,7 +914,9 @@ function x_dng_net_write(fd, data, off, n, msg) {
   const o = NET.h.get(Number(fd));
   if (!o || o.kind !== "s" || o.closed) return 3n;
   if (o.err) return net_fail(o.err, msg);
-  const b = Buffer.from(data, "utf8").subarray(Number(off));
+  const all = Buffer.from(data, "utf8");
+  if (off < 0n || off > BigInt(all.length)) { msg.o[msg.k] = "độ lệch ghi ngoài bộ đệm"; return 5n; } // S1: raw entry point
+  const b = all.subarray(Number(off));
   o.sock.write(b); // shortcut: Node buffers without limit; the C runtime blocks the task instead
   n.o[n.k] = BigInt(b.length);
   return 0n;
@@ -932,9 +936,69 @@ function x_dng_net_close(fd) {
 function x_dng_net_wait(fd, ev) {
   const o = NET.h.get(Number(fd));
   const ready = !o || o.closed ||
-    (o.kind === "l" ? o.q.length > 0 : ev === 1n ? !o.connecting : o.size > 0 || o.eof || o.err !== null);
+    (o.kind === "l" ? o.q.length > 0 : ev === 1n ? !o.connecting : o.size > (o.hold || 0) || o.eof || o.err !== null);
   if (ready) return Promise.resolve(0n);
   return new Promise((res) => o.ws.push({ res }));
+}
+// TLS client (std.net `tls_connect*`): Node's `tls` wraps the already connected TCP socket. Same 0 / 10 contract;
+// handshake errors (untrusted CA, wrong host name, ...) surface as code 6 with Node's reason.
+function tls_fail(e, msg) {
+  const k = net_code(e);
+  if (k !== 5n) return k;
+  msg.o[msg.k] = String((e && e.message) || e);
+  return 6n;
+}
+function x_dng_tls_start(fd, name, ca, use_ca, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o || o.kind !== "s" || o.closed) { msg.o[msg.k] = "luồng TLS đã đóng"; return 6n; }
+  const opts = { socket: o.sock, servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
+  if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  const raw = o.sock;
+  raw.removeAllListeners("data");
+  raw.removeAllListeners("end");
+  raw.removeAllListeners("close");
+  raw.removeAllListeners("error");
+  raw.removeAllListeners("connect");
+  let t;
+  try {
+    t = require("tls").connect(opts);
+  } catch (e) {
+    msg.o[msg.k] = String((e && e.message) || e);
+    return 6n;
+  }
+  const n = net_stream(t, true);
+  n.tls = true;
+  t.removeAllListeners("connect"); // only `secureConnect` ends the handshake
+  t.on("secureConnect", () => { n.connecting = false; net_poke(n); });
+  NET.h.set(Number(fd), n);
+  return 0n;
+}
+function x_dng_tls_handshake(fd, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o) return 3n;
+  if (o.err) return tls_fail(o.err, msg);
+  if (o.connecting) return o.eof ? 3n : 10n;
+  return 0n;
+}
+function x_dng_tls_read(fd, max, out, msg) {
+  const o = NET.h.get(Number(fd));
+  if (o && o.kind === "s" && o.size > 0 && o.size < 4 && !o.eof && !o.err && max >= 4n) {
+    // TLS records cut anywhere: a lone incomplete character is held back until its tail arrives
+    const b = Buffer.concat(o.bufs);
+    const need = b[0] >= 0xf0 ? 4 : b[0] >= 0xe0 ? 3 : b[0] >= 0xc0 ? 2 : 1;
+    if (need > b.length && b.subarray(1).every((c) => (c & 0xc0) === 0x80)) { o.hold = o.size; return 10n; }
+  }
+  if (o) o.hold = 0;
+  return x_dng_net_read(fd, max, out, msg);
+}
+function x_dng_tls_write(fd, data, off, n, msg) {
+  return x_dng_net_write(fd, data, off, n, msg);
+}
+function x_dng_tls_flush(fd, msg) {
+  return 0n; // Node buffers and flushes by itself (and before `end`)
+}
+function x_dng_tls_close(fd) {
+  x_dng_net_close(fd);
 }
 // at the end of main: close whatever the program left open so Node can exit (written data is flushed first)
 function net_shutdown() {

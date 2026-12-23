@@ -6,6 +6,7 @@
 //! `Ref(T)` = `{o, k}` (the value lives at `o[k]`). Locals whose whole address is taken
 //! (`Rvalue::Ref(Place::Local)`) are boxed in a cell that is itself such a pointer.
 //! Naming: func `i` -> `f{i}`, local `i` -> `l{i}`, per-type helpers `cl{n}` / `fm{n}`.
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -19,6 +20,7 @@ const JS_EXTERNS: &[&str] = &[
     "dng_io_read_line",
     "dng_io_read_all",
     "dng_io_write",
+    "dng_io_flush",
     "dng_io_eprint",
     "dng_os_args",
     "dng_os_env",
@@ -36,6 +38,12 @@ const JS_EXTERNS: &[&str] = &[
     "dng_net_write",
     "dng_net_close",
     "dng_net_wait",
+    "dng_tls_start",
+    "dng_tls_handshake",
+    "dng_tls_read",
+    "dng_tls_write",
+    "dng_tls_flush",
+    "dng_tls_close",
     "dng_fs_write_text",
     "dng_fs_exists",
     "dng_fs_is_dir",
@@ -727,7 +735,7 @@ impl<'a> Gen<'a> {
                     ty,
                 }
             }
-            Place::Index(i, idx) => {
+            Place::Index(i, idx) | Place::IndexU(i, idx) => {
                 let q = self.place(f, i);
                 let (base, t) = deref_all(q.rd, &q.ty);
                 let (ix, _) = self.operand_val(f, idx);
@@ -890,7 +898,7 @@ impl<'a> Gen<'a> {
                 let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
                 format!("(btSite = {}, {c}({}))", self.loc, a.join(", "))
             }
-            Rvalue::CFnPtr(_) => {
+            Rvalue::CFnPtr(_) | Rvalue::CallCFn(..) => {
                 self.fail("con trỏ hàm C (FFI) không chạy được trên đích JavaScript".into());
                 "null".into()
             }
@@ -1154,6 +1162,7 @@ impl<'a> Gen<'a> {
             }
             DictLen => format!("BigInt({}.size)", v(self, 0)),
             DictContains => format!("{}.has({})", v(self, 0), v(self, 1)),
+            DictFind => format!("({}.has({}) ? 0n : -1n)", v(self, 0), v(self, 1)),
             DictInsert => format!(
                 "{}.set({}, {})",
                 v(self, 0),
@@ -1172,14 +1181,15 @@ impl<'a> Gen<'a> {
                 let c = self.clone_expr(&vt, "x");
                 format!("Array.from({}.values(), (x) => {c})", v(self, 0))
             }
-            DictRef => {
+            DictRef | DictSlot => {
                 let (d, t) = self.operand_val(f, &args[0]);
                 let Ty::Dict(kt, _) = t else {
                     self.fail("nội bộ: dict builtin trên kiểu không phải dict".into());
                     return "null".into();
                 };
                 let fk = self.fmt_expr(&kt, "x");
-                format!("d_ref({d}, {}, (x) => {fk}, {})", v(self, 1), self.loc)
+                let key = v(self, if b == DictSlot { 2 } else { 1 });
+                format!("d_ref({d}, {key}, (x) => {fk}, {})", self.loc)
             }
             DictGet | DictAt => {
                 let (d, t) = self.operand_val(f, &args[0]);

@@ -1,15 +1,3 @@
-//! Splits the single-header runtime (`runtime/dng_rt.h`) into
-//! - `decl`: what a program includes when the runtime is a precompiled library: macros, types and
-//!   `static inline` hot paths unchanged; every other top-level `static` function becomes a prototype and
-//!   every `static` variable an `extern` declaration;
-//! - `lib`: the whole header with `static` dropped from exactly those items, compiled once into `libdngrt.a`.
-//!
-//! The split is mechanical (no marker in the header): a top-level line starting with `static ` that is not
-//! `static inline` is such an item. The header must keep that formatting (`}` of a function at column 0 or
-//! on the same line, no braces split by `#if` inside a function).
-
-/// End (exclusive, byte offset in `s`) of the item starting at 0, and what it is: a function body
-/// (`Some(open)` = offset of its `{`) or a variable/prototype (`None`).
 fn item_end(s: &str) -> (usize, Option<usize>) {
     let b = s.as_bytes();
     let (mut i, mut paren, mut brace) = (0, 0i32, 0i32);
@@ -78,7 +66,6 @@ pub fn split(src: &str) -> (String, String) {
             continue;
         }
         let (end, open) = item_end(rest);
-        // the rest of the line after the item (a trailing comment) stays with it
         let end = end + rest[end..].find('\n').map_or(rest.len() - end, |n| n + 1);
         let item = &rest[..end];
         let plain = &item["static ".len()..];
@@ -89,7 +76,6 @@ pub fn split(src: &str) -> (String, String) {
                 decl.push_str(";\n");
             }
             None => {
-                // variable: `extern T name[N];` without initializer
                 let stmt = plain.split("/*").next().unwrap_or(plain).trim_end();
                 let stmt = stmt.find(" = ").map_or(stmt, |e| &stmt[..e]);
                 let stmt = stmt.trim_end_matches(';');

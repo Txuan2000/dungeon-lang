@@ -269,13 +269,13 @@ fn main():
     // `let f = fn...` is provably Send when its captures are
     ok("import std.thread
 
-fn pass(f: owned fn() -> int + Send) -> int:
+fn call_send(f: owned fn() -> int + Send) -> int:
     return f()
 
 fn main():
     let k = 4
     let f = fn(): k + 1
-    print(pass(f))
+    print(call_send(f))
 ");
 }
 

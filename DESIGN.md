@@ -21,15 +21,14 @@ Cần sửa hợp đồng (`dng-ast`, `dng-ir`, chữ ký API)? Không tự sử
 ## Phạm vi đã chốt
 
 Làm: thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp (kiểm tra bằng
-thuật toán usefulness), `if/elif/else`, `while`, `for x in list` / `for i in range(a, b)`, `break`,
-`continue`, f-string, tuple, `list[T]`, generic (đơn hình hóa), `trait` + `impl Trait for T` +
-`impl T:`, bound `[T: Ord]`, `Option`/`Result`/`?`, `inout`/`owned`, lỗi dùng sau move, `ref struct`
-(chỉ kiểm tra luật vị trí), `when os/arch` (top-level và trong thân hàm), `unsafe:` (chỉ là khối),
-`import std.fs`, tràn số panic, kiểm tra biên.
+thuật toán usefulness), `if/elif/else`, biểu thức `a if cond else b`, `while`, `for x in list` / `for i in range(a, b)`, `break`,
+`continue`, `pass`, f-string (kể cả lồng), tuple, `list[T]`, `dict[K, V]`, generic (đơn hình hóa), `trait` + `impl Trait for T` +
+`impl T:`, trait có tham số kiểu, `Option`/`Result`/`?`, `inout`/`owned`, lỗi dùng sau move, `ref struct`, `-> ref T`,
+`@unchecked`, `when os/arch`, `unsafe:`, closure thoát, `std.thread.scope` + `channel`, `async`/`await`,
+FFI C (`import c`, `ptr[T]`, `@safe`), tràn số panic, kiểm tra biên, chuỗi thô `r"..."`/`r"""..."""`.
 
-Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): lambda/closure, `thread`, `async/await`,
-`import rust/py` (giai đoạn 6), `Rc/Arc`. (Trait có tham số kiểu: xem L2b.) `@export_python` → cảnh báo bỏ qua.
-`@unchecked` → chấp nhận, chưa có tác dụng. FFI C (`import c`, `ptr[T]`, `@safe`): xem "Giai đoạn 3".
+Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust/py` (giai đoạn 6), `Rc/Arc`.
+Chi tiết các giai đoạn sau (LSP, package, async/net, Cranelift/LLVM/JS/linker) nằm ở các mục tương ứng bên dưới.
 
 ## Ngữ nghĩa
 
@@ -86,6 +85,7 @@ Gọi hàm cũng được dùng đối số có tên.
 std → lỗi chưa hỗ trợ. `std/prelude.dng` luôn được nạp: `enum Option[T]: Some(T) None` và
 `enum Result[T, E]: Ok(T) Err(E)` (thứ tự variant là hợp đồng với IR).
 `@extern("sym")` + `fn` không thân chỉ được dùng trong std → `Func::extern_c`.
+S7/S1: shim `@extern` tên `*_raw` hoặc `__*` (tin người gọi: biên `off`, NUL cuối `args`...) chỉ gọi được từ module std; mã người dùng gọi → lỗi biên dịch "hàm nội bộ của module std" (`FnDef::is_std_private`, `check.rs`), không có trong gợi ý của LSP/`dng doc`. `@extern` có tên công khai (`math.sin`, `io.write`, `time.now_ms`...) vẫn gọi được. Hàm `## @internal` thuần Dungeon chỉ ẩn khỏi tài liệu: chúng an toàn bộ nhớ nhờ kiểm tra của chính ngôn ngữ, không bị cấm. Runtime C/JS còn kiểm đối số (`dng_net_write`/`dng_tls_write` với `off`, `dng_proc_run` với `args` thiếu NUL) như lớp phòng thủ thứ hai.
 
 `std/fs.dng`:
 ```dng
@@ -164,7 +164,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 suy từ ngữ cảnh). Khóa chỉ được là kiểu nguyên, `bool`, `char`, `str` — khác → lỗi "kiểu khóa của
 dict phải là số nguyên, bool, char hoặc str". Giá trị ngữ nghĩa như list (gán = bản sao). Giữ **thứ tự
 chèn** (output tái lập). `d[k]` đọc = bản sao, khóa vắng → panic "khóa không tồn tại: <k>";
-`d[k] = v` chèn hoặc thay; `d[k] op= v` = **một** lần tra băm: IR `DictRef(&dict, key) -> &V` (con trỏ tới ô giá trị, khóa vắng panic như `DictAt`; C `dng_dref_K`, JS `d_ref`) rồi tính tại chỗ qua `Deref` (kiểm tra tràn như `x op= v`). `for k in d:` duyệt khóa theo thứ tự chèn
+`d[k] = v` chèn hoặc thay; `d[k] op= v` = **một** lần tra băm (và `if d.contains(k): ... d[k] ...` được dng-opt gộp thành một lần: xem mục dng-opt cuối tệp): IR `DictRef(&dict, key) -> &V` (con trỏ tới ô giá trị, khóa vắng panic như `DictAt`; C `dng_dref_K`, JS `d_ref`) rồi tính tại chỗ qua `Deref` (kiểm tra tràn như `x op= v`). `for k in d:` duyệt khóa theo thứ tự chèn
 (dict bị đóng băng trong vòng lặp như list). Hiển thị `{"a": 1, "b": 2}`.
 Method (thêm vào bảng đóng): `d.len() d.is_empty() d.get(k) -> Option[V] d.contains(k) d.insert(k, v)
 d.remove(k) -> Option[V] d.keys() -> list[K] d.values() -> list[V] d.clear()` (insert/remove/clear cần inout).
@@ -175,6 +175,8 @@ cho số nguyên (hex/nhị phân). Spec sai kiểu → lỗi biên dịch. Mặ
 Trong `{...}` được dùng literal chuỗi bằng dấu nháy còn lại hoặc cùng loại nháy (như Python 3.12).
 
 **Chuỗi nhiều dòng.** `"""..."""` (cũng `f"""..."""`), escape như chuỗi thường, xuống dòng giữ nguyên.
+
+**Chuỗi thô.** `r"..."` (một dòng, không chứa `"`) và `r"""..."""` (nhiều dòng): không xử lý escape, `\` là ký tự thường. `r"""` giữ xuống dòng như `"""` (CRLF thành `\n`) và kết thúc ở `"""` đầu tiên. `r` phải dính liền `"`; `r` đứng riêng vẫn là định danh. `rf"..."`/`fr"..."` báo lỗi (chưa hỗ trợ). Giá trị là `str` thường nên backend không đổi.
 
 **Trait.** Method có thân trong `trait` là method mặc định; `impl Trait for T` thiếu method đó thì
 dùng thân mặc định (kiểm tra theo từng T, `self` có kiểu T).
@@ -400,6 +402,10 @@ Gỡ hai giới hạn của phần trên. Các quy tắc "chỉ được gọi h
   `var k = 10; let f = fn(): k; k = 99; f()` cho 10). Không có lifetime. Gán/`inout`/method `inout`
   lên biến bắt vẫn là lỗi. Tham số `fn` thường (mượn) không bắt được vào closure thoát — lỗi
   ``closure được lưu lại không bắt được tham số kiểu `fn` `` (dùng `owned f: fn(..)`).
+- **Tham chiếu không thoát (S1/F14):** closure thoát (`Ty::Clo`) không được bắt biến có kiểu chứa `ref struct`
+  (xuyên tuple/enum/list/struct) hay biến `let r = f(x)` với `f -> ref T` — lỗi ``closure được lưu lại không bắt được tham chiếu``.
+  Lambda là đối số trực tiếp của tham số `fn` (mượn) bắt được thoải mái. Vì closure lồng và `async fn`/thread đều
+  dựa vào cùng điểm kiểm (bắt biến của lambda thoát), một chỗ chặn được cả trả về, lưu field/list/Option, lồng nhau, qua `await`.
 - **Gọi:** `f(x)`, `xs[i](x)`, `make()(x)`, `s.cb(x)` (field kiểu `fn`). Gọi không tiêu thụ closure.
 - **So sánh `==`/in `print(f)` / f-string** giá trị `fn` (kể cả trong `list`/tuple/Option) → lỗi.
   (Struct/enum/tuple chứa `fn` cũng bị chặn: xem "Đợt xử lý giới hạn L2b".)
@@ -595,9 +601,27 @@ nằm trong `unsafe:` như giai đoạn 3.
 - **Callback**: tham số kiểu con trỏ hàm `?*const fn (A, B) callconv(.c) R` (thẳng hoặc qua typedef như
   `AudioCallback`) → tham số kiểu `fn(A, B) -> R` của hàm `@extern` (bỏ `-> R` khi void). Kiểu trong
   callback ánh xạ như kiểu trả về (mọi con trỏ → `ptr[T]`, không bao giờ `str`/`inout`). Con trỏ hàm
-  có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct kiểu con trỏ hàm vẫn bị bỏ.
+  có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct và kết quả trả về kiểu con trỏ hàm → kiểu `cfn(A, B) -> R` (xem "Giá trị con trỏ hàm C").
 - **Lọc `only` (sửa)**: kiểu (struct/union) mà một item được giữ tham chiếu tới luôn được giữ, kể cả
   khi tên của nó chỉ có trong header hệ thống (ví dụ `FILE` → `@c_type("FILE") struct FILE` opaque).
+
+### Giá trị con trỏ hàm C: `cfn(A, B) -> R` (16/12/2026)
+
+- Kiểu mới `cfn(A, B) -> R` (bỏ `-> R` khi void): con trỏ hàm C, chỉ là địa chỉ mã (không có môi trường nên không
+  phải closure), Copy, có thể null (`f.is_null()`, không cần `unsafe`). `A`/`R` là kiểu C: số, bool, `ptr`, struct C,
+  `cfn`. Khác `fn(..)`: `fn` là closure/callback mượn, không lưu được vào struct C.
+- **Tạo** (an toàn): từ tên hàm top-level không generic có đúng chữ ký, tham số mượn, kiểu C — ở các chỗ đã biết kiểu
+  mong đợi là `cfn` (`let f: cfn(i32) -> i32 = twice`, gán, đối số, field khi dựng struct C, `return`); chưa có trong
+  phần tử của literal list/tuple (viết từng `let` rồi đưa vào). Lambda/closure/chữ ký sai →
+  lỗi ``callback C phải là tên một hàm top-level có kiểu `cfn(..)` ``. Hoặc đọc từ field struct C / kết quả hàm C.
+- **Dùng**: truyền cho tham số callback `fn(..)` của hàm C (cùng chữ ký), lưu, so null. **Gọi** `f(a, b)` /
+  `s.field(a, b)` chỉ trong `unsafe:` (con trỏ có thể null hoặc treo, như `ptr[T]`; S1/S8): lỗi ``gọi con trỏ hàm C
+  (`cfn`) phải nằm trong khối `unsafe:` ``.
+- IR: `Ty::CFn` (đã có), `Rvalue::CFnPtr` (tạo từ tên hàm), `Rvalue::CallCFn(f, args)` (gọi gián tiếp, đối số theo
+  giá trị). C: `((R(*)(A,B))f)(a,b)`; Cranelift/LLVM: wrapper `WrapOp::CallCFn`. `--target js`: lỗi như mọi FFI C.
+  Hiển thị: `ptr(0x…)`/`ptr(null)`.
+- `cfn` không `Send` (hàm C có thể phụ thuộc thread); panic trong callback Dungeon được ném lại sau khi lời gọi `cfn` trở về.
+- Chưa làm: tạo con trỏ null từ Dungeon (`null_cfn`) và so sánh `==` hai `cfn`.
 
 ### Ngôn ngữ (dng-front, dng-parse)
 
@@ -658,6 +682,38 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
 
 **Bước B (xong 04/12/2026, crate `dng-link`; giới hạn xem TIEN-DO.md):** linker ELF tĩnh tự viết cho linux-x64 (object Cranelift + object helper + musl libc.a
 + crt do zig dựng sẵn một lần, cache), thay bước link của zig; khi đó mới bật mặc định cho debug linux.
+
+## Linker PE/COFF (giai đoạn 6, MVP, crate `dng-link`, `src/pe.rs`)
+
+`link_pe_x86_64(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String>`: linker Windows x64
+tự viết, thuần (bytes vào, bytes ra), cùng đầu vào cho cùng byte. Chưa nối vào `toolchain.rs` (việc của bước tích hợp);
+mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay về zig.
+
+- **Đầu vào:** object COFF x64 (`.obj`/`.o`), archive (`.a`/`.lib`, quét tìm tham chiếu chưa định nghĩa theo thứ tự
+  dòng lệnh; chỉ mục ký hiệu dựng lại bằng cách đọc bảng ký hiệu từng member nên không cần member `/`, kể cả weak external
+  vì llvm-ar cũng lập chỉ mục chúng: `___chkstk_ms` của compiler_rt, alias `.def`), import library dạng ngắn (short import,
+  như zig/llvm-dlltool tạo: CODE/DATA, theo tên/ordinal/no-prefix/undecorate) và `ImportLib {dll, symbols}` tổng hợp
+  sẵn (mọi hàm nhập theo tên; thunk `jmp [__imp_x]` chỉ sinh khi có tham chiếu tên trần `x`, `__imp_x` thì trỏ thẳng IAT).
+  Import library dạng dài (section `.idata$*`), `.rsrc`, bigobj, `.ctors/.dtors` kiểu gcc, ADDR32 (ảnh nền > 4 GB) → `Err`.
+- **Section:** gộp theo tên trước `$` (`.text .rdata .data .bss .pdata .xdata .CRT .tls`; lạ thì theo cờ), trong nhóm sắp theo
+  tên đầy đủ (`.tls` đứng trước `.tls$x`: `_tls_start` của tlssup phải mở đầu mẫu TLS; `.CRT$XCA < XCU < XCZ`). `.bss` + COMMON nằm
+  đuôi `.data`. COMDAT: ANY/SAME_SIZE/EXACT_MATCH giữ bản đầu, LARGEST giữ bản lớn nhất, NODUPLICATES lỗi, ASSOCIATIVE theo
+  section cha. Weak external dùng alias khi không ai định nghĩa mạnh. `/alternatename:` trong `.drectve`. `.debug*` bị bỏ.
+- **Relocation:** ADDR64 (+ bảng base reloc DIR64), ADDR32NB, REL32 và REL32_1..5, SECTION, SECREL. `.pdata` sắp theo
+  BeginAddress sau khi vá (bộ unwinder tìm nhị phân); `.xdata` giữ nguyên → SEH, handler tràn ngăn xếp, unwind đúng.
+  TLS: directory (data dir 9) lấy từ `_tls_used` của mingw `tlssup`; callback `.CRT$XL*`. `__CTOR_LIST__`/`__DTOR_LIST__` là
+  bảng rỗng `{0, 0}` (chương trình dùng `.ctors` thì `Err`), `__ImageBase`/`__image_base__` do linker định nghĩa.
+- **Header:** ảnh nền 0x140000000, DllCharacteristics = `HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE`
+  (0x8160), `LARGE_ADDRESS_AWARE`, subsystem console, stack 16 MB reserve (như `-STACK:16777216` của zig: đệ quy vô hạn thành
+  panic chứ không crash). TimeDateStamp = FNV-1a của ảnh (kiểu `/Brepro`). Không có DOS stub; PE header ở 0x40.
+- **Không làm (MVP):** GC section (`/OPT:REF`; lld cũng tắt khi `-DEBUG`), debug info/PDB, DLL, `.edata`, cookie GS riêng (dùng
+  `__stack_chk_*` của thư viện), pseudo-reloc auto-import của mingw cho dữ liệu DLL không `dllimport`.
+- **Kiểm tra** (`crates/dng-link/tests/pe.rs`, cần zig đã cài; bỏ qua có thông báo nếu không): đầu vào của các test CRT lấy đúng từ
+  dòng `lld-link` mà `zig cc -v` in ra, link bằng linker này rồi chạy EXE và so stdout/stderr/mã thoát với EXE do lld link:
+  chương trình tự do chỉ dùng kernel32, mingw CRT (printf/malloc/qsort), `_Thread_local` + `CreateThread`, C sinh ra từ
+  `dng emit-c` (`tests/pe_fixtures/*.c`: 01_arithmetic, 51_thread_scope, a56_net_refused với ws2_32, ms_stack_overflow);
+  đọc header PE bằng parser riêng (DYNAMICBASE, HIGHENTROPYVA, NXCOMPAT, thư mục reloc/pdata/IAT/TLS), kích thước mẫu TLS bằng lld,
+  link hai lần cho cùng byte. Lỗi đã gặp: thứ tự `.tls` sai làm mẫu TLS ngắn → hỏng bộ nhớ chập chờn theo môi trường.
 
 ## Đợt xử lý giới hạn L1 (04/12/2026)
 
@@ -1056,7 +1112,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `"[::1]:0"`; cổng 0 = hệ điều hành chọn), `l.local_addr() -> str`, `await l.accept() -> Result[net.Stream, net.Error]`,
   `await net.connect(addr)`, `await s.read(max) -> Result[str, net.Error]` (`""` = EOF; UTF-8, byte sai thành U+FFFD,
   không cắt giữa một ký tự trừ khi `max` nhỏ hơn ký tự đó), `await s.write(data) -> Result[int, net.Error]` (ghi hết),
-  `s.close()`, `l.close()`. `net.Error`: `ConnectionRefused | AddrInUse | Closed | TimedOut | Other(str)`, `e.text()` tiếng Việt.
+  `s.close()`, `l.close()`. `net.Error`: `ConnectionRefused | AddrInUse | Closed | TimedOut | Other(str) | Tls(str)`, `e.text()` tiếng Việt.
 - `accept`/`connect`/`read`/`write` là hàm thường trả `task.Task[..]` (để `s.read(n)` không move `s`): thân là
   `return async_fn(self.fd, ..)`. Quy tắc mới của checker: `return f(..)` trong hàm thường được gọi `async fn` (chuyển
   future cho người gọi); và kết quả `task.Task` của **mọi** lời gọi hàm bị bỏ đi (`s.read(10)` đứng một mình) là lỗi.
@@ -1078,10 +1134,56 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (và `localhost`). Cuối `main` (cả khi panic) `net_shutdown()` đóng mọi socket còn mở để Node thoát.
 - Tests: `tests/run/a56_net_{echo,errors,concurrent}`, `tests/panic/a56_net_conn_panic`, `tests/fail/a56_net_*`,
   `tests/run/a56_net_refused` (cổng loopback đóng -> `ConnectionRefused`), `crates/dng/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp; và đo chi phí: 3000 vòng echo với 10 vs 2000 socket rảnh phải xấp xỉ nhau, ~150 ms mỗi bên trên Windows).
-- Nợ: không epoll/kqueue (POSIX: mỗi vòng `poll` quét mọi waiter, O(n); Windows đã O(sự kiện) bằng IOCP); DNS đồng bộ (chặn) trong C; không UDP/TLS; không
+- Nợ: không epoll/kqueue (POSIX: mỗi vòng `poll` quét mọi waiter, O(n); Windows đã O(sự kiện) bằng IOCP); DNS đồng bộ (chặn) trong C; không UDP; TLS chỉ phía khách (mục dưới); không
   timeout cho từng thao tác (dùng `task.sleep_ms` + nhóm); không `read_bytes`; socket là số hiệu HĐH trần — dùng sau
   `close` là lỗi người dùng trên C (số hiệu có thể bị tái dùng; JS báo `Closed`); `connect` chỉ thử địa chỉ đầu tiên khi
   đã bắt đầu kết nối; JS `write` không có backpressure; Windows: AFD poll là giao diện nhân không công bố (libuv/mio dùng); nếu gắn socket vào IOCP thất bại thì waiter treo (chưa kiểm).
+
+### TLS (std.net)
+- API: `await net.tls_connect(addr, server_name) -> Result[net.TlsStream, net.Error]` và `await net.tls_connect_ca(addr, server_name, ca_pem)`.
+  Cả hai: kết nối TCP (đường `connect_addr` cũ) rồi bắt tay TLS 1.2+ với SNI = `server_name`; chứng chỉ máy chủ phải
+  được tin cậy **và** khớp tên `server_name`. `tls_connect` tin kho chứng chỉ của hệ điều hành; `tls_connect_ca` chỉ tin
+  các CA trong chuỗi PEM (nhiều khối `CERTIFICATE` được; dùng cho CA riêng và test offline), vẫn kiểm tên. Không có chế độ
+  "bỏ qua kiểm tra": chứng chỉ sai là `Err`. `TlsStream` có `read(max)`, `write(data)`, `close()` cùng nghĩa với `Stream`
+  (UTF-8, `""` = hết luồng, `read` không cắt giữa một ký tự kể cả khi ký tự nằm vắt qua hai bản ghi TLS; `close` gửi
+  close_notify cố gắng hết sức rồi đóng socket).
+- Lỗi: thêm biến thể `net.Error.Tls(str)` (mã trả về 6 trong C). Đã grep mọi `.dng` (tests/, examples/, std): không chỗ nào
+  `match` đầy đủ trên `net.Error` ngoài `Error.text()` trong `net.dng` (đã thêm nhánh), nên thêm biến thể không làm vỡ gì.
+  Lỗi TCP trong lúc bắt tay (reset, ...) vẫn là biến thể TCP tương ứng; lỗi bắt tay/chứng chỉ/tên là `Tls(lý do tiếng Việt)`.
+- Cùng mô hình với TCP: máy trạng thái TLS nằm trong C (`dng_tls_*`), vòng lặp nằm trong Dungeon. `dng_tls_handshake` /
+  `read` / `write` trả 0, 10 (đợi đọc được), 11 (đợi ghi được) hoặc mã lỗi; `net.dng` `await dng_net_wait(fd, 0|1)` tương ứng,
+  nên bắt tay, đọc, ghi đều nhường cho task khác (test chạy 6 client đồng thời trong một chương trình). Trạng thái TLS của một
+  stream nằm trong bảng của runtime theo số hiệu socket (tra tuyến tính; đủ cho ít stream, đổi sang map khi cần hàng trăm).
+- **Windows: Schannel (SSPI)**. `AcquireCredentialsHandleW` với `SCH_CREDENTIALS` (Windows 10 1809+, có TLS 1.3), tự rơi về
+  `SCHANNEL_CRED` chỉ TLS 1.2 trên bản cũ hơn; tắt SSL2/3, TLS 1.0/1.1; `SCH_USE_STRONG_CRYPTO`; không dùng chứng chỉ máy khách
+  mặc định. Bắt tay là vòng `InitializeSecurityContextW` (xử lý `SEC_I_CONTINUE_NEEDED`, `SEC_E_INCOMPLETE_MESSAGE`, dữ liệu
+  `SECBUFFER_EXTRA` còn thừa sau bắt tay). Dữ liệu: `EncryptMessage` mỗi lần một bản ghi (<= `cbMaximumMessage`), `DecryptMessage`
+  với bộ đệm đọc dở; `SEC_I_CONTEXT_EXPIRED` (close_notify) = hết luồng; `SEC_I_RENEGOTIATE` (TLS 1.3: ticket/key update; TLS
+  1.2: thương lượng lại) được xử lý bằng cách đưa phần `EXTRA` qua lại vòng bắt tay.
+- **Kiểm tra chứng chỉ do runtime tự làm** (cờ `SCH_CRED_MANUAL_CRED_VALIDATION`), cả hai API cùng một đường: lấy chứng chỉ máy
+  chủ (`SECPKG_ATTR_REMOTE_CERT_CONTEXT`), dựng chuỗi bằng `CertGetCertificateChain` (engine mặc định = kho OS; với
+  `tls_connect_ca` là engine riêng có `hExclusiveRoot` chứa đúng các CA được đưa), rồi `CertVerifyCertificateChainPolicy(
+  CERT_CHAIN_POLICY_SSL)` với `pwszServerName` = `server_name`, `AUTHTYPE_SERVER`, EKU serverAuth. Kiểm tra xong mới trả
+  `Ok`, trước khi gửi byte ứng dụng nào. **Thu hồi chứng chỉ: không kiểm tra** (CRL/OCSP tải qua mạng đồng bộ sẽ chặn cả vòng sự
+  kiện; đã chọn "không" thay vì chặn); tải chứng chỉ trung gian qua AIA chỉ dùng cache (máy chủ phải gửi đủ chuỗi, như
+  phần lớn máy chủ thật). Nâng cấp: tải bất đồng bộ.
+- `secur32.dll`/`crypt32.dll` nạp **khi dùng TLS lần đầu** (`LoadLibraryExA`, chỉ System32, con trỏ hàm), không link tĩnh:
+  backend C không loại mã chết, nên phụ thuộc link sẽ đè lên mọi chương trình `std.net` (thêm hai DLL lúc khởi động và
+  `-lsecur32 -lcrypt32` ở cả linker riêng lẫn zig). Hệ quả: không đổi gì ở `toolchain.rs`; linker PE riêng đã được thử link
+  tĩnh hai thư viện này (zig tạo import lib từ `.def`) và chạy được nếu sau này cần.
+- **POSIX (Linux/macOS, backend C) và wasm: chưa hỗ trợ**: các hàm biên dịch được và trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng
+  này"))` (không có thư viện TLS trong toolchain; nợ ghi trong TIEN-DO.md, hướng đi: nhúng một bản TLS client nhỏ hoặc nạp
+  `libssl`/Security.framework).
+- JS: `tls.connect({socket, servername, ca, minVersion: "TLSv1.2"})` của Node bọc socket TCP đã kết nối (cùng hợp đồng 0/10);
+  Node tự kiểm chuỗi và tên (`rejectUnauthorized`), lỗi thành `Tls(thông báo của Node)`. Kho tin cậy của `tls_connect` là kho CA
+  gói sẵn của Node (không phải kho OS). `read` giữ lại một ký tự dở đến khi đủ byte.
+- Chưa có: TLS phía máy chủ, chứng chỉ máy khách (máy chủ đòi thì bắt tay tiếp tục không có chứng chỉ), ALPN (không HTTP/2), tái dùng
+  phiên, kiểm tra thu hồi, timeout bắt tay, phát hiện cắt cụt khi đối tác đóng TCP không gửi close_notify (đọc là hết luồng bình thường),
+  chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
+- Tests: `crates/dng/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
+  `dng`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
+  không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DNG_TEST_LIVE_TLS=1`.
+  Ví dụ `examples/https_get.dng`.
 
 ### Thread và async (an toàn executor)
 - **`await rx.recv()`** (`rx: thread.Receiver[T]`) treo task tới khi có một giá trị; `rx` không bị tiêu thụ (await giữ một bản
@@ -1186,46 +1288,188 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dng,py}` (100k panic, debug + release, đếm bằng
   `_dng_live_allocs()` do `DNG_ALLOC_CHECK=1 dng build --python` thêm vào module; chỉ để test).
 
-## Runtime dựng sẵn cho windows-x64 (giai đoạn 6, MVP bước 1)
+## Runtime tách riêng cho debug windows-x64 (23/12/2026)
 
-Trước đây mọi build C (và "đơn vị helper" của Cranelift) biên dịch lại cả `dng_rt.h` (~3000 dòng) cùng chương trình.
-Với **windows-x64** (chỉ target này; mọi target khác giữ nguyên đường cũ) runtime giờ được biên dịch **một lần** thành
-thư viện tĩnh rồi link vào chương trình.
+- `dng_cgen::emit_helper_unit_split` trả đơn vị helper (chỉ có khai báo runtime + `static inline`) và mã nguồn runtime.
+  `rtsplit` tách cơ học: mỗi mục ở cột 0 bắt đầu bằng `static ` mà không phải `static inline ` thành prototype/`extern` trong
+  helper và mất `static` trong runtime. Header phải giữ cách viết đó: `}` của hàm ở cột 0 hoặc cùng dòng, không để `#if`
+  chia đôi ngoặc trong thân hàm.
+- `link_clif` biên dịch runtime một lần cho mỗi tổ hợp `#define DNG_*` (khóa cache = nội dung + cờ biên dịch), rồi link như
+  một object thường; `-ffunction-sections` để linker PE bỏ phần không dùng.
+- Đo (`33_dungeon_sim`, thêm một struct mới mỗi lần, trung vị 20 lần xen kẽ, máy đang tải): 502 → 474 ms và 442 → 423 ms.
+  Chỉ sửa thân hàm thì không đổi (helper đã có cache). Release và các target khác không dùng đường này.
 
-### Cách tách (`crates/dng-cgen/src/rtsplit.rs`, cơ học, không đánh dấu trong header)
-- Mỗi dòng ở cột 0 bắt đầu bằng `static ` mà không phải `static inline ` là một "mục": hàm → trong bản *khai báo* chỉ còn
-  prototype (không `static`), biến (kể cả `_Thread_local`) → `extern T x;`. Trong bản *thư viện* chỉ bỏ `static`.
-- Ở lại trong header của chương trình (nên nhanh như cũ, release không chậm đi): macro, kiểu, mọi `static inline`
-  (số học có kiểm tra `DNG_INT_OPS`, `dng_str_eq`, …) và macro `DNG_FR_ENTER`, `DNG_BT_*`, `DNG_COUNT` truy cập biến TLS `extern`.
-- Per-program vẫn là: helper theo kiểu (list/dict/array/adt), thân hàm, `main`, glue, `#include` header C của `import c`.
-- `emit_c_split` / `emit_helper_unit_split` sinh đơn vị bắt đầu bằng `#define DNG_RT_SPLIT 1` rồi các dòng `#define DNG_*`
-  (`DNG_WINDOWS_H`, `DNG_THREADS`, `DNG_NET`, `DNG_BT`, `DNG_CUSTOM_SJLJ`) = **biến thể** của thư viện (`rt_flags`);
-  `rt_lib_source(flags)` = các define đó + `#define DNG_RT_LIB 1` + bản thư viện. `dng emit-c` và `--python` vẫn in/ dùng runtime đầy đủ.
+## Backend LLVM IR (giai đoạn 6, MVP mục 3, 07/12/2026)
 
-### Cache và tái lập (N2/N3)
-- Không nhúng trong `dng` (build.rs cần zig lúc `cargo build`, không có sẵn khi chưa tải): **dựng khi dùng lần đầu**, cache ở
-  `~/.dng/cache/rt/<zig>-x86_64-windows-gnu-<release|debug|debug-nosan>-<hash16>/libdngrt.a`; hash = cờ biên dịch + toàn bộ
-  mã nguồn thư viện, nên sửa runtime không bao giờ dùng nhầm bản cũ. `debug` = có UBSan như C debug cũ (build C),
-  `debug-nosan` = cho helper unit của Cranelift (vốn `-fno-sanitize=undefined`), `release` = `-O3`.
-- Biên dịch bằng `zig cc -c` trong thư mục làm việc (WorkDir, tên tương đối `rt.c`), `-g0` (không DWARF/comp_dir), rồi
-  `zig ar rcsD` (D = xác định). Test `rt_lib_is_reproducible` (toolchain.rs): hai thư mục khác nhau → cùng byte.
-- Build đồng thời: giữ khóa như `WorkDir`; bản dựng song song ghi ra tên tạm rồi `rename`.
+Mục tiêu: build `--release` nhanh bằng LLVM mà không dựng LLVM riêng. Crate `dng-llvm`
+(`compile(&Program) -> Compiled { ir, wraps }`), cờ ẩn `dng build|run --release --backend llvm`, chỉ
+target windows-x64 (target khác và `--backend c` giữ đường C; mặc định release chưa đổi).
 
-### Hợp đồng cho linker riêng (dng-link)
-- File: `libdngrt.a` = archive COFF (định dạng `ar` chuẩn, có symbol table) chứa **đúng một** object `dngrt.o`
-  (COFF x86_64, `-ffunction-sections -fdata-sections`: mỗi hàm/biến một section COMDAT, linker nên gc theo section;
-  zig link dùng `-Wl,--gc-sections`).
-- Link order: object chương trình (`main.o` hoặc `user.o` + helper `.o`), object c-deps, rồi `libdngrt.a`, rồi thư viện
-  hệ thống (mặc định của `zig cc` mingw: kernel32, ntdll, … và libc mingw; thêm `ws2_32` nếu có `#define DNG_NET 1`). Symbol: mọi hàm/biến `dng_*` không-static của runtime (ví dụ `dng_rt_init`, `dng_rt_exit`, `dng_panic_*`,
-  `dng_str_*`, `dng_sb_*`, biến TLS `dng_fr_top`, `dng_cb_jmp`, `dng_loc_p`, …); TLS dùng section `.tls` (cần TLS directory).
-  Backend Cranelift: `dng_sj_set`/`dng_sj_long` do helper unit định nghĩa (asm), thư viện chỉ tham chiếu.
+- **Cùng khuôn với Cranelift**: lấy IR đã tối ưu + hạ async, sinh LLVM IR dạng chữ cho *thân hàm người dùng*;
+  mọi thứ phức tạp (chuỗi, list, dict, kênh, async runtime, closure drop/clone, format, panic) ở *đơn vị
+  helper* C (`dng_cgen::emit_helper_unit_release` = như `emit_helper_unit` nhưng không có backtrace, vì build
+  release C không có) và được gọi qua đúng các wrapper `dng_w_*` của Cranelift. Layout struct/enum/list… dùng
+  `Layouts` chung (C ABI, có `_Static_assert` trong helper). Quy ước gọi giữa hàm người dùng y hệt Cranelift:
+  vô hướng theo giá trị, aggregate theo con trỏ tới bản sao của callee, kết quả aggregate qua con trỏ ẩn.
+- **Tự làm trong IR**: số học có kiểm tra tràn (`llvm.{s,u}{add,sub,mul}.with.overflow` + nhánh lạnh gọi
+  `dng_w_panic_overflow` kèm chuỗi vị trí tĩnh), `/ % << >>`, ép kiểu có kiểm tra, so sánh, điều khiển luồng
+  (`br`/`switch`), local (mọi local là `alloca` ở entry; `mem2reg`/SROA đưa vô hướng vào thanh ghi), truy cập
+  field/variant theo offset, chỉ số list/mảng có kiểm tra biên, gọi hàm, closure (stub `void(env, ret, argv)`).
+  Hàm người dùng là `internal` nên LLVM inline được; thuộc tính `sspstrong` thay cho `-fstack-protector-strong`
+  mà đường C nhận từ cờ hardening.
+- **Phạm vi / quay về C**: kiểm tra tập con dùng chung với Cranelift (`dng_clif::supported`: chế độ python,
+  struct C opaque theo giá trị, hàm C variadic nhận closure, callback C giữ giá trị sở hữu) + chế độ test.
+  Quay về C in một dòng `ghi chú: backend llvm chưa hỗ trợ (lý do), dùng backend C`.
+- **Tự làm thêm cho tốc độ**: `ListLen`/`StrLen` (đọc `len`), nhánh nhanh của `ListPush` (`len < cap`; tăng
+  dung lượng vẫn qua wrapper), `FloatSqrt/Abs`, `IntAbs`, `CharIsDigit`, `PtrIsNull`; metadata `!tbaa` cho
+  vô hướng theo kiểu LLVM và cho header list/str (`len`/`data`) để LLVM đưa chúng ra khỏi vòng lặp (tắt khi
+  chương trình có union C, vì union đọc một vùng nhớ bằng nhiều kiểu).
+- **Toolchain** (`toolchain::link_llvm`): `zig cc -O3 -flto -c x.ll` (zig nhận `.ll`) và helper `zig cc -O3 -flto -c`
+  ra object bitcode, cache theo nội dung trong `~/.dng/cache/llvm/`; zig link *không* kèm `-flto` (kèm thì zig
+  dựng libc bằng LTO và lỗi `undefined symbol fdiml`), lld tự chạy LTO trên các object bitcode nên wrapper của
+  helper được inline vào mã người dùng như một translation unit của đường C. Không LTO thì dictcount chậm hơn C
+  ~30% (mỗi wrapper là một lời gọi không inline, struct list thoát địa chỉ nên không vào thanh ghi).
+- **Kiểm tra**: `crates/dng/tests/llvm_diff.rs` chạy `tests/run` + `tests/panic` bằng `--release --backend c`
+  và `--release --backend llvm`, so stdout/stderr/mã thoát từng byte; ngưỡng `MAX_FALLBACKS`. Đo tốc độ:
+  `BACKEND=llvm bash bench/run.sh` (so với `BACKEND=c`).
+- **Giới hạn**: chỉ windows-x64; thời gian link dài hơn đường C một chút (LTO toàn chương trình); object
+  helper là bitcode nên thư viện runtime dựng sẵn (nếu có) cũng phải có bản bitcode để inline; mỗi biểu thức tạm
+  có một `alloca` riêng nên khung stack của hàm lớn có thể to hơn bản C.
 
-### Tối ưu và đo (windows-x64, máy tải nhiều nên nhiễu ±10%)
-- Đường cấp phát (`dng_alloc/realloc/free/grow`, `dng_sb_reserve/finish`) là `static inline` khi có `DNG_RT_SPLIT` (macro `DNG_HOT`): nếu
-  để thành lời gọi ngoài, `&list->cap` "thoát" và LLVM không còn giữ list trong thanh ghi (bench `sieve` chậm 15%); các target khác
-  vẫn `static` như cũ.
-- Thời gian `zig cc` (compile + link, min của 5 lần): `33_dungeon_sim --release` 325 → 217 ms; chương trình nhỏ và build debug
-  (UBSan runtime) gần như không đổi (~190 ms, chủ yếu là khởi động zig + link), vì clang vốn đã bỏ các hàm `static` không dùng.
-  Lần đầu mỗi biến thể thư viện tốn thêm ~2-3 s (một lần cho mỗi máy).
-- `bench/run.sh` 3 lần trước/sau (ms): dictcount 118/113, fib 442/438 (đo lại sau `DNG_HOT`: 445/485, thân hàm `fib` y hệt,
-  chênh do căn chỉnh/vị trí code trong exe), nbody 117/119, sieve 87/85, strbuild 55/56.
+### Ráp đợt 2 (07/12/2026): mặc định trên windows-x64
+- **Release mặc định = LLVM** (`dng build|run --release` không có `--backend`): `try_llvm` chạy khi không `--backend c`/`clif`
+  và không `--python`; ngoài tập con (hoặc `dng emit-c`) in một dòng ghi chú rồi dùng C. Target khác windows-x64:
+  vẫn C, không ghi chú (chỉ `--backend llvm` tường minh mới báo). `import c`/`[c-deps]` vẫn đi đường LLVM (helper
+  `#include` header, object c-dep đưa vào lệnh link zig); header lệch layout → lùi về C như clif. `dng test` luôn là
+  build debug (không có `--release`).
+- **Link debug bằng linker riêng** (`toolchain::own_link_pe`): `link_clif` trên windows-x64 link object người dùng +
+  helper đã cache + các mảnh mingw CRT bằng `dng_link::link_pe_x86_64`. Các input CRT (crt2.obj, libmingw32/zigc/
+  compiler_rt, các `api-ms-win-crt-*.lib`, kernel32...) học một lần từ `zig cc -v` (dòng `lld-link`) rồi chép vào
+  `~/.dng/cache/clif/crtw-<zig>-{plain,net}/` (biến thể `net` thêm `-lws2_32`). Lỗi linker (input không hỗ trợ,
+  `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
+  zig để link` và link bằng zig. Kiểm tra: `tests/pe_link_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
+  so với đường C).
+- **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `[c-deps]` objects, không `libs`): helper C vẫn
+  biên dịch ra bitcode (`-flto`, cache theo nội dung); module `.ll` của người dùng biên dịch lại với
+  `-Xclang -mlink-builtin-bitcode -Xclang <helper bitcode>` (không `-flto`, có `-ffunction-sections -fdata-sections`)
+  nên cả hai thành MỘT module: clang chỉ kéo vào và internalize phần helper mà module người dùng dùng tới, rồi `-O3`
+  tối ưu chung (wrapper vẫn inline như LTO, phần còn lại của helper bị globaldce) và ra MỘT object COFF native, cache
+  theo nội dung + tên helper trong `~/.dng/cache/llvm/`. Vì `-mlink-builtin-bitcode` bỏ cái không ai tham chiếu,
+  `main` nằm trong module người dùng (forwarder gọi `dng_helper_main` của helper release; bản debug/clif vẫn là `main`).
+  Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
+  trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
+  từng byte giữa hai thư mục làm việc (`pe_link_diff.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
+  `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+- **Gom section không dùng** (`dng-link`, `gc_sections`, như `--gc-sections` của lld; áp dụng cho cả link debug):
+  đánh dấu từ entry, `_tls_used`, mọi `.CRT$*`/`.tls*`; section COMDAT liên kết và `.pdata$f` của đúng một hàm sống/chết
+  theo hàm (không bao giờ giữ hàm sống); import chỉ mã chết dùng thì bỏ. Không có bước này archive CRT (compiler_rt kéo
+  cả 154 KB) làm exe release 220 KB; có thì hello 13 KB, dictcount 17 KB, net echo 97 KB (zig/lld: 74/78/165 KB, vì zig
+  không gom `.pdata`/`.xdata` của hàm chết). Giới hạn thật: độ mịn là section, object build không có
+  `-ffunction-sections` hoặc `.pdata` gộp nhiều hàm (crt2.obj) giữ nguyên cả cục; chưa tách entry `.pdata`.
+  Hàm người dùng nay `align 64` (xem "Căn hàm"): với `align 32` fib chậm ~9% vì hàm rơi vào vị trí 32 mod 64.
+
+
+### Căn hàm (07/12/2026)
+- Hàm người dùng sinh `define ... align 32` (mặc định IR là 16). `bench/fib` (chỉ call/ret) chậm hơn đường C ~7-10% (min-of-15: 476 vs 437 ms) dù mã máy gần như y hệt; nguyên nhân là vị trí hàm so với cửa sổ nạp lệnh, không phải chất lượng codegen. `align 32` và `align 64` đều đưa fib về ngang C (434/435 vs 437 ms), dictcount/sieve/nbody/strbuild không đổi (trong nhiễu). Đây là tinh chỉnh bố cục đo được, không phải bảo đảm: một thay đổi codegen khác có thể làm lệch lại. Sau khi release link bằng linker riêng (ráp đợt 2) fib với `align 32` chậm lại 478 vs 437 ms (vị trí hàm đổi), `align 64` đưa về 434; hiện dùng `align 64`.
+
+## Giai đoạn 6 (MVP 5): LSP formatting + code action, `dng add` gói Dungeon
+
+- **LSP `textDocument/formatting`:** cả tài liệu, qua `dng_fmt::format` (cùng ngữ nghĩa `dng fmt`); file không parse
+  được hoặc không đổi → không có edit. Extension VS Code bật `editor.formatOnSave` mặc định cho `[dungeon]`.
+- **LSP `textDocument/codeAction`** (`crates/dng/src/lsp/actions.rs`, quickfix gắn với diagnostic, khớp đúng
+  câu chữ của check.rs): (a) `kiểu không khớp: cần `W`, nhận `G`` với cả hai là kiểu số → thêm `.to_W()` (bọc
+  ngoặc nếu biểu thức ghép), chỉ khi method tồn tại trong bảng cast của check.rs (không có `to_f64`); (b) hàm
+  C gọi ngoài `unsafe:` → bọc câu lệnh trong `unsafe:`; hàm `unsafe:` không `@safe` → thêm `@safe` trước `fn`
+  (nếu định nghĩa nằm trong file này) hoặc bọc `unsafe:`; (c) `tên `x` chưa xác định` với `x` là module std →
+  chèn `import std.x` sau import cuối. Giới hạn: bọc `unsafe:` chỉ cho câu lệnh một dòng, không phải `let`/`var`
+  (biến sẽ ra khỏi phạm vi).
+- **`dng add`** (`crates/dng/src/add.rs`): `dng add @chủ/tên[@yêu-cầu]` (mặc định `^X.Y` của bản mới nhất chưa
+  yanked), `dng add tên --path DIR`, `dng add tên --git URL --tag T`, `--index URL`. Chèn đúng một dòng vào
+  `[deps]` (tạo bảng nếu thiếu; giữ nguyên comment, thứ tự, CRLF), giải bằng `pkg::resolve_with(Unlock::One)`
+  (bản mới nhất thỏa yêu cầu, không chạy build script) rồi mới ghi dng.toml; trùng tên → từ chối. Tên không
+  `@` và không cờ vẫn là danh mục C dep (`raylib`, `sqlite`).
+
+## dng-opt: gộp tra dict, bỏ kiểm tra thừa trong vòng `range` (giai đoạn 6, MVP mục 4, 07/12/2026)
+
+Module `crates/dng-opt/src/fuse.rs`, chạy trong vòng lặp điểm bất động của `optimize`; ba bộ đếm mới trong `Stats`
+(`dict_fused`, `counter_unchecked`, `index_unchecked`). Nền chung là `Env`: đánh số giá trị ký hiệu trên mã thẳng
+(gán local thuần, `Ref(Local)`, `ListLen`, sao chép). Mọi câu lệnh khác (gọi hàm, ghi qua place, `Drop`, khối lồng)
+xoá sạch hiểu biết, nên một "sự kiện" chỉ dùng được khi mọi câu lệnh giữa hai điểm là gán local thuần. Local bị lấy
+địa chỉ hoặc có phép chiếu không được theo dõi (`Unk`, không bằng gì cả).
+
+- **Gộp tra dict.** `c = DictContains(d, k); if c: ... s = DictRef|DictAt(d, k)` (trong nhánh đúng, chỉ có gán local
+  thuần ở giữa, `d` và `k` cùng giá trị ở hai điểm) thành `t = DictFind(d, k); c = t >= 0` và `DictSlot(d, t, k)`:
+  một lần băm. Hai builtin IR mới, chỉ dng-opt tạo: `DictFind(&dict, key) -> int` (chỉ số ô, -1 nếu vắng; C
+  `dng_dfind_K`) và `DictSlot(&dict, int, key) -> &V` (con trỏ tới ô, không tra, không panic; C `&d->vals[i]`).
+  `DictAt` thành `DictSlot` + đọc `Use(Copy(*p))`/`Clone(*p)`. JS (Map không có chỉ số): `DictFind` = `has ? 0n : -1n`,
+  `DictSlot` = `d_ref` như `DictRef` (nên không nhanh hơn, vẫn đúng). Đúng vì không có insert/remove/clear/gán `d`
+  giữa hai điểm nên ô tìm được còn nguyên, và khoá có mặt (nhánh đúng của `contains`) nên `DictRef` không thể panic.
+  Backend Cranelift/LLVM không cần mã riêng: builtin đi qua wrapper C chung.
+- **Bỏ kiểm tra tràn của biến đếm.** Vòng `for i in range(..)` lowered thành `c < e; if: else break` rồi `c = c + 1`.
+  Nếu `c` là local thuần, ghi duy nhất của `c` trong thân là phép cộng 1 ở mức trên cùng, thì sau `c < e` phép
+  cộng không thể tràn: đổi `Add` thành `WrapAdd`.
+- **Bỏ kiểm tra chỉ số.** Thêm `Place::IndexU` (như `Index` nhưng backend không kiểm tra; chỉ dng-opt tạo). Dùng khi:
+  `c` bắt đầu từ hằng >= 0; `e` bằng `ListLen` của list `xs` lấy ngay trước vòng (không câu lệnh nào chen giữa
+  ngoài gán thuần), `e` không bị ghi trong thân; trong thân `xs` chỉ được đánh chỉ số hoặc đo `ListLen` (không gán,
+  không mượn, không move/clone/drop; mọi bí danh `Ref(xs)` chỉ là đối số đầu của builtin, và trong thân chỉ của
+  `ListLen`), nên độ dài cố định; chỉ số là giá trị `c` ngay sau phép so sánh (trước `c + 1`). Khi đó
+  `0 <= c < len`. `xs[i + 1]`, `range(3)`, list khác, thân có `push/pop/gán xs` đều giữ kiểm tra (panic y nguyên).
+  Hỗ trợ `xs` là list local và tham số `&list`.
+- Kiểm: `crates/dng-opt/tests/fuse.rs` (hình dạng được bỏ / được giữ), `tests/run/p6_perf_fusion`,
+  `tests/panic/p6_*` (panic còn nguyên chữ + vị trí), corpus `dng-opt` và `clif_diff`/`llvm_diff` (0 khác biệt).
+
+## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)
+
+`bench/dictcount` (3M lần tra/tăng, ~100k khoá `dict[int, int]`) chậm hơn bản C viết tay ~1.5x dù dng-opt đã gộp
+`contains` + truy cập thành một lần tra (xác nhận trên C sinh ra: một `dng_dfind` mỗi vòng, không còn `dng_dref`).
+Đo tách nguyên nhân (khoá ít 1003 thì ngang C; nhiều khoá thì chậm dần) cho thấy không phải chi phí tính toán, kiểm tra
+tràn hay bố cục `keys`/`vals`: thử AoS `{key,val}` và bảng "slot nội tuyến" (khoá+giá trị trong bảng, thứ tự qua mảng
+`order`) đều không nhanh hơn. Thủ phạm là **gom cụm của thăm dò tuyến tính**: `dng_hash_int` là nhân hằng Fibonacci,
+nhưng chỉ số bảng lấy `(hash >> 32) & mask` (bit giữa, nhân hằng cho bit giữa kém ngẫu nhiên), nên chuỗi thăm dò dài.
+Sửa (`dng_dfind_*`/`dng_dslot_*` trong `dng-cgen`): chỉ số = `hash >> (64 - log2(icap))` (bit cao, như bản C), thẻ
+lọc 32 bit = 32 bit thấp của hash (với khoá int 32 bit nhân hằng lẻ là song ánh nên thẻ phân biệt hoàn toàn; khoá `str`
+đã qua trộn splitmix). Ngữ nghĩa, thứ tự chèn, xoá, panic, seed không đổi; chỉ đổi cách chọn bit.
+
+Đo xen kẽ (min của 15, windows-x64, máy dùng chung nên chỉ so trong cùng vòng lặp; ms, cũ -> mới, C viết tay):
+
+| bench | LLVM cũ | LLVM mới | C viết tay | mới/C |
+|---|---|---|---|---|
+| dictcount | 100 | 72 | 62 | 1.16 |
+| dictcount (`--backend c`) | 95 | 72 | 61 | 1.18 |
+| fib | 438 | 437 | 303 | 1.44 (không đổi; không dùng dict) |
+| sieve | 81 | 82 | 71 | 1.15 (không đổi) |
+| nbody | 112 | 112 | 111 | 1.01 |
+| strbuild | 55 | 54 | 51 | 1.06 |
+
+dictcount: 1.6x -> 1.16x, đạt mục tiêu <= 1.3x. Phần dư còn lại là chuỗi tải phụ thuộc `idx -> keys/vals` (thiết kế
+thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không có.
+
+## N5: "ngang C/Rust" — định nghĩa, đo, nguyên nhân (07/12/2026)
+
+`bench/run.sh` build mỗi `bench/<tên>.dng` cùng bản C (`<tên>.c`, `zig cc -O3`, không kiểm tràn/biên), bản Rust
+an toàn idiomatic (`<tên>.rs`, `rustc -C opt-level=3`) và bản Rust `-C overflow-checks=on`; chạy xen kẽ, lấy min
+của `RUNS`, so từng byte stdout. Cột: `dungeon_ms c_ms ratio output rust_ms rust_x rustov_ms rustov_x`.
+
+**Mục tiêu "ngang"** (cho mọi bench): (1) Dungeon <= 1.2x Rust có kiểm tràn: đây là phép so công bằng vì release
+Dungeon luôn kiểm tràn (S3) và kiểm biên (S2), Rust-ov là đối thủ an toàn tương đương; (2) Dungeon <= 1.5x C viết tay,
+trần của chi phí kiểm tra bắt buộc, vì C không có kiểm tra nào (không đo được phần "an toàn" riêng, chỉ chặn
+trên). Lý do 1.2/1.5: máy chia sẻ nhiễu ~10% và bố cục mã đổi fib +-8% (xem "Căn hàm").
+
+Kết quả (min-of-15 xen kẽ, ms, nền `dee4cc8`):
+
+| bench | Dungeon | C | Rust | Rust+ov | /C | /Rust | /Rust+ov |
+|---|---|---|---|---|---|---|---|
+| fib | 466 | 337 | 353 | 524 | 1.38 | 1.32 | 0.89 |
+| dictcount | 78 | 65 | 114 | 114 | 1.20 | 0.68 | 0.68 |
+| sieve | 99 | 84 | 101 | 103 | 1.18 | 0.98 | 0.96 |
+| nbody | 122 | 120 | 123 | 125 | 1.02 | 0.99 | 0.98 |
+| strbuild | 53 | 52 | 52 | 52 | 1.02 | 1.02 | 1.02 |
+
+Cả năm đạt cả hai ngưỡng. dictcount của Rust dùng `HashMap` mặc định (SipHash) nên chậm hơn; đó là Rust idiomatic,
+không phải so sánh thuật toán băm.
+
+**fib là ngoại lệ so với C (1.38-1.45x), nguyên nhân không nằm ở codegen**: không có kiểm tràn LLVM biến một trong hai
+lời gọi đệ quy thành vòng lặp (Rust không ov: 353, C: 337). Phép cộng `fib(n-1) + fib(n-2)` có kiểm tràn thì không
+chuyển được. Đối chứng cùng máy, cùng vòng: C viết tay thêm `__builtin_add_overflow` 535 ms, Rust-ov 493-524 ms,
+Dungeon 437-471 ms. `n-1`, `n-2` đã được LLVM chứng minh không tràn (n >= 2). Bỏ kiểm cộng là bỏ S3, nên không sửa;
+`@unchecked` không dùng trong bench.

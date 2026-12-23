@@ -2,9 +2,10 @@
 //! program arguments (UTF-8, quoting), exit codes, piped stdin, and fs operations on non-ASCII
 //! paths in a temp dir. The native backends are skipped without zig, JS without node.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 fn zig_installed() -> bool {
     #[allow(deprecated)]
@@ -165,6 +166,58 @@ fn main():
         assert!(work.join("con-đường").is_dir(), "{b}");
         assert!(!work.join("con-đường/ư").exists(), "{b}");
         assert!(!work.join("đổi-tên.txt").exists(), "{b}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn io_flush_unblocks_stdio_pipe() {
+    let dir = temp("flush");
+    let file = dir.join("rpc.dng");
+    std::fs::write(
+        &file,
+        "import std.io\n\nfn main():\n    io.write(\"ready\\n\")\n    io.flush()\n    match io.read_line():\n        Some(line) => print(f\"got:{line}\")\n        None => print(\"eof\")\n",
+    )
+    .unwrap();
+    for b in backends() {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dng"));
+        c.arg("run");
+        if b == "js" {
+            c.args(["--target", "js"]);
+        } else {
+            c.args(["--backend", b]);
+        }
+        c.arg(&file);
+        let mut child = c
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run dng");
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(stdout);
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            let _ = tx.send((line, r));
+        });
+        let (first, mut reader) = rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|e| {
+                let _ = child.kill();
+                panic!("{b}: timed out waiting for flushed line before stdin: {e}");
+            });
+        assert_eq!(first.replace("\r\n", "\n"), "ready\n", "{b}");
+        stdin.write_all(b"ping\n").unwrap();
+        stdin.flush().unwrap();
+        drop(stdin);
+        let mut second = String::new();
+        reader.read_line(&mut second).unwrap();
+        let st = child.wait().unwrap();
+        assert_eq!(second.replace("\r\n", "\n"), "got:ping\n", "{b}");
+        assert_eq!(st.code(), Some(0), "{b}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -46,8 +46,8 @@ pub struct Token {
 
 const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while", "break",
-    "continue", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout", "owned",
-    "ref", "async", "await", "and", "or", "not", "true", "false",
+    "continue", "pass", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout",
+    "owned", "ref", "async", "await", "and", "or", "not", "true", "false",
 ];
 
 // Longest first. `{ } ; !` are not Dungeon syntax; they are lexed so the parser can explain.
@@ -77,7 +77,7 @@ struct Lexer<'a> {
     lambda_depth: Option<usize>,
 }
 
-/// Lex `src[lo..hi]` (offsets stay absolute). `in_brackets` starts in bracket mode
+/// Lex `src[lo..hi]` (offsets stay absolute; a UTF-8 BOM at offset 0, as Notepad writes, is skipped). `in_brackets` starts in bracket mode
 /// (no NEWLINE/INDENT), used for f-string `{...}` sub-expressions.
 pub fn lex(
     file: FileId,
@@ -89,7 +89,11 @@ pub fn lex(
     let mut lx = Lexer {
         src,
         file,
-        pos: lo,
+        pos: if lo == 0 && src.starts_with('\u{feff}') {
+            3
+        } else {
+            lo
+        },
         end: hi,
         toks: vec![],
         diags: vec![],
@@ -173,9 +177,11 @@ impl<'a> Lexer<'a> {
                         .find('\n')
                         .map_or(self.end, |i| lo + i)
                 }
-                '"' => self.string(false),
+                '"' => self.string(false, false),
                 '\'' => self.char_lit(),
-                'f' if self.peek2() == Some('"') => self.string(true),
+                'f' if self.peek2() == Some('"') => self.string(true, false),
+                'r' if self.peek2() == Some('"') => self.string(false, true),
+                'r' | 'f' if self.rf_prefix() => self.raw_f_err(),
                 c if c.is_ascii_digit() => self.number(),
                 c if is_ident_start(c) => {
                     while self.peek().is_some_and(is_ident_char) {
@@ -342,6 +348,14 @@ impl<'a> Lexer<'a> {
 
     /// Is a `{` here an expression (dict literal) rather than a Rust-style block brace?
     fn dict_position(&self) -> bool {
+        if matches!(self.toks.last().map(|t| &t.tok), Some(Tok::Kw("else"))) {
+            // `else` after a newline/dedent starts a statement block (`else {`); mid-line it is
+            // the `else` of `a if cond else { ... }` so `{` is a dict literal.
+            return !matches!(
+                self.toks.iter().rev().nth(1).map(|t| &t.tok),
+                None | Some(Tok::Newline | Tok::Indent | Tok::Dedent)
+            );
+        }
         !matches!(
             self.toks.last().map(|t| &t.tok),
             Some(
@@ -352,7 +366,7 @@ impl<'a> Lexer<'a> {
                     | Tok::Char(_)
                     | Tok::FStr(_)
                     | Tok::Sym(")" | "]" | ">" | ">>" | "?")
-                    | Tok::Kw("else" | "unsafe" | "true" | "false")
+                    | Tok::Kw("unsafe" | "true" | "false")
             )
         )
     }
@@ -524,10 +538,28 @@ impl<'a> Lexer<'a> {
         );
     }
 
-    /// `"..."`, `"""..."""`, `f"..."`, `f"""..."""` (pos at `f` or the first quote).
-    fn string(&mut self, is_f: bool) {
+    fn rf_prefix(&self) -> bool {
+        let s = &self.src[self.pos..self.end];
+        s.starts_with("rf\"") || s.starts_with("fr\"")
+    }
+
+    /// `rf"..."` / `fr"..."`: report, then lex the rest as a raw string to avoid cascades.
+    fn raw_f_err(&mut self) {
+        self.err(
+            self.pos,
+            self.pos + 2,
+            "f-string thô (`rf\"...\"`/`fr\"...\"`) chưa được hỗ trợ",
+            "dùng `r\"...\"` (không có `{expr}`) hoặc `f\"...\"` (có escape)",
+        );
+        self.pos += 1;
+        self.string(false, true);
+    }
+
+    /// `"..."`, `"""..."""`, `f"..."`, `f"""..."""`, `r"..."`, `r"""..."""` (pos at `f`/`r` or the first quote).
+    /// Raw strings keep backslashes literally.
+    fn string(&mut self, is_f: bool, raw: bool) {
         let lo = self.pos;
-        if is_f {
+        if is_f || raw {
             self.pos += 1;
         }
         let triple = self.src[self.pos..self.end].starts_with("\"\"\"");
@@ -565,7 +597,7 @@ impl<'a> Lexer<'a> {
                 }
                 // CRLF inside a multi-line string is kept as `\n` (reproducible output).
                 Some('\r') if triple && self.peek2() == Some('\n') => self.pos += 1,
-                Some('\\') => {
+                Some('\\') if !raw => {
                     self.pos += 1;
                     if let Some(c) = self.escape() {
                         lit.push(c);

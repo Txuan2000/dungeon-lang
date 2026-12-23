@@ -1,0 +1,6 @@
+# expect-panic: khóa không tồn tại
+fn main():
+    var d: dict[int, int] = {1: 10}
+    if d.contains(1):
+        d.remove(1)
+        print(d[1])

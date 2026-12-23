@@ -1,0 +1,665 @@
+## Runner "code mode" cho việc giai đoạn 8 của Qwen (docs/tasks/p8/README.md). Chạy từ gốc repo:
+##   dng run docs/tasks/p8/p8.dng -- prompt t01 [--retry]   (in prompt ra stdout)
+##   dng run docs/tasks/p8/p8.dng -- apply t01 reply.txt     (reply = toàn bộ câu trả lời của Qwen)
+##   dng run docs/tasks/p8/p8.dng -- check t01
+##   dng run docs/tasks/p8/p8.dng -- ask t01 [--retry]       (prompt -> llama-server cục bộ -> apply, một lệnh)
+## Qwen không đọc repo: prompt chứa sẵn các đoạn code cần xem (cắt theo anchor). Câu trả lời là MỘT khối ```dng chỉ
+## gọi module `edit`; runner chạy nó (chỉ được `import edit`), nhận các thao tác qua file, kiểm tất cả trong bộ nhớ
+## (chỉ file được phép, anchor khớp đúng một lần), chỉ ghi khi tất cả hợp lệ, cài test cố định của việc, chạy lệnh
+## kiểm rồi in báo cáo ngắn.
+
+import std.fs
+import std.io
+import std.json
+import std.net
+import std.os
+import std.path
+import std.process
+import std.task
+import std.time
+
+## @internal
+fn here() -> str:
+    return "docs/tasks/p8"
+
+## @internal
+fn state() -> str:
+    return "target/qwen-p8"
+
+## @internal
+fn ferr(e: fs.Error) -> str:
+    match e:
+        fs.Error.NotFound(m) => return "không tìm thấy " + m
+        fs.Error.Io(m) => return m
+
+## Bỏ khoảng trắng và xuống dòng ở cuối.
+fn rtrim(s: str) -> str:
+    var n = s.len()
+    while n > 0 and (s.slice(n - 1, n) == "\n" or s.slice(n - 1, n) == " " or s.slice(n - 1, n) == "\t"):
+        n -= 1
+    return s.slice(0, n)
+
+## @internal
+fn fail(msg: str):
+    io.eprint("p8: " + msg)
+    os.exit(2)
+
+## @internal
+fn read(p: str) -> str:
+    match fs.read_text(p):
+        Ok(s) => return s.replace("\r\n", "\n")
+        Err(e) => fail(f"không đọc được {p}: {ferr(e)}")
+    return ""
+
+## @internal
+fn write(p: str, text: str):
+    let dir = path.parent(p)
+    if dir != "":
+        match fs.create_dir_all(dir):
+            Ok(done) => assert(done)
+            Err(e) => fail(f"không tạo được {dir}: {ferr(e)}")
+    match fs.write_text(p, text.replace("\r\n", "\n")):
+        Ok(done) => assert(done)
+        Err(e) => fail(f"không ghi được {p}: {ferr(e)}")
+
+## @internal
+fn find_from(s: str, needle: str, from: int) -> int:
+    if from > s.len():
+        return -1
+    match s.slice(from, s.len()).find(needle):
+        Some(i) => return from + i
+        None => return -1
+
+## @internal
+fn positions(s: str, needle: str) -> list[int]:
+    var out: list[int] = []
+    var i = find_from(s, needle, 0)
+    while i >= 0:
+        out.push(i)
+        i = find_from(s, needle, i + needle.len())
+    return out
+
+## @internal
+fn line_of(s: str, i: int) -> int:
+    return positions(s.slice(0, i), "\n").len() + 1
+
+## @internal
+fn line_start(s: str, i: int) -> int:
+    var start = 0
+    for p in positions(s.slice(0, i), "\n"):
+        start = p + 1
+    return start
+
+## @internal
+fn line_end(s: str, i: int) -> int:
+    let n = find_from(s, "\n", i)
+    if n < 0:
+        return s.len()
+    return n + 1
+
+## @internal
+fn with_nl(s: str) -> str:
+    if s.ends_with("\n") or s == "":
+        return s
+    return s + "\n"
+
+## @internal
+struct Task:
+    id: str
+    title: str
+    allowed: list[str]
+    context: list[str]
+    checks: list[str]
+    spec: str
+
+## @internal
+fn load_task(id: str) -> Task:
+    let text = read(f"{here()}/{id}/task.md")
+    let cut = find_from(text, "\n---\n", 0)
+    if cut < 0:
+        fail(f"{id}/task.md thiếu dòng `---`")
+    var t = Task(id=id, title="", allowed=[], context=[], checks=[], spec=text.slice(cut + 5, text.len()).trim())
+    var key = ""
+    for line in text.slice(0, cut).lines():
+        if line.trim() == "":
+            continue
+        if not line.starts_with(" "):
+            let colon = find_from(line, ":", 0)
+            key = line.slice(0, colon).trim()
+            if key == "title":
+                t.title = line.slice(colon + 1, line.len()).trim()
+        elif key == "allowed":
+            t.allowed.push(line.trim())
+        elif key == "context":
+            t.context.push(line.trim())
+        elif key == "checks":
+            t.checks.push(line.trim())
+    return t
+
+## Đoạn code hiện tại: `path` (cả file) hoặc `path @ anchor + n` (n dòng từ dòng đầu tiên chứa anchor).
+fn excerpt(spec: str) -> str:
+    let at = find_from(spec, " @ ", 0)
+    if at < 0:
+        return f"--- {spec} ---\n" + read(spec).trim()
+    let p = spec.slice(0, at)
+    let rest = spec.slice(at + 3, spec.len())
+    let plus = positions(rest, " + ")
+    if plus.len() == 0:
+        fail(f"context sai dạng: {spec}")
+    let cut = plus[plus.len() - 1]
+    let anchor = rest.slice(0, cut)
+    var n = 0
+    match rest.slice(cut + 3, rest.len()).trim().parse_int():
+        Some(v) => n = v
+        None => fail(f"context sai số dòng: {spec}")
+    let lines = read(p).lines()
+    var i = 0
+    while i < lines.len():
+        if lines[i].contains(anchor):
+            var out = ""
+            var j = i
+            while j < lines.len() and j < i + n:
+                out += lines[j] + "\n"
+                j += 1
+            return f"--- {p} (dòng {i + 1}-{j}) ---\n" + rtrim(out)
+        i += 1
+    fail(f"task cũ so với code: không thấy `{anchor}` trong {p}")
+    return ""
+
+## @internal
+fn walk(dir: str, rel: str, out: inout list[str]):
+    match fs.list_dir(dir):
+        Ok(names) =>
+            for name in names:
+                let full = dir + "/" + name
+                var r = name
+                if rel != "":
+                    r = rel + "/" + name
+                if fs.is_dir(full):
+                    walk(full, r, out)
+                else:
+                    out.push(r)
+        Err(e) => fail(f"không đọc được thư mục {dir}")
+
+## Các file test cố định của việc: đường dẫn tương đối trong repo (bản gốc nằm ở `<việc>/files/`).
+fn test_files(id: str) -> list[str]:
+    var out: list[str] = []
+    let base = f"{here()}/{id}/files"
+    if fs.is_dir(base):
+        walk(base, "", out)
+    out.sort()
+    return out
+
+## @internal
+fn cmd_prompt(id: str, retry: bool):
+    io.write(build_prompt(id, retry) + "\n")
+
+## Prompt đầy đủ của việc `id` (lần sửa nếu `retry`: kèm câu trả lời và báo cáo lần trước).
+fn build_prompt(id: str, retry: bool) -> str:
+    let t = load_task(id)
+    var parts: list[str] = [read(f"{here()}/common.md").trim()]
+    if fs.exists(f"{here()}/lessons.md"):
+        parts.push(read(f"{here()}/lessons.md").trim())
+    parts.push(f"=== TASK {id}: {t.title} ===")
+    var allowed = "Files you may change (any other path is rejected):"
+    for a in t.allowed:
+        allowed += "\n- " + a
+    parts.push(allowed)
+    parts.push(t.spec)
+    let tests = test_files(id)
+    if tests.len() > 0:
+        var s = "=== TESTS (installed by the runner; do NOT create or edit them) ==="
+        for r in tests:
+            s += f"\n--- {r} ---\n" + rtrim(read(f"{here()}/{id}/files/{r}"))
+        parts.push(s)
+    if t.context.len() > 0:
+        var s = "=== CURRENT CODE (copy anchors from here exactly) ==="
+        for c in t.context:
+            s += "\n" + excerpt(c)
+        parts.push(s)
+    if retry:
+        let d = f"{state()}/{id}"
+        parts.push("=== YOUR PREVIOUS ANSWER ===\n```dng\n" + rtrim(read(d + "/answer.dng")) + "\n```")
+        parts.push("=== RESULT OF YOUR PREVIOUS ANSWER ===\n" + rtrim(read(d + "/report.txt")))
+        parts.push("If the result says files were written, they now contain your previous edits (CURRENT CODE above is up to date); if it says nothing was written, no file changed. Answer with ONE ```dng block containing only the edits still needed.")
+    else:
+        parts.push("Answer with ONE ```dng block (import edit; fn main(): ...). No explanations needed.")
+    return parts.join("\n\n")
+
+## Bỏ mã hóa `Transfer-Encoding: chunked` của thân HTTP.
+fn dechunk(body: str) -> str:
+    var out = ""
+    var i = 0
+    while i < body.len():
+        let nl = find_from(body, "\r\n", i)
+        if nl < 0:
+            return out
+        var size = 0
+        for c in body.slice(i, nl).trim().chars():
+            let k = c.to_int()
+            if k >= 48 and k <= 57:
+                size = size * 16 + k - 48
+            elif k >= 97 and k <= 102:
+                size = size * 16 + k - 87
+            elif k >= 65 and k <= 70:
+                size = size * 16 + k - 55
+            else:
+                break
+        if size == 0:
+            return out
+        out += body.slice(nl + 2, nl + 2 + size)
+        i = nl + 2 + size + 2
+    return out
+
+## Gửi prompt tới llama-server (`P8_SERVER`, mặc định 127.0.0.1:8080, API kiểu OpenAI); trả nội dung trả lời.
+async fn ask_model(prompt: str) -> Result[str, str]:
+    let server = env_or("P8_SERVER", "127.0.0.1:8080")
+    let body = "{\"messages\":[{\"role\":\"user\",\"content\":" + json.to_str(json.Value.Str(prompt)) + "}],\"temperature\":0.2,\"chat_template_kwargs\":{\"enable_thinking\":false}}"
+    let req = f"POST /v1/chat/completions HTTP/1.1\r\nHost: {server}\r\nContent-Type: application/json\r\nContent-Length: {body.len()}\r\nConnection: close\r\n\r\n" + body
+    match await net.connect(server):
+        Err(e) => return Err(f"không nối được llama-server {server} ({e.text()}); chạy `agent serve` trước")
+        Ok(s) =>
+            match await s.write(req):
+                Ok(n) => assert(n == req.len())
+                Err(e) => return Err("gửi prompt: " + e.text())
+            var resp = ""
+            while true:
+                match await s.read(65536):
+                    Ok(part) =>
+                        if part == "":
+                            break
+                        resp += part
+                    Err(e) => return Err("đọc trả lời: " + e.text())
+            s.close()
+            let cut = find_from(resp, "\r\n\r\n", 0)
+            if cut < 0:
+                return Err("trả lời HTTP hỏng")
+            let head = resp.slice(0, cut)
+            var payload = resp.slice(cut + 4, resp.len())
+            if head.to_lower().contains("transfer-encoding: chunked"):
+                payload = dechunk(payload)
+            if not head.lines()[0].contains(" 200"):
+                return Err(head.lines()[0] + "\n" + short(payload, 10))
+            match json.parse(payload):
+                Err(e) => return Err("JSON trả về hỏng: " + json.describe(e))
+                Ok(v) =>
+                    match v:
+                        json.Value.Obj(d) =>
+                            if d.contains("choices"):
+                                match d["choices"]:
+                                    json.Value.Arr(cs) =>
+                                        if cs.len() > 0:
+                                            match cs[0]:
+                                                json.Value.Obj(c) =>
+                                                    if c.contains("message"):
+                                                        match c["message"]:
+                                                            json.Value.Obj(m) =>
+                                                                if m.contains("content"):
+                                                                    match m["content"]:
+                                                                        json.Value.Str(text) => return Ok(text)
+                                                                        _ => return Err("trả lời không có nội dung")
+                                                            _ => return Err("trả lời không có message")
+                                                _ => return Err("trả lời không có choices[0]")
+                                    _ => return Err("trả lời không có choices")
+                        _ => return Err("trả lời không phải object JSON")
+                    return Err("trả lời thiếu choices[0].message.content")
+
+## Khối ```dng đầu tiên của câu trả lời (hoặc cả câu trả lời nếu không có khối nào).
+fn answer_code(reply: str) -> str:
+    for fence in ["```dng\n", "```dungeon\n", "```python\n", "```\n"]:
+        let a = find_from(reply, fence, 0)
+        if a >= 0:
+            let b = find_from(reply, "```", a + fence.len())
+            if b >= 0:
+                return reply.slice(a + fence.len(), b)
+    return reply
+
+## Lý do từ chối câu trả lời trước khi chạy (rỗng = được chạy): chỉ được `import edit`, không có FFI hay unsafe.
+fn screen(code: str) -> str:
+    for line in code.lines():
+        let l = line.trim()
+        if l.starts_with("import ") and l != "import edit":
+            return f"chỉ được `import edit`, gặp: {l}"
+        if l.starts_with("@") or l.starts_with("unsafe"):
+            return f"không được dùng `{l}`"
+    return ""
+
+## @internal
+struct Op:
+    kind: str
+    path: str
+    a: str
+    b: str
+
+## @internal
+fn parse_ops(text: str) -> list[Op]:
+    var ops: list[Op] = []
+    var i = 0
+    while i < text.len():
+        let nl = find_from(text, "\n", i)
+        let head = text.slice(i, nl).split(" ")
+        if head.len() != 5 or head[0] != "P8":
+            fail("file thao tác hỏng")
+        var lens: list[int] = []
+        for k in [2, 3, 4]:
+            match head[k].parse_int():
+                Some(v) => lens.push(v)
+                None => fail("file thao tác hỏng")
+        let p0 = nl + 1
+        let p1 = p0 + lens[0]
+        let p2 = p1 + lens[1]
+        let p3 = p2 + lens[2]
+        ops.push(Op(kind=head[1], path=text.slice(p0, p1), a=text.slice(p1, p2), b=text.slice(p2, p3)))
+        i = p3 + 1
+    return ops
+
+## @internal
+struct Edits:
+    allowed: list[str]
+    paths: list[str]
+    texts: list[str]
+
+## @internal
+fn current(ed: Edits, p: str) -> Option[str]:
+    var i = 0
+    while i < ed.paths.len():
+        if ed.paths[i] == p:
+            return Some(ed.texts[i])
+        i += 1
+    if fs.exists(p):
+        return Some(read(p))
+    return None
+
+## @internal
+fn store(ed: inout Edits, p: str, text: str):
+    var i = 0
+    while i < ed.paths.len():
+        if ed.paths[i] == p:
+            ed.texts[i] = text
+            return
+        i += 1
+    ed.paths.push(p)
+    ed.texts.push(text)
+
+## Vị trí duy nhất của `s` trong `text`, hoặc thông báo lỗi kèm gợi ý dòng gần giống.
+fn unique(text: str, s: str, what: str, p: str) -> Result[int, str]:
+    let at = positions(text, s)
+    if at.len() == 1:
+        return Ok(at[0])
+    if at.len() == 0:
+        # Closest lines: the most words of the anchor's first line in common (top 3, file order on ties).
+        var hint = ""
+        let words = s.trim().lines()[0].split_whitespace()
+        var best: list[int] = []
+        var score: list[int] = []
+        let all = text.lines()
+        var n = 0
+        while n < all.len():
+            var k = 0
+            for w in words:
+                if all[n].contains(w):
+                    k += 1
+            if k > 0:
+                var pos = best.len()
+                while pos > 0 and score[pos - 1] < k:
+                    pos -= 1
+                if pos < 3:
+                    best.insert(pos, n)
+                    score.insert(pos, k)
+                    if best.len() > 3:
+                        let gone = best.pop()
+                        let gone_score = score.pop()
+            n += 1
+        for b in best:
+            hint += f"\n  dòng {b + 1}: {all[b].trim()}"
+        if hint != "":
+            hint = "\n  dòng gần giống:" + hint
+        return Err(f"{what} khớp 0 lần trong `{p}`, cần đúng 1{hint}")
+    var lines: list[str] = []
+    for k in at:
+        lines.push(f"{line_of(text, k)}")
+    let nums = lines.join(", ")
+    return Err(f"{what} khớp {at.len()} lần trong `{p}` (dòng {nums}); thêm dòng xung quanh cho duy nhất")
+
+## Áp một thao tác vào bản trong bộ nhớ; trả thông báo lỗi (rỗng = được).
+fn apply_op(ed: inout Edits, op: Op) -> str:
+    let p = op.path.replace("\\", "/")
+    if not ed.allowed.contains(p):
+        return f"`{p}` không nằm trong danh sách file được sửa"
+    match current(ed, p):
+        None =>
+            if op.kind != "create":
+                return f"`{p}` chưa tồn tại (dùng create)"
+            store(ed, p, with_nl(op.a))
+            return ""
+        Some(old) =>
+            if op.kind == "create":
+                return f"`{p}` đã có (dùng append hoặc insert_after)"
+            if op.kind == "append":
+                store(ed, p, with_nl(old) + with_nl(op.a))
+                return ""
+            var what = "anchor"
+            if op.kind == "replace":
+                what = "old_text"
+            match unique(old, op.a, what, p):
+                Err(msg) => return msg
+                Ok(i) =>
+                    if op.kind == "replace":
+                        store(ed, p, old.slice(0, i) + op.b + old.slice(i + op.a.len(), old.len()))
+                    elif op.kind == "insert_after":
+                        var end = i + op.a.len()
+                        if not op.a.ends_with("\n"):
+                            end = line_end(old, end)
+                        store(ed, p, old.slice(0, end) + with_nl(op.b) + old.slice(end, old.len()))
+                    elif op.kind == "insert_before":
+                        let start = line_start(old, i)
+                        store(ed, p, old.slice(0, start) + with_nl(op.b) + old.slice(start, old.len()))
+                    else:
+                        return f"thao tác lạ `{op.kind}`"
+                    return ""
+
+## @internal
+fn env_or(name: str, dflt: str) -> str:
+    match os.env(name):
+        Some(v) => return v
+        None => return dflt
+
+## @internal
+fn short(text: str, max_lines: int) -> str:
+    let lines = text.lines()
+    if lines.len() <= max_lines:
+        return rtrim(text)
+    return lines.slice(0, max_lines).join("\n") + f"\n... (bớt {lines.len() - max_lines} dòng)"
+
+## @internal
+fn run(cmd: str, args: list[str], ms: int) -> process.Output:
+    match process.run_timeout(cmd, args, ms):
+        Ok(o) => return o
+        Err(e) =>
+            match e:
+                process.Error.TimedOut => return process.Output(code=124, stdout="", stderr=f"{cmd}: quá {ms / 1000} giây")
+                _ => return process.Output(code=127, stdout="", stderr=f"{cmd}: không chạy được")
+
+## Một lệnh kiểm của việc: `build` hoặc `run_all FILTER`. Trả (đạt, báo cáo ngắn).
+fn check(name: str, arg: str) -> (bool, str):
+    let git = env_or("P8_GIT", "C:/Program Files/Git")
+    var exe = "target/qwen/debug/dng"
+    if os.name() == "windows":
+        exe += ".exe"
+    if name == "build":
+        let o = run("cargo", ["build", "-q", "-p", "dng", "--target-dir", "target/qwen", "-j", "4"], 1800000)
+        if o.code == 0:
+            return (true, "build: ok")
+        var errs: list[str] = []
+        var keep = 0
+        for line in o.stderr.lines():
+            if line.starts_with("error"):
+                keep = 8
+            if keep > 0 and errs.len() < 40:
+                errs.push(line)
+                keep -= 1
+        return (false, "build: LỖI\n" + errs.join("\n"))
+    if name == "run_all":
+        # Git Bash only: a bare `bash` on Windows may be WSL's, which must never run repo scripts.
+        # run_all.sh resolves a relative binary path against the repo root (its cwd here).
+        let o = run(git + "/usr/bin/env.exe", ["DNG_TEST_JOBS=2", git + "/bin/bash.exe", "tests/run_all.sh", exe, arg], 1800000)
+        var summary = "không có SUMMARY"
+        var bad: list[str] = []
+        var keep = 0
+        for line in (o.stdout + "\n" + o.stderr).lines():
+            if line.starts_with("SUMMARY"):
+                summary = line
+            if line.starts_with("FAIL"):
+                keep = 12
+            if keep > 0 and bad.len() < 40:
+                bad.push(line)
+                keep -= 1
+        let ok = o.code == 0 and rtrim(summary).ends_with("fail=0")
+        var rep = f"run_all {arg}: {summary}"
+        if bad.len() > 0:
+            rep += "\n" + bad.join("\n")
+        return (ok, rep)
+    fail(f"lệnh kiểm lạ `{name}`")
+    return (false, "")
+
+## Cài test cố định (ghi đè bản trong repo, để test không bị sửa) rồi chạy các lệnh kiểm theo thứ tự.
+fn run_checks(t: Task) -> (bool, list[str]):
+    for r in test_files(t.id):
+        write(r, read(f"{here()}/{t.id}/files/{r}"))
+    var rep: list[str] = []
+    for c in t.checks:
+        let sp = find_from(c, " ", 0)
+        var name = c
+        var arg = ""
+        if sp >= 0:
+            name = c.slice(0, sp)
+            arg = c.slice(sp + 1, c.len()).trim()
+        let (ok, text) = check(name, arg)
+        rep.push(text)
+        if not ok:
+            return (false, rep)
+    return (true, rep)
+
+## Một dòng cho mỗi lần hỏi model trong `target/qwen-p8/log.tsv` (theo dõi tỉ lệ đạt theo việc và theo lần thử).
+fn log_attempt(id: str, n: int, retry: bool, prompt_bytes: int, reply_bytes: int, ms: int, ok: bool, report: str):
+    let p = state() + "/log.tsv"
+    if not fs.exists(p):
+        write(p, "unix_ms\ttask\tattempt\tretry\tprompt_bytes\treply_bytes\tms\tresult\tfirst_problem\n")
+    var first = ""
+    for line in report.lines():
+        if first == "" and (line.starts_with("KHÔNG") or line.contains("LỖI") or line.starts_with("FAIL") or line.starts_with("error")):
+            first = line.replace("\t", " ")
+    var result = "fail"
+    if ok:
+        result = "ok"
+    match fs.append_text(p, f"{time.unix_ms()}\t{id}\t{n}\t{retry}\t{prompt_bytes}\t{reply_bytes}\t{ms}\t{result}\t{first}\n"):
+        Ok(done) => assert(done)
+        Err(e) => io.eprint("p8: không ghi được log.tsv")
+
+## @internal
+fn cmd_apply(id: str, reply_path: str) -> int:
+    let t = load_task(id)
+    let d = f"{state()}/{id}"
+    let code = answer_code(read(reply_path))
+    write(d + "/answer.dng", code)
+    write(d + "/edit.dng", read(here() + "/edit.dng"))
+    var rep: list[str] = []
+    var ok = false
+    let why = screen(code)
+    if why != "":
+        rep.push("KHÔNG ghi file nào: " + why)
+    else:
+        write(d + "/ops.txt", "")
+        # A dng built from this repo (raw strings); the npm release may be older.
+        var local = "target/debug/dng"
+        if os.name() == "windows":
+            local += ".exe"
+        var dflt = "dng"
+        if fs.exists(local):
+            dflt = local
+        let dng = env_or("P8_DNG", dflt)
+        let o = run(dng, ["run", "--deny-unsafe", d + "/answer.dng", "--", d + "/ops.txt"], 120000)
+        if o.code != 0:
+            rep.push("KHÔNG ghi file nào: câu trả lời không chạy được\n" + short(o.stderr, 30))
+        else:
+            var ed = Edits(allowed=t.allowed, paths=[], texts=[])
+            var err = ""
+            var n = 0
+            for op in parse_ops(read(d + "/ops.txt")):
+                n += 1
+                if err == "":
+                    let e = apply_op(ed, op)
+                    if e != "":
+                        err = f"KHÔNG ghi file nào: lệnh thứ {n} ({op.kind} `{op.path}`): {e}"
+            if err != "":
+                rep.push(err)
+            else:
+                var i = 0
+                while i < ed.paths.len():
+                    write(ed.paths[i], ed.texts[i])
+                    i += 1
+                var names = ed.paths.join(", ")
+                if names == "":
+                    names = "(không có thay đổi)"
+                rep.push("đã ghi: " + names)
+                let (good, lines) = run_checks(t)
+                ok = good
+                rep.extend(lines)
+    let text = short(rep.join("\n"), 60)
+    write(d + "/report.txt", text + "\n")
+    print(text)
+    if ok:
+        print("KẾT QUẢ: ĐẠT")
+        return 0
+    print(f"KẾT QUẢ: CHƯA ĐẠT (tạo prompt sửa: prompt {id} --retry)")
+    return 1
+
+async fn main():
+    let args = os.args()
+    if args.len() < 2 or not fs.exists(here() + "/common.md"):
+        fail("chạy từ gốc repo: dng run docs/tasks/p8/p8.dng -- prompt|ask|apply|check tNN [reply.txt|--retry]")
+    let cmd = args[0]
+    let id = args[1]
+    if cmd == "prompt":
+        cmd_prompt(id, args.contains("--retry"))
+    elif cmd == "ask":
+        # --auto N: retry automatically (prompt with the previous answer + report) up to N attempts in total.
+        var tries = 1
+        var i = 0
+        while i < args.len():
+            if args[i] == "--auto" and i + 1 < args.len():
+                match args[i + 1].parse_int():
+                    Some(v) => tries = v
+                    None => fail("--auto cần một số")
+            i += 1
+        var retry = args.contains("--retry")
+        var n = 1
+        while true:
+            let prompt = build_prompt(id, retry)
+            let d = f"{state()}/{id}"
+            write(d + "/prompt.txt", prompt)
+            let plen = prompt.len()
+            print(f"lần {n}/{tries}: đang hỏi model ({plen} byte prompt)...")
+            let t0 = time.now_ms()
+            match await ask_model(prompt):
+                Err(e) => fail(e)
+                Ok(reply) =>
+                    write(d + "/reply.md", reply)
+                    let code = cmd_apply(id, d + "/reply.md")
+                    log_attempt(id, n, retry, plen, reply.len(), time.now_ms() - t0, code == 0, read(d + "/report.txt"))
+                    if code == 0 or n >= tries:
+                        os.exit(code)
+            retry = true
+            n += 1
+    elif cmd == "apply":
+        if args.len() < 3:
+            fail("apply cần file câu trả lời")
+        os.exit(cmd_apply(id, args[2]))
+    elif cmd == "check":
+        let (ok, rep) = run_checks(load_task(id))
+        print(rep.join("\n"))
+        if ok:
+            os.exit(0)
+        os.exit(1)
+    else:
+        fail(f"lệnh lạ `{cmd}`")

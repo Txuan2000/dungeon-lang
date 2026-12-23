@@ -10,6 +10,7 @@ dng-ir = { path = "../dng-ir" }
 dng-front = { path = "../dng-front" }
 dng-cgen = { path = "../dng-cgen" }
 dng-clif = { path = "../dng-clif" }
+dng-llvm = { path = "../dng-llvm" }
 dng-link = { path = "../dng-link" }
 dng-cbind = { path = "../dng-cbind" }
 dng-fmt = { path = "../dng-fmt" }
@@ -28,3 +29,8 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
+
+[dev-dependencies]
+# local TLS server of tests/net_tls.rs (ring: no C toolchain needed); not part of the shipped binary
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }

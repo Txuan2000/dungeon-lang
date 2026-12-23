@@ -1,7 +1,7 @@
 {
   "name": "@dungeon2k/dng-linux-x64",
   "publishConfig": { "access": "public" },
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "dng binary for Linux x64, static musl build (installed automatically by the @dungeon2k/dng package)",
   "license": "MIT",
   "author": "Dungeon2k",

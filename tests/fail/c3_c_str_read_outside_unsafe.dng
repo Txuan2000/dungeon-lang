@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: thao tác `to_str` trên con trỏ phải nằm trong khối `unsafe:`
+fn main():
+    let t = null_ptr[u8]()
+    print(t.to_str())

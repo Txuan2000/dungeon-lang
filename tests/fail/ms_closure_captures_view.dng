@@ -1,0 +1,16 @@
+# expect-error-line: 12
+# hint: không bắt được tham chiếu
+ref struct View:
+    item: ref str
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mk() -> fn() -> str:
+    let xs = ["hello" + "x"]
+    let v = View(item=first(xs))
+    return fn() -> str: v.item
+
+fn main():
+    let f = mk()
+    print(f())

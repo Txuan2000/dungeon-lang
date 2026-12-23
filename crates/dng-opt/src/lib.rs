@@ -4,8 +4,11 @@
 //! Never done on purpose: folding an op that can panic (overflow, div by zero, bad shift,
 //! out-of-range cast, float->int cast that does not fit), producing inf/NaN/-0.0, removing anything
 //! that calls, allocates, moves or may index out of bounds.
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
+
+mod fuse;
 
 /// Work done per pass over a whole program (see `optimize_stats`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -20,6 +23,12 @@ pub struct Stats {
     pub unused_stmts: usize,
     /// Operands replaced by a propagated constant.
     pub propagated: usize,
+    /// `contains(d, k)` + `d[k]` pairs fused into one hash lookup.
+    pub dict_fused: usize,
+    /// Range-loop counter increments whose overflow check was removed (`c < end` held).
+    pub counter_unchecked: usize,
+    /// `xs[i]` bounds checks removed (`for i in range(xs.len())`, `xs` length fixed in the body).
+    pub index_unchecked: usize,
 }
 
 impl Stats {
@@ -37,6 +46,11 @@ pub fn optimize_stats(p: &mut Program) -> Stats {
     let mut st = Stats::default();
     for f in p.funcs.iter_mut().filter(|f| f.extern_c.is_none()) {
         for _ in 0..16 {
+            let (d0, c0, i0) = (st.dict_fused, st.counter_unchecked, st.index_unchecked);
+            fuse::fuse_dicts(f, &mut st);
+            fuse::run_ranges(f, &mut st);
+            let fused =
+                (st.dict_fused - d0) + (st.counter_unchecked - c0) + (st.index_unchecked - i0);
             let folded = fold_consts(&mut f.body);
             let propagated = copy_prop(f);
             let n0 = count(&f.body);
@@ -51,7 +65,7 @@ pub fn optimize_stats(p: &mut Program) -> Stats {
             st.branch_stmts += n0 - n1;
             st.dead_stmts += n1 - n2;
             st.unused_stmts += n2 - n3;
-            if folded + propagated + (n0 - n3) == 0 {
+            if fused + folded + propagated + (n0 - n3) == 0 {
                 break;
             }
         }
@@ -115,7 +129,7 @@ fn walk_place_inner(p: &mut Place, f: &mut dyn FnMut(Node)) {
     match p {
         Place::Local(_) => {}
         Place::Deref(b) | Place::Field(b, _) | Place::VariantField(b, ..) => walk_place_inner(b, f),
-        Place::Index(b, i) => {
+        Place::Index(b, i) | Place::IndexU(b, i) => {
             walk_place_inner(b, f);
             walk_op(i, f);
         }
@@ -146,7 +160,7 @@ fn walk_rv(rv: &mut Rvalue, f: &mut dyn FnMut(Node)) {
         | Rvalue::CloNew(_, v)
         | Rvalue::Array(_, v) => v.iter_mut().for_each(|o| walk_op(o, f)),
         Rvalue::CloView(c) => walk_op(c, f),
-        Rvalue::CallFn(c, v) => {
+        Rvalue::CallFn(c, v) | Rvalue::CallCFn(c, v) => {
             walk_op(c, f);
             v.iter_mut().for_each(|o| walk_op(o, f));
         }
@@ -213,9 +227,11 @@ fn walk(b: &mut [Stmt], f: &mut dyn FnMut(Node)) {
 fn root(p: &Place) -> LocalId {
     match p {
         Place::Local(x) => *x,
-        Place::Deref(b) | Place::Field(b, _) | Place::VariantField(b, ..) | Place::Index(b, _) => {
-            root(b)
-        }
+        Place::Deref(b)
+        | Place::Field(b, _)
+        | Place::VariantField(b, ..)
+        | Place::Index(b, _)
+        | Place::IndexU(b, _) => root(b),
     }
 }
 
@@ -389,6 +405,7 @@ fn known_variant(out: &[Stmt], x: LocalId) -> Option<u32> {
             Rvalue::Ref(p) => root(p) == x,
             Rvalue::Call(..)
             | Rvalue::CallFn(..)
+            | Rvalue::CallCFn(..)
             | Rvalue::Builtin(..)
             | Rvalue::Closure(..)
             | Rvalue::CloNew(..)
@@ -468,7 +485,7 @@ fn pure_place(p: &Place) -> bool {
     match p {
         Place::Local(_) => true,
         Place::Deref(b) | Place::Field(b, _) | Place::VariantField(b, ..) => pure_place(b),
-        Place::Index(..) => false,
+        Place::Index(..) | Place::IndexU(..) => false,
     }
 }
 

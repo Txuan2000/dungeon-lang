@@ -12,6 +12,7 @@
 //!   code dereference it (`Builtin::PtrRead/PtrWrite/PtrOffset`).
 //! - Backends do the safety checks that are pure functions of an operation: integer overflow
 //!   and division by zero (S3), list index bounds (S2), string slice bounds, checked casts.
+#![forbid(unsafe_code)]
 
 pub type TypeId = usize; // index into Program::types
 pub type FuncId = usize; // index into Program::funcs
@@ -209,6 +210,9 @@ pub enum Place {
     VariantField(Box<Place>, usize, usize),
     /// list or `Ty::Array` element; backend bounds-checks (panic "chỉ số ngoài phạm vi").
     Index(Box<Place>, Box<Operand>),
+    /// `Index` proven in range by dng-opt (index `>= 0` and `< len` on every path): backends skip the
+    /// bounds check. Only dng-opt creates it; otherwise identical to `Index`.
+    IndexU(Box<Place>, Box<Operand>),
 }
 
 #[derive(Clone, Debug)]
@@ -326,6 +330,8 @@ pub enum Builtin {
     DictAt, // (&dict, key) -> V (clone); missing key panics "khóa không tồn tại: <key display>"
     DictRef, // (&dict, key) -> &V (pointer to the value slot, valid until the next insert/remove); missing key panics like DictAt
     DictContains, // (&dict, key) -> bool
+    DictFind, // (&dict, key) -> int: slot index of the key, -1 if missing (made by dng-opt only; valid until the next insert/remove)
+    DictSlot, // (&dict, slot int from DictFind, key) -> &V: pointer to that slot, no lookup, no panic (dng-opt only; key is used only by backends without slots)
     DictInsert, // (&dict, owned key, owned value) -> unit; existing key: old value dropped, position kept
     DictRemove, // (&dict, key) -> Option[V] (value moved out; later keys keep their order)
     DictKeys,   // (&dict) -> list[K] (clones, insertion order)
@@ -453,6 +459,9 @@ pub enum Rvalue {
     /// C function pointer (`Ty::CFn`) to a top-level function with no captures whose params and
     /// ret are C-ABI types (all params by value). Backends emit a C-ABI wrapper if needed.
     CFnPtr(FuncId),
+    /// Call through a C function pointer: (operand of type `Ty::CFn`, args by value). Unsafe in the source
+    /// language (the pointer may be null or dangle); the backends emit a C-ABI indirect call.
+    CallCFn(Operand, Vec<Operand>),
     /// Fixed-size array literal: element type, exactly N elements (moved in).
     Array(Ty, Vec<Operand>),
     /// Enum tag of an Adt enum place, as u32 (compare with Const::Int(_, U32)).

@@ -28,6 +28,8 @@ pub enum WrapOp {
     /// `ret = CFn(..)`, no args: the address of a C-ABI callback that forwards to the Cranelift
     /// function `dng_clifcb<id>` (same panic-catching shell as the C backend's `dng_cb<id>`).
     CFnPtr(FuncId),
+    /// `args = [CFn(..), params..]`: an indirect call through a C function pointer.
+    CallCFn,
     /// `args = [Fn([Scope], R)]`: closure code is `void code(env, ret, argv)` (see dng-clif).
     ThreadScope,
     /// `args = [Scope, Fn([], R)]`, `ret = JoinHandle(R)`.
@@ -406,15 +408,19 @@ __asm__(
     pub(super) fn helper_main(&self) -> String {
         let n = self.p.tests.len();
         if n == 0 {
-            return "
+            // release (no backtrace) = LLVM backend: `main` is a forwarder in the user module, so the
+            // helper's copy must be reachable from it (and not exported) for `-mlink-builtin-bitcode`.
+            let name = if self.bt { "main" } else { "dng_helper_main" };
+            return format!(
+                "
 void dng_clif_entry(void);
-int main(void) {
+int {name}(void) {{
     dng_rt_init();
     dng_clif_entry();
     return dng_rt_exit();
-}
+}}
 "
-            .into();
+            );
         }
         format!(
             "
@@ -662,6 +668,7 @@ static void dng_cdrop_{fid}(dng_clo* c) {{ struct dng_cenv_{fid}* e = (struct dn
                     WrapOp::Un(u) => Rvalue::Un(u, ops[0].clone()),
                     WrapOp::Cast => Rvalue::Cast(ops[0].clone(), w.ret.clone()),
                     WrapOp::Call(fid) => Rvalue::Call(fid, ops),
+                    WrapOp::CallCFn => Rvalue::CallCFn(ops[0].clone(), ops[1..].to_vec()),
                     WrapOp::Clone => Rvalue::Clone(Place::Local(0)),
                     _ => unreachable!(),
                 };

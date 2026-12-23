@@ -82,31 +82,40 @@ chia sẻ chỉ qua giá trị/channel), mọi truy cập ngoài biên là panic
 
 **Không bảo đảm:**
 - **Runtime C (`dng_rt.h`) và mã C do compiler sinh được tin cậy.** Không có chứng minh hình thức; kiểm tra
-  bằng test, UBSan ở build debug, và (chưa làm) audit/fuzz — xem mục 5.
+  bằng test, UBSan ở build debug, và `docs/AUDIT-RUNTIME.md` (fuzz stdlib/runtime còn thiếu — xem mục 5).
 - **`unsafe:` và `@safe`**: `ptr[T]` (`as_ptr`, `offset`, `read`, `write`) và hàm C do người viết khẳng định
   an toàn. Dangling pointer sau khi list đổi chỗ bộ nhớ là việc của người viết khối `unsafe:`.
   Chỉ có kiểm null lúc chạy.
-- **Các lỗ đã biết** (mục 4). Hai lỗ đầu (ref-làm-đối-số) là lỗ an toàn bộ nhớ thật: đọc vùng đã giải phóng
-  mà UBSan không bắt (cần ASan).
-- Tràn stack không được chẩn đoán; `dng run` trên Windows báo exit 0 cho chương trình chết vì tràn stack.
+- **Các lỗ đã biết ở mục 4 đều đã sửa** (gồm tràn stack có chẩn đoán + exit 101, lỗ 1–2 `-> ref` cạnh `inout`, lỗ 6 `task.Group` thoát phạm vi, và lỗ 7 closure thoát bắt `ref struct`).
 - Deadlock, rò rỉ (refcount vòng tròn không xảy ra vì không có chia sẻ quan sát được), và `rx.recv()`
   chờ vĩnh viễn không nằm trong phạm vi bảo đảm (Rust cũng không bảo đảm).
 
-## 4. Các lỗ đã biết (không sửa trong đợt này; bộ phận compiler quyết định)
+## 4. Các lỗ đã biết (đã sửa hết 7/7)
 
-Mỗi file có chú thích `Expected`/`Actual`; chạy `bash tests/msafety/known_holes/run_known_holes.sh target/debug/dng`.
+Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương ứng trong bộ test chính:
 
-1. `ref_arg_then_inout.dng`: `g(first(v), v)` với `g(a: str, xs: inout list[str])`. S1 chỉ nhìn place, không nhìn
-   lời gọi `-> ref`; `xs.clear()` giải phóng chuỗi mà `a` còn trỏ tới. **Use-after-free** (in ra chuỗi mới).
-2. `ref_arg_inout_self.dng`: cùng lớp, dạng method `b.reset(first(b.items))` với `inout self`.
+1. **[ĐÃ SỬA]** `ref_arg_then_inout.dng` (nay `fail/ms_ref_call_arg_next_to_inout`): `g(first(v), v)` với `g(a: str, xs: inout list[str])`. S1 trước đây chỉ nhìn place, không nhìn
+   lời gọi `-> ref`; `xs.clear()` giải phóng chuỗi mà `a` còn trỏ tới (**use-after-free**). Nay S1 coi kết quả `-> ref` (kể cả lồng nhau và dạng method) là mượn gốc của đối số nguồn.
+2. **[ĐÃ SỬA]** `ref_arg_inout_self.dng` (nay `fail/ms_ref_call_arg_inout_self`): cùng lớp, dạng method `b.reset(first(b.items))` với `inout self`.
 3. **[ĐÃ SỬA]** `closure_owned_capture_stolen` (nay `run/ms_closure_owned_capture`): trong closure, truyền biến bắt vào tham số `owned` lẽ ra clone (DESIGN.md)
    nhưng thực tế move ra khỏi môi trường closure: lần gọi thứ hai thấy list rỗng. Sai ngữ nghĩa, không UB quan sát được.
 4. **[ĐÃ SỬA]** `thread_send_capture_stolen` (nay `run/ms_thread_send_capture`): cùng nguyên nhân trong thread: `tx.send(words)` làm rỗng biến `words` (`let`)
    của hàm bao ngoài, từ thread khác. Là **data race tiềm tàng** trên biến mà mô hình nói chỉ đọc.
 5. **[ĐÃ SỬA]** `stack_overflow` (nay `panic/ms_stack_overflow*`): đệ quy vô hạn chết bằng `STATUS_STACK_OVERFLOW` không thông báo, mất stdout chưa flush;
    `dng run` trả exit 0 do `code.clamp(0, 255)` ở `crates/dng/src/main.rs` biến mã âm thành 0.
-6. `group_escapes_scope.dng`: `task.Group` trả được ra khỏi `task.group(...)` rồi `spawn` tiếp, vi phạm "task con
-   không sống lâu hơn nhóm". Chưa thấy sập, nhưng bất biến không được thực thi.
+6. **[ĐÃ SỬA]** `group_escapes_scope.dng` (nay `fail/ms_group_escapes_scope`): `task.Group` trước đây trả được ra khỏi `task.group(...)` rồi `spawn` tiếp, vi phạm "task con
+   không sống lâu hơn nhóm". Nay `task.Group` bị chặn giống `thread.Scope`: chỉ dùng làm receiver của `.spawn` trong thân `task.group`.
+7. **[ĐÃ SỬA]** F14/S1 `closure_captures_view` (nay `fail/ms_closure_captures_view` và các anh em `ms_closure_in_option`,
+   `ms_closure_view_in_list`, `ms_closure_captures_ref_result`, `ms_closure_nested_captures_view`,
+   `ms_closure_view_param_stored`, `ms_closure_view_in_async`): closure thoát bắt một `ref struct` (field `ref`) hoặc biến
+   `let r = f(x)` với `f -> ref T`, rồi bị trả/lưu ra khỏi hàm: `dng check` chấp nhận, chạy đọc bộ nhớ đã giải phóng.
+   Quy tắc: closure thoát (`Ty::Clo`, mọi lambda không phải đối số trực tiếp của tham số `fn`) không được bắt biến có kiểu
+   chứa `ref struct` (kể cả trong tuple/Option/list/struct) hay biến là kết quả `-> ref`; lambda truyền thẳng làm đối số
+   (mượn, không thoát) vẫn bắt được (`run/ms_closure_view_nonescaping`). Muốn giữ giá trị: copy ra trước (`v.item + ""`).
+   Cùng họ, đã sửa: `ms_async_param_view` (tham số `async fn` là `ref struct` có field `ref` rồi trả `Task` ra khỏi hàm: task sống lâu hơn nguồn view mượn; nay là lỗi),
+   `ms_thread_spawn_view`, `ms_thread_stored_closure_view` (thread: `ref struct` không `Send`, closure lưu lại bị chặn bởi quy tắc trên).
+   An toàn, ghim bằng `run/ms_ref_copies_safe`: bản sao của kết quả `-> ref` (`let w = r`, `var`, field struct, kết quả hàm, payload Option, tham số `async fn` kiểu `str`, closure `spawn` trong `thread.scope`) là `str` có refcount nên sở hữu dữ liệu.
+   `ref struct` có field `ref` không vào được Option/tuple/list/struct/generic nên không có đường `match` nào bắt ra view.
 
 Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
 vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.

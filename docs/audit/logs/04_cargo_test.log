@@ -1,0 +1,1010 @@
+# cmd: cargo test --workspace --no-fail-fast --locked
+# start: 2026-12-15T00:49:23+07:00
+   Compiling dng-jsgen v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-jsgen)
+   Compiling dng-llvm v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-llvm)
+   Compiling dng-fmt v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-fmt)
+   Compiling dng-clif v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-clif)
+   Compiling dng v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng)
+   Compiling dng-opt v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-opt)
+   Compiling dng-front v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-front)
+   Compiling dng-cgen v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-cgen)
+   Compiling dng-parse v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-parse)
+   Compiling dng-ast v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-ast)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.78s
+     Running unittests src\main.rs (target\debug\build\dng/d2da815c1cc7e810\out\dng-d2da815c1cc7e810.exe)
+
+running 54 tests
+test cdeps::tests::git_hosts ... ok
+test add::tests::inserts_after_last_entry_and_keeps_the_rest ... ok
+test cdeps::l2b_tests::host_include_is_idirafter ... ok
+test cdeps::tests::lock_sections_coexist ... ok
+test cdeps::script_tests::project_level_build_script ... ok
+test cdeps::script_tests::script_needs_a_grant ... ok
+test cdeps::tests::lock_roundtrip_and_expected ... ok
+test cdeps::script_tests::host_deps_manifest_and_cross_check ... ok
+test cdeps::tests::manifest_deps ... ok
+test cdeps::l2b_tests::script_limits_parse ... ok
+test cdeps::l2b_tests::host_deps_per_os_tables ... ok
+test cdeps::tests::paths ... ok
+test cdeps::tests::git_source ... ok
+test cdeps::script_tests::bad_grants_and_scripts ... ok
+test cdeps::tests::manifest_os_merge ... ok
+test doc::tests::parse_basics ... ok
+test cdeps::run_grant_tests::run_grants_parse_and_validate ... ok
+test doc::tests::prelude_methods_are_named_like_calls ... ok
+test cdeps::tests::manifest_rejects ... ok
+test lsp::tests::finds_unicode_word_at_or_around_cursor ... ok
+test lsp::tests::offsets_count_utf16_code_units ... ok
+test lsp::actions::tests::c_call_is_wrapped_in_unsafe_but_let_is_not ... ok
+test lsp::tests::positions_convert_back_to_utf8_offsets ... ok
+test lsp::tests::uri_to_path ... ok
+test pkg::tests::module_files_map_to_src ... ok
+test registry::tests::requirement_forms ... ok
+test doc::tests::every_module_has_a_description ... ok
+test doc::tests::every_std_item_has_a_doc_comment ... ok
+test release::tests::semver ... ok
+test script::l2b_tests::std_build_and_siblings_in_source_check ... ok
+test script::tests::grants_are_normalized_and_escaped ... ok
+test script::tests::restricted_source ... ok
+test release::tests::embedded_key_is_not_the_test_key ... ok
+test tests::opts ... ok
+test lsp::tests::module_without_main_is_a_library ... ok
+test pkg::tests::lock_mismatch_is_a_hard_error ... ok
+test cdeps::tests::path_dep_hash_covers_every_file ... ok
+test release::tests::package_extract ... ok
+test toolchain::selfupdate_tests::real_registry_is_https_only ... ok
+test toolchain::selfupdate_tests::bad_integrity_refused ... ok
+test toolchain::selfupdate_tests::check_only_does_not_replace ... ok
+test toolchain::selfupdate_tests::bad_signature_refused ... ok
+test release::tests::integrity_and_sig ... ok
+test cdeps::tests::project_header_idents ... ok
+test pkg::tests::git_archive_is_verified_sealed_and_cached ... ok
+test toolchain::selfupdate_tests::same_version_is_up_to_date ... ok
+test release::tests::keygen_sign_verify_roundtrip ... ok
+test toolchain::selfupdate_tests::newer_signed_replaces ... ok
+test toolchain::tests::extract_refuses_escapes ... ok
+test toolchain::tests::gnu_targets_hardened_and_dynamic ... ok
+test toolchain::tests::hardening_in_headers ... ok
+test script::l2b_tests::time_and_memory_limits_kill ... ok
+test script::tests::runtime_permission_checks ... ok
+test script::run_tests::run_permission_and_arguments ... ok
+
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.99s
+
+     Running tests\async_cancel.rs (target\debug\build\dng/0ac4ec6d77535886\out\async_cancel-0ac4ec6d77535886.exe)
+
+running 1 test
+test cancelled_children_free_what_they_own ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.12s
+
+     Running tests\async_tasks.rs (target\debug\build\dng/ca823c6a1dbbef18\out\async_tasks-ca823c6a1dbbef18.exe)
+
+running 1 test
+test ten_thousand_sleeping_tasks_run_in_bounded_memory_and_time ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.35s
+
+     Running tests\async_threads.rs (target\debug\build\dng/d61d83cb0ece65b7\out\async_threads-d61d83cb0ece65b7.exe)
+
+running 1 test
+test threads_feeding_awaited_futures_deliver_every_value ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.45s
+
+     Running tests\backtrace.rs (target\debug\build\dng/6fe3877f31354e8f\out\backtrace-6fe3877f31354e8f.exe)
+
+running 8 tests
+test release_prints_no_backtrace ... ok
+test panic_in_spawned_thread ... ok
+test deep_recursion_depth_is_capped ... ok
+test panic_inside_closure ... ok
+test nested_calls ... ok
+test recursion_is_collapsed ... ok
+test early_return_and_try_pop_frames ... ok
+test many_distinct_frames_are_capped ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.56s
+
+     Running tests\cli.rs (target\debug\build\dng/9b0781c8d7406005\out\cli-9b0781c8d7406005.exe)
+
+running 3 tests
+test targets_lists_js ... ok
+test emit_c_release_is_optimized ... ok
+test run_target_js ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests\clif_checks.rs (target\debug\build\dng/40946e2225b2c6c1\out\clif_checks-40946e2225b2c6c1.exe)
+
+running 1 test
+test inline_overflow_checks_match_c ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.94s
+
+     Running tests\clif_diff.rs (target\debug\build\dng/791e3a753933f2da\out\clif_diff-791e3a753933f2da.exe)
+
+running 2 tests
+test host_backends_agree has been running for over 60 seconds
+test linux_backends_agree_under_wsl has been running for over 60 seconds
+test linux_backends_agree_under_wsl ... ok
+test host_backends_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 159.76s
+
+     Running tests\clif_features.rs (target\debug\build\dng/0c12e03a11b4fe93\out\clif_features-0c12e03a11b4fe93.exe)
+
+running 7 tests
+test escaping_closures ... ok
+test owning_callback_stays_on_c ... ok
+test c_callbacks_with_structs_and_panics ... ok
+test c_dep_projects ... ok
+test test_mode ... ok
+test linux_features_under_wsl ... ok
+test large_stack_frame ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.60s
+
+     Running tests\clif_ops.rs (target\debug\build\dng/7790aa3c9af3db0b\out\clif_ops-7790aa3c9af3db0b.exe)
+
+running 2 tests
+test casts_match_c ... ok
+test div_mod_shift_match_c ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.89s
+
+     Running tests\hoc.rs (target\debug\build\dng/499d05201a06eee5\out\hoc-499d05201a06eee5.exe)
+
+running 8 tests
+test doc_math_matches_golden ... ok
+test examples_are_in_the_corpus_with_expected_output ... ok
+test tutorial_code_blocks_are_excerpts_of_examples ... ok
+test examples_are_formatted ... ok
+test testing_example ... ok
+test modules_example ... ok
+test python_example_builds ... ok
+test examples_type_check ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+     Running tests\installers.rs (target\debug\build\dng/90d075a7a8d13bb7\out\installers-90d075a7a8d13bb7.exe)
+
+running 8 tests
+test ps1_installs_real_signed_package_when_available ... ok
+test sh_rejects_integrity_mismatch ... ok
+test sh_rejects_sha256sums_mismatch ... ok
+test sh_verify_failure_deletes_new_binary_and_keeps_old_install ... ok
+test sh_installs_and_verifies ... ok
+test ps1_rejects_integrity_mismatch ... ok
+test ps1_rejects_sha256sums_mismatch ... ok
+test ps1_verify_failure_deletes_new_binary_and_keeps_old_install has been running for over 60 seconds
+test ps1_verify_failure_deletes_new_binary_and_keeps_old_install ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 69.35s
+
+     Running tests\llvm_diff.rs (target\debug\build\dng/4ae6f83b7ed1c474\out\llvm_diff-4ae6f83b7ed1c474.exe)
+
+running 1 test
+test llvm_matches_c_release has been running for over 60 seconds
+test llvm_matches_c_release ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 139.47s
+
+     Running tests\lsp_c.rs (target\debug\build\dng/34d897fdbad9a66e\out\lsp_c-34d897fdbad9a66e.exe)
+
+running 1 test
+test import_c_diagnostics_and_hover ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests\lsp_features.rs (target\debug\build\dng/e2eab0f1eb467eb6\out\lsp_features-e2eab0f1eb467eb6.exe)
+
+running 11 tests
+test quick_fix_safe_and_unsafe_wrapping ... ok
+test completion_falls_back_when_document_does_not_parse ... ok
+test formatting_whole_document_and_refusing_broken_files ... ok
+test project_layout_with_src_dir ... ok
+test quick_fix_missing_std_import ... ok
+test quick_fix_numeric_conversion ... ok
+test rename_enum_variant_param_and_fstring_local ... ok
+test member_completion_struct_str_list_module ... ok
+test definition_in_another_module_and_into_std ... ok
+test references_across_two_files ... ok
+test rename_across_two_files_and_refusals ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests\milestones.rs (target\debug\build\dng/3aa65aebd5e5cab7\out\milestones-3aa65aebd5e5cab7.exe)
+
+running 3 tests
+test raylib_game_runs_headless_frames ... ok
+test bom_program_still_has_bom ... ok
+test raylib_game_builds_for_windows ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\modules.rs (target\debug\build\dng/ce9161137ba1537a\out\modules-ce9161137ba1537a.exe)
+
+running 6 tests
+test missing_module_is_an_error_on_the_import ... ok
+test import_cycle_is_an_error ... ok
+test project_panic_location_is_project_relative ... ok
+test single_file_two_modules ... ok
+test project_mode_uses_src ... ok
+test build_output_does_not_depend_on_how_the_path_is_typed ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+
+     Running tests\net_tasks.rs (target\debug\build\dng/97ba366416fd30d6\out\net_tasks-97ba366416fd30d6.exe)
+
+running 2 tests
+test echo_server_serves_1000_open_connections_on_one_thread ... ok
+test per_turn_cost_does_not_grow_with_idle_sockets ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.16s
+
+     Running tests\net_tls.rs (target\debug\build\dng/071a5f6d9131d0de\out\net_tls-071a5f6d9131d0de.exe)
+
+running 6 tests
+test live_https_get_example_com ... ok
+test posix_c_backend_reports_tls_unsupported ... ok
+test round_trip_large_payload ... ok
+test concurrent_clients_in_one_program ... ok
+test wrong_host_name_is_rejected_and_no_data_is_sent ... ok
+test untrusted_ca_is_rejected ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.41s
+
+     Running tests\packages.rs (target\debug\build\dng/a24f6c90e3b5655c\out\packages-a24f6c90e3b5655c.exe)
+
+running 14 tests
+test registry_style_dep_is_an_error ... ok
+test git_dep_offline_lsp_never_downloads ... ok
+test missing_dep_module_is_a_clear_error ... ok
+test package_name_must_match_the_deps_key ... ok
+test dep_with_c_deps_is_refused_for_now ... ok
+test module_name_clash_with_a_package_is_an_error ... ok
+test same_name_from_two_sources_is_an_error ... ok
+test git_dep_from_cache_verified_against_the_lock ... ok
+test lsp_resolves_path_deps_offline ... ok
+test dep_build_script_needs_a_grant_in_the_root ... ok
+test add_git_package_from_the_cache_and_lock ... ok
+test unsafe_blocks_are_counted_per_package ... ok
+test path_deps_nested_and_transitive ... ok
+test reproducible_with_a_dep_and_panic_location_is_package_relative ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+     Running tests\pe_link_diff.rs (target\debug\build\dng/72eab15e27b40ce5\out\pe_link_diff-72eab15e27b40ce5.exe)
+
+running 4 tests
+test llvm_release_own_pe_hardened_stripped_reproducible ... ok
+test debug_clif_reproducible_across_project_dirs ... ok
+test llvm_release_own_pe_link_matches_c_release has been running for over 60 seconds
+test own_pe_link_matches_zig_link has been running for over 60 seconds
+test own_pe_link_matches_zig_link ... ok
+test llvm_release_own_pe_link_matches_c_release ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 147.66s
+
+     Running tests\project_root.rs (target\debug\build\dng/3eb4de0c9fbbc992\out\project_root-3eb4de0c9fbbc992.exe)
+
+running 3 tests
+test no_dng_toml_anywhere_is_an_error ... ok
+test explicit_file_stays_single_file ... ok
+test subdirectory_uses_nearest_dng_toml ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+
+     Running tests\registry.rs (target\debug\build\dng/716972331c98e055\out\registry-716972331c98e055.exe)
+
+running 10 tests
+test conflicting_requirements_name_both_requirers ... ok
+test add_creates_deps_table_and_path_package ... ok
+test sha_mismatch_is_a_hard_error ... ok
+test yanked_versions_are_skipped ... ok
+test lock_and_cache_work_offline_and_builds_never_bump ... ok
+test audit_is_clean_without_advisories ... ok
+test audit_reports_matching_advisories_only ... ok
+test mvs_picks_minimal_versions_across_a_diamond_and_locks_them ... ok
+test add_registry_package_writes_caret_and_locks_newest ... ok
+test update_bumps_to_the_newest_satisfying_version ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+
+     Running tests\run_limits.rs (target\debug\build\dng/ea6d0a2a8580ee34\out\run_limits-ea6d0a2a8580ee34.exe)
+
+running 3 tests
+test view_field_reads_through_the_borrow ... ok
+test split_half_runs ... ok
+test huge_u64_index_panics_as_out_of_range ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests\s11_limits.rs (target\debug\build\dng/824a3b04b6b0e1bb\out\s11_limits-824a3b04b6b0e1bb.exe)
+
+running 7 tests
+test sibling_modules_stay_restricted ... ok
+test script_memory_limit_kills_with_clear_error ... ok
+test limits_must_be_positive_integers ... ok
+test legacy_import_build_still_works ... ok
+test url_dep_script_writes_to_project_not_shared_cache ... ok
+test std_build_and_sibling_modules ... ok
+test script_time_limit_kills_with_clear_error ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+
+     Running tests\script.rs (target\debug\build\dng/138301637daa0e1a\out\script-138301637daa0e1a.exe)
+
+running 5 tests
+test script_refuses_symlink_in_granted_dir ... ok
+test script_needs_permissions_and_restricted_source ... ok
+test host_deps_error_paths_and_fake_include ... ok
+test script_generates_header_and_source ... ok
+test script_denied_operations ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+
+     Running tests\script_run.rs (target\debug\build\dng/b1ed4e6a9cfc61e2\out\script_run-b1ed4e6a9cfc61e2.exe)
+
+running 3 tests
+test run_key_validation_error_is_clear ... ok
+test run_listed_command_returns_exit_code ... ok
+test run_unlisted_command_is_denied ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+     Running tests\std_os.rs (target\debug\build\dng/149d3ee9796d004d\out\std_os-149d3ee9796d004d.exe)
+
+running 4 tests
+test args_and_exit_code ... ok
+test io_flush_unblocks_stdio_pipe ... ok
+test fs_on_non_ascii_paths ... ok
+test stdin_lines_and_eof ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+     Running tests\std_process.rs (target\debug\build\dng/b6b9fd46bf86bad6\out\std_process-b6b9fd46bf86bad6.exe)
+
+running 3 tests
+test bat_and_cmd_are_refused_on_windows ... ok
+test invalid_utf8_output_is_replaced ... ok
+test shared_programs_match_their_expected_output_on_every_backend ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.01s
+
+     Running unittests src\lib.rs (target\debug\build\dng-ast/a66f57d1923b898b\out\dng_ast-a66f57d1923b898b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\dng-cbind/9f991a9f1a8144e1\out\dng_cbind-9f991a9f1a8144e1.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\gen.rs (target\debug\build\dng-cbind/25ce64f32b77283d\out\gen-25ce64f32b77283d.exe)
+
+running 7 tests
+test referenced_struct_named_like_a_function_is_renamed ... ok
+test const_struct_literal_with_array_fields ... ok
+test only_filters_non_project_names ... ok
+test long_and_size_follow_target ... ok
+test small_snapshot ... ok
+test union_array_and_callback_shapes ... ok
+test raylib ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src\lib.rs (target\debug\build\dng-cgen/4a394eb6302b8624\out\dng_cgen-4a394eb6302b8624.exe)
+
+running 2 tests
+test python_tests::plain_emit_still_has_main ... ok
+test python_tests::glue_has_entry_no_main_and_declared_symbols ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\python.rs (target\debug\build\dng-cgen/ab90b40a44437963\out\python-ab90b40a44437963.exe)
+
+running 6 tests
+test unsupported_export_types_are_refused ... ok
+test programs_without_exports_or_callbacks_register_nothing ... ok
+test panic_unwind_covers_every_argument_and_frame_shape ... ok
+test types_roundtrip_errors_and_no_leaks ... ok
+test panicking_export_leaks_nothing ... ok
+test panic_unwind_controls_and_backtrace_balance ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.25s
+
+     Running tests\run.rs (target\debug\build\dng-cgen/b3624003b9b6ccf5\out\run-b3624003b9b6ccf5.exe)
+
+running 40 tests
+test array_index_out_of_bounds_panics ... ok
+test closures_and_hof ... ok
+test dict_at_missing_panics ... ok
+test enum_switch_variant_field ... ok
+test ffi_array_length_mismatch_is_compile_error ... ok
+test ffi_array_field ... ok
+test dict_growth_10k ... ok
+test ffi_callback_panic_reraised_after_c_returns ... ok
+test dict_ops ... ok
+test channel_recv_after_all_senders_dropped_panics ... ok
+test channel_spawned_sender_finishes_then_recv_panics ... ok
+test ffi_callback_returning_unit ... ok
+test ffi_null_read_panics ... ok
+test channel_across_threads ... ok
+test ffi_libc ... ok
+test ffi_callbacks_qsort_and_apply ... ok
+test ffi_union ... ok
+test ffi_varargs_snprintf ... ok
+test fizzbuzz ... ok
+test python_glue_converts_panics_and_leaves_code_page_alone ... ok
+test ffi_struct_ref_and_ptrs ... ok
+test fs_read_file_extern ... ok
+test index_out_of_range_panics ... ok
+test fstring_floats_tuple_char ... ok
+test ptr_eq_ne_compare ... ok
+test list_slice_bounds ... ok
+test format_specs ... ok
+test list_ops_and_option ... ok
+test struct_clone_drop ... ok
+test str_builtins ... ok
+test test_mode_main_dispatch ... ok
+test raw_externs_check_bounds ... ok
+test str_shared_across_threads ... ok
+test thread_panic_exits_101 ... ok
+test python_callback_panic_leaks_nothing ... ok
+test thread_scope_join_sum_and_list_slice ... ok
+test threads_with_windows_h_header ... ok
+test threads_with_windows_minmax_macros ... ok
+test overflow_panics ... ok
+test cross_targets ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.23s
+
+     Running unittests src\lib.rs (target\debug\build\dng-clif/a80e42224de5e558\out\dng_clif-a80e42224de5e558.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\dng-fmt/ef33094e9e7bb6fc\out\dng_fmt-ef33094e9e7bb6fc.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\corpus.rs (target\debug\build\dng-fmt/da481a4915d035bb\out\corpus-da481a4915d035bb.exe)
+
+running 1 test
+test corpus_formats_idempotently ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+
+     Running tests\golden.rs (target\debug\build\dng-fmt/01c31e7d1f70c91c\out\golden-01c31e7d1f70c91c.exe)
+
+running 14 tests
+test fstring_nested_format_spec_is_kept ... ok
+test raw_strings_kept_verbatim ... ok
+test comment_between_attr_and_fn ... ok
+test comments ... ok
+test fstring_nested_braces_and_strings ... ok
+test named_args_arrows_match ... ok
+test indentation_two_spaces_and_tabs ... ok
+test strings_untouched ... ok
+test unparseable_is_err ... ok
+test multiline_brackets ... ok
+test utf8_bom_is_kept ... ok
+test lambda_block_in_brackets ... ok
+test blank_lines ... ok
+test operator_comma_colon_spacing ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\dng-front/feaec87395aba24a\out\dng_front-feaec87395aba24a.exe)
+
+running 2 tests
+test check::spec_tests::specs ... ok
+test types::tests::unify_literals ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\async_ir.rs (target\debug\build\dng-front/3f44690dc1badaac\out\async_ir-3f44690dc1badaac.exe)
+
+running 2 tests
+test front_end_marks_async_functions_and_futures ... ok
+test lowering_gives_constructor_and_poll_and_validates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\closure_escape.rs (target\debug\build\dng-front/79b7e0cec473dab3\out\closure_escape-79b7e0cec473dab3.exe)
+
+running 6 tests
+test plain_fn_param_keeps_borrowed_closure ... ok
+test escaping_closure_lowering ... ok
+test spawn_send_rules ... ok
+test closure_forms_accepted ... ok
+test nested_format_spec_lowering ... ok
+test closure_errors ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\ffi.rs (target\debug\build\dng-front/6e8ef857a419f160\out\ffi-6e8ef857a419f160.exe)
+
+running 7 tests
+test header_callback_errors ... ok
+test hover_on_c_function ... ok
+test bindings_lower_to_c_abi_ir ... ok
+test binding_only_syntax_rejected_in_user_code ... ok
+test alias_and_bare_names ... ok
+test c_struct_rules ... ok
+test unsafe_rules ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\ffi2.rs (target\debug\build\dng-front/3b6b9cd661cc5cae\out\ffi2-3b6b9cd661cc5cae.exe)
+
+running 7 tests
+test arrays_ok ... ok
+test binding_attrs_rejected_in_user_code ... ok
+test ptr_cast ... ok
+test varargs ... ok
+test unions ... ok
+test array_errors ... ok
+test callbacks ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests\front.rs (target\debug\build\dng-front/176535123d6a74bd\out\front-176535123d6a74bd.exe)
+
+running 22 tests
+test missing_return ... ok
+test mutate_while_iterating ... ok
+test non_exhaustive ... ok
+test assign_through_self ... ok
+test let_to_inout ... ok
+test question_in_int_fn ... ok
+test conditional_move_and_loop_move ... ok
+test type_mismatch ... ok
+test exclusivity ... ok
+test unsupported_examples_fail_cleanly ... ok
+test ref_struct_in_list ... ok
+test unknown_builtin_method ... ok
+test ir_dump_fizzbuzz_and_03 ... ok
+test unknown_name_suggests ... ok
+test generic_bounds_checked_once ... ok
+test format_specs ... ok
+test use_after_move ... ok
+test recursive_types_rejected ... ok
+test traits_defaults_and_generic_impls ... ok
+test dict_rules ... ok
+test unsafe_methods_through_trait_bounds ... ok
+test examples_compile ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\gaps.rs (target\debug\build\dng-front/1f1797aac4ce0d54\out\gaps-1f1797aac4ce0d54.exe)
+
+running 8 tests
+test ref_return_ok ... ok
+test unchecked_wraps ... ok
+test lambda_after_plain_args ... ok
+test ref_return_needs_one_borrowed_param ... ok
+test ref_return_must_derive_from_param ... ok
+test index_with_any_integer_type ... ok
+test union_array_member_write ... ok
+test ref_local_freezes_argument ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\hover.rs (target\debug\build\dng-front/037b200b2afbea41\out\hover-037b200b2afbea41.exe)
+
+running 4 tests
+test variant_in_match_pattern ... ok
+test lambda_parameter_hover ... ok
+test instantiated_generic_hover_shows_type_arguments ... ok
+test collects_struct_enum_and_local_hovers ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\l2b.rs (target\debug\build\dng-front/bbf94c0dbf709050\out\l2b-bbf94c0dbf709050.exe)
+
+running 10 tests
+test duplicate_impl_for_same_arguments_is_rejected ... ok
+test overload_chosen_only_by_return_type_is_ambiguous ... ok
+test bound_with_wrong_trait_argument_is_rejected ... ok
+test trait_method_may_take_fn_parameters ... ok
+test trait_with_type_parameter_resolves_by_argument ... ok
+test bound_picks_the_matching_overload_inside_a_generic ... ok
+test generic_trait_arity_and_signature_are_checked ... ok
+test file_without_main_checks_as_library ... ok
+test values_holding_a_fn_cannot_be_printed ... ok
+test send_closure_types ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\lambda.rs (target\debug\build\dng-front/80c3c861b39933a0\out\lambda-80c3c861b39933a0.exe)
+
+running 4 tests
+test closure_lowering ... ok
+test lambda_forms_and_inference ... ok
+test nested_lambdas_capture_through ... ok
+test lambda_errors ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\limits2.rs (target\debug\build\dng-front/2113d59d2f024a51\out\limits2-2113d59d2f024a51.exe)
+
+running 8 tests
+test view_freezes_the_source ... ok
+test const_with_array_field_binding ... ok
+test outside_ref_struct_results_are_still_copies ... ok
+test lambda_argument_of_a_method_is_checked_last ... ok
+test view_holds_a_real_reference ... ok
+test u64_index_is_range_checked_before_the_cast ... ok
+test split_half_types_and_odd_lengths ... ok
+test view_restrictions ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\modules.rs (target\debug\build\dng-front/00b2fade81182cf9\out\modules-00b2fade81182cf9.exe)
+
+running 7 tests
+test without_loader_user_imports_are_unsupported ... ok
+test cycle ... ok
+test missing_file_reports_on_the_import ... ok
+test user_module_named_like_std_is_rejected ... ok
+test user_module_cannot_use_std_only_attrs ... ok
+test bare_names_are_not_imported ... ok
+test qualified_use_and_nested_imports ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\python.rs (target\debug\build\dng-front/8b178a1841ff136a\out\python-8b178a1841ff136a.exe)
+
+running 4 tests
+test exports_are_filled_without_main ... ok
+test normal_compile_has_no_exports_and_no_warning ... ok
+test nested_list_param_is_exportable ... ok
+test signature_errors ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\s51_std.rs (target\debug\build\dng-front/96815e5615669583\out\s51_std-96815e5615669583.exe)
+
+running 4 tests
+test math_module ... ok
+test list_methods_typecheck ... ok
+test str_methods_typecheck ... ok
+test list_method_misuse_is_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\testmode.rs (target\debug\build\dng-front/695af282712732c9\out\testmode-695af282712732c9.exe)
+
+running 3 tests
+test unsafe_block_spans ... ok
+test tests_listed_and_asserts_lowered ... ok
+test test_mode_errors ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\thread.rs (target\debug\build\dng-front/828dd79839eaf91c\out\thread-828dd79839eaf91c.exe)
+
+running 6 tests
+test example_08_lowering ... ok
+test thread_api ... ok
+test imports_and_types ... ok
+test send_checks ... ok
+test thread_values_not_printable ... ok
+test scope_restrictions ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src\lib.rs (target\debug\build\dng-ir/30d99894ccb1fd0a\out\dng_ir-30d99894ccb1fd0a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\closure_fmt.rs (target\debug\build\dng-ir/820c919819c849d8\out\closure_fmt-820c919819c849d8.exe)
+
+running 4 tests
+test clo_is_not_copy ... ok
+test spec_dyn_validation ... ok
+test clo_valid ... ok
+test clo_capture_type_checked ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\validate.rs (target\debug\build\dng-ir/e0cb36c4e6fef8df\out\validate-e0cb36c4e6fef8df.exe)
+
+running 35 tests
+test assign_type_mismatch ... ok
+test c_struct_array_field_and_union ... ok
+test cast_rules ... ok
+test bad_type_and_func_ids ... ok
+test call_arg_must_be_ref ... ok
+test bin_un_rules ... ok
+test closures_valid ... ok
+test array_to_str_and_ptr_cast ... ok
+test cfn_ptr_rules ... ok
+test builtin_signatures ... ok
+test array_rules ... ok
+test constructors ... ok
+test control_flow ... ok
+test closure_errors ... ok
+test dict_errors ... ok
+test discarded_owned_result ... ok
+test dict_valid ... ok
+test exports_signature_checked ... ok
+test exports_composite_types_checked ... ok
+test extern_and_entry ... ok
+test ffi_c_abi_sig ... ok
+test ffi_builtin_and_pod_errors ... ok
+test ffi_type_errors ... ok
+test ffi_valid ... ok
+test fmt_spec_errors ... ok
+test local_out_of_range ... ok
+test place_projections ... ok
+test ptr_eq_ne_only ... ok
+test tag_and_switch ... ok
+test type_defs ... ok
+test threads_valid ... ok
+test unit_local ... ok
+test valid_program_passes ... ok
+test varargs_rules ... ok
+test thread_builtin_errors ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\dng-jsgen/b68d360dc7e92158\out\dng_jsgen-b68d360dc7e92158.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\corpus.rs (target\debug\build\dng-jsgen/676305b9800e800b\out\corpus-676305b9800e800b.exe)
+
+running 6 tests
+test no_eval ... ok
+test deep_recursion_panics_like_native ... ok
+test i64_u64_to_f32_rounds_once ... ok
+test read_file_errors_match_c_runtime ... ok
+test panic_corpus ... ok
+test run_corpus ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.76s
+
+     Running unittests src\lib.rs (target\debug\build\dng-link/14380feb815c9302\out\dng_link-14380feb815c9302.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\harden.rs (target\debug\build\dng-link/e0c8191670652457\out\harden-e0c8191670652457.exe)
+
+running 8 tests
+test archive_index_drives_extraction ... ok
+test init_fini_arrays_sorted_like_ld ... ok
+test static_pie_headers ... ok
+test got_relaxation_and_weak_undefined_in_pie ... ok
+test et_exec_has_relro_symbols_and_runs_like_zig ... ok
+test merged_strings_are_deduplicated ... ok
+test static_pie_runs_like_zig ... ok
+test symbols_unwind_tables_and_debug_info ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.90s
+
+     Running tests\link.rs (target\debug\build\dng-link/624e1ef3eed3c2ed\out\link-624e1ef3eed3c2ed.exe)
+
+running 2 tests
+test reports_errors ... ok
+test links_and_runs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+     Running tests\pe.rs (target\debug\build\dng-link/f9473b0317e48de7\out\pe-f9473b0317e48de7.exe)
+
+running 9 tests
+test unresolved_symbol_is_a_clear_error ... ok
+test freestanding_kernel32_only ... ok
+test short_import_archive ... ok
+test mingw_crt_printf_malloc ... ok
+test dungeon_arithmetic ... ok
+test dungeon_stack_overflow_panic ... ok
+test dungeon_threads_and_tls ... ok
+test mingw_crt_thread_local_threads ... ok
+test dungeon_net_ws2_32 ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.83s
+
+     Running unittests src\lib.rs (target\debug\build\dng-llvm/8e2065acb427ec9a\out\dng_llvm-8e2065acb427ec9a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\dng-opt/0f75a61054e002de\out\dng_opt-0f75a61054e002de.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\corpus.rs (target\debug\build\dng-opt/edfe4203392e1295\out\corpus-edfe4203392e1295.exe)
+
+running 1 test
+test corpus_behaves_identically has been running for over 60 seconds
+test corpus_behaves_identically ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.88s
+
+     Running tests\fuse.rs (target\debug\build\dng-opt/f4d89943bac69db6\out\fuse-f4d89943bac69db6.exe)
+
+running 6 tests
+test counter_check_removed_for_plain_range ... ok
+test index_check_removed_for_ref_param_and_nested ... ok
+test index_check_removed_for_range_len ... ok
+test dict_contains_then_read_is_one_lookup ... ok
+test dict_lookup_kept_when_dict_or_key_may_differ ... ok
+test index_check_kept_when_list_mutated_or_index_shifted_or_end_unrelated ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+
+     Running tests\passes.rs (target\debug\build\dng-opt/4831f485fcd7a465\out\passes-4831f485fcd7a465.exe)
+
+running 20 tests
+test dead_code_after_never_call ... ok
+test dead_code_after_terminators ... ok
+test branch_folds_const_if ... ok
+test folds_ok_casts ... ok
+test does_not_remove_non_copy_assign ... ok
+test folds_condition_through_propagation ... ok
+test copy_prop_not_for_params_or_into_earlier_stmts ... ok
+test copy_prop_only_single_assignment ... ok
+test folds_f32_arithmetic_exactly ... ok
+test folds_arithmetic_and_wrapping ... ok
+test folds_float_int_casts_that_cannot_fail ... ok
+test folds_str_concat_of_literals ... ok
+test does_not_fold_would_panic_ops ... ok
+test keeps_assign_whose_local_is_read_or_borrowed ... ok
+test leaves_extern_funcs_alone ... ok
+test removes_unused_pure_assign_but_keeps_panicking_and_calls ... ok
+test switch_folds_across_unrelated_assignments ... ok
+test switch_not_folded_after_write_or_borrow ... ok
+test switch_not_folded_when_not_adjacent ... ok
+test switch_on_known_variant ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\dng-parse/c2d7edf18cc9b167\out\dng_parse-c2d7edf18cc9b167.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\fmt_nested.rs (target\debug\build\dng-parse/1c796b42aedecb75\out\fmt_nested-1c796b42aedecb75.exe)
+
+running 2 tests
+test nested_errors ... ok
+test nested_width_and_precision ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\parse.rs (target\debug\build\dng-parse/0c6eb194f2459605\out\parse-0c6eb194f2459605.exe)
+
+running 36 tests
+test err_let_mut ... ok
+test err_else_if ... ok
+test err_braces ... ok
+test array_type_len_arg ... ok
+test err_recovery_reports_several ... ok
+test decls ... ok
+test err_ampersand ... ok
+test err_def_class ... ok
+test c_binding_items ... ok
+test err_bad_indent ... ok
+test dicts ... ok
+test err_semicolon ... ok
+test err_tab ... ok
+test err_rust_and_python_habits ... ok
+test fn_types ... ok
+test fstrings ... ok
+test fstring_specs_and_nested_quotes ... ok
+test lambdas ... ok
+test match_arms ... ok
+test indentation_edge_cases ... ok
+test literals ... ok
+test pass_and_if_expr_parse ... ok
+test raw_strings ... ok
+test precedence ... ok
+test ref_return_type ... ok
+test example_shapes ... ok
+test rust_braces_still_reported ... ok
+test send_closure_types_and_generic_trait_syntax ... ok
+test statements ... ok
+test trait_method_attrs_kept ... ok
+test unique_ids_and_next_id ... ok
+test utf8_bom_at_start_is_skipped ... ok
+test triple_quoted_strings ... ok
+test tuple_fields ... ok
+test all_examples_parse ... ok
+test no_panic_on_truncated_or_mangled_input ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.87s
+
+   Doc-tests dng_ast
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_cbind
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_cgen
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_clif
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_fmt
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_front
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_ir
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_jsgen
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_link
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_llvm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_opt
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests dng_parse
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# exit: 0

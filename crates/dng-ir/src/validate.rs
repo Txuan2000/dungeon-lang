@@ -259,7 +259,10 @@ fn is_pod(p: &Program, t: &Ty) -> bool {
 
 /// Scalar that crosses the C ABI as is (C struct fields, c_abi params/returns).
 fn is_c_scalar(p: &Program, t: &Ty) -> bool {
-    matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_)) || is_c_struct(p, t)
+    matches!(
+        t,
+        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Ptr(_) | Ty::CFn(..)
+    ) || is_c_struct(p, t)
 }
 
 /// Element of `Ty::Array`: scalar, C struct, or another array.
@@ -655,7 +658,7 @@ impl<'a> Cx<'a> {
                     )
                 })
             }
-            Place::Index(i, idx) => {
+            Place::Index(i, idx) | Place::IndexU(i, idx) => {
                 let t = self.place(i)?;
                 let it = self.operand(idx)?;
                 if it != INT {
@@ -855,6 +858,14 @@ impl<'a> Cx<'a> {
                 };
                 let got = self.operands(args)?;
                 self.expect_args("CallFn", &got, &ps)?;
+                Ok(*ret)
+            }
+            Rvalue::CallCFn(c, args) => {
+                let Ty::CFn(ps, ret) = self.operand(c)? else {
+                    return Err("CallCFn on a non-`cfn` operand".into());
+                };
+                let got = self.operands(args)?;
+                self.expect_args("CallCFn", &got, &ps)?;
                 Ok(*ret)
             }
             Rvalue::Builtin(b, args, ret) => {
@@ -1217,6 +1228,11 @@ impl<'a> Cx<'a> {
                 Ok(())
             }
             PtrIsNull | PtrRead | PtrWrite | PtrOffset => {
+                // a C function pointer can be null-checked like a data pointer
+                if let (PtrIsNull, Some(Ty::CFn(..))) = (b, got.first()) {
+                    self.expect_args(&what, got, &[got[0].clone()])?;
+                    return want_ret(Ty::Bool);
+                }
                 let Some(Ty::Ptr(pt)) = got.first() else {
                     return Err(format!("{what}: arg 0 must be `ptr[T]`"));
                 };
@@ -1351,8 +1367,8 @@ impl<'a> Cx<'a> {
                     }
                 }
             }
-            DictLen | DictGet | DictAt | DictRef | DictContains | DictInsert | DictRemove
-            | DictKeys | DictValues | DictClear => {
+            DictLen | DictGet | DictAt | DictRef | DictContains | DictFind | DictSlot
+            | DictInsert | DictRemove | DictKeys | DictValues | DictClear => {
                 let (k, v) = match got.first() {
                     Some(Ty::Ref(d)) => match &**d {
                         Ty::Dict(k, v) => ((**k).clone(), (**v).clone()),
@@ -1399,6 +1415,14 @@ impl<'a> Cx<'a> {
                     DictContains => {
                         self.expect_args(&what, got, &[dr, k])?;
                         want_ret(Ty::Bool)
+                    }
+                    DictFind => {
+                        self.expect_args(&what, got, &[dr, k])?;
+                        want_ret(INT)
+                    }
+                    DictSlot => {
+                        self.expect_args(&what, got, &[dr, INT, k])?;
+                        want_ret(Ty::Ref(Box::new(v)))
                     }
                     DictInsert => {
                         self.expect_args(&what, got, &[dr, k, v])?;

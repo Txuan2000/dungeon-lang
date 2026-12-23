@@ -797,7 +797,7 @@ pub fn lock_dep(root: &Path, dep: &CDep) -> Result<(), String> {
 pub const CATALOG: &[(&str, &str)] = &[
     (
         "raylib",
-        r#"# raylib 5.5, bản desktop (GLFW). Đã build thử bằng zig cc trên windows-x64.
+        r#"# raylib 5.5, bản desktop (GLFW). Đã build và chạy thật trên windows-x64 và linux-x64-gnu (X11).
 [c-deps.raylib]
 url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
 sha256 = "aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e"
@@ -816,6 +816,18 @@ defines = ["PLATFORM_DESKTOP", "GRAPHICS_API_OPENGL_33", "_GNU_SOURCE", "GL_SILE
 [c-deps.raylib.windows]
 sources = ["src/rglfw.c"]
 libs = ["opengl32", "gdi32", "winmm"]
+
+# Linux (X11): rglfw.c dùng header X11/GL của máy host nên cần `[host-deps]` và target glibc:
+#   dng build --target linux-x64-gnu     (chạy trên chính máy Linux đó, vd. WSL; không cross-compile được)
+# Đường dẫn dưới đây là của Debian/Ubuntu x64; Fedora/Arch (`/usr/lib64`, `/usr/lib`) phải sửa `lib_dirs`.
+[c-deps.raylib.linux]
+sources = ["src/rglfw.c"]
+defines = ["_GLFW_X11"]
+
+[host-deps.linux]
+system = ["x11", "xrandr", "xi", "xinerama", "xcursor", "gl", "m", "dl", "pthread", "rt"]
+include = ["/usr/include"]
+lib_dirs = ["/usr/lib/x86_64-linux-gnu"]
 "#,
     ),
     (
@@ -1064,12 +1076,12 @@ pub fn binding(
         .iter()
         .map(|i| i.join(header))
         .find(|p| p.is_file());
-    let (only, key) = match found {
+    let (only, statics, key) = match found {
         Some(p) => {
-            let (idents, key) = project_headers(&p, &env.include)?;
-            (Some(idents), key)
+            let (idents, statics, key) = project_headers(&p, &env.include)?;
+            (Some(idents), Some(statics), key)
         }
-        None => (None, String::new()),
+        None => (None, None, String::new()),
     };
     let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key)?;
     let baseline = toolchain::translate_c(&zig, target, env, None, "")?;
@@ -1082,6 +1094,7 @@ pub fn binding(
         },
         ptr_bits: if target.arch == "wasm32" { 32 } else { 64 },
         only: only.as_ref(),
+        static_fns: statics.as_ref(),
     };
     Ok(dng_cbind::generate(&zig_src, &baseline, &opts))
 }
@@ -1091,10 +1104,10 @@ pub fn binding(
 fn project_headers(
     header: &Path,
     include: &[PathBuf],
-) -> Result<(HashSet<String>, String), String> {
+) -> Result<(HashSet<String>, HashSet<String>, String), String> {
     let mut seen = HashSet::new();
     let mut todo = vec![header.to_path_buf()];
-    let (mut idents, mut h) = (HashSet::new(), Sha256::new());
+    let (mut idents, mut statics, mut h) = (HashSet::new(), HashSet::new(), Sha256::new());
     while let Some(p) = todo.pop() {
         let canon = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
         if !seen.insert(canon) {
@@ -1144,8 +1157,112 @@ fn project_headers(
             }
         }
         c_idents(&text, &mut idents);
+        static_fns(&text, &mut statics);
     }
-    Ok((idents, toolchain::hex(&h.finalize())))
+    Ok((idents, statics, toolchain::hex(&h.finalize())))
+}
+
+fn static_fns(src: &str, out: &mut HashSet<String>) {
+    let src = unconditional_text(&strip_c_comments(src));
+    let mut rest = src.as_str();
+    while let Some(i) = rest.find("static") {
+        let (before, after) = rest.split_at(i);
+        let after = &after[6..];
+        let word_start = !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let word_end = !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        if word_start && word_end {
+            if let Some(name) = fn_name_after(after) {
+                out.insert(name);
+            }
+        }
+        rest = after;
+    }
+}
+
+/// The function name in `<specifiers> name(` : the last identifier before the first `(` that does not belong to
+/// `__attribute__((..))`/`__declspec(..)`; `None` for a variable (`;`, `{`, `=` first).
+fn fn_name_after(decl: &str) -> Option<String> {
+    let mut s = decl;
+    loop {
+        let end = s.find(['(', ';', '{', '='])?;
+        if !s[end..].starts_with('(') {
+            return None;
+        }
+        let name: String = s[..end]
+            .trim_end()
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if name == "__attribute__" || name == "__declspec" {
+            // skip the balanced parentheses of the attribute
+            let mut depth = 0;
+            let mut stop = None;
+            for (k, c) in s[end..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            stop = Some(end + k + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            s = &s[stop?..];
+            continue;
+        }
+        return (!name.is_empty()).then_some(name);
+    }
+}
+
+fn unconditional_text(src: &str) -> String {
+    let guard = src
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix('#'))
+        .is_some_and(|d| {
+            let d = d.trim_start();
+            d.starts_with("ifndef") || d.starts_with("if ")
+        });
+    let (mut depth, mut out) = (0usize, String::new());
+    for line in src.lines() {
+        let dir = line.trim_start().strip_prefix('#').map(str::trim_start);
+        match dir {
+            Some(d) if d.starts_with("if") => depth += 1,
+            Some(d) if d.starts_with("endif") => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if dir.is_none() && depth <= usize::from(guard) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `src` without `/* .. */` and `// ..` comments (newlines kept).
+fn strip_c_comments(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find('/') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if let Some(body) = tail.strip_prefix("/*") {
+            rest = body.find("*/").map_or("", |e| &body[e + 2..]);
+        } else if tail.starts_with("//") {
+            rest = tail.find('\n').map_or("", |e| &tail[e..]);
+        } else {
+            out.push('/');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Identifiers of C source text, skipping comments and string/char literals.
@@ -1488,12 +1605,12 @@ b = {{ git = \"https://github.com/o/b\", tag = \"v1\" }}
         )
         .unwrap();
         let include = [dir.clone(), dir.join("inc")];
-        let (ids, _) = project_headers(&dir.join("inc/sub/d.h"), &include).unwrap();
+        let (ids, _, _) = project_headers(&dir.join("inc/sub/d.h"), &include).unwrap();
         assert!(ids.contains("c_fn"));
-        let (ids, _) = project_headers(&dir.join("inc/o.h"), &include).unwrap();
+        let (ids, _, _) = project_headers(&dir.join("inc/o.h"), &include).unwrap();
         assert!(!ids.contains("outside_fn"));
         let _ = fs::remove_file(dir.join("../dng-outside.h"));
-        let (ids, key) = project_headers(&dir.join("a.h"), &include).unwrap();
+        let (ids, _, key) = project_headers(&dir.join("a.h"), &include).unwrap();
         for want in ["a_fn", "A_STR", "B", "x", "include", "stdio", "N"] {
             assert!(ids.contains(want), "{want}");
         }
@@ -1502,7 +1619,7 @@ b = {{ git = \"https://github.com/o/b\", tag = \"v1\" }}
         }
         // editing a sub-header changes the translate-c cache key
         fs::write(dir.join("inc/sub/b.h"), "typedef struct B { int y; } B;\n").unwrap();
-        assert_ne!(project_headers(&dir.join("a.h"), &include).unwrap().1, key);
+        assert_ne!(project_headers(&dir.join("a.h"), &include).unwrap().2, key);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1702,5 +1819,17 @@ mod run_grant_tests {
         for v in ["\"git\"", "[1]", "[[\"git\"]]"] {
             assert!(bad(v).contains("danh sách chuỗi"), "{v}: {}", bad(v));
         }
+    }
+
+    #[test]
+    fn static_fns_finds_only_static_functions() {
+        let mut out = HashSet::new();
+        static_fns(
+            "#ifndef T_H\n#define T_H\n#ifdef USE_STATIC\nstatic inline int cond(int x) { return x; }\n#else\ninline int cond(int x) { return x; }\n#endif\n/* static foo(int) is old */ static inline __attribute__((always_inline)) int att(int x) { return x; }\n// static nope(int)\nstatic inline int sq(int x) { return x; }\ninline int plain(int x);\nstatic int counter = 0;\nstatic const char *name(void);\nint static_like(void);\n#endif\n",
+            &mut out,
+        );
+        let mut got: Vec<_> = out.into_iter().collect();
+        got.sort();
+        assert_eq!(got, ["att", "name", "sq"]);
     }
 }

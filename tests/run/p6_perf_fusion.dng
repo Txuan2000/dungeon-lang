@@ -1,0 +1,66 @@
+fn sum_by_index(xs: list[int]) -> int:
+    var s = 0
+    for i in range(xs.len()):
+        s += xs[i]
+    return s
+
+fn count_words(ws: list[str]) -> dict[str, int]:
+    var d: dict[str, int] = {}
+    for w in ws:
+        if d.contains(w):
+            d[w] += 1
+        else:
+            d[w] = 1
+    return d
+
+fn main():
+    # range(len) loops: the checks are removable only while the list length is fixed
+    var xs: list[int] = [1, 2, 3, 4]
+    print(sum_by_index(xs))
+    var t = 0
+    for i in range(xs.len()):
+        xs[i] = xs[i] * 2
+        t += xs[i]
+    print(t)
+    for i in range(xs.len() - 1):
+        t += xs[i + 1] - xs[i]
+    print(t)
+    var grid: list[list[int]] = [[1, 2], [3, 4], [5, 6]]
+    var g = 0
+    for i in range(grid.len()):
+        for j in range(grid[i].len()):
+            g += grid[i][j] * (i + 1)
+    print(g)
+    # the body grows the list: the loop still runs the original number of times
+    var ys: list[int] = [1, 2, 3]
+    var n = 0
+    for i in range(ys.len()):
+        ys.push(ys[i])
+        n += ys[i]
+    print(n)
+    print(ys)
+    # dict: contains + read, with and without a mutation in between
+    let d = count_words(["a", "b", "a", "c", "a", "b"])
+    print(d)
+    var m: dict[int, str] = {1: "one"}
+    for k in range(3):
+        if m.contains(k):
+            let v = m[k]
+            print(v)
+        else:
+            m[k] = "new"
+    var p: dict[int, int] = {5: 1}
+    if p.contains(5):
+        p.remove(5)
+        p[5] = 9
+        print(p[5])
+    var q: dict[int, int] = {1: 10, 2: 20}
+    var key = 1
+    if q.contains(key):
+        key = 2
+        print(q[key])
+    var r: dict[int, int] = {1: 10}
+    if r.contains(1):
+        r.clear()
+        r[1] = 3
+        print(r[1])

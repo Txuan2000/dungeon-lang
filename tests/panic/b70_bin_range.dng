@@ -1,0 +1,7 @@
+# expect-panic: bin.put_u16_le: 70000 ngoài phạm vi [0, 65535]
+import std.bin
+
+fn main():
+    var b: list[u8] = []
+    bin.put_u16_le(b, 70000)
+    print(b)

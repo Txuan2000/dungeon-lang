@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# ASan + UBSan + LSan (gcc) over every tests/run program, like the CI `sanitize` job, with DNG_ALLOC_CHECK on.
+# Linux only (gcc with libasan). usage: check_asan.sh <dng-binary> [name-filter]
+set -u
+[ "$#" -ge 1 ] || { echo "usage: $0 <dng-binary> [name-filter]" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "SKIPPED: ASan needs Linux"; exit 0; }
+command -v gcc >/dev/null || { echo "SKIPPED: gcc not found"; exit 0; }
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+dng="$1"; filter="${2:-}"
+case "$dng" in /*) ;; *) dng="$PWD/$dng" ;; esac
+work="$(mktemp -d)"
+case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
+trap 'rm -rf "$work"' EXIT
+cd "$repo_root" || exit 1
+n=0; fail=0
+for f in tests/run/*.dng; do
+    [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
+    inp=/dev/null; [ -f "${f%.dng}.in" ] && inp="${f%.dng}.in"
+    "$dng" emit-c "$f" >"$work/g.c" 2>/dev/null || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
+    { printf '#define DNG_ALLOC_CHECK 1\n'; cat "$work/g.c"; } >"$work/m.c"
+    gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
+        || { echo "FAIL compile $f"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
+    ASAN_OPTIONS=detect_leaks=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" <"$inp"
+    rc=$?
+    if [ "$rc" != 0 ]; then
+        echo "FAIL exit $rc $f"; head -3 "$work/e"; fail=$((fail + 1))
+    elif grep -qE 'Sanitizer|runtime error' "$work/e"; then
+        echo "FAIL sanitizer $f"; grep -E -m3 'Sanitizer|runtime error' "$work/e"; fail=$((fail + 1))
+    elif ! cmp -s "$work/o" <(tr -d '\r' <"${f%.dng}.out"); then
+        echo "FAIL output $f"; head -5 "$work/e"; fail=$((fail + 1))
+    fi
+    n=$((n + 1))
+done
+echo "asan/ubsan/lsan: $n run, $fail failed"
+[ "$fail" = 0 ]

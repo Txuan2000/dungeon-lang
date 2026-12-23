@@ -1,0 +1,143 @@
+# cmd: cargo build --workspace --release --locked
+# start: 2026-12-15T00:46:56+07:00
+   Compiling cfg-if v1.0.5
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling foldhash v0.2.0
+   Compiling cranelift-srcgen v0.138.0
+   Compiling log v0.4.35
+   Compiling libm v0.2.16
+   Compiling typenum v1.20.1
+   Compiling crc32fast v1.5.6
+   Compiling wasmtime-internal-core v51.0.0
+   Compiling equivalent v1.0.3
+   Compiling cranelift-isle v0.138.0
+   Compiling allocator-api2 v0.2.22
+   Compiling version_check v0.9.5
+   Compiling hashbrown v0.17.2
+   Compiling cranelift-assembler-x64-meta v0.138.0
+   Compiling memchr v2.8.3
+   Compiling serde_core v1.0.229
+   Compiling cranelift-codegen-shared v0.138.0
+   Compiling heck v0.5.0
+   Compiling bumpalo v3.20.4
+   Compiling generic-array v0.14.7
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.16
+   Compiling target-lexicon v0.13.6
+   Compiling indexmap v2.14.2
+   Compiling rustc-hash v2.1.3
+   Compiling smallvec v1.16.6
+   Compiling fnv v1.0.7
+   Compiling syn v2.0.119
+   Compiling cranelift-codegen-meta v0.138.0
+   Compiling arbitrary v1.5.0
+   Compiling cc v1.12.0
+   Compiling hashbrown v0.16.1
+   Compiling regalloc2 v0.15.4
+   Compiling gimli v0.33.0
+   Compiling cranelift-assembler-x64 v0.138.0
+   Compiling cranelift-control v0.138.0
+   Compiling anyhow v1.0.105
+   Compiling rustversion v1.0.23
+   Compiling cranelift-bitset v0.138.0
+   Compiling dng-ir v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-ir)
+   Compiling ring v0.17.14
+   Compiling itoa v1.0.19
+   Compiling cranelift-entity v0.138.0
+   Compiling syn v3.0.10
+   Compiling getrandom v0.2.17
+   Compiling zmij v1.0.23
+   Compiling semver v1.0.28
+   Compiling cranelift-bforest v0.138.0
+   Compiling simd-adler32 v0.3.10
+   Compiling cranelift-codegen v0.138.0
+   Compiling rustc_version v0.4.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling object v0.40.0
+   Compiling hybrid-array v0.4.15
+   Compiling adler2 v2.0.1
+   Compiling untrusted v0.9.0
+   Compiling crossbeam-utils v0.8.23
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling httparse v1.10.1
+   Compiling subtle v2.6.1
+   Compiling digest v0.10.7
+   Compiling miniz_oxide v0.9.1
+   Compiling constant_time_eq v0.6.2
+   Compiling zeroize_derive v1.5.0
+   Compiling curve25519-dalek v4.1.3
+   Compiling serde_derive v1.0.229
+   Compiling rustls v0.23.46
+   Compiling filetime v0.2.30
+   Compiling cpufeatures v0.2.17
+   Compiling bytes v1.12.2
+   Compiling zeroize v1.9.2
+   Compiling getrandom v0.4.3
+   Compiling zlib-rs v0.6.9
+   Compiling rustls-pki-types v1.16.0
+   Compiling dng-ast v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-ast)
+   Compiling dng-parse v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-parse)
+   Compiling http v1.5.0
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling dng-cgen v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-cgen)
+   Compiling crc-catalog v2.5.0
+   Compiling winnow v1.0.5
+   Compiling flate2 v1.1.11
+   Compiling bitflags v1.3.2
+   Compiling once_cell v1.21.4
+   Compiling signature v2.2.0
+   Compiling base64 v0.23.1
+   Compiling windows-link v0.2.1
+   Compiling const-oid v0.10.3
+   Compiling windows-sys v0.61.2
+   Compiling ed25519 v2.2.3
+   Compiling digest v0.11.3
+   Compiling ureq-proto v0.7.1
+   Compiling fluent-uri v0.1.4
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling crc v3.4.0
+   Compiling crossbeam-channel v0.5.17
+   Compiling webpki-roots v1.0.12
+   Compiling sha2 v0.10.9
+   Compiling serde_repr v0.1.21
+   Compiling zopfli v0.8.4
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling utf8-zero v0.8.1
+   Compiling cpufeatures v0.3.1
+   Compiling percent-encoding v2.3.2
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling byteorder v1.5.1
+   Compiling typed-path v0.13.0
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling lzma-rs v0.3.0
+   Compiling dng-link v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-link)
+   Compiling sha2 v0.11.3
+   Compiling lsp-types v0.97.0
+   Compiling ed25519-dalek v2.2.0
+   Compiling lsp-server v0.7.9
+   Compiling zip v9.9.0
+   Compiling rustls-webpki v0.103.17
+   Compiling tar v0.4.46
+   Compiling dng-fmt v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-fmt)
+   Compiling dng-front v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-front)
+   Compiling dng-jsgen v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-jsgen)
+   Compiling dng-opt v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-opt)
+   Compiling rand_core v0.6.4
+   Compiling dng-cbind v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-cbind)
+   Compiling base64 v0.22.1
+   Compiling ureq v3.5.2
+   Compiling cranelift-module v0.138.0
+   Compiling cranelift-frontend v0.138.0
+   Compiling cranelift-object v0.138.0
+   Compiling dng-clif v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-clif)
+   Compiling dng-llvm v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng-llvm)
+   Compiling dng v0.1.0-alpha.2 (D:\ws\rust\dungeon-lang\crates\dng)
+    Finished `release` profile [optimized] target(s) in 2m 26s
+# exit: 0

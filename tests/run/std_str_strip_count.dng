@@ -1,0 +1,5 @@
+fn main():
+    print(f"{"foo.dng".strip_suffix(".dng")}")
+    print(f"{"foo.dng".strip_prefix("x")}")
+    print(f"{"v1.2".strip_prefix("v")}")
+    print(f"{"aaaa".count("aa")} {"abc".count("")} {"héhé".count("é")}")

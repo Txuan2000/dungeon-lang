@@ -104,6 +104,10 @@ fn subdirectory_uses_nearest_dng_toml() {
 
 #[test]
 fn explicit_file_stays_single_file() {
+    if !node_installed() {
+        eprintln!("SKIPPED: node not installed");
+        return;
+    }
     let root = project();
     let sub = root.join("src");
     std::fs::write(sub.join("one.dng"), "fn main():\n    print(7)\n").unwrap();

@@ -1,0 +1,31 @@
+import std.bin
+
+# std.bin: ghi số nguyên little/big-endian vào list[u8].
+
+fn main():
+    var a: list[u8] = []
+    bin.put_u8(a, 7)
+    bin.put_u16_le(a, 258)
+    bin.put_u16_be(a, 258)
+    print(a)
+    var b: list[u8] = []
+    bin.put_u32_le(b, 16909060)
+    bin.put_u32_be(b, 16909060)
+    bin.put_u32_le(b, 4294967295)
+    print(b)
+    var c: list[u8] = []
+    bin.put_u64_le(c, 1)
+    bin.put_u64_be(c, 258)
+    print(c)
+    var d: list[u8] = []
+    bin.put_i8(d, -1)
+    bin.put_i16_le(d, -2)
+    bin.put_i16_be(d, 32767)
+    bin.put_i32_be(d, -16909061)
+    bin.put_i32_le(d, -2147483648)
+    print(d)
+    var e: list[u8] = []
+    bin.put_i64_le(e, -1)
+    bin.put_i64_be(e, 9223372036854775807)
+    print(e)
+    print(e.len())

@@ -14,6 +14,7 @@
 //! - C struct (`TypeDef.c_name`) -> `typedef <c_name> dng_t{i}_..;` (header's definition),
 //!   fields by their C names; POD (clone = copy, drop = nothing)
 //! - c_abi funcs call the header symbol directly (no prototype emitted)
+#![forbid(unsafe_code)]
 
 use dng_ir::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -25,56 +26,17 @@ pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp};
 
 const RUNTIME: &str = include_str!("../runtime/dng_rt.h");
 
-/// (declarations for programs, source of the precompiled library); see `rtsplit`.
-fn runtime_split() -> &'static (String, String) {
-    static S: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
-    S.get_or_init(|| rtsplit::split(RUNTIME))
-}
-
-/// `emit_c` / `emit_c_debug` for a program that links the precompiled runtime library instead of
-/// compiling the runtime: the unit starts with `#define DNG_RT_SPLIT 1` and the feature defines
-/// (`rt_flags`), then the runtime's declarations and `static inline` hot paths only.
-pub fn emit_c_split(program: &dng_ir::Program, debug: bool) -> String {
-    emit(program, "", None, debug, true)
-}
-
-/// `emit_helper_unit` that links the precompiled runtime library (see `emit_c_split`).
-pub fn emit_helper_unit_split(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
-    emit(program, "", Some(wraps), true, true)
-}
-
-/// The feature-define lines at the start of a unit made by `emit_c_split`: everything that selects a
-/// variant of the runtime library. `None` if `c` is not such a unit.
-pub fn rt_flags(c: &str) -> Option<String> {
-    if !c.starts_with("#define DNG_RT_SPLIT 1\n") {
-        return None;
-    }
-    let mut n = 0;
-    for l in c.split_inclusive('\n') {
-        if !l.starts_with("#define DNG_") {
-            break;
-        }
-        n += l.len();
-    }
-    Some(c[..n].to_string())
-}
-
-/// C source of the precompiled runtime library for the feature defines `flags` (from `rt_flags`).
-pub fn rt_lib_source(flags: &str) -> String {
-    format!("{flags}#define DNG_RT_LIB 1\n{}", runtime_split().1)
-}
-
 /// Returns one self-contained C translation unit (runtime included, `int main` included)
 /// that compiles with `zig cc -std=c11` for every supported target, with no warnings-as-errors.
 pub fn emit_c(program: &dng_ir::Program) -> String {
-    emit(program, "", None, false, false)
+    emit(program, "", None, false)
 }
 
 /// `emit_c` for debug builds: the program also keeps a shadow stack of active Dungeon functions and
 /// prints it (`trong f (x.dng:3)` / `gọi từ g (x.dng:8)`) after the location of a panic. Release
 /// builds use `emit_c`: the same code with the stack macros empty, so no run-time cost.
 pub fn emit_c_debug(program: &dng_ir::Program) -> String {
-    emit(program, "", None, true, false)
+    emit(program, "", None, true)
 }
 
 /// Python function symbols (and `DATA` symbols) of `python3.dll` the generated glue calls. The
@@ -235,23 +197,47 @@ static void dng_py_unknown_key(PyObject* o, const char* const* names, int n, con
 /// CPython extension entry point `PyInit_<module>` (stable ABI only, no Python.h; see
 /// `Gen::py_glue`). `module` must be a C identifier.
 pub fn emit_c_python(program: &dng_ir::Program, module: &str) -> String {
-    emit(program, module, None, false, false)
+    emit(program, module, None, false)
 }
 
 /// The *helper unit* of the Cranelift debug backend (`dng-clif`): runtime, every per-type helper,
 /// the non-static `dng_w_*` wrappers in `wraps` and layout `_Static_assert`s, but no user
 /// function bodies; `main` calls `dng_clif_entry` (defined by the Cranelift object).
 pub fn emit_helper_unit(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
-    emit(program, "", Some(wraps), true, false)
+    emit(program, "", Some(wraps), true)
 }
 
-fn emit(
-    program: &dng_ir::Program,
-    module: &str,
-    helper: Option<&[Wrap]>,
-    bt: bool,
-    split: bool,
-) -> String {
+pub struct HelperUnits {
+    pub helper: String,
+    pub separate_runtime: Option<String>,
+}
+
+pub fn emit_helper_unit_split(program: &dng_ir::Program, wraps: &[Wrap]) -> HelperUnits {
+    static SPLIT: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    let (declarations, definitions) = SPLIT.get_or_init(|| rtsplit::split(RUNTIME));
+    let unit = emit_helper_unit(program, wraps);
+    let (before, after) = unit
+        .split_once(RUNTIME)
+        .expect("helper unit embeds the runtime");
+    let features: String = before
+        .split_inclusive('\n')
+        .take_while(|l| l.starts_with("#define DNG_"))
+        .collect();
+    HelperUnits {
+        helper: format!("{before}{declarations}{after}"),
+        separate_runtime: Some(format!(
+            "{features}#define DNG_CUSTOM_SJLJ 1\n{definitions}"
+        )),
+    }
+}
+
+/// Helper unit of the LLVM IR release backend (`dng-llvm`): like `emit_helper_unit` but without
+/// the debug backtrace (the release C build has none, so panics print the same text).
+pub fn emit_helper_unit_release(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
+    emit(program, "", Some(wraps), false)
+}
+
+fn emit(program: &dng_ir::Program, module: &str, helper: Option<&[Wrap]>, bt: bool) -> String {
     let mut g = Gen {
         p: program,
         lists: Vec::new(),
@@ -300,7 +286,9 @@ fn emit(
     if let Some(ws) = helper {
         bodies = g.wrappers(ws);
         // the Cranelift code calls these (it has no access to the runtime's TLS)
-        bodies.push_str("void dng_bt_enter(const char* f) { DNG_BT_ENTER(f); }\nvoid dng_bt_leave(void) { DNG_BT_LEAVE(); }\nvoid dng_bt_site(const char* l) { dng_bt_site_v = l; }\n");
+        if bt {
+            bodies.push_str("void dng_bt_enter(const char* f) { DNG_BT_ENTER(f); }\nvoid dng_bt_leave(void) { DNG_BT_LEAVE(); }\nvoid dng_bt_site(const char* l) { dng_bt_site_v = l; }\n");
+        }
     }
     let glue = if program.exports.is_empty() {
         String::new()
@@ -401,9 +389,6 @@ return {cname}({args}); }}
     if net {
         g.threads = true; // sockets are futures of the async executor
     }
-    if split {
-        out.push_str("#define DNG_RT_SPLIT 1\n");
-    }
     if g.threads || os_random {
         out.push_str("#define DNG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
     }
@@ -419,13 +404,10 @@ return {cname}({args}); }}
     if bt {
         out.push_str("#define DNG_BT 1\n");
     }
-    if helper.is_some() && split {
-        out.push_str("#define DNG_CUSTOM_SJLJ 1\n"); // part of the library's variant (helper_prelude repeats it)
-    }
     if helper.is_some() {
         out.push_str(g.helper_prelude());
     }
-    out.push_str(if split { &runtime_split().0 } else { RUNTIME });
+    out.push_str(RUNTIME);
     for h in &program.c_headers {
         let _ = writeln!(out, "#include \"{h}\"");
     }
@@ -539,7 +521,7 @@ fn rv_ops(rv: &Rvalue) -> Vec<&Operand> {
         | Closure(_, v)
         | CloNew(_, v)
         | Array(_, v) => v.iter().collect(),
-        CallFn(c, v) => std::iter::once(c).chain(v).collect(),
+        CallFn(c, v) | CallCFn(c, v) => std::iter::once(c).chain(v).collect(),
         Dict(_, _, kv) => kv.iter().flat_map(|(k, v)| [k, v]).collect(),
         Ref(_) | Clone(_) | CFnPtr(_) | Tag(_) | Format(_) | Zero(_) => vec![],
     }
@@ -576,9 +558,11 @@ fn walk_stmts<'s>(ss: &'s [Stmt], v: &mut dyn FnMut(&'s Stmt)) {
 fn place_root(p: &Place) -> LocalId {
     match p {
         Place::Local(l) => *l,
-        Place::Deref(i) | Place::Field(i, _) | Place::VariantField(i, ..) | Place::Index(i, _) => {
-            place_root(i)
-        }
+        Place::Deref(i)
+        | Place::Field(i, _)
+        | Place::VariantField(i, ..)
+        | Place::Index(i, _)
+        | Place::IndexU(i, _) => place_root(i),
     }
 }
 
@@ -1274,7 +1258,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
         match t {
             Ty::Unit | Ty::Never => String::new(),
             Ty::Ref(i) => self.fmt_stmt(i, &format!("(*{lv})"), sb),
-            Ty::Ptr(_) => format!("dng_sb_ptr({sb}, (const void*)({lv}));"),
+            Ty::Ptr(_) | Ty::CFn(..) => format!("dng_sb_ptr({sb}, (const void*)({lv}));"),
             _ => format!("dng_fmt_{}({sb}, &({lv}));", self.key(t)),
         }
     }
@@ -1477,13 +1461,13 @@ static PyObject* dng_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static int64_t dng_dfind_{k}(const {c}* d, {kc} key) {{ if (d->icap == 0) return -1; uint64_t m = (uint64_t)d->icap - 1; uint32_t t = (uint32_t)({} >> 32); for (uint64_t h = t & m;; h = (h + 1) & m) {{ uint64_t e = (uint64_t)d->idx[h]; if (e == 0) return -1; if ((uint32_t)(e >> 32) == t && {}) return (int64_t)(uint32_t)e - 1; }} }}",
+            "static int64_t dng_dfind_{k}(const {c}* d, {kc} key) {{ if (d->icap == 0) return -1; uint64_t m = (uint64_t)d->icap - 1; uint64_t hv = {}; uint32_t t = (uint32_t)hv; for (uint64_t h = hv >> (64 - __builtin_ctzll((uint64_t)d->icap));; h = (h + 1) & m) {{ uint64_t e = (uint64_t)d->idx[h]; if (e == 0) return -1; if ((uint32_t)(e >> 32) == t && {}) return (int64_t)(uint32_t)e - 1; }} }}",
             hash("key"),
             eq("d->keys[(uint32_t)e - 1]", "key")
         );
         let _ = writeln!(
             o,
-            "static void dng_dslot_{k}({c}* d, int64_t i) {{ uint64_t m = (uint64_t)d->icap - 1; uint64_t t = {} >> 32; uint64_t h = t & m; while (d->idx[h] != 0) h = (h + 1) & m; d->idx[h] = (int64_t)((t << 32) | (uint64_t)(i + 1)); }}",
+            "static void dng_dslot_{k}({c}* d, int64_t i) {{ uint64_t m = (uint64_t)d->icap - 1; uint64_t hv = {}; uint64_t h = hv >> (64 - __builtin_ctzll((uint64_t)d->icap)); while (d->idx[h] != 0) h = (h + 1) & m; d->idx[h] = (int64_t)(((hv & 0xFFFFFFFFu) << 32) | (uint64_t)(i + 1)); }}",
             hash("d->keys[i]")
         );
         let _ = writeln!(
@@ -1631,7 +1615,10 @@ static PyObject* dng_pyout_$K(const $C* v) {
             }
             for op in stmt_ops(s) {
                 if let Operand::Copy(
-                    pl @ (Place::Field(..) | Place::VariantField(..) | Place::Index(..)),
+                    pl @ (Place::Field(..)
+                    | Place::VariantField(..)
+                    | Place::Index(..)
+                    | Place::IndexU(..)),
                 ) = op
                 {
                     if !self.pod(&self.place_ty(f, pl)) {
@@ -1897,7 +1884,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 },
                 t => panic!("dng-cgen: VariantField on {t:?}"),
             },
-            Place::Index(i, _) => match peel(&self.place_ty(f, i)) {
+            Place::Index(i, _) | Place::IndexU(i, _) => match peel(&self.place_ty(f, i)) {
                 Ty::List(e) | Ty::Array(e, _) => (**e).clone(),
                 t => panic!("dng-cgen: Index on {t:?}"),
             },
@@ -1926,6 +1913,14 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 self.field_lv(id, *n, &format!("{e}."))
             }
             Place::VariantField(i, v, n) => format!("{}.u.v{v}.f{n}", self.place_deref(f, i).0),
+            Place::IndexU(i, idx) => {
+                let (l, t) = self.place_deref(f, i);
+                let (ix, _) = self.operand_val(f, idx);
+                match t {
+                    Ty::Array(..) => format!("{l}.v[{ix}]"),
+                    _ => format!("{l}.data[{ix}]"),
+                }
+            }
             Place::Index(i, idx) => {
                 let (l, t) = self.place_deref(f, i);
                 let (ix, _) = self.operand_val(f, idx);
@@ -2030,6 +2025,26 @@ static PyObject* dng_pyout_$K(const $C* v) {
                     self.bt_site(),
                     a.join(", ")
                 )
+            }
+            Rvalue::CallCFn(c, args) => {
+                let (c, t) = self.operand_val(f, c);
+                let Ty::CFn(ps, rt) = t else {
+                    panic!("dng-cgen: CallCFn on {t:?}")
+                };
+                let ps: Vec<String> = ps.iter().map(|p| self.cty(p)).collect();
+                let ret = self.cty(&rt);
+                let a: Vec<String> = args.iter().map(|a| self.operand(f, a).0).collect();
+                // like `c_call`: a panic in a Dungeon callback reached through this pointer is parked by its
+                // wrapper (it returns zero); `dng_cabi_out` re-raises it here instead of losing it
+                let call = format!("(({ret}(*)({}))({c}))({})", ps.join(", "), a.join(", "));
+                let _ = write!(pre, "dng_cabi_in(); ");
+                if matches!(*rt, Ty::Unit | Ty::Never) {
+                    let _ = write!(pre, "{call}; dng_cabi_out(); ");
+                    return "0".into();
+                }
+                let r = self.fresh();
+                let _ = write!(pre, "{ret} {r} = {call}; dng_cabi_out(); ");
+                r
             }
             Rvalue::CloView(c) => {
                 let (c, _) = self.operand_val(f, c);
@@ -2633,6 +2648,14 @@ static PyObject* dng_pyout_$K(const $C* v) {
             DictContains => {
                 let (d, _, _, k) = self.dict_arg(f, &args[0]);
                 format!("(dng_dfind_{k}({d}, {}) >= 0)", v(self, 1))
+            }
+            DictFind => {
+                let (d, _, _, k) = self.dict_arg(f, &args[0]);
+                format!("dng_dfind_{k}({d}, {})", v(self, 1))
+            }
+            DictSlot => {
+                let (d, ..) = self.dict_arg(f, &args[0]);
+                format!("(&{d}->vals[{}])", v(self, 1))
             }
             DictInsert => {
                 let (d, _, _, k) = self.dict_arg(f, &args[0]);

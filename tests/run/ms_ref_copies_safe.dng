@@ -1,0 +1,46 @@
+# copies of a `-> ref` result (let, var, struct field, call result, Option payload) own their data
+# (str is refcounted), so closures may capture them; a scoped thread / task param may take them too
+import std.thread
+import std.task
+
+struct S:
+    t: str
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn id(s: str) -> str:
+    return s
+
+async fn len_of(s: str) -> int:
+    return s.len()
+
+fn mk() -> fn() -> str:
+    let xs = ["hello" + "x"]
+    let r = first(xs)
+    let w = r
+    var u = ""
+    u = r
+    let s = S(t=r)
+    let q = id(r)
+    let o = Some(r + "")
+    var z = ""
+    match o:
+        Some(p) => z = p
+        None => z = "n"
+    return fn() -> str: w + u + s.t + q + z
+
+fn later() -> task.Task[int]:
+    let xs = ["hello" + "x"]
+    let r = first(xs)
+    return len_of(r)
+
+async fn main():
+    print(mk()())
+    print(await later())
+    let xs = ["abc" + "d"]
+    let r = first(xs)
+    thread.scope(fn(sc):
+        let h = sc.spawn(fn() -> str: r)
+        print(h.join())
+    )

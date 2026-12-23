@@ -2,6 +2,7 @@
 //! static-PIE (`ET_DYN` + `R_X86_64_RELATIVE` + `PT_DYNAMIC`), both with `PT_GNU_RELRO`, a
 //! non-exec stack, `.eh_frame`/`.eh_frame_hdr`, a section header table and `.symtab`.
 //! Pure: bytes in, bytes out. See DESIGN.md "bước B" and TIEN-DO.md for the limitation list.
+#![forbid(unsafe_code)]
 
 use object::elf::*;
 use object::read::archive::{ArchiveFile, ArchiveOffset};
@@ -11,6 +12,9 @@ use object::{
     RelocationTarget, SectionIndex, SymbolIndex, SymbolSection,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+mod pe;
+pub use pe::{link_pe_x86_64, ImportLib};
 
 pub struct Input {
     pub name: String,

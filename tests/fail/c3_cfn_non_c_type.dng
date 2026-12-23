@@ -1,0 +1,7 @@
+# expect-error-line: 3
+# hint: không phải kiểu C
+fn go(f: cfn(str) -> i32):
+    pass
+
+fn main():
+    pass

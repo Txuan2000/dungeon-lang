@@ -96,3 +96,13 @@ typedef struct _iobuf FILE;
 void log_to(FILE *f, const char *msg);
 typedef struct Sys { int fd; Size size; } Sys;
 void use_sys(Sys *s);
+
+/* integer macro expressions */
+#define M_MASK (0xF0u | 0x0Fu)
+#define M_SHIFT (1 << 4)
+#define M_SUM (3 + 4)
+#define M_REF (M_SUM * 2 - 1)
+#define M_CAST ((int)5)
+#define M_CHAR 'a'
+#define M_NEG (-(2 + 3))
+#define M_NOT (~0xF0u & 0xFFu)

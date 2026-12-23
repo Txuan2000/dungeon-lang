@@ -13,7 +13,7 @@ Phiên bản đặc tả: khớp compiler 0.1.0. Mục ghi **(đề xuất)** l�
 ## 2. Từ khóa
 
 ```
-fn  let  var  return  struct  enum  trait  impl  for  in  while  break  continue
+fn  let  var  return  struct  enum  trait  impl  for  in  while  break  continue  pass
 if  elif  else  match  when  import  as  unsafe  inout  owned  ref  async  await
 and  or  not  true  false
 ```
@@ -155,6 +155,11 @@ for item in items:
 
 while running:
     tick()
+
+if debug:
+    pass          # câu lệnh rỗng; `pass` là từ khóa, không dùng làm tên biến
+
+let label = "chết" if hp <= 0 else "sống"   # biểu thức if: hai nhánh cùng kiểu
 ```
 
 `match` phải phủ mọi trường hợp; mỗi nhánh dạng `Pattern => biểu_thức`
@@ -457,6 +462,8 @@ let name = "An"
 print(f"""Xin chào {name}
 Tạm biệt {name}""")
 ```
+
+Chuỗi thô `r"..."` và `r"""..."""` không xử lý escape (`\n` giữ nguyên hai ký tự); `r"..."` không chứa `"`, `r"""..."""` kết thúc ở `"""` đầu tiên. Không có `rf"..."`.
 
 ### Trait mặc định, impl generic và tham số kiểu tường minh
 

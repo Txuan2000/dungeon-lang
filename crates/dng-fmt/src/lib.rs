@@ -4,6 +4,7 @@
 //! strings / f-strings byte for byte, then indentation is recomputed from the block structure
 //! (mirroring the lexer's INDENT/DEDENT + bracket + lambda-block rules), tokens are re-spaced
 //! and blank lines normalized. The result is re-parsed and its AST compared with the input's.
+#![forbid(unsafe_code)]
 
 use dng_ast::Diag;
 
@@ -11,6 +12,11 @@ use dng_ast::Diag;
 /// would not parse to the same AST (the formatter never changes meaning). Idempotent:
 /// `format(format(x)?) == format(x)`.
 pub fn format(src: &str) -> Result<String, String> {
+    // A leading UTF-8 BOM is kept byte for byte: set aside here, put back on the result.
+    let (bom, src) = match src.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", src),
+    };
     let src = src.replace("\r\n", "\n");
     let base = match parse(&src) {
         Ok(ast) => ast,
@@ -21,7 +27,7 @@ pub fn format(src: &str) -> Result<String, String> {
     };
     let out = layout(&src, true)?;
     match parse(&out) {
-        Ok(ast) if ast == base => Ok(out),
+        Ok(ast) if ast == base => Ok(format!("{bom}{out}")),
         _ => Err("dng fmt: kết quả định dạng sẽ đổi nghĩa chương trình (lỗi của formatter), không ghi file".into()),
     }
 }
@@ -113,8 +119,8 @@ struct Line {
 
 const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while", "break",
-    "continue", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout", "owned",
-    "ref", "async", "await", "and", "or", "not", "true", "false",
+    "continue", "pass", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout",
+    "owned", "ref", "async", "await", "and", "or", "not", "true", "false",
 ];
 
 const SYMS: &[&str] = &[
@@ -170,8 +176,9 @@ fn scan(src: &str, i: usize) -> (K, usize) {
     let c = src[i..].chars().next().unwrap();
     match c {
         '#' => (K::Comment, src[i..].find('\n').map_or(b.len(), |n| i + n)),
-        '"' => (K::Str, scan_string(b, i, false)),
-        'f' if at(i + 1) == b'"' => (K::Str, scan_string(b, i + 1, true)),
+        '"' => (K::Str, scan_string(b, i, false, false)),
+        'f' if at(i + 1) == b'"' => (K::Str, scan_string(b, i + 1, true, false)),
+        'r' if at(i + 1) == b'"' => (K::Str, scan_string(b, i + 1, false, true)),
         '\'' => {
             let mut j = i + 1;
             while j < b.len() && j < i + 16 && !matches!(b[j], b'\'' | b'\n') {
@@ -223,7 +230,7 @@ fn scan(src: &str, i: usize) -> (K, usize) {
 
 /// `i` at the opening quote; returns the end offset (mirrors the lexer, incl. nested quotes in
 /// f-string `{...}`). Every return point is an ASCII delimiter or the end, so a char boundary.
-fn scan_string(b: &[u8], mut i: usize, is_f: bool) -> usize {
+fn scan_string(b: &[u8], mut i: usize, is_f: bool, raw: bool) -> usize {
     let triple = b[i..].starts_with(b"\"\"\"");
     i += if triple { 3 } else { 1 };
     while i < b.len() {
@@ -233,7 +240,7 @@ fn scan_string(b: &[u8], mut i: usize, is_f: bool) -> usize {
         match b[i] {
             b'\n' if !triple => return i,
             b'"' if !triple => return i + 1,
-            b'\\' => i += 2,
+            b'\\' if !raw => i += 2,
             b'{' if is_f && b.get(i + 1) == Some(&b'{') => i += 2,
             b'{' if is_f => i = scan_fexpr(b, i),
             _ => i += 1,

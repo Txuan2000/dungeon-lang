@@ -259,7 +259,7 @@ t_stdin() {
     fi
 }
 
-for file in tests/run/*.dng; do
+for file in examples/02_fizzbuzz.dng tests/run/*.dng; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_run "$file"
 done
 for project in tests/ffi/*/; do
@@ -287,7 +287,7 @@ elif [ -z "$pybin" ]; then
 fi
 
 if command -v node >/dev/null; then
-    for file in tests/run/*.dng; do
+    for file in examples/02_fizzbuzz.dng tests/run/*.dng; do
         matches_filter "$file" || continue
         grep -Eq '^import (c |std\.thread)' "$file" && continue
         spawn t_js "$file"
@@ -296,7 +296,7 @@ else
     spawn echo "SKIP --target js (node not found)"
 fi
 
-for file in tests/run/*.dng; do
+for file in examples/02_fizzbuzz.dng tests/run/*.dng; do
     matches_filter "$file" || continue
     grep -q '^import c ' "$file" && continue
     spawn t_release "$file"

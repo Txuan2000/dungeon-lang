@@ -1,0 +1,49 @@
+import c "stdlib.h"
+
+# `cfn(..)`: a C function pointer as a value. It is made from the name of a top-level function whose parameters
+# and result are C types, can be stored, compared with null, passed to C, and called inside `unsafe:`.
+
+@safe
+fn by_value(a: ptr[u8], b: ptr[u8]) -> i32:
+    unsafe:
+        let x = a.cast[i32]().read()
+        let y = b.cast[i32]().read()
+        if x < y:
+            return -1
+        if x > y:
+            return 1
+        return 0
+
+fn by_value_desc(a: ptr[u8], b: ptr[u8]) -> i32:
+    return by_value(b, a)
+
+fn twice(x: i32) -> i32:
+    return x * 2
+
+fn bump(x: i32) -> i32:
+    return x + 1
+
+@safe
+fn sorted(xs: list[i32], cmp: cfn(ptr[u8], ptr[u8]) -> i32) -> list[i32]:
+    var ys = xs
+    unsafe:
+        qsort(ys.as_ptr().cast[u8](), ys.len().to_u64(), 4, cmp)
+    return ys
+
+@safe
+fn apply(f: cfn(i32) -> i32, x: i32) -> i32:
+    unsafe:
+        return f(x)
+
+fn main():
+    let up: cfn(ptr[u8], ptr[u8]) -> i32 = by_value
+    let down: cfn(ptr[u8], ptr[u8]) -> i32 = by_value_desc
+    print(sorted([5, 3, 9, 1], up))
+    print(sorted([5, 3, 9, 1], down))
+    var f: cfn(i32) -> i32 = twice
+    print(apply(f, 21))
+    f = bump
+    print(apply(f, 41))
+    print(f.is_null())
+    let g: cfn(i32) -> i32 = twice
+    print(apply(g, apply(f, 1)))
