@@ -1010,7 +1010,7 @@ Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dg aud
   rồi "niêm phong": file `.dg-tree-sha256` (hash cả cây) + chỉ đọc (unix: cả thư mục). **Mỗi lần build** hash lại cây và
   so với dấu; lệch → lỗi cứng. Không có thư mục gói trong project. Không giới hạn kích thước (c-deps cũng không có).
 - **S11:** gói có `[build] script` hoặc `[c-deps]` có `script` cần `[permissions.<gói>]` ở project GỐC (gói không tự cấp:
-  `[permissions]`/`[host-deps]` trong dg.toml của gói là lỗi); quyền thừa cho gói không có script cũng lỗi. Có quyền:
+  `[permissions]` trong dg.toml của gói bị bỏ qua, `[host-deps]` là lỗi); quyền thừa cho gói không có script cũng lỗi. Có quyền:
   script chạy bằng đúng sandbox của c-dep. Gói gián tiếp cũng cấp quyền như vậy; quyền không ứng với gói nào trong đồ thị là lỗi.
   Quyền trùng tên với script của chính project gốc là lỗi (mỗi quyền thuộc một nơi). Gói từ git/registry nằm trong cache niêm phong,
   nên gói có script được chép sang `<project>/build/pkg/<gói>-<sha12>/` mỗi lần build rồi chạy ở đó; cache không bị ghi.
@@ -1022,12 +1022,15 @@ Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dg aud
   Test: build 2 lần, từ thư mục con, và ở thư mục khác → binary giống từng byte.
 - **LSP (S15):** `pkg::offline_packages`: gói path và gói git đã có trong cache (qua dg.lock); không tải, không chạy script,
   không ghi lock, không kiểm hash cache. Chưa tải → diag "chưa được tải".
-- **Giới hạn:** mở trực tiếp file của gói như một project riêng thì `import util.x` (tên chính nó) chưa phân giải được;
-  tên file gói trong diag là tên ảo (không bấm mở được).
+- **Project cũng là gói:** có `src/lib.dg` thì `import <tên-gói>.x` trong chính nó trỏ vào `src/x.dg`, nên gói build và test riêng được.
+- **`url`:** `util = { url = "https://.../util-1.0.tar.gz", sha256 = ".." }` cho nơi lưu mã ngoài bốn host của `git`; tải, khóa, niêm phong như gói git.
+- `[permissions]` trong dg.toml của gói bị bỏ qua khi nó là phụ thuộc (chỉ dùng khi build riêng gói đó); quyền vẫn chỉ do project gốc cấp.
+- **Giới hạn:** tên file gói trong diag là tên ảo (không bấm mở được).
 
 ### Registry và `dg audit` (5.4, phần 2)
 
-Chỉ phía người dùng gói. Không ký Ed25519, không Actions auto-merge (hoãn theo bảng MVP 06/12).
+Gói được tin qua ba lớp: tài khoản GitHub đăng nó (PR vào repo index), sha256 ghi trong index chỉ thêm không sửa, và `dg.lock` của
+project. Không thêm chữ ký Ed25519 riêng: người dùng vẫn phải lấy khóa công khai từ chính repo index nên nó không chặn thêm kiểu tấn công nào.
 
 - **Index tĩnh** (một repo GitHub, đọc qua HTTP; mặc định `https://raw.githubusercontent.com/Txuan2000/dungeon-registry/main/`,
   đổi bằng `[registry] index = "https://…/"` trong dg.toml gốc; chỉ https, riêng loopback cho phép http để test):
@@ -1054,8 +1057,11 @@ Chỉ phía người dùng gói. Không ký Ed25519, không Actions auto-merge (
   `audit: không có lỗ hổng (M gói đã kiểm)` (exit 0). Online ghi advisories vào `~/.dg/cache/advisories/`; `--offline` đọc
   cache (thiếu → cảnh báo, không tính là khớp).
 - **LSP:** `offline_packages` giải gói registry từ dg.lock + cache, không mạng; chưa tải → "chưa được tải".
-- **Giới hạn:** index không được cache (mỗi lần cần chọn phiên bản mới thì tải lại file index của gói đó); không ký/xác thực
-  index (tin repo qua https); `dg publish`, tên chủ ↔ tài khoản GitHub chưa kiểm; `--index` chỉ dành cho `update`/`audit`, build dùng dg.toml.
+- **`dg publish @chủ/tên --url URL`** (`crates/dg/src/publish.rs`): kiểm dg.toml như một gói phụ thuộc, từ chối phiên bản đã có trong
+  index, ghi `build/publish/<tên>-<bản>.tar.gz` và file index đã thêm mục mới. Không tải gì lên. Chỉ đóng gói dg.toml, `src/`, script build,
+  thư mục C cục bộ, README/LICENSE/CHANGELOG, nên `.env` hay khóa để nhầm trong project không lọt ra; cùng nội dung cho cùng từng byte.
+- File index luôn tải mới khi phải chọn phiên bản (cố ý không cache: build thường dùng dg.lock và không đụng mạng).
+- **Giới hạn:** tên chủ ↔ tài khoản GitHub do người duyệt PR kiểm; `--index` chỉ dành cho `update`/`audit`/`publish`, build dùng dg.toml.
 - **Việc của người duy trì registry (repo `dungeon-registry`):** tạo repo, nhánh `main`, thư mục `index/<chủ>/` và
   `advisories/<chủ>/`, host tarball ở https (vd. GitHub release), ghi sha256 của file tar.gz vào index.
 

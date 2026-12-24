@@ -152,6 +152,22 @@ impl Index {
         })
     }
 
+    /// The index file of `name` as it is now, `None` when the package is not published yet.
+    pub fn published(&self, name: &str) -> Result<Option<Value>, String> {
+        let url = self.url_of(name);
+        let Some(text) = toolchain::http_get_text(&url)? else {
+            return Ok(None);
+        };
+        parse_index(name, &text).map_err(|e| format!("{url}: {e}"))?;
+        serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|e| format!("{url}: {e}"))
+    }
+
+    fn url_of(&self, name: &str) -> String {
+        format!("{}index/{}.json", self.base, &name[1..])
+    }
+
     pub fn versions(&self, name: &str) -> Result<Vec<IndexVersion>, String> {
         if let Some(v) = self.cache.borrow().get(name) {
             return Ok(v.clone());
@@ -161,7 +177,7 @@ impl Index {
                 "gói `{name}` chưa được tải; chạy `dg build` trước (cần mạng để tra index)"
             ));
         }
-        let url = format!("{}index/{}.json", self.base, &name[1..]);
+        let url = self.url_of(name);
         let text = toolchain::http_get_text(&url)?
             .ok_or_else(|| format!("gói `{name}` không có trong registry ({url})"))?;
         let v = parse_index(name, &text).map_err(|e| format!("{url}: {e}"))?;

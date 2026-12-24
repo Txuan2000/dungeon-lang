@@ -349,6 +349,22 @@ pub fn resolve_with(
     Ok(out.into_iter().map(|(p, _)| p).collect())
 }
 
+/// The project itself when it is a package: its modules import each other as `<name>.x`, the way its
+/// users see them. A module or package that already has that name wins.
+pub fn itself(m: &Manifest, root: &Path, others: &[Package]) -> Option<Package> {
+    let src = root.join("src");
+    let taken = others.iter().any(|p| p.name == m.name)
+        || src.join(&m.name).is_dir()
+        || src.join(crate::source::file_name(&src, &m.name)).is_file();
+    let is_package = src.join(crate::source::file_name(&src, "lib")).is_file();
+    (is_package && !taken).then(|| Package {
+        name: m.name.clone(),
+        version: m.version.clone(),
+        dir: root.to_path_buf(),
+        c_deps: vec![],
+    })
+}
+
 fn package(pm: Manifest, dir: PathBuf) -> Package {
     let name = pm.name;
     let c_deps = pm
@@ -443,7 +459,9 @@ pub fn offline_packages(file: &Path) -> Result<Vec<Package>, String> {
     };
     let text = fs::read_to_string(root.join("dg.toml")).map_err(|e| format!("dg.toml: {e}"))?;
     let m = cdeps::parse_manifest(&text, crate::host_target()?.os)?;
-    resolve(&m, &root, true)
+    let mut pkgs = resolve(&m, &root, true)?;
+    pkgs.extend(itself(&m, &root, &pkgs));
+    Ok(pkgs)
 }
 
 // File-level so `#[path]` resolves against this file's directory on every OS.

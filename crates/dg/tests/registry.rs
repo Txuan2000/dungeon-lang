@@ -474,3 +474,71 @@ fn add_creates_deps_table_and_path_package() {
     assert!(!o.status.success());
     assert!(out(&o).contains("đã có `util`"), "{}", out(&o));
 }
+
+#[test]
+fn publish_packs_a_package_that_the_registry_then_serves() {
+    let reg = Fake::start();
+    let p = Proj::new("publish", &reg.base, "");
+    let files = [
+        (
+            "dg.toml",
+            "[package]\nname = \"geo\"\nversion = \"0.2.0\"\n",
+        ),
+        (
+            "src/lib.dg",
+            "import geo.parts\n\nfn area(a: int) -> int:\n    return parts.twice(a)\n",
+        ),
+        (
+            "src/parts.dg",
+            "fn twice(a: int) -> int:\n    return a * 2\n",
+        ),
+        ("README.md", "geo\n"),
+        (".env", "TOKEN=x\n"),
+        ("notes.txt", "private\n"),
+    ];
+    for (f, text) in files {
+        std::fs::write(p.app.join(f), text).unwrap();
+    }
+    std::fs::remove_file(p.app.join("src/main.dg")).unwrap();
+    let url = "https://example.com/geo-0.2.0.tar.gz";
+    let base = reg.base.clone();
+    let publish = |name: &str| p.dg(&["publish", name, "--url", url, "--index", &base]);
+
+    let o = publish("@acme/other");
+    assert!(
+        !o.status.success() && out(&o).contains("@chủ/geo"),
+        "{}",
+        out(&o)
+    );
+    let o = publish("@acme/geo");
+    assert!(o.status.success(), "{}", out(&o));
+    let dir = p.app.join("build/publish");
+    let tgz = std::fs::read(dir.join("geo-0.2.0.tar.gz")).unwrap();
+    let mut names: Vec<String> = tar::Archive::new(flate2::read::GzDecoder::new(&tgz[..]))
+        .entries()
+        .unwrap()
+        .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let want = ["README.md", "dg.toml", "src/lib.dg", "src/parts.dg"];
+    assert_eq!(names, want.map(|f| format!("geo-0.2.0/{f}")));
+    assert!(publish("@acme/geo").status.success());
+    assert_eq!(std::fs::read(dir.join("geo-0.2.0.tar.gz")).unwrap(), tgz);
+
+    let index = std::fs::read_to_string(dir.join("index/acme/geo.json")).unwrap();
+    let served = format!("{}t/geo-0.2.0.tar.gz", reg.base);
+    reg.put("index/acme/geo.json", index.replace(url, &served));
+    reg.put("t/geo-0.2.0.tar.gz", tgz);
+    let o = publish("@acme/geo");
+    assert!(
+        !o.status.success() && out(&o).contains("đã có trong registry"),
+        "{}",
+        out(&o)
+    );
+
+    let user = Proj::new("publish_user", &reg.base, "\"@acme/geo\" = \"^0.2\"\n");
+    let main = "import geo\n\nfn main():\n    print(geo.area(4))\n";
+    std::fs::write(user.app.join("src/main.dg"), main).unwrap();
+    let o = user.dg(&["check"]);
+    assert!(o.status.success(), "{}", out(&o));
+}

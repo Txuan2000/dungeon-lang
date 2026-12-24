@@ -7,6 +7,7 @@ mod cdeps;
 mod doc;
 mod lsp;
 mod pkg;
+mod publish;
 mod registry;
 mod release;
 mod script;
@@ -146,6 +147,7 @@ cách dùng:
   dg emit-c [file.dg] [--release] [--target X]    in mã C sinh ra
   dg update [@chủ/tên] [--index URL]               giải lại phiên bản registry (mới nhất thỏa mãn), ghi dg.lock
   dg audit [--offline] [--index URL]               tra advisories của gói trong dg.lock (exit 1 nếu có)
+  dg publish @chủ/tên --url URL                    kiểm và đóng gói để đăng lên registry (không tải gì lên)
   dg new <tên>                                     tạo project mới
   dg lsp                                           chạy language server qua stdio
   dg targets                                       liệt kê target
@@ -315,7 +317,8 @@ fn deps_setup(
         .map_err(|e| format!("không xác định được {}: {e}", base.display()))?;
     let (pkgs, mut deps) = match manifest {
         Some(m) => {
-            let pkgs = pkg::resolve(m, &base, false)?;
+            let mut pkgs = pkg::resolve(m, &base, false)?;
+            pkgs.extend(pkg::itself(m, &base, &pkgs));
             let deps = cdeps::resolve(m, &base, &pkgs, false)?;
             (pkgs, deps)
         }
@@ -554,6 +557,7 @@ fn main() -> ExitCode {
         },
         "update" => registry_cmd(rest, false).unwrap_or_else(fail),
         "audit" => registry_cmd(rest, true).unwrap_or_else(fail),
+        "publish" => publish::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
         "self-update" => match rest {
             [] => toolchain::self_update(false).map_or_else(fail, |_| ExitCode::SUCCESS),
             [f] if f == "--check" => {

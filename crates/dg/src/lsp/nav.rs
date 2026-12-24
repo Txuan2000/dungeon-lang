@@ -152,6 +152,8 @@ pub struct Ctx<'a> {
     pub mod_dir: Option<PathBuf>,
     /// `[deps]` packages, offline only (path deps + cache; S15: nothing downloaded or run)
     pub pkgs: Vec<crate::pkg::Package>,
+    /// why `pkgs` is empty although dg.toml has `[deps]`
+    pkg_error: Option<String>,
     cache: &'a Cache,
     loaded: RefCell<HashMap<String, Loaded>>,
     headers: RefCell<HashMap<String, Result<String, String>>>,
@@ -225,13 +227,18 @@ impl<'a> Ctx<'a> {
                 open.insert(file_key(&path), uri.clone());
             }
         }
+        let found = uri_path(doc).map(|p| crate::pkg::offline_packages(&p));
+        let (pkgs, pkg_error) = match found {
+            Some(Ok(pkgs)) => (pkgs, None),
+            Some(Err(e)) => (vec![], Some(e)),
+            None => (vec![], None),
+        };
         Ctx {
             overlay,
             open,
             mod_dir: uri_path(doc).map(|p| module_dir(&p)),
-            pkgs: uri_path(doc)
-                .and_then(|p| crate::pkg::offline_packages(&p).ok())
-                .unwrap_or_default(),
+            pkgs,
+            pkg_error,
             cache,
             loaded: Default::default(),
             headers: Default::default(),
@@ -245,6 +252,7 @@ impl<'a> Ctx<'a> {
             open: self.open.clone(),
             mod_dir: self.mod_dir.clone(),
             pkgs: self.pkgs.clone(),
+            pkg_error: self.pkg_error.clone(),
             cache: self.cache,
             loaded: Default::default(),
             headers: Default::default(),
@@ -293,7 +301,11 @@ impl<'a> Ctx<'a> {
         match self.overlay.get(&file_key(&path)) {
             Some(text) => Ok((shown_name(&path), text.clone())),
             None => crate::load_user_module(dir, &self.pkgs, name)
-                .map(|(_, src)| (shown_name(&path), src)),
+                .map(|(_, src)| (shown_name(&path), src))
+                .map_err(|e| match &self.pkg_error {
+                    Some(why) => format!("{e} ({why})"),
+                    None => e,
+                }),
         }
     }
 

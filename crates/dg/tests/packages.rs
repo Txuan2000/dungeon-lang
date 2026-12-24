@@ -200,11 +200,7 @@ fn dep_build_script_needs_a_grant_in_the_root() {
     );
     let o = dg(&app, &["check"]);
     assert!(!o.status.success());
-    assert!(
-        out(&o).contains("không được có [permissions]"),
-        "{}",
-        out(&o)
-    );
+    assert!(out(&o).contains("thiếu [permissions.util]"), "{}", out(&o));
     // a grant for a plain package is surplus
     tree(&d, MAIN);
     put(

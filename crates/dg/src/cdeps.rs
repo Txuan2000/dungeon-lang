@@ -244,10 +244,9 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
                     }
                 }
             }
-            "permissions" | "host-deps" if is_dep => {
-                return Err(format!(
-                    "dg.toml: gói phụ thuộc không được có [{k}] (quyền do project gốc cấp, S11; [host-deps] chưa hỗ trợ trong gói)"
-                ))
+            "permissions" if is_dep => {}
+            "host-deps" if is_dep => {
+                return Err("dg.toml: gói phụ thuộc không được có [host-deps]: thư viện của máy làm mất khả năng build chéo, chỉ project gốc được chọn".into())
             }
             "permissions" => {
                 for (dep, v) in table(v, "[permissions]")? {
@@ -488,22 +487,29 @@ fn parse_pkg_dep(name: &str, v: &Value) -> Result<PkgDep, String> {
     let Some(t) = v.as_table() else {
         return Err(format!(
             "dg.toml: {ctx}: gói từ registry phải có tên \"@chủ/tên\" (registry chưa có gói không namespace); \
-             còn lại chỉ hỗ trợ `{{ path = \"...\" }}` hoặc `{{ git = \"https://...\", tag = \"...\" }}`"
+             còn lại chỉ hỗ trợ `{{ path = \"...\" }}`, `{{ git = \"https://...\", tag = \"...\" }}` hoặc `{{ url = \"https://....tar.gz\" }}`"
         ));
     };
-    let (mut path, mut git, mut tag, mut sha) = (None, None, None, None);
+    let (mut path, mut git, mut tag, mut url, mut sha) = (None, None, None, None, None);
     for (k, v) in t {
         let s = string(v, &format!("deps.{name}.{k}"))?;
         match k.as_str() {
             "path" => path = Some(s),
             "git" => git = Some(s),
             "tag" => tag = Some(s),
+            "url" => url = Some(s),
             "sha256" => sha = Some(s.to_lowercase()),
-            _ => return Err(unknown(k, &ctx, "path, git, tag, sha256")),
+            _ => return Err(unknown(k, &ctx, "path, git, tag, url, sha256")),
         }
     }
-    let source = match (path, git, tag) {
-        (Some(p), None, None) if sha.is_none() => {
+    if sha
+        .as_ref()
+        .is_some_and(|s| s.len() != 64 || !s.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(format!("dg.toml: {ctx}: `sha256` phải là 64 ký tự hex"));
+    }
+    let source = match (path, git, tag, url) {
+        (Some(p), None, None, None) if sha.is_none() => {
             if p.is_empty() || p.starts_with(['/', '\\']) || Path::new(&p).is_absolute() {
                 return Err(format!(
                     "dg.toml: {ctx}: `path` phải là đường dẫn tương đối (vd. \"../util\")"
@@ -511,23 +517,26 @@ fn parse_pkg_dep(name: &str, v: &Value) -> Result<PkgDep, String> {
             }
             PkgSource::Path(p)
         }
-        (None, Some(g), Some(t)) => {
-            if sha
-                .as_ref()
-                .is_some_and(|s| s.len() != 64 || !s.chars().all(|c| c.is_ascii_hexdigit()))
+        (None, None, None, Some(url)) => {
+            if !url.starts_with("https://") || !(url.ends_with(".tar.gz") || url.ends_with(".tgz"))
             {
-                return Err(format!("dg.toml: {ctx}: `sha256` phải là 64 ký tự hex"));
+                return Err(format!(
+                    "dg.toml: {ctx}: `url` phải là địa chỉ https:// của file .tar.gz hoặc .tgz"
+                ));
             }
+            PkgSource::Git { url, sha256: sha }
+        }
+        (None, Some(g), Some(t), None) => {
             let url = git_archive(&g, &t).ok_or_else(|| {
                 format!(
-                    "dg.toml: {ctx}: `git` chỉ hỗ trợ https://(github.com|gitlab.com|codeberg.org|git.sr.ht)/<chủ>/<repo> và `tag` chỉ gồm chữ, số, `.`, `_`, `-`"
+                    "dg.toml: {ctx}: `git` chỉ hỗ trợ https://(github.com|gitlab.com|codeberg.org|git.sr.ht)/<chủ>/<repo> (nơi khác dùng `url`) và `tag` chỉ gồm chữ, số, `.`, `_`, `-`"
                 )
             })?;
             PkgSource::Git { url, sha256: sha }
         }
         _ => {
             return Err(format!(
-                "dg.toml: {ctx}: cần đúng một trong `path` hoặc `git` + `tag`"
+                "dg.toml: {ctx}: cần đúng một trong `path`, `git` + `tag` hoặc `url`"
             ))
         }
     };
@@ -575,7 +584,7 @@ fn parse_cdep(name: &str, t: &Table, os: &str) -> Result<CDep, String> {
         (u, None, None) => u,
         (None, Some(g), Some(t)) => Some(git_archive(&g, &t).ok_or_else(|| {
             format!(
-                "dg.toml: {ctx}: `git` chỉ hỗ trợ https://(github.com|gitlab.com|codeberg.org|git.sr.ht)/<chủ>/<repo> và `tag` chỉ gồm chữ, số, `.`, `_`, `-`"
+                "dg.toml: {ctx}: `git` chỉ hỗ trợ https://(github.com|gitlab.com|codeberg.org|git.sr.ht)/<chủ>/<repo> (nơi khác dùng `url`) và `tag` chỉ gồm chữ, số, `.`, `_`, `-`"
             )
         })?),
         _ => {

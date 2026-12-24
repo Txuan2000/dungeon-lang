@@ -102,14 +102,14 @@ fn own_module(ctx: &Ctx, import: &Import) -> Result<PathBuf, String> {
             "`{full}` là module của thư viện chuẩn, không đổi tên được"
         ));
     }
-    if ctx.package(&full).is_some() {
+    let path = ctx.module_path(&full).filter(|p| p.is_file());
+    let own = |p: &PathBuf| ctx.mod_dir.as_ref().is_some_and(|d| p.starts_with(d));
+    if ctx.package(&full).is_some() && !path.as_ref().is_some_and(own) {
         return Err(format!(
             "`{full}` thuộc một gói trong [deps], không đổi tên từ project này được"
         ));
     }
-    ctx.module_path(&full)
-        .filter(|p| p.is_file())
-        .ok_or_else(|| format!("không tìm thấy file của module `{full}`"))
+    path.ok_or_else(|| format!("không tìm thấy file của module `{full}`"))
 }
 
 fn valid_ident(name: &str) -> bool {
