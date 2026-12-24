@@ -86,6 +86,8 @@ pub enum Ty {
     /// Channel ends, shared and thread-safe. Not Copy: Clone = refcount++ (atomic), Drop = --.
     Sender(Box<Ty>),
     Receiver(Box<Ty>),
+    Rc(Box<Ty>, bool),
+    Weak(Box<Ty>),
     /// Escaping closure value `fn(params) -> ret` (owned, heap environment). NOT Copy: Clone =
     /// refcount++ (atomic), Drop = refcount-- and, at zero, drop the captured values and free.
     /// Made by `Rvalue::CloNew`; captures are held BY VALUE. `Zero` = null (Drop ignores it).
@@ -376,6 +378,14 @@ pub enum Builtin {
     ChannelSend, // (&Sender[T], owned v: T) -> unit
     ChannelRecv, // (&Receiver[T]) -> T; blocks until a value arrives
     ChannelTryRecv, // (&Receiver[T]) -> Option[T]; never blocks
+    RcNew,
+    RcGet,
+    RcSet,
+    RcBegin,
+    RcEnd,
+    RcPtrEq,
+    RcDowngrade,
+    RcUpgrade,
     // ---- async/await (5.5). A future is a `Receiver[T]` (`Receiver[u8]` carrying 0 for a unit
     // result): the producer sends once. Before `asynclower` runs (the JS backend never runs it) an
     // `async` function is marked by `AsyncFn` as its first statement; its `ret` is the future type

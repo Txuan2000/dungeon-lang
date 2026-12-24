@@ -1,0 +1,10 @@
+# expect-error-line: 6
+# hint: giữ `thread.Scope`/`thread.JoinHandle`
+import std.thread
+
+fn main():
+    let keep: Rc[list[thread.JoinHandle[int]]] = rc([])
+    thread.scope(fn(s):
+        keep.set([s.spawn(fn(): 41)])
+    )
+    print(keep.get()[0].join())

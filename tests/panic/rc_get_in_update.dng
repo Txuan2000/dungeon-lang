@@ -1,0 +1,7 @@
+# expect-panic: Rc đang được cập nhật
+fn main():
+    let a = rc([1])
+    let b = a
+    a.update(fn(v: inout list[int]):
+        v.push(b.get().len())
+    )

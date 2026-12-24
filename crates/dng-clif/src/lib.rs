@@ -65,6 +65,8 @@ fn scalar(t: &Ty) -> Option<Type> {
         | Ty::JoinHandle(_)
         | Ty::Sender(_)
         | Ty::Receiver(_)
+        | Ty::Rc(..)
+        | Ty::Weak(_)
         | Ty::Clo(..) => types::I64,
         _ => return None,
     })
@@ -85,7 +87,9 @@ fn check_ty(p: &Program, t: &Ty, seen: &mut Vec<TypeId>) -> R<()> {
         Ty::Unit | Ty::Never | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Str => Ok(()),
         Ty::List(e) | Ty::Ref(e) | Ty::Array(e, _) => check_ty(p, e, seen),
         Ty::Dict(k, v) => check_ty(p, k, seen).and(check_ty(p, v, seen)),
-        Ty::JoinHandle(e) | Ty::Sender(e) | Ty::Receiver(e) => check_ty(p, e, seen),
+        Ty::JoinHandle(e) | Ty::Sender(e) | Ty::Receiver(e) | Ty::Rc(e, _) | Ty::Weak(e) => {
+            check_ty(p, e, seen)
+        }
         Ty::Adt(id) => {
             if seen.contains(id) {
                 return Ok(());

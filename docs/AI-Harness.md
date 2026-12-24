@@ -35,7 +35,7 @@ và exhaustiveness; sửa mọi dòng `lỗi:`. Dùng `dng run file.dng` để b
 
 Lambda/closure, `thread`, `dng test` và `dng fmt` đã được hỗ trợ. Closure chỉ được truyền
 trực tiếp làm đối số cho tham số kiểu `fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`,
-`import rust`/`import py` (giai đoạn 6), `Rc`/`Arc`, `@export_python`, trait có tham số kiểu,
+`import rust`/`import py` (giai đoạn 6), `@export_python`, trait có tham số kiểu,
 và lưu closure.
 
 Với FFI C, wrap mọi lời gọi C trong một hàm `@safe` có khối `unsafe:` tối thiểu;

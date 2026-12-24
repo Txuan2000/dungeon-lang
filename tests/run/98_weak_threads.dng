@@ -1,0 +1,29 @@
+import std.thread
+
+fn read(rx: thread.Receiver[Weak[Arc[list[int]]]]) -> int:
+    let w = rx.recv()
+    var seen = 0
+    while true:
+        match w.upgrade():
+            Some(r) =>
+                assert_eq(r.get().len(), 3)
+                seen += 1
+            None => return seen
+    return seen
+
+fn main():
+    for round in range(100):
+        let (ta, ra) = thread.channel[Weak[Arc[list[int]]]]()
+        let (tb, rb) = thread.channel[Weak[Arc[list[int]]]]()
+        thread.scope(fn(s):
+            s.spawn(fn():
+                let a = arc([1, 2, 3])
+                ta.send(a.downgrade())
+                tb.send(a.downgrade())
+                for i in range(50):
+                    a.set([i, i, i])
+            )
+            s.spawn(fn() -> int: read(ra))
+            s.spawn(fn() -> int: read(rb))
+        )
+    print("ok")

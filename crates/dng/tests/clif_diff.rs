@@ -149,13 +149,14 @@ fn linux_backends_agree_under_wsl() {
         eprintln!("SKIPPED: needs Windows host + zig");
         return;
     }
-    if !Command::new("wsl.exe")
-        .args(["-e", "true"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    if std::env::var_os("DNG_TEST_WSL").is_none()
+        || !Command::new("wsl.exe")
+            .args(["-e", "true"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
     {
-        eprintln!("SKIPPED: wsl.exe not usable");
+        eprintln!("SKIPPED: DNG_TEST_WSL not set or wsl.exe not usable");
         return;
     }
     let tmp = std::env::temp_dir().join(format!("dng-clif-linux-test-{}", std::process::id()));

@@ -188,8 +188,12 @@ fn immut(t: &Ty) -> bool {
             | Ty::Ref(_)
             | Ty::Fn(..)
             | Ty::Clo(..)
+            | Ty::Rc(..)
     )
 }
+
+const WEAK_JS: &str =
+    "`Weak` không chạy được trên đích JavaScript: GC không cho biết lúc nào giá trị bị hủy";
 
 /// Dereference an expression through every Ref layer of its type.
 fn deref_all(mut e: String, mut t: &Ty) -> (String, Ty) {
@@ -273,6 +277,7 @@ impl<'a> Gen<'a> {
             Ty::JoinHandle(_) | Ty::Sender(_) => {
                 self.fail("thread/kênh không chạy được trên đích JavaScript".into())
             }
+            Ty::Weak(_) => self.fail(WEAK_JS.into()),
             Ty::Adt(id) if self.p.types[*id].c_name.is_some() || self.p.types[*id].c_union => self
                 .fail(format!(
                     "kiểu C `{}` (FFI) không chạy được trên đích JavaScript",
@@ -1246,6 +1251,32 @@ impl<'a> Gen<'a> {
                 self.fail(format!(
                     "nội bộ: {b:?} chỉ có sau `asynclower`, đích JavaScript không dùng"
                 ));
+                "null".into()
+            }
+            RcNew => format!("rc_new({})", v(self, 0)),
+            RcGet => {
+                let (c, t) = self.operand_val(f, &args[0]);
+                let Ty::Rc(it, a) = t else {
+                    self.fail("nội bộ: RcGet trên kiểu không phải Rc".into());
+                    return "null".into();
+                };
+                let cl = self.clone_expr(&it, "x");
+                format!("rc_get({c}, (x) => {cl}, {}, {})", a, self.loc)
+            }
+            RcSet => {
+                let (c, t) = self.operand_val(f, &args[0]);
+                let a = matches!(t, Ty::Rc(_, true));
+                format!("rc_set({c}, {}, {a}, {})", v(self, 1), self.loc)
+            }
+            RcBegin => {
+                let (c, t) = self.operand_val(f, &args[0]);
+                let a = matches!(t, Ty::Rc(_, true));
+                format!("rc_begin({c}, {a}, {})", self.loc)
+            }
+            RcEnd => format!("rc_end({})", v(self, 0)),
+            RcPtrEq => format!("({} === {})", v(self, 0), v(self, 1)),
+            RcDowngrade | RcUpgrade => {
+                self.fail(WEAK_JS.into());
                 "null".into()
             }
             ThreadScope | ScopeSpawn | JoinWait | ChannelNew | ChannelSend | ChannelRecv

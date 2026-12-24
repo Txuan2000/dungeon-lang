@@ -1,0 +1,114 @@
+# S19 fuzz driver: std.json. Random values must survive to_str -> parse -> to_str; random edits of valid JSON text must
+# yield Ok or Err (never a crash), and an Ok result must itself round-trip. usage: json_fuzz <seed> [iters].
+import std.json
+import std.os
+import std.random
+
+fn arg(i: int, default: int) -> int:
+    let a = os.args()
+    if i < a.len():
+        match a[i].parse_int():
+            Some(v) => return v
+            None => return default
+    return default
+
+fn die(seed: int, msg: str):
+    print(f"FAIL {seed}: {msg}")
+    os.exit(1)
+
+fn rand_text(rng: inout random.Rng) -> str:
+    let pieces = ["a", "k", "0", " ", "\n", "\t", "é", "中", "😀", "\"", "\\", "/", "\u{1}", "u", "{", "}", "[", "]"]
+    var s = ""
+    for i in range(rng.next_int(0, 8)):
+        s += pieces[rng.next_int(0, pieces.len() - 1)]
+    return s
+
+fn rand_value(rng: inout random.Rng, depth: int) -> json.Value:
+    var top = 5
+    if depth <= 0:
+        top = 3
+    let kind = rng.next_int(0, top)
+    if kind == 0:
+        return json.Value.Null
+    if kind == 1:
+        return json.Value.Bool(rng.next_int(0, 1) == 1)
+    if kind == 2:
+        var x = (rng.next_float() - 0.5) * 2000.0
+        if rng.next_int(0, 3) == 0:
+            x = x / 1000000.0
+        return json.Value.Num(x)
+    if kind == 3:
+        return json.Value.Str(rand_text(rng))
+    if kind == 4:
+        var xs: list[json.Value] = []
+        for i in range(rng.next_int(0, 4)):
+            xs.push(rand_value(rng, depth - 1))
+        return json.Value.Arr(xs)
+    var d: dict[str, json.Value] = {}
+    for i in range(rng.next_int(0, 4)):
+        let k = rand_text(rng)
+        let v = rand_value(rng, depth - 1)
+        d.insert(k, v)
+    return json.Value.Obj(d)
+
+fn mutate(rng: inout random.Rng, s: str) -> str:
+    var cs = s.chars()
+    let junk = ['"', '\\', '{', '}', '[', ']', ',', ':', 'e', '-', '.', '0', 'u', 'n', 't', '中', '\n']
+    for i in range(rng.next_int(1, 3)):
+        let n = cs.len()
+        let op = rng.next_int(0, 3)
+        if op == 0 and n > 0:
+            cs.remove(rng.next_int(0, n - 1))
+        elif op == 1:
+            let at = rng.next_int(0, n)
+            let j = junk[rng.next_int(0, junk.len() - 1)]
+            cs.insert(at, j)
+        elif op == 2 and n > 0:
+            let at = rng.next_int(0, n - 1)
+            cs[at] = junk[rng.next_int(0, junk.len() - 1)]
+        else:
+            cs = cs.slice(0, rng.next_int(0, n))
+    var out = ""
+    for c in cs:
+        out += f"{c}"
+    return out
+
+fn roundtrip(seed: int, text: str):
+    match json.parse(text):
+        Ok(v) =>
+            let a = json.to_str(v)
+            match json.parse(a):
+                Ok(w) =>
+                    if json.to_str(w) != a:
+                        die(seed, f"round trip differs: {a}")
+                Err(e) => die(seed, f"to_str output rejected: {a} ({json.describe(e)})")
+        Err(e) =>
+            if e.line < 1 or e.col < 1:
+                die(seed, f"bad error position for {text}")
+
+fn one(seed: int):
+    var rng = random.rng(seed)
+    let v = rand_value(rng, 4)
+    let a = json.to_str(v)
+    match json.parse(a):
+        Ok(w) =>
+            if json.to_str(w) != a:
+                die(seed, f"value round trip differs: {a}")
+        Err(e) => die(seed, f"valid JSON rejected: {a} ({json.describe(e)})")
+    roundtrip(seed, mutate(rng, a))
+    let m1 = mutate(rng, a)
+    roundtrip(seed, mutate(rng, m1))
+    roundtrip(seed, rand_text(rng))
+    # deep nesting must hit the depth limit as an error, not overflow the stack
+    var deep = ""
+    let n = rng.next_int(1, 3000)
+    for i in range(n):
+        deep += "["
+    roundtrip(seed, deep)
+
+fn main():
+    let seed0 = arg(0, 1)
+    let iters = arg(1, 200)
+    for i in range(iters):
+        one(seed0 + i)
+    print(f"ok {seed0}")

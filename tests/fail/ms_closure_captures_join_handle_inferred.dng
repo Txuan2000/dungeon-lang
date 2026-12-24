@@ -1,0 +1,14 @@
+# expect-error-line: 10
+# hint: không bắt được `list[thread.JoinHandle
+import std.thread
+
+fn main():
+    let f = thread.scope(fn(s):
+        var hs = []
+        var fs: list[fn() -> int] = []
+        for i in range(2):
+            fs.push(fn() -> int: hs[0].join())
+            hs.push(s.spawn(fn(): 41))
+        return fs[1]
+    )
+    print(f())

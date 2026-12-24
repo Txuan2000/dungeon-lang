@@ -43,6 +43,8 @@ pub enum Ty {
     JoinHandle(Box<Ty>),
     Sender(Box<Ty>),
     Receiver(Box<Ty>),
+    Rc(Box<Ty>, bool),
+    Weak(Box<Ty>),
     /// `task.Task[T]`: a started async call (a future); `await` consumes it. Not Copy.
     Task(Box<Ty>),
     /// `task.Group`: handle of a `task.group` body; Copy, only meaningful inside the group.
@@ -62,6 +64,8 @@ impl Ty {
             Ty::JoinHandle(t) => Ty::JoinHandle(Box::new(t.subst(args))),
             Ty::Sender(t) => Ty::Sender(Box::new(t.subst(args))),
             Ty::Receiver(t) => Ty::Receiver(Box::new(t.subst(args))),
+            Ty::Rc(t, a) => Ty::Rc(Box::new(t.subst(args)), *a),
+            Ty::Weak(t) => Ty::Weak(Box::new(t.subst(args))),
             Ty::Task(t) => Ty::Task(Box::new(t.subst(args))),
             Ty::Fn(ps, r) => Ty::Fn(
                 ps.iter().map(|t| t.subst(args)).collect(),
@@ -93,7 +97,9 @@ impl Ty {
             | Ty::JoinHandle(t)
             | Ty::Task(t)
             | Ty::Sender(t)
-            | Ty::Receiver(t) => t.any(f),
+            | Ty::Receiver(t)
+            | Ty::Weak(t)
+            | Ty::Rc(t, _) => t.any(f),
             Ty::Dict(k, v) => k.any(f) || v.any(f),
             Ty::Fn(ps, r) | Ty::CFn(ps, r) | Ty::Clo(ps, r, _) => {
                 ps.iter().any(|t| t.any(f)) || r.any(f)
@@ -146,6 +152,8 @@ impl Infer {
             Ty::JoinHandle(e) => Ty::JoinHandle(Box::new(self.zonk(&e))),
             Ty::Sender(e) => Ty::Sender(Box::new(self.zonk(&e))),
             Ty::Receiver(e) => Ty::Receiver(Box::new(self.zonk(&e))),
+            Ty::Rc(e, a) => Ty::Rc(Box::new(self.zonk(&e)), a),
+            Ty::Weak(e) => Ty::Weak(Box::new(self.zonk(&e))),
             Ty::Task(e) => Ty::Task(Box::new(self.zonk(&e))),
             Ty::Fn(ps, r) => Ty::Fn(
                 ps.iter().map(|t| self.zonk(t)).collect(),
@@ -175,7 +183,9 @@ impl Infer {
             | Ty::JoinHandle(e)
             | Ty::Task(e)
             | Ty::Sender(e)
-            | Ty::Receiver(e) => self.occurs(v, &e),
+            | Ty::Receiver(e)
+            | Ty::Weak(e)
+            | Ty::Rc(e, _) => self.occurs(v, &e),
             Ty::Dict(k, w) => self.occurs(v, &k) || self.occurs(v, &w),
             Ty::Fn(ps, r) | Ty::CFn(ps, r) | Ty::Clo(ps, r, _) => {
                 ps.iter().any(|t| self.occurs(v, t)) || self.occurs(v, &r)
@@ -218,7 +228,9 @@ impl Infer {
             | (Ty::JoinHandle(x), Ty::JoinHandle(y))
             | (Ty::Task(x), Ty::Task(y))
             | (Ty::Sender(x), Ty::Sender(y))
+            | (Ty::Weak(x), Ty::Weak(y))
             | (Ty::Receiver(x), Ty::Receiver(y)) => self.unify(x, y),
+            (Ty::Rc(x, p), Ty::Rc(y, q)) => p == q && self.unify(x, y),
             (Ty::Array(x, n), Ty::Array(y, m)) => n == m && self.unify(x, y),
             (Ty::Fn(xs, r1) | Ty::Clo(xs, r1, _), Ty::Fn(ys, r2) | Ty::Clo(ys, r2, _)) => {
                 !matches!((&a, &b), (Ty::Clo(.., s), Ty::Clo(.., t)) if s != t)

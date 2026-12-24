@@ -1,0 +1,7 @@
+# expect-error-line: 6
+# hint: đã bị move
+fn main():
+    let s = [1]
+    let r = rc(s)
+    s.len()
+    print(s, r.get())

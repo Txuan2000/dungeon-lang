@@ -1,0 +1,11 @@
+# expect-panic: boom
+import std.thread
+
+fn main():
+    let a = arc(1)
+    thread.scope(fn(s):
+        for i in range(4):
+            s.spawn(fn():
+                a.update(fn(v: inout int): panic("boom"))
+            )
+    )

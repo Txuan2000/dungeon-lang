@@ -1,0 +1,5 @@
+# expect-error-line: 5
+fn main():
+    let r = rc(1)
+    let w = r.downgrade()
+    print(w.get())
