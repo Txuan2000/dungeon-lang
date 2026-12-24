@@ -1,0 +1,50 @@
+ref struct View:
+    item: ref str
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn same(s: str) -> ref str:
+    return s
+
+fn consume(xs: owned list[str]) -> int:
+    return xs.len()
+
+fn total(n: int) -> int:
+    var sum = 0
+    var xs = ["mot chuoi du dai de nam tren heap"]
+    for i in range(0, n):
+        let r = first(xs)
+        sum += r.len()
+        let last = same(r)
+        if last.len() > 0:
+            sum += 1
+        let line = f"{last} {i}"
+        xs.push(line)
+        xs.push("them")
+        xs[0] = f"phan tu dau moi so {i}, van nam tren heap"
+    return sum + xs.len()
+
+fn main():
+    var xs = ["chuoi dau tien, du dai de nam tren heap", "b"]
+    let r = first(xs)
+    let copy = r
+    let size = r.len()
+    print(r)
+    for i in range(0, 100):
+        xs.push(f"{size + i}")
+    print(xs.len(), copy)
+
+    let v = View(item=first(xs))
+    print(v.item)
+    xs.clear()
+    xs.push("moi")
+
+    let a = first(xs)
+    let b = same(a)
+    print(b)
+    xs = ["thay ca danh sach"]
+    let c = first(xs)
+    print(c)
+    print(consume(xs))
+    print(total(3))

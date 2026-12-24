@@ -1,0 +1,19 @@
+# expect-error-line: 18
+# hint: không move được
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn same(s: str) -> ref str:
+    return s
+
+ref struct View:
+    item: ref str
+
+fn eat(xs: owned list[str]) -> int:
+    return xs.len()
+
+fn main():
+    var xs = ["a"]
+    let r = first(xs)
+    print(eat(xs))
+    print(r)

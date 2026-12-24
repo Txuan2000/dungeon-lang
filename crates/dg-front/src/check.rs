@@ -1,7 +1,7 @@
 //! Per-instance function checking: name resolution inside bodies, type inference, and the
 //! ownership rules (moves, inout validity, mutability, freezing, exclusivity — see borrowck.rs
 //! for the helpers). Produces side tables keyed by NodeId for `lower.rs`.
-use crate::borrowck::{self, MoveState};
+use crate::borrowck::{self, Loan, MoveState};
 use crate::compare::comparable;
 use crate::resolve::*;
 use crate::types::*;
@@ -949,12 +949,54 @@ impl<'g> Cx<'g> {
     fn block(&mut self, b: &'g Block, tail: bool) {
         self.scopes.push(vec![]);
         let frozen = self.frozen.len();
+        let mut loans: Vec<Loan> = vec![];
         let n = b.stmts.len();
         for (i, s) in b.stmts.iter().enumerate() {
+            let old = self.frozen.len();
             self.stmt(s, tail && i + 1 == n);
+            self.follow_loans(&mut loans, s);
+            if let StmtKind::Let { pat, .. } = &s.kind {
+                let new = self.frozen[old..].iter();
+                loans.extend(new.map(|(root, span)| Loan::new(*root, *span, pat)));
+            }
+            loans.retain(|l| l.used_by(&b.stmts[i + 1..]));
+            self.frozen.truncate(frozen);
+            self.frozen.extend(loans.iter().map(|l| (l.root, l.span)));
         }
-        self.frozen.truncate(frozen); // `let r = f(x)` borrows end with the block
+        self.frozen.truncate(frozen);
         self.scopes.pop();
+    }
+
+    fn follow_loans(&self, loans: &mut [Loan], s: &Stmt) {
+        if loans.is_empty() {
+            return;
+        }
+        let mut bound = vec![];
+        if let StmtKind::Let { pat, .. } = &s.kind {
+            borrowck::pat_names(pat, &mut bound);
+            bound.retain(|n| {
+                self.lookup_var(n).is_none_or(|v| {
+                    self.ref_bound.contains(&v) || self.holds_ref(&self.t.vars[v].ty)
+                })
+            });
+        }
+        let target = |e: &Expr| self.t.expr_ty.get(&e.id).is_none_or(|t| self.holds_ref(t));
+        for l in loans {
+            l.follow(s, &target, &bound);
+        }
+    }
+
+    fn holds_ref(&self, t: &Ty) -> bool {
+        match self.inf.shallow(t) {
+            Ty::Unit | Ty::Never | Ty::Bool | Ty::Char | Ty::Str | Ty::Int(_) | Ty::Float(_) => {
+                false
+            }
+            Ty::List(t) | Ty::Array(t, _) | Ty::Rc(t, _) | Ty::Weak(t) => self.holds_ref(&t),
+            Ty::Dict(k, v) => self.holds_ref(&k) || self.holds_ref(&v),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.holds_ref(t)),
+            Ty::Adt(a, ts) => self.g.adts[a].is_ref || ts.iter().any(|t| self.holds_ref(t)),
+            _ => true,
+        }
     }
 
     fn state(&self) -> (MoveState, bool) {
@@ -1620,7 +1662,7 @@ impl<'g> Cx<'g> {
             self.err(
                 Diag::error(e.span, format!("không sửa được `{n}` khi đang duyệt hoặc match nó (`{n}` bị đóng băng)"))
                     .note(sp, "đang duyệt/match ở đây")
-                    .help("duyệt theo chỉ số (`for i in range(0, xs.len())`), hoặc sửa sau khi vòng lặp/match kết thúc"),
+                    .help("duyệt theo chỉ số (`for i in range(0, xs.len())`), hoặc sửa sau khi vòng lặp/match kết thúc; với `let r = f(x)` thì sửa sau lần dùng `r` cuối cùng"),
             );
         }
     }

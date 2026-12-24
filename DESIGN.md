@@ -766,7 +766,11 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay v�
   (project); `import game.world` → `game/world.dg`, dùng `world.f`. Frontend nhận callback nạp module
   (`compile_with`/`analyze_with`); `main.rs`/`lsp.rs` đọc file. Lỗi: vòng lặp import, thiếu file, trùng tên std.
 - **`ref struct` chứa tham chiếu:** field `item: ref T`; tạo bằng `let v = View(item=first(xs))` (bất biến,
-  đối số là lời gọi `-> ref`), khóa gốc của đối số tới hết khối; field chỉ đọc; không trả về, không `inout`.
+  đối số là lời gọi `-> ref`), khóa gốc của đối số tới lần dùng cuối; field chỉ đọc; không trả về, không `inout`.
+- **Khóa của `let r = f(x)` (25/12/2026):** `x` bị khóa (không sửa, không move) tới hết câu lệnh cuối cùng của khối còn nhắc tới `r` hoặc tới một biến có thể
+  giữ tham chiếu lấy từ `r` (`let s = g(r)`, `View(item=..)`, bản chép của `View`); `borrowck::Loan`. Kiểu giữ được tham chiếu là mọi kiểu không chắc chắn
+  là dữ liệu thuần; `r` nằm trong lambda, hoặc được gán vào biến có kiểu như vậy, thì khóa tới hết khối. Ngoài `unsafe:` có thể gây UB không? Không: sau câu lệnh
+  đó không còn tên nào chạm được tới tham chiếu, và tham chiếu không có mã hủy. Test: `tests/run/b80_*`, `tests/fail/ms_borrow_*`.
 - **`xs.split_half() -> (list[T], list[T])`:** nửa đầu `len/2` phần tử (bảng builtin).
 - **Panic trong callback C:** wrapper bắt panic, trả 0 cho C, bỏ qua các lần gọi callback sau; khi lời gọi
   `c_abi` bao ngoài trả về thì ném lại panic với thông báo gốc (exit 101).

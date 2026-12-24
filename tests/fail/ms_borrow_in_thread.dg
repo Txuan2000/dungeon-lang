@@ -1,0 +1,20 @@
+# expect-error-line: 18
+# hint: không được mượn biến
+import std.thread
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn same(s: str) -> ref str:
+    return s
+
+ref struct View:
+    item: ref str
+
+fn main():
+    thread.scope(fn(s):
+        var xs = ["a"]
+        let r = first(xs)
+        s.spawn(fn(): print(r))
+        xs.push("b")
+    )

@@ -1,0 +1,20 @@
+# expect-error-line: 18
+# hint: không bắt được tham chiếu
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn same(s: str) -> ref str:
+    return s
+
+ref struct View:
+    item: ref str
+
+fn call(f: fn() -> int) -> int:
+    return f()
+
+fn main():
+    var xs = ["a"]
+    let r = first(xs)
+    let f = fn(): r.len()
+    xs.push("b")
+    print(call(f))

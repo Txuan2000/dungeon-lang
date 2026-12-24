@@ -1,0 +1,17 @@
+# expect-error-line: 16
+# hint: đóng băng
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn same(s: str) -> ref str:
+    return s
+
+ref struct View:
+    item: ref str
+
+fn main():
+    var xs = ["a"]
+    let r = first(xs)
+    for i in range(0, 3):
+        xs.push("b")
+        print(r)

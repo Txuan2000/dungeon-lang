@@ -136,7 +136,7 @@ dạng stress để dùng lại cho TSan/ASan.
 - **Sao chép thay cho mượn.** `let b = a`, truyền vào closure, `xs.push(xs[0])`, gửi qua channel đều sao chép
   (nhiều trường hợp được tối ưu: move của biến cục bộ cuối cùng, `str` refcount, COW). Rust trả giá bằng
   annotation lifetime; Dungeon trả bằng bản sao và đôi khi bằng bộ nhớ/thời gian.
-- **`-> ref` rất hẹp.** Phải có đúng một tham số mượn non-Copy; kết quả đóng băng gốc tới hết khối; chỉ đọc;
+- **`-> ref` rất hẹp.** Phải có đúng một tham số mượn non-Copy; kết quả đóng băng gốc tới lần dùng cuối cùng; chỉ đọc;
   không trả ra khỏi hàm, không `inout`; `ref struct` chỉ chứa ref qua đường hẹp. Không biểu diễn được struct
   chứa tham chiếu tùy ý, iterator mượn, hay view lưu lâu như `&'a [T]` của Rust. Muốn sửa phần tử trong
   khi duyệt phải duyệt theo chỉ số.
