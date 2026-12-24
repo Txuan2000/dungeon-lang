@@ -1262,6 +1262,75 @@ static void dg_range_check(int64_t a, int64_t b, int64_t n, const char* L) {
     if (b < a || b > n) dg_panic_index(b, n, L);
 }
 
+#if !defined(_WIN32) && !defined(__wasm__)
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+enum { DG_GROUPS = 1024, DG_GROUP_STARTING = -1, DG_GROUP_HIT = -100 };
+static int dg_groups[DG_GROUPS];
+static int dg_group_die;
+static void (*dg_group_quiet)(int);
+static struct sigaction dg_group_old[3];
+static pthread_once_t dg_group_once = PTHREAD_ONCE_INIT;
+static bool dg_groups_forward(int sig) {
+    int e = errno;
+    bool starting = false;
+    for (int i = 0; i < DG_GROUPS; i++) {
+        int v = __atomic_load_n(&dg_groups[i], __ATOMIC_ACQUIRE);
+        if (v == DG_GROUP_STARTING && __atomic_compare_exchange_n(&dg_groups[i], &v, DG_GROUP_HIT - sig, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) v = DG_GROUP_HIT;
+        if (v > 0) kill(-v, sig);
+        else if (v <= DG_GROUP_HIT) starting = true;
+    }
+    errno = e;
+    return starting;
+}
+static void dg_die_by(int sig) {
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void dg_groups_die(int sig) {
+    __atomic_store_n(&dg_group_die, sig, __ATOMIC_RELEASE);
+    if (!dg_groups_forward(sig)) dg_die_by(sig);
+}
+static int dg_group_index(int sig) { return sig == SIGINT ? 0 : sig == SIGQUIT ? 1 : 2; }
+static void dg_group_signal(int sig, siginfo_t* info, void* ctx) {
+    struct sigaction* old = &dg_group_old[dg_group_index(sig)];
+    if (!(old->sa_flags & SA_SIGINFO) && old->sa_handler == SIG_DFL) { dg_groups_die(sig); return; }
+    dg_groups_forward(sig);
+    if (old->sa_flags & SA_SIGINFO) old->sa_sigaction(sig, info, ctx);
+    else old->sa_handler(sig);
+}
+static void dg_group_install(void) {
+    int sigs[3] = { SIGINT, SIGQUIT, SIGHUP };
+    for (int i = 0; i < 3; i++) {
+        struct sigaction* old = &dg_group_old[i];
+        if (sigaction(sigs[i], NULL, old) != 0) continue;
+        if (!(old->sa_flags & SA_SIGINFO) && (old->sa_handler == SIG_IGN || old->sa_handler == dg_group_quiet)) continue;
+        struct sigaction a;
+        memset(&a, 0, sizeof a);
+        a.sa_sigaction = dg_group_signal;
+        a.sa_flags = SA_RESTART | SA_SIGINFO;
+        sigaction(sigs[i], &a, NULL);
+    }
+}
+static int dg_group_reserve(void) {
+    pthread_once(&dg_group_once, dg_group_install);
+    for (int i = 0; i < DG_GROUPS; i++) {
+        int none = 0;
+        if (__atomic_compare_exchange_n(&dg_groups[i], &none, DG_GROUP_STARTING, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return i;
+    }
+    return -1;
+}
+static void dg_group_set(int slot, int pid) {
+    if (slot < 0) return;
+    int was = __atomic_exchange_n(&dg_groups[slot], pid, __ATOMIC_ACQ_REL);
+    if (was > DG_GROUP_HIT) return;
+    if (pid > 0) kill(-pid, DG_GROUP_HIT - was);
+    int die = __atomic_load_n(&dg_group_die, __ATOMIC_ACQUIRE);
+    if (die) dg_die_by(die);
+}
+#endif
+
 /* ---------------------------------------------------------------- std.thread (DG_THREADS) */
 
 #ifdef DG_THREADS
@@ -1731,31 +1800,6 @@ static BOOL WINAPI dg_stop_handler(DWORD ev) {
     return TRUE;
 }
 #elif !defined(__wasm__)
-enum { DG_GROUPS = 1024, DG_GROUP_STARTING = -1, DG_GROUP_HIT = -100 };
-static int dg_groups[DG_GROUPS];
-static int dg_group_die;
-static struct sigaction dg_group_old[3];
-static pthread_once_t dg_group_once = PTHREAD_ONCE_INIT;
-static bool dg_groups_forward(int sig) {
-    int e = errno;
-    bool starting = false;
-    for (int i = 0; i < DG_GROUPS; i++) {
-        int v = __atomic_load_n(&dg_groups[i], __ATOMIC_ACQUIRE);
-        if (v == DG_GROUP_STARTING && __atomic_compare_exchange_n(&dg_groups[i], &v, DG_GROUP_HIT - sig, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) v = DG_GROUP_HIT;
-        if (v > 0) kill(-v, sig);
-        else if (v <= DG_GROUP_HIT) starting = true;
-    }
-    errno = e;
-    return starting;
-}
-static void dg_die_by(int sig) {
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-static void dg_groups_die(int sig) {
-    __atomic_store_n(&dg_group_die, sig, __ATOMIC_RELEASE);
-    if (!dg_groups_forward(sig)) dg_die_by(sig);
-}
 static void dg_stop_handler(int sig) {
     bool again = __atomic_exchange_n(&dg_stop_hit, 1, __ATOMIC_ACQ_REL);
     if (again && sig == SIGINT) dg_groups_die(sig);
@@ -1764,43 +1808,6 @@ static void dg_stop_handler(int sig) {
         if (sig == SIGINT) dg_groups_forward(sig);
         dg_wk_signal();
     }
-}
-static int dg_group_index(int sig) { return sig == SIGINT ? 0 : sig == SIGQUIT ? 1 : 2; }
-static void dg_group_signal(int sig, siginfo_t* info, void* ctx) {
-    struct sigaction* old = &dg_group_old[dg_group_index(sig)];
-    if (!(old->sa_flags & SA_SIGINFO) && old->sa_handler == SIG_DFL) { dg_groups_die(sig); return; }
-    dg_groups_forward(sig);
-    if (old->sa_flags & SA_SIGINFO) old->sa_sigaction(sig, info, ctx);
-    else old->sa_handler(sig);
-}
-static void dg_group_install(void) {
-    int sigs[3] = { SIGINT, SIGQUIT, SIGHUP };
-    for (int i = 0; i < 3; i++) {
-        struct sigaction* old = &dg_group_old[i];
-        if (sigaction(sigs[i], NULL, old) != 0) continue;
-        if (!(old->sa_flags & SA_SIGINFO) && (old->sa_handler == SIG_IGN || old->sa_handler == dg_stop_handler)) continue;
-        struct sigaction a;
-        memset(&a, 0, sizeof a);
-        a.sa_sigaction = dg_group_signal;
-        a.sa_flags = SA_RESTART | SA_SIGINFO;
-        sigaction(sigs[i], &a, NULL);
-    }
-}
-static int dg_group_reserve(void) {
-    pthread_once(&dg_group_once, dg_group_install);
-    for (int i = 0; i < DG_GROUPS; i++) {
-        int none = 0;
-        if (__atomic_compare_exchange_n(&dg_groups[i], &none, DG_GROUP_STARTING, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return i;
-    }
-    return -1;
-}
-static void dg_group_set(int slot, int pid) {
-    if (slot < 0) return;
-    int was = __atomic_exchange_n(&dg_groups[slot], pid, __ATOMIC_ACQ_REL);
-    if (was > DG_GROUP_HIT) return;
-    if (pid > 0) kill(-pid, DG_GROUP_HIT - was);
-    int die = __atomic_load_n(&dg_group_die, __ATOMIC_ACQUIRE);
-    if (die) dg_die_by(die);
 }
 #endif
 static void dg_stop_deliver(void) {
@@ -1823,6 +1830,7 @@ static dg_chan* dg_os_stop_wait(void) {
         struct sigaction a;
         memset(&a, 0, sizeof a);
         a.sa_handler = dg_stop_handler;
+        dg_group_quiet = dg_stop_handler;
         a.sa_flags = SA_RESTART;
         sigaction(SIGINT, &a, NULL);
         sigaction(SIGTERM, &a, NULL);
