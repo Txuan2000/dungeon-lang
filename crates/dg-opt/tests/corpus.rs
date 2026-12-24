@@ -28,7 +28,22 @@ struct Out {
     code: Option<i32>,
 }
 
-fn build_run(zig: &Path, dir: &Path, name: &str, c: &str, cwd: &Path) -> Out {
+fn tls_library_stubs(c: &str) -> String {
+    let names: std::collections::BTreeSet<&str> = c
+        .split("dgm_")
+        .skip(1)
+        .map(|rest| {
+            let end = rest.find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_');
+            &rest[..end.unwrap_or(rest.len())]
+        })
+        .collect();
+    names
+        .iter()
+        .map(|n| format!("void dgm_{n}(void) {{ __builtin_trap(); }}\n"))
+        .collect()
+}
+
+fn compile_c(zig: &Path, dir: &Path, name: &str, c: &str, target: Option<&str>) -> PathBuf {
     let src = dir.join(format!("{name}.c"));
     let exe = dir.join(format!("{name}.exe"));
     std::fs::write(&src, c).unwrap();
@@ -39,8 +54,16 @@ fn build_run(zig: &Path, dir: &Path, name: &str, c: &str, cwd: &Path) -> Out {
         .arg("-o")
         .arg(&exe);
     // same rule as toolchain::link_c: std.net needs WinSock on Windows
-    if cfg!(windows) && c.contains("#define DG_NET 1") {
+    if cfg!(windows) && target.is_none() && c.contains("#define DG_NET 1") {
         cmd.arg("-lws2_32");
+    }
+    if let Some(target) = target {
+        cmd.args(["-target", target]);
+    }
+    if cfg!(target_os = "macos") || target.is_some_and(|t| t.contains("macos")) {
+        let stubs = dir.join(format!("{name}_tls.c"));
+        std::fs::write(&stubs, tls_library_stubs(c)).unwrap();
+        cmd.arg(stubs);
     }
     let o = cmd.output().expect("run zig");
     assert!(
@@ -48,6 +71,11 @@ fn build_run(zig: &Path, dir: &Path, name: &str, c: &str, cwd: &Path) -> Out {
         "C compile failed for {name}:\n{}",
         String::from_utf8_lossy(&o.stderr)
     );
+    exe
+}
+
+fn build_run(zig: &Path, dir: &Path, name: &str, c: &str, cwd: &Path) -> Out {
+    let exe = compile_c(zig, dir, name, c, None);
     let o = Command::new(&exe)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -58,6 +86,30 @@ fn build_run(zig: &Path, dir: &Path, name: &str, c: &str, cwd: &Path) -> Out {
         stderr: o.stderr,
         code: o.status.code(),
     }
+}
+
+#[test]
+fn network_programs_link_for_macos() {
+    let Some(zig) = zig() else {
+        eprintln!("NOTE: pinned zig not found under ~/.dg/toolchain; link test skipped");
+        return;
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run/a61_http_drain.dg");
+    let mut sm = dg_ast::SourceMap::default();
+    let id = sm.add("server.dg", std::fs::read_to_string(path).unwrap());
+    let target = TargetInfo {
+        os: "macos".into(),
+        arch: "aarch64".into(),
+    };
+    let Ok(out) = dg_front::compile(&mut sm, id, &target, None) else {
+        panic!("a61_http_drain.dg does not compile");
+    };
+    let mut prog = out.program;
+    dg_ir::asynclower::lower(&mut prog);
+    let c = dg_cgen::emit_c(&prog);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("opt-macos");
+    std::fs::create_dir_all(&dir).unwrap();
+    compile_c(&zig, &dir, "server", &c, Some("aarch64-macos"));
 }
 
 #[test]
