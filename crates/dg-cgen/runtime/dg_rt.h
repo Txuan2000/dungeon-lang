@@ -186,6 +186,18 @@ static void dg_bt_fmt(char* b, size_t cap, const char* L, const char* top) {
     if (dg_bt_origin) dg_bt_cats(b, cap, &n, dg_bt_origin);
     b[n] = 0;
 }
+static size_t dg_bt_overflow(char* b, size_t cap) {
+    const char* at = dg_bt_site_v;
+    if (!at && dg_bt_n > 0) at = DG_BT_E(--dg_bt_n).site;
+    bool cut = dg_bt_n - dg_bt_base > DG_BT_N - 2;
+    if (cut) dg_bt_base = dg_bt_n - (DG_BT_N - 2);
+    size_t n = 0;
+    if (at) { dg_bt_cats(b, cap, &n, "  tại "); dg_bt_cats(b, cap, &n, at); dg_bt_cats(b, cap, &n, "\n"); }
+    dg_bt_fmt(b + n, cap - n, at, "  trong ");
+    n += strlen(b + n);
+    if (cut) dg_bt_cats(b, cap, &n, "  (chỉ giữ các khung gần nhất)\n");
+    return n;
+}
 #else
 #define DG_BT_ENTER(fn) ((void)0)
 #define DG_BT_LEAVE() ((void)0)
@@ -310,6 +322,10 @@ static long __stdcall dg_so_handler(void* info) {
     fflush(stdout);
     unsigned long n;
     WriteFile(GetStdHandle((unsigned long)-12), DG_SO_MSG, (unsigned long)(sizeof DG_SO_MSG - 1), &n, NULL);
+#ifdef DG_BT
+    char bt[4096];
+    WriteFile(GetStdHandle((unsigned long)-12), bt, (unsigned long)dg_bt_overflow(bt, sizeof bt), &n, NULL);
+#endif
     ExitProcess(101);
     return 0;
 }
@@ -334,6 +350,10 @@ static void dg_so_handler(int sig, siginfo_t* si, void* uc) {
     if (dg_so_lo && a >= dg_so_lo - ((size_t)1 << 20) && a < dg_so_lo + ((size_t)128 << 10)) {
         fflush(stdout);
         ssize_t r = write(2, DG_SO_MSG, sizeof DG_SO_MSG - 1);
+#ifdef DG_BT
+        char bt[4096];
+        r = write(2, bt, dg_bt_overflow(bt, sizeof bt));
+#endif
         (void)r;
         _exit(101);
     }

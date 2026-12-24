@@ -177,6 +177,16 @@ fn release_prints_no_backtrace() {
 }
 
 #[test]
+fn stack_overflow_names_the_recursion() {
+    check(
+        "bt_overflow",
+        "fn f(n: int) -> int:\n    return f(n + 1) + 1\n\nfn main():\n    print(f(0))\n",
+        "panic: tràn ngăn xếp (đệ quy quá sâu)\n  tại bt_overflow.dg:2:12\n  trong f (bt_overflow.dg:2)\n  gọi từ f (bt_overflow.dg:2)\n  … lặp lại thêm 60 lần\n  (chỉ giữ các khung gần nhất)\n",
+        false,
+    );
+}
+
+#[test]
 fn awaiting_tasks_are_listed_after_a_resume() {
     check(
         "bt_await",
