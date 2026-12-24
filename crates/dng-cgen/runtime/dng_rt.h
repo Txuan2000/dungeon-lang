@@ -860,7 +860,7 @@ static DNG_COLD void dng_hash_seed(void) {
 #endif
     if ((k[0] | k[1]) == 0) {
         k[0] = (uint64_t)(uintptr_t)&none ^ (uint64_t)time(NULL) * UINT64_C(0x9E3779B97F4A7C15);
-        k[1] = (uint64_t)(uintptr_t)&dng_hash_ready * UINT64_C(0xBF58476D1CE4E5B9) ^ (uint64_t)clock();
+        k[1] = (uint64_t)(uintptr_t)&dng_hash_ready * UINT64_C(0xBF58476D1CE4E5B9) ^ (uint64_t)time(NULL) << 20;
     }
     dng_hash_k0 = k[0];
     dng_hash_k1 = k[1] | 1;
