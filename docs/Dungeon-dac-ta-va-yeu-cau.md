@@ -527,7 +527,7 @@ Bảo mật được đặt ở bốn tầng: ngôn ngữ, FFI, chuỗi cung ứ
 | S14 | Chuỗi cung ứng | Bản phát hành `dng` có chữ ký số và checksum; `dng self-update` kiểm tra chữ ký trước khi thay binary | 4 |
 | S15 | Công cụ | Mở project bằng editor (`dng lsp`) không bao giờ chạy code của project hay của gói phụ thuộc | 5 |
 | S16 | Output | File release bật sẵn PIE/ASLR, NX, RELRO, stack canary trên các target có hỗ trợ | 4 |
-| S17 | Stdlib | `std.random.secure` lấy từ nguồn ngẫu nhiên của hệ điều hành; so sánh hằng thời gian cho dữ liệu bí mật; mật mã chỉ dùng thư viện đã được kiểm định, không tự viết | 5 |
+| S17 | Stdlib | `std.random.secure` lấy từ nguồn ngẫu nhiên của hệ điều hành; so sánh hằng thời gian cho dữ liệu bí mật; mật mã chỉ dùng thư viện đã được kiểm định, không tự viết. Ngoại lệ duy nhất: SHA-1 nội bộ của `std.ws` cho bắt tay WebSocket (RFC 6455 bắt buộc, không bảo vệ dữ liệu), không lộ ra cho người dùng, kiểm bằng vector FIPS | 5 |
 | S18 | Web | Template của framework web tự escape HTML (chống XSS); code JS sinh ra không dùng `eval`, chạy được dưới CSP chặt | 6 |
 | S19 | Quy trình | Fuzz lexer, parser và stdlib trong CI; chạy sanitizer cho runtime viết bằng C | 2 |
 | S20 | Quy trình | Có `SECURITY.md`, kênh báo lỗi riêng tư và quy trình công bố lỗ hổng | 4 |

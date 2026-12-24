@@ -612,7 +612,7 @@ nằm trong `unsafe:` như giai đoạn 3.
 ### Chia sẻ có kiểm soát: `Rc[T]` / `Arc[T]` (23/12/2026)
 
 - `rc(v)` / `arc(v)` tạo ô nhớ chia sẻ giữ một `T` (biến cục bộ `v` bị move vào). Copy một `Rc` là thêm một chủ của **cùng** ô,
-  không copy giá trị. Method: `get()` trả bản copy của `T`; `set(v)`; `update(fn(v: inout T): ...)` sửa tại chỗ; `ptr_eq(r)`.
+  không copy giá trị. Method: `get()` trả bản copy của `T`; `set(v)`; `replace(v) -> T` đặt giá trị mới và **chuyển** giá trị cũ ra (không copy; đang `update` thì panic như `set`); `update(fn(v: inout T): ...)` sửa tại chỗ; `ptr_eq(r)`.
 - **Ngoài `unsafe:` không gây UB vì**: không có thao tác nào trả tham chiếu vào ô; con trỏ tới giá trị chỉ tồn tại trong
   `update`, và mọi thao tác lên ô đang `update` đều panic (`Rc đang được cập nhật`). Lambda của `update` chỉ đọc biến bắt, nên
   không thay được chủ của ô đang mở.
@@ -1253,7 +1253,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   thước và giờ sửa (giây), trần 64 MiB mỗi file. Symlink trong thư mục được đi theo. Đọc file là đồng bộ.
 - **S1**: không có con trỏ hay thread mới nào ở phía người dùng. Closure `fn(..) -> task.Task[T]` được gọi `async fn` trong giá trị trả về;
   closure lưu trữ loại này không `Send` (`tests/fail/a59_async_closure_to_thread`) và kiểm tra lúc chạy của executor vẫn nằm phía sau.
-- **Giới hạn**: handler panic dừng tiến trình; HTTP/1.1 trở xuống; không nén, `Range`, WebSocket hay response theo dòng; không gom lỗi trong
+- **Giới hạn**: handler panic dừng tiến trình; HTTP/1.1 trở xuống; không nén, `Range` hay response theo dòng; không gom lỗi trong
   `accept` (nghỉ 100 ms rồi thử lại, ví dụ khi hết file descriptor).
 - Callback C (`fn(..)`/`cfn(..)`) nhận hàm top-level của **mọi module người dùng** (trước đây chỉ file chính), để module bọc thư viện C tự
   chứa đủ; std vẫn bị cấm.
@@ -1282,6 +1282,31 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `dng_cur_task`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định).
 - **Socket thuộc thread của `main`**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread khác là panic (`dng_exec_only`). Trước
   0.1.0-alpha.4, hai thread cùng `close()` tranh chấp bảng nội bộ không khóa từ mã an toàn (vi phạm S1).
+
+### WebSocket: `std.ws`
+- `app.ws(pattern, ws.options(), fn(s, r): talk(s))`: `talk` là `async fn` nhận `ws.Socket`; trả về thì kết nối đóng. `s.recv() -> Option[Message]`
+  (`Text`/`Binary`, `None` = đã đóng), `s.send(m) -> bool` xếp hàng rồi trả về ngay, `s.close(code, reason)`. Các `before` chạy trước khi bắt tay.
+- **Kiểm tra bắt tay**: `GET`, HTTP/1.1, `Upgrade`, `Connection`, phiên bản 13 (sai → 426), khóa 24 ký tự (sai → 400). `Origin` có mặt mà khác `Host` và
+  không nằm trong `Options.origins` → 403, vì trình duyệt không áp dụng CORS cho WebSocket. Khách không gửi `Origin` (không phải trình duyệt) được nhận:
+  đăng nhập là việc của `before`.
+- **Kiểm tra khung**: thiếu mặt nạ, bit RSV, mã lệnh lạ, khung điều khiển dài hoặc bị cắt, độ dài không tối thiểu → 1002; chữ sai UTF-8 → 1007; thông điệp (kể
+  cả ghép mảnh) quá `max_message` → 1009, xét theo độ dài khai báo nên không cấp bộ nhớ trước.
+- **Giới hạn (S21)**: thông điệp 1 MiB, hàng đợi gửi 1 MiB (khách đọc chậm bị ngắt thay vì làm phình bộ nhớ), ping sau 30 giây im lặng rồi ngắt sau 30 giây nữa.
+  Kết nối WebSocket tính vào `max_connections`.
+- **Tốc độ**: các `send` trong cùng một lượt được gộp thành một lần ghi (task `flush` nhường một lượt trước khi lấy hàng đợi); hàng đợi được lấy ra bằng
+  `Rc.replace`, không copy.
+- **Đóng**: `finish` gửi mã đóng, đợi khách trả lời (tối đa 5 giây), rồi mới đóng fd sau khi task đọc và task ghi đã xong, nên fd không bị dùng lại dưới tay
+  chúng. Ngắt ngang dùng `dng_net_abort` (`shutdown`, Windows thêm `CancelIoEx`) để đánh thức task đang đợi. `Server.drain` gửi 1001 cho mọi WebSocket.
+- **Ngoài `unsafe:` có gây UB được không? Không.** Toàn bộ `std.ws` là code Dungeon không có `unsafe:`; `Socket` chứa `Rc` nên không sang thread khác được.
+  Hai task cùng `recv` trên một socket thì panic.
+- **SHA-1 (ngoại lệ của S17)**: RFC 6455 bắt buộc SHA-1 cho `Sec-WebSocket-Accept`. Nó chỉ xác nhận máy chủ hiểu giao thức, không bảo vệ dữ liệu nào.
+  Bản cài đặt nằm trong `std/ws.dng`, đánh dấu nội bộ, kiểm bằng vector FIPS 180 và RFC 6455 (`tests/run/a62_ws_frames`).
+- **Giới hạn**: chưa có `permessage-deflate`, subprotocol, phía khách.
+- Test: `tests/run/a62_ws_frames`, `a62_ws_server` (mọi backend), `crates/dng/tests/ws_node.rs` (client WebSocket của Node), `net_tls.rs` (WSS).
+
+### `list.extend`
+- `xs.extend(ys)` là builtin `ListExtend`: cấp chỗ một lần (`dng_reserve`, kiểm tràn), kiểu không sở hữu thì `memcpy`, kiểu có sở hữu thì sao chép từng phần
+  tử. `xs.extend(xs)` vẫn là lỗi biên dịch (`tests/fail/ms_extend_self`).
 
 ### Việc nền: `task.blocking`
 - `task.blocking(f: owned fn() -> T + Send) -> T` viết bằng Dungeon trong `std/task.dng`: tạo kênh, builtin `JobStart` chạy closure
