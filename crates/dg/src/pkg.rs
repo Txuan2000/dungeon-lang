@@ -6,7 +6,7 @@
 //! `<pkg>/src/lib.dg`, `import util.parse` is `<pkg>/src/parse.dg`; inside a package, siblings
 //! are imported by the same full name (`import util.parse`).
 
-use crate::cdeps::{self, Lock, Manifest, PkgDep, PkgSource};
+use crate::cdeps::{self, CDep, Lock, Manifest, PkgDep, PkgSource, Source};
 use crate::registry::{self, Locked};
 use crate::script;
 use crate::toolchain;
@@ -26,6 +26,8 @@ pub struct Package {
     #[allow(dead_code)]
     pub version: Option<String>,
     pub dir: PathBuf,
+    /// Its `[c-deps]`, named `<pkg>/<dep>`; paths are relative to `dir`.
+    pub c_deps: Vec<CDep>,
 }
 
 /// Where a package comes from; two requests for one name must agree on it.
@@ -257,20 +259,14 @@ pub fn resolve_with(
             ));
         }
         let cached = matches!(origin, Origin::Url(_));
-        check_scripts(m, &pm, &dir, cached, !run_scripts)?;
+        let sha = lock.get(&dep.name).filter(|_| cached).map(|(_, s)| s);
+        let dir = run_scripts_of(m, &pm, dir, root, sha, run_scripts)?;
         todo.extend(
             pm.deps
                 .iter()
                 .map(|d| (d.clone(), dir.clone(), cached, pm.name.clone())),
         );
-        out.push((
-            Package {
-                name: pm.name,
-                version: pm.version,
-                dir,
-            },
-            origin,
-        ));
+        out.push((package(pm, dir), origin));
     }
     if !regreqs.is_empty() {
         let index = registry::Index::new(m, offline)?;
@@ -330,18 +326,20 @@ pub fn resolve_with(
                     ));
                 }
             }
-            check_scripts(m, &pm, &dir, true, !run_scripts)?;
+            let dir = run_scripts_of(m, &pm, dir, root, Some(&sha), run_scripts)?;
             lock.insert(name.clone(), (c.url.clone(), sha));
             versions.insert(name.clone(), c.version.to_string());
-            out.push((
-                Package {
-                    name: pm.name,
-                    version: pm.version,
-                    dir,
-                },
-                origin,
-            ));
+            out.push((package(pm, dir), origin));
         }
+    }
+    if let Some(n) = m
+        .permissions
+        .keys()
+        .find(|k| !own_script(m, k) && !out.iter().any(|(p, _)| p.name == **k))
+    {
+        return Err(format!(
+            "dg.toml: [permissions.{n}] không ứng với gói nào, c-dep nào có `script` hay [build] (thừa quyền, S11)"
+        ));
     }
     if !offline && (lock != old || versions != old_versions) {
         let c = cdeps::parse_lock(&text)?; // owned by cdeps.rs: keep
@@ -351,47 +349,91 @@ pub fn resolve_with(
     Ok(out.into_iter().map(|(p, _)| p).collect())
 }
 
+fn package(pm: Manifest, dir: PathBuf) -> Package {
+    let name = pm.name;
+    let c_deps = pm
+        .c_deps
+        .into_iter()
+        .map(|d| CDep {
+            name: format!("{name}/{}", d.name),
+            ..d
+        })
+        .collect();
+    Package {
+        name,
+        version: pm.version,
+        dir,
+        c_deps,
+    }
+}
+
+/// `[permissions.<name>]` already belongs to a script of the root project itself.
+fn own_script(root: &Manifest, name: &str) -> bool {
+    (name == "build" && root.build_script.is_some())
+        || root
+            .c_deps
+            .iter()
+            .any(|d| d.name == name && d.script.is_some())
+}
+
 /// S11: a package cannot run code at build time unless the ROOT project grants `[permissions.<pkg>]`.
-/// Plain Dungeon packages need nothing. With a grant, a `[build] script` of a path package runs with
-/// that grant (same sandbox as a c-dep script).
-fn check_scripts(
+/// Plain Dungeon packages need nothing. With a grant, its scripts run in the same sandbox as a c-dep
+/// script. Returns the dir to build from: a cached package (`sha`: its archive hash) is sealed, so one
+/// whose scripts write into its own tree gets a fresh copy under `<project>/build/pkg/`.
+fn run_scripts_of(
     root: &Manifest,
     pm: &Manifest,
-    dir: &Path,
-    cached: bool,
-    offline: bool,
-) -> Result<(), String> {
+    dir: PathBuf,
+    project: &Path,
+    sha: Option<&String>,
+    run: bool,
+) -> Result<PathBuf, String> {
     let name = &pm.name;
     let has_script = pm.build_script.is_some() || pm.c_deps.iter().any(|d| d.script.is_some());
-    if has_script && !root.permissions.contains_key(name) {
-        return Err(format!(
-            "gói `{name}` chạy script lúc build nhưng project gốc thiếu [permissions.{name}] (S11); \
-             nếu `{name}` là phụ thuộc gián tiếp, hãy khai báo nó cả trong [deps] của project gốc"
-        ));
-    }
-    if root.permissions.contains_key(name) && !has_script {
-        return Err(format!(
-            "[permissions.{name}] không ứng với script nào của gói `{name}` (thừa quyền, S11)"
-        ));
-    }
-    // shortcut: package [c-deps] (C sources inside a package) are not built yet; declare them in the root project.
-    if !pm.c_deps.is_empty() {
-        return Err(format!(
-            "gói `{name}` có [c-deps]: chưa hỗ trợ, hãy khai báo c-deps ở project gốc"
-        ));
-    }
-    if let Some(s) = &pm.build_script {
-        // shortcut: scripts only for path packages (a git package is read-only in the cache); copy to a work dir when needed.
-        if cached {
+    if !has_script {
+        if root.permissions.contains_key(name) && !own_script(root, name) {
             return Err(format!(
-                "gói `{name}` (từ git) có [build] script: chưa hỗ trợ chạy script của gói từ git"
+                "[permissions.{name}] không ứng với script nào của gói `{name}` (thừa quyền, S11)"
             ));
         }
-        if !offline {
-            script::run(&script::Job::new(name, s, dir, root)?)?;
-        }
+        return Ok(dir);
     }
-    Ok(())
+    if own_script(root, name) {
+        return Err(format!(
+            "gói `{name}` có script lúc build nhưng [permissions.{name}] đang cấp cho script cùng tên của project gốc: đổi tên c-dep đó để mỗi quyền chỉ thuộc một nơi (S11)"
+        ));
+    }
+    if !root.permissions.contains_key(name) {
+        return Err(format!(
+            "gói `{name}` chạy script lúc build nhưng project gốc thiếu [permissions.{name}] (S11)"
+        ));
+    }
+    let writes_own_tree = pm.build_script.is_some()
+        || pm
+            .c_deps
+            .iter()
+            .any(|d| d.script.is_some() && matches!(d.source, Source::Path(_)));
+    let dir = match sha {
+        Some(sha) if writes_own_tree => {
+            let staged = project
+                .join("build")
+                .join("pkg")
+                .join(format!("{name}-{}", &sha[..sha.len().min(12)]));
+            if run {
+                cdeps::stage_tree(&dir, &staged)?;
+            }
+            if staged.is_dir() {
+                staged
+            } else {
+                dir
+            }
+        }
+        _ => dir,
+    };
+    if let (Some(s), true) = (&pm.build_script, run) {
+        script::run(&script::Job::new(name, name, s, &dir, root)?)?;
+    }
+    Ok(dir)
 }
 
 /// LSP view (S15): packages of the project that contains `file`, never downloading or running anything.
@@ -501,6 +543,7 @@ mod tests {
             name: "util".into(),
             version: None,
             dir: PathBuf::from("/x/util"),
+            c_deps: vec![],
         };
         assert_eq!(module_file(&p, &[]).0, "util/src/lib.dg");
         let (shown, path) = module_file(&p, &["a", "b"]);

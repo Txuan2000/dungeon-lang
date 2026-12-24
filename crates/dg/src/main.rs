@@ -305,21 +305,29 @@ fn cwd_manifest(target: &Target) -> Result<Option<Manifest>, String> {
     }
 }
 
-/// Fetches + verifies the c-deps (updating dg.lock) and builds what `import c` sees.
-fn c_setup(base: &Path, manifest: Option<&Manifest>) -> Result<(CEnv, Vec<Resolved>), String> {
+/// Fetches + verifies the packages and c-deps (updating dg.lock) and builds what `import c` sees.
+fn deps_setup(
+    base: &Path,
+    manifest: Option<&Manifest>,
+) -> Result<(Vec<pkg::Package>, CEnv, Vec<Resolved>), String> {
     // translate-c and the link run in a cache dir, so include dirs must be absolute.
     let base = std::path::absolute(base.join("."))
         .map_err(|e| format!("không xác định được {}: {e}", base.display()))?;
-    let mut deps = match manifest {
-        Some(m) => cdeps::resolve(m, &base, false)?,
-        None => vec![],
+    let (pkgs, mut deps) = match manifest {
+        Some(m) => {
+            let pkgs = pkg::resolve(m, &base, false)?;
+            let deps = cdeps::resolve(m, &base, &pkgs, false)?;
+            (pkgs, deps)
+        }
+        None => (vec![], vec![]),
     };
     let host = manifest.map(|m| m.host_deps.clone()).unwrap_or_default();
     for r in &mut deps {
         // host headers are needed to compile the c-dep sources too (absolute, so join keeps them)
         r.dep.host_include.extend(host.include.iter().cloned());
     }
-    Ok((CEnv::new(&base, &deps).with_host(&host), deps))
+    let env = CEnv::new(&base, &deps).with_host(&host);
+    Ok((pkgs, env, deps))
 }
 
 /// `import a.b` -> `<dir>/a/b.dg` (dir = folder of the main file; `src/` in project mode).
@@ -353,16 +361,6 @@ pub(crate) fn load_user_module(
         }
         Err(e) => Err(format!("không đọc được `{shown}`: {e}")),
     }
-}
-
-/// Fetches + verifies the `[deps]` packages (S10; updates dg.lock).
-fn pkg_setup(input: &Input) -> Result<Vec<pkg::Package>, String> {
-    let Some(m) = &input.manifest else {
-        return Ok(vec![]);
-    };
-    let base = std::path::absolute(input.base.join("."))
-        .map_err(|e| format!("không xác định được {}: {e}", input.base.display()))?;
-    pkg::resolve(m, &base, false)
 }
 
 /// S6: (what, number of `unsafe:` blocks) for the project and each package.
@@ -699,8 +697,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             "tên module Python `{module}` không hợp lệ (chỉ chữ ASCII, số, `_`, không bắt đầu bằng số)"
         )));
     }
-    let pkgs = pkg_setup(&input)?;
-    let (env, deps) = c_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
     let (mut fe, unsafe_counts) =
         front(&input, target, &env, &pkgs, false, o.python, o.deny_unsafe)?;
     if cmd == "check" {
@@ -928,8 +925,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         cdeps::check_host_deps(m, target.name, target.name)?;
     }
-    let pkgs = pkg_setup(&input)?;
-    let (env, deps) = c_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
     let (mut fe, _) = front(&input, target, &env, &pkgs, true, false, false)?;
     lower_async(&mut fe.program)?;
     let c = dg_cgen::emit_c_debug(&fe.program);
@@ -1094,7 +1090,7 @@ fn toolchain_cmd(args: &[String]) -> ExitCode {
                 Some(_) => PathBuf::new(),
                 None => Path::new(&file).parent().unwrap_or(Path::new("")).to_path_buf(),
             };
-            let (env, deps) = c_setup(&base, manifest.as_ref())?;
+            let (_, env, deps) = deps_setup(&base, manifest.as_ref())?;
             let objects = toolchain::build_objects(&deps, target, o.release)?;
             let input = Input { name: file, src: String::new(), stem, base, manifest: None };
             let out = out_path(&o, &input, target);
@@ -1129,7 +1125,7 @@ fn bindgen_cmd(args: &[String]) -> Result<(), String> {
         None => host_target()?,
     };
     let manifest = cwd_manifest(target)?;
-    let (env, _) = c_setup(Path::new(""), manifest.as_ref())?;
+    let (_, env, _) = deps_setup(Path::new(""), manifest.as_ref())?;
     let b = cdeps::binding(&env, target, &header, true)?;
     print!("{}", b.dg_src);
     // Hundreds of compiler/system names: one summary line per such reason.

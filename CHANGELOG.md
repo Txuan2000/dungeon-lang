@@ -21,6 +21,7 @@
 - `==`, `!=` cho `list`, `dict`, tuple, `array`, struct, enum; `<`, `>` và `sort` cho `list`, tuple, `array`.
 - `Option`: `is_some`, `is_none`, `unwrap_or`, `expect`, `map`, `and_then`, `ok_or`. `Result`: `is_ok`, `is_err`, `unwrap_or`, `ok`, `map`, `map_err`.
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
+- Gói Dungeon có thể kèm mã nguồn C (`[c-deps]`) và script build, kể cả gói từ git/registry và gói gián tiếp; script vẫn cần `[permissions.<gói>]` ở project gốc.
 
 ### Thay đổi
 - `fs.write_text`, `append_text`, `create_dir_all`, `remove`, `rename` trả `Result[(), fs.Error]` thay cho `Result[bool, ..]`.

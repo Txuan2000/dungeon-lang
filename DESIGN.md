@@ -1009,8 +1009,11 @@ Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dg aud
   so với dấu; lệch → lỗi cứng. Không có thư mục gói trong project. Không giới hạn kích thước (c-deps cũng không có).
 - **S11:** gói có `[build] script` hoặc `[c-deps]` có `script` cần `[permissions.<gói>]` ở project GỐC (gói không tự cấp:
   `[permissions]`/`[host-deps]` trong dg.toml của gói là lỗi); quyền thừa cho gói không có script cũng lỗi. Có quyền:
-  script `[build]` của gói path chạy bằng đúng sandbox của c-dep. `shortcut:` gói git có script, và mọi `[c-deps]` bên trong
-  gói → lỗi "chưa hỗ trợ". Gói gián tiếp có script: khai báo lại nó trong `[deps]` của gốc để cấp quyền.
+  script chạy bằng đúng sandbox của c-dep. Gói gián tiếp cũng cấp quyền như vậy; quyền không ứng với gói nào trong đồ thị là lỗi.
+  Quyền trùng tên với script của chính project gốc là lỗi (mỗi quyền thuộc một nơi). Gói từ git/registry nằm trong cache niêm phong,
+  nên gói có script được chép sang `<project>/build/pkg/<gói>-<sha12>/` mỗi lần build rồi chạy ở đó; cache không bị ghi.
+- **`[c-deps]` trong gói:** build như c-dep của project, tên trong `dg.lock` là `"<gói>/<dep>"`; `path` tính từ thư mục gói.
+  Hai nơi dùng cùng URL thì biên dịch một lần, cấu hình khác nhau là lỗi.
 - **S6:** `dg build` in `unsafe: N khối trong <file chính>` (project) và `unsafe: N khối trong gói <tên>` (mỗi gói N>0);
   `--deny-unsafe` áp dụng cho cả gói (lỗi trỏ vào `<gói>/src/...`).
 - **Tái lập:** file của gói có tên ảo `<gói>/src/<đường dẫn trong gói>` (diag và vị trí panic), không có đường dẫn cache/máy.

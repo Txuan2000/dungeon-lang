@@ -220,19 +220,33 @@ fn dep_build_script_needs_a_grant_in_the_root() {
 }
 
 #[test]
-fn dep_with_c_deps_is_refused_for_now() {
+fn a_transitive_package_builds_its_own_c_sources() {
+    if !zig_installed() {
+        return;
+    }
     let d = sandbox("cdeps");
     tree(&d, MAIN);
     put(
         &d,
-        &[(
-            "mathx/dg.toml",
-            "[package]\nname = \"mathx\"\n[c-deps.x]\npath = \"c\"\n",
-        )],
+        &[
+            (
+                "mathx/dg.toml",
+                "[package]\nname = \"mathx\"\n[c-deps.twice]\npath = \"c\"\nsources = [\"twice.c\"]\ninclude = [\".\"]\n",
+            ),
+            ("mathx/c/twice.h", "int twice(int x);\n"),
+            (
+                "mathx/c/twice.c",
+                "#include \"twice.h\"\nint twice(int x) { return x + x; }\n",
+            ),
+            (
+                "mathx/src/lib.dg",
+                "import c \"twice.h\" as c\n\n@safe\nfn double(x: int) -> int:\n    unsafe:\n        return c.twice(x.to_i32()).to_int()\n",
+            ),
+        ],
     );
-    let o = dg(&d.join("app"), &["check"]);
-    assert!(!o.status.success());
-    assert!(out(&o).contains("[c-deps]: chưa hỗ trợ"), "{}", out(&o));
+    let o = dg(&d.join("app"), &["run"]);
+    assert!(o.status.success(), "{}", out(&o));
+    assert!(out(&o).contains("42"), "{}", out(&o));
 }
 
 #[test]
@@ -528,4 +542,89 @@ fn add_git_package_from_the_cache_and_lock() {
     );
     assert!(!o.status.success());
     assert_eq!(std::fs::read_to_string(app.join("dg.toml")).unwrap(), toml);
+}
+
+#[test]
+fn a_cached_package_runs_its_script_in_a_project_copy() {
+    if !zig_installed() {
+        return;
+    }
+    let d = sandbox("git_script");
+    let sha = format!("{}{:024x}", "cd".repeat(20), std::process::id());
+    #[allow(deprecated)]
+    let home = std::env::home_dir().unwrap();
+    let cache = home.join(".dg/cache/pkg").join(&sha);
+    let files: &[(&str, &str)] = &[
+        (
+            "dg.toml",
+            "[package]\nname = \"gen\"\n[build]\nscript = \"gen.dg\"\n",
+        ),
+        (
+            "gen.dg",
+            "import std.build\n\nfn main():\n    build.write_text(\"src/lib.dg\", \"fn five() -> int:\\n    return 5\\n\")\n",
+        ),
+        ("src/lib.dg", "fn five() -> int:\n    return 0\n"),
+    ];
+    put(&cache, files);
+    std::fs::write(cache.join(".dg-tree-sha256"), tree_hash(files)).unwrap();
+    let toml = "[deps]\nuses = { path = \"../uses\" }\n";
+    let url = "https://github.com/acme/gen/archive/refs/tags/v1.tar.gz";
+    put(
+        &d,
+        &[
+            ("app/dg.toml", &format!("{APP_TOML}{toml}")),
+            (
+                "app/dg.lock",
+                &format!("[deps.gen]\nurl = \"{url}\"\nsha256 = \"{sha}\"\n"),
+            ),
+            (
+                "app/src/main.dg",
+                "import uses\n\nfn main():\n    print(uses.ten())\n",
+            ),
+            (
+                "uses/dg.toml",
+                "[package]\nname = \"uses\"\n[deps]\ngen = { git = \"https://github.com/acme/gen\", tag = \"v1\" }\n",
+            ),
+            (
+                "uses/src/lib.dg",
+                "import gen\n\nfn ten() -> int:\n    return gen.five() * 2\n",
+            ),
+        ],
+    );
+    let app = d.join("app");
+    let denied = dg(&app, &["run"]);
+    put(
+        &d,
+        &[(
+            "app/dg.toml",
+            &format!("{APP_TOML}{toml}[permissions.gen]\nwrite = [\"src\"]\n"),
+        )],
+    );
+    let granted = dg(&app, &["run"]);
+    let again = dg(&app, &["run"]);
+    put(
+        &d,
+        &[(
+            "app/dg.toml",
+            &format!("{APP_TOML}{toml}[permissions.gen]\nwrite = [\"src\"]\n[permissions.nope]\nread = [\".\"]\n"),
+        )],
+    );
+    let surplus = dg(&app, &["run"]);
+    let sealed = std::fs::read_to_string(cache.join("src/lib.dg")).unwrap();
+    let _ = std::fs::remove_dir_all(&cache);
+    assert!(
+        out(&denied).contains("thiếu [permissions.gen]"),
+        "{}",
+        out(&denied)
+    );
+    for o in [&granted, &again] {
+        assert!(o.status.success(), "{}", out(o));
+        assert!(out(o).contains("10"), "{}", out(o));
+    }
+    assert!(
+        out(&surplus).contains("[permissions.nope]"),
+        "{}",
+        out(&surplus)
+    );
+    assert_eq!(sealed, files[2].1);
 }

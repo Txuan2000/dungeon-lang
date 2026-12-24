@@ -2,6 +2,7 @@
 //! (DESIGN.md "Giai đoạn 3 — FFI C"). Downloading, building and translate-c go through
 //! `toolchain.rs`; this module only reads/writes project files.
 
+use crate::pkg::{self, Package};
 use crate::script;
 use crate::toolchain;
 use crate::Target;
@@ -38,13 +39,6 @@ pub struct PkgDep {
     /// `@owner/name` for a registry package, else the package name.
     pub name: String,
     pub source: PkgSource,
-}
-
-impl PkgDep {
-    /// The name modules are imported by (`name` of `@owner/name`).
-    pub fn module_name(&self) -> &str {
-        self.name.rsplit('/').next().unwrap_or(&self.name)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +107,25 @@ pub struct CDep {
     pub libs: Vec<String>,
     /// `script = "gen.dg"` (relative to the dep root): run by dg before the dep is compiled.
     pub script: Option<String>,
+}
+
+impl CDep {
+    /// `[permissions.<this>]` of the root project covers the script: the package for a package's c-dep (`<pkg>/<dep>`).
+    pub fn grant(&self) -> &str {
+        self.name.split('/').next().unwrap_or(&self.name)
+    }
+
+    fn same_archive(&self, o: &CDep) -> bool {
+        matches!((&self.source, &o.source), (Source::Url { url: a, .. }, Source::Url { url: b, .. }) if a == b)
+    }
+
+    fn same_build(&self, o: &CDep) -> bool {
+        let key = |d: &CDep| {
+            let lists = [&d.include, &d.sources, &d.defines, &d.libs].map(Vec::clone);
+            (d.source.clone(), lists, d.script.clone())
+        };
+        key(self) == key(o)
+    }
 }
 
 const OSES: [&str; 4] = ["linux", "windows", "macos", "wasi"];
@@ -304,11 +317,10 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             ));
         }
     }
-    // `[permissions.<dep>]` for a `[deps]` package is checked against the package's scripts by pkg.rs.
-    let is_pkg = |k: &str| deps.iter().any(|d| d.module_name() == k);
+    // With `[deps]`, a grant may name any package of the resolved graph: pkg.rs checks it.
     if let Some(n) = permissions
         .keys()
-        .find(|k| !scripts.contains(&k.as_str()) && !is_pkg(k))
+        .find(|k| !scripts.contains(&k.as_str()) && deps.is_empty())
     {
         return Err(format!(
             "dg.toml: [permissions.{n}] không ứng với c-dep nào có `script` (hoặc [build])"
@@ -754,7 +766,7 @@ pub fn render_locks_v(c_deps: &Lock, deps: &Lock, versions: &BTreeMap<String, St
     let mut s = String::from("# dg.lock — sinh tự động bởi dg, đừng sửa tay.\n");
     for (section, lock) in [("c-deps", c_deps), ("deps", deps)] {
         for (name, (url, sha)) in lock {
-            let key = if name.starts_with('@') {
+            let key = if name.contains('/') {
                 format!("\"{name}\"")
             } else {
                 name.clone()
@@ -865,21 +877,48 @@ pub struct Resolved {
     pub id: String,
 }
 
+/// Two packages may ship the same C archive: it is built once, so they must ask for the same build.
+fn is_duplicate<'a>(mut have: impl Iterator<Item = &'a CDep>, dep: &CDep) -> Result<bool, String> {
+    let Some(same) = have.find(|d| d.same_archive(dep)) else {
+        return Ok(false);
+    };
+    if same.same_build(dep) {
+        return Ok(true);
+    }
+    Err(format!(
+        "c-dep `{}` và `{}` dùng cùng một nguồn nhưng cấu hình khác nhau (sources, include, defines, libs, script): \
+         mỗi thư viện C chỉ được biên dịch một lần, hãy khai báo giống nhau",
+        same.name, dep.name
+    ))
+}
+
 /// Makes every c-dep's sources available: downloads (S10: verify, lock, TOFU) unless `offline`,
 /// where a url dep must already be in the cache. Updates `<root>/dg.lock` when not offline.
-pub fn resolve(m: &Manifest, root: &Path, offline: bool) -> Result<Vec<Resolved>, String> {
+pub fn resolve(
+    m: &Manifest,
+    root: &Path,
+    pkgs: &[Package],
+    offline: bool,
+) -> Result<Vec<Resolved>, String> {
     let lock_path = root.join("dg.lock");
     let old_text = fs::read_to_string(&lock_path).unwrap_or_default();
     let old = parse_lock(&old_text)?;
     let mut lock = Lock::new();
-    let mut out = vec![];
+    let mut out: Vec<Resolved> = vec![];
     if let (Some(s), false) = (&m.build_script, offline) {
-        script::run(&script::Job::new("build", s, root, m)?)?;
+        script::run(&script::Job::new("build", "build", s, root, m)?)?;
     }
-    for dep in &m.c_deps {
+    let own = m.c_deps.iter().map(|d| (root, d));
+    let of_pkgs = pkgs
+        .iter()
+        .flat_map(|p| p.c_deps.iter().map(|d| (p.dir.as_path(), d)));
+    for (base, dep) in own.chain(of_pkgs) {
+        if is_duplicate(out.iter().map(|r| &r.dep), dep)? {
+            continue;
+        }
         let (dir, id) = match &dep.source {
             Source::Path(p) => {
-                let dir = root.join(p);
+                let dir = base.join(p);
                 if !dir.is_dir() {
                     return Err(format!("c-dep `{}`: không thấy thư mục `{p}`", dep.name));
                 }
@@ -957,8 +996,23 @@ pub fn resolve(m: &Manifest, root: &Path, offline: bool) -> Result<Vec<Resolved>
     Ok(out)
 }
 
-/// Fresh recursive copy of `src` at `dst` (files and dirs only: archives never contain others).
-fn stage_tree(src: &Path, dst: &Path) -> Result<(), String> {
+#[cfg(unix)]
+fn make_writable(file: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(file)?.permissions().mode();
+    fs::set_permissions(file, fs::Permissions::from_mode(mode | 0o200))
+}
+
+#[cfg(not(unix))]
+fn make_writable(file: &Path) -> std::io::Result<()> {
+    let mut perm = fs::metadata(file)?.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    fs::set_permissions(file, perm)
+}
+
+/// Fresh, writable recursive copy of `src` at `dst` (files and dirs only: archives never contain others).
+pub fn stage_tree(src: &Path, dst: &Path) -> Result<(), String> {
     fn copy(src: &Path, dst: &Path) -> std::io::Result<()> {
         fs::create_dir_all(dst)?;
         for e in fs::read_dir(src)? {
@@ -967,7 +1021,8 @@ fn stage_tree(src: &Path, dst: &Path) -> Result<(), String> {
             if e.file_type()?.is_dir() {
                 copy(&e.path(), &to)?;
             } else {
-                fs::copy(e.path(), to)?;
+                fs::copy(e.path(), &to)?;
+                make_writable(&to)?;
             }
         }
         Ok(())
@@ -985,7 +1040,7 @@ fn stage_tree(src: &Path, dst: &Path) -> Result<(), String> {
 /// Runs the dep's `script` (if any) with its `[permissions.<dep>]` grant.
 fn run_dep_script(m: &Manifest, dep: &CDep, dir: &Path) -> Result<(), String> {
     match &dep.script {
-        Some(s) => script::run(&script::Job::new(&dep.name, s, dir, m)?),
+        Some(s) => script::run(&script::Job::new(&dep.name, dep.grant(), s, dir, m)?),
         None => Ok(()),
     }
 }
@@ -1347,7 +1402,8 @@ pub fn offline_env(file: &Path, target: &Target) -> Result<CEnv, String> {
     };
     let text = fs::read_to_string(root.join("dg.toml")).map_err(|e| format!("dg.toml: {e}"))?;
     let m = parse_manifest(&text, target.os)?;
-    let deps = resolve(&m, &root, true)?;
+    let pkgs = pkg::resolve(&m, &root, true).unwrap_or_default();
+    let deps = resolve(&m, &root, &pkgs, true)?;
     Ok(CEnv::new(&root, &deps))
 }
 
@@ -1362,6 +1418,25 @@ pub fn project_root(file: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_c_archive_from_two_packages_is_built_once() {
+        let dep = |name: &str, url: &str, define: &str| CDep {
+            source: Source::Url {
+                url: url.to_string(),
+                sha256: None,
+            },
+            defines: vec![define.to_string()],
+            ..empty_dep(name)
+        };
+        let have = [dep("a/z", "https://h/z.tgz", "X")];
+        let check = |d: &CDep| is_duplicate(have.iter(), d);
+        assert_eq!(check(&dep("b/z", "https://h/z.tgz", "X")), Ok(true));
+        assert_eq!(check(&dep("b/z", "https://h/y.tgz", "Y")), Ok(false));
+        let e = check(&dep("b/z", "https://h/z.tgz", "Y")).unwrap_err();
+        assert!(e.contains("`a/z` và `b/z`"), "{e}");
+        assert_eq!(have[0].grant(), "a");
+    }
 
     const RAYLIB: &str = r#"
 [package]

@@ -22,11 +22,18 @@ pub struct Job {
 }
 
 impl Job {
-    /// `name`: c-dep name or `build`; `script`: path relative to `root` (the dep / project root).
-    pub fn new(name: &str, script: &str, root: &Path, m: &Manifest) -> Result<Job, String> {
+    /// `name`: shown to the user; `grant`: the `[permissions.<grant>]` of the root project `m`;
+    /// `script`: path relative to `root` (the dep / package / project root).
+    pub fn new(
+        name: &str,
+        grant: &str,
+        script: &str,
+        root: &Path,
+        m: &Manifest,
+    ) -> Result<Job, String> {
         let perms =
-            m.permissions.get(name).cloned().ok_or_else(|| {
-                format!("`{name}` có script nhưng thiếu [permissions.{name}] (S11)")
+            m.permissions.get(grant).cloned().ok_or_else(|| {
+                format!("`{name}` có script nhưng thiếu [permissions.{grant}] (S11)")
             })?;
         let path = root.join(script);
         let src = fs::read_to_string(&path)
@@ -37,9 +44,9 @@ impl Job {
             script: script.to_string(),
             src,
             perms,
-            run: m.runs.get(name).cloned().unwrap_or_default(),
+            run: m.runs.get(grant).cloned().unwrap_or_default(),
             os: m.os.clone(),
-            limits: m.limits.get(name).copied().unwrap_or(toolchain::Limits {
+            limits: m.limits.get(grant).copied().unwrap_or(toolchain::Limits {
                 timeout_s: 60,
                 memory_mb: 1024,
             }),
