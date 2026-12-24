@@ -241,7 +241,7 @@ fn real_tarball(name: &str) -> Option<Vec<u8>> {
     Some(std::fs::read(p).unwrap())
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 fn run_ps1(base: &str, dir: &Path) -> Output {
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scripts/install.ps1")
@@ -257,7 +257,7 @@ fn run_ps1(base: &str, dir: &Path) -> Output {
         .unwrap()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
 fn ps1_rejects_integrity_mismatch() {
     let t = Tmp::new("ps-integrity");
@@ -269,7 +269,7 @@ fn ps1_rejects_integrity_mismatch() {
     assert!(leftovers(&t.0).is_empty());
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
 fn ps1_rejects_sha256sums_mismatch() {
     let t = Tmp::new("ps-sums");
@@ -281,7 +281,7 @@ fn ps1_rejects_sha256sums_mismatch() {
     assert!(leftovers(&t.0).is_empty());
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
 fn ps1_verify_failure_deletes_new_binary_and_keeps_old_install() {
     let t = Tmp::new("ps-verify");
@@ -305,7 +305,7 @@ fn ps1_verify_failure_deletes_new_binary_and_keeps_old_install() {
 }
 
 /// Success path with the really signed win32-x64 package from `npm pack` (see the module doc).
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
 fn ps1_installs_real_signed_package_when_available() {
     let Some(pkg) = real_tarball("dng-win32-x64") else {
