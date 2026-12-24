@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 const NOTE: &str = "ghi chú: backend clif chưa hỗ trợ";
 /// Ratchet (was 15 of 73 before closures, threads and C FFI were supported, 4 before escaping
@@ -77,6 +78,26 @@ fn programs() -> Vec<PathBuf> {
     v
 }
 
+fn run_on_both_backends() -> Vec<(PathBuf, Run, Run)> {
+    let queue = Mutex::new(programs().into_iter());
+    let done = Mutex::new(vec![]);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let Some(f) = queue.lock().unwrap().next() else {
+                    break;
+                };
+                let (c, k) = (dg_run(&f, false), dg_run(&f, true));
+                done.lock().unwrap().push((f, c, k));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by(|a, b| a.0.cmp(&b.0));
+    done
+}
+
 #[test]
 fn host_backends_agree() {
     if !zig_installed() {
@@ -94,9 +115,7 @@ fn host_backends_agree() {
     }
     let (mut same, mut fell, mut diff) = (0, 0, vec![]);
     let mut reasons = std::collections::BTreeMap::<String, usize>::new();
-    for f in programs() {
-        let c = dg_run(&f, false);
-        let k = dg_run(&f, true);
+    for (f, c, k) in run_on_both_backends() {
         let (kerr, fallback) = strip_note(&k.err);
         if fallback {
             fell += 1;
