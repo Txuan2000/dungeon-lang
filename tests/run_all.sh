@@ -291,7 +291,7 @@ for file in tests/fmt/*.in.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_fmt "$file"
 done
 
-pybin="$(command -v python || command -v python3)"
+pybin="${DG_PYTHON:-$(command -v python || command -v python3)}"
 if [ -n "$pybin" ] && matches_filter "tests/python"; then
     spawn t_python "$pybin"
     spawn t_python_leak "$pybin"

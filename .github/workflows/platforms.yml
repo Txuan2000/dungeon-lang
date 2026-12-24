@@ -23,6 +23,7 @@ jobs:
       matrix:
         host:
           - { name: macos-arm64, runner: macos-latest }
+          - { name: macos-x64, runner: macos-15-intel }
           - { name: linux-arm64, runner: ubuntu-24.04-arm }
           - { name: windows-arm64, runner: windows-11-arm }
         part:
