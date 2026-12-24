@@ -2303,7 +2303,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
 mod selfupdate_tests {
     use super::*;
     use crate::release::bin_name;

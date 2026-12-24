@@ -345,6 +345,10 @@ fn linux_features_under_wsl() {
 /// A callback whose functions own heap values would leak on a panic under Cranelift (no cleanup
 /// frames there), so such a program must stay on the C backend, with the note.
 #[test]
+#[cfg_attr(
+    not(all(target_arch = "x86_64", any(windows, target_os = "linux"))),
+    ignore = "Cranelift chỉ có trên windows-x64 và linux-x64"
+)]
 fn owning_callback_stays_on_c() {
     if !zig_installed() {
         eprintln!("SKIPPED: zig toolchain not installed");

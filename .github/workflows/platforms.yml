@@ -2,7 +2,7 @@ name: Platforms
 
 on:
   push:
-    branches: [main, "ci/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -44,5 +44,12 @@ jobs:
         with:
           path: ~/.dng/toolchain
           key: ${{ matrix.host.name }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+      - name: Show the default temporary directory
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cmd //c 'echo TMP=%TMP% TEMP=%TEMP% & dir /ad "%TMP%"'
       - shell: bash
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: ${{ matrix.part.run }}
