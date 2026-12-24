@@ -91,6 +91,7 @@ impl<'g> ProgB<'g> {
             Ty::JoinHandle(e) => ir::Ty::JoinHandle(Box::new(self.ir_ty(e))),
             Ty::Sender(e) => ir::Ty::Sender(Box::new(self.ir_ty(e))),
             Ty::Receiver(e) => ir::Ty::Receiver(Box::new(self.ir_ty(e))),
+            Ty::Rc(e, a) => ir::Ty::Rc(Box::new(self.ir_ty(e)), *a),
             // a future is a channel receiver; a unit result travels as a `u8` 0
             Ty::Task(e) => ir::Ty::Receiver(Box::new(match **e {
                 Ty::Unit => ir::Ty::Int(ir::IntTy::U8),
@@ -360,7 +361,7 @@ fn lower_lambda(
     for &v in &info.params {
         let ty = &t.vars[v].ty;
         let it = lx.pb.ir_ty(ty);
-        let by_ref = !g.is_copy(ty);
+        let by_ref = !g.is_copy(ty) || info.inout;
         let lt = if by_ref {
             ir::Ty::Ref(Box::new(it))
         } else {
@@ -2153,6 +2154,16 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let it = self.pb.ir_ty(ty);
                 self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::Sleep, vec![ms], it))
             }
+            CallRes::RcNew => {
+                let a = &args[0].value;
+                let op = if self.t.moves.contains(&a.id) {
+                    self.move_var(a)
+                } else {
+                    self.consume_expr(a)
+                };
+                let it = self.pb.ir_ty(ty);
+                self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::RcNew, vec![op], it))
+            }
             CallRes::Channel => {
                 let it = self.pb.ir_ty(ty);
                 self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::ChannelNew, vec![], it))
@@ -2316,7 +2327,39 @@ impl<'a, 'g> Lx<'a, 'g> {
                 };
                 self.assign_temp(ty, Rvalue::Builtin(B::GroupSpawn, vec![g, t], ity))
             }
-            BM::Ir(b @ (B::JoinWait | B::ChannelSend | B::ChannelRecv | B::ChannelTryRecv)) => {
+            BM::Ir(b @ B::RcPtrEq) => {
+                let rv = self.expr(recv);
+                let mut ops = vec![self.borrow(rv, rty)];
+                let aty = self.ty(&args[0].value);
+                let v = self.expr(&args[0].value);
+                ops.push(self.borrow(v, &aty));
+                self.assign_temp(ty, Rvalue::Builtin(b, ops, ity))
+            }
+            BM::RcUpdate => {
+                let Ty::Rc(el, _) = rty else { unreachable!() };
+                let pt = ir::Ty::Ref(Box::new(self.pb.ir_ty(el)));
+                let rv = self.expr(recv);
+                let r = self.borrow(rv, rty);
+                let aty = self.ty(&args[0].value);
+                let fv = self.expr(&args[0].value);
+                let f = self.read(fv, &aty);
+                let p = self.new_local("rv", pt.clone());
+                self.emit(S::Assign(
+                    local(p),
+                    Rvalue::Builtin(B::RcBegin, vec![r.clone()], pt),
+                ));
+                self.emit(S::Eval(Rvalue::CallFn(f, vec![cp(local(p))])));
+                self.emit(S::Eval(Rvalue::Builtin(B::RcEnd, vec![r], ir::Ty::Unit)));
+                Val::Unit
+            }
+            BM::Ir(
+                b @ (B::JoinWait
+                | B::ChannelSend
+                | B::ChannelRecv
+                | B::ChannelTryRecv
+                | B::RcGet
+                | B::RcSet),
+            ) => {
                 let rv = self.expr(recv);
                 let mut ops = vec![self.borrow(rv, rty)];
                 for a in args {

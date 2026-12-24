@@ -179,6 +179,7 @@ pub fn show(p: &Program, t: &Ty) -> String {
         Ty::JoinHandle(t) => format!("thread.JoinHandle[{}]", show(p, t)),
         Ty::Sender(t) => format!("thread.Sender[{}]", show(p, t)),
         Ty::Receiver(t) => format!("thread.Receiver[{}]", show(p, t)),
+        Ty::Rc(t, atomic) => format!("{}[{}]", if *atomic { "Arc" } else { "Rc" }, show(p, t)),
     }
 }
 
@@ -190,7 +191,9 @@ fn check_ty(p: &Program, t: &Ty, allow_unit: bool) -> Result<(), String> {
             "TypeId {id} out of range ({} types)",
             p.types.len()
         )),
-        Ty::List(i) | Ty::Ref(i) | Ty::Sender(i) | Ty::Receiver(i) => check_ty(p, i, false),
+        Ty::List(i) | Ty::Ref(i) | Ty::Sender(i) | Ty::Receiver(i) | Ty::Rc(i, _) => {
+            check_ty(p, i, false)
+        }
         Ty::JoinHandle(r) => check_ty(p, r, true),
         Ty::Fn(ps, r) | Ty::Clo(ps, r) => {
             for t in ps {
@@ -1226,6 +1229,41 @@ impl<'a> Cx<'a> {
                     ));
                 }
                 Ok(())
+            }
+            RcNew => match (got, ret) {
+                ([t], Ty::Rc(i, _)) if t == &**i => Ok(()),
+                _ => Err(format!("{what}: expects (T) -> Rc[T]/Arc[T]")),
+            },
+            RcGet | RcSet | RcBegin | RcEnd | RcPtrEq => {
+                let inner = match got.first() {
+                    Some(Ty::Ref(r)) => match &**r {
+                        Ty::Rc(t, _) => (**t).clone(),
+                        _ => return Err(format!("{what}: arg 0 must be `&Rc[T]`/`&Arc[T]`")),
+                    },
+                    _ => return Err(format!("{what}: arg 0 must be `&Rc[T]`/`&Arc[T]`")),
+                };
+                match b {
+                    RcGet => {
+                        self.expect_args(&what, got, &[got[0].clone()])?;
+                        want_ret(inner)
+                    }
+                    RcSet => {
+                        self.expect_args(&what, got, &[got[0].clone(), inner])?;
+                        want_ret(Ty::Unit)
+                    }
+                    RcBegin => {
+                        self.expect_args(&what, got, &[got[0].clone()])?;
+                        want_ret(Ty::Ref(Box::new(inner)))
+                    }
+                    RcEnd => {
+                        self.expect_args(&what, got, &[got[0].clone()])?;
+                        want_ret(Ty::Unit)
+                    }
+                    _ => {
+                        self.expect_args(&what, got, &[got[0].clone(), got[0].clone()])?;
+                        want_ret(Ty::Bool)
+                    }
+                }
             }
             PtrIsNull | PtrRead | PtrWrite | PtrOffset => {
                 // a C function pointer can be null-checked like a data pointer

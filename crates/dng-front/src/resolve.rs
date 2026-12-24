@@ -1225,6 +1225,7 @@ impl Globals {
             Ty::JoinHandle(t) => format!("thread.JoinHandle[{}]", n(t)),
             Ty::Sender(t) => format!("thread.Sender[{}]", n(t)),
             Ty::Receiver(t) => format!("thread.Receiver[{}]", n(t)),
+            Ty::Rc(t, a) => format!("{}[{}]", if *a { "Arc" } else { "Rc" }, n(t)),
             Ty::Task(t) => format!("task.Task[{}]", n(t)),
             Ty::Group => "task.Group".into(),
             Ty::Tuple(ts) => {
@@ -1552,8 +1553,10 @@ impl Globals {
                             );
                         }
                         "Rc" | "Arc" => {
-                            diags.push(unsupported(*span, &format!("kiểu `{n}`"), 4));
-                            return Ty::Err;
+                            if !argc(1, diags) {
+                                return Ty::Err;
+                            }
+                            return Ty::Rc(Box::new(rargs[0].clone()), n == "Arc");
                         }
                         "ptr" => {
                             if !argc(1, diags) {

@@ -1,0 +1,4 @@
+# expect-error-line: 4
+# hint: cần tham số `inout`
+fn main():
+    rc(1).update(fn(v: int): print(v))

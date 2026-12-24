@@ -1,0 +1,6 @@
+# expect-panic: Arc đang được cập nhật
+fn main():
+    let a = arc([1])
+    a.update(fn(v: inout list[int]):
+        v.push(a.get().len())
+    )

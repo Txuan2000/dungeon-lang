@@ -5,6 +5,7 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `Rc[T]`/`Arc[T]`: `rc(v)`, `arc(v)`, `get`, `set`, `update(fn(v: inout T): ...)`, `ptr_eq`.
 - Kiểu `cfn(A, B) -> R`: con trỏ hàm C làm giá trị (field struct C, kết quả hàm C, đối số callback); tạo từ tên hàm, gọi trong `unsafe:`; `import c` nhập field/kết quả con trỏ hàm.
 - `make verify` (`scripts/verify_all.sh`): chạy mọi kiểm tra trên Windows và Linux (WSL), liệt kê phần chưa kiểm; `scripts/check_asan.sh` (ASan+UBSan+LSan).
 - Fuzz tại máy cho lexer/parser/`dng fmt` (`crates/dng-fmt/tests/fuzz.rs`) và stdlib (`tests/fuzz`, `scripts/fuzz_local.sh`, UBSan + bộ đếm cấp phát); là stage `fuzz` của `make verify`.

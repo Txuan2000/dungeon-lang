@@ -46,7 +46,7 @@ path/to/file.dng` để biên dịch và chạy chương trình.
 
 Lambda/closure và `thread` đã được hỗ trợ; closure không thoát và không được lưu lại.
 Các tính năng chưa hỗ trợ: `async`/`await`, `import rust`/`import py` (giai đoạn 6),
-`Rc`/`Arc`, `@export_python`, trait có tham số kiểu, và lưu closure.
+`@export_python`, trait có tham số kiểu, và lưu closure.
 
 Khi viết code, thêm hàm `@test` và chạy `dng test`; chạy `dng fmt` trước khi hoàn tất.
 Chỉ chia sẻ dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.

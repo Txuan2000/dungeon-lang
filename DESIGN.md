@@ -27,7 +27,7 @@ thuật toán usefulness), `if/elif/else`, biểu thức `a if cond else b`, `wh
 `@unchecked`, `when os/arch`, `unsafe:`, closure thoát, `std.thread.scope` + `channel`, `async`/`await`,
 FFI C (`import c`, `ptr[T]`, `@safe`), tràn số panic, kiểm tra biên, chuỗi thô `r"..."`/`r"""..."""`.
 
-Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust/py` (giai đoạn 6), `Rc/Arc`.
+Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust/py` (giai đoạn 6).
 Chi tiết các giai đoạn sau (LSP, package, async/net, Cranelift/LLVM/JS/linker) nằm ở các mục tương ứng bên dưới.
 
 ## Ngữ nghĩa
@@ -607,6 +607,22 @@ nằm trong `unsafe:` như giai đoạn 3.
   có `va_list` hoặc kiểu không ánh xạ được → hàm đó bị bỏ như cũ. Field struct và kết quả trả về kiểu con trỏ hàm → kiểu `cfn(A, B) -> R` (xem "Giá trị con trỏ hàm C").
 - **Lọc `only` (sửa)**: kiểu (struct/union) mà một item được giữ tham chiếu tới luôn được giữ, kể cả
   khi tên của nó chỉ có trong header hệ thống (ví dụ `FILE` → `@c_type("FILE") struct FILE` opaque).
+
+### Chia sẻ có kiểm soát: `Rc[T]` / `Arc[T]` (23/12/2026)
+
+- `rc(v)` / `arc(v)` tạo ô nhớ chia sẻ giữ một `T` (biến cục bộ `v` bị move vào). Copy một `Rc` là thêm một chủ của **cùng** ô,
+  không copy giá trị. Method: `get()` trả bản copy của `T`; `set(v)`; `update(fn(v: inout T): ...)` sửa tại chỗ; `ptr_eq(r)`.
+- **Ngoài `unsafe:` không gây UB vì**: không có thao tác nào trả tham chiếu vào ô; con trỏ tới giá trị chỉ tồn tại trong
+  `update`, và mọi thao tác lên ô đang `update` đều panic (`Rc đang được cập nhật`). Lambda của `update` chỉ đọc biến bắt, nên
+  không thay được chủ của ô đang mở.
+- `Rc` đếm thường, không `Send` (nên không đưa được vào `thread` hay `task.group`). `Arc` đếm nguyên tử + mutex, `Send` khi `T: Send`; cùng thread vào lại thì panic thay vì treo.
+- Không chứa được `ref struct`, kết quả `-> ref`, `thread.Scope`, `thread.JoinHandle`, `task.Group` (kiểm sau suy luận kiểu, cho
+  từng thể hiện của hàm generic), vì ô sống lâu hơn chủ của chúng.
+- Closure được lưu lại cũng không bắt được các handle đó: trước 23/12/2026 closure bắt `JoinHandle` trả ra khỏi
+  `thread.scope` đọc bộ nhớ đã giải phóng.
+- Không in, không so `==`, không làm khóa dict. JS: ô thường, GC thu hồi.
+- Giới hạn: chu trình `Rc` rò bộ nhớ (chưa có `Weak`); hai thread `update` hai `Arc` lồng nhau ngược thứ tự thì treo; hủy
+  chuỗi `Rc` quá dài thì panic tràn ngăn xếp. Cả ba đều không phải UB.
 
 ### Giá trị con trỏ hàm C: `cfn(A, B) -> R` (16/12/2026)
 

@@ -46,6 +46,7 @@ fn lt(t: &Ty) -> Option<&'static str> {
         | Ty::JoinHandle(_)
         | Ty::Sender(_)
         | Ty::Receiver(_)
+        | Ty::Rc(..)
         | Ty::Clo(..) => "ptr",
         _ => return None,
     })

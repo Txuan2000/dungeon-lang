@@ -32,6 +32,7 @@ pub struct VarInfo {
 #[derive(Clone, Debug)]
 pub enum BM {
     Ir(Builtin),
+    RcUpdate,
     ListIsEmpty,
     /// `xs.split_half() -> (list[T], list[T])`: first `len / 2` elements, then the rest
     ListSplitHalf,
@@ -71,6 +72,7 @@ pub enum CallRes {
     Panic,
     /// `null_ptr()`: the result type is the call's type
     NullPtr,
+    RcNew,
     /// call of a variable of type `fn(..)` (the callee name)
     CallFn(VarId),
     /// call of an arbitrary expression (the callee) of type `fn(..)`: `fs[0](x)`, `s.cb(x)`
@@ -98,6 +100,7 @@ pub struct LambdaInfo {
     pub params: Vec<VarId>,
     pub captures: Vec<(VarId, Span)>,
     pub ret: Ty,
+    pub inout: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -262,6 +265,8 @@ pub struct Cx<'g> {
     stored_captures: Vec<(Ty, Span)>,
     /// the next lambda checked is the body of `task.group` (see `LamCx::async_ok`)
     next_lambda_async: bool,
+    next_lambda_inout: bool,
+    rcs: Vec<(Ty, Span)>,
     /// the one expression allowed to name a `fn` value / `thread.Scope` (call argument / `.spawn`)
     allow: Option<NodeId>,
     /// types that must be `Send` (S5), and `thread.scope` results that must not hold a handle
@@ -357,6 +362,8 @@ fn check_fn_in(
         lambdas: vec![],
         stored_captures: vec![],
         next_lambda_async: false,
+        next_lambda_inout: false,
+        rcs: vec![],
         allow: None,
         sends: vec![],
         escapes: vec![],
@@ -2803,6 +2810,7 @@ impl<'g> Cx<'g> {
                         return Ty::Never;
                     }
                     "null_ptr" => return self.null_ptr(e, None, args, callee.span),
+                    "rc" | "arc" => return self.rc_new(e, n == "arc", args, callee.span),
                     "range" => {
                         self.err(
                             Diag::error(e.span, "`range` chỉ dùng trong `for`")
@@ -3013,6 +3021,7 @@ impl<'g> Cx<'g> {
                 (ps, r)
             }
         };
+        let inout_lam = std::mem::take(&mut self.next_lambda_inout);
         if params.len() != ps.len() {
             let m = format!(
                 "lambda có {} tham số, nhưng kiểu cần là `{}`",
@@ -3034,13 +3043,24 @@ impl<'g> Cx<'g> {
                 self.unify_at(p.span, &ty, &at);
                 ty = at;
             }
-            if p.mode != ParamMode::Borrow {
-                self.err(
-                    Diag::error(p.span, "tham số lambda không dùng `inout`/`owned`")
-                        .help("tham số lambda luôn là mượn đọc"),
-                );
-            }
-            let v = self.new_var(&p.name, ty, false, VKind::Param(ParamMode::Borrow), p.span);
+            let mode = if inout_lam {
+                if p.mode != ParamMode::Inout {
+                    self.err(
+                        Diag::error(p.span, "lambda của `update` cần tham số `inout`")
+                            .help("viết `rc.update(fn(v: inout T): ...)`: `v` là giá trị trong ô, sửa tại chỗ"),
+                    );
+                }
+                ParamMode::Inout
+            } else {
+                if p.mode != ParamMode::Borrow {
+                    self.err(
+                        Diag::error(p.span, "tham số lambda không dùng `inout`/`owned`")
+                            .help("tham số lambda luôn là mượn đọc"),
+                    );
+                }
+                ParamMode::Borrow
+            };
+            let v = self.new_var(&p.name, ty, inout_lam, VKind::Param(mode), p.span);
             let name_span = Span {
                 hi: p.span.lo + p.name.len() as u32,
                 ..p.span
@@ -3105,6 +3125,7 @@ impl<'g> Cx<'g> {
                 params: pvars,
                 captures: lc.captures,
                 ret: ret.clone(),
+                inout: inout_lam,
             },
         );
         if heap {
@@ -3566,6 +3587,41 @@ impl<'g> Cx<'g> {
         };
         self.t.res.insert(e.id, Res::Call(CallRes::NullPtr));
         Ty::Ptr(Box::new(el))
+    }
+
+    fn rc_new(&mut self, e: &'g Expr, atomic: bool, args: &'g [Arg], callee_span: Span) -> Ty {
+        let n = if atomic { "arc" } else { "rc" };
+        let tn = if atomic { "Arc" } else { "Rc" };
+        self.record_hover(
+            callee_span,
+            PendingHoverKind::Text(format!("fn {n}[T](v: T) -> {tn}[T]")),
+        );
+        if args.len() != 1 || args[0].name.is_some() {
+            self.err(Diag::error(
+                e.span,
+                format!("`{n}` nhận đúng một đối số: `{n}(giá_trị)`"),
+            ));
+            for a in args {
+                self.expr(&a.value);
+            }
+            return Ty::Err;
+        }
+        let a = &args[0].value;
+        let t = self.expr(a);
+        self.arg_mode(a, ParamMode::Owned, &t);
+        self.exclusivity(&[(a, ParamMode::Owned, t.clone())]);
+        if self.var_of(a).is_some_and(|v| self.ref_bound.contains(&v)) {
+            self.err(
+                Diag::error(
+                    a.span,
+                    format!("`{tn}` không chứa được tham chiếu (kết quả `-> ref`)"),
+                )
+                .help("copy giá trị ra trước khi bỏ vào ô chia sẻ"),
+            );
+        }
+        self.rcs.push((t.clone(), a.span));
+        self.t.res.insert(e.id, Res::Call(CallRes::RcNew));
+        Ty::Rc(Box::new(t), atomic)
     }
 
     /// The pointee `U` written as `[U]` in `null_ptr[U]()` / `p.cast[U]()`.
@@ -4770,11 +4826,23 @@ impl<'g> Cx<'g> {
                 ));
             }
             let t = match params.get(i) {
+                Some(p) if matches!(bm, BM::RcUpdate) => {
+                    if matches!(a.value.kind, ExprKind::Lambda { .. }) {
+                        self.next_lambda_inout = true;
+                        self.fn_arg(&a.value, p)
+                    } else {
+                        self.err(
+                            Diag::error(a.span, "`update` nhận một lambda viết thẳng tại chỗ")
+                                .help("viết `rc.update(fn(v: inout T): ...)`"),
+                        );
+                        self.expr(&a.value)
+                    }
+                }
                 Some(p) if matches!(p, Ty::Fn(..)) => self.fn_arg(&a.value, p),
                 Some(p) => self.expect(&a.value, p),
                 None => self.expr(&a.value),
             };
-            if let BM::Ir(B::ChannelSend | B::GroupSpawn) = bm {
+            if let BM::Ir(B::ChannelSend | B::GroupSpawn | B::RcSet) = bm {
                 self.arg_mode(&a.value, ParamMode::Owned, &t); // `tx.send(v)` moves a local `v`
             }
             excl.push((&a.value, ParamMode::Owned, t));
@@ -4920,6 +4988,21 @@ impl<'g> Cx<'g> {
             Ty::JoinHandle(r) if m == "join" => (BM::Ir(B::JoinWait), vec![], (**r).clone(), false),
             Ty::Sender(t) if m == "send" => {
                 (BM::Ir(B::ChannelSend), vec![(**t).clone()], Ty::Unit, false)
+            }
+            Ty::Rc(el, _) => {
+                let el = (**el).clone();
+                match m {
+                    "get" => (BM::Ir(B::RcGet), vec![], el, false),
+                    "set" => (BM::Ir(B::RcSet), vec![el], Ty::Unit, false),
+                    "update" => (
+                        BM::RcUpdate,
+                        vec![Ty::Fn(vec![el], Box::new(Ty::Unit))],
+                        Ty::Unit,
+                        false,
+                    ),
+                    "ptr_eq" => (BM::Ir(B::RcPtrEq), vec![t.clone()], Ty::Bool, false),
+                    _ => return None,
+                }
             }
             Ty::Receiver(t) => match m {
                 "recv" => (BM::Ir(B::ChannelRecv), vec![], (**t).clone(), false),
@@ -5317,12 +5400,30 @@ impl<'g> Cx<'g> {
                 );
             }
         }
+        for (t, span) in std::mem::take(&mut self.rcs) {
+            let t = self.inf.zonk(&t);
+            if not_send(g, &t, true, &mut vec![]) {
+                let tn = self.name(&t);
+                self.err(
+                    Diag::error(span, format!("`Rc`/`Arc` không chứa được `{tn}`: giá trị này giữ `thread.Scope`/`thread.JoinHandle`"))
+                        .help("handle của thread chỉ sống trong thân `thread.scope`; bỏ kết quả của `.join()` vào ô chia sẻ"),
+                );
+            }
+            if holds_ref(g, &t, &mut vec![]) {
+                let tn = self.name(&t);
+                self.err(
+                    Diag::error(span, format!("`Rc`/`Arc` không chứa được `{tn}`: giá trị này giữ tham chiếu (`ref struct`)"))
+                        .help("tham chiếu chỉ sống ngắn hơn chủ của nó; bỏ giá trị thường (copy) vào ô chia sẻ"),
+                );
+            }
+        }
         for (t, span) in std::mem::take(&mut self.prints) {
             let t = self.inf.zonk(&t);
             if matches!(
                 t,
                 Ty::Sender(_)
                     | Ty::Receiver(_)
+                    | Ty::Rc(..)
                     | Ty::JoinHandle(_)
                     | Ty::Scope
                     | Ty::Task(_)
@@ -5519,7 +5620,16 @@ fn display_ty(g: &Globals, ty: &Ty, generic_names: &[String]) -> String {
 }
 
 /// Builtin functions (closed table in DESIGN.md), callable when not shadowed.
-const BUILTIN_FNS: [&str; 6] = ["print", "panic", "range", "null_ptr", "assert", "assert_eq"];
+const BUILTIN_FNS: [&str; 8] = [
+    "print",
+    "panic",
+    "range",
+    "null_ptr",
+    "assert",
+    "assert_eq",
+    "rc",
+    "arc",
+];
 
 /// Error for a lambda / `fn` value used other than called or passed to a `fn` parameter.
 fn not_passed(span: Span) -> Diag {
@@ -5556,7 +5666,7 @@ fn holds_fn(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
 fn holds_group(t: &Ty) -> bool {
     match t {
         Ty::Group => true,
-        Ty::List(e) | Ty::Array(e, _) => holds_group(e),
+        Ty::List(e) | Ty::Array(e, _) | Ty::Rc(e, _) => holds_group(e),
         Ty::Tuple(ts) => ts.iter().any(holds_group),
         _ => false,
     }
@@ -5565,7 +5675,9 @@ fn holds_group(t: &Ty) -> bool {
 /// Does a value of type `t` hold a `ref struct` anywhere?
 fn holds_ref(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
     match t {
-        Ty::List(e) | Ty::Array(e, _) | Ty::Sender(e) | Ty::Receiver(e) => holds_ref(g, e, seen),
+        Ty::List(e) | Ty::Array(e, _) | Ty::Sender(e) | Ty::Receiver(e) | Ty::Rc(e, _) => {
+            holds_ref(g, e, seen)
+        }
         Ty::Dict(k, v) => holds_ref(g, k, seen) || holds_ref(g, v, seen),
         Ty::Tuple(ts) => ts.iter().any(|t| holds_ref(g, t, seen)),
         Ty::Adt(a, args) => {
@@ -5590,7 +5702,10 @@ fn not_send(g: &Globals, t: &Ty, handles_only: bool, seen: &mut Vec<Ty>) -> bool
         Ty::Scope | Ty::JoinHandle(_) => true,
         Ty::Clo(.., true) => false,
         Ty::Ptr(_) | Ty::CFn(..) | Ty::Fn(..) | Ty::Clo(..) => !handles_only,
-        Ty::List(e) | Ty::Sender(e) | Ty::Receiver(e) => not_send(g, e, handles_only, seen),
+        Ty::List(e) | Ty::Sender(e) | Ty::Receiver(e) | Ty::Rc(e, true) => {
+            not_send(g, e, handles_only, seen)
+        }
+        Ty::Rc(e, false) => !handles_only || not_send(g, e, handles_only, seen),
         Ty::Dict(k, v) => not_send(g, k, handles_only, seen) || not_send(g, v, handles_only, seen),
         Ty::Tuple(ts) => ts.iter().any(|t| not_send(g, t, handles_only, seen)),
         Ty::Adt(a, args) => {
@@ -5702,6 +5817,7 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
         Ty::JoinHandle(_) => vec!["join"],
         Ty::Sender(_) => vec!["send"],
         Ty::Receiver(_) => vec!["recv", "try_recv"],
+        Ty::Rc(..) => vec!["get", "set", "update", "ptr_eq"],
         Ty::Ptr(el) if **el == Ty::Int(IntTy::U8) => {
             vec!["is_null", "read", "write", "offset", "to_str"]
         }

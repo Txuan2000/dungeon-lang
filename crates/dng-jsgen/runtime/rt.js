@@ -379,6 +379,28 @@ function d_ref(m, k, fk, L) {
   if (!m.has(k)) panic("khóa không tồn tại: " + fk(k), L);
   return { o: { get v() { return m.get(k); }, set v(x) { m.set(k, x); } }, k: "v" };
 }
+function rc_new(x) {
+  return { v: x, b: false };
+}
+function rc_busy(c, a, L) {
+  if (c.b) panic((a ? "Arc" : "Rc") + " đang được cập nhật", L);
+}
+function rc_get(c, cl, a, L) {
+  rc_busy(c, a, L);
+  return cl(c.v);
+}
+function rc_set(c, x, a, L) {
+  rc_busy(c, a, L);
+  c.v = x;
+}
+function rc_begin(c, a, L) {
+  rc_busy(c, a, L);
+  c.b = true;
+  return { o: c, k: "v" };
+}
+function rc_end(c) {
+  c.b = false;
+}
 function d_get(m, k, cl) {
   return m.has(k) ? [0, cl(m.get(k))] : [1];
 }

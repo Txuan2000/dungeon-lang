@@ -1605,6 +1605,77 @@ static void dng_run_loop(dng_chan* rx) {
 }
 #endif /* DNG_THREADS */
 
+/* ---------------------------------------------------------------- Rc[T] / Arc[T] */
+
+typedef struct dng_rc {
+    int64_t refs;
+    void (*drop)(void*);
+    int busy;
+    void* owner;
+#ifdef DNG_THREADS
+    dng_mutex m;
+#endif
+} dng_rc;
+static _Thread_local char dng_rc_tid;
+#define DNG_RC_HDR ((sizeof(dng_rc) + 15) & ~(size_t)15)
+static inline void* dng_rc_val(dng_rc* c) { return (char*)c + DNG_RC_HDR; }
+static dng_rc* dng_rc_new(size_t elsz, void (*drop)(void*), const void* v, bool atomic) {
+    dng_rc* c = (dng_rc*)dng_alloc(DNG_RC_HDR + elsz);
+    c->refs = 1;
+    c->drop = drop;
+    c->busy = 0;
+    c->owner = NULL;
+#ifdef DNG_THREADS
+    if (atomic) dng_mutex_init(&c->m);
+#else
+    (void)atomic;
+#endif
+    if (elsz) memcpy(dng_rc_val(c), v, elsz);
+    return c;
+}
+static void dng_rc_enter(dng_rc* c, bool atomic) {
+#ifdef DNG_THREADS
+    if (!atomic) {
+#endif
+        if (c->busy) dng_panic_cstr(atomic ? "Arc đang được cập nhật" : "Rc đang được cập nhật");
+        c->busy = 1;
+#ifdef DNG_THREADS
+        return;
+    }
+    if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) == (void*)&dng_rc_tid)
+        dng_panic_cstr("Arc đang được cập nhật");
+    dng_lock(&c->m);
+    __atomic_store_n(&c->owner, (void*)&dng_rc_tid, __ATOMIC_RELEASE);
+#endif
+}
+static void dng_rc_leave(dng_rc* c, bool atomic) {
+#ifdef DNG_THREADS
+    if (atomic) {
+        __atomic_store_n(&c->owner, NULL, __ATOMIC_RELEASE);
+        dng_unlock(&c->m);
+        return;
+    }
+#else
+    (void)atomic;
+#endif
+    c->busy = 0;
+}
+static void dng_rc_release(dng_rc* c, bool atomic) {
+    int64_t n = atomic ? DNG_ATOMIC_ADD(&c->refs, -1) : --c->refs;
+    if (n != 0) return;
+    if (c->drop) c->drop(dng_rc_val(c));
+#ifdef DNG_THREADS
+    if (atomic) dng_mutex_destroy(&c->m);
+#endif
+    dng_free(c);
+}
+static void dng_drop_rc(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, false); }
+static void dng_drop_arc(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, true); }
+static dng_rc* dng_clone_rc(dng_rc* const* p) { dng_rc* c = *p; if (c) c->refs++; return c; }
+static dng_rc* dng_clone_arc(dng_rc* const* p) { dng_rc* c = *p; if (c) DNG_ATOMIC_ADD(&c->refs, 1); return c; }
+static void dng_fmt_rc(dng_sb* sb, dng_rc* const* v) { (void)v; dng_sb_lit(sb, "Rc", 2); }
+static void dng_fmt_arc(dng_sb* sb, dng_rc* const* v) { (void)v; dng_sb_lit(sb, "Arc", 3); }
+
 /* ---------------------------------------------------------------- std.random / std.crypto */
 
 #if defined(_WIN32)

@@ -1,0 +1,12 @@
+# expect-error-line: 11
+# hint: không thỏa `Send`
+import std.thread
+
+struct S:
+    r: Rc[int]
+
+fn main():
+    let q = arc(S(r=rc(1)))
+    thread.scope(fn(s):
+        s.spawn(fn(): q.get().r.get())
+    )

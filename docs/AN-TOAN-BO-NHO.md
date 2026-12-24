@@ -60,6 +60,8 @@ panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `
 | Race: thread sửa biến bắt | E0596/E0373 | R | biến bắt chỉ đọc | `fail/53_mutate_capture_stored`, `fail/ms_spawn_mutates_capture`, `fail/ms_spawn_pushes_capture` |
 | Thread vay biến khai báo bên trong scope | E0373 | R | biến phải khai báo ngoài `thread.scope` | `fail/30_spawn_inner_var` |
 | `Scope`/`JoinHandle` thoát khỏi scope | E0597 | R | chỉ dùng làm receiver của `.spawn`; không trả ra | `fail/32_scope_escape`, `fail/ms_join_handle_escapes_scope` |
+| Closure hoặc ô chia sẻ mang `JoinHandle` ra khỏi scope | E0597 | R | kiểm biến bắt của closure lưu lại và giá trị của `rc`/`arc` sau suy luận kiểu | `fail/ms_closure_captures_join_handle*`, `fail/rc_join_handle*` |
+| Sửa ô `Rc`/`Arc` khi đang `update` nó | (RefCell/Mutex) | P | panic `Rc đang được cập nhật` | `panic/rc_*_in_update`, `panic/arc_get_in_update` |
 | Nhiều thread đọc chung + gửi bản sao qua channel | (Arc) | C | đọc chỉ đọc, gửi bản sao; refcount `str`/channel atomic | `run/ms_threads_shared_read`, `run/51_thread_scope`, `run/71_closure_thread` |
 | Gửi/truyền `owned` biến bắt trong closure/thread | (move closure) | C | **đã sửa**: biến bắt truyền vào vị trí sở hữu luôn clone (checker không ghi nhận là move) | `run/ms_thread_send_capture`, `run/ms_closure_owned_capture` |
 | Closure bắt ref thoát ra ngoài | E0373/E0597 | C/R | bắt **theo giá trị**; `fn` mượn không bắt vào closure thoát | `run/70_closure_escape`, `run/ms_value_copies`, `fail/54_stored_closure_captures_fn_param`, `fail/ms_closure_captures_borrowed_fn` |
@@ -138,7 +140,6 @@ dạng stress để dùng lại cho TSan/ASan.
   khi duyệt phải duyệt theo chỉ số.
 - **Phân tích đóng băng theo khối nên bảo thủ**: nhiều chương trình đúng bị từ chối (vd. giữ view rồi sửa
   field không liên quan của cùng gốc), và cũng là nguồn của lỗ 1–2 vì chưa phủ mọi đường mượn.
-- **Không có chia sẻ có kiểm soát** (`Rc`/`Arc`, `Mutex`): giao tiếp thread chỉ qua channel và kết quả `join`;
-  an toàn hơn nhưng ít biểu cảm.
+- **Chia sẻ có kiểm soát** chỉ qua `Rc[T]`/`Arc[T]` (chưa có `Weak`: chu trình rò bộ nhớ), channel và kết quả `join`.
 - **Đổi lại**: không có lifetime trong cú pháp, thông báo lỗi ngắn, và nhiều lớp lỗi trở thành "không thể xảy ra"
   thay vì "bị chặn".

@@ -1,0 +1,14 @@
+# expect-error-line: 8
+# hint: chỉ được đọc biến
+struct P:
+    c: Rc[int]
+
+fn f(p: inout P):
+    p.c.update(fn(w: inout int):
+        p = P(c=rc(5))
+        w = 1
+    )
+
+fn main():
+    var p = P(c=rc(1))
+    f(p)

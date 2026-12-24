@@ -39,7 +39,7 @@ Hoặc cài làm skill: chép `skill/SKILL.md` thành `.claude/skills/dungeon-la
 
 Lambda/closure, `thread`, `dng test` và `dng fmt` đã được hỗ trợ. Closure chỉ được truyền
 trực tiếp làm đối số cho tham số kiểu `fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`,
-`import rust`/`import py` (giai đoạn 6), `Rc`/`Arc`, `@export_python`, trait có tham số kiểu,
+`import rust`/`import py` (giai đoạn 6), `@export_python`, trait có tham số kiểu,
 và lưu closure.
 
 AI nên viết hàm `@test` và chạy `dng test`, chạy `dng fmt` trước khi hoàn tất, đồng thời chỉ chia sẻ
