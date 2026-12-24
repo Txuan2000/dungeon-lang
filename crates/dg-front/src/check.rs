@@ -1738,6 +1738,36 @@ impl<'g> Cx<'g> {
         self.g.adts[a].is_enum.then_some((a, k))
     }
 
+    fn looks_like_variant(&mut self, name: &str, ty: &Ty, span: Span) -> bool {
+        let Ty::Adt(a, _) = self.inf.shallow(ty) else {
+            return false;
+        };
+        let g = self.g;
+        let adt = &g.adts[a];
+        if !adt.is_enum || !name.starts_with(char::is_uppercase) {
+            return false;
+        }
+        let diag = match self.variant_of_type(name, ty) {
+            Some((_, k)) => {
+                let holes = vec!["_"; adt.variants[k].1.len()].join(", ");
+                Diag::error(span, format!("variant `{name}` có giá trị kèm theo"))
+                    .help(format!("viết `{name}({holes})`"))
+            }
+            None => {
+                let d = Diag::error(
+                    span,
+                    format!("enum `{}` không có variant `{name}`", adt.display),
+                );
+                match suggest(name, adt.variants.iter().map(|(v, _)| v.as_str())) {
+                    Some(s) => d.help(format!("có phải ý bạn là `{s}`?")),
+                    None => d.help("tên biến trong mẫu phải bắt đầu bằng chữ thường"),
+                }
+            }
+        };
+        self.err(diag);
+        true
+    }
+
     fn resolve_variant(&mut self, path: &[String], ty: &Ty, span: Span) -> Option<(AdtId, usize)> {
         let g = self.g;
         if let [name] = path {
@@ -1854,6 +1884,9 @@ impl<'g> Cx<'g> {
                         .all(|(a, k)| self.g.adts[*a].variants[*k].1.is_empty())
                 {
                     self.ambiguous(n, &vs, p.span);
+                    return false;
+                }
+                if matches!(mode, PatMode::Bind) && self.looks_like_variant(n, ty, p.span) {
                     return false;
                 }
                 if let Some(&(_, v)) = self.or_vars.iter().rev().find(|(m, _)| m == n) {

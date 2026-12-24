@@ -219,7 +219,21 @@ fn lower(t: &Tables, p: &Pat) -> P {
     }
 }
 
+fn is_resolved(t: &Tables, p: &Pat) -> bool {
+    match &p.kind {
+        PatKind::Wild | PatKind::Lit(_) => true,
+        PatKind::Ident(_) | PatKind::Path(_) => t.pats.contains_key(&p.id),
+        PatKind::Variant { args, .. } => {
+            t.pats.contains_key(&p.id) && args.iter().all(|a| is_resolved(t, a))
+        }
+        PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().all(|a| is_resolved(t, a)),
+    }
+}
+
 pub fn check_match(g: &Globals, t: &Tables, span: Span, ty: &Ty, pats: &[&Pat]) -> Vec<Diag> {
+    if !pats.iter().all(|p| is_resolved(t, p)) {
+        return vec![];
+    }
     let ex = Ex { g };
     let tys = [ty.clone()];
     let mut out = vec![];

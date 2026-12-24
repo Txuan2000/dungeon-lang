@@ -1,0 +1,12 @@
+# expect-error-line: 9
+# hint: có phải ý bạn là `Busy`?
+enum State:
+    Busy
+    Gone
+
+fn name(s: State) -> str:
+    match s:
+        Bussy => return "busy"
+
+fn main():
+    print(name(Gone))
