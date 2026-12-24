@@ -4,6 +4,5 @@ test cho_roi_loi ... LỖI
     panic: assert_eq thất bại: 2 != 3
       tại a60_async_test.dg:17:5
       trong cho_roi_loi (a60_async_test.dg:17)
-      gọi từ cho_roi_loi
 test khong_cho ... ok
 kết quả: 3 đạt, 1 lỗi

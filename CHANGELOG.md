@@ -25,6 +25,8 @@
 - Editor: hiện kiểu suy ra (inlay hint); đổi tên method của trait cùng mọi `impl`, alias của `import`, và module cùng file của nó; gợi ý method theo bound trong hàm generic; phân tích được giữ lại giữa các lần hỏi.
 - Script build: khi script xong, quá giờ hoặc `dg` bị Ctrl+C, mọi tiến trình nó tạo ra đều bị dừng; giới hạn bộ nhớ có cả trên macOS.
 - `process.run_timeout` trên Linux/macOS: Ctrl+C ở terminal tới được tiến trình con.
+- File tĩnh của `std.http` trả lời `Range` (một đoạn) và `If-Range`; `If-None-Match` nhận danh sách và thẻ yếu.
+- Backtrace theo được qua `await` (`đợi bởi ...`), thread và `task.blocking` (`tạo từ ...`).
 - `async fn` trong `trait`, có hoặc không có thân mặc định; gọi được qua bound generic.
 - `let r = f(x)` chỉ khóa `x` tới lần dùng `r` cuối cùng, không còn tới hết khối.
 - Gọi crate Rust: `import rust "tên"` với `cargo = true` trong `[c-deps.tên]`; header do crate kèm sẵn hoặc `cbindgen` sinh.

@@ -59,6 +59,12 @@ enum Handler:
     Upgrade(ws.Options, fn(ws.Socket, Request) -> task.Task[()])
 
 ## @internal
+enum Part:
+    Whole
+    Outside
+    Bytes(int, int)
+
+## @internal
 struct Route:
     method: str
     parts: list[str]
@@ -400,6 +406,7 @@ fn reason(status: int) -> str:
         201 => return "Created"
         202 => return "Accepted"
         204 => return "No Content"
+        206 => return "Partial Content"
         301 => return "Moved Permanently"
         302 => return "Found"
         303 => return "See Other"
@@ -415,6 +422,7 @@ fn reason(status: int) -> str:
         409 => return "Conflict"
         413 => return "Content Too Large"
         415 => return "Unsupported Media Type"
+        416 => return "Range Not Satisfiable"
         417 => return "Expectation Failed"
         422 => return "Unprocessable Content"
         426 => return "Upgrade Required"
@@ -533,6 +541,15 @@ fn parse_head(s: str) -> Result[Head, int]:
         return Err(400)
     return Ok(Head(method=first[0], target=first[1], minor=minor, headers=headers))
 
+## @internal
+fn digits(v: str) -> Option[int]:
+    if v == "" or v.len() > 15:
+        return None
+    for c in v.chars():
+        if c < '0' or c > '9':
+            return None
+    return v.parse_int()
+
 ## Độ dài body: >= 0, -1 = chunked, dưới -1 = lỗi (đổi dấu ra mã trạng thái).
 ## @internal
 fn body_length(h: Head) -> int:
@@ -542,12 +559,7 @@ fn body_length(h: Head) -> int:
     for (k, v) in h.headers:
         if k == "content-length":
             lengths += 1
-            if v == "" or v.len() > 15:
-                return -400
-            for c in v.chars():
-                if c < '0' or c > '9':
-                    return -400
-            match v.parse_int():
+            match digits(v):
                 Some(n) => length = n
                 None => return -400
         elif k == "transfer-encoding":
@@ -678,12 +690,55 @@ fn send_file(dir: str, segs: list[str], r: Request, max_age: int) -> Response:
             let tag = f"\"{st.size}-{st.modified_ms}\""
             let cache = f"public, max-age={max_age}" if max_age > 0 else "no-cache"
             let known = lookup_or(r.headers, "if-none-match", "")
-            if known == "*" or known == tag:
+            if known == "*" or known.split(",").any(fn(t): t.trim().strip_prefix("W/").unwrap_or(t.trim()) == tag):
                 return empty(304).with_header("ETag", tag).with_header("Cache-Control", cache)
             match fs.read_bytes(path):
                 Err(_) => return status_page(404)
                 Ok(b) =>
-                    return data(200, mime_type(path), b).with_header("ETag", tag).with_header("Cache-Control", cache).with_header("X-Content-Type-Options", "nosniff")
+                    let size = b.len()
+                    var status = 200
+                    var body = b
+                    var place = ""
+                    match asked_part(r, tag, size):
+                        Whole => pass
+                        Outside => return status_page(416).with_header("Content-Range", f"bytes */{size}")
+                        Bytes(from, to) =>
+                            status = 206
+                            body = body.slice(from, to)
+                            place = f"bytes {from}-{to - 1}/{size}"
+                    var res = data(status, mime_type(path), body).with_header("Accept-Ranges", "bytes")
+                    if place != "":
+                        res = res.with_header("Content-Range", place)
+                    return res.with_header("ETag", tag).with_header("Cache-Control", cache).with_header("X-Content-Type-Options", "nosniff")
+
+## Phần file mà `Range` hỏi; nhiều đoạn, cú pháp sai hay `If-Range` không khớp thì trả cả file (RFC 9110 mục 14.2).
+## @internal
+fn asked_part(r: Request, tag: str, size: int) -> Part:
+    let guard = lookup_or(r.headers, "if-range", tag)
+    let asked = lookup_or(r.headers, "range", "")
+    if r.method != "GET" or guard != tag or not asked.to_lower().starts_with("bytes=") or asked.contains(","):
+        return Whole
+    let ends = asked.slice(6, asked.len()).split("-")
+    if ends.len() != 2:
+        return Whole
+    let first = ends[0].trim()
+    let last = ends[1].trim()
+    if first == "":
+        match digits(last):
+            None => return Whole
+            Some(n) => return Outside if n == 0 or size == 0 else Bytes(size - n if n < size else 0, size)
+    match digits(first):
+        None => return Whole
+        Some(from) =>
+            var to = size
+            if last != "":
+                match digits(last):
+                    None => return Whole
+                    Some(n) =>
+                        if n < from:
+                            return Whole
+                        to = n + 1 if n < size else size
+            return Outside if from >= size else Bytes(from, to)
 
 ## @internal
 fn redirect_dir(r: Request) -> Response:

@@ -1143,7 +1143,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `return` ngay; panic là promise bị reject mang `PANIC`, lan lên qua `await` tới `main`, task rời rạc bị bắt bởi
   `unhandledRejection` (cũng thoát 101).
 - Backtrace trong task: là hàm async đang panic + (khi chạy lần đầu) chuỗi gọi đồng bộ; sau một lần `await` task được
-  executor gọi lại nên chuỗi cha không còn (`trong f` / `gọi từ main`). JS: hàm async không có frame backtrace (vị trí
+  executor gọi lại, nên thay chuỗi gọi là chuỗi đang đợi nó: `đợi bởi g (file:dòng của await)` (`dg_bt_waiters`, qua kênh kết quả hoặc nhóm).
+  Thread và `task.blocking` nối thêm stack của nơi tạo: `tạo từ f (..)` (chép lúc tạo, chỉ bản debug). JS: hàm async không có frame backtrace (vị trí
   `tại file:dòng:cột` vẫn có).
 
 ### IR (hợp đồng) và `dg_ir::asynclower`
@@ -1333,7 +1334,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   thước và giờ sửa (giây), trần 64 MiB mỗi file. Symlink trong thư mục được đi theo. Đọc file là đồng bộ.
 - **S1**: không có con trỏ hay thread mới nào ở phía người dùng. Closure `fn(..) -> task.Task[T]` được gọi `async fn` trong giá trị trả về;
   closure lưu trữ loại này không `Send` (`tests/fail/a59_async_closure_to_thread`) và kiểm tra lúc chạy của executor vẫn nằm phía sau.
-- **Giới hạn**: handler panic dừng tiến trình; HTTP/1.1 trở xuống; không nén, `Range` hay response theo dòng; không gom lỗi trong
+- **Giới hạn**: handler panic dừng tiến trình; HTTP/1.1 trở xuống; không HTTP/2 hay response theo dòng; không gom lỗi trong
   `accept` (nghỉ 100 ms rồi thử lại, ví dụ khi hết file descriptor).
 - Callback C (`fn(..)`/`cfn(..)`) nhận hàm top-level của **mọi module người dùng** (trước đây chỉ file chính), để module bọc thư viện C tự
   chứa đủ; std vẫn bị cấm.

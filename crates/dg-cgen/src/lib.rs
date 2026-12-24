@@ -2749,12 +2749,20 @@ static PyObject* dg_pyout_$K(const $C* v) {
             GroupSpawn => format!("dg_group_add((dg_group*){}, {})", v(self, 0), v(self, 1)),
             Sleep => format!("dg_task_sleep({})", v(self, 0)),
             TaskSpawn => format!("dg_task_spawn({}, dg_poll_c)", v(self, 0)),
-            JobStart => format!("dg_job_start({}, dg_run_job_c)", v(self, 0)),
-            TaskWait => format!("dg_task_wait({})", v(self, 0)),
+            JobStart => format!(
+                "({}dg_job_start({}, dg_run_job_c))",
+                self.bt_site(),
+                v(self, 0)
+            ),
+            TaskWait => format!("({}dg_task_wait({}))", self.bt_site(), v(self, 0)),
             TaskYield => "dg_task_wake(dg_cur_task)".to_string(),
             Cancelled => "dg_task_cancelled()".to_string(),
             GroupNew => "((dg_scope*)dg_group_new())".to_string(),
-            GroupWait => format!("dg_group_wait((dg_group*){})", v(self, 0)),
+            GroupWait => format!(
+                "({}dg_group_wait((dg_group*){}))",
+                self.bt_site(),
+                v(self, 0)
+            ),
             GroupEnd => format!("dg_group_end((dg_group*){})", v(self, 0)),
             RunLoop => format!("dg_run_loop({})", v(self, 0)),
             PtrIsNull => format!("({} == NULL)", v(self, 0)),

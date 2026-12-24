@@ -95,7 +95,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
-| Backtrace: chỉ bản debug; thread con chỉ in stack của nó; module Python và script build không có backtrace; callback do C gọi in `gọi từ` không vị trí; sau khi task tiếp tục từ `await` chỉ thấy hàm của task | Vòng 64 khung mỗi thread | 6 |
+| Backtrace: chỉ bản debug; module Python và script build không có backtrace; callback do C gọi in `gọi từ` không vị trí; JS không có khung cho hàm async | Vòng 64 khung mỗi thread | 6 |
 | Raylib macOS chưa có bảng (cần Cocoa và SDK macOS, không thử được; zig không kèm header Cocoa) | Linux đã build và chạy thật qua `linux-x64-gnu` + `[host-deps]`, `dg add raylib` có bảng Linux | 6 |
 
 **Giai đoạn 5 — nợ từ MVP (cắt theo quyết định 06/12/2026)**

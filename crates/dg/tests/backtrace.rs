@@ -154,7 +154,7 @@ fn panic_in_spawned_thread() {
     check(
         "bt_thread",
         "import std.thread\n\nfn work(n: int) -> int:\n    return 10 / n\n\nfn main():\n    thread.scope(fn(s):\n        s.spawn(fn():\n            print(work(0))\n        )\n    )\n",
-        "panic: chia cho 0\n  tại bt_thread.dg:4:12\n  trong work (bt_thread.dg:4)\n  gọi từ main.lambda0.lambda0 (bt_thread.dg:9)\n",
+        "panic: chia cho 0\n  tại bt_thread.dg:4:12\n  trong work (bt_thread.dg:4)\n  gọi từ main.lambda0.lambda0 (bt_thread.dg:9)\n  tạo từ main.lambda0 (bt_thread.dg:8)\n  gọi từ main\n",
         false,
     );
 }
@@ -172,4 +172,30 @@ fn release_prints_no_backtrace() {
     let (err, code) = run(&dir, &file, &["--release"]);
     assert_eq!(code, Some(101), "{err}");
     assert_eq!(err, "panic: chia cho 0\n  tại bt_release.dg:2:12\n");
+}
+
+#[test]
+fn awaiting_tasks_are_listed_after_a_resume() {
+    check(
+        "bt_await",
+        "import std.task\n\nasync fn inner(n: int) -> int:\n    await task.sleep_ms(1)\n    return 10 / n\n\nasync fn middle(n: int) -> int:\n    return await inner(n)\n\nasync fn main():\n    print(await middle(0))\n",
+        "panic: chia cho 0\n  tại bt_await.dg:5:12\n  trong inner (bt_await.dg:5)\n  đợi bởi middle (bt_await.dg:8)\n  đợi bởi main (bt_await.dg:11)\n",
+        false,
+    );
+    check(
+        "bt_group",
+        "import std.task\n\nasync fn child(n: int):\n    await task.sleep_ms(2)\n    print(10 / n)\n\nasync fn run():\n    await task.group(fn(g):\n        g.spawn(child(0))\n    )\n\nasync fn main():\n    await run()\n",
+        "panic: chia cho 0\n  tại bt_group.dg:5:11\n  trong child (bt_group.dg:5)\n  đợi bởi run (bt_group.dg:8)\n  đợi bởi main (bt_group.dg:13)\n",
+        false,
+    );
+}
+
+#[test]
+fn blocking_work_lists_the_task_that_started_it() {
+    check(
+        "bt_blocking",
+        "import std.task\n\nasync fn main():\n    let zero = 0\n    print(await task.blocking(fn(): 10 / zero))\n",
+        "panic: chia cho 0\n  tại bt_blocking.dg:5:37\n  trong main.lambda0 (bt_blocking.dg:5)\n  gọi từ task.blocking[int].lambda0 (<std>/task.dg:10)\n  tạo từ task.blocking[int] (<std>/task.dg:10)\n  gọi từ task.blocking[int]\n  gọi từ main (bt_blocking.dg:5)\n  gọi từ main\n  … lặp lại thêm 1 lần\n",
+        false,
+    );
 }

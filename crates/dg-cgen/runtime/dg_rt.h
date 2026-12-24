@@ -113,6 +113,12 @@ static _Thread_local int64_t dg_bt_n;
 static _Thread_local const char* dg_bt_site_v;
 static _Thread_local char dg_cb_bt[4096]; /* backtrace of a panic caught in a C callback, printed when it is re-raised */
 static _Thread_local int dg_bt_reraise;
+static _Thread_local int64_t dg_bt_base;
+static _Thread_local void* dg_bt_task;
+static _Thread_local const char* dg_bt_origin;
+#ifdef DG_THREADS
+static void dg_bt_waiters(char* b, size_t cap, size_t* n, int64_t lines);
+#endif
 static inline void dg_bt_push(const char* fn) {
     dg_bt_ent* e = &dg_bt_stk[dg_bt_n & (DG_BT_N - 1)];
     e->fn = fn;
@@ -146,16 +152,16 @@ static bool dg_bt_same(const char* a, const char* b) { return a == b || (a && b 
 #define DG_BT_E(i) dg_bt_stk[(i) & (DG_BT_N - 1)]
 /* At most DG_BT_MAXLINES lines; a run of identical frames (recursion) is one line plus a repeat count. Only the last
    DG_BT_N frames are kept, the rest are counted in `… N khung nữa`. */
-static void dg_bt_fmt(char* b, size_t cap, const char* L) {
+static void dg_bt_fmt(char* b, size_t cap, const char* L, const char* top) {
     size_t n = 0;
-    int64_t d = dg_bt_n, lo = d > DG_BT_N ? d - DG_BT_N : 0, j = d - 1, used = 0, lines = 0;
+    int64_t d = dg_bt_n, lo = d - dg_bt_base > DG_BT_N ? d - DG_BT_N : dg_bt_base, j = d - 1, used = 0, lines = 0;
     char t[64];
     while (j >= lo && lines < DG_BT_MAXLINES) {
         const char* loc = j == d - 1 ? L : DG_BT_E(j + 1).site;
         int64_t k = j;
         if (j != d - 1)
             while (k - 1 >= lo && dg_bt_same(DG_BT_E(k - 1).fn, DG_BT_E(j).fn) && dg_bt_same(DG_BT_E(k).site, loc)) k--;
-        dg_bt_cats(b, cap, &n, j == d - 1 ? "  trong " : "  gọi từ ");
+        dg_bt_cats(b, cap, &n, j == d - 1 ? top : "  gọi từ ");
         dg_bt_cats(b, cap, &n, DG_BT_E(j).fn);
         dg_bt_cat_loc(b, cap, &n, loc);
         dg_bt_cats(b, cap, &n, "\n");
@@ -168,10 +174,14 @@ static void dg_bt_fmt(char* b, size_t cap, const char* L) {
         used += j - k + 1;
         j = k - 1;
     }
-    if (d > used) {
-        int m = snprintf(t, sizeof t, "  … %lld khung nữa\n", (long long)(d - used));
+    if (d - dg_bt_base > used) {
+        int m = snprintf(t, sizeof t, "  … %lld khung nữa\n", (long long)(d - dg_bt_base - used));
         dg_bt_cat(b, cap, &n, t, (size_t)m);
     }
+#ifdef DG_THREADS
+    dg_bt_waiters(b, cap, &n, DG_BT_MAXLINES - lines);
+#endif
+    if (dg_bt_origin) dg_bt_cats(b, cap, &n, dg_bt_origin);
     b[n] = 0;
 }
 #else
@@ -190,7 +200,7 @@ static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_
     if (dg_cb_jmp) {
         dg_cb_loc = L;
 #ifdef DG_BT
-        if (dg_bt_reraise) dg_bt_reraise = 0; else dg_bt_fmt(dg_cb_bt, sizeof dg_cb_bt, L);
+        if (dg_bt_reraise) dg_bt_reraise = 0; else dg_bt_fmt(dg_cb_bt, sizeof dg_cb_bt, L, "  trong ");
 #endif
         size_t k = len > 0 ? (size_t)len : 0;
         if (k > sizeof dg_cb_msg) { k = sizeof dg_cb_msg; while (k > 0 && ((unsigned char)msg[k] & 0xC0) == 0x80) k--; }
@@ -225,7 +235,7 @@ static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_
     {
         char bt[4096];
         if (dg_bt_reraise) fputs(dg_cb_bt, stderr);
-        else { dg_bt_fmt(bt, sizeof bt, L); fputs(bt, stderr); }
+        else { dg_bt_fmt(bt, sizeof bt, L, "  trong "); fputs(bt, stderr); }
     }
 #endif
     fflush(stderr);
@@ -1396,20 +1406,40 @@ typedef struct dg_thread {
     void (*run)(struct dg_thread*);  /* per result type: *res = f() */
     void (*drop)(void*);              /* drops *res; NULL for POD results */
     bool joined;
+    char* origin;
     struct dg_thread* next;
 } dg_thread;
 typedef struct dg_scope { dg_thread* threads; } dg_scope;
 
+#ifdef DG_BT
+static char* dg_bt_snapshot(const char* L) {
+    dg_bt_site_v = NULL;
+    char b[4096];
+    dg_bt_fmt(b, sizeof b, L, "  tạo từ ");
+    size_t n = strlen(b) + 1;
+    char* s = (char*)dg_alloc(n);
+    memcpy(s, b, n);
+    return s;
+}
+#endif
+static void dg_thread_origin(const char* origin) {
+#ifdef DG_BT
+    dg_bt_origin = origin;
+#else
+    (void)origin;
+#endif
+}
 #ifdef __wasm__
 static bool dg_os_start(dg_thread* t) { (void)t; return false; }
 static void dg_os_join(dg_thread* t) { (void)t; }
 #elif defined(_WIN32)
-static DWORD WINAPI dg_thread_main(LPVOID t) { dg_in_thread = true; dg_stack_guard_thread(); ((dg_thread*)t)->run((dg_thread*)t); return 0; }
+static DWORD WINAPI dg_thread_main(LPVOID t) { dg_in_thread = true; dg_thread_origin(((dg_thread*)t)->origin); dg_stack_guard_thread(); ((dg_thread*)t)->run((dg_thread*)t); return 0; }
 static bool dg_os_start(dg_thread* t) { t->os = CreateThread(NULL, 0, dg_thread_main, t, 0, NULL); return t->os != NULL; }
 static void dg_os_join(dg_thread* t) { WaitForSingleObject(t->os, INFINITE); CloseHandle(t->os); }
 #else
 static void* dg_thread_main(void* t) {
     dg_in_thread = true;
+    dg_thread_origin(((dg_thread*)t)->origin);
     dg_stack_guard_thread();
     pthread_cleanup_push(dg_stack_guard_thread_end, NULL);
     ((dg_thread*)t)->run((dg_thread*)t);
@@ -1441,6 +1471,9 @@ static dg_thread* dg_scope_spawn(dg_scope* s, dg_fn f, size_t ressz, void (*run)
     memset(t->res, 0, ressz);
     t->run = run;
     t->drop = drop;
+#ifdef DG_BT
+    t->origin = dg_bt_snapshot(dg_bt_site_v ? dg_bt_site_v : dg_loc_p);
+#endif
     t->next = s->threads;
     s->threads = t;
     if (!dg_os_start(t)) dg_panic_cstr("không tạo được thread");
@@ -1465,6 +1498,7 @@ static void dg_scope_end(dg_scope* s) {
         dg_free(t->res);
         dg_free(t->f.env);
         if (t->clo) dg_drop_clo(&t->clo);
+        dg_free(t->origin);
         dg_free(t);
     }
 }
@@ -1605,6 +1639,8 @@ typedef struct dg_task {
     struct dg_task *gprev, *gnext, *parent;
     struct dg_group* groups;
     dg_chan* waiting;      /* future this task is suspended on */
+    const char* bt_fn;
+    const char* bt_site;
 } dg_task;
 typedef struct dg_group {
     int64_t pending;
@@ -1645,6 +1681,7 @@ static void dg_task_wake(void* p) {
 typedef struct dg_job {
     dg_clo* clo;
     void (*run)(dg_clo*);
+    char* origin;
     struct dg_job* next;
 } dg_job;
 static dg_mutex dg_rmx = DG_MUTEX_INIT;
@@ -1728,7 +1765,10 @@ static void dg_job_loop(void) {
         if (!dg_job_head) dg_job_tail = NULL;
         dg_jobs_queued--;
         dg_unlock(&dg_rmx);
+        dg_thread_origin(j->origin);
         j->run(j->clo);
+        dg_thread_origin(NULL);
+        dg_free(j->origin);
         dg_drop_clo(&j->clo);
         dg_free(j);
         dg_lock(&dg_rmx);
@@ -1771,6 +1811,10 @@ static void dg_job_start(dg_clo* c, void (*run)(dg_clo*)) {
     dg_job* j = (dg_job*)dg_alloc(sizeof *j);
     j->clo = c;
     j->run = run;
+    j->origin = NULL;
+#ifdef DG_BT
+    j->origin = dg_bt_snapshot(dg_bt_site_v);
+#endif
     j->next = NULL;
     dg_lock(&dg_rmx);
     if (dg_job_tail) dg_job_tail->next = j; else dg_job_head = j;
@@ -1924,7 +1968,16 @@ static bool dg_task_run(dg_task* t) { /* true: finished (t is freed) */
     dg_task* prev = dg_cur_task;
     dg_cur_task = t;
     t->waiting = NULL;
+#ifdef DG_BT
+    int64_t base = dg_bt_base;
+    void* resumed = dg_bt_task;
+    if (!t->eager) { dg_bt_base = dg_bt_n; dg_bt_task = t; }
+#endif
     bool fin = t->poll(t->clo);
+#ifdef DG_BT
+    dg_bt_base = base;
+    dg_bt_task = resumed;
+#endif
     dg_cur_task = prev;
     if (fin) { dg_group_unlink(t); dg_drop_clo(&t->clo); dg_free(t); } else t->eager = false;
     return fin;
@@ -1946,7 +1999,36 @@ static void dg_task_spawn(dg_clo* c, bool (*poll)(dg_clo*)) {
     t->eager = true;
     dg_task_run(t); /* frees t when it finishes at once */
 }
+static void dg_bt_suspend(dg_task* t) {
+#ifdef DG_BT
+    if (t && dg_bt_n > 0) t->bt_fn = DG_BT_E(dg_bt_n - 1).fn;
+    if (t) t->bt_site = dg_bt_site_v;
+    dg_bt_site_v = NULL;
+#else
+    (void)t;
+#endif
+}
+#ifdef DG_BT
+static void dg_bt_waiters(char* b, size_t cap, size_t* n, int64_t lines) {
+    dg_task* t = (dg_task*)dg_bt_task;
+    while (t && lines-- > 0) {
+        dg_task* up = NULL;
+        if (t->grp) up = t->grp->waiter;
+        else if (t->clo->envn > 0) {
+            dg_chan* tx = *(dg_chan**)t->clo->env[0];
+            if (tx) up = (dg_task*)tx->waiter;
+        }
+        if (!up || !up->bt_fn) return;
+        dg_bt_cats(b, cap, n, "  đợi bởi ");
+        dg_bt_cats(b, cap, n, up->bt_fn);
+        dg_bt_cat_loc(b, cap, n, up->bt_site);
+        dg_bt_cats(b, cap, n, "\n");
+        t = up;
+    }
+}
+#endif
 static void dg_task_wait(dg_chan* c) {
+    dg_bt_suspend(dg_cur_task);
     dg_lock(&c->m);
     if (c->len > 0) dg_task_wake(dg_cur_task);
     else if (c->senders == 0) {
@@ -1984,6 +2066,7 @@ static dg_chan* dg_group_add(dg_group* g, dg_chan* c) {
     return c;
 }
 static bool dg_group_wait(dg_group* g) {
+    dg_bt_suspend(dg_cur_task);
     if (g->pending == 0) return true;
     g->waiter = dg_cur_task;
     return false;

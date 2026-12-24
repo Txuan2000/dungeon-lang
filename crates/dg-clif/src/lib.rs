@@ -940,6 +940,15 @@ impl Fx<'_, '_> {
                     Builtin::JobStart => WrapOp::JobStart,
                     b => WrapOp::Builtin(*b),
                 };
+                if matches!(
+                    b,
+                    Builtin::ScopeSpawn
+                        | Builtin::JobStart
+                        | Builtin::TaskWait
+                        | Builtin::GroupWait
+                ) {
+                    self.bt_site()?;
+                }
                 let ops: Vec<&Operand> = args.iter().collect();
                 let r = self.wrap_ops(wop, &ops, ret.clone())?;
                 Ok((r, ret.clone()))
