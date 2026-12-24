@@ -1,0 +1,71 @@
+import std.task
+import std.net
+import std.time
+
+async fn slow_echo(s: net.Stream):
+    match await s.read(64):
+        Ok(data) =>
+            await task.sleep_ms(150)
+            let w = await s.write("trả " + data)
+        Err(e) => print("server: " + e.text())
+    match await s.read(64):
+        Ok(rest) => print(f"server hết: '{rest}'")
+        Err(e) => print("server: " + e.text())
+    s.close()
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            match await l.accept_timeout(30):
+                Ok(s) => print("lẽ ra phải hết giờ")
+                Err(e) => print("accept: " + e.text())
+            let pending = net.connect_timeout(l.local_addr(), 5000)
+            match await l.accept_timeout(5000):
+                Err(e) => print(e.text())
+                Ok(s) =>
+                    match await pending:
+                        Err(e) => print(e.text())
+                        Ok(c) =>
+                            let srv = slow_echo(s)
+                            let w = await c.write_timeout("chào", 1000)
+                            match await c.read_timeout(64, 20):
+                                Ok(t) => print("lẽ ra phải hết giờ: " + t)
+                                Err(e) => print("read: " + e.text())
+                            match await c.read_timeout(64, 5000):
+                                Ok(t) => print("đọc lại: " + t)
+                                Err(e) => print("read: " + e.text())
+                            match await c.read_timeout(64, 0):
+                                Ok(t) => print("lẽ ra phải hết giờ: " + t)
+                                Err(e) => print("read 0: " + e.text())
+                            for i in range(200):
+                                match await c.read_timeout(64, 1):
+                                    Ok(t) => print("lẽ ra phải hết giờ: " + t)
+                                    Err(e) =>
+                                        if i == 199:
+                                            print("read x200: " + e.text())
+                            c.close()
+                            await srv
+            l.close()
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let port = l.local_addr().split(":")[1]
+            let pending = net.connect("localhost:" + port)
+            match await l.accept_timeout(10000):
+                Ok(s) =>
+                    match await pending:
+                        Ok(c) =>
+                            print("localhost: ok")
+                            c.close()
+                        Err(e) => print("localhost: " + e.text())
+                    s.close()
+                Err(e) => print("localhost: " + e.text())
+            l.close()
+    match await net.connect_timeout("ten-khong-co.invalid:80", 60000):
+        Ok(c) => print("lẽ ra phải lỗi")
+        Err(e) => print(e.text())
+    let t0 = time.now_ms()
+    match await net.connect_timeout("ten-khong-co-2.invalid:80", 0):
+        Ok(c) => print("lẽ ra phải lỗi")
+        Err(e) => print(time.now_ms() - t0 < 2000)

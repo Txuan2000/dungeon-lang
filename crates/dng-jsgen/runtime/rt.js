@@ -805,7 +805,7 @@ async function task_group(body) {
 // returns 10 ("not ready") and the Dungeon loop awaits `x_dng_net_wait`, a Promise resolved on the next
 // state change of the socket. Node sockets are event driven, so each one buffers its received bytes here.
 // A listener is a raw `tcp_wrap` handle: it is the only way to bind synchronously (`net.listen` returns at once).
-const NET = { next: 1, h: new Map(), TCP: null };
+const NET = { next: 1, h: new Map(), names: new Map(), TCP: null };
 function net_code(e) {
   const c = e && e.code;
   if (c === "ECONNREFUSED") return 1n;
@@ -892,10 +892,29 @@ function x_dng_net_accept(fd, out, msg) {
   out.o[out.k] = BigInt(id);
   return 0n;
 }
-function x_dng_net_connect(addr, fd, msg) {
+function x_dng_net_deadline(ms) {
+  const now = x_dng_time_now_ms(), max = 9223372036854775807n;
+  return ms <= 0n ? now : ms > max - now ? max : now + ms;
+}
+function x_dng_net_resolve(addr, id, msg) {
   const a = net_parse(addr, msg);
   if (!a) return 5n;
-  const sock = require("net").createConnection({ host: a.host === "" ? "127.0.0.1" : a.host, port: a.port, allowHalfOpen: true, autoSelectFamily: false });
+  const i = NET.next++;
+  NET.names.set(i, a);
+  id.o[id.k] = BigInt(i);
+  return 0n;
+}
+function x_dng_net_resolve_wait(id, at) {
+  return Promise.resolve(0n);
+}
+function x_dng_net_resolve_free(id) {
+  NET.names.delete(Number(id));
+}
+function x_dng_net_connect(name, fd, msg) {
+  const a = NET.names.get(Number(name));
+  if (!a) return 12n;
+  NET.names.delete(Number(name));
+  const sock = require("net").createConnection({ host: a.host === "" ? "127.0.0.1" : a.host, port: a.port, allowHalfOpen: true, autoSelectFamily: true });
   sock.setNoDelay(true);
   const o = net_stream(sock, true);
   const id = NET.next++;
@@ -916,7 +935,13 @@ function x_dng_net_read(fd, max, out, msg) {
     if (o.eof) { out.o[out.k] = ""; return 0n; }
     return 10n;
   }
-  let m = Number(max < 1n ? 1n : max > 65536n ? 65536n : max);
+  if (o.size < 4 && !o.eof && !o.err && max >= 4n) { // a lone incomplete character is held back until its tail arrives
+    const b = Buffer.concat(o.bufs);
+    const need = b[0] >= 0xf0 ? 4 : b[0] >= 0xe0 ? 3 : b[0] >= 0xc0 ? 2 : 1;
+    if (need > b.length && b.subarray(1).every((c) => (c & 0xc0) === 0x80)) { o.hold = o.size; return 10n; }
+  }
+  o.hold = 0;
+  const m = Number(max < 1n ? 1n : max > 65536n ? 65536n : max);
   const all = o.bufs.length === 1 ? o.bufs[0] : Buffer.concat(o.bufs);
   let n = Math.min(m, all.length), k = n;
   for (let j = 1; j <= 3 && j <= n; j++) { // whole characters only (see dng_net_read)
@@ -955,12 +980,23 @@ function x_dng_net_close(fd) {
   NET.h.delete(Number(fd));
   net_end(o);
 }
-function x_dng_net_wait(fd, ev) {
+function x_dng_net_wait(fd, ev, at) {
   const o = NET.h.get(Number(fd));
   const ready = !o || o.closed ||
     (o.kind === "l" ? o.q.length > 0 : ev === 1n ? !o.connecting : o.size > (o.hold || 0) || o.eof || o.err !== null);
   if (ready) return Promise.resolve(0n);
-  return new Promise((res) => o.ws.push({ res }));
+  if (at === 9223372036854775807n) return new Promise((res) => o.ws.push({ res }));
+  return new Promise((res) => {
+    const w = { res: (v) => { clearTimeout(w.timer); res(v); } };
+    const tick = () => {
+      const left = Number(at - x_dng_time_now_ms());
+      if (left > 0) { w.timer = setTimeout(tick, Math.min(left, 0x7fffffff)); return; }
+      o.ws = o.ws.filter((x) => x !== w);
+      res(1n);
+    };
+    o.ws.push(w);
+    w.timer = setTimeout(tick, Math.max(0, Math.min(Number(at - x_dng_time_now_ms()), 0x7fffffff)));
+  });
 }
 // TLS client (std.net `tls_connect*`): Node's `tls` wraps the already connected TCP socket. Same 0 / 10 contract;
 // handshake errors (untrusted CA, wrong host name, ...) surface as code 6 with Node's reason.
@@ -1003,14 +1039,6 @@ function x_dng_tls_handshake(fd, msg) {
   return 0n;
 }
 function x_dng_tls_read(fd, max, out, msg) {
-  const o = NET.h.get(Number(fd));
-  if (o && o.kind === "s" && o.size > 0 && o.size < 4 && !o.eof && !o.err && max >= 4n) {
-    // TLS records cut anywhere: a lone incomplete character is held back until its tail arrives
-    const b = Buffer.concat(o.bufs);
-    const need = b[0] >= 0xf0 ? 4 : b[0] >= 0xe0 ? 3 : b[0] >= 0xc0 ? 2 : 1;
-    if (need > b.length && b.subarray(1).every((c) => (c & 0xc0) === 0x80)) { o.hold = o.size; return 10n; }
-  }
-  if (o) o.hold = 0;
   return x_dng_net_read(fd, max, out, msg);
 }
 function x_dng_tls_write(fd, data, off, n, msg) {

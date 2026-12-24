@@ -1220,6 +1220,7 @@ typedef struct dng_chan {
     void* waiter; /* async: task to wake on send */
     void* group;  /* async: group notified on send */
     void* task;   /* async: the unfinished task that will send the value (cancellation) */
+    int64_t timer; /* async: position + 1 in the timer heap, 0 = no timer */
     size_t elsz;
     void (*drop)(void*);
 } dng_chan;
@@ -1347,7 +1348,7 @@ typedef struct dng_group {
     struct dng_group* up;
     dng_task* children;
 } dng_group;
-typedef struct { int64_t at, seq; dng_chan* c; } dng_timer;
+typedef struct { int64_t at, seq; dng_chan* c; int64_t fd; void* wait; } dng_timer;
 
 static dng_task* dng_cur_task;
 static dng_task *dng_rq_head, *dng_rq_tail;
@@ -1510,34 +1511,47 @@ static void dng_group_end(dng_group* g) {
     dng_free(g);
 }
 static bool dng_timer_less(const dng_timer* a, const dng_timer* b) { return a->at < b->at || (a->at == b->at && a->seq < b->seq); }
-static dng_chan* dng_task_sleep(int64_t ms) {
-    dng_exec_only();
-    dng_chan* c = dng_chan_new(1, NULL);
-    if (dng_ntimers == dng_captimers) {
-        dng_captimers = dng_captimers ? dng_captimers * 2 : 64;
-        dng_timers = (dng_timer*)realloc(dng_timers, (size_t)dng_captimers * sizeof(dng_timer)); /* not dng_realloc: process-lifetime state */
-        if (!dng_timers) dng_panic_oom();
-    }
-    if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
-    dng_timer t = { dng_deadline(dng_loop_now, ms), dng_timer_seq++, c };
-    int64_t i = dng_ntimers++;
-    while (i > 0 && dng_timer_less(&t, &dng_timers[(i - 1) / 2])) { dng_timers[i] = dng_timers[(i - 1) / 2]; i = (i - 1) / 2; }
+static void dng_timer_put(int64_t i, dng_timer t) {
     dng_timers[i] = t;
-    return c;
+    t.c->timer = i + 1;
 }
-static dng_timer dng_timer_pop(void) {
-    dng_timer top = dng_timers[0], last = dng_timers[--dng_ntimers];
-    int64_t i = 0;
+static void dng_timer_sift(int64_t i, dng_timer t) {
+    while (i > 0 && dng_timer_less(&t, &dng_timers[(i - 1) / 2])) { dng_timer_put(i, dng_timers[(i - 1) / 2]); i = (i - 1) / 2; }
     for (;;) {
         int64_t k = 2 * i + 1;
         if (k >= dng_ntimers) break;
         if (k + 1 < dng_ntimers && dng_timer_less(&dng_timers[k + 1], &dng_timers[k])) k++;
-        if (!dng_timer_less(&dng_timers[k], &last)) break;
-        dng_timers[i] = dng_timers[k];
+        if (!dng_timer_less(&dng_timers[k], &t)) break;
+        dng_timer_put(i, dng_timers[k]);
         i = k;
     }
-    if (dng_ntimers > 0) dng_timers[i] = last;
-    return top;
+    dng_timer_put(i, t);
+}
+static void dng_timer_add(dng_timer t) {
+    if (dng_ntimers == dng_captimers) {
+        dng_captimers = dng_captimers ? dng_captimers * 2 : 64;
+        dng_timers = (dng_timer*)realloc(dng_timers, (size_t)dng_captimers * sizeof(dng_timer));
+        if (!dng_timers) dng_panic_oom();
+    }
+    t.seq = dng_timer_seq++;
+    int64_t i = dng_ntimers;
+    dng_timers[i] = t;
+    dng_ntimers++;
+    dng_timer_sift(i, t);
+}
+static dng_timer dng_timer_take(int64_t i) {
+    dng_timer t = dng_timers[i], last = dng_timers[--dng_ntimers];
+    if (i < dng_ntimers) dng_timer_sift(i, last);
+    t.c->timer = 0;
+    return t;
+}
+static dng_chan* dng_task_sleep(int64_t ms) {
+    dng_exec_only();
+    dng_chan* c = dng_chan_new(1, NULL);
+    if (dng_loop_now < 0) dng_loop_now = dng_now_ms();
+    dng_timer t = { dng_deadline(dng_loop_now, ms), 0, c, -1, NULL };
+    dng_timer_add(t);
+    return c;
 }
 /* Structured cancellation, run by the panic path (after the message and backtrace are printed) when
    no handler catches the panic. A panic in a child of `task.group` cancels the group: every other
@@ -1585,7 +1599,7 @@ static void dng_task_cancel_on_panic(void) {
                 dng_task_cancel(d);
             }
     }
-    while (dng_ntimers > 0) { dng_timer t = dng_timer_pop(); dng_drop_tx(&t.c); } /* stale sleepers */
+    while (dng_ntimers > 0) { dng_timer t = dng_timer_take(0); dng_drop_tx(&t.c); } /* stale sleepers */
 #ifdef DNG_ALLOC_CHECK
     fprintf(stderr, "dng: live allocations after cancel: %lld\n", (long long)dng_live_allocs);
 #endif
@@ -1606,6 +1620,15 @@ static dng_waiter* dng_waiters;
 static int64_t dng_capwaiters;
 #endif
 static void dng_net_poll(int64_t wait_ms);
+static void dng_net_expire(dng_timer* t);
+static void dng_net_close(int64_t fd);
+static void dng_net_ready(dng_chan** c) {
+    if (!*c) return;
+    if ((*c)->timer) { dng_timer t = dng_timer_take((*c)->timer - 1); dng_drop_tx(&t.c); }
+    int64_t z = 0;
+    dng_chan_send(*c, &z);
+    dng_drop_tx(c);
+}
 #endif
 static void dng_run_ready(void) {
     for (;;) {
@@ -1651,9 +1674,12 @@ static void dng_run_loop(dng_chan* rx) {
         now = dng_now_ms();
         dng_loop_now = now;
         while (dng_ntimers > 0 && dng_timers[0].at <= now) {
-            dng_timer t = dng_timer_pop();
+            dng_timer t = dng_timer_take(0);
             dng_loop_now = t.at;
-            uint8_t z = 0;
+#ifdef DNG_NET
+            if (t.fd >= 0) dng_net_expire(&t);
+#endif
+            int64_t z = 1;
             dng_chan_send(t.c, &z);
             dng_drop_tx(&t.c);
             dng_run_ready();
@@ -2905,20 +2931,23 @@ static void dng_net_poll(int64_t wait_ms) { (void)wait_ms; }
 static int64_t dng_net_listen(dng_str a, int64_t* fd, dng_str* msg) { (void)a; (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static void dng_net_local_addr(int64_t fd, dng_str* out) { (void)fd; (void)out; }
 static int64_t dng_net_accept(int64_t fd, int64_t* o, dng_str* msg) { (void)fd; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
-static int64_t dng_net_connect(dng_str a, int64_t* fd, dng_str* msg) { (void)a; (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_connect(int64_t id, int64_t* fd, dng_str* msg) { (void)id; (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_connect_done(int64_t fd, dng_str* msg) { (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* o, dng_str* msg) { (void)fd; (void)max; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_write(int64_t fd, dng_str d, int64_t off, int64_t* n, dng_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static void dng_net_close(int64_t fd) { (void)fd; }
-static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
-    (void)fd; (void)ev;
+static dng_chan* dng_net_done(void) {
     dng_chan* c = dng_chan_new(8, NULL);
     dng_chan* tx = c;
-    int64_t z = 0;
-    dng_chan_send(c, &z);
-    dng_drop_tx(&tx);
+    dng_net_ready(&tx);
     return c;
 }
+static void dng_net_expire(dng_timer* t) { (void)t; }
+static int64_t dng_net_deadline(int64_t ms) { return dng_deadline(dng_now_ms(), ms); }
+static dng_chan* dng_net_wait(int64_t fd, int64_t ev, int64_t at) { (void)fd; (void)ev; (void)at; return dng_net_done(); }
+static int64_t dng_net_resolve(dng_str a, int64_t* id, dng_str* msg) { (void)a; (void)id; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static dng_chan* dng_net_resolve_wait(int64_t id, int64_t at) { (void)id; (void)at; return dng_net_done(); }
+static void dng_net_resolve_free(int64_t id) { (void)id; }
 #else
 #ifdef _WIN32
 typedef SOCKET dng_sock;
@@ -3034,29 +3063,128 @@ static void dng_net_nodelay(dng_sock s) {
     int one = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one);
 }
-/* "host:port" / "[v6]:port" (host may be empty when listening) -> addrinfo list; 0 ok, else error kind */
-static int64_t dng_net_resolve(dng_str addr, bool passive, struct addrinfo** res, dng_str* msg) {
-    int64_t colon = -1;
-    for (int64_t i = 0; i < addr.len; i++) if (addr.ptr[i] == ':') colon = i;
-    if (colon < 0 || memchr(addr.ptr, 0, (size_t)addr.len)) { dng_net_text(msg, "địa chỉ phải có dạng host:cổng"); return 5; }
-    char* host = (char*)dng_alloc((size_t)addr.len + 1);
-    memcpy(host, addr.ptr, (size_t)colon);
-    host[colon] = 0;
-    char* port = host + colon + 1;
-    memcpy(port, addr.ptr + colon + 1, (size_t)(addr.len - colon - 1));
-    port[addr.len - colon - 1] = 0;
-    char* h = host;
-    size_t hl = strlen(h);
-    if (hl >= 2 && h[0] == '[' && h[hl - 1] == ']') { h[hl - 1] = 0; h++; }
+typedef struct {
+    int64_t refs, done;
+    int rc;
+    char *host, *port;
+    struct addrinfo *res, *cur;
+#ifdef _WIN32
+    dng_afd_wait* w;
+#else
+    int rfd, wfd;
+#endif
+} dng_dns;
+static dng_dns** dng_dns_tab;
+static int64_t dng_dns_cap;
+static void dng_dns_release(dng_dns* d) {
+    if (DNG_ATOMIC_ADD(&d->refs, -1) != 0) return;
+    if (d->res) freeaddrinfo(d->res);
+    free(d->host);
+    free(d);
+}
+static dng_dns* dng_dns_get(int64_t id) { return id >= 0 && id < dng_dns_cap ? dng_dns_tab[id] : NULL; }
+static int dng_dns_query(dng_dns* d, int flags) {
     struct addrinfo hints;
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
-    if (passive) hints.ai_flags = AI_PASSIVE;
-    int rc = getaddrinfo(*h ? h : NULL, port, &hints, res); /* shortcut: names resolve synchronously (blocks); async DNS is future work */
-    dng_free(host);
-    if (rc != 0) { dng_net_text(msg, "không phân giải được địa chỉ"); return 5; }
+    hints.ai_flags = flags;
+    return getaddrinfo(*d->host ? d->host : NULL, d->port, &hints, &d->res);
+}
+static int64_t dng_dns_parse(dng_str addr, dng_dns** out, dng_str* msg) {
+    int64_t colon = -1;
+    for (int64_t i = 0; i < addr.len; i++) if (addr.ptr[i] == ':') colon = i;
+    if (colon < 0 || memchr(addr.ptr, 0, (size_t)addr.len)) { dng_net_text(msg, "địa chỉ phải có dạng host:cổng"); return 5; }
+    dng_dns* d = (dng_dns*)calloc(1, sizeof *d);
+    char* host = (char*)malloc((size_t)addr.len + 1);
+    if (!d || !host) dng_panic_oom();
+    const char* h = addr.ptr;
+    int64_t hl = colon;
+    if (hl >= 2 && h[0] == '[' && h[hl - 1] == ']') { h++; hl -= 2; }
+    memcpy(host, h, (size_t)hl);
+    host[hl] = 0;
+    d->host = host;
+    d->port = host + hl + 1;
+    memcpy(d->port, addr.ptr + colon + 1, (size_t)(addr.len - colon - 1));
+    d->port[addr.len - colon - 1] = 0;
+    d->refs = 1;
+#ifndef _WIN32
+    d->rfd = d->wfd = -1;
+#endif
+    *out = d;
     return 0;
+}
+static void dng_dns_work(dng_dns* d) {
+    d->rc = dng_dns_query(d, 0);
+    d->cur = d->res;
+#ifdef _WIN32
+    dng_afd_wait* w = d->w;
+    DNG_ATOMIC_ADD(&d->done, 1);
+    PostQueuedCompletionStatus(dng_iocp, 0, 0, &w->ov);
+#else
+    int fd = d->wfd;
+    DNG_ATOMIC_ADD(&d->done, 1);
+    close(fd);
+#endif
+    dng_dns_release(d);
+}
+#ifdef _WIN32
+static DWORD WINAPI dng_dns_main(LPVOID p) { dng_dns_work((dng_dns*)p); return 0; }
+#else
+static void* dng_dns_main(void* p) { dng_dns_work((dng_dns*)p); return NULL; }
+#endif
+static bool dng_dns_start(dng_dns* d) {
+    d->refs = 2;
+#ifdef _WIN32
+    d->w = (dng_afd_wait*)calloc(1, sizeof *d->w);
+    if (!d->w) dng_panic_oom();
+    HANDLE h = CreateThread(NULL, 0, dng_dns_main, d, 0, NULL);
+    if (h) { CloseHandle(h); dng_nwaiters++; return true; }
+    free(d->w);
+    d->w = NULL;
+#else
+    int p[2];
+    if (pipe(p) == 0) {
+        fcntl(p[0], F_SETFD, FD_CLOEXEC);
+        fcntl(p[1], F_SETFD, FD_CLOEXEC);
+        d->rfd = p[0];
+        d->wfd = p[1];
+        pthread_attr_t a;
+        pthread_t th;
+        pthread_attr_init(&a);
+        pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&a, (size_t)1 << 20);
+        bool ok = pthread_create(&th, &a, dng_dns_main, d) == 0;
+        pthread_attr_destroy(&a);
+        if (ok) return true;
+        close(p[0]);
+        close(p[1]);
+    }
+#endif
+    d->refs = 1;
+    return false;
+}
+/* 0 = addresses ready, 10 = wait with dng_net_resolve_wait, else error code; `id` is freed by dng_net_resolve_free */
+static int64_t dng_net_resolve(dng_str addr, int64_t* id, dng_str* msg) {
+    dng_net_init();
+    dng_dns* d;
+    int64_t rc = dng_dns_parse(addr, &d, msg);
+    if (rc) return rc;
+    if (dng_dns_query(d, AI_NUMERICHOST) == 0) { d->cur = d->res; d->done = 1; rc = 0; }
+    else if (dng_dns_start(d)) rc = 10;
+    else { dng_dns_release(d); dng_net_text(msg, "không tạo được luồng phân giải địa chỉ"); return 5; }
+    int64_t i = 0;
+    while (i < dng_dns_cap && dng_dns_tab[i]) i++;
+    if (i == dng_dns_cap) {
+        int64_t cap = dng_dns_cap ? dng_dns_cap * 2 : 16;
+        dng_dns_tab = (dng_dns**)realloc(dng_dns_tab, (size_t)cap * sizeof *dng_dns_tab);
+        if (!dng_dns_tab) dng_panic_oom();
+        memset(dng_dns_tab + dng_dns_cap, 0, (size_t)(cap - dng_dns_cap) * sizeof *dng_dns_tab);
+        dng_dns_cap = cap;
+    }
+    dng_dns_tab[i] = d;
+    *id = i;
+    return rc;
 }
 #ifdef _WIN32
 static void dng_net_poll(int64_t wait_ms) {
@@ -3066,14 +3194,13 @@ static void dng_net_poll(int64_t wait_ms) {
     if (!GetQueuedCompletionStatusEx(dng_iocp, e, 64, &got, t, FALSE)) return; /* timeout: the loop turns again */
     for (ULONG i = 0; i < got; i++) { /* any event (even error/hangup) lets the task retry its call */
         dng_afd_wait* w = (dng_afd_wait*)e[i].lpOverlapped;
-        int64_t z = 0;
-        dng_chan_send(w->c, &z);
-        dng_drop_tx(&w->c);
+        dng_net_ready(&w->c);
         free(w);
         dng_nwaiters--;
     }
 }
-static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+static dng_chan* dng_net_arm(int64_t fd, int64_t ev, void** wait) {
+    *wait = NULL;
     dng_chan* c = dng_chan_new(8, NULL);
     dng_chan* tx = c;
     dng_afd_wait* w = fd < 0 ? NULL : (dng_afd_wait*)calloc(1, sizeof *w);
@@ -3085,21 +3212,22 @@ static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
         w->info.h[0].events = ev ? DNG_AFD_WRITE : DNG_AFD_READ;
         LONG st = dng_afd_ioctl(w->info.h[0].h, NULL, NULL, &w->ov, &w->iosb, 0x00012024 /* IOCTL_AFD_POLL */,
                                 &w->info, (ULONG)sizeof w->info, &w->info, (ULONG)sizeof w->info);
-        if (st == 0 || st == 0x103 /* PENDING */) { dng_nwaiters++; return c; } /* a packet follows either way */
+        if (st == 0 || st == 0x103 /* PENDING */) { dng_nwaiters++; *wait = w; return c; } /* a packet follows either way */
         free(w); /* the call failed (e.g. a bad handle): wake now, the task's retry reports the error */
     }
-    int64_t z = 0;
-    dng_chan_send(c, &z);
-    dng_drop_tx(&tx);
+    dng_net_ready(&tx);
     return c;
+}
+static void dng_net_expire(dng_timer* t) {
+    dng_afd_wait* w = (dng_afd_wait*)t->wait;
+    HANDLE h = w->info.h[0].h;
+    if (h) CancelIoEx(h, (LPOVERLAPPED)&w->iosb);
+    dng_drop_tx(&w->c);
 }
 #elif defined(__linux__)
 static void dng_slot_wake(dng_chan** c) {
     if (!*c) return;
-    int64_t z = 0;
-    dng_chan_send(*c, &z);
-    dng_drop_tx(c);
-    *c = NULL;
+    dng_net_ready(c);
     dng_nwaiters--;
 }
 static void dng_slot_arm(int fd, dng_slot* sl) { /* (re)arm what is still pending; ONESHOT disarms the whole fd after a hit */
@@ -3126,13 +3254,14 @@ static void dng_net_poll(int64_t wait_ms) {
         if (sl->r || sl->w) dng_slot_arm(fd, sl);
     }
 }
-static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+static dng_chan* dng_net_arm(int64_t fd, int64_t ev, void** wait) {
+    *wait = NULL;
     dng_chan* c = dng_chan_new(8, NULL);
     dng_chan* tx = c;
-    if (fd < 0 || fd > 0x3fffffff) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+    if (fd < 0 || fd > 0x3fffffff) { dng_net_ready(&tx); return c; }
     if (dng_epfd < 0) {
         dng_epfd = epoll_create1(EPOLL_CLOEXEC);
-        if (dng_epfd < 0) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+        if (dng_epfd < 0) { dng_net_ready(&tx); return c; }
     }
     if (fd >= dng_capslots) {
         int64_t cap = dng_capslots ? dng_capslots : 64;
@@ -3149,6 +3278,11 @@ static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
     dng_nwaiters++;
     dng_slot_arm((int)fd, sl);
     return c;
+}
+static void dng_net_expire(dng_timer* t) {
+    dng_slot* sl = &dng_slots[t->fd];
+    dng_drop_tx(sl->r == t->c ? &sl->r : &sl->w);
+    dng_nwaiters--;
 }
 #else
 static struct pollfd* dng_pfds;
@@ -3169,17 +3303,16 @@ static void dng_net_poll(int64_t wait_ms) {
     int64_t k = 0; /* wake in registration order; any event (even error/hangup) lets the task retry its call */
     for (int64_t i = 0; i < dng_nwaiters; i++) {
         if (dng_pfds[i].revents) {
-            int64_t z = 0;
-            dng_chan_send(dng_waiters[i].c, &z);
-            dng_drop_tx(&dng_waiters[i].c);
+            dng_net_ready(&dng_waiters[i].c);
         } else dng_waiters[k++] = dng_waiters[i];
     }
     dng_nwaiters = k;
 }
-static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
+static dng_chan* dng_net_arm(int64_t fd, int64_t ev, void** wait) {
+    *wait = NULL;
     dng_chan* c = dng_chan_new(8, NULL);
     dng_chan* tx = c;
-    if (fd < 0) { int64_t z = 0; dng_chan_send(c, &z); dng_drop_tx(&tx); return c; }
+    if (fd < 0) { dng_net_ready(&tx); return c; }
     if (dng_nwaiters == dng_capwaiters) {
         dng_capwaiters = dng_capwaiters ? dng_capwaiters * 2 : 64;
         dng_waiters = (dng_waiter*)realloc(dng_waiters, (size_t)dng_capwaiters * sizeof(dng_waiter)); /* process-lifetime state */
@@ -3189,15 +3322,60 @@ static dng_chan* dng_net_wait(int64_t fd, int64_t ev) {
     dng_waiters[dng_nwaiters++] = w;
     return c;
 }
+static void dng_net_expire(dng_timer* t) {
+    int64_t k = 0;
+    for (int64_t i = 0; i < dng_nwaiters; i++) {
+        if (dng_waiters[i].c == t->c) dng_drop_tx(&dng_waiters[i].c);
+        else dng_waiters[k++] = dng_waiters[i];
+    }
+    dng_nwaiters = k;
+}
 #endif
+static int64_t dng_net_deadline(int64_t ms) { return dng_deadline(dng_now_ms(), ms); }
+static dng_chan* dng_net_limit(dng_chan* c, int64_t fd, void* wait, int64_t at) {
+    if (at != INT64_MAX && !dng_chan_has(c)) {
+        dng_timer t = { at, 0, dng_clone_tx(&c), fd, wait };
+        dng_timer_add(t);
+    }
+    return c;
+}
+/* Future: 0 = `fd` is readable (ev 0) / writable (ev 1), 1 = the clock passed `at` (dng_net_deadline; INT64_MAX = never) */
+static dng_chan* dng_net_wait(int64_t fd, int64_t ev, int64_t at) {
+    void* wait;
+    dng_chan* c = dng_net_arm(fd, ev, &wait);
+    return dng_net_limit(c, fd, wait, at);
+}
+static dng_chan* dng_net_resolve_wait(int64_t id, int64_t at) {
+    dng_dns* d = dng_dns_get(id);
+#ifdef _WIN32
+    if (d && d->w && DNG_ATOMIC_ADD(&d->done, 0) == 0 && !d->w->c) {
+        dng_chan* c = dng_chan_new(8, NULL);
+        d->w->c = c;
+        return dng_net_limit(c, 0, d->w, at);
+    }
+    return dng_net_wait(-1, 0, at);
+#else
+    return dng_net_wait(d ? d->rfd : -1, 0, at);
+#endif
+}
+static void dng_net_resolve_free(int64_t id) {
+    dng_dns* d = dng_dns_get(id);
+    if (!d) return;
+    dng_dns_tab[id] = NULL;
+#ifndef _WIN32
+    if (d->rfd >= 0) dng_net_close(d->rfd);
+#endif
+    dng_dns_release(d);
+}
 static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
     dng_net_init();
-    struct addrinfo* ai = NULL;
-    int64_t rc = dng_net_resolve(addr, true, &ai, msg);
+    dng_dns* d;
+    int64_t rc = dng_dns_parse(addr, &d, msg);
     if (rc) return rc;
+    if (dng_dns_query(d, AI_PASSIVE) != 0) { dng_dns_release(d); dng_net_text(msg, "không phân giải được địa chỉ"); return 5; }
     dng_sock s = DNG_BADSOCK;
     int err = 0;
-    for (struct addrinfo* p = ai; p; p = p->ai_next) {
+    for (struct addrinfo* p = d->res; p; p = p->ai_next) {
         s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
         if (s == DNG_BADSOCK) { err = dng_net_errno(); continue; }
 #ifndef _WIN32
@@ -3209,7 +3387,7 @@ static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
         dng_sock_close(s);
         s = DNG_BADSOCK;
     }
-    freeaddrinfo(ai);
+    dng_dns_release(d);
     if (s == DNG_BADSOCK) return dng_net_fail(err, msg);
     int pe = dng_net_prep(s);
     if (pe) { dng_sock_close(s); return dng_net_fail(pe, msg); }
@@ -3243,26 +3421,24 @@ static int64_t dng_net_accept(int64_t fd, int64_t* out, dng_str* msg) {
     *out = (int64_t)s;
     return 0;
 }
-static int64_t dng_net_connect(dng_str addr, int64_t* fd, dng_str* msg) {
-    dng_net_init();
-    struct addrinfo* ai = NULL;
-    int64_t rc = dng_net_resolve(addr, false, &ai, msg);
-    if (rc) return rc;
-    int err = 0;
-    int64_t res = -1;
-    for (struct addrinfo* p = ai; p; p = p->ai_next) {
-        dng_sock s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (s == DNG_BADSOCK) { err = dng_net_errno(); continue; }
-        int pe = dng_net_prep(s);
-        if (pe) { err = pe; dng_sock_close(s); continue; }
+/* Starts a connect to the next address of lookup `id`: 0 connected, 10 in progress, 12 no address left, else error code */
+static int64_t dng_net_connect(int64_t id, int64_t* fd, dng_str* msg) {
+    dng_dns* d = dng_dns_get(id);
+    if (!d || DNG_ATOMIC_ADD(&d->done, 0) == 0) return 12;
+    struct addrinfo* p = d->cur;
+    if (!p) return 12;
+    d->cur = p->ai_next;
+    dng_sock s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+    if (s == DNG_BADSOCK) return dng_net_fail(dng_net_errno(), msg);
+    int e = dng_net_prep(s);
+    if (!e) {
         dng_net_nodelay(s);
-        if (connect(s, p->ai_addr, (int)p->ai_addrlen) == 0) { *fd = (int64_t)s; res = 0; break; }
-        err = dng_net_errno();
-        if (dng_net_again(err)) { *fd = (int64_t)s; res = 10; break; } /* shortcut: only the first address is tried once the connect is in flight */
-        dng_sock_close(s);
+        if (connect(s, p->ai_addr, (int)p->ai_addrlen) == 0) { *fd = (int64_t)s; return 0; }
+        e = dng_net_errno();
+        if (dng_net_again(e)) { *fd = (int64_t)s; return 10; }
     }
-    freeaddrinfo(ai);
-    return res >= 0 ? res : dng_net_fail(err, msg);
+    dng_sock_close(s);
+    return dng_net_fail(e, msg);
 }
 static int64_t dng_net_connect_done(int64_t fd, dng_str* msg) {
     int e = 0;
@@ -3270,27 +3446,59 @@ static int64_t dng_net_connect_done(int64_t fd, dng_str* msg) {
     if (getsockopt((dng_sock)fd, SOL_SOCKET, SO_ERROR, (char*)&e, &n) != 0) e = dng_net_errno();
     return e == 0 ? 0 : dng_net_fail(e, msg);
 }
+typedef struct { int64_t fd; int n; char b[4]; } dng_utf8_part;
+static dng_utf8_part* dng_parts;
+static int64_t dng_nparts, dng_capparts;
+static int dng_part_take(int64_t fd, char* out) {
+    for (int64_t i = 0; i < dng_nparts; i++)
+        if (dng_parts[i].fd == fd) {
+            int n = dng_parts[i].n;
+            memcpy(out, dng_parts[i].b, (size_t)n);
+            dng_parts[i] = dng_parts[--dng_nparts];
+            return n;
+        }
+    return 0;
+}
+static void dng_part_put(int64_t fd, const char* b, int n) {
+    if (dng_nparts == dng_capparts) {
+        dng_capparts = dng_capparts ? dng_capparts * 2 : 16;
+        dng_parts = (dng_utf8_part*)realloc(dng_parts, (size_t)dng_capparts * sizeof *dng_parts);
+        if (!dng_parts) dng_panic_oom();
+    }
+    dng_utf8_part* p = &dng_parts[dng_nparts++];
+    p->fd = fd;
+    p->n = n;
+    memcpy(p->b, b, (size_t)n);
+}
+static int64_t dng_utf8_cut(const char* b, int64_t n) {
+    for (int64_t j = 1; j <= 3 && j <= n; j++) {
+        unsigned char c = (unsigned char)b[n - j];
+        if ((c & 0xC0) == 0x80) continue;
+        int need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        return need > j ? n - j : n;
+    }
+    return n;
+}
 static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg) {
     char buf[65536];
     if (max < 1) max = 1;
     if (max > (int64_t)sizeof buf) max = (int64_t)sizeof buf;
-    int64_t n = (int64_t)recv((dng_sock)fd, buf, (int)max, MSG_PEEK);
+    int held = dng_part_take(fd, buf);
+    int64_t room = max > held ? max - held : 1;
+    int64_t n = (int64_t)recv((dng_sock)fd, buf + held, (int)room, 0);
     if (n < 0) {
         int e = dng_net_errno();
+        if (held) dng_part_put(fd, buf, held);
         return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
     }
-    int64_t k = n; /* consume only whole characters: an incomplete UTF-8 tail stays in the socket for the next read */
-    for (int64_t j = 1; j <= 3 && j <= n; j++) {
-        unsigned char b = (unsigned char)buf[n - j];
-        if ((b & 0xC0) == 0x80) continue;
-        int need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
-        if (need > j && n - j > 0) k = n - j; /* all-incomplete data is consumed (nothing more to wait for here) */
-        break;
+    int64_t k = held + n;
+    if (n > 0 && max >= 4) {
+        k = dng_utf8_cut(buf, held + n);
+        if (k < held + n) dng_part_put(fd, buf + k, (int)(held + n - k));
+        if (k == 0) return 10;
     }
-    if (k > 0 && recv((dng_sock)fd, buf, (int)k, 0) != k) return dng_net_fail(dng_net_errno(), msg);
-    n = k;
     dng_sb sb = { NULL, 0, 0 };
-    dng_sb_lit(&sb, buf, n);
+    dng_sb_lit(&sb, buf, k);
     dng_set_owned_str(out, dng_proc_text(&sb)); /* bad UTF-8 -> U+FFFD, like std.process output */
     return 0;
 }
@@ -3308,6 +3516,8 @@ static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, 
 }
 static void dng_net_close(int64_t fd) {
     if (fd < 0) return;
+    char part[4];
+    dng_part_take(fd, part);
 #if defined(__linux__)
     if (dng_epfd >= 0 && fd < dng_capslots) { /* tasks waiting on this fd wake up and see the error on retry */
         dng_slot* sl = &dng_slots[fd];
@@ -3320,9 +3530,7 @@ static void dng_net_close(int64_t fd) {
     int64_t k = 0; /* tasks waiting on this fd wake up and see the error on retry */
     for (int64_t i = 0; i < dng_nwaiters; i++) {
         if (dng_waiters[i].fd == fd) {
-            int64_t z = 0;
-            dng_chan_send(dng_waiters[i].c, &z);
-            dng_drop_tx(&dng_waiters[i].c);
+            dng_net_ready(&dng_waiters[i].c);
         } else dng_waiters[k++] = dng_waiters[i];
     }
     dng_nwaiters = k;

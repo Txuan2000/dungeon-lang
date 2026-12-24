@@ -1,7 +1,9 @@
 ## TCP bất đồng bộ (cần `import std.task`; chỉ dùng trong `async fn`): `net.listen`, `net.connect`, `l.accept()`,
 ## `s.read(max)`, `s.write(data)`. Socket không chặn (non-blocking): một thao tác chưa sẵn sàng thì task nhường cho
 ## task khác, vòng sự kiện của executor đợi bằng `poll`/`WSAPoll` (xem DESIGN.md, mục "async/await (5.5)").
-## Địa chỉ dạng `"127.0.0.1:8080"` / `"[::1]:0"` (cổng 0 = hệ điều hành chọn); tên máy được phân giải đồng bộ (chặn).
+## Địa chỉ dạng `"127.0.0.1:8080"` / `"[::1]:0"` (cổng 0 = hệ điều hành chọn). `connect` phân giải tên máy ở nền (không
+## chặn task khác) và thử lần lượt mọi địa chỉ của tên đó; `listen` phân giải đồng bộ.
+## Mỗi thao tác chờ có bản `*_timeout(.., ms)`: quá `ms` mili giây thì trả `Err(TimedOut)`, socket vẫn mở.
 ## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự trừ khi `max` nhỏ hơn số byte của ký tự đó.
 ## Không dùng một socket sau `close`.
 ##
@@ -40,8 +42,20 @@ fn local_addr_raw(fd: int, out: inout str)
 @extern("dng_net_accept")
 fn accept_raw(fd: int, out: inout int, msg: inout str) -> int   # 0 ok, 10 not ready, else error code
 
+@extern("dng_net_deadline")
+fn deadline(ms: int) -> int
+
+@extern("dng_net_resolve")
+fn resolve_raw(addr: str, id: inout int, msg: inout str) -> int
+
+@extern("dng_net_resolve_wait")
+fn resolve_wait_raw(id: int, at: int) -> task.Task[int]
+
+@extern("dng_net_resolve_free")
+fn resolve_free_raw(id: int)
+
 @extern("dng_net_connect")
-fn connect_raw(addr: str, fd: inout int, msg: inout str) -> int   # 0 connected, 10 in progress, else error code
+fn connect_raw(id: int, fd: inout int, msg: inout str) -> int
 
 @extern("dng_net_connect_done")
 fn connect_done_raw(fd: int, msg: inout str) -> int
@@ -73,9 +87,13 @@ fn tls_flush_raw(fd: int, msg: inout str) -> int   # 0 all sent, 11 not ready
 @extern("dng_tls_close")
 fn tls_close_raw(fd: int)   # close_notify (best effort), then closes the socket
 
-## Future sẵn sàng khi `fd` đọc được (ev = 0) hoặc ghi được (ev = 1); cũng báo khi fd bị đóng/lỗi.
+## Future: 0 khi `fd` đọc được (ev = 0) hoặc ghi được (ev = 1), cũng báo khi fd bị đóng/lỗi; 1 khi quá mốc `at`.
 @extern("dng_net_wait")
-fn wait_raw(fd: int, ev: int) -> task.Task[int]
+fn wait_raw(fd: int, ev: int, at: int) -> task.Task[int]
+
+## @internal
+fn never() -> int:
+    return 9223372036854775807
 
 ## @internal
 fn to_error(code: int, msg: str) -> Error:
@@ -118,7 +136,7 @@ fn listen(addr: str) -> Result[Listener, Error]:
     return Ok(Listener(fd=fd))
 
 ## @internal
-async fn accept_fd(fd: int) -> Result[Stream, Error]:
+async fn accept_fd(fd: int, at: int) -> Result[Stream, Error]:
     while true:
         var s = -1
         var msg = ""
@@ -127,29 +145,52 @@ async fn accept_fd(fd: int) -> Result[Stream, Error]:
             return Ok(Stream(fd=s))
         if r != 10:
             return Err(to_error(r, msg))
-        await wait_raw(fd, 0)
+        if await wait_raw(fd, 0, at) != 0:
+            return Err(TimedOut)
     return Err(Closed)
 
 ## @internal
-async fn connect_addr(addr: str) -> Result[Stream, Error]:
-    var fd = -1
+async fn connect_addr(addr: str, at: int) -> Result[Stream, Error]:
+    var id = -1
     var msg = ""
-    var r = connect_raw(addr, fd, msg)
+    var r = resolve_raw(addr, id, msg)
     if r == 10:
-        await wait_raw(fd, 1)
-        r = connect_done_raw(fd, msg)
-    if r != 0:
-        if fd >= 0:
-            close_raw(fd)
+        if await resolve_wait_raw(id, at) != 0:
+            resolve_free_raw(id)
+            return Err(TimedOut)
+    elif r != 0:
         return Err(to_error(r, msg))
-    return Ok(Stream(fd=fd))
+    var last = Other("không phân giải được địa chỉ")
+    while true:
+        var fd = -1
+        msg = ""
+        r = connect_raw(id, fd, msg)
+        if r == 12:
+            break
+        if r == 10:
+            if await wait_raw(fd, 1, at) != 0:
+                close_raw(fd)
+                last = TimedOut
+                break
+            r = connect_done_raw(fd, msg)
+        if r == 0:
+            resolve_free_raw(id)
+            return Ok(Stream(fd=fd))
+        close_raw(fd)
+        last = to_error(r, msg)
+    resolve_free_raw(id)
+    return Err(last)
 
 ## Kết nối tới `addr`; các task khác chạy tiếp trong lúc đợi.
 fn connect(addr: str) -> task.Task[Result[Stream, Error]]:
-    return connect_addr(addr)
+    return connect_addr(addr, never())
+
+## Như `connect` nhưng cả phân giải tên lẫn kết nối phải xong trong `ms` mili giây.
+fn connect_timeout(addr: str, ms: int) -> task.Task[Result[Stream, Error]]:
+    return connect_addr(addr, deadline(ms))
 
 ## @internal
-async fn read_fd(fd: int, max: int) -> Result[str, Error]:
+async fn read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
     while true:
         var out = ""
         var msg = ""
@@ -158,11 +199,12 @@ async fn read_fd(fd: int, max: int) -> Result[str, Error]:
             return Ok(out)
         if r != 10:
             return Err(to_error(r, msg))
-        await wait_raw(fd, 0)
+        if await wait_raw(fd, 0, at) != 0:
+            return Err(TimedOut)
     return Err(Closed)
 
 ## @internal
-async fn write_fd(fd: int, data: str) -> Result[int, Error]:
+async fn write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
     var off = 0
     let total = data.len()
     while off < total:
@@ -172,7 +214,8 @@ async fn write_fd(fd: int, data: str) -> Result[int, Error]:
         if r == 0:
             off += n
         elif r == 10:
-            await wait_raw(fd, 1)
+            if await wait_raw(fd, 1, at) != 0:
+                return Err(TimedOut)
         else:
             return Err(to_error(r, msg))
     return Ok(total)
@@ -182,12 +225,12 @@ struct TlsStream:
     fd: int
 
 ## @internal
-async fn tls_wait(fd: int, r: int):
-    await wait_raw(fd, r - 10)   # 10 = wants read -> ev 0, 11 = wants write -> ev 1
+async fn tls_wait(fd: int, r: int, at: int) -> int:
+    return await wait_raw(fd, r - 10, at)   # 10 = wants read -> ev 0, 11 = wants write -> ev 1
 
 ## @internal
-async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int) -> Result[TlsStream, Error]:
-    match await connect_addr(addr):
+async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int, at: int) -> Result[TlsStream, Error]:
+    match await connect_addr(addr, at):
         Err(e) =>
             return Err(e)
         Ok(s) =>
@@ -198,7 +241,9 @@ async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int)
                 if r == 0:
                     return Ok(TlsStream(fd=s.fd))
                 if r == 10 or r == 11:
-                    await tls_wait(s.fd, r)
+                    if await tls_wait(s.fd, r, at) != 0:
+                        tls_close_raw(s.fd)
+                        return Err(TimedOut)
                     r = 0
             tls_close_raw(s.fd)
             return Err(to_error(r, msg))
@@ -207,14 +252,18 @@ async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int)
 ## Kết nối TCP tới `addr` rồi bắt tay TLS với SNI `server_name`. Chứng chỉ máy chủ phải thuộc chuỗi tin cậy của hệ
 ## điều hành VÀ khớp `server_name`, nếu không trả `Err(Tls(..))` và chưa gửi byte dữ liệu nào.
 fn tls_connect(addr: str, server_name: str) -> task.Task[Result[TlsStream, Error]]:
-    return tls_connect_addr(addr, server_name, "", 0)
+    return tls_connect_addr(addr, server_name, "", 0, never())
+
+## Như `tls_connect` nhưng phân giải tên, kết nối và bắt tay phải xong trong `ms` mili giây.
+fn tls_connect_timeout(addr: str, server_name: str, ms: int) -> task.Task[Result[TlsStream, Error]]:
+    return tls_connect_addr(addr, server_name, "", 0, deadline(ms))
 
 ## Như `tls_connect` nhưng chỉ tin các chứng chỉ CA trong chuỗi PEM `ca_pem` (thay cho kho của hệ điều hành); vẫn kiểm tra tên.
 fn tls_connect_ca(addr: str, server_name: str, ca_pem: str) -> task.Task[Result[TlsStream, Error]]:
-    return tls_connect_addr(addr, server_name, ca_pem, 1)
+    return tls_connect_addr(addr, server_name, ca_pem, 1, never())
 
 ## @internal
-async fn tls_read_fd(fd: int, max: int) -> Result[str, Error]:
+async fn tls_read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
     while true:
         var out = ""
         var msg = ""
@@ -223,11 +272,12 @@ async fn tls_read_fd(fd: int, max: int) -> Result[str, Error]:
             return Ok(out)
         if r != 10 and r != 11:
             return Err(to_error(r, msg))
-        await tls_wait(fd, r)
+        if await tls_wait(fd, r, at) != 0:
+            return Err(TimedOut)
     return Err(Closed)
 
 ## @internal
-async fn tls_write_fd(fd: int, data: str) -> Result[int, Error]:
+async fn tls_write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
     var off = 0
     let total = data.len()
     while off < total:
@@ -237,7 +287,8 @@ async fn tls_write_fd(fd: int, data: str) -> Result[int, Error]:
         if r == 0:
             off += n
         elif r == 10 or r == 11:
-            await tls_wait(fd, r)
+            if await tls_wait(fd, r, at) != 0:
+                return Err(TimedOut)
         else:
             return Err(to_error(r, msg))
     while true:
@@ -247,7 +298,8 @@ async fn tls_write_fd(fd: int, data: str) -> Result[int, Error]:
             break
         if r != 11:
             return Err(to_error(r, msg))
-        await tls_wait(fd, r)
+        if await tls_wait(fd, r, at) != 0:
+            return Err(TimedOut)
     return Ok(total)
 
 impl Listener:
@@ -259,7 +311,11 @@ impl Listener:
 
     ## Đợi kết nối kế tiếp.
     fn accept(self) -> task.Task[Result[Stream, Error]]:
-        return accept_fd(self.fd)
+        return accept_fd(self.fd, never())
+
+    ## Như `accept` nhưng đợi tối đa `ms` mili giây.
+    fn accept_timeout(self, ms: int) -> task.Task[Result[Stream, Error]]:
+        return accept_fd(self.fd, deadline(ms))
 
     ## Ngừng nghe và đóng socket; không dùng lại `l` sau đó.
     fn close(self):
@@ -268,11 +324,19 @@ impl Listener:
 impl Stream:
     ## Đọc tối đa `max` byte; `""` = bên kia đã đóng (EOF).
     fn read(self, max: int) -> task.Task[Result[str, Error]]:
-        return read_fd(self.fd, max)
+        return read_fd(self.fd, max, never())
+
+    ## Như `read` nhưng đợi tối đa `ms` mili giây.
+    fn read_timeout(self, max: int, ms: int) -> task.Task[Result[str, Error]]:
+        return read_fd(self.fd, max, deadline(ms))
 
     ## Ghi hết `data`; trả số byte đã ghi.
     fn write(self, data: str) -> task.Task[Result[int, Error]]:
-        return write_fd(self.fd, data)
+        return write_fd(self.fd, data, never())
+
+    ## Như `write` nhưng phải ghi hết trong `ms` mili giây; khi `TimedOut` thì một phần `data` có thể đã được gửi.
+    fn write_timeout(self, data: str, ms: int) -> task.Task[Result[int, Error]]:
+        return write_fd(self.fd, data, deadline(ms))
 
     ## Đóng kết nối; bên kia đọc được `""` (EOF). Không dùng lại `s` sau đó.
     fn close(self):
@@ -281,11 +345,19 @@ impl Stream:
 impl TlsStream:
     ## Đọc tối đa `max` byte đã giải mã; `""` = bên kia đã đóng (EOF). Như `Stream.read`.
     fn read(self, max: int) -> task.Task[Result[str, Error]]:
-        return tls_read_fd(self.fd, max)
+        return tls_read_fd(self.fd, max, never())
+
+    ## Như `read` nhưng đợi tối đa `ms` mili giây.
+    fn read_timeout(self, max: int, ms: int) -> task.Task[Result[str, Error]]:
+        return tls_read_fd(self.fd, max, deadline(ms))
 
     ## Mã hóa và gửi hết `data`; trả số byte đã ghi.
     fn write(self, data: str) -> task.Task[Result[int, Error]]:
-        return tls_write_fd(self.fd, data)
+        return tls_write_fd(self.fd, data, never())
+
+    ## Như `write` nhưng phải ghi hết trong `ms` mili giây; khi `TimedOut` thì một phần `data` có thể đã được gửi.
+    fn write_timeout(self, data: str, ms: int) -> task.Task[Result[int, Error]]:
+        return tls_write_fd(self.fd, data, deadline(ms))
 
     ## Gửi close_notify (cố gắng hết sức) rồi đóng kết nối. Không dùng lại `s` sau đó.
     fn close(self):
