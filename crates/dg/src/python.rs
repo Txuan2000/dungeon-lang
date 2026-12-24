@@ -1,7 +1,7 @@
 use crate::cdeps::{CEnv, Manifest};
-use crate::Target;
+use crate::{toolchain, Target};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const PROBE: &str = r#"
 import ctypes, os, site, sys, sysconfig
@@ -51,7 +51,7 @@ pub fn setup(env: &mut CEnv, m: &Manifest, target: &Target, src: &Path) -> Resul
                 .into(),
         );
     }
-    let out = Command::new(name)
+    let out = toolchain::host_tool(name)
         .args(["-I", "-c", PROBE])
         .stdin(Stdio::null())
         .output()

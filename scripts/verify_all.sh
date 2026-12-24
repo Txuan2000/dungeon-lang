@@ -62,6 +62,7 @@ add() { names+=("$1"); where+=("$2"); isfast+=("$3"); cmds+=("$4"); }
 
 add fmt          host  1 'cargo fmt --all --check'
 add clippy       host  1 'cargo clippy --workspace --all-targets -- -D warnings'
+add host-access  host  1 'bash scripts/check_host_access.sh'
 add build        host  1 'cargo build -p dg'
 add cargo-test   host  0 'cargo test --workspace --no-fail-fast -- --nocapture'
 add run-all      host  1 'bash tests/run_all.sh "$DG_BIN"'

@@ -2027,6 +2027,10 @@ pub fn run_test(path: &Path, index: usize) -> Result<(bool, String), String> {
     Ok((out.status.success(), err))
 }
 
+pub fn host_tool(name: &str) -> Command {
+    Command::new(name)
+}
+
 fn leave_ctrl_c_to_child() {
     #[cfg(windows)]
     {

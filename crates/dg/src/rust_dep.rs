@@ -78,7 +78,7 @@ pub fn write_header(m: &Manifest, root: &Path, dep: &CDep, dir: &Path) -> Result
     }
     let out = header_dir(root, dep);
     fs::create_dir_all(&out).map_err(|e| format!("không tạo được {}: {e}", out.display()))?;
-    let mut cmd = Command::new("cbindgen");
+    let mut cmd = toolchain::host_tool("cbindgen");
     cmd.args(["--lang", "c", "--output"])
         .arg(out.join(&name))
         .current_dir(dir);
@@ -98,7 +98,7 @@ pub fn staticlib(r: &Resolved, target: &Target, release: bool) -> Result<PathBuf
                 dep.name
             )
         })?;
-    let mut cmd = Command::new("cargo");
+    let mut cmd = toolchain::host_tool("cargo");
     cmd.args(["rustc", "--lib", "--crate-type", "staticlib", "--locked"])
         .args(["--quiet", "--message-format", "json-render-diagnostics"])
         .args(["--target", triple, "--target-dir"])
