@@ -63,7 +63,7 @@ fn check_shape(src: &str) {
 #[test]
 fn small_snapshot() {
     let b = gen(SMALL, "small.h");
-    assert_eq!(b.dng_src, include_str!("fixtures/small.expected.dng"));
+    assert_eq!(b.dng_src, include_str!("fixtures/small.expected.dg"));
     check_shape(&b.dng_src);
     let interesting: Vec<String> = b
         .skipped

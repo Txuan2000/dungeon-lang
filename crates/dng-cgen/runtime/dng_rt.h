@@ -1013,7 +1013,7 @@ __declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int, unsigned l
 
 static void dng_set_owned(dng_str* dst, dng_sb* sb) { dng_drop_str(dst); *dst = dng_sb_finish(sb); }
 
-/* std/fs.dng `read_file_raw`: 0 ok, 1 not found, 2 io error. `path` is borrowed. */
+/* std/fs.dg `read_file_raw`: 0 ok, 1 not found, 2 io error. `path` is borrowed. */
 static int64_t dng_fs_read_file(dng_str path, dng_str* out, dng_str* err) {
     dng_sb msg = { NULL, 0, 0 };
     char* cpath = (char*)dng_alloc((size_t)path.len + 1);
@@ -2138,7 +2138,7 @@ static void dng_os_random(void* buf, size_t n) {
 
 static uint64_t dng_os_u64(void) { uint64_t v; dng_os_random(&v, sizeof v); return v; }
 
-/* std/random.dng `secure_bytes`: fills the (empty) list[u8] `l` with n OS-random bytes (n <= 0: stays empty). */
+/* std/random.dg `secure_bytes`: fills the (empty) list[u8] `l` with n OS-random bytes (n <= 0: stays empty). */
 static void dng_random_fill(void* l, int64_t n) {
     struct { uint8_t* data; int64_t len, cap; }* b = (void*)l; /* layout of every dng list */
     if (n <= 0) return;
@@ -2147,7 +2147,7 @@ static void dng_random_fill(void* l, int64_t n) {
     dng_os_random(b->data, (size_t)n);
 }
 
-/* std/random.dng `secure_int`: uniform in [lo, hi]. */
+/* std/random.dg `secure_int`: uniform in [lo, hi]. */
 static int64_t dng_random_secure_int(int64_t lo, int64_t hi) {
     if (lo > hi) dng_panic_cstr("secure_int: lo > hi");
     uint64_t r;
@@ -2170,7 +2170,7 @@ static int64_t dng_rng_int(int64_t* state, int64_t lo, int64_t hi) {
 }
 static double dng_rng_float(int64_t* state) { return (double)(dng_splitmix64(state) >> 11) * (1.0 / 9007199254740992.0); }
 
-/* std/crypto.dng `constant_time_eq`: no early exit; length difference folded into the result. */
+/* std/crypto.dg `constant_time_eq`: no early exit; length difference folded into the result. */
 static bool dng_crypto_constant_time_eq(dng_str a, dng_str b) {
     int64_t n = a.len > b.len ? a.len : b.len;
     volatile uint64_t diff = /* volatile: keep the loop branch-free at -O3 */ (uint64_t)(a.len ^ b.len);
@@ -2182,7 +2182,7 @@ static bool dng_crypto_constant_time_eq(dng_str a, dng_str b) {
     return diff == 0;
 }
 
-/* ---- str/list/math builtins (std/prelude.dng `__str_*`, std/math.dng) ---- */
+/* ---- str/list/math builtins (std/prelude.dg `__str_*`, std/math.dg) ---- */
 #include <math.h>
 
 /* First byte index >= from where `needle` occurs in `s`, or -1. */
@@ -2288,7 +2288,7 @@ static int dng_rt_exit(void) {
 /* ================================================================ generated code */
 
 /* ================================================================ std.io/os/fs/path/time */
-/* std/{io,os,fs,time}.dng. Return codes of the fs functions: 0 ok, 1 not found, 2 other error (message in `err`).
+/* std/{io,os,fs,time}.dg. Return codes of the fs functions: 0 ok, 1 not found, 2 other error (message in `err`).
    Windows: paths/args/env are UTF-8 on the Dungeon side and UTF-16 for the OS. (std.path is pure Dungeon.) */
 #ifdef _WIN32
 #include <io.h>
@@ -2623,7 +2623,7 @@ static int64_t dng_fs_rename(dng_str from, dng_str to, dng_str* err) {
     return r == 0 ? 0 : dng_fs_fail(from, e ? e : EIO, err);
 }
 
-/* std/io.dng. read_line: 1 = a line (without "\n" / "\r\n") in `out`, 0 = EOF. */
+/* std/io.dg. read_line: 1 = a line (without "\n" / "\r\n") in `out`, 0 = EOF. */
 static int64_t dng_io_read_line(dng_str* out) {
     dng_sb sb = { NULL, 0, 0 };
     int c;
@@ -2664,7 +2664,7 @@ static void dng_io_eprint(dng_str s) {
     fflush(stderr);
 }
 
-/* std/os.dng. args: user arguments only (without the program name); `out` (list[str]) must be empty. */
+/* std/os.dg. args: user arguments only (without the program name); `out` (list[str]) must be empty. */
 static void dng_os_args(dng_list_str* out) {
 #if defined(_WIN32)
     const wchar_t* p = GetCommandLineW();
@@ -2783,7 +2783,7 @@ static void dng_os_arch(dng_str* out) {
 #endif
 }
 
-/* std/time.dng */
+/* std/time.dg */
 #ifdef __wasi__
 static int64_t dng_wasi_ms(__wasi_clockid_t id) {
     __wasi_timestamp_t t = 0;
@@ -2874,7 +2874,7 @@ static void dng_os_exe_path(dng_str* out) {
 #endif
 }
 
-/* std/process.dng `run_raw`. `args` = every argument followed by a NUL byte (so [] and [""] differ).
+/* std/process.dg `run_raw`. `args` = every argument followed by a NUL byte (so [] and [""] differ).
    timeout_ms < 0: none. Returns 0 ok (`code`, `out`, `err` set), 1 not found, 2 permission denied,
    3 timed out (child killed), 4 other; 1/2/4 put a message in `msg`. No shell is involved; stdin is empty.
    Captured output that is not UTF-8 gets U+FFFD for each bad sequence (like Node's Buffer.toString). */
@@ -3216,7 +3216,7 @@ static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64
 #endif
 
 /* ---------------------------------------------------------------- std.net (TCP, non-blocking, DNG_NET) */
-/* Every socket is non-blocking. The Dungeon side (std/net.dng) loops: try the operation, and on
+/* Every socket is non-blocking. The Dungeon side (std/net.dg) loops: try the operation, and on
    "not ready" (10) await `dng_net_wait(fd, ev)`, a future the event loop completes when `poll` /
    an AFD poll on an IOCP (Windows) reports the fd ready (see dng_run_loop). Error kinds (return codes): 1 refused, 2 address in use,
    3 closed / reset, 4 timed out, 5 other (message in `msg`), 10 not ready. Sockets are plain OS handles:

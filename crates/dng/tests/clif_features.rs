@@ -111,8 +111,8 @@ fn main():
         "    print(f\"{t == t}\") if false else print(\"done\")\n",
         "    print(\"done\")\n",
     );
-    std::fs::write(dir.join("clo.dng"), src).unwrap();
-    let (out, err, code) = same(&dir, &["run", "clo.dng"], "closures");
+    std::fs::write(dir.join("clo.dg"), src).unwrap();
+    let (out, err, code) = same(&dir, &["run", "clo.dg"], "closures");
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("done"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -146,7 +146,7 @@ fn cb_project(name: &str, main: &str) -> PathBuf {
     std::fs::write(d.join("dng.toml"), CB_TOML).unwrap();
     std::fs::write(d.join("csrc/cb.h"), CB_H).unwrap();
     std::fs::write(d.join("csrc/cb.c"), CB_C).unwrap();
-    std::fs::write(d.join("src/main.dng"), main).unwrap();
+    std::fs::write(d.join("src/main.dg"), main).unwrap();
     d
 }
 
@@ -230,7 +230,7 @@ fn test_mode() {
     }
     for (name, code) in [("pass", 0), ("mixed", 1)] {
         // relative to the repo root (the cwd of `same`): panic locations print the path as given
-        let f = format!("tests/test_cmd/{name}.dng");
+        let f = format!("tests/test_cmd/{name}.dg");
         let (out, err, c) = same(&root(), &["test", &f], name);
         assert_eq!(c, Some(code), "{name}: {err}");
         let want = std::fs::read_to_string(root().join(format!("tests/test_cmd/{name}.expected")))
@@ -241,14 +241,14 @@ fn test_mode() {
     // a filter and a panic with a message in a test
     let dir = scratch("tm");
     std::fs::write(
-        dir.join("t.dng"),
+        dir.join("t.dg"),
         "@test\nfn a_ok():\n    assert(true)\n\n@test\nfn b_div():\n    let z = 0\n    print(10 / z)\n",
     )
     .unwrap();
-    let (out, err, c) = same(&dir, &["test", "t.dng"], "test with a panic");
+    let (out, err, c) = same(&dir, &["test", "t.dg"], "test with a panic");
     assert_eq!(c, Some(1), "{err}");
     assert!(out.contains("panic: chia cho 0"), "{out}");
-    let (out, _, c) = same(&dir, &["test", "t.dng", "a_"], "test filter");
+    let (out, _, c) = same(&dir, &["test", "t.dg", "a_"], "test filter");
     assert_eq!(c, Some(0));
     assert!(out.contains("1 đạt, 0 lỗi"), "{out}");
     let _ = std::fs::remove_dir_all(dir);
@@ -266,8 +266,8 @@ fn large_stack_frame() {
     for i in 0..1500 {
         src += &format!("    let v{i}: i64 = {i}\n    print(\"n\", v{i} * 2)\n");
     }
-    std::fs::write(dir.join("big.dng"), src).unwrap();
-    let (out, err, code) = same(&dir, &["run", "big.dng"], "large frame");
+    std::fs::write(dir.join("big.dg"), src).unwrap();
+    let (out, err, code) = same(&dir, &["run", "big.dg"], "large frame");
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(out.lines().count(), 1500);
     let _ = std::fs::remove_dir_all(dir);
@@ -352,9 +352,9 @@ fn owning_callback_stays_on_c() {
     }
     let dir = scratch("cbown");
     let src = "import c \"stdlib.h\"\n\n@safe\nfn by_value(a: ptr[u8], b: ptr[u8]) -> i32:\n    let tag = f\"owned heap string, long enough {1 + 1}\"\n    unsafe:\n        let x = a.cast[i32]().read()\n        if x == 9:\n            panic(f\"boom {tag}\")\n    return 0\n\n@safe\nfn sort_i32(xs: inout list[i32]):\n    unsafe:\n        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, by_value)\n\nfn main():\n    var xs: list[i32] = [5, 3, 9, 1, 7]\n    sort_i32(xs)\n";
-    std::fs::write(dir.join("o.dng"), src).unwrap();
-    let c = dng(&dir, &["run", "o.dng"], &["--backend", "c"]);
-    let k = dng(&dir, &["run", "o.dng"], &["--backend", "clif"]);
+    std::fs::write(dir.join("o.dg"), src).unwrap();
+    let c = dng(&dir, &["run", "o.dg"], &["--backend", "c"]);
+    let k = dng(&dir, &["run", "o.dg"], &["--backend", "clif"]);
     if c.2 == Some(1) {
         // the frontend rejected my guess of the syntax: fail loudly
         panic!("{}", c.1);

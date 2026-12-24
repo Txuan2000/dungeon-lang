@@ -731,7 +731,7 @@ impl<'g> Cx<'g> {
                     .get(&format!("{prefix}{m}"))
                     .filter(|_| !prefix.is_empty())
                 {
-                    // written in Dungeon (std/prelude.dng): `__str_m(s, ..)` is shown as `str.m(..)`
+                    // written in Dungeon (std/prelude.dg): `__str_m(s, ..)` is shown as `str.m(..)`
                     let fd = &g.fns[*f];
                     let params: Vec<String> = fd.params[1..]
                         .iter()
@@ -4716,7 +4716,7 @@ impl<'g> Cx<'g> {
                 return Ty::Err;
             }
         }
-        // str/list methods written in Dungeon (std/prelude.dng: `__str_<m>`, `__list_<m>`)
+        // str/list methods written in Dungeon (std/prelude.dg: `__str_<m>`, `__list_<m>`)
         if self.builtin_sig(&rs, m).is_none() {
             let pre = match &rs {
                 Ty::Str => "__str_",

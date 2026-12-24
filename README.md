@@ -22,7 +22,7 @@ fn main():
 # In ra 100 dòng kết quả.
 ```
 
-Ví dụ này lấy từ `examples/02_fizzbuzz.dng`. Muốn học cả ngôn ngữ từ đầu (cài đặt, hello world, kiểu, `match`,
+Ví dụ này lấy từ `examples/02_fizzbuzz.dg`. Muốn học cả ngôn ngữ từ đầu (cài đặt, hello world, kiểu, `match`,
 `Option`/`Result`, closure, ownership, module, file/JSON, thread, `@test`, FFI C, Python, cross-compile), đọc
 [Học Dungeon trong 30 phút](docs/hoc-dungeon/README.md); mọi chương trình trong đó nằm ở `examples/hoc/` và được test.
 
@@ -56,26 +56,26 @@ Lần chạy đầu tiên, `dng` tải Zig `0.17.1` vào `~/.dng/toolchain/zig-0
 
 | Lệnh / cờ | Mục đích | Trạng thái |
 | --- | --- | --- |
-| `dng run [file.dng] [-- tham số...]` | Biên dịch debug và chạy; không có file thì tìm `dng.toml` gần nhất đi lên | Có |
-| `dng run --target js [file.dng]` | Sinh JavaScript rồi chạy bằng `node` | Có |
-| `dng build [file.dng] [--release] [--target X] [-o out]` | Biên dịch executable (hoặc `--python` cho `.pyd`/`.so`); `--release` dùng `-O3` | Có |
-| `dng check [file.dng] [--target X]` | Chỉ kiểm tra lỗi; không cần tải Zig | Có |
-| `dng emit-c [file.dng] [--release] [--target X]` | In mã C11 sinh ra | Có |
-| `dng new <tên>` | Tạo project với `dng.toml` và `src/main.dng` | Có |
+| `dng run [file.dg] [-- tham số...]` | Biên dịch debug và chạy; không có file thì tìm `dng.toml` gần nhất đi lên | Có |
+| `dng run --target js [file.dg]` | Sinh JavaScript rồi chạy bằng `node` | Có |
+| `dng build [file.dg] [--release] [--target X] [-o out]` | Biên dịch executable (hoặc `--python` cho `.pyd`/`.so`); `--release` dùng `-O3` | Có |
+| `dng check [file.dg] [--target X]` | Chỉ kiểm tra lỗi; không cần tải Zig | Có |
+| `dng emit-c [file.dg] [--release] [--target X]` | In mã C11 sinh ra | Có |
+| `dng new <tên>` | Tạo project với `dng.toml` và `src/main.dg` | Có |
 | `dng targets` | Liệt kê 11 target cross-compile | Có |
 | `dng --version` / `dng version` | In phiên bản `dng` và Zig ghim | Có |
 | `dng toolchain install` | Cài/chạy xác thực Zig ghim | Có, lệnh nội bộ |
 | `dng toolchain cc <file.c> [--release] [--target X] [-o out]` | Biên dịch file C bằng Zig ghim | Có, lệnh nội bộ |
 | `dng fmt [--check] [file\|thư mục...]` | Định dạng mã nguồn chuẩn | Có |
-| `dng doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dng` (mặc định vào `dng-doc/`) | Có |
-| `dng test [file.dng] [lọc]` | Chạy các hàm `@test` | Có |
+| `dng doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dg` (mặc định vào `dng-doc/`) | Có |
+| `dng test [file.dg] [lọc]` | Chạy các hàm `@test` | Có |
 | `dng add <gói\|raylib\|sqlite>` | Thêm C dep có sẵn hoặc gói `@chủ/tên` từ registry | Có |
 | `dng update [@chủ/tên]` | Giải lại phiên bản registry và cập nhật `dng.lock` | Có |
 | `dng audit` | Kiểm tra lỗ hổng từ `dng.lock` | Có |
 | `dng lsp` | Language server cho editor qua stdio | Có |
 | `dng self-update [--check]` | Cập nhật `dng` kèm kiểm tra checksum + chữ ký Ed25519 | Có |
 
-`dng run --target X` không được hỗ trợ; dùng `dng build --target X` rồi chạy binary cho target đó. Không có file `.dng` được truyền, CLI tìm `dng.toml` và `src/main.dng`.
+`dng run --target X` không được hỗ trợ; dùng `dng build --target X` rồi chạy binary cho target đó. Không có file `.dg` được truyền, CLI tìm `dng.toml` và `src/main.dg`.
 
 ## Trạng thái theo lộ trình
 
@@ -85,7 +85,7 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 
 | Giai đoạn | Đã chạy được | Chưa làm |
 | --- | --- | --- |
-| 1 — Lõi ngôn ngữ | ✅ **Hoàn thành. Mốc: `dng run fizzbuzz.dng`.** Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, biểu thức `a if cond else b`, `while`, `for`, `pass`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng lồng, chuỗi `"""` và chuỗi thô `r"..."`, panic khi tràn số / vượt biên / khóa vắng | Xuống dòng trong `{...}` của f-string |
+| 1 — Lõi ngôn ngữ | ✅ **Hoàn thành. Mốc: `dng run fizzbuzz.dg`.** Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, biểu thức `a if cond else b`, `while`, `for`, `pass`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng lồng, chuỗi `"""` và chuỗi thô `r"..."`, panic khi tràn số / vượt biên / khóa vắng | Xuống dòng trong `{...}` của f-string |
 | 2 — Hệ kiểu | ✅ **Hoàn thành. Mốc: báo lỗi dùng biến sau khi move.** Suy luận kiểu cục bộ, generic (đơn hình hóa) + tham số kiểu tường minh `f[int]()`, `trait`/`impl` + method mặc định + tham số kiểu, `impl Stack[T]:`, `Option`/`Result`/`?`, `inout`/`owned`, độc quyền & đóng băng, `ref struct`, `-> ref T`, `@unchecked`, `when`, closure thoát | `Rc[T]`/`Arc[T]` |
 | 3 — FFI C | ✅ **Hoàn thành. Mốc: `examples/raylib_game` build được trên Windows.** `import c "x.h"` qua `zig translate-c`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dng.lock`, `ptr[T]` + `p.cast[U]()`, callback C, varargs, union, mảng cố định `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dng bindgen` | Bảng raylib cho macOS; test chạy GUI raylib là opt-in |
 | 4 — Toolchain một binary | ✅ **Đạt mốc thu hẹp** (`dng` tĩnh trong `FROM scratch` cho linux-x64/arm64). Đủ CLI (`run`/`build`/`check`/`emit-c`/`new`/`targets`/`test`/`fmt`/`doc`/`self-update`), debug mặc định dùng Cranelift + linker ELF/PE tự viết cho `windows-x64`/`linux-x64`, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile 11 target | N1 chưa trọn: vẫn cần Zig cho helper C, LLVM/CRT và các target ngoài x64 |
@@ -109,8 +109,8 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 - `crates/dng-cbind/` & `crates/dng-fmt/`: sinh binding C (`import c`) và `dng fmt`.
 - `crates/dng/`: CLI, LSP, package manager, công cụ tải và chạy Zig.
 - `docs/`: đặc tả và tài liệu hỗ trợ, gồm `docs/dungeon-ai-harness/`.
-- `examples/`: các chương trình `.dng` mẫu.
-- `tests/`: fixture `.dng`, file `.out`, test panic/lỗi và `run_all.sh`.
+- `examples/`: các chương trình `.dg` mẫu.
+- `tests/`: fixture `.dg`, file `.out`, test panic/lỗi và `run_all.sh`.
 - `fuzz/`: standalone project `cargo-fuzz`.
 - `editors/vscode/`: extension VS Code tối thiểu không dùng TypeScript/runtime.
 - `scripts/`: script kiểm tra truy cập host và tính reproducible.

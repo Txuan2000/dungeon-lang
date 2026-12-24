@@ -909,7 +909,7 @@ __declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int, unsigned l
 
 static void dng_set_owned(dng_str* dst, dng_sb* sb) { dng_drop_str(dst); *dst = dng_sb_finish(sb); }
 
-/* std/fs.dng `read_file_raw`: 0 ok, 1 not found, 2 io error. `path` is borrowed. */
+/* std/fs.dg `read_file_raw`: 0 ok, 1 not found, 2 io error. `path` is borrowed. */
 static int64_t dng_fs_read_file(dng_str path, dng_str* out, dng_str* err) {
     dng_sb msg = { NULL, 0, 0 };
     char* cpath = (char*)dng_alloc((size_t)path.len + 1);
@@ -1611,7 +1611,7 @@ static void dng_os_random(void* buf, size_t n) {
 
 static uint64_t dng_os_u64(void) { uint64_t v; dng_os_random(&v, sizeof v); return v; }
 
-/* std/random.dng `secure_bytes`: fills the (empty) list[u8] `l` with n OS-random bytes (n <= 0: stays empty). */
+/* std/random.dg `secure_bytes`: fills the (empty) list[u8] `l` with n OS-random bytes (n <= 0: stays empty). */
 static void dng_random_fill(void* l, int64_t n) {
     struct { uint8_t* data; int64_t len, cap; }* b = (void*)l; /* layout of every dng list */
     if (n <= 0) return;
@@ -1620,7 +1620,7 @@ static void dng_random_fill(void* l, int64_t n) {
     dng_os_random(b->data, (size_t)n);
 }
 
-/* std/random.dng `secure_int`: uniform in [lo, hi]. */
+/* std/random.dg `secure_int`: uniform in [lo, hi]. */
 static int64_t dng_random_secure_int(int64_t lo, int64_t hi) {
     if (lo > hi) dng_panic_cstr("secure_int: lo > hi");
     uint64_t r;
@@ -1643,7 +1643,7 @@ static int64_t dng_rng_int(int64_t* state, int64_t lo, int64_t hi) {
 }
 static double dng_rng_float(int64_t* state) { return (double)(dng_splitmix64(state) >> 11) * (1.0 / 9007199254740992.0); }
 
-/* std/crypto.dng `constant_time_eq`: no early exit; length difference folded into the result. */
+/* std/crypto.dg `constant_time_eq`: no early exit; length difference folded into the result. */
 static bool dng_crypto_constant_time_eq(dng_str a, dng_str b) {
     int64_t n = a.len > b.len ? a.len : b.len;
     volatile uint64_t diff = /* volatile: keep the loop branch-free at -O3 */ (uint64_t)(a.len ^ b.len);
@@ -1655,7 +1655,7 @@ static bool dng_crypto_constant_time_eq(dng_str a, dng_str b) {
     return diff == 0;
 }
 
-/* ---- str/list/math builtins (std/prelude.dng `__str_*`, std/math.dng) ---- */
+/* ---- str/list/math builtins (std/prelude.dg `__str_*`, std/math.dg) ---- */
 #include <math.h>
 
 /* First byte index >= from where `needle` occurs in `s`, or -1. */
@@ -1761,7 +1761,7 @@ static int dng_rt_exit(void) {
 /* ================================================================ generated code */
 
 /* ================================================================ std.io/os/fs/path/time */
-/* std/{io,os,fs,time}.dng. Return codes of the fs functions: 0 ok, 1 not found, 2 other error (message in `err`).
+/* std/{io,os,fs,time}.dg. Return codes of the fs functions: 0 ok, 1 not found, 2 other error (message in `err`).
    Windows: paths/args/env are UTF-8 on the Dungeon side and UTF-16 for the OS. (std.path is pure Dungeon.) */
 #ifdef _WIN32
 #include <io.h>
@@ -2036,7 +2036,7 @@ static int64_t dng_fs_rename(dng_str from, dng_str to, dng_str* err) {
     return r == 0 ? 0 : dng_fs_fail(from, e ? e : EIO, err);
 }
 
-/* std/io.dng. read_line: 1 = a line (without "\n" / "\r\n") in `out`, 0 = EOF. */
+/* std/io.dg. read_line: 1 = a line (without "\n" / "\r\n") in `out`, 0 = EOF. */
 static int64_t dng_io_read_line(dng_str* out) {
     dng_sb sb = { NULL, 0, 0 };
     int c;
@@ -2073,7 +2073,7 @@ static void dng_io_eprint(dng_str s) {
     fflush(stderr);
 }
 
-/* std/os.dng. args: user arguments only (without the program name); `out` (list[str]) must be empty. */
+/* std/os.dg. args: user arguments only (without the program name); `out` (list[str]) must be empty. */
 static void dng_os_args(dng_list_str* out) {
 #if defined(_WIN32)
     const wchar_t* p = GetCommandLineW();
@@ -2192,7 +2192,7 @@ static void dng_os_arch(dng_str* out) {
 #endif
 }
 
-/* std/time.dng */
+/* std/time.dg */
 #ifdef __wasi__
 static int64_t dng_wasi_ms(__wasi_clockid_t id) {
     __wasi_timestamp_t t = 0;
@@ -2283,7 +2283,7 @@ static void dng_os_exe_path(dng_str* out) {
 #endif
 }
 
-/* std/process.dng `run_raw`. `args` = every argument followed by a NUL byte (so [] and [""] differ).
+/* std/process.dg `run_raw`. `args` = every argument followed by a NUL byte (so [] and [""] differ).
    timeout_ms < 0: none. Returns 0 ok (`code`, `out`, `err` set), 1 not found, 2 permission denied,
    3 timed out (child killed), 4 other; 1/2/4 put a message in `msg`. No shell is involved; stdin is empty.
    Captured output that is not UTF-8 gets U+FFFD for each bad sequence (like Node's Buffer.toString). */
@@ -2623,7 +2623,7 @@ static int64_t dng_proc_run(dng_str cmd, dng_str args, int64_t timeout_ms, int64
 #endif
 
 /* ---------------------------------------------------------------- std.net (TCP, non-blocking, DNG_NET) */
-/* Every socket is non-blocking. The Dungeon side (std/net.dng) loops: try the operation, and on
+/* Every socket is non-blocking. The Dungeon side (std/net.dg) loops: try the operation, and on
    "not ready" (10) await `dng_net_wait(fd, ev)`, a future the event loop completes when `poll` /
    an AFD poll on an IOCP (Windows) reports the fd ready (see dng_run_loop). Error kinds (return codes): 1 refused, 2 address in use,
    3 closed / reset, 4 timed out, 5 other (message in `msg`), 10 not ready. Sockets are plain OS handles:
@@ -3221,7 +3221,7 @@ static dng_t0_Option_int_ dng_f3___str_find(dng_str* l0_s, dng_str* l1_needle) {
     dng_t0_Option_int_ l9_t = {0};
     dng_t0_Option_int_ l10_ret = {0};
     DNG_BT_ENTER("__str_find");
-    l2_t = (dng_loc_p = "<std>/prelude.dng:29:13", dng_sx_find((*l0_s), (*l1_needle), ((int64_t)0LL)));
+    l2_t = (dng_loc_p = "<std>/prelude.dg:29:13", dng_sx_find((*l0_s), (*l1_needle), ((int64_t)0LL)));
     l3_i = l2_t;
     l4_t = l3_i;
     l5_t = (l4_t < ((int64_t)0LL));
@@ -3269,7 +3269,7 @@ static dng_str dng_f4___str_replace(dng_str* l0_s, dng_str* l1_old, dng_str* l2_
     l4_t = (l3_t == ((int64_t)0LL));
     if (l4_t) {
         l5_t = ((*l0_s)).len;
-        l6_t = dng_str_slice((*l0_s), ((int64_t)0LL), l5_t, "<std>/prelude.dng:37:16");
+        l6_t = dng_str_slice((*l0_s), ((int64_t)0LL), l5_t, "<std>/prelude.dg:37:16");
         l7_ret = l6_t;
         { dng_str dng_rv = l7_ret; DNG_BT_LEAVE(); return dng_rv; }
     }
@@ -3277,7 +3277,7 @@ static dng_str dng_f4___str_replace(dng_str* l0_s, dng_str* l1_old, dng_str* l2_
     l9_pos = ((int64_t)0LL);
     for (;;) {
         l10_t = l9_pos;
-        l11_t = (dng_loc_p = "<std>/prelude.dng:41:17", dng_sx_find((*l0_s), (*l1_old), l10_t));
+        l11_t = (dng_loc_p = "<std>/prelude.dg:41:17", dng_sx_find((*l0_s), (*l1_old), l10_t));
         l12_i = l11_t;
         l13_t = l12_i;
         l14_t = (l13_t < ((int64_t)0LL));
@@ -3286,7 +3286,7 @@ static dng_str dng_f4___str_replace(dng_str* l0_s, dng_str* l1_old, dng_str* l2_
         }
         l15_t = l9_pos;
         l16_t = l12_i;
-        l17_t = dng_str_slice((*l0_s), l15_t, l16_t, "<std>/prelude.dng:44:16");
+        l17_t = dng_str_slice((*l0_s), l15_t, l16_t, "<std>/prelude.dg:44:16");
         l18_t = dng_str_concat(l8_out, l17_t);
         dng_drop_str(&(l8_out));
         l8_out = l18_t;
@@ -3296,12 +3296,12 @@ static dng_str dng_f4___str_replace(dng_str* l0_s, dng_str* l1_old, dng_str* l2_
         l8_out = l19_t;
         l20_t = l12_i;
         l21_t = ((*l1_old)).len;
-        l22_t = dng_add_i64(l20_t, l21_t, "<std>/prelude.dng:46:15");
+        l22_t = dng_add_i64(l20_t, l21_t, "<std>/prelude.dg:46:15");
         l9_pos = l22_t;
     }
     l23_t = l9_pos;
     l24_t = ((*l0_s)).len;
-    l25_t = dng_str_slice((*l0_s), l23_t, l24_t, "<std>/prelude.dng:47:12");
+    l25_t = dng_str_slice((*l0_s), l23_t, l24_t, "<std>/prelude.dg:47:12");
     l26_t = dng_str_concat(l8_out, l25_t);
     dng_drop_str(&(l8_out));
     l8_out = l26_t;
@@ -3323,7 +3323,7 @@ static dng_str dng_f5___str_to_upper(dng_str* l0_s) {
     DNG_BT_ENTER("__str_to_upper");
     l1_out = dng_str_lit("", 0);
     l2_r = (&l1_out);
-    (void)((dng_loc_p = "<std>/prelude.dng:53:5", dng_str_case((*l0_s), true, l2_r)));
+    (void)((dng_loc_p = "<std>/prelude.dg:53:5", dng_str_case((*l0_s), true, l2_r)));
     l3_mv = l1_out;
     l1_out = ((dng_str){0});
     l4_ret = l3_mv;
@@ -3341,7 +3341,7 @@ static dng_str dng_f6___str_to_lower(dng_str* l0_s) {
     DNG_BT_ENTER("__str_to_lower");
     l1_out = dng_str_lit("", 0);
     l2_r = (&l1_out);
-    (void)((dng_loc_p = "<std>/prelude.dng:59:5", dng_str_case((*l0_s), false, l2_r)));
+    (void)((dng_loc_p = "<std>/prelude.dg:59:5", dng_str_case((*l0_s), false, l2_r)));
     l3_mv = l1_out;
     l1_out = ((dng_str){0});
     l4_ret = l3_mv;
@@ -3367,7 +3367,7 @@ static dng_str dng_f7___str_repeat(dng_str* l0_s, int64_t l1_n) {
     l2_t = l1_n;
     l3_t = (l2_t < ((int64_t)0LL));
     if (l3_t) {
-        (void)(dng_panic_str(dng_str_lit("repeat: s\341\273\221 l\341\272\247n \303\242m", 22), "<std>/prelude.dng:65:9"));
+        (void)(dng_panic_str(dng_str_lit("repeat: s\341\273\221 l\341\272\247n \303\242m", 22), "<std>/prelude.dg:65:9"));
     }
     l4_out = dng_str_lit("", 0);
     l5_t = l1_n;
@@ -3380,7 +3380,7 @@ static dng_str dng_f7___str_repeat(dng_str* l0_s, int64_t l1_n) {
             break;
         }
         l9_i = l6_i;
-        l6_i = dng_add_i64(l6_i, ((int64_t)1LL), "<std>/prelude.dng:67:5");
+        l6_i = dng_add_i64(l6_i, ((int64_t)1LL), "<std>/prelude.dg:67:5");
         l10_t = dng_str_concat(l4_out, (*l0_s));
         dng_drop_str(&(l4_out));
         l4_out = l10_t;
@@ -3410,7 +3410,7 @@ static int64_t dng_f8___utf8_len(uint32_t l0_c) {
     int64_t l13_ret = 0;
     DNG_BT_ENTER("__utf8_len");
     l1_t = l0_c;
-    l2_t = ((int64_t)dng_cast_ui((uint64_t)(l1_t), INT64_MAX, "<std>/prelude.dng:73:13"));
+    l2_t = ((int64_t)dng_cast_ui((uint64_t)(l1_t), INT64_MAX, "<std>/prelude.dg:73:13"));
     l3_n = l2_t;
     l4_t = l3_n;
     l5_t = (l4_t < ((int64_t)128LL));
@@ -3482,8 +3482,8 @@ static dng_list_str dng_f9___str_split_whitespace(dng_str* l0_s) {
         } else {
             break;
         }
-        l10_c = l5_t.data[dng_idx(l7_i, l5_t.len, "<std>/prelude.dng:87:5")];
-        l7_i = dng_add_i64(l7_i, ((int64_t)1LL), "<std>/prelude.dng:87:5");
+        l10_c = l5_t.data[dng_idx(l7_i, l5_t.len, "<std>/prelude.dg:87:5")];
+        l7_i = dng_add_i64(l7_i, ((int64_t)1LL), "<std>/prelude.dg:87:5");
         l11_t = l10_c;
         l12_t = dng_char_is_space(l11_t);
         if (l12_t) {
@@ -3493,7 +3493,7 @@ static dng_list_str dng_f9___str_split_whitespace(dng_str* l0_s) {
                 l15_r = (&l2_out);
                 l16_t = l3_start;
                 l17_t = l4_pos;
-                l18_t = dng_str_slice((*l0_s), l16_t, l17_t, "<std>/prelude.dng:90:26");
+                l18_t = dng_str_slice((*l0_s), l16_t, l17_t, "<std>/prelude.dg:90:26");
                 (void)(dng_push_list_str((&(*l15_r)), l18_t));
                 l3_start = ((int64_t)-1LL);
             }
@@ -3506,8 +3506,8 @@ static dng_list_str dng_f9___str_split_whitespace(dng_str* l0_s) {
             }
         }
         l22_t = l10_c;
-        l23_t = (DNG_BT_SITE("<std>/prelude.dng:94:16") dng_f8___utf8_len(l22_t));
-        l4_pos = dng_add_i64(l4_pos, l23_t, "<std>/prelude.dng:94:9");
+        l23_t = (DNG_BT_SITE("<std>/prelude.dg:94:16") dng_f8___utf8_len(l22_t));
+        l4_pos = dng_add_i64(l4_pos, l23_t, "<std>/prelude.dg:94:9");
     }
     dng_drop_list_char(&(l5_t));
     l24_t = l3_start;
@@ -3516,7 +3516,7 @@ static dng_list_str dng_f9___str_split_whitespace(dng_str* l0_s) {
         l26_r = (&l2_out);
         l27_t = l3_start;
         l28_t = l4_pos;
-        l29_t = dng_str_slice((*l0_s), l27_t, l28_t, "<std>/prelude.dng:96:18");
+        l29_t = dng_str_slice((*l0_s), l27_t, l28_t, "<std>/prelude.dg:96:18");
         (void)(dng_push_list_str((&(*l26_r)), l29_t));
     }
     l30_mv = l2_out;
@@ -3540,7 +3540,7 @@ static dng_t1_Option_float_ dng_f10___str_parse_float(dng_str* l0_s) {
     DNG_BT_ENTER("__str_parse_float");
     l1_v = (0e0);
     l2_r = (&l1_v);
-    l3_t = (dng_loc_p = "<std>/prelude.dng:102:8", dng_str_parse_float((*l0_s), l2_r));
+    l3_t = (dng_loc_p = "<std>/prelude.dg:102:8", dng_str_parse_float((*l0_s), l2_r));
     if (l3_t) {
         l4_t = l1_v;
         l5_t = ((dng_t1_Option_float_){.tag = 0u, .u.v0 = {l4_t}});
@@ -3565,7 +3565,7 @@ static int64_t dng_f11___pad_count(dng_str* l0_s, int64_t l1_width) {
     l3_t = dng_str_chars((*l0_s));
     l4_r = (&l3_t);
     l5_t = (&(*l4_r))->len;
-    l6_t = dng_sub_i64(l2_t, l5_t, "<std>/prelude.dng:108:12");
+    l6_t = dng_sub_i64(l2_t, l5_t, "<std>/prelude.dg:108:12");
     l7_ret = l6_t;
     dng_drop_list_char(&(l3_t));
     { int64_t dng_rv = l7_ret; DNG_BT_LEAVE(); return dng_rv; }
@@ -3588,7 +3588,7 @@ static dng_str dng_f12___str_pad_left(dng_str* l0_s, int64_t l1_width, uint32_t 
     DNG_BT_ENTER("__str_pad_left");
     l3_out = dng_str_lit("", 0);
     l4_t = l1_width;
-    l5_t = (DNG_BT_SITE("<std>/prelude.dng:113:20") dng_f11___pad_count(l0_s, l4_t));
+    l5_t = (DNG_BT_SITE("<std>/prelude.dg:113:20") dng_f11___pad_count(l0_s, l4_t));
     l6_i = ((int64_t)0LL);
     l7_end = l5_t;
     for (;;) {
@@ -3598,7 +3598,7 @@ static dng_str dng_f12___str_pad_left(dng_str* l0_s, int64_t l1_width, uint32_t 
             break;
         }
         l9_i = l6_i;
-        l6_i = dng_add_i64(l6_i, ((int64_t)1LL), "<std>/prelude.dng:113:5");
+        l6_i = dng_add_i64(l6_i, ((int64_t)1LL), "<std>/prelude.dg:113:5");
         l10_t = l2_fill;
         { dng_sb dng_tmp1 = {0}; dng_sb_char(&dng_tmp1, l10_t); l11_t = dng_sb_finish(&dng_tmp1); }
         l12_t = dng_str_concat(l3_out, l11_t);
@@ -3631,10 +3631,10 @@ static dng_str dng_f13___str_pad_right(dng_str* l0_s, int64_t l1_width, uint32_t
     dng_str l16_ret = {0};
     DNG_BT_ENTER("__str_pad_right");
     l3_t = ((*l0_s)).len;
-    l4_t = dng_str_slice((*l0_s), ((int64_t)0LL), l3_t, "<std>/prelude.dng:119:15");
+    l4_t = dng_str_slice((*l0_s), ((int64_t)0LL), l3_t, "<std>/prelude.dg:119:15");
     l5_out = l4_t;
     l6_t = l1_width;
-    l7_t = (DNG_BT_SITE("<std>/prelude.dng:120:20") dng_f11___pad_count(l0_s, l6_t));
+    l7_t = (DNG_BT_SITE("<std>/prelude.dg:120:20") dng_f11___pad_count(l0_s, l6_t));
     l8_i = ((int64_t)0LL);
     l9_end = l7_t;
     for (;;) {
@@ -3644,7 +3644,7 @@ static dng_str dng_f13___str_pad_right(dng_str* l0_s, int64_t l1_width, uint32_t
             break;
         }
         l11_i = l8_i;
-        l8_i = dng_add_i64(l8_i, ((int64_t)1LL), "<std>/prelude.dng:120:5");
+        l8_i = dng_add_i64(l8_i, ((int64_t)1LL), "<std>/prelude.dg:120:5");
         l12_t = l2_fill;
         { dng_sb dng_tmp1 = {0}; dng_sb_char(&dng_tmp1, l12_t); l13_t = dng_sb_finish(&dng_tmp1); }
         l14_t = dng_str_concat(l5_out, l13_t);
@@ -3687,8 +3687,8 @@ static dng_str dng_f14___list_join(dng_list_str* l0_xs, dng_str* l1_sep) {
         } else {
             break;
         }
-        l8_x = (&(*l0_xs).data[dng_idx(l5_i, (*l0_xs).len, "<std>/prelude.dng:128:5")]);
-        l5_i = dng_add_i64(l5_i, ((int64_t)1LL), "<std>/prelude.dng:128:5");
+        l8_x = (&(*l0_xs).data[dng_idx(l5_i, (*l0_xs).len, "<std>/prelude.dg:128:5")]);
+        l5_i = dng_add_i64(l5_i, ((int64_t)1LL), "<std>/prelude.dg:128:5");
         l9_t = l3_first;
         l10_t = (!l9_t);
         if (l10_t) {
@@ -3914,14 +3914,14 @@ static dng_t5_Result_net_Listener__net_Error_ dng_f27_net_listen(dng_str* l0_add
     l2_msg = dng_str_lit("", 0);
     l3_r = (&l1_fd);
     l4_r = (&l2_msg);
-    l5_t = (dng_loc_p = "<std>/net.dng:85:13", dng_net_listen((*l0_addr), l3_r, l4_r));
+    l5_t = (dng_loc_p = "<std>/net.dg:85:13", dng_net_listen((*l0_addr), l3_r, l4_r));
     l6_r = l5_t;
     l7_t = l6_r;
     l8_t = (l7_t != ((int64_t)0LL));
     if (l8_t) {
         l9_t = l6_r;
         l10_r = (&l2_msg);
-        l11_t = (DNG_BT_SITE("<std>/net.dng:87:20") dng_f26_net_to_error(l9_t, l10_r));
+        l11_t = (DNG_BT_SITE("<std>/net.dg:87:20") dng_f26_net_to_error(l9_t, l10_r));
         l12_t = ((dng_t5_Result_net_Listener__net_Error_){.tag = 1u, .u.v1 = {l11_t}});
         l13_ret = l12_t;
         dng_drop_str(&(l2_msg));
@@ -4104,7 +4104,7 @@ static dng_chan* dng_f30_net_connect(dng_str* l0_addr) {
     dng_chan* l3_ret = 0;
     DNG_BT_ENTER("net.connect");
     l1_t = dng_clone_str(&((*l0_addr)));
-    l2_t = (DNG_BT_SITE("<std>/net.dng:119:12") dng_f29_net_connect_addr(l1_t));
+    l2_t = (DNG_BT_SITE("<std>/net.dg:119:12") dng_f29_net_connect_addr(l1_t));
     l3_ret = l2_t;
     { dng_chan* dng_rv = l3_ret; DNG_BT_LEAVE(); return dng_rv; }
     dng_panic_cstr("unreachable");
@@ -4317,7 +4317,7 @@ static dng_str dng_f34_net_Listener_local_addr(dng_t6_net_Listener* l0_self) {
     l1_out = dng_str_lit("", 0);
     l2_t = (*l0_self).f0;
     l3_r = (&l1_out);
-    (void)((dng_loc_p = "<std>/net.dng:154:9", dng_net_local_addr(l2_t, l3_r)));
+    (void)((dng_loc_p = "<std>/net.dg:154:9", dng_net_local_addr(l2_t, l3_r)));
     l4_mv = l1_out;
     l1_out = ((dng_str){0});
     l5_ret = l4_mv;
@@ -4333,7 +4333,7 @@ static dng_chan* dng_f35_net_Listener_accept(dng_t6_net_Listener* l0_self) {
     dng_chan* l3_ret = 0;
     DNG_BT_ENTER("net.Listener.accept");
     l1_t = (*l0_self).f0;
-    l2_t = (DNG_BT_SITE("<std>/net.dng:159:16") dng_f28_net_accept_fd(l1_t));
+    l2_t = (DNG_BT_SITE("<std>/net.dg:159:16") dng_f28_net_accept_fd(l1_t));
     l3_ret = l2_t;
     { dng_chan* dng_rv = l3_ret; DNG_BT_LEAVE(); return dng_rv; }
     dng_panic_cstr("unreachable");
@@ -4343,7 +4343,7 @@ static void dng_f36_net_Listener_close(dng_t6_net_Listener* l0_self) {
     int64_t l1_t = 0;
     DNG_BT_ENTER("net.Listener.close");
     l1_t = (*l0_self).f0;
-    (void)((dng_loc_p = "<std>/net.dng:163:9", dng_net_close(l1_t)));
+    (void)((dng_loc_p = "<std>/net.dg:163:9", dng_net_close(l1_t)));
     DNG_BT_LEAVE();
 }
 
@@ -4355,7 +4355,7 @@ static dng_chan* dng_f37_net_Stream_read(dng_t3_net_Stream* l0_self, int64_t l1_
     DNG_BT_ENTER("net.Stream.read");
     l2_t = (*l0_self).f0;
     l3_t = l1_max;
-    l4_t = (DNG_BT_SITE("<std>/net.dng:168:16") dng_f31_net_read_fd(l2_t, l3_t));
+    l4_t = (DNG_BT_SITE("<std>/net.dg:168:16") dng_f31_net_read_fd(l2_t, l3_t));
     l5_ret = l4_t;
     { dng_chan* dng_rv = l5_ret; DNG_BT_LEAVE(); return dng_rv; }
     dng_panic_cstr("unreachable");
@@ -4369,7 +4369,7 @@ static dng_chan* dng_f38_net_Stream_write(dng_t3_net_Stream* l0_self, dng_str* l
     DNG_BT_ENTER("net.Stream.write");
     l2_t = (*l0_self).f0;
     l3_t = dng_clone_str(&((*l1_data)));
-    l4_t = (DNG_BT_SITE("<std>/net.dng:172:16") dng_f32_net_write_fd(l2_t, l3_t));
+    l4_t = (DNG_BT_SITE("<std>/net.dg:172:16") dng_f32_net_write_fd(l2_t, l3_t));
     l5_ret = l4_t;
     { dng_chan* dng_rv = l5_ret; DNG_BT_LEAVE(); return dng_rv; }
     dng_panic_cstr("unreachable");
@@ -4379,7 +4379,7 @@ static void dng_f39_net_Stream_close(dng_t3_net_Stream* l0_self) {
     int64_t l1_t = 0;
     DNG_BT_ENTER("net.Stream.close");
     l1_t = (*l0_self).f0;
-    (void)((dng_loc_p = "<std>/net.dng:176:9", dng_net_close(l1_t)));
+    (void)((dng_loc_p = "<std>/net.dg:176:9", dng_net_close(l1_t)));
     DNG_BT_LEAVE();
 }
 
@@ -4424,7 +4424,7 @@ static bool dng_f40_try_connect(void** dng_env) {
         l18_is_state = ((*l13_state) == ((int64_t)0LL));
         if (l18_is_state) {
             (*l1_r) = (&(*l0_addr));
-            (*l2_t) = (DNG_BT_SITE("a56_net_refused.dng:7:17") dng_f30_net_connect((*l1_r)));
+            (*l2_t) = (DNG_BT_SITE("a56_net_refused.dg:7:17") dng_f30_net_connect((*l1_r)));
             (*l15_fut) = (*l2_t);
             (*l2_t) = ((dng_chan*)0);
             (*l13_state) = ((int64_t)1LL);
@@ -4481,7 +4481,7 @@ static bool dng_f40_try_connect(void** dng_env) {
             { uint32_t dng_tmp5 = (*l3_t).tag;
             if (dng_tmp5 == 0u) {
                 (*l6_c) = (&(*l3_t).u.v0.f0);
-                (void)((DNG_BT_SITE("a56_net_refused.dng:9:13") dng_f39_net_Stream_close((*l6_c))));
+                (void)((DNG_BT_SITE("a56_net_refused.dg:9:13") dng_f39_net_Stream_close((*l6_c))));
                 (*l7_ret) = dng_str_lit("k\341\272\277t n\341\273\221i \304\221\306\260\341\273\243c\?", 21);
                 dng_drop_t2_Result_net_Stream__net_Error_(&((*l3_t)));
                 dng_drop_str(&((*l0_addr)));
@@ -4515,7 +4515,7 @@ static bool dng_f40_try_connect(void** dng_env) {
                     (*l12_ret) = ((dng_str){0});
                     { bool dng_rv = true; DNG_BT_LEAVE(); return dng_rv; }
                 } else {
-                    (*l10_t) = (DNG_BT_SITE("a56_net_refused.dng:14:44") dng_f33_net_Error_text((*l8_e)));
+                    (*l10_t) = (DNG_BT_SITE("a56_net_refused.dg:14:44") dng_f33_net_Error_text((*l8_e)));
                     (*l11_t) = dng_str_concat(dng_str_lit("l\341\273\227i kh\303\241c: ", 13), (*l10_t));
                     (*l12_ret) = (*l11_t);
                     dng_drop_str(&((*l10_t)));
@@ -4619,7 +4619,7 @@ static bool dng_f41_main(void** dng_env) {
         if (l36_is_state) {
             (*l0_t) = dng_str_lit("127.0.0.1:0", 11);
             (*l1_r) = (&(*l0_t));
-            (*l2_t) = (DNG_BT_SITE("a56_net_refused.dng:17:11") dng_f27_net_listen((*l1_r)));
+            (*l2_t) = (DNG_BT_SITE("a56_net_refused.dg:17:11") dng_f27_net_listen((*l1_r)));
             { uint32_t dng_tmp1 = (*l2_t).tag;
             if (dng_tmp1 == 1u) {
                 (*l25_state) = ((int64_t)2LL);
@@ -4661,7 +4661,7 @@ static bool dng_f41_main(void** dng_env) {
         l36_is_state = ((*l25_state) == ((int64_t)2LL));
         if (l36_is_state) {
             (*l3_e) = (&(*l2_t).u.v1.f0);
-            (*l4_t) = (DNG_BT_SITE("a56_net_refused.dng:18:36") dng_f33_net_Error_text((*l3_e)));
+            (*l4_t) = (DNG_BT_SITE("a56_net_refused.dg:18:36") dng_f33_net_Error_text((*l3_e)));
             { dng_sb dng_tmp3 = {0}; dng_sb_lit(&dng_tmp3, "listen: ", 8); dng_sb_str(&dng_tmp3, (*l4_t)); (*l5_t) = dng_sb_finish(&dng_tmp3); }
             (void)(dng_print_str((*l5_t)));
             dng_drop_str(&((*l5_t)));
@@ -4672,14 +4672,14 @@ static bool dng_f41_main(void** dng_env) {
         l36_is_state = ((*l25_state) == ((int64_t)3LL));
         if (l36_is_state) {
             (*l6_l) = (&(*l2_t).u.v0.f0);
-            (*l7_t) = (DNG_BT_SITE("a56_net_refused.dng:20:24") dng_f34_net_Listener_local_addr((*l6_l)));
+            (*l7_t) = (DNG_BT_SITE("a56_net_refused.dg:20:24") dng_f34_net_Listener_local_addr((*l6_l)));
             (*l8_addr) = (*l7_t);
-            (void)((DNG_BT_SITE("a56_net_refused.dng:21:13") dng_f36_net_Listener_close((*l6_l))));
+            (void)((DNG_BT_SITE("a56_net_refused.dg:21:13") dng_f36_net_Listener_close((*l6_l))));
             (*l9_t) = dng_str_concat((*l8_addr), dng_str_lit("", 0));
-            (*l10_t) = (DNG_BT_SITE("a56_net_refused.dng:22:21") dng_f15_try_connect((*l9_t)));
+            (*l10_t) = (DNG_BT_SITE("a56_net_refused.dg:22:21") dng_f15_try_connect((*l9_t)));
             (*l11_a) = (*l10_t);
             (*l12_t) = dng_str_concat((*l8_addr), dng_str_lit("", 0));
-            (*l13_t) = (DNG_BT_SITE("a56_net_refused.dng:23:21") dng_f15_try_connect((*l12_t)));
+            (*l13_t) = (DNG_BT_SITE("a56_net_refused.dg:23:21") dng_f15_try_connect((*l12_t)));
             (*l14_b) = (*l13_t);
             (*l15_mv) = (*l11_a);
             (*l11_a) = ((dng_chan*)0);
@@ -4823,7 +4823,7 @@ static bool dng_f41_main(void** dng_env) {
             dng_drop_str(&((*l19_t)));
             (*l21_mv) = (*l8_addr);
             (*l8_addr) = ((dng_str){0});
-            (*l22_t) = (DNG_BT_SITE("a56_net_refused.dng:26:25") dng_f15_try_connect((*l21_mv)));
+            (*l22_t) = (DNG_BT_SITE("a56_net_refused.dg:26:25") dng_f15_try_connect((*l21_mv)));
             (*l33_fut) = (*l22_t);
             (*l22_t) = ((dng_chan*)0);
             (*l25_state) = ((int64_t)10LL);
@@ -4991,7 +4991,7 @@ static bool dng_f42_net_accept_fd(void** dng_env) {
             (*l3_t) = (*l0_fd);
             (*l4_r) = (&(*l1_s));
             (*l5_r) = (&(*l2_msg));
-            (*l6_t) = (dng_loc_p = "<std>/net.dng:95:17", dng_net_accept((*l3_t), (*l4_r), (*l5_r)));
+            (*l6_t) = (dng_loc_p = "<std>/net.dg:95:17", dng_net_accept((*l3_t), (*l4_r), (*l5_r)));
             (*l7_r) = (*l6_t);
             (*l8_t) = (*l7_r);
             (*l9_t) = ((*l8_t) == ((int64_t)0LL));
@@ -5021,7 +5021,7 @@ static bool dng_f42_net_accept_fd(void** dng_env) {
             if ((*l15_t)) {
                 (*l16_t) = (*l7_r);
                 (*l17_r) = (&(*l2_msg));
-                (*l18_t) = (DNG_BT_SITE("<std>/net.dng:99:24") dng_f26_net_to_error((*l16_t), (*l17_r)));
+                (*l18_t) = (DNG_BT_SITE("<std>/net.dg:99:24") dng_f26_net_to_error((*l16_t), (*l17_r)));
                 (*l19_t) = ((dng_t2_Result_net_Stream__net_Error_){.tag = 1u, .u.v1 = {(*l18_t)}});
                 (*l20_ret) = (*l19_t);
                 dng_drop_str(&((*l2_msg)));
@@ -5041,7 +5041,7 @@ static bool dng_f42_net_accept_fd(void** dng_env) {
                 { bool dng_rv = true; DNG_BT_LEAVE(); return dng_rv; }
             }
             (*l21_t) = (*l0_fd);
-            (*l22_t) = (dng_loc_p = "<std>/net.dng:100:15", dng_net_wait((*l21_t), ((int64_t)0LL)));
+            (*l22_t) = (dng_loc_p = "<std>/net.dg:100:15", dng_net_wait((*l21_t), ((int64_t)0LL)));
             (*l31_fut) = (*l22_t);
             (*l22_t) = ((dng_chan*)0);
             (*l29_state) = ((int64_t)3LL);
@@ -5066,7 +5066,7 @@ static bool dng_f42_net_accept_fd(void** dng_env) {
             (*l27_t) = ((dng_t2_Result_net_Stream__net_Error_){0});
             (*l28_ret) = ((dng_t2_Result_net_Stream__net_Error_){0});
             { bool dng_rv = true; DNG_BT_LEAVE(); return dng_rv; }
-            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dng:101:12"));
+            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dg:101:12"));
         }
         l34_is_state = ((*l29_state) == ((int64_t)3LL));
         if (l34_is_state) {
@@ -5207,7 +5207,7 @@ static bool dng_f43_net_connect_addr(void** dng_env) {
             (*l2_msg) = dng_str_lit("", 0);
             (*l3_r) = (&(*l1_fd));
             (*l4_r) = (&(*l2_msg));
-            (*l5_t) = (dng_loc_p = "<std>/net.dng:107:13", dng_net_connect((*l0_addr), (*l3_r), (*l4_r)));
+            (*l5_t) = (dng_loc_p = "<std>/net.dg:107:13", dng_net_connect((*l0_addr), (*l3_r), (*l4_r)));
             (*l6_r) = (*l5_t);
             (*l7_t) = (*l6_r);
             (*l8_t) = ((*l7_t) == ((int64_t)10LL));
@@ -5228,11 +5228,11 @@ static bool dng_f43_net_connect_addr(void** dng_env) {
                 (*l20_t) = ((*l19_t) >= ((int64_t)0LL));
                 if ((*l20_t)) {
                     (*l21_t) = (*l1_fd);
-                    (void)((dng_loc_p = "<std>/net.dng:113:13", dng_net_close((*l21_t))));
+                    (void)((dng_loc_p = "<std>/net.dg:113:13", dng_net_close((*l21_t))));
                 }
                 (*l22_t) = (*l6_r);
                 (*l23_r) = (&(*l2_msg));
-                (*l24_t) = (DNG_BT_SITE("<std>/net.dng:114:20") dng_f26_net_to_error((*l22_t), (*l23_r)));
+                (*l24_t) = (DNG_BT_SITE("<std>/net.dg:114:20") dng_f26_net_to_error((*l22_t), (*l23_r)));
                 (*l25_t) = ((dng_t2_Result_net_Stream__net_Error_){.tag = 1u, .u.v1 = {(*l24_t)}});
                 (*l26_ret) = (*l25_t);
                 dng_drop_str(&((*l2_msg)));
@@ -5270,12 +5270,12 @@ static bool dng_f43_net_connect_addr(void** dng_env) {
             { bool dng_rv = true; DNG_BT_LEAVE(); return dng_rv; }
             dng_drop_str(&((*l2_msg)));
             dng_drop_str(&((*l0_addr)));
-            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dng:115:12"));
+            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dg:115:12"));
         }
         l36_is_state = ((*l31_state) == ((int64_t)2LL));
         if (l36_is_state) {
             (*l9_t) = (*l1_fd);
-            (*l10_t) = (dng_loc_p = "<std>/net.dng:109:15", dng_net_wait((*l9_t), ((int64_t)1LL)));
+            (*l10_t) = (dng_loc_p = "<std>/net.dg:109:15", dng_net_wait((*l9_t), ((int64_t)1LL)));
             (*l33_fut) = (*l10_t);
             (*l10_t) = ((dng_chan*)0);
             (*l31_state) = ((int64_t)3LL);
@@ -5332,7 +5332,7 @@ static bool dng_f43_net_connect_addr(void** dng_env) {
             }
             (*l14_t) = (*l1_fd);
             (*l15_r) = (&(*l2_msg));
-            (*l16_t) = (dng_loc_p = "<std>/net.dng:110:13", dng_net_connect_done((*l14_t), (*l15_r)));
+            (*l16_t) = (dng_loc_p = "<std>/net.dg:110:13", dng_net_connect_done((*l14_t), (*l15_r)));
             (*l6_r) = (*l16_t);
             (*l31_state) = ((int64_t)1LL);
             continue;
@@ -5432,7 +5432,7 @@ static bool dng_f44_net_read_fd(void** dng_env) {
             (*l5_t) = (*l1_max);
             (*l6_r) = (&(*l2_out));
             (*l7_r) = (&(*l3_msg));
-            (*l8_t) = (dng_loc_p = "<std>/net.dng:126:17", dng_net_read((*l4_t), (*l5_t), (*l6_r), (*l7_r)));
+            (*l8_t) = (dng_loc_p = "<std>/net.dg:126:17", dng_net_read((*l4_t), (*l5_t), (*l6_r), (*l7_r)));
             (*l9_r) = (*l8_t);
             (*l10_t) = (*l9_r);
             (*l11_t) = ((*l10_t) == ((int64_t)0LL));
@@ -5463,7 +5463,7 @@ static bool dng_f44_net_read_fd(void** dng_env) {
             if ((*l16_t)) {
                 (*l17_t) = (*l9_r);
                 (*l18_r) = (&(*l3_msg));
-                (*l19_t) = (DNG_BT_SITE("<std>/net.dng:130:24") dng_f26_net_to_error((*l17_t), (*l18_r)));
+                (*l19_t) = (DNG_BT_SITE("<std>/net.dg:130:24") dng_f26_net_to_error((*l17_t), (*l18_r)));
                 (*l20_t) = ((dng_t7_Result_str__net_Error_){.tag = 1u, .u.v1 = {(*l19_t)}});
                 (*l21_ret) = (*l20_t);
                 dng_drop_str(&((*l3_msg)));
@@ -5485,7 +5485,7 @@ static bool dng_f44_net_read_fd(void** dng_env) {
                 { bool dng_rv = true; DNG_BT_LEAVE(); return dng_rv; }
             }
             (*l22_t) = (*l0_fd);
-            (*l23_t) = (dng_loc_p = "<std>/net.dng:131:15", dng_net_wait((*l22_t), ((int64_t)0LL)));
+            (*l23_t) = (dng_loc_p = "<std>/net.dg:131:15", dng_net_wait((*l22_t), ((int64_t)0LL)));
             (*l32_fut) = (*l23_t);
             (*l23_t) = ((dng_chan*)0);
             (*l30_state) = ((int64_t)3LL);
@@ -5511,7 +5511,7 @@ static bool dng_f44_net_read_fd(void** dng_env) {
             (*l28_t) = ((dng_t7_Result_str__net_Error_){0});
             (*l29_ret) = ((dng_t7_Result_str__net_Error_){0});
             { bool dng_rv = true; DNG_BT_LEAVE(); return dng_rv; }
-            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dng:132:12"));
+            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dg:132:12"));
         }
         l35_is_state = ((*l30_state) == ((int64_t)3LL));
         if (l35_is_state) {
@@ -5679,7 +5679,7 @@ static bool dng_f45_net_write_fd(void** dng_env) {
             (*l11_t) = (*l2_off);
             (*l12_r) = (&(*l8_n));
             (*l13_r) = (&(*l9_msg));
-            (*l14_t) = (dng_loc_p = "<std>/net.dng:141:17", dng_net_write((*l10_t), (*l1_data), (*l11_t), (*l12_r), (*l13_r)));
+            (*l14_t) = (dng_loc_p = "<std>/net.dg:141:17", dng_net_write((*l10_t), (*l1_data), (*l11_t), (*l12_r), (*l13_r)));
             (*l15_r) = (*l14_t);
             (*l16_t) = (*l15_r);
             (*l17_t) = ((*l16_t) == ((int64_t)0LL));
@@ -5709,7 +5709,7 @@ static bool dng_f45_net_write_fd(void** dng_env) {
             (*l33_ret) = ((dng_t8_Result_int__net_Error_){0});
             { bool dng_rv = true; DNG_BT_LEAVE(); return dng_rv; }
             dng_drop_str(&((*l1_data)));
-            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dng:148:12"));
+            (void)(dng_panic_str(dng_str_lit("h\303\240m async k\341\272\277t th\303\272c m\303\240 kh\303\264ng tr\341\272\243 v\341\273\201", 44), "<std>/net.dg:148:12"));
         }
         l39_is_state = ((*l34_state) == ((int64_t)3LL));
         if (l39_is_state) {
@@ -5720,7 +5720,7 @@ static bool dng_f45_net_write_fd(void** dng_env) {
         l39_is_state = ((*l34_state) == ((int64_t)4LL));
         if (l39_is_state) {
             (*l18_t) = (*l8_n);
-            (*l2_off) = dng_add_i64((*l2_off), (*l18_t), "<std>/net.dng:143:13");
+            (*l2_off) = dng_add_i64((*l2_off), (*l18_t), "<std>/net.dg:143:13");
             (*l34_state) = ((int64_t)3LL);
             continue;
         }
@@ -5744,7 +5744,7 @@ static bool dng_f45_net_write_fd(void** dng_env) {
         l39_is_state = ((*l34_state) == ((int64_t)7LL));
         if (l39_is_state) {
             (*l21_t) = (*l0_fd);
-            (*l22_t) = (dng_loc_p = "<std>/net.dng:145:19", dng_net_wait((*l21_t), ((int64_t)1LL)));
+            (*l22_t) = (dng_loc_p = "<std>/net.dg:145:19", dng_net_wait((*l21_t), ((int64_t)1LL)));
             (*l36_fut) = (*l22_t);
             (*l22_t) = ((dng_chan*)0);
             (*l34_state) = ((int64_t)8LL);
@@ -5805,7 +5805,7 @@ static bool dng_f45_net_write_fd(void** dng_env) {
         if (l39_is_state) {
             (*l26_t) = (*l15_r);
             (*l27_r) = (&(*l9_msg));
-            (*l28_t) = (DNG_BT_SITE("<std>/net.dng:147:24") dng_f26_net_to_error((*l26_t), (*l27_r)));
+            (*l28_t) = (DNG_BT_SITE("<std>/net.dg:147:24") dng_f26_net_to_error((*l26_t), (*l27_r)));
             (*l29_t) = ((dng_t8_Result_int__net_Error_){.tag = 1u, .u.v1 = {(*l28_t)}});
             (*l30_ret) = (*l29_t);
             dng_drop_str(&((*l9_msg)));

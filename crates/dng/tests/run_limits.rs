@@ -20,10 +20,10 @@ fn run(name: &str, src: &str) -> (String, String, Option<i32>) {
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lim_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.dng"), src).unwrap();
+    std::fs::write(dir.join("main.dg"), src).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_dng"))
         .current_dir(&dir)
-        .args(["run", "main.dng"])
+        .args(["run", "main.dg"])
         .output()
         .unwrap();
     (

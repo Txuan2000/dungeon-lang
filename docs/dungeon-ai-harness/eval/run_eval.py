@@ -37,7 +37,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from dng_lint import lint_source  # noqa: E402
 
 CONTEXT_FILES = ["AGENTS.md", "spec/language-reference.md", "spec/anti-patterns.md"]
-CONTEXT_EXAMPLES = ["03_struct_enum_match.dng", "04_ownership.dng", "05_result_option.dng"]
+CONTEXT_EXAMPLES = ["03_struct_enum_match.dg", "04_ownership.dg", "05_result_option.dg"]
 
 _FENCE = re.compile(r"```([\w+-]*)[^\n]*\n(.*?)```", re.S)
 
@@ -94,7 +94,7 @@ def check_with_dng(blocks: list[str], executable: str) -> list[str]:
     reasons: list[str] = []
     with tempfile.TemporaryDirectory() as temp_dir:
         for i, block in enumerate(blocks):
-            source = Path(temp_dir) / f"block-{i + 1}.dng"
+            source = Path(temp_dir) / f"block-{i + 1}.dg"
             # câu trả lời thường chỉ là một hàm; dng check đòi có điểm vào `main`
             if not re.search(r"^\s*fn\s+main\s*\(", block, re.M):
                 block = block.rstrip("\n") + "\n\nfn main():\n    panic(\"eval\")\n"

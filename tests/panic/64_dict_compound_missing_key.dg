@@ -1,4 +1,4 @@
-# expect-panic: 64_dict_compound_missing_key.dng:6:5
+# expect-panic: 64_dict_compound_missing_key.dg:6:5
 fn main():
     var d: dict[str, int] = {"a": 1}
     d["a"] += 1

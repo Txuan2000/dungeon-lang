@@ -3,7 +3,7 @@
 ## Test với `@test`
 
 Đánh dấu hàm không tham số, không trả giá trị bằng `@test`. Dùng `assert(cond)`, `assert(cond, msg)` và
-`assert_eq(a, b)`. `dng test file.dng [lọc]` chạy từng test trong một tiến trình riêng; `main` không bắt buộc.
+`assert_eq(a, b)`. `dng test file.dg [lọc]` chạy từng test trong một tiến trình riêng; `main` không bắt buộc.
 
 ```dng
 fn clamp_hp(hp: int, max: int) -> int:
@@ -27,7 +27,7 @@ fn keeps_normal():
 ```
 
 ```sh
-dng test examples/hoc/13_testing.dng
+dng test examples/hoc/13_testing.dg
 ```
 
 ```text
@@ -43,7 +43,7 @@ kết quả: 3 đạt, 0 lỗi
 thoát với mã lỗi nếu có file cần định dạng; không tham số thì xử lý cả thư mục/project hiện tại.
 
 ```sh
-dng fmt examples/hoc/01_hello.dng
+dng fmt examples/hoc/01_hello.dg
 dng fmt --check examples/hoc
 ```
 
@@ -96,7 +96,7 @@ fn main():
 
 `dng run` in thêm một dòng `unsafe: 3 khối trong ...` ra stderr. Thư viện C ngoài chuẩn khai báo trong
 `dng.toml` bằng `[c-deps.<tên>]` (xem `examples/raylib_game`, hoặc `dng add raylib`). Chương trình đầy đủ:
-[`14_ffi_c.dng`](../../examples/hoc/14_ffi_c.dng); cần Zig (do `dng` tự tải) để dịch header, nên chương trình này
+[`14_ffi_c.dg`](../../examples/hoc/14_ffi_c.dg); cần Zig (do `dng` tự tải) để dịch header, nên chương trình này
 không chạy trên đích `js`.
 
 ## Xuất hàm sang Python
@@ -124,10 +124,10 @@ fn fib(n: int) -> int:
     return a
 ```
 
-Lưu ví dụ đầy đủ ([`15_python.dng`](../../examples/hoc/15_python.dng)) thành `fast_sum.dng`, rồi:
+Lưu ví dụ đầy đủ ([`15_python.dg`](../../examples/hoc/15_python.dg)) thành `fast_sum.dg`, rồi:
 
 ```sh
-dng build --python fast_sum.dng -o fast_sum.pyd
+dng build --python fast_sum.dg -o fast_sum.pyd
 python -c "import fast_sum; print(fast_sum.fast_sum([1.5, 2.5, 3.0]), fast_sum.fib(50))"
 ```
 
@@ -145,16 +145,16 @@ nào khác.
 
 ```sh
 dng targets
-dng build --release --target linux-x64 examples/hoc/01_hello.dng -o hello-linux
-dng build --target windows-x64 examples/hoc/01_hello.dng -o hello.exe
-dng build --target wasm32 examples/hoc/01_hello.dng -o hello.wasm
+dng build --release --target linux-x64 examples/hoc/01_hello.dg -o hello-linux
+dng build --target windows-x64 examples/hoc/01_hello.dg -o hello.exe
+dng build --target wasm32 examples/hoc/01_hello.dg -o hello.wasm
 ```
 
 Các đích: `linux-x64`, `linux-arm64`, `linux-riscv64`, `linux-x64-gnu`, `linux-arm64-gnu`, `windows-x64`,
 `windows-arm64`, `macos-x64`, `macos-arm64`, `wasm32`, và `js` (sinh JavaScript, chạy bằng `node`: `dng run
---target js file.dng`). `dng run` chỉ chạy trên máy host (hoặc `js`); với đích khác hãy `build` rồi chạy file
+--target js file.dg`). `dng run` chỉ chạy trên máy host (hoặc `js`); với đích khác hãy `build` rồi chạy file
 đó trên máy đích. Biên dịch có điều kiện theo đích dùng `when os == "windows":` (xem
-[`examples/10_when_target.dng`](../../examples/10_when_target.dng)).
+[`examples/10_when_target.dg`](../../examples/10_when_target.dg)).
 
 ---
 

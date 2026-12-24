@@ -21,7 +21,7 @@ fn opt(src: &str) -> (dng_opt::Stats, String) {
 
 fn opt_all(src: &str) -> (dng_opt::Stats, String) {
     let mut sm = dng_ast::SourceMap::default();
-    let id = sm.add("t.dng", src);
+    let id = sm.add("t.dg", src);
     let t = TargetInfo {
         os: "windows".into(),
         arch: "x86_64".into(),

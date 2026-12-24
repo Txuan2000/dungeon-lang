@@ -36,7 +36,7 @@ và `tests/run`. Chạy được qua backend C, Cranelift và JS (trừ phần O
 
 ## Bước 5.2 — Lỗi lúc chạy dễ hiểu (1 đợt nhỏ, làm cùng 5.1)
 
-- Panic in **vị trí nguồn** (`file.dng:12:5`) và chuỗi hàm Dungeon đang gọi (backtrace ngắn), cho cả C,
+- Panic in **vị trí nguồn** (`file.dg:12:5`) và chuỗi hàm Dungeon đang gọi (backtrace ngắn), cho cả C,
   Cranelift (có symbol và `.eh_frame` từ L1) và JS.
 - Thông báo lỗi std bằng tiếng Việt có gợi ý; mã thoát chuẩn hóa (`0` ok, `1` lỗi người dùng, `101` panic).
 - Mốc: mọi ca trong `tests/panic` in thêm vị trí đúng dòng.
@@ -46,7 +46,7 @@ và `tests/run`. Chạy được qua backend C, Cranelift và JS (trừ phần O
 - Phát hành npm `@dungeon2k/dng` đầu tiên (cần người dùng duyệt + giữ khóa ký); kiểm `dng self-update` với registry thật.
 - Bộ cài một file theo đặc tả ("tải một file về và đặt vào PATH"): script `install.ps1`/`install.sh` tải binary
   đã ký từ npm và kiểm chữ ký (không cần Node).
-- `dng doc`: sinh trang tham chiếu std từ comment `##` trong `std/*.dng`.
+- `dng doc`: sinh trang tham chiếu std từ comment `##` trong `std/*.dg`.
 - Hướng dẫn "Học Dungeon trong 30 phút" + 10 ví dụ có test.
 - Mốc: máy sạch cài được `dng` bằng một lệnh, chạy được ví dụ trong hướng dẫn.
 

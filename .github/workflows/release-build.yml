@@ -22,8 +22,8 @@ jobs:
         run: |
           file npm/dng-linux-x64/dng
           for mode in "" --release; do
-            npm/dng-linux-x64/dng run $mode examples/02_fizzbuzz.dng | diff - examples/02_fizzbuzz.out
-            npm/dng-linux-x64/dng run $mode tests/run/a60_http_server.dng | diff - tests/run/a60_http_server.out
+            npm/dng-linux-x64/dng run $mode examples/02_fizzbuzz.dg | diff - examples/02_fizzbuzz.out
+            npm/dng-linux-x64/dng run $mode tests/run/a60_http_server.dg | diff - tests/run/a60_http_server.out
           done
       - run: cd npm/dng-linux-x64 && sha256sum dng | tee dng.sha256
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

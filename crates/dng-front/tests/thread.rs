@@ -4,7 +4,7 @@ use dng_ir::{Builtin, Func, Program, Rvalue, Stmt, Ty};
 
 fn run_on(src: &str, arch: &str) -> (SourceMap, Result<Output, Vec<dng_ast::Diag>>) {
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     let t = TargetInfo {
         os: "linux".into(),
         arch: arch.into(),
@@ -81,7 +81,7 @@ const H: &str = "import std.thread\n\n";
 #[test]
 fn example_08_lowering() {
     let src = std::fs::read_to_string(format!(
-        "{}/../../examples/08_concurrency.dng",
+        "{}/../../examples/08_concurrency.dg",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();

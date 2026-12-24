@@ -50,10 +50,10 @@ seq_no=0
 
 # Warm-up, serial and without the per-case time limit: on a fresh machine the first build downloads zig and
 # builds its libc/compiler_rt caches; inside the parallel 60-second cases that timed out (Windows CI).
-"$dng" build tests/run/01_arithmetic.dng -o "$work/warm-dbg$exe" >/dev/null 2>&1
-"$dng" build --release tests/run/01_arithmetic.dng -o "$work/warm-rel$exe" >/dev/null 2>&1
+"$dng" build tests/run/01_arithmetic.dg -o "$work/warm-dbg$exe" >/dev/null 2>&1
+"$dng" build --release tests/run/01_arithmetic.dg -o "$work/warm-rel$exe" >/dev/null 2>&1
 # first `import c` prepares translate-c (~1 min); first c-dep project builds its objects
-"$dng" build tests/run/43_c_stdlib.dng -o "$work/warm-c$exe" >/dev/null 2>&1
+"$dng" build tests/run/43_c_stdlib.dg -o "$work/warm-c$exe" >/dev/null 2>&1
 (cd tests/ffi/01_counter && "$dng" build >/dev/null 2>&1)
 
 # pass/fail/warn print the case's verdict line and record it in the case's status file ($ST)
@@ -73,7 +73,7 @@ spawn() {
 }
 
 t_run() {
-    local file="$1" out="${1%.dng}.out"
+    local file="$1" out="${1%.dg}.out"
     run_dng run "$file" >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.actual"
@@ -139,8 +139,8 @@ t_test_cmd() {
     run_dng test "$file" >"$CASE.o" 2>&1
     local status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.out"
-    tr -d '\r' <"${file%.dng}.expected" >"$CASE.expected"
-    [[ "$file" == */pass.dng ]] && wanted_status=0
+    tr -d '\r' <"${file%.dg}.expected" >"$CASE.expected"
+    [[ "$file" == */pass.dg ]] && wanted_status=0
     if [ "$status" -eq "$wanted_status" ] && cmp -s "$CASE.out" "$CASE.expected"; then
         pass "$file"
     else
@@ -150,7 +150,7 @@ t_test_cmd() {
 }
 
 t_fmt() {
-    local file="$1" tmp="$CASE.dng" expected="${1%.in.dng}.out.dng" check_status=1
+    local file="$1" tmp="$CASE.dg" expected="${1%.in.dg}.out.dg" check_status=1
     cp "$file" "$tmp"
     run_dng fmt "$tmp" >"$CASE.o" 2>&1
     local status=$?
@@ -172,7 +172,7 @@ t_python() {
     pyext="$("$pybin" -c "import sys; print('pyd' if sys.platform=='win32' else 'so')")"
     mkdir -p "$CASE.py"
     tr -d '\r' <tests/python/expected.out >"$CASE.expected"
-    if run_dng build --python tests/python/fast_sum.dng -o "$CASE.py/fast_sum.$pyext" >"$CASE.o" 2>&1 \
+    if run_dng build --python tests/python/fast_sum.dg -o "$CASE.py/fast_sum.$pyext" >"$CASE.o" 2>&1 \
         && "$pybin" tests/python/check.py "$CASE.py" >"$CASE.o" 2>&1 \
         && tr -d '\r' <"$CASE.o" | cmp -s - "$CASE.expected"; then
         pass "tests/python"
@@ -190,7 +190,7 @@ t_python_leak() {
         mkdir -p "$CASE.$mode"
         local flag=""
         [ "$mode" = release ] && flag="--release"
-        if run_dng build --python --alloc-check $flag tests/python/leak.dng -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
+        if run_dng build --python --alloc-check $flag tests/python/leak.dg -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
             && "$pybin" tests/python/leak_check.py "$CASE.$mode" >"$CASE.o" 2>&1 \
             && tr -d '\r' <"$CASE.o" | cmp -s - tests/python/leak_expected.out; then
             pass "tests/python/leak ($mode)"
@@ -209,7 +209,7 @@ t_js() {
         echo "SKIP js $file (FFI)"
         return
     fi
-    tr -d '\r' <"${file%.dng}.out" >"$CASE.expected"
+    tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
     if cmp -s "$CASE.actual" "$CASE.expected"; then
         pass "js $file"
     else
@@ -242,8 +242,8 @@ t_release() {
 
 # tests/stdin: `X.in` is piped in (never the terminal); stdout must equal `X.out` on C, js and --release.
 t_stdin() {
-    local file="$1" mode="$2" input="${1%.dng}.in"
-    tr -d '\r' <"${file%.dng}.out" >"$CASE.expected"
+    local file="$1" mode="$2" input="${1%.dg}.in"
+    tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
     : >"$CASE.actual"
     case "$mode" in
         c) run_dng run "$file" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
@@ -259,22 +259,22 @@ t_stdin() {
     fi
 }
 
-for file in examples/02_fizzbuzz.dng tests/run/*.dng; do
+for file in examples/02_fizzbuzz.dg tests/run/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_run "$file"
 done
 for project in tests/ffi/*/; do
     [ -d "$project" ] && matches_filter "$project" && spawn t_ffi "$project"
 done
-for file in tests/panic/*.dng; do
+for file in tests/panic/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_panic "$file"
 done
-for file in tests/fail/*.dng; do
+for file in tests/fail/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_fail "$file"
 done
-for file in tests/test_cmd/*.dng; do
+for file in tests/test_cmd/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_test_cmd "$file"
 done
-for file in tests/fmt/*.in.dng; do
+for file in tests/fmt/*.in.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_fmt "$file"
 done
 
@@ -287,7 +287,7 @@ elif [ -z "$pybin" ]; then
 fi
 
 if command -v node >/dev/null; then
-    for file in examples/02_fizzbuzz.dng tests/run/*.dng; do
+    for file in examples/02_fizzbuzz.dg tests/run/*.dg; do
         matches_filter "$file" || continue
         grep -Eq '^import (c |std\.thread)' "$file" && continue
         spawn t_js "$file"
@@ -296,13 +296,13 @@ else
     spawn echo "SKIP --target js (node not found)"
 fi
 
-for file in examples/02_fizzbuzz.dng tests/run/*.dng; do
+for file in examples/02_fizzbuzz.dg tests/run/*.dg; do
     matches_filter "$file" || continue
     grep -q '^import c ' "$file" && continue
     spawn t_release "$file"
 done
 
-for file in tests/stdin/*.dng; do
+for file in tests/stdin/*.dg; do
     [ -e "$file" ] && matches_filter "$file" || continue
     for mode in c js release; do
         [ "$mode" = js ] && ! command -v node >/dev/null && continue

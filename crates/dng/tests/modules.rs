@@ -1,4 +1,4 @@
-//! User modules (`import util` -> `util.dng`): a two-module single-file program, a project
+//! User modules (`import util` -> `util.dg`): a two-module single-file program, a project
 //! (`src/`), import cycles and missing files. Running needs zig (skipped when not installed).
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -52,12 +52,12 @@ fn single_file_two_modules() {
     let d = project(
         "single",
         &[
-            ("main.dng", MAIN),
-            ("util.dng", UTIL),
-            ("game/world.dng", WORLD),
+            ("main.dg", MAIN),
+            ("util.dg", UTIL),
+            ("game/world.dg", WORLD),
         ],
     );
-    let o = dng(&d, &["run", "main.dng"]);
+    let o = dng(&d, &["run", "main.dg"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(stdout(&o), "9\n18\nblue\n");
 }
@@ -74,9 +74,9 @@ fn project_mode_uses_src() {
                 "dng.toml",
                 "[package]\nname = \"modproj\"\nversion = \"0.1.0\"\n",
             ),
-            ("src/main.dng", MAIN),
-            ("src/util.dng", UTIL),
-            ("src/game/world.dng", WORLD),
+            ("src/main.dg", MAIN),
+            ("src/util.dg", UTIL),
+            ("src/game/world.dg", WORLD),
         ],
     );
     let o = dng(&d, &["run"]);
@@ -89,12 +89,12 @@ fn import_cycle_is_an_error() {
     let d = project(
         "cycle",
         &[
-            ("main.dng", "import a\n\nfn main():\n    a.f()\n"),
-            ("a.dng", "import b\n\nfn f():\n    b.g()\n"),
-            ("b.dng", "import a\n\nfn g():\n    a.f()\n"),
+            ("main.dg", "import a\n\nfn main():\n    a.f()\n"),
+            ("a.dg", "import b\n\nfn f():\n    b.g()\n"),
+            ("b.dg", "import a\n\nfn g():\n    a.f()\n"),
         ],
     );
-    let o = dng(&d, &["check", "main.dng"]);
+    let o = dng(&d, &["check", "main.dg"]);
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("vòng lặp import: a -> b -> a"));
 }
@@ -103,13 +103,13 @@ fn import_cycle_is_an_error() {
 fn missing_module_is_an_error_on_the_import() {
     let d = project(
         "missing",
-        &[("main.dng", "import nope\n\nfn main():\n    nope.f()\n")],
+        &[("main.dg", "import nope\n\nfn main():\n    nope.f()\n")],
     );
-    let o = dng(&d, &["check", "main.dng"]);
+    let o = dng(&d, &["check", "main.dg"]);
     assert!(!o.status.success());
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("không nạp được module `nope`"), "{err}");
-    assert!(err.contains("main.dng:1:1"), "{err}");
+    assert!(err.contains("main.dg:1:1"), "{err}");
 }
 
 /// Panic locations embedded in generated code are normalized (relative to the main file's dir
@@ -123,10 +123,10 @@ fn build_output_does_not_depend_on_how_the_path_is_typed() {
         "repro",
         &[
             (
-                "sub/main.dng",
+                "sub/main.dg",
                 "import util\n\nfn main():\n    print(util.f(0))\n",
             ),
-            ("sub/util.dng", "fn f(n: int) -> int:\n    return 10 / n\n"),
+            ("sub/util.dg", "fn f(n: int) -> int:\n    return 10 / n\n"),
         ],
     );
     for (flags, name) in [
@@ -140,17 +140,17 @@ fn build_output_does_not_depend_on_how_the_path_is_typed() {
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             std::fs::read(cwd.join(out)).unwrap()
         };
-        let a = build(&d, "sub/main.dng", &format!("a_{name}"));
-        let b = build(&d.join("sub"), "main.dng", &format!("b_{name}"));
+        let a = build(&d, "sub/main.dg", &format!("a_{name}"));
+        let b = build(&d.join("sub"), "main.dg", &format!("b_{name}"));
         let c = build(
             &d,
-            &d.join("sub/main.dng").to_string_lossy(),
+            &d.join("sub/main.dg").to_string_lossy(),
             &format!("c_{name}"),
         );
         assert!(a == b && a == c, "{name}: outputs differ");
         let has =
             |hay: &[u8], needle: &str| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
-        assert!(has(&a, "util.dng:2:"), "{name}");
+        assert!(has(&a, "util.dg:2:"), "{name}");
         assert!(!has(&a, "sub/"), "{name}: path leaked");
     }
 }
@@ -168,16 +168,16 @@ fn project_panic_location_is_project_relative() {
                 "[package]\nname = \"pp\"\nversion = \"0.1.0\"\n",
             ),
             (
-                "src/main.dng",
+                "src/main.dg",
                 "import util.parse\n\nfn main():\n    print(parse.f(0))\n",
             ),
             (
-                "src/util/parse.dng",
+                "src/util/parse.dg",
                 "fn f(n: int) -> int:\n    return 10 / n\n",
             ),
         ],
     );
     let o = dng(&d, &["run"]);
     let err = String::from_utf8_lossy(&o.stderr).replace("\r\n", "\n");
-    assert!(err.contains("\n  tại src/util/parse.dng:2:12\n"), "{err}");
+    assert!(err.contains("\n  tại src/util/parse.dg:2:12\n"), "{err}");
 }

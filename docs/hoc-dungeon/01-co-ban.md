@@ -41,7 +41,7 @@ Phép chia `int` cắt phần thập phân. Đổi kiểu số phải viết ra 
 -9223372036854775808
 ```
 
-Chương trình đầy đủ: [`02_variables.dng`](../../examples/hoc/02_variables.dng).
+Chương trình đầy đủ: [`02_variables.dg`](../../examples/hoc/02_variables.dg).
 
 ## Hàm
 
@@ -93,7 +93,7 @@ Chào, Lan!
 3
 ```
 
-Chương trình đầy đủ: [`03_functions.dng`](../../examples/hoc/03_functions.dng).
+Chương trình đầy đủ: [`03_functions.dg`](../../examples/hoc/03_functions.dg).
 
 ## Định dạng chuỗi
 
@@ -121,6 +121,6 @@ kiếm      30
 khiên      5
 ```
 
-Chương trình đầy đủ: [`16_formatting.dng`](../../examples/hoc/16_formatting.dng).
+Chương trình đầy đủ: [`16_formatting.dg`](../../examples/hoc/16_formatting.dg).
 
 Tiếp theo: [Chương 2. Kiểu dữ liệu](02-kieu-du-lieu.md).

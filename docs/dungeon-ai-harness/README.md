@@ -1,6 +1,6 @@
 # Dungeon AI harness
 
-Bộ file giúp AI hiểu, viết và tự kiểm tra code Dungeon (`.dng`) bằng compiler `dng`
+Bộ file giúp AI hiểu, viết và tự kiểm tra code Dungeon (`.dg`) bằng compiler `dng`
 hoặc linter dự phòng khi binary chưa có.
 
 ```
@@ -10,7 +10,7 @@ dungeon-ai-harness/
 │   ├── language-reference.md   # cú pháp + ngữ nghĩa — nguồn chân lý
 │   ├── anti-patterns.md        # thói quen Python/Rust bị cấm
 │   └── grammar.ebnf            # ngữ pháp bản nháp
-├── examples/                   # 10 file .dng mẫu + dng.toml
+├── examples/                   # 10 file .dg mẫu + dng.toml
 ├── tools/dng_lint.py           # linter bề mặt, không cần thư viện ngoài
 ├── eval/
 │   ├── tasks.jsonl             # 17 bài đánh giá
@@ -23,7 +23,7 @@ dungeon-ai-harness/
 Chép `AGENTS.md`, `spec/`, `examples/`, `tools/` vào gốc repo Dungeon, rồi thêm vào `CLAUDE.md`:
 
 ```markdown
-Đọc AGENTS.md trước khi đụng vào file .dng.
+Đọc AGENTS.md trước khi đụng vào file .dg.
 ```
 
 Hoặc cài làm skill: chép `skill/SKILL.md` thành `.claude/skills/dungeon-lang/SKILL.md`,
@@ -33,9 +33,9 @@ Hoặc cài làm skill: chép `skill/SKILL.md` thành `.claude/skills/dungeon-la
 
 - System prompt = nội dung `AGENTS.md` + `spec/language-reference.md` + `spec/anti-patterns.md`
   (khoảng 12 nghìn ký tự, cộng 3 ví dụ). Hàm `build_system_prompt()` trong `eval/run_eval.py` ghép sẵn.
-- Cho agent một tool chạy `dng check file.dng` để xác thực kiểu, ownership và exhaustiveness;
+- Cho agent một tool chạy `dng check file.dg` để xác thực kiểu, ownership và exhaustiveness;
   nếu chưa có binary `dng`, dùng `python3 tools/dng_lint.py --stdin` làm kiểm tra dự phòng.
-- Dùng `dng run file.dng` để biên dịch và chạy chương trình.
+- Dùng `dng run file.dg` để biên dịch và chạy chương trình.
 
 Lambda/closure, `thread`, `dng test` và `dng fmt` đã được hỗ trợ. Closure chỉ được truyền
 trực tiếp làm đối số cho tham số kiểu `fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`,
@@ -69,4 +69,4 @@ chạy `PATH check` trên từng khối code Dungeon.
 
 Khi đặc tả Dungeon thay đổi: sửa `spec/language-reference.md` trước, rồi ví dụ, luật lint,
 và bài eval. Chạy `dng check` trên mọi ví dụ; nếu binary chưa có, dùng
-`python3 tools/dng_lint.py examples/*.dng` để kiểm tra dự phòng.
+`python3 tools/dng_lint.py examples/*.dg` để kiểm tra dự phòng.

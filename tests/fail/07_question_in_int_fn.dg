@@ -7,4 +7,4 @@ fn bad(path: str) -> int:
     return text.len()
 
 fn main():
-    print(bad("tests/run/13_question_operator.dng"))
+    print(bad("tests/run/13_question_operator.dg"))

@@ -1,4 +1,4 @@
-# import geometry nạp geometry.dng; dùng bằng tiền tố geometry.
+# import geometry nạp geometry.dg; dùng bằng tiền tố geometry.
 import geometry
 
 fn main():

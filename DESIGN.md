@@ -10,9 +10,9 @@ quyết định triển khai mà đặc tả chưa nói. Mâu thuẫn giữa hai
 | `dng-ast` | Span, SourceMap, Diag (+render), AST | hợp đồng, không tự ý sửa |
 | `dng-ir` | IR đơn hình hóa, kiểu ANF, ownership tường minh | hợp đồng, không tự ý sửa |
 | `dng-parse` | lexer INDENT/DEDENT + parser đệ quy | `parse_file(file, src, &mut next_id)` |
-| `dng-front` | resolve tên, kiểm tra kiểu, ownership, hạ xuống IR, nhúng `std/*.dng` | `compile(&mut sm, main_file, &target, c_headers)`, `compile_tests(..)`, `analyze(..)` |
+| `dng-front` | resolve tên, kiểm tra kiểu, ownership, hạ xuống IR, nhúng `std/*.dg` | `compile(&mut sm, main_file, &target, c_headers)`, `compile_tests(..)`, `analyze(..)` |
 | `dng-cgen` | IR → C11 + runtime C nhúng | `emit_c(&program) -> String` |
-| `dng-cbind` | Zig do `zig translate-c` in ra → mã nguồn module binding `.dng` (giai đoạn 3) | `generate(zig, baseline, &opts) -> Binding` |
+| `dng-cbind` | Zig do `zig translate-c` in ra → mã nguồn module binding `.dg` (giai đoạn 3) | `generate(zig, baseline, &opts) -> Binding` |
 | `dng-fmt` | `dng fmt`: định dạng chuẩn, kiểm AST không đổi (giai đoạn 4) | `format(src) -> Result<String, String>` |
 | `dng` | CLI + `toolchain.rs` (tải Zig ghim hash, gọi `zig cc`) | binary `dng` |
 
@@ -80,14 +80,14 @@ Gọi hàm cũng được dùng đối số có tên.
 **`?`.** Trên `Option[T]` trong hàm trả `Option[_]`, trên `Result[T, E]` trong hàm trả `Result[_, E]`
 (E phải trùng, không chuyển đổi). Trả lỗi lên trên sau khi drop mọi giá trị sống.
 
-**Module.** `import std.fs` nạp `std/fs.dng` (nhúng `include_str!` trong dng-front); truy cập bằng
+**Module.** `import std.fs` nạp `std/fs.dg` (nhúng `include_str!` trong dng-front); truy cập bằng
 `fs.read_text`, kiểu `fs.Error`. Bên trong module, tên của chính module dùng trần. `import` khác
-std → lỗi chưa hỗ trợ. `std/prelude.dng` luôn được nạp: `enum Option[T]: Some(T) None` và
+std → lỗi chưa hỗ trợ. `std/prelude.dg` luôn được nạp: `enum Option[T]: Some(T) None` và
 `enum Result[T, E]: Ok(T) Err(E)` (thứ tự variant là hợp đồng với IR).
 `@extern("sym")` + `fn` không thân chỉ được dùng trong std → `Func::extern_c`.
 S7/S1: shim `@extern` tên `*_raw` hoặc `__*` (tin người gọi: biên `off`, NUL cuối `args`...) chỉ gọi được từ module std; mã người dùng gọi → lỗi biên dịch "hàm nội bộ của module std" (`FnDef::is_std_private`, `check.rs`), không có trong gợi ý của LSP/`dng doc`. `@extern` có tên công khai (`math.sin`, `io.write`, `time.now_ms`...) vẫn gọi được. Hàm `## @internal` thuần Dungeon chỉ ẩn khỏi tài liệu: chúng an toàn bộ nhớ nhờ kiểm tra của chính ngôn ngữ, không bị cấm. Runtime C/JS còn kiểm đối số (`dng_net_write`/`dng_tls_write` với `off`, `dng_proc_run` với `args` thiếu NUL) như lớp phòng thủ thứ hai.
 
-`std/fs.dng`:
+`std/fs.dg`:
 ```dng
 enum Error:
     NotFound(str)
@@ -133,9 +133,9 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 | `null_ptr()`, `null_ptr[T]()` | → `ptr[T]` (giai đoạn 3) | `Rvalue::Zero(Ptr)` |
 | `p.is_null()`; unsafe: `p.read() p.write(v) p.offset(n: int) p.to_str()` (`to_str` chỉ `ptr[u8]`) | `ptr[T]` | Builtin Ptr* |
 | `xs.as_ptr()` (unsafe) | `list[T]`, T số/bool/`ptr`/struct C | Builtin ListAsPtr |
-| `s.replace(old, new) s.to_upper() s.to_lower() s.find(x) -> Option[int] s.repeat(n) s.split_whitespace() s.parse_float() -> Option[float] s.pad_left(width, fill: char) s.pad_right(width, fill: char)`, `xs.join(sep)` (`list[str]`) | str / list[str] | viết bằng Dungeon trong `std/prelude.dng` (`__str_<m>`, `__list_<m>`; `check.rs` `method_call` gọi chúng khi không có builtin cùng tên) + `@extern dng_sx_find/dng_str_case/dng_str_parse_float`. `find` trả chỉ số byte (`""` → `Some(0)`); `replace` với `old == ""` trả nguyên chuỗi; `to_upper/to_lower` ánh xạ 1-1 Latin-1/Latin Mở rộng-A/Hy Lạp/Cyrillic (không có `ß`→`SS`); `parse_float` chỉ nhận dạng thập phân (`1`, `-2.5`, `.5`, `1e3`), không khoảng trắng/`inf`/hex; `pad_*` đếm theo ký tự Unicode, không cắt |
+| `s.replace(old, new) s.to_upper() s.to_lower() s.find(x) -> Option[int] s.repeat(n) s.split_whitespace() s.parse_float() -> Option[float] s.pad_left(width, fill: char) s.pad_right(width, fill: char)`, `xs.join(sep)` (`list[str]`) | str / list[str] | viết bằng Dungeon trong `std/prelude.dg` (`__str_<m>`, `__list_<m>`; `check.rs` `method_call` gọi chúng khi không có builtin cùng tên) + `@extern dng_sx_find/dng_str_case/dng_str_parse_float`. `find` trả chỉ số byte (`""` → `Some(0)`); `replace` với `old == ""` trả nguyên chuỗi; `to_upper/to_lower` ánh xạ 1-1 Latin-1/Latin Mở rộng-A/Hy Lạp/Cyrillic (không có `ß`→`SS`); `parse_float` chỉ nhận dạng thập phân (`1`, `-2.5`, `.5`, `1e3`), không khoảng trắng/`inf`/hex; `pad_*` đếm theo ký tự Unicode, không cắt |
 | `xs.sort()` (`T: Ord`, ổn định, `inout`), `xs.sort_by(fn(a, b) -> int)` (ổn định: `< 0` = a trước b, `inout`), `xs.reverse()` (`inout`), `xs.extend(other)` (`inout`), `xs.contains(x)` / `xs.index_of(x) -> Option[int]` (`T: Eq`), `xs.map(fn(T) -> U)`, `xs.filter(fn(T) -> bool)`, `xs.reduce(init, fn(acc, T) -> acc)`, `xs.any(f)`, `xs.all(f)` | list | như trên (`__list_<m>`, generic + `fn` không thoát); merge sort tạo list mới rồi gán lại nên bản sao khác không bị ảnh hưởng |
-| `math.sin cos tan atan2 exp ln log10 pow floor ceil round` (float → float; `round` làm tròn xa 0), `math.min/max/clamp` (`T: Ord`; `clamp` với `lo > hi` panic), `math.gcd(a, b: int)` (≥ 0, `abs` kiểm tra tràn), `math.PI`, `math.E` (`import std.math`) | số | `std/math.dng`; `@extern dng_math_*` (C: `<math.h>`, JS: `Math`) |
+| `math.sin cos tan atan2 exp ln log10 pow floor ceil round` (float → float; `round` làm tròn xa 0), `math.min/max/clamp` (`T: Ord`; `clamp` với `lo > hi` panic), `math.gcd(a, b: int)` (≥ 0, `abs` kiểm tra tràn), `math.PI`, `math.E` (`import std.math`) | số | `std/math.dg`; `@extern dng_math_*` (C: `<math.h>`, JS: `Math`) |
 
 ## Biểu diễn runtime (dng-cgen)
 
@@ -207,12 +207,12 @@ struct, `git = ...` trong `[c-deps]` (chỉ `url` + `path`), đếm khối unsaf
 ```
 import c "raylib.h"  ──(dng-front gọi callback CHeaders)──▶ dng CLI / toolchain.rs
    zig translate-c -target <triple> -I<dirs> -D<defs> <wrapper.h>   (+ lần nữa với header rỗng = baseline)
-   ──▶ dng_cbind::generate(zig_src, baseline, opts) ──▶ mã nguồn .dng của module binding
-   ──▶ dng-front parse như module std, tên file ảo `<c>/raylib.h.dng`
+   ──▶ dng_cbind::generate(zig_src, baseline, opts) ──▶ mã nguồn .dg của module binding
+   ──▶ dng-front parse như module std, tên file ảo `<c>/raylib.h.dg`
 ```
 
 `wrapper.h` = một dòng `#include "raylib.h"` đặt trong thư mục cache. Thư mục include: thư mục của
-file `.dng` chính (chạy một file) hoặc gốc project (có `dng.toml`), cộng `include` của mọi c-dep.
+file `.dg` chính (chạy một file) hoặc gốc project (có `dng.toml`), cộng `include` của mọi c-dep.
 Header hệ thống (`math.h`, `stdlib.h`) lấy từ libc của zig, không cần c-dep.
 
 ### Định dạng module binding (dng-cbind sinh, dng-front đọc)
@@ -353,7 +353,7 @@ sources = ["mylib.c"]
   object theo hash(zig version, target, release, hash mã nguồn, defines, include, tên file); biên dịch
   song song (`std::thread::scope`). Link: `main.c` + mọi object + `-l<libs>`, kèm `-I` các include để
   `#include "raylib.h"` trong main.c tìm thấy.
-- Chế độ một file (`dng run x.dng` không có dng.toml): không có c-dep, include = thư mục của file.
+- Chế độ một file (`dng run x.dg` không có dng.toml): không có c-dep, include = thư mục của file.
 - `dng bindgen <header> [--target X]` (lệnh ẩn, gỡ lỗi): in mã binding và danh sách bị bỏ qua.
 - Callback `CHeaders` trong `main.rs`/`lsp.rs`: translate-c (cache theo hash header + cờ + target) → dng-cbind.
 
@@ -440,7 +440,7 @@ mượn, `inout str` / `inout list[str]` là ra (list phải rỗng), mã trả 
 | `io.read_line() -> Option[str]` | một dòng stdin bỏ `\n` / `\r\n`; `None` ở cuối input; không phải UTF-8 → panic |
 | `io.read_all() -> str` | phần còn lại của stdin |
 | `io.write(s)`, `io.eprint(s)` | stdout không xuống dòng / stderr có xuống dòng (xả stdout trước) |
-| `os.args() -> list[str]` | tham số của chương trình, KHÔNG gồm tên chương trình; `dng run f.dng -- a b` → `["a", "b"]`; Windows: UTF-16 → UTF-8 từ `GetCommandLineW`, Linux: `/proc/self/cmdline` |
+| `os.args() -> list[str]` | tham số của chương trình, KHÔNG gồm tên chương trình; `dng run f.dg -- a b` → `["a", "b"]`; Windows: UTF-16 → UTF-8 từ `GetCommandLineW`, Linux: `/proc/self/cmdline` |
 | `os.env(name) -> Option[str]`, `os.name()`, `os.arch()` | `name` ∈ linux/windows/macos/wasi/unknown, `arch` ∈ x86_64/aarch64/riscv64/wasm32/unknown (cùng tập với `when`) |
 | `os.exit(code)` | xả stdout/stderr rồi thoát (C: `exit`; JS: như panic không thông báo, exit code = `code`) |
 | `fs.write_text/append_text(path, s)`, `fs.create_dir_all`, `fs.remove`, `fs.rename` | `Result[bool, fs.Error]` (`Ok(true)`); `remove` = file hoặc thư mục RỖNG; `rename` ghi đè file đích (Windows: xóa đích trước, không nguyên tử) |
@@ -459,7 +459,7 @@ UTF-8 cả vào lẫn ra. Backend C/Cranelift dùng chung `dng_rt.h`; JS dùng N
 ### std.process (`import std.process`, `os.exe_path`)
 
 Chạy chương trình con, không giới hạn như `std.fs` (chương trình thường không có hệ quyền lúc chạy; script build
-có, xem S11 bên dưới). `std/process.dng` + `dng_proc_run` trong `dng_rt.h` (mục "std.process, os.exe_path"),
+có, xem S11 bên dưới). `std/process.dg` + `dng_proc_run` trong `dng_rt.h` (mục "std.process, os.exe_path"),
 `x_dng_proc_run` trong `rt.js`; Cranelift gọi qua helper C như các hàm std khác.
 
 | Hàm / kiểu | Ghi chú |
@@ -486,7 +486,7 @@ có, xem S11 bên dưới). `std/process.dng` + `dng_proc_run` trong `dng_rt.h` 
 - JS: `child_process.spawnSync(cmd, args, { shell: false })`, cùng luật từ chối `.bat/.cmd` trên win32; PATH do
   libuv tìm (Windows: libuv tìm cả thư mục hiện tại trước). Chương trình tự chạy lại chính nó
   (`process.run(os.exe_path(), ...)`) chạy `node file.js ...` bằng `process.execPath` — cách test di động.
-- Test: `tests/run/std_process.dng`, `std_process_timeout.dng` (chương trình tự chạy lại mình với `--child ...`;
+- Test: `tests/run/std_process.dg`, `std_process_timeout.dg` (chương trình tự chạy lại mình với `--child ...`;
   tham số có dấu cách/tab/nháy/`\`/rỗng/unicode, đầu ra 2×200 KB, NotFound, quá hạn) trên C, clif, JS, release;
   `crates/dng/tests/std_process.rs` (clif/JS, UTF-8 sai qua `node -e`, `.bat/.cmd` trên Windows).
 
@@ -521,7 +521,7 @@ let (tx, rx) = thread.channel[str]()
 - Runtime: refcount của `str` (và của channel) dùng atomic C11; thread: `CreateThread` trên Windows,
   pthread trên Linux/macOS.
 - Thêm method list `xs.slice(a, b) -> list[T]` (bản sao `[a, b)`, kiểm biên như `s.slice`).
-  `examples/08_concurrency.dng` dùng `xs.slice(...)` thay `split_half()`.
+  `examples/08_concurrency.dg` dùng `xs.slice(...)` thay `split_half()`.
 
 ### dng test
 
@@ -532,9 +532,9 @@ let (tx, rx) = thread.channel[str]()
   (a, b hiển thị như trong f-string ở cấp ngoài cùng).
 - `dng_front::compile_tests` → `Program.tests`; `main` không bắt buộc, không chạy. Backend: `main(argc,
   argv)` chạy `tests[atoi(argv[1])]` rồi exit 0.
-- `dng test [file.dng] [lọc]`: build debug một lần, chạy từng test thành một tiến trình riêng, tuần tự;
+- `dng test [file.dg] [lọc]`: build debug một lần, chạy từng test thành một tiến trình riêng, tuần tự;
   in `test <tên> ... ok` / `test <tên> ... LỖI` (kèm stderr của nó thụt 4 dấu cách), cuối cùng
-  `kết quả: N đạt, M lỗi` (M > 0 → exit 1). Có dng.toml → `src/main.dng`.
+  `kết quả: N đạt, M lỗi` (M > 0 → exit 1). Có dng.toml → `src/main.dg`.
 
 ### dng fmt (crate `dng-fmt`, `format(src) -> Result<String, String>`)
 
@@ -553,7 +553,7 @@ Một kiểu duy nhất, không tùy chọn:
   dòng mở.
 - An toàn: parse lại kết quả, so AST (bỏ qua span/id) với bản gốc; khác → `Err`, không ghi file.
   Idempotent.
-- CLI: `dng fmt [file...]` (không đối số: có dng.toml → mọi `.dng` trong `src/`, không thì mọi `.dng`
+- CLI: `dng fmt [file...]` (không đối số: có dng.toml → mọi `.dg` trong `src/`, không thì mọi `.dg`
   trong thư mục hiện tại), `dng fmt --check [file...]`: in file cần định dạng, exit 1 nếu có.
 
 ### Build: S6, S16, `dng add`, vá FFI
@@ -746,8 +746,8 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay v�
 
 ## Đợt xử lý giới hạn L1 (04/12/2026)
 
-- **Module người dùng:** `import util` → `util.dng` cạnh file chính (chạy một file) hoặc `src/util.dng`
-  (project); `import game.world` → `game/world.dng`, dùng `world.f`. Frontend nhận callback nạp module
+- **Module người dùng:** `import util` → `util.dg` cạnh file chính (chạy một file) hoặc `src/util.dg`
+  (project); `import game.world` → `game/world.dg`, dùng `world.f`. Frontend nhận callback nạp module
   (`compile_with`/`analyze_with`); `main.rs`/`lsp.rs` đọc file. Lỗi: vòng lặp import, thiếu file, trùng tên std.
 - **`ref struct` chứa tham chiếu:** field `item: ref T`; tạo bằng `let v = View(item=first(xs))` (bất biến,
   đối số là lời gọi `-> ref`), khóa gốc của đối số tới hết khối; field chỉ đọc; không trả về, không `inout`.
@@ -765,7 +765,7 @@ Khóa mới của `dng.toml` (`crates/dng/src/cdeps.rs`, `script.rs`):
 ```toml
 [c-deps.gen]
 path = "csrc"
-script = "gen.dng"           # tương đối trong thư mục gốc của dep; dng chạy trước khi biên dịch dep
+script = "gen.dg"           # tương đối trong thư mục gốc của dep; dng chạy trước khi biên dịch dep
 sources = ["user.c", "gen/answer.c"]   # có thể là file do script sinh
 
 [permissions.gen]            # BẮT BUỘC cho mọi dep có script (và `[permissions.build]` cho `[build] script`)
@@ -775,7 +775,7 @@ env   = ["TARGET_OS"]        # chỉ các biến này tới được script (TAR
 run   = ["git", "protoc"]    # lệnh `build.run` được chạy: tên trần, so khớp chính xác, không đường dẫn
 
 [build]
-script = "tools/gen.dng"     # script mức project (thư mục gốc = project)
+script = "tools/gen.dg"     # script mức project (thư mục gốc = project)
 
 [host-deps]                  # dùng header/thư viện của máy host (đặc tả §11)
 system   = ["x11", "gl"]     # x11 xrandr xi xinerama xcursor gl m dl pthread rt → -l<lib>
@@ -828,7 +828,7 @@ lib_dirs = ["/usr/lib"]      # -L
   (không phải `-I`): `/usr/include` của host không được che `stdint.h`/`stdio.h` của libc mà zig đi kèm
   (nếu không glibc 2.39 của host kéo theo `__isoc23_*` không có trong glibc 2.31).
 - **Script build:** `import std.build` (dng thay bằng module `build` được chèn; `import build` cũ vẫn chạy);
-  script `import` được file `.dng` anh em trong cùng thư mục (`import helper`, `import util.nums`), mỗi file
+  script `import` được file `.dg` anh em trong cùng thư mục (`import helper`, `import util.nums`), mỗi file
   chịu đúng luật hạn chế như script (không `import c`/`std.*` khác/`unsafe:`; tên không được là
   `std`/`c`/`prelude`/`build`/`script`; chỉ trong thư mục của script, không `..`). Dep `url` có script: dng chép
   cây nguồn từ cache dùng chung sang `<project>/build/c-deps/<dep>-<id>/` rồi chạy script ở đó; cache nguồn
@@ -893,7 +893,7 @@ lib_dirs = ["/usr/lib"]      # -L
 
 ## std.json và vị trí nguồn trong panic (bước 5.1 / 5.2, 04/12/2026)
 
-### std.json (`import std.json`, `crates/dng-front/std/json.dng`, thuần Dungeon)
+### std.json (`import std.json`, `crates/dng-front/std/json.dg`, thuần Dungeon)
 - `enum Value: Null, Bool(bool), Num(float), Str(str), Arr(list[Value]), Obj(dict[str, Value])` (đệ quy qua list/dict
   được phép), `struct Error: msg: str, line: int, col: int` (dòng/cột 1-based, cột đếm ký tự Unicode).
 - `json.parse(s) -> Result[json.Value, json.Error]`: JSON chuẩn (RFC 8259), `\uXXXX` kể cả cặp surrogate (nửa đơn
@@ -911,8 +911,8 @@ lib_dirs = ["/usr/lib"]      # -L
   tác theo sau trong cùng một đoạn thẳng; đoạn kết thúc ở đầu/cuối mọi khối lồng. Front (`lower.rs`, `Lx::emit`) chèn nó
   trước mọi lệnh có thể panic (số học có kiểm tra, ép kiểu, chỉ số, builtin, gọi hàm, `panic`/`assert`) với span của
   biểu thức/câu lệnh đang hạ; bỏ qua nếu cùng vị trí đã đặt trong cùng đoạn. Đường dẫn được chuẩn hóa (`SourceMap::loc_name`):
-  tương đối với gốc project (có `dng.toml`: `src/main.dng`, `src/util/parse.dng`) hoặc với thư mục của file chính
-  (file đơn: `x.dng`, `sub/m.dng`), dấu `/`; `<std>/json.dng` cho std — không phụ thuộc cách gõ đường dẫn hay cwd nên
+  tương đối với gốc project (có `dng.toml`: `src/main.dg`, `src/util/parse.dg`) hoặc với thư mục của file chính
+  (file đơn: `x.dg`, `sub/m.dg`), dấu `/`; `<std>/json.dg` cho std — không phụ thuộc cách gõ đường dẫn hay cwd nên
   build tái lập (lỗi biên dịch vẫn in đường dẫn như người dùng gõ). Biến thể IR còn tồn tại (thay vì thêm
   trường vị trí vào từng `Rvalue`/`Place`) chỉ để front và các backend không phải đổi cấu trúc IR.
 - Backend nhúng vị trí vào chính thao tác: C truyền chuỗi literal làm đối số cuối `L` của các helper có thể panic
@@ -929,20 +929,20 @@ lib_dirs = ["/usr/lib"]      # -L
   Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).
 - Backtrace tên hàm: xem "Backtrace khi panic" bên dưới. Panic trong callback
   C được bắt (lưu cả `L` vào `dng_cb_loc`) và ném lại với đúng vị trí đó khi lời gọi C trở về; Python chỉ báo thông điệp.
-- Test: `tests/panic/60..63` (`# expect-panic: .dng:dòng:cột`, hợp cả đường dẫn tuyệt đối của test jsgen), mọi ca cũ trong `tests/panic` giữ nguyên chuỗi con.
+- Test: `tests/panic/60..63` (`# expect-panic: .dg:dòng:cột`, hợp cả đường dẫn tuyệt đối của test jsgen), mọi ca cũ trong `tests/panic` giữ nguyên chuỗi con.
 
 ## Nợ nhỏ đã trả (06/12/2026)
 
-- **Gốc project:** `dng build/run/test/check/emit-c` không có `file.dng` tìm `dng.toml` gần nhất từ cwd đi lên
+- **Gốc project:** `dng build/run/test/check/emit-c` không có `file.dg` tìm `dng.toml` gần nhất từ cwd đi lên
   (`enter_project_root` trong `main.rs`: chuyển cwd về gốc, nên `src/`, `build/`, `dng.lock` và vị trí panic đều
   tương đối so với gốc → build từ thư mục con byte-identical với build từ gốc). `-o` tương đối được hiểu theo
   thư mục người dùng đang đứng; chương trình chạy bằng `run`/`test` vẫn chạy ở cwd ban đầu (`exec_path`). Có
-  `file.dng` thì chế độ một file như cũ. Test: `crates/dng/tests/project_root.rs`.
+  `file.dg` thì chế độ một file như cũ. Test: `crates/dng/tests/project_root.rs`.
 - **Lỗi bound của helper prelude:** `xs.sort()` / `contains` / `index_of` với kiểu không `Ord`/`Eq` báo
   "`sort()` trên `list` cần kiểu phần tử so sánh được (`Ord`); `T` không phải `Ord`" (không lộ `__list_sort`),
-  kèm help dùng `sort_by`. Test: `tests/fail/s52_*_message.dng` (dòng 2 `# hint:` là nguyên văn thông báo).
+  kèm help dùng `sort_by`. Test: `tests/fail/s52_*_message.dg` (dòng 2 `# hint:` là nguyên văn thông báo).
 - **`fs.rename` nguyên tử trên Windows:** `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` thay cho xóa đích rồi đổi tên
-  (POSIX `rename`, JS `renameSync` vốn đã nguyên tử). Test: `tests/run/std_fs_rename_replace.dng`.
+  (POSIX `rename`, JS `renameSync` vốn đã nguyên tử). Test: `tests/run/std_fs_rename_replace.dg`.
 - **Đặc tả:** mục 3.1, 9, 10.1, 10.2, 11 và F19–F24 ghi các cú pháp/tính năng đã có nhưng chưa có trong đặc tả.
 
 ### Backtrace khi panic (bước 5.2, chuỗi hàm)
@@ -951,9 +951,9 @@ lib_dirs = ["/usr/lib"]      # -L
 - Sau dòng `  tại <loc>`, mỗi frame một dòng, trong cùng trước:
   ```
   panic: chia cho 0
-    tại x.dng:3:12
-    trong chia (x.dng:3)          <- hàm đang panic, dòng của vị trí panic
-    gọi từ main (x.dng:8)         <- mỗi hàm gọi, dòng của lời gọi đang chạy
+    tại x.dg:3:12
+    trong chia (x.dg:3)          <- hàm đang panic, dòng của vị trí panic
+    gọi từ main (x.dg:8)         <- mỗi hàm gọi, dòng của lời gọi đang chạy
   ```
   Tối đa 20 dòng; một dãy frame y hệt nhau (đệ quy) gộp thành một dòng + `  … lặp lại thêm N lần`; phần còn lại
   `  … N khung nữa`. Tên hàm = `ir::Func.name` (`main.lambda0`, `Shape.area`, `largest[Shape]`).
@@ -982,8 +982,8 @@ Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dng au
   `util = { git = "https://github.com/o/r", tag = "v1.2.0" }` (cùng 4 host và cùng cách ra URL tarball như `[c-deps]`;
   `sha256` ghim tùy chọn). `util = "1.2"` (registry) → lỗi rõ. Tên gói: chữ/số/`_`/`-`, không được là `src`.
 - **Gói:** thư mục có `dng.toml` (`[package] name` phải bằng khóa trong `[deps]`, `version`) và `src/`.
-- **Ánh xạ module** (một không gian tên toàn cục): `import util` → `src/lib.dng`; `import util.parse` →
-  `src/parse.dng`; `import util.a.b` → `src/a/b.dng`. Trong gói, module anh em cũng import bằng tên đầy đủ
+- **Ánh xạ module** (một không gian tên toàn cục): `import util` → `src/lib.dg`; `import util.parse` →
+  `src/parse.dg`; `import util.a.b` → `src/a/b.dg`. Trong gói, module anh em cũng import bằng tên đầy đủ
   (`import util.parse`), module của gói phụ thuộc bằng tên gói đó. Module của project trùng tên gói → lỗi.
 - **Bắc cầu:** `[deps]` của gói được giải tiếp (BFS). Cùng tên nhưng khác nguồn (thư mục path khác, hoặc URL/tag khác)
   → lỗi "hai nguồn khác nhau" (chưa có MVS). Gói từ git chỉ được phụ thuộc gói git.
@@ -1146,7 +1146,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `return async_fn(self.fd, ..)`. Quy tắc mới của checker: `return f(..)` trong hàm thường được gọi `async fn` (chuyển
   future cho người gọi); và kết quả `task.Task` của **mọi** lời gọi hàm bị bỏ đi (`s.read(10)` đứng một mình) là lỗi.
 - Runtime C (`dng_net_*` trong `dng_rt.h`, bật bằng `DNG_NET` khi chương trình dùng extern `dng_net_*`): socket
-  non-blocking; mỗi thao tác thử ngay, chưa sẵn sàng thì trả 10 và vòng lặp trong `net.dng` `await dng_net_wait(fd, ev)`,
+  non-blocking; mỗi thao tác thử ngay, chưa sẵn sàng thì trả 10 và vòng lặp trong `net.dg` `await dng_net_wait(fd, ev)`,
   một future (kênh) đăng ký `(fd, ev, chan)` vào mảng waiter (POSIX). `dng_run_loop` có waiter thì gọi `poll` với timeout
   = timer gần nhất (không có timer: vô hạn), gửi vào kênh của fd sẵn sàng theo thứ tự đăng ký rồi chạy hàng đợi như cũ.
   **Windows: IOCP + AFD poll** (cách của libuv/mio/wepoll): mỗi `dng_net_wait` đặt một `IOCTL_AFD_POLL` một lần
@@ -1188,11 +1188,11 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   "bỏ qua kiểm tra": chứng chỉ sai là `Err`. `TlsStream` có `read(max)`, `write(data)`, `close()` cùng nghĩa với `Stream`
   (UTF-8, `""` = hết luồng, `read` không cắt giữa một ký tự kể cả khi ký tự nằm vắt qua hai bản ghi TLS; `close` gửi
   close_notify cố gắng hết sức rồi đóng socket).
-- Lỗi: thêm biến thể `net.Error.Tls(str)` (mã trả về 6 trong C). Đã grep mọi `.dng` (tests/, examples/, std): không chỗ nào
-  `match` đầy đủ trên `net.Error` ngoài `Error.text()` trong `net.dng` (đã thêm nhánh), nên thêm biến thể không làm vỡ gì.
+- Lỗi: thêm biến thể `net.Error.Tls(str)` (mã trả về 6 trong C). Đã grep mọi `.dg` (tests/, examples/, std): không chỗ nào
+  `match` đầy đủ trên `net.Error` ngoài `Error.text()` trong `net.dg` (đã thêm nhánh), nên thêm biến thể không làm vỡ gì.
   Lỗi TCP trong lúc bắt tay (reset, ...) vẫn là biến thể TCP tương ứng; lỗi bắt tay/chứng chỉ/tên là `Tls(lý do tiếng Việt)`.
 - Cùng mô hình với TCP: máy trạng thái TLS nằm trong C (`dng_tls_*`), vòng lặp nằm trong Dungeon. `dng_tls_handshake` /
-  `read` / `write` trả 0, 10 (đợi đọc được), 11 (đợi ghi được) hoặc mã lỗi; `net.dng` `await dng_net_wait(fd, 0|1)` tương ứng,
+  `read` / `write` trả 0, 10 (đợi đọc được), 11 (đợi ghi được) hoặc mã lỗi; `net.dg` `await dng_net_wait(fd, 0|1)` tương ứng,
   nên bắt tay, đọc, ghi đều nhường cho task khác (test chạy 6 client đồng thời trong một chương trình). Trạng thái TLS của một
   stream nằm trong bảng của runtime theo số hiệu socket (tra tuyến tính; đủ cho ít stream, đổi sang map khi cần hàng trăm).
 - **Windows: Schannel (SSPI)**. `AcquireCredentialsHandleW` với `SCH_CREDENTIALS` (Windows 10 1809+, có TLS 1.3), tự rơi về
@@ -1227,7 +1227,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - Tests: `crates/dng/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dng`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DNG_TEST_LIVE_TLS=1`.
-  Ví dụ `examples/https_get.dng`.
+  Ví dụ `examples/https_get.dg`.
 
 ### `std.http` (giai đoạn 7, 24/12/2026)
 - Viết hoàn toàn bằng Dungeon trên `std.net`/`std.task`, không `unsafe:`, không runtime C riêng. Phần C thêm vào chỉ có `dng_bin_text`
@@ -1300,7 +1300,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Ngoài `unsafe:` có gây UB được không? Không.** Toàn bộ `std.ws` là code Dungeon không có `unsafe:`; `Socket` chứa `Rc` nên không sang thread khác được.
   Hai task cùng `recv` trên một socket thì panic.
 - **SHA-1 (ngoại lệ của S17)**: RFC 6455 bắt buộc SHA-1 cho `Sec-WebSocket-Accept`. Nó chỉ xác nhận máy chủ hiểu giao thức, không bảo vệ dữ liệu nào.
-  Bản cài đặt nằm trong `std/ws.dng`, đánh dấu nội bộ, kiểm bằng vector FIPS 180 và RFC 6455 (`tests/run/a62_ws_frames`).
+  Bản cài đặt nằm trong `std/ws.dg`, đánh dấu nội bộ, kiểm bằng vector FIPS 180 và RFC 6455 (`tests/run/a62_ws_frames`).
 - **Giới hạn**: chưa có `permessage-deflate`, subprotocol, phía khách.
 - Test: `tests/run/a62_ws_frames`, `a62_ws_server` (mọi backend), `crates/dng/tests/ws_node.rs` (client WebSocket của Node), `net_tls.rs` (WSS).
 
@@ -1315,11 +1315,11 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   tử. `xs.extend(xs)` vẫn là lỗi biên dịch (`tests/fail/ms_extend_self`).
 
 ### Việc nền: `task.blocking`
-- `task.blocking(f: owned fn() -> T + Send) -> T` viết bằng Dungeon trong `std/task.dng`: tạo kênh, builtin `JobStart` chạy closure
+- `task.blocking(f: owned fn() -> T + Send) -> T` viết bằng Dungeon trong `std/task.dg`: tạo kênh, builtin `JobStart` chạy closure
   `tx.send(f())` trên pool, rồi `await rx.recv()`. Pool tạo thread theo nhu cầu, tối đa 64; việc dư xếp hàng (không giới hạn độ dài).
 - **Ngoài `unsafe:` có gây UB được không? Không.** Closure bắt theo giá trị và chỉ bắt được kiểu `Send`, kết quả cũng phải `Send` (S5 kiểm lúc biên dịch:
   `tests/fail/a61_blocking_rc`, `a61_blocking_ptr`); số đếm của `str`, closure và kênh là nguyên tử; thread nền không chạm trạng thái executor; socket
-  từ thread nền panic (`tests/panic/a61_socket_in_job`). `JobStart` chỉ gọi được từ `std/task.dng` (`tests/fail/a61_start_job_is_internal`).
+  từ thread nền panic (`tests/panic/a61_socket_in_job`). `JobStart` chỉ gọi được từ `std/task.dg` (`tests/fail/a61_start_job_is_internal`).
 - Panic trong `f` kết thúc tiến trình như panic ở thread khác. `main` trả về thì vòng lặp đợi các việc đang chạy, để không cắt ngang việc ghi dữ liệu; một
   việc không bao giờ xong làm chương trình không thoát. Đích JS chạy `f` ngay tại chỗ.
 
@@ -1369,7 +1369,7 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 - **Completion sau `.`**: chèn tên giữ chỗ `__dng__` ngay sau dấu chấm (nếu chưa gõ chữ nào) để biểu thức hợp lệ,
   phân tích, lấy `MemberSet` có `span.hi` đúng chỗ. Tài liệu không phân tích được (lỗi cú pháp chỗ khác) → quay về
   danh sách method tĩnh cũ.
-- **Project**: mọi `.dng` dưới thư mục module (`src/` của `dng.toml` gần nhất, nếu không thì thư mục của file;
+- **Project**: mọi `.dg` dưới thư mục module (`src/` của `dng.toml` gần nhất, nếu không thì thư mục của file;
   bỏ `.`-folder, `target`, `node_modules`, tối đa 1000 file) mỗi file được phân tích như file chính; tài liệu đang
   mở (chưa lưu) đè lên đĩa. Mỗi lần references/rename phân tích lại cả project (không cache).
 - **References / rename**: biểu tượng = `(file khai báo, span khai báo)`; kết quả = mọi `Occ` cùng khóa trong file
@@ -1381,7 +1381,7 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   đã đổi tên: có lỗi mới → từ chối (bắt va chạm tên mà kiểm tĩnh bỏ sót).
 - **Definition**: theo `refs` của file hiện tại (đi qua module người dùng, sang std); `import util` / `import std.x`
   nhảy vào file module; không có thì quay về tra cứu cú pháp trong file như cũ.
-- **std chỉ-đọc**: nguồn std nhúng trong binary được ghi một lần ra `~/.dng/std-src/<version>/<mod>.dng` (file
+- **std chỉ-đọc**: nguồn std nhúng trong binary được ghi một lần ra `~/.dng/std-src/<version>/<mod>.dg` (file
   thật, đặt read-only) rồi trả `file://` đó. Chọn file thay vì tài liệu ảo (`dng-std:` + request riêng) vì mọi
   editor mở được mà không cần phía client; không cần mạng. Không ghi được → định nghĩa trong std trả `null`.
 
@@ -1581,7 +1581,7 @@ thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không c
 
 ## N5: "ngang C/Rust" — định nghĩa, đo, nguyên nhân (07/12/2026)
 
-`bench/run.sh` build mỗi `bench/<tên>.dng` cùng bản C (`<tên>.c`, `zig cc -O3`, không kiểm tràn/biên), bản Rust
+`bench/run.sh` build mỗi `bench/<tên>.dg` cùng bản C (`<tên>.c`, `zig cc -O3`, không kiểm tràn/biên), bản Rust
 an toàn idiomatic (`<tên>.rs`, `rustc -C opt-level=3`) và bản Rust `-C overflow-checks=on`; chạy xen kẽ, lấy min
 của `RUNS`, so từng byte stdout. Cột: `dungeon_ms c_ms ratio output rust_ms rust_x rustov_ms rustov_x`.
 

@@ -73,24 +73,24 @@ S21 có test; toàn bộ suite xanh.
 
 | ID | Việc | File chính | Cần trước | Người làm | Kiểm |
 | --- | --- | --- | --- | --- | --- |
-| t01 | `std.bin`: ghi số nguyên `put_*` (u8…u64, i8…i64, LE/BE), panic khi vượt phạm vi | `std/bin.dng` (mới), đăng ký module | — | Qwen | `tests/run/b70_bin_put`, `tests/panic/b70_bin_range` |
-| t02 | `std.bin`: đọc `get_*` trả `Result`, `Reader` đọc tuần tự | `std/bin.dng` | t01 | Qwen | `tests/run/b71_bin_get` |
-| t03 | `std.bin`: `f32`/`f64` (bit qua C), `from_str`/`to_str` (UTF-8 chặt) | `bin.dng`, `dng_rt.h`, `rt.js` | t02 | Qwen | `tests/run/b72_bin_float_str` |
-| t04 | `std.net` TCP: `read_bytes`/`write_bytes` (C) | `net.dng`, `dng_rt.h` | t01 | Qwen | `tests/run/a57_net_bytes` (native) |
+| t01 | `std.bin`: ghi số nguyên `put_*` (u8…u64, i8…i64, LE/BE), panic khi vượt phạm vi | `std/bin.dg` (mới), đăng ký module | — | Qwen | `tests/run/b70_bin_put`, `tests/panic/b70_bin_range` |
+| t02 | `std.bin`: đọc `get_*` trả `Result`, `Reader` đọc tuần tự | `std/bin.dg` | t01 | Qwen | `tests/run/b71_bin_get` |
+| t03 | `std.bin`: `f32`/`f64` (bit qua C), `from_str`/`to_str` (UTF-8 chặt) | `bin.dg`, `dng_rt.h`, `rt.js` | t02 | Qwen | `tests/run/b72_bin_float_str` |
+| t04 | `std.net` TCP: `read_bytes`/`write_bytes` (C) | `net.dg`, `dng_rt.h` | t01 | Qwen | `tests/run/a57_net_bytes` (native) |
 | t05 | t04 phía JS | `rt.js`, `jsgen/src/lib.rs` | t04 | Qwen | `a57_net_bytes` (cả JS) |
-| t06 | TLS: `read_bytes`/`write_bytes` cho `TlsStream` (C + JS) + 1 ca trong `net_tls.rs` | `net.dng`, `dng_rt.h`, `rt.js`, `net_tls.rs` | t05 | Qwen (khó) | `cargo test -p dng --test net_tls` |
+| t06 | TLS: `read_bytes`/`write_bytes` cho `TlsStream` (C + JS) + 1 ca trong `net_tls.rs` | `net.dg`, `dng_rt.h`, `rt.js`, `net_tls.rs` | t05 | Qwen (khó) | `cargo test -p dng --test net_tls` |
 | t07 | UDP runtime C: bind, `send_to`, `recv_from` không chặn (Windows + POSIX `poll`) | `dng_rt.h` | t04 | Qwen (khó) | biên dịch + t08 |
-| t08 | UDP API Dungeon: `net.bind_udp`, `Udp.send_to/recv_from/local_addr/close`, `Datagram` | `net.dng` | t07 | Qwen | `tests/run/a58_udp` (native) |
+| t08 | UDP API Dungeon: `net.bind_udp`, `Udp.send_to/recv_from/local_addr/close`, `Datagram` | `net.dg` | t07 | Qwen | `tests/run/a58_udp` (native) |
 | t09 | UDP phía JS (`dgram`) | `rt.js`, `jsgen/src/lib.rs` | t08 | Qwen | `a58_udp` (cả JS) |
-| t10 | `task.timeout(ms, t)`: hủy task khi quá giờ (sửa executor) | `task.dng`, `dng_rt.h`, `asynclower`, `rt.js` | — | Sonnet | test mới trong `tests/run` + `async_tasks` |
-| t11 | `os.stop_signal()`: Ctrl+C/SIGTERM thành task (Windows `SetConsoleCtrlHandler`, POSIX self-pipe, JS `process.once`) | `os.dng`, `dng_rt.h`, `rt.js` | — | Sonnet | Rust e2e (gửi Ctrl+C) |
-| t12 | `std.base64` encode/decode (thuần Dungeon) | `std/base64.dng` (mới) | — | Qwen | vector RFC 4648 |
-| t13 | `crypto.sha1(list[u8]) -> list[u8]` qua OS (Windows BCrypt nạp như TLS, JS `crypto`; POSIX `Err` = nợ) — S17: không tự viết thuật toán | `crypto.dng`, `dng_rt.h`, `rt.js` | t03 | Qwen (khó) | vector FIPS 180 |
-| t14 | `std.http`: phân tích đầu request (thuần, có giới hạn S21) | `std/http.dng` (mới) | t02 | Qwen | test chuỗi đầu vào, mỗi trần một ca |
-| t15 | `std.http`: dựng response (`list[u8]`) | `http.dng` | t14 | Qwen | test so byte |
-| t16 | `std.ws`: `accept_key` (RFC 6455 §1.3) | `std/ws.dng` (mới) | t12, t13 | Qwen | vector RFC |
-| t17 | `std.ws`: mã hóa/giải mã frame (thuần; mask, độ dài 7/16/64 bit, fragment, trần S21) | `ws.dng` | t02 | Qwen | vector RFC 6455 §5.7 + ca lỗi |
-| t18 | `http.serve` + nâng cấp WebSocket + `ws.Conn` (async, giới hạn kết nối, timeout nhàn rỗi) | `http.dng`, `ws.dng` | t05, t10, t15–t17 | Sonnet | Rust e2e (client `tungstenite` dev-dep) |
+| t10 | `task.timeout(ms, t)`: hủy task khi quá giờ (sửa executor) | `task.dg`, `dng_rt.h`, `asynclower`, `rt.js` | — | Sonnet | test mới trong `tests/run` + `async_tasks` |
+| t11 | `os.stop_signal()`: Ctrl+C/SIGTERM thành task (Windows `SetConsoleCtrlHandler`, POSIX self-pipe, JS `process.once`) | `os.dg`, `dng_rt.h`, `rt.js` | — | Sonnet | Rust e2e (gửi Ctrl+C) |
+| t12 | `std.base64` encode/decode (thuần Dungeon) | `std/base64.dg` (mới) | — | Qwen | vector RFC 4648 |
+| t13 | `crypto.sha1(list[u8]) -> list[u8]` qua OS (Windows BCrypt nạp như TLS, JS `crypto`; POSIX `Err` = nợ) — S17: không tự viết thuật toán | `crypto.dg`, `dng_rt.h`, `rt.js` | t03 | Qwen (khó) | vector FIPS 180 |
+| t14 | `std.http`: phân tích đầu request (thuần, có giới hạn S21) | `std/http.dg` (mới) | t02 | Qwen | test chuỗi đầu vào, mỗi trần một ca |
+| t15 | `std.http`: dựng response (`list[u8]`) | `http.dg` | t14 | Qwen | test so byte |
+| t16 | `std.ws`: `accept_key` (RFC 6455 §1.3) | `std/ws.dg` (mới) | t12, t13 | Qwen | vector RFC |
+| t17 | `std.ws`: mã hóa/giải mã frame (thuần; mask, độ dài 7/16/64 bit, fragment, trần S21) | `ws.dg` | t02 | Qwen | vector RFC 6455 §5.7 + ca lỗi |
+| t18 | `http.serve` + nâng cấp WebSocket + `ws.Conn` (async, giới hạn kết nối, timeout nhàn rỗi) | `http.dg`, `ws.dg` | t05, t10, t15–t17 | Sonnet | Rust e2e (client `tungstenite` dev-dep) |
 | t19 | `examples/game_server`: phòng, tick 20 Hz, giao thức `std.bin`, UDP + WebSocket, trang HTML tĩnh | `examples/game_server/` | t09, t11, t18 | Sonnet | chạy tay + t20 |
 | t20 | Bot tải 1000 + đo tick p99, bộ đếm cấp phát, Ctrl+C | `crates/dng/tests/game_server_load.rs` | t19 | Sonnet | test (chạy tay, không vào suite mặc định) |
 | t21 | Tài liệu: DESIGN, đặc tả §14 (F25 ghi `list[u8]` + `std.bin`), `TIEN-DO.md` | tài liệu | mỗi đợt | Haiku | review diff |

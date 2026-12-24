@@ -8,7 +8,7 @@
 
 use dng_ast::Diag;
 
-/// Formats a whole `.dng` file. `Err(msg)` when the source does not parse, or when the result
+/// Formats a whole `.dg` file. `Err(msg)` when the source does not parse, or when the result
 /// would not parse to the same AST (the formatter never changes meaning). Idempotent:
 /// `format(format(x)?) == format(x)`.
 pub fn format(src: &str) -> Result<String, String> {

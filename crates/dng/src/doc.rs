@@ -1,5 +1,5 @@
 //! `dng doc [--out dir]`: Markdown reference of the embedded std library, one file per module plus
-//! `index.md`, generated from the `##` comments above each item of `crates/dng-front/std/*.dng`
+//! `index.md`, generated from the `##` comments above each item of `crates/dng-front/std/*.dg`
 //! and the item's signature. A `##` block at the top of a file followed by a blank line is the
 //! module description. `## @internal` hides an item (helpers reachable as `mod.name` but not part
 //! of the API); items named `*_raw` are the `@extern` shims behind wrappers and are never listed.
@@ -10,23 +10,23 @@ use std::path::Path;
 
 /// (module, source) in the order of the index; `prelude` is always loaded, the rest need `import std.<name>`.
 pub const SOURCES: &[(&str, &str)] = &[
-    ("prelude", include_str!("../../dng-front/std/prelude.dng")),
-    ("fs", include_str!("../../dng-front/std/fs.dng")),
-    ("io", include_str!("../../dng-front/std/io.dng")),
-    ("os", include_str!("../../dng-front/std/os.dng")),
-    ("path", include_str!("../../dng-front/std/path.dng")),
-    ("time", include_str!("../../dng-front/std/time.dng")),
-    ("process", include_str!("../../dng-front/std/process.dng")),
-    ("json", include_str!("../../dng-front/std/json.dng")),
-    ("math", include_str!("../../dng-front/std/math.dng")),
-    ("random", include_str!("../../dng-front/std/random.dng")),
-    ("crypto", include_str!("../../dng-front/std/crypto.dng")),
-    ("thread", include_str!("../../dng-front/std/thread.dng")),
-    ("task", include_str!("../../dng-front/std/task.dng")),
-    ("net", include_str!("../../dng-front/std/net.dng")),
-    ("http", include_str!("../../dng-front/std/http.dng")),
-    ("ws", include_str!("../../dng-front/std/ws.dng")),
-    ("bin", include_str!("../../dng-front/std/bin.dng")),
+    ("prelude", include_str!("../../dng-front/std/prelude.dg")),
+    ("fs", include_str!("../../dng-front/std/fs.dg")),
+    ("io", include_str!("../../dng-front/std/io.dg")),
+    ("os", include_str!("../../dng-front/std/os.dg")),
+    ("path", include_str!("../../dng-front/std/path.dg")),
+    ("time", include_str!("../../dng-front/std/time.dg")),
+    ("process", include_str!("../../dng-front/std/process.dg")),
+    ("json", include_str!("../../dng-front/std/json.dg")),
+    ("math", include_str!("../../dng-front/std/math.dg")),
+    ("random", include_str!("../../dng-front/std/random.dg")),
+    ("crypto", include_str!("../../dng-front/std/crypto.dg")),
+    ("thread", include_str!("../../dng-front/std/thread.dg")),
+    ("task", include_str!("../../dng-front/std/task.dg")),
+    ("net", include_str!("../../dng-front/std/net.dg")),
+    ("http", include_str!("../../dng-front/std/http.dg")),
+    ("ws", include_str!("../../dng-front/std/ws.dg")),
+    ("bin", include_str!("../../dng-front/std/bin.dg")),
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -162,7 +162,7 @@ pub fn parse(module: &'static str, src: &str) -> Module {
         }
     }
     if m.items.is_empty() && m.doc.is_empty() {
-        m.doc = pending; // a file that holds only its description (std/thread.dng)
+        m.doc = pending; // a file that holds only its description (std/thread.dg)
     }
     m
 }
@@ -219,7 +219,7 @@ pub fn render_module(m: &Module) -> String {
 pub fn render_index(mods: &[Module]) -> String {
     let mut out = String::from(
         "# Thư viện chuẩn Dungeon\n\n\
-         Trang này do `dng doc` sinh từ các comment `##` trong `crates/dng-front/std/*.dng`. \
+         Trang này do `dng doc` sinh từ các comment `##` trong `crates/dng-front/std/*.dg`. \
          Hướng dẫn: [Học Dungeon trong 30 phút](../docs/hoc-dungeon/README.md).\n\n\
          | Module | Mô tả |\n| --- | --- |\n",
     );

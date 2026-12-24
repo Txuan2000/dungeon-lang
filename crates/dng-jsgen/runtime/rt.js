@@ -556,7 +556,7 @@ function x_dng_crypto_constant_time_eq(a, b) {
   for (let i = 0; i < n; i++) diff |= (i < x.length ? x[i] : 0) ^ (i < y.length ? y[i] : 0);
   return diff === 0;
 }
-// ---- str/list/math builtins (std/prelude.dng `__str_*`, std/math.dng; mirror dng_rt.h) ----
+// ---- str/list/math builtins (std/prelude.dg `__str_*`, std/math.dg; mirror dng_rt.h) ----
 function x_dng_sx_find(s, needle, from) {
   const a = Buffer.from(s, "utf8"), b = Buffer.from(needle, "utf8");
   let f = Number(from < 0n ? 0n : from);

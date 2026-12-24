@@ -64,7 +64,7 @@ fn build(dir: &Path, release: bool, backend: &str) -> PathBuf {
     ));
     let mut c = Command::new(env!("CARGO_BIN_EXE_dng"));
     c.current_dir(dir)
-        .args(["build", "feed.dng", "--backend", backend, "-o"])
+        .args(["build", "feed.dg", "--backend", backend, "-o"])
         .arg(&exe);
     if release {
         c.arg("--release");
@@ -81,7 +81,7 @@ fn threads_feeding_awaited_futures_deliver_every_value() {
     }
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("async_threads");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("feed.dng"), SRC).unwrap();
+    std::fs::write(dir.join("feed.dg"), SRC).unwrap();
     // sum over rounds r of (4r+1) + (4r+2) + (4r+3) + (4r+4) = 16r + 10
     let want = (0..200).map(|r| 16 * r + 10).sum::<i64>();
     for (release, backend) in [(false, "clif"), (false, "c"), (true, "c")] {

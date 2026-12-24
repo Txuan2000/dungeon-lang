@@ -49,7 +49,7 @@ const BUILTINS: &[&str] = &[
     "Err",
 ];
 
-/// Symbol identity: (declaration file key or `<std>/x.dng`, declaration span lo, hi).
+/// Symbol identity: (declaration file key or `<std>/x.dg`, declaration span lo, hi).
 pub type Key = (String, u32, u32);
 
 #[derive(Clone, Debug)]
@@ -64,7 +64,7 @@ pub struct Occ {
 }
 
 pub struct DefLoc {
-    /// Name in the source map: a file path, or `<std>/fs.dng`.
+    /// Name in the source map: a file path, or `<std>/fs.dg`.
     pub file: String,
     pub range: Range,
 }
@@ -174,7 +174,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             if !name.starts_with('.') && name != "target" && name != "node_modules" {
                 walk(&path, out);
             }
-        } else if name.ends_with(".dng") {
+        } else if crate::source::is_source(&name) {
             out.push(path);
         }
     }
@@ -205,7 +205,7 @@ impl Ctx {
             .mod_dir
             .as_ref()
             .ok_or("`import` module chỉ hỗ trợ file trên đĩa")?;
-        let path = dir.join(format!("{}.dng", name.replace('.', "/")));
+        let path = dir.join(crate::source::file_name(dir, &name.replace('.', "/")));
         match self.overlay.get(&file_key(&path)) {
             Some(text) => Ok((shown_name(&path), text.clone())),
             None => crate::load_user_module(dir, &self.pkgs, name)
@@ -213,7 +213,7 @@ impl Ctx {
         }
     }
 
-    /// Every `.dng` file of the project of `doc` with its current text (the open documents win).
+    /// Every `.dg` file of the project of `doc` with its current text (the open documents win).
     pub fn project_files(&self, doc: &Uri, doc_src: &str) -> Vec<(PathBuf, String)> {
         let mut out: Vec<(PathBuf, String)> = vec![];
         let mut seen = HashSet::new();
@@ -590,7 +590,7 @@ fn std_file(name: &str) -> Option<PathBuf> {
         .join("std-src")
         .join(env!("CARGO_PKG_VERSION"));
     std::fs::create_dir_all(&dir).ok()?;
-    let path = dir.join(format!("{name}.dng"));
+    let path = dir.join(format!("{name}.dg"));
     if std::fs::read_to_string(&path).ok().as_deref() != Some(src) {
         if path.exists() {
             let mut perm = std::fs::metadata(&path).ok()?.permissions();
@@ -607,7 +607,7 @@ fn std_file(name: &str) -> Option<PathBuf> {
 }
 
 fn std_name(file: &str) -> Option<&str> {
-    file.strip_prefix("<std>/")?.strip_suffix(".dng")
+    file.strip_prefix("<std>/")?.strip_suffix(".dg")
 }
 
 fn def_location(index: &Index, ctx: &Ctx, key: &Key) -> Option<Location> {
@@ -671,7 +671,7 @@ fn import_target(ctx: &Ctx, src: &str, offset: usize) -> Option<Location> {
         return Some(Location { uri, range: zero });
     }
     let dir = ctx.mod_dir.as_ref()?;
-    let path = dir.join(format!("{}.dng", import.path.join("/")));
+    let path = dir.join(crate::source::file_name(dir, &import.path.join("/")));
     path.is_file().then_some(())?;
     Some(Location {
         uri: ctx.uri_of(&path)?,

@@ -1,4 +1,4 @@
-# expect-panic: .dng:6:9
+# expect-panic: .dg:6:9
 fn check(n: int):
     if n > 1:
         print("fine")

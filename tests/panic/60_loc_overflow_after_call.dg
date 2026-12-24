@@ -1,4 +1,4 @@
-# expect-panic: .dng:9:11
+# expect-panic: .dg:9:11
 fn bump(x: int) -> int:
     var y = x
     y += 0

@@ -31,7 +31,7 @@ Tóm tắt:
 - **Module:** `crates/dng-cgen/runtime/dng_rt.h:297-304` (`dng_stack_guard_thread`), gọi ở `:323` (main) và `:1055` (mỗi thread).
 - **Mô tả:** mỗi thread `malloc(64 KiB)` làm vùng stack tín hiệu thay thế rồi không bao giờ `free` (không có `free(ss.ss_sp)` trong toàn file; CODE_INSPECTED).
 - **Bằng chứng:** `linux_07_asan_ubsan.log`: 126/126 chương trình `tests/run` thất bại. 116 chương trình báo `Direct leak of 65536 byte(s) in 1 object(s)` (LeakSanitizer, gcc 13). 10 chương trình dùng thread (`51_thread_scope`, `52_channel_slice`, `71_closure_thread`, `a57_thread_await_basic`, `a57_thread_await_many`, `hoc_12_threads`, `l2b_send_closure_types`, `ms_ref_copies_safe`, `ms_thread_send_capture`, `ms_threads_shared_read`) báo `AddressSanitizer failed to deallocate 0x10000 (65536) bytes (error code: 22)` khi thread thoát: vùng sigaltstack cấp bằng `malloc` vẫn đang đăng ký với kernel lúc thread kết thúc. Trên Windows `check_sanitize.sh` chỉ có UBSan nên không bắt được.
-- **Tái hiện:** `dng emit-c tests/run/01_arithmetic.dng` → thêm `#define DNG_ALLOC_CHECK 1` → `gcc -fsanitize=address,undefined -g … -lm -pthread` → chạy với `ASAN_OPTIONS=detect_leaks=1`.
+- **Tái hiện:** `dng emit-c tests/run/01_arithmetic.dg` → thêm `#define DNG_ALLOC_CHECK 1` → `gcc -fsanitize=address,undefined -g … -lm -pthread` → chạy với `ASAN_OPTIONS=detect_leaks=1`.
 - **Tác động:** (a) job `sanitize` của CI sẽ đỏ với mọi chương trình; (b) chương trình tạo nhiều thread (đặc biệt server giai đoạn 8) rò 64 KiB cho mỗi thread kết thúc. Mức (b) là INFERRED từ mã, chưa đo.
 - **Nguyên nhân:** xác nhận bằng mã. Thêm ở commit `cecc363` (2026-12-07).
 - **Khắc phục đề xuất:** dùng một vùng tĩnh `_Thread_local` hoặc `free` ở cuối thread (`dng_thread_main`) và khi thoát chương trình; gọi `sigaltstack` với `SS_DISABLE` trước khi `free`.
@@ -41,8 +41,8 @@ Tóm tắt:
 ## R-02 — P1 — Tràn ngăn xếp trên thread chính ở Linux gây SIGSEGV
 
 - **Module:** `dng_rt.h:249-326` (stack guard POSIX).
-- **Bằng chứng:** `linux_03_run_all.log`: `FAIL tests/panic/ms_stack_overflow.dng (exit 139)` và `ms_stack_overflow_async.dng (exit 139)`; `linux_06_stack_overflow_probe.log`: exit 139 với `--backend c`, `--backend clif`, mặc định và `build --release`. `ms_stack_overflow_thread.dng` đạt (thread phụ hoạt động). `ulimit -s` = 8192.
-- **Tái hiện (WSL2 Ubuntu 24.04):** `dng run tests/panic/ms_stack_overflow.dng; echo $?` → 139.
+- **Bằng chứng:** `linux_03_run_all.log`: `FAIL tests/panic/ms_stack_overflow.dg (exit 139)` và `ms_stack_overflow_async.dg (exit 139)`; `linux_06_stack_overflow_probe.log`: exit 139 với `--backend c`, `--backend clif`, mặc định và `build --release`. `ms_stack_overflow_thread.dg` đạt (thread phụ hoạt động). `ulimit -s` = 8192.
+- **Tái hiện (WSL2 Ubuntu 24.04):** `dng run tests/panic/ms_stack_overflow.dg; echo $?` → 139.
 - **Tác động:** hành vi đã tài liệu (`panic: tràn ngăn xếp`, exit 101) không đúng trên Linux; chương trình chết bằng tín hiệu thay vì thoát có kiểm soát. Không phải khai thác bộ nhớ (vẫn là fault ở trang bảo vệ), nhưng phá hợp đồng S1–S3 "panic có thể quan sát".
 - **Nguyên nhân:** **giả thuyết** (chưa chứng minh): handler `SIGSEGV` chỉ coi là tràn khi địa chỉ lỗi gần `dng_so_lo`; với thread chính trên WSL2, `pthread_getattr_np` có thể trả giới hạn khác thực tế, hoặc sigaltstack của thread chính chưa hiệu lực. Chưa kiểm trên Linux gốc ngoài WSL2.
 - **Khắc phục đề xuất:** thêm chẩn đoán in `dng_so_lo`, địa chỉ lỗi, `rlimit` khi biến môi trường debug bật; sửa phép so sánh ngưỡng; chạy lại trên máy Linux thật.

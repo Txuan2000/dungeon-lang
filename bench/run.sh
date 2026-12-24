@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# N5: each bench/<name>.dng with its plain-C twin <name>.c (pinned `zig cc -O3` via `dng toolchain cc`) and its
+# N5: each bench/<name>.dg with its plain-C twin <name>.c (pinned `zig cc -O3` via `dng toolchain cc`) and its
 # idiomatic safe-Rust twin <name>.rs (`rustc -C opt-level=3`, plus a variant with -C overflow-checks=on, the fair
 # comparison since Dungeon release always checks overflow, spec S3). All --release. Runs are interleaved
 # (dng, c, rust, rust+ov, dng, ...) and the min wall time of $RUNS is kept. Outputs must match.
@@ -22,8 +22,8 @@ run_ms() {
 ratio() { awk -v d="$1" -v c="$2" 'BEGIN { if (c < 1) c = 1; printf "%.2f", d / c }'; }
 
 printf '%-10s %10s %10s %8s  %-9s %8s %8s %8s %8s\n' bench dungeon_ms c_ms ratio output rust_ms rust_x rustov_ms rustov_x
-for src in bench/*.dng; do
-    name=$(basename "$src" .dng)
+for src in bench/*.dg; do
+    name=$(basename "$src" .dg)
     b=build/bench/$name
     "$dng" build "$src" --release $bk -o "${b}_dng$ext" >/dev/null 2>&1 || { echo "$name: dungeon build failed"; continue; }
     "$dng" toolchain cc "bench/$name.c" --release -o "${b}_c$ext" >/dev/null 2>&1 || { echo "$name: C build failed"; continue; }
@@ -45,7 +45,7 @@ for src in bench/*.dng; do
     same=same
     for n in $names; do
         tr -d '\r' <"$b.$n.out" >"$b.$n.cmp"
-        cmp -s "$b.dng.cmp" "$b.$n.cmp" || same=DIFFERENT
+        cmp -s "$b.dg.cmp" "$b.$n.cmp" || same=DIFFERENT
     done
     if [ $rs = 1 ]; then
         printf '%-10s %10s %10s %8s  %-9s %8s %8s %8s %8s\n' "$name" "$min_dng" "$min_c" "$(ratio "$min_dng" "$min_c")" "$same" \

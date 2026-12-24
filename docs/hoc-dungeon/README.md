@@ -2,7 +2,7 @@
 
 Hướng dẫn này đi qua toàn bộ ngôn ngữ bằng các chương trình nhỏ. Mọi khối mã `dng` trong tài liệu là
 nguyên văn một đoạn của một chương trình trong [`examples/hoc/`](../../examples/hoc/); các chương trình
-đầy đủ đều có file kết quả mong đợi (`.out`) và được chạy trong bộ test của repo (`tests/run/hoc_*.dng`).
+đầy đủ đều có file kết quả mong đợi (`.out`) và được chạy trong bộ test của repo (`tests/run/hoc_*.dg`).
 
 | Chương | Nội dung | Thời gian |
 | --- | --- | --- |
@@ -52,10 +52,10 @@ fn main():
     print(f"Xin chào, {name}!")
 ```
 
-Lưu thành `hello.dng` rồi chạy:
+Lưu thành `hello.dg` rồi chạy:
 
 ```sh
-dng run hello.dng
+dng run hello.dg
 ```
 
 ```text

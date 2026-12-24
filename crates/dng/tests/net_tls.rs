@@ -272,7 +272,7 @@ fn build_with(
         backend.unwrap_or("js")
     ));
     let mut c = Command::new(env!("CARGO_BIN_EXE_dng"));
-    c.current_dir(dir).args(["build", &format!("{name}.dng")]);
+    c.current_dir(dir).args(["build", &format!("{name}.dg")]);
     if js {
         c.args(["--target", "js"]);
     } else if let Some(b) = backend {
@@ -318,8 +318,8 @@ fn setup(case: &str, ca_pem: &str, addr: &str, name: &str) -> PathBuf {
     std::fs::write(dir.join("ca.pem"), ca_pem).unwrap();
     std::fs::write(dir.join("addr.txt"), addr).unwrap();
     std::fs::write(dir.join("name.txt"), name).unwrap();
-    std::fs::write(dir.join("one.dng"), format!("{COMMON}{ONE}")).unwrap();
-    std::fs::write(dir.join("many.dng"), format!("{COMMON}{MANY}")).unwrap();
+    std::fs::write(dir.join("one.dg"), format!("{COMMON}{ONE}")).unwrap();
+    std::fs::write(dir.join("many.dg"), format!("{COMMON}{MANY}")).unwrap();
     dir
 }
 
@@ -502,9 +502,9 @@ fn server_side_handshake_and_echo() {
         std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
         let other = KeyPair::generate_for(alg).unwrap();
         std::fs::write(dir.join("other_key.pem"), other.serialize_pem()).unwrap();
-        std::fs::write(dir.join("srv.dng"), format!("{COMMON}{SERVER}")).unwrap();
-        std::fs::write(dir.join("web.dng"), HTTPS).unwrap();
-        std::fs::write(dir.join("wss.dng"), WSS).unwrap();
+        std::fs::write(dir.join("srv.dg"), format!("{COMMON}{SERVER}")).unwrap();
+        std::fs::write(dir.join("web.dg"), HTTPS).unwrap();
+        std::fs::write(dir.join("wss.dg"), WSS).unwrap();
         for (release, backend, js) in configs() {
             let exe = build(&dir, "srv", release, backend, js);
             let out = run(&dir, &exe, js);
@@ -635,7 +635,7 @@ async fn main():
             s.close()
             print(got.starts_with(\"HTTP/1.1\"))
 ";
-    std::fs::write(dir.join("live.dng"), src).unwrap();
+    std::fs::write(dir.join("live.dg"), src).unwrap();
     for (release, backend, js) in configs() {
         let exe = build(&dir, "live", release, backend, js);
         let out = run(&dir, &exe, js);

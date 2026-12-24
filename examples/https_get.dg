@@ -2,7 +2,7 @@ import std.task
 import std.net
 
 # GET https://example.com/ bằng std.net TLS (cần mạng, nên không nằm trong bộ test).
-# Chạy: dng run examples/https_get.dng
+# Chạy: dng run examples/https_get.dg
 # Chứng chỉ máy chủ được kiểm theo kho tin cậy của hệ điều hành và phải khớp tên "example.com".
 
 async fn main():

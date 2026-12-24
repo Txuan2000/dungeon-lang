@@ -6,7 +6,7 @@ use dng_ir::{validate::async_out, Builtin, Program, Rvalue, Stmt, Ty};
 
 fn ok(src: &str) -> Program {
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     let t = TargetInfo {
         os: "linux".into(),
         arch: "x86_64".into(),

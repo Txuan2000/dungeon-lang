@@ -34,7 +34,7 @@ const HEADER: &str = "extern const int answer_value;\\nint answer(void);\\n";
 fn manifest(perms: &str) -> String {
     format!(
         "[package]\nname = \"gen_demo\"\nversion = \"0.1.0\"\n\n[c-deps.gen]\npath = \"csrc\"\n\
-         include = [\"gen\"]\nsources = [\"user.c\", \"gen/answer.c\"]\nscript = \"gen.dng\"\n\n\
+         include = [\"gen\"]\nsources = [\"user.c\", \"gen/answer.c\"]\nscript = \"gen.dg\"\n\n\
          [permissions.gen]\n{perms}\n"
     )
 }
@@ -43,7 +43,7 @@ fn scripted(name: &str, perms: &str, files: &[(&str, &str)]) -> PathBuf {
     let m = manifest(perms);
     let mut all = vec![
         ("dng.toml", m.as_str()),
-        ("src/main.dng", MAIN),
+        ("src/main.dg", MAIN),
         ("csrc/user.c", USER_C),
     ];
     all.extend_from_slice(files);
@@ -69,9 +69,9 @@ fn std_build_and_sibling_modules() {
         "sibling",
         WRITE_PERMS,
         &[
-            ("csrc/gen.dng", &script),
-            ("csrc/helper.dng", &helper),
-            ("csrc/util/nums.dng", "fn value() -> int:\n    return 42\n"),
+            ("csrc/gen.dg", &script),
+            ("csrc/helper.dg", &helper),
+            ("csrc/util/nums.dg", "fn value() -> int:\n    return 42\n"),
         ],
     );
     let out = dng(&dir, &["run"]);
@@ -86,7 +86,7 @@ fn legacy_import_build_still_works() {
         "import build\n\nfn main():\n    build.write_text(\"gen/answer.h\", \"{HEADER}\")\n    build.write_text(\"gen/answer.c\", \"{}\")\n",
         answer_c("7")
     );
-    let dir = scripted("legacy", WRITE_PERMS, &[("csrc/gen.dng", &script)]);
+    let dir = scripted("legacy", WRITE_PERMS, &[("csrc/gen.dg", &script)]);
     let out = dng(&dir, &["run"]);
     assert_eq!(text(&out.stdout).trim(), "7", "{}", text(&out.stderr));
 }
@@ -109,7 +109,7 @@ fn sibling_modules_stay_restricted() {
         let dir = scripted(
             &format!("sib-bad{i}"),
             WRITE_PERMS,
-            &[("csrc/gen.dng", main), ("csrc/helper.dng", helper)],
+            &[("csrc/gen.dg", main), ("csrc/helper.dg", helper)],
         );
         let out = dng(&dir, &["check"]);
         let se = text(&out.stderr);
@@ -122,10 +122,10 @@ fn sibling_modules_stay_restricted() {
         WRITE_PERMS,
         &[
             (
-                "csrc/gen.dng",
+                "csrc/gen.dg",
                 "import std.build\nimport ..x\n\nfn main():\n    pass\n",
             ),
-            ("secret.dng", "fn f():\n    pass\n"),
+            ("secret.dg", "fn f():\n    pass\n"),
         ],
     );
     let out = dng(&dir, &["check"]);
@@ -139,7 +139,7 @@ fn sibling_modules_stay_restricted() {
 
 fn limited(name: &str, perms: &str, body: &str) -> Output {
     let script = format!("import std.build\n\nfn main():\n{body}");
-    let dir = scripted(name, perms, &[("csrc/gen.dng", &script)]);
+    let dir = scripted(name, perms, &[("csrc/gen.dg", &script)]);
     dng(&dir, &["build"])
 }
 
@@ -212,7 +212,7 @@ fn url_dep_script_writes_to_project_not_shared_cache() {
     fs::create_dir_all(&cache).unwrap();
     fs::write(cache.join("user.c"), USER_C).unwrap();
     fs::write(
-        cache.join("gen.dng"),
+        cache.join("gen.dg"),
         format!(
             "import std.build\n\nfn main():\n    build.write_text(\"gen/answer.h\", \"{HEADER}\")\n    build.write_text(\"gen/answer.c\", \"{}\")\n",
             answer_c("5")
@@ -221,9 +221,9 @@ fn url_dep_script_writes_to_project_not_shared_cache() {
     .unwrap();
     let m = format!(
         "[package]\nname = \"urlgen\"\nversion = \"0.1.0\"\n\n[c-deps.gen]\nurl = \"https://example.invalid/gen.tar.gz\"\nsha256 = \"{sha}\"\n\
-         include = [\"gen\"]\nsources = [\"user.c\", \"gen/answer.c\"]\nscript = \"gen.dng\"\n\n[permissions.gen]\nwrite = [\"gen\"]\n"
+         include = [\"gen\"]\nsources = [\"user.c\", \"gen/answer.c\"]\nscript = \"gen.dg\"\n\n[permissions.gen]\nwrite = [\"gen\"]\n"
     );
-    let dir = project("urldep", &[("dng.toml", &m), ("src/main.dng", MAIN)]);
+    let dir = project("urldep", &[("dng.toml", &m), ("src/main.dg", MAIN)]);
     let out = dng(&dir, &["run"]);
     let (so, se) = (text(&out.stdout), text(&out.stderr));
     let pristine = !cache.join("gen").exists();

@@ -31,7 +31,7 @@ pub struct ModuleInfo {
     pub c_header: Option<String>,
     /// C binding modules imported without alias: their names are usable bare here.
     pub bare: Vec<ModId>,
-    /// Module written by the user (`import util` -> `util.dng`); named by its dotted path.
+    /// Module written by the user (`import util` -> `util.dg`); named by its dotted path.
     pub user: bool,
 }
 
@@ -1776,7 +1776,7 @@ impl Globals {
             && !self.modules[m].user
     }
 
-    /// The std `thread` module: its items are known to the compiler (`std/thread.dng` is empty).
+    /// The std `thread` module: its items are known to the compiler (`std/thread.dg` is empty).
     pub fn is_thread(&self, m: ModId) -> bool {
         self.modules[m].name == "thread"
             && self.modules[m].c_header.is_none()

@@ -10,7 +10,7 @@ Dungeon là ngôn ngữ lập trình biên dịch, viết gọn như Python, ch�
 | --- | --- |
 | Tên | Dungeon |
 | Viết tắt / tên lệnh | `dng` |
-| Phần mở rộng file | `.dng` |
+| Phần mở rộng file | `.dg` |
 | File cấu hình | `dng.toml`, `dng.lock` |
 | Thư mục dữ liệu | `~/.dng/` (toolchain, cache) |
 | Ngôn ngữ viết compiler | Rust |
@@ -249,7 +249,7 @@ Toàn bộ công cụ nằm trong file `dng`. Thư viện chuẩn và runtime đ
 | Lệnh | Chức năng |
 | --- | --- |
 | `dng new <tên>` | Tạo project mới |
-| `dng run [file.dng]` | Biên dịch debug và chạy ngay |
+| `dng run [file.dg]` | Biên dịch debug và chạy ngay |
 | `dng build [--release] [--target X]` | Biên dịch ra file thực thi |
 | `dng test` | Chạy test |
 | `dng fmt` | Định dạng code theo một chuẩn duy nhất, không có tuỳ chọn |
@@ -257,15 +257,15 @@ Toàn bộ công cụ nằm trong file `dng`. Thư viện chuẩn và runtime đ
 | `dng targets` | Liệt kê các target được hỗ trợ |
 | `dng lsp` | Chạy language server cho VS Code và các editor khác |
 
-Quy ước chung của các lệnh: không có `file.dng` thì `dng` dùng project, tức `dng.toml` gần nhất tìm từ thư mục hiện tại đi lên (như cargo); mã nguồn là `src/main.dng`, đường dẫn trong thông báo panic tính từ thư mục gốc project nên build từ thư mục con vẫn cho file giống từng byte. Có `file.dng` thì chạy ở chế độ một file.
+Quy ước chung của các lệnh: không có `file.dg` thì `dng` dùng project, tức `dng.toml` gần nhất tìm từ thư mục hiện tại đi lên (như cargo); mã nguồn là `src/main.dg`, đường dẫn trong thông báo panic tính từ thư mục gốc project nên build từ thư mục con vẫn cho file giống từng byte. Có `file.dg` thì chạy ở chế độ một file.
 
 Các lệnh bổ sung đã có:
 
 | Lệnh | Chức năng |
 | --- | --- |
-| `dng check [file.dng]` | Chỉ kiểm tra lỗi, không cần Zig |
-| `dng test [file.dng] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
-| `dng emit-c [file.dng] [--release]` | In mã C sinh ra |
+| `dng check [file.dg]` | Chỉ kiểm tra lỗi, không cần Zig |
+| `dng test [file.dg] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
+| `dng emit-c [file.dg] [--release]` | In mã C sinh ra |
 | `dng build --python` | Sinh module CPython từ các hàm `@export_python` |
 | `dng doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn |
 | `dng self-update [--check]` | Cập nhật `dng` sau khi kiểm tra checksum và chữ ký số (S14) |
@@ -374,7 +374,7 @@ Các khóa bổ sung của `dng.toml`:
 ```toml
 [c-deps.gen]
 path    = "csrc"
-script  = "gen.dng"            # script build viết bằng Dungeon, chạy trước khi biên dịch dep
+script  = "gen.dg"            # script build viết bằng Dungeon, chạy trước khi biên dịch dep
 sources = ["user.c", "gen/answer.c"]
 
 [permissions.gen]              # bắt buộc cho mọi dep có script (S11)
@@ -384,7 +384,7 @@ env   = ["TARGET_OS"]
 run   = ["git", "protoc"]      # chỉ tên lệnh trần được chạy
 
 [build]                        # script mức project; cần [permissions.build]
-script = "tools/gen.dng"
+script = "tools/gen.dg"
 
 [host-deps]                    # theo hệ điều hành: [host-deps.linux], [host-deps.windows]...
 system   = ["x11", "gl"]
@@ -404,7 +404,7 @@ lib_dirs = ["/usr/lib"]
 Compiler viết bằng Rust, gồm một frontend chung đến IR và hai backend tách biệt cho debug và release.
 
 ```
-Mã nguồn .dng ──▶ Lexer ──▶ Parser ──▶ Kiểm tra kiểu
+Mã nguồn .dg ──▶ Lexer ──▶ Parser ──▶ Kiểm tra kiểu
 (+ stdlib)       (INDENT/   (tạo AST)  (ownership, borrow)
                   DEDENT)                     │
                                               ▼
@@ -438,7 +438,7 @@ Mọi bước đến IR dùng chung; chỉ backend khác nhau. Mọi truy cập 
 Tám giai đoạn, mỗi giai đoạn kết thúc bằng một mốc chạy được. Nguyên tắc không phụ thuộc host áp dụng ngay từ giai đoạn 1.
 
 1. **Lõi ngôn ngữ.** Lexer hiểu thụt lề, parser ra AST, kiểu cơ bản, hàm, `struct`, `enum`, `match`; backend sinh C.
-    - Mốc: `dng run fizzbuzz.dng` chạy đúng.
+    - Mốc: `dng run fizzbuzz.dg` chạy đúng.
 2. **Hệ kiểu.** Generic, trait, suy luận kiểu cục bộ, `Option`/`Result`, `?`, quy ước `inout`/`owned`, kiểm tra ownership, ref struct.
     - Mốc: compiler báo lỗi khi dùng biến sau khi move.
 3. **FFI C.** `import c "x.h"`, build C deps từ mã nguồn bằng `zig cc`.
@@ -466,7 +466,7 @@ Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột 
 
 | Mã | Yêu cầu | Giai đoạn |
 | --- | --- | --- |
-| F1 | Cú pháp thụt lề, file `.dng` | 1 |
+| F1 | Cú pháp thụt lề, file `.dg` | 1 |
 | F2 | `struct`, `enum` có dữ liệu, `match` đủ trường hợp | 1 |
 | F3 | Kiểu tĩnh, suy luận cục bộ, generic, trait | 2 |
 | F4 | `Option`, `Result`, toán tử `?`, không có `null` và exception | 2 |

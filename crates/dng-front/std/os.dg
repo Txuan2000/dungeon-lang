@@ -18,7 +18,7 @@ fn name_raw(out: inout str)
 @extern("dng_os_arch")
 fn arch_raw(out: inout str)
 
-## Tham số chương trình, không gồm tên chương trình (`dng run f.dng -- a b` cho `["a", "b"]`).
+## Tham số chương trình, không gồm tên chương trình (`dng run f.dg -- a b` cho `["a", "b"]`).
 fn args() -> list[str]:
     var xs: list[str] = []
     args_raw(xs)

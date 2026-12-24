@@ -1,11 +1,11 @@
 title: std.net TCP read_bytes/write_bytes (C runtime)
 allowed:
-  crates/dng-front/std/net.dng
+  crates/dng-front/std/net.dg
   crates/dng-cgen/runtime/dng_rt.h
 context:
-  crates/dng-front/std/net.dng @ @extern("dng_net_read") + 5
-  crates/dng-front/std/net.dng @ async fn read_fd + 28
-  crates/dng-front/std/net.dng @ impl Stream: + 14
+  crates/dng-front/std/net.dg @ @extern("dng_net_read") + 5
+  crates/dng-front/std/net.dg @ async fn read_fd + 28
+  crates/dng-front/std/net.dg @ impl Stream: + 14
   crates/dng-cgen/runtime/dng_rt.h @ static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* o, + 2
   crates/dng-cgen/runtime/dng_rt.h @ static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* out, + 35
   crates/dng-cgen/runtime/dng_rt.h @ static void dng_random_fill + 7
@@ -29,7 +29,7 @@ C (dng_rt.h):
 - Right after the one-line wasm32 stub of `dng_net_write` (the line after the stub `dng_net_read(... dng_str* o, ...)`),
   add one-line stubs for both new functions returning `dng_net_fail_str(msg, "std.net không có trên wasm32")`.
 
-Dungeon (net.dng), after the `write_raw` declaration:
+Dungeon (net.dg), after the `write_raw` declaration:
 ```
 @extern("dng_net_read_bytes")
 fn read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) -> int   # 0 ok (empty = end of stream), 10 not ready

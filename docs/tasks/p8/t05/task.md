@@ -10,7 +10,7 @@ checks:
   build
   run_all a5
 ---
-t04 is merged: net.dng declares `@extern("dng_net_read_bytes")` and `@extern("dng_net_write_bytes")` and the C runtime
+t04 is merged: net.dg declares `@extern("dng_net_read_bytes")` and `@extern("dng_net_write_bytes")` and the C runtime
 has them. Every test program also runs with `--target js`, so add the JS versions:
 - `function x_dng_net_read_bytes(fd, max, out, msg)` right after `x_dng_net_read`: the same code, except no UTF-8
   whole-character trimming (take exactly `n = Math.min(m, all.length)` bytes) and the result is

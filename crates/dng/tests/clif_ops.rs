@@ -37,7 +37,7 @@ fn zig_installed() -> bool {
 }
 
 fn run(dir: &Path, name: &str, src: &str, backend: &str) -> (String, String, Option<i32>) {
-    let file: PathBuf = dir.join(format!("{name}.dng"));
+    let file: PathBuf = dir.join(format!("{name}.dg"));
     std::fs::write(&file, src).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_dng"))
         .args(["run", "--backend", backend])

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""dng_lint — kiểm tra cú pháp Dungeon (.dng) ở mức bề mặt, dùng khi chưa có compiler.
+"""dng_lint — kiểm tra cú pháp Dungeon (.dg) ở mức bề mặt, dùng khi chưa có compiler.
 
 Mục đích: bắt các lỗi "trượt" sang Python/Rust mà AI hay mắc. Không phải parser đầy đủ.
 
-    python3 tools/dng_lint.py file.dng [file2.dng ...]
-    python3 tools/dng_lint.py --stdin < file.dng
+    python3 tools/dng_lint.py file.dg [file2.dg ...]
+    python3 tools/dng_lint.py --stdin < file.dg
 
 Mã thoát: 0 nếu không có error, 1 nếu có.
 """

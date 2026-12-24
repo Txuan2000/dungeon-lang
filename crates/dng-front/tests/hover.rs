@@ -2,7 +2,7 @@ use dng_ast::SourceMap;
 
 fn analyze(src: &str) -> dng_front::Analysis {
     let mut source_map = SourceMap::default();
-    let file = source_map.add("hover.dng", src);
+    let file = source_map.add("hover.dg", src);
     dng_front::analyze(
         &mut source_map,
         file,
@@ -28,7 +28,7 @@ fn has_hover(
 
 #[test]
 fn collects_struct_enum_and_local_hovers() {
-    let src = include_str!("../../../examples/03_struct_enum_match.dng");
+    let src = include_str!("../../../examples/03_struct_enum_match.dg");
     let analysis = analyze(src);
 
     assert!(has_hover(src, &analysis, "hero", "Player"));
@@ -47,7 +47,7 @@ fn collects_struct_enum_and_local_hovers() {
 
 #[test]
 fn instantiated_generic_hover_shows_type_arguments() {
-    let src = include_str!("../../../examples/06_generics_traits.dng");
+    let src = include_str!("../../../examples/06_generics_traits.dg");
     let analysis = analyze(src);
 
     assert!(has_hover(src, &analysis, "largest", "Shape"));

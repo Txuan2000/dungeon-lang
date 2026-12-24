@@ -11,7 +11,7 @@ fn target() -> TargetInfo {
 /// Ok(export names) or Err(all messages joined).
 fn py(src: &str) -> Result<Vec<String>, String> {
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     match compile_python(&mut sm, f, &target(), None) {
         Ok(o) => {
             assert!(o
@@ -39,7 +39,7 @@ fn exports_are_filled_without_main() {
 fn normal_compile_has_no_exports_and_no_warning() {
     let mut sm = SourceMap::default();
     let f = sm.add(
-        "t.dng",
+        "t.dg",
         "@export_python\nfn a(x: int) -> int:\n    return x\n\nfn main():\n    print(a(1))\n",
     );
     let o = compile(&mut sm, f, &target(), None).ok().unwrap();

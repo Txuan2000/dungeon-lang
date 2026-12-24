@@ -38,7 +38,7 @@
   `cargo test --workspace`, `bash tests/run_all.sh target/debug/dng`.
 - **Tại máy chỉ kiểm Windows; Linux chỉ kiểm trên CI GitHub** (test, QEMU, ASan/UBSan/LSan, TSan, fuzz). Không bật WSL khi người dùng
   chưa yêu cầu (`verify_all.sh --linux`, `DNG_TEST_WSL=1`). Chưa có CI xanh cho đúng commit đó thì nói rõ "Linux chưa kiểm".
-- Sau khi sửa `dng_rt.h` hoặc `crates/dng-front/std/*.dng` phải `cargo build -p dng` trước khi chạy `dng emit-c` (chúng được nhúng).
+- Sau khi sửa `dng_rt.h` hoặc `crates/dng-front/std/*.dg` phải `cargo build -p dng` trước khi chạy `dng emit-c` (chúng được nhúng).
 - Dọn build: `make clean` (giữ dependency để build lũy tiến, cả Windows lẫn WSL), `make distclean` (xóa hết).
 - Không push, gắn tag hay phát hành khi người dùng chưa yêu cầu. Tài liệu trạng thái: `TIEN-DO.md`, audit: `docs/audit/`,
   thiết kế: `DESIGN.md`, đặc tả: `docs/Dungeon-dac-ta-va-yeu-cau.md`.

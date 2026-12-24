@@ -65,23 +65,23 @@ pub struct Analysis {
     pub members: Vec<MemberSet>,
 }
 
-const PRELUDE_SRC: &str = include_str!("../std/prelude.dng");
-const FS_SRC: &str = include_str!("../std/fs.dng");
-const THREAD_SRC: &str = include_str!("../std/thread.dng");
-const TASK_SRC: &str = include_str!("../std/task.dng");
-const RANDOM_SRC: &str = include_str!("../std/random.dng");
-const IO_SRC: &str = include_str!("../std/io.dng");
-const OS_SRC: &str = include_str!("../std/os.dng");
-const PATH_SRC: &str = include_str!("../std/path.dng");
-const TIME_SRC: &str = include_str!("../std/time.dng");
-const PROCESS_SRC: &str = include_str!("../std/process.dng");
-const CRYPTO_SRC: &str = include_str!("../std/crypto.dng");
-const JSON_SRC: &str = include_str!("../std/json.dng");
-const MATH_SRC: &str = include_str!("../std/math.dng");
-const NET_SRC: &str = include_str!("../std/net.dng");
-const HTTP_SRC: &str = include_str!("../std/http.dng");
-const WS_SRC: &str = include_str!("../std/ws.dng");
-const BIN_SRC: &str = include_str!("../std/bin.dng");
+const PRELUDE_SRC: &str = include_str!("../std/prelude.dg");
+const FS_SRC: &str = include_str!("../std/fs.dg");
+const THREAD_SRC: &str = include_str!("../std/thread.dg");
+const TASK_SRC: &str = include_str!("../std/task.dg");
+const RANDOM_SRC: &str = include_str!("../std/random.dg");
+const IO_SRC: &str = include_str!("../std/io.dg");
+const OS_SRC: &str = include_str!("../std/os.dg");
+const PATH_SRC: &str = include_str!("../std/path.dg");
+const TIME_SRC: &str = include_str!("../std/time.dg");
+const PROCESS_SRC: &str = include_str!("../std/process.dg");
+const CRYPTO_SRC: &str = include_str!("../std/crypto.dg");
+const JSON_SRC: &str = include_str!("../std/json.dg");
+const MATH_SRC: &str = include_str!("../std/math.dg");
+const NET_SRC: &str = include_str!("../std/net.dg");
+const HTTP_SRC: &str = include_str!("../std/http.dg");
+const WS_SRC: &str = include_str!("../std/ws.dg");
+const BIN_SRC: &str = include_str!("../std/bin.dg");
 
 fn std_src(name: &str) -> Option<&'static str> {
     match name {
@@ -118,7 +118,7 @@ fn finish(mut diags: Vec<Diag>) -> Vec<Diag> {
 /// `compile`/`analyze` = `import c` is reported as unavailable.
 pub type CHeaders<'a> = &'a dyn Fn(&str) -> Result<String, String>;
 
-/// Resolves `import a.b` (not `std`) to `(file name for diagnostics, source)` of `a/b.dng`: the
+/// Resolves `import a.b` (not `std`) to `(file name for diagnostics, source)` of `a/b.dg`: the
 /// argument is the dotted path `"a.b"`. Supplied by the CLI/LSP, which read the files (the front end never touches the
 /// filesystem); `Err(msg)` becomes a diagnostic on the import. `None` = user imports are
 /// reported as unsupported.
@@ -267,7 +267,7 @@ fn run_pipeline(
             }
         }
     };
-    let pf = sm.add("<std>/prelude.dng", PRELUDE_SRC);
+    let pf = sm.add("<std>/prelude.dg", PRELUDE_SRC);
     let prelude = parse(sm, pf, &mut diags);
     let main = parse(sm, main_file, &mut diags);
     let (Some(prelude), Some(main)) = (prelude, main) else {
@@ -327,7 +327,7 @@ fn run_pipeline(
                 Err(msg) => diags.push(
                     Diag::error(span, format!("không nạp được module `{name}`: {msg}")).help(
                         format!(
-                            "tạo file `{}.dng` cạnh file chính (project: trong `src/`)",
+                            "tạo file `{}.dg` cạnh file chính (project: trong `src/`)",
                             path.join("/")
                         ),
                     ),
@@ -358,7 +358,7 @@ fn run_pipeline(
             continue;
         }
         if let Some(src) = std_src(&name) {
-            let f = sm.add(format!("<std>/{name}.dng"), src);
+            let f = sm.add(format!("<std>/{name}.dg"), src);
             match parse(sm, f, &mut diags) {
                 Some(m) => {
                     imported.extend(resolve::std_imports(&m));
@@ -385,7 +385,7 @@ fn run_pipeline(
         };
         match src {
             Ok(src) => {
-                let f = sm.add(format!("<c>/{h}.dng"), src);
+                let f = sm.add(format!("<c>/{h}.dg"), src);
                 if let Some(m) = parse(sm, f, &mut diags) {
                     mods.push((h.clone(), m, resolve::ModKind::C));
                 }

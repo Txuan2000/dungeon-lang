@@ -1,4 +1,4 @@
-# Module người dùng: file geometry.dng cạnh main.dng
+# Module người dùng: file geometry.dg cạnh main.dg
 struct Point:
     x: int
     y: int

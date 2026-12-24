@@ -1,10 +1,10 @@
-//! step 5.1: str/list methods (std/prelude.dng) and `std.math` type-check, and misuse is rejected.
+//! step 5.1: str/list methods (std/prelude.dg) and `std.math` type-check, and misuse is rejected.
 use dng_ast::{Diag, SourceMap};
 use dng_front::{compile, Output, TargetInfo};
 
 fn run(src: &str) -> (SourceMap, Result<Output, Vec<Diag>>) {
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     let t = TargetInfo {
         os: "linux".into(),
         arch: "x86_64".into(),

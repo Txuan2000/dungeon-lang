@@ -4,7 +4,7 @@
 
 `std.fs`, `std.path`, `std.os`, `std.json` đều nạp bằng `import std.<tên>`. Thao tác có thể lỗi trả
 `Result[_, fs.Error]` nên kết hợp tự nhiên với `?`. `os.args()` là tham số chương trình (không gồm tên chương
-trình): `dng run f.dng -- a b` cho `["a", "b"]`. `json.parse` trả `Result[json.Value, json.Error]`; số trong JSON
+trình): `dng run f.dg -- a b` cho `["a", "b"]`. `json.parse` trả `Result[json.Value, json.Error]`; số trong JSON
 luôn là `float`.
 
 ```dng
@@ -66,7 +66,7 @@ Lan
 JSON lỗi ở dòng 1, cột 4: ký tự không mong đợi, cần một giá trị JSON
 ```
 
-Chương trình đầy đủ: [`10_files_json.dng`](../../examples/hoc/10_files_json.dng) (chương trình tự xóa file tạm).
+Chương trình đầy đủ: [`10_files_json.dg`](../../examples/hoc/10_files_json.dg) (chương trình tự xóa file tạm).
 
 ## stdin
 
@@ -91,7 +91,7 @@ fn main():
 Với input `10`, `20`, `abc`, `  5  ` (mỗi giá trị một dòng):
 
 ```sh
-dng run examples/hoc/11_stdin_sum.dng < examples/hoc/11_stdin_sum.in
+dng run examples/hoc/11_stdin_sum.dg < examples/hoc/11_stdin_sum.in
 ```
 
 ```text
@@ -141,7 +141,7 @@ fn main():
 1 4 9
 ```
 
-Chương trình đầy đủ: [`12_threads.dng`](../../examples/hoc/12_threads.dng). Thứ tự in là tất định vì chỉ có
+Chương trình đầy đủ: [`12_threads.dg`](../../examples/hoc/12_threads.dg). Thứ tự in là tất định vì chỉ có
 một nhà sản xuất và các kết quả được `join` theo thứ tự.
 
 Tiếp theo: [Chương 6. Chất lượng và triển khai](06-trien-khai.md).

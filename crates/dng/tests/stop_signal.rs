@@ -90,7 +90,7 @@ fn first_signal_stops_gently_and_second_kills() {
         ("dng.toml", MANIFEST),
         ("csrc/ctl.h", "void ask_stop(void);\n"),
         ("csrc/ctl.c", C),
-        ("src/main.dng", MAIN),
+        ("src/main.dg", MAIN),
     ] {
         let p = dir.join(path);
         fs::create_dir_all(p.parent().unwrap()).unwrap();

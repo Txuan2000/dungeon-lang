@@ -55,7 +55,7 @@ hahaha 007 Some(42)
 ```
 
 Lưu ý: `len()` của `str` đếm byte UTF-8 (18), còn `chars().len()` đếm ký tự (17); `find` trả chỉ số byte.
-Chương trình đầy đủ: [`06_collections.dng`](../../examples/hoc/06_collections.dng).
+Chương trình đầy đủ: [`06_collections.dg`](../../examples/hoc/06_collections.dg).
 
 ## Closure
 
@@ -100,6 +100,6 @@ kiếm 30
 15
 ```
 
-Chương trình đầy đủ: [`07_closures.dng`](../../examples/hoc/07_closures.dng).
+Chương trình đầy đủ: [`07_closures.dg`](../../examples/hoc/07_closures.dg).
 
 Tiếp theo: [Chương 4. Sở hữu và module](04-so-huu-module.md).

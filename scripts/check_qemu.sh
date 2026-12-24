@@ -19,11 +19,11 @@ work="$(mktemp -d)"
 case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
 pass=0 fail=0 skip=0
 cd "$root" || exit 1
-for f in tests/run/*.dng; do
+for f in tests/run/*.dg; do
     [[ -z "$filter" || "$f" == *"$filter"* ]] || continue
-    exp="${f%.dng}.out"
+    exp="${f%.dg}.out"
     [ -f "$exp" ] || continue
-    if [ -f "${f%.dng}.in" ]; then echo "SKIPPED: $f (needs stdin)"; skip=$((skip + 1)); continue; fi
+    if [ -f "${f%.dg}.in" ]; then echo "SKIPPED: $f (needs stdin)"; skip=$((skip + 1)); continue; fi
     if ! "$dng" build --target "$target" "$f" -o "$work/p" >"$work/build.log" 2>&1; then
         echo "SKIPPED: $f (does not build for $target: $(head -c 120 "$work/build.log" | tr '\n' ' '))"
         skip=$((skip + 1)); continue

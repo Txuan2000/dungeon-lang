@@ -17,7 +17,7 @@ fn have_node() -> bool {
     ok
 }
 
-/// Compile a `.dng` file for the JS target; `Err(Skip)` when it needs FFI / threads.
+/// Compile a `.dg` file for the JS target; `Err(Skip)` when it needs FFI / threads.
 enum Built {
     Js(String),
     Skip(String),
@@ -59,7 +59,7 @@ fn files(dir: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(root().join(dir))
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "dng"))
+        .filter(|p| p.extension().is_some_and(|e| e == "dg"))
         .collect();
     v.sort();
     v
@@ -145,7 +145,7 @@ fn panic_corpus() {
 
 #[test]
 fn no_eval() {
-    let p = root().join("tests/run/01_arithmetic.dng");
+    let p = root().join("tests/run/01_arithmetic.dg");
     let Ok(Built::Js(js)) = build(&p) else {
         panic!("01_arithmetic must compile to JS");
     };
@@ -155,7 +155,7 @@ fn no_eval() {
 
 /// Compile an inline program to JS and run it with node.
 fn run_src(src: &str, tag: &str) -> std::process::Output {
-    let p = std::env::temp_dir().join(format!("dng_jsgen_{}_{tag}.dng", std::process::id()));
+    let p = std::env::temp_dir().join(format!("dng_jsgen_{}_{tag}.dg", std::process::id()));
     std::fs::write(&p, src).unwrap();
     let b = build(&p);
     let _ = std::fs::remove_file(&p);

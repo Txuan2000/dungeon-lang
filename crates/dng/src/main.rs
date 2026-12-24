@@ -10,6 +10,7 @@ mod pkg;
 mod registry;
 mod release;
 mod script;
+mod source;
 #[allow(unsafe_code)]
 mod toolchain;
 
@@ -133,16 +134,16 @@ const USAGE: &str = "\
 dng — trình biên dịch Dungeon
 
 cách dùng:
-  dng run [file.dng] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
-  dng run --target js [file.dng]                    sinh JavaScript rồi chạy bằng node
-  dng build [file.dng] [--release] [--target X] [-o out] [--deny-unsafe]
-  dng build --python [file.dng] ...                 module CPython (.pyd/.so) từ các hàm @export_python
-  dng check [file.dng] [--target X] [--deny-unsafe] chỉ kiểm tra lỗi, không cần zig
-  dng test [file.dng] [lọc]                         chạy các hàm @test
+  dng run [file.dg] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
+  dng run --target js [file.dg]                    sinh JavaScript rồi chạy bằng node
+  dng build [file.dg] [--release] [--target X] [-o out] [--deny-unsafe]
+  dng build --python [file.dg] ...                 module CPython (.pyd/.so) từ các hàm @export_python
+  dng check [file.dg] [--target X] [--deny-unsafe] chỉ kiểm tra lỗi, không cần zig
+  dng test [file.dg] [lọc]                         chạy các hàm @test
   dng fmt [--check] [file|thư mục...]               định dạng mã nguồn
   dng doc [--out thư mục]                           sinh tài liệu Markdown của thư viện chuẩn
   dng add <tên>                                   thêm C dep có sẵn (raylib, sqlite)
-  dng emit-c [file.dng] [--release] [--target X]    in mã C sinh ra
+  dng emit-c [file.dg] [--release] [--target X]    in mã C sinh ra
   dng update [@chủ/tên] [--index URL]               giải lại phiên bản registry (mới nhất thỏa mãn), ghi dng.lock
   dng audit [--offline] [--index URL]               tra advisories của gói trong dng.lock (exit 1 nếu có)
   dng new <tên>                                     tạo project mới
@@ -153,7 +154,7 @@ cách dùng:
   dng toolchain install | keygen | sign | verify | cc   quản lý zig, khóa ký phát hành, biên dịch file C
   dng --version
 
-Không có file.dng: dùng dng.toml gần nhất từ thư mục hiện tại đi lên (src/main.dng).";
+Không có file.dg: dùng dng.toml gần nhất từ thư mục hiện tại đi lên (src/main.dg).";
 
 struct Opts {
     file: Option<String>,
@@ -274,15 +275,15 @@ fn load_input(file: &Option<String>, target: &Target) -> Result<Input, String> {
         });
     }
     let toml = std::fs::read_to_string("dng.toml").map_err(|_| {
-        "không có file .dng nào được chỉ định và không thấy dng.toml ở thư mục hiện tại hay thư mục cha"
+        "không có file .dg nào được chỉ định và không thấy dng.toml ở thư mục hiện tại hay thư mục cha"
             .to_string()
     })?;
     let manifest = cdeps::parse_manifest(&toml, target.os)?;
-    let entry = "src/main.dng";
+    let entry = format!("src/{}", source::file_name(Path::new("src"), "main"));
     let src =
-        std::fs::read_to_string(entry).map_err(|e| format!("không đọc được `{entry}`: {e}"))?;
+        std::fs::read_to_string(&entry).map_err(|e| format!("không đọc được `{entry}`: {e}"))?;
     Ok(Input {
-        name: entry.to_string(),
+        name: entry,
         src,
         stem: manifest.name.clone(),
         base: PathBuf::new(),
@@ -315,9 +316,9 @@ fn c_setup(base: &Path, manifest: Option<&Manifest>) -> Result<(CEnv, Vec<Resolv
     Ok((CEnv::new(&base, &deps).with_host(&host), deps))
 }
 
-/// `import a.b` -> `<dir>/a/b.dng` (dir = folder of the main file; `src/` in project mode).
-/// When `a` is a `[deps]` package it is `<pkg>/src/b.dng` instead (`import a` = `src/lib.dng`),
-/// shown as `a/src/b.dng`; a project module of the same name is an error.
+/// `import a.b` -> `<dir>/a/b.dg` (dir = folder of the main file; `src/` in project mode).
+/// When `a` is a `[deps]` package it is `<pkg>/src/b.dg` instead (`import a` = `src/lib.dg`),
+/// shown as `a/src/b.dg`; a project module of the same name is an error.
 pub(crate) fn load_user_module(
     dir: &Path,
     pkgs: &[pkg::Package],
@@ -326,7 +327,7 @@ pub(crate) fn load_user_module(
     let segs: Vec<&str> = name.split('.').collect();
     let (shown, path) = match pkgs.iter().find(|p| p.name == segs[0]) {
         Some(p) => {
-            if dir.join(format!("{}.dng", segs[0])).is_file() || dir.join(segs[0]).is_dir() {
+            if dir.join(source::file_name(dir, segs[0])).is_file() || dir.join(segs[0]).is_dir() {
                 return Err(format!(
                     "`{}` trùng tên với gói trong [deps]: đổi tên module của project",
                     segs[0]
@@ -335,7 +336,7 @@ pub(crate) fn load_user_module(
             pkg::module_file(p, &segs[1..])
         }
         None => {
-            let path = dir.join(format!("{}.dng", name.replace('.', "/")));
+            let path = dir.join(source::file_name(dir, &name.replace('.', "/")));
             (path.display().to_string(), path)
         }
     };
@@ -895,7 +896,7 @@ fn try_llvm(
     Ok(false)
 }
 
-/// `dng test [file.dng] [filter]`: one debug build, then one process per test, in order.
+/// `dng test [file.dg] [filter]`: one debug build, then one process per test, in order.
 fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     let (mut file, mut filter, mut c_only) = (None, None, false);
     let mut it = args.iter();
@@ -910,7 +911,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
                 return Err(Some("`--python` không dùng được với `dng test`".into()))
             }
             s if s.starts_with('-') => return Err(Some(format!("tùy chọn không hợp lệ: `{s}`"))),
-            s if s.ends_with(".dng") && file.is_none() => file = Some(s.clone()),
+            s if source::is_source(s) && file.is_none() => file = Some(s.clone()),
             s if filter.is_none() => filter = Some(s.clone()),
             s => return Err(Some(format!("thừa đối số: `{s}`"))),
         }
@@ -958,7 +959,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     Ok(ExitCode::from(u8::from(bad > 0)))
 }
 
-/// `.dng` files in `dir` (subdirs too when `recursive`), sorted.
+/// `.dg` files in `dir` (subdirs too when `recursive`), sorted.
 fn dng_files(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let rd =
         std::fs::read_dir(dir).map_err(|e| format!("không đọc được {}: {e}", dir.display()))?;
@@ -969,7 +970,7 @@ fn dng_files(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> Result<(), 
             if recursive {
                 dng_files(&p, true, out)?;
             }
-        } else if p.extension().is_some_and(|x| x == "dng") {
+        } else if source::is_source(&p.to_string_lossy()) {
             out.push(p);
         }
     }
@@ -1161,7 +1162,7 @@ fn new_project(name: &str) -> Result<(), String> {
     )
     .map_err(io)?;
     std::fs::write(
-        root.join("src").join("main.dng"),
+        root.join("src").join("main.dg"),
         format!("fn main():\n    let name = \"{name}\"\n    print(f\"Xin chào từ {{name}}!\")\n"),
     )
     .map_err(io)?;
@@ -1175,7 +1176,7 @@ mod tests {
 
     #[test]
     fn opts() {
-        let a: Vec<String> = ["f.dng", "--release", "--target", "wasm32", "--", "-x", "y"]
+        let a: Vec<String> = ["f.dg", "--release", "--target", "wasm32", "--", "-x", "y"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -1187,7 +1188,7 @@ mod tests {
                 o.target.as_deref(),
                 o.rest.len()
             ),
-            (Some("f.dng"), true, Some("wasm32"), 2)
+            (Some("f.dg"), true, Some("wasm32"), 2)
         );
         assert!(host_target().is_ok());
     }

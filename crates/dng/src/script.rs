@@ -1,4 +1,4 @@
-//! Build scripts written in Dungeon (spec S11): `[c-deps.x] script = "gen.dng"` / `[build] script`.
+//! Build scripts written in Dungeon (spec S11): `[c-deps.x] script = "gen.dg"` / `[build] script`.
 //! The script is compiled for the host with a restricted source check (only `import build`), the
 //! injected module `build` (file ops checked at RUNTIME against `[permissions.<name>]`, the
 //! checks are C code in a generated c-dep with the grants baked in) and run as a child process
@@ -495,7 +495,7 @@ pub fn check_restricted(src: &str) -> Result<(), String> {
     check_restricted_with(src, &|_| false)
 }
 
-/// `check_restricted` that also accepts `import <name>` when `sibling(name)` (a `.dng` file next
+/// `check_restricted` that also accepts `import <name>` when `sibling(name)` (a `.dg` file next
 /// to the script, which is checked by the same rules).
 fn check_restricted_with(src: &str, sibling: &dyn Fn(&str) -> bool) -> Result<(), String> {
     for (i, line) in src.lines().enumerate() {
@@ -512,7 +512,7 @@ fn check_restricted_with(src: &str, sibling: &dyn Fn(&str) -> bool) -> Result<()
                         .is_some_and(|n| matches!(n.as_str(), "build" | "std.build") || sibling(n))
                         || t.len() > k + 2 && t[k + 2] != "as" =>
                 {
-                    Some("`import` khác `import std.build` hoặc file .dng cùng thư mục (không có `import c`, `std.*` khác)")
+                    Some("`import` khác `import std.build` hoặc file .dg cùng thư mục (không có `import c`, `std.*` khác)")
                 }
                 _ => None,
             };
@@ -589,7 +589,7 @@ fn import_names(src: &str) -> Vec<String> {
     out
 }
 
-/// The script plus the sibling `.dng` files it imports (transitively) from its own dir, every
+/// The script plus the sibling `.dg` files it imports (transitively) from its own dir, every
 /// one under the restricted rules: `(module name, source)`, main first (name "").
 fn gather(job: &Job) -> Result<Vec<(String, String)>, String> {
     let dir = Path::new(&job.script)
@@ -604,7 +604,7 @@ fn gather(job: &Job) -> Result<Vec<(String, String)>, String> {
             let file = if owner.is_empty() {
                 job.script.clone()
             } else {
-                format!("{}.dng", owner.replace('.', "/"))
+                format!("{}.dg", owner.replace('.', "/"))
             };
             format!("{} ({file}): {e}", job.name)
         })?;
@@ -613,7 +613,7 @@ fn gather(job: &Job) -> Result<Vec<(String, String)>, String> {
             if !sibling_name(&n) || all.iter().any(|(m, _)| *m == n) {
                 continue;
             }
-            let path = dir.join(format!("{}.dng", n.replace('.', "/")));
+            let path = dir.join(crate::source::file_name(&dir, &n.replace('.', "/")));
             let text = fs::read_to_string(&path).map_err(|e| {
                 format!(
                     "{}: không đọc được module `{n}` của script ({}): {e}",
@@ -670,16 +670,16 @@ pub fn run(job: &Job) -> Result<(), String> {
         fs::write(p, text).map_err(|e| format!("không ghi được {name}: {e}"))
     };
     let main_src = inject_build(&job.src);
-    w("script.dng", &main_src)?;
+    w("script.dg", &main_src)?;
     for (n, s) in &sources[1..] {
-        w(&format!("{}.dng", n.replace('.', "/")), &inject_build(s))?;
+        w(&format!("{}.dg", n.replace('.', "/")), &inject_build(s))?;
     }
-    w("build.dng", BUILD_DNG)?;
+    w("build.dg", BUILD_DNG)?;
     w("dng_build.h", &h)?;
     w("dng_build.c", &c)?;
     let target = host_target()?;
     let input = Input {
-        name: dir.join("script.dng").display().to_string(),
+        name: dir.join("script.dg").display().to_string(),
         src: main_src,
         stem: "script".into(),
         base: dir.clone(),

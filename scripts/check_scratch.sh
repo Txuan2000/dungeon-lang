@@ -32,7 +32,7 @@ mkdir -p "$home"
 for t in x64 arm64; do
   for p in $progs; do
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/home/dng -v "$home:/home/dng" -v "$repo:/work:ro" -v "$out:/out" \
-      -w /work "$img" build --release --target linux-$t -o /out/$p-$t tests/run/$p.dng
+      -w /work "$img" build --release --target linux-$t -o /out/$p-$t tests/run/$p.dg
   done
 done
 fail=0
@@ -49,7 +49,7 @@ done
 rm -rf "$work/.dng-cache" "$work/.nohome-out"
 mkdir -p "$work/.nohome-out"
 docker run --rm --user "$(id -u):$(id -g)" -v "$work:/work" -w /work "$img" \
-  build --release --target linux-x64 -o /work/.nohome-out/01 tests/run/01_arithmetic.dng
+  build --release --target linux-x64 -o /work/.nohome-out/01 tests/run/01_arithmetic.dg
 "$work/.nohome-out/01" | cmp - "$repo/tests/run/01_arithmetic.out" && echo "ok no-HOME fallback (.dng-cache)" || { echo "FAIL no-HOME"; fail=1; }
 [ -d "$work/.dng-cache" ] || { echo "FAIL no .dng-cache created"; fail=1; }
 rm -rf "$work/.dng-cache" "$work/.nohome-out"

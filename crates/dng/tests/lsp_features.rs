@@ -85,7 +85,7 @@ fn read(r: &mut impl BufRead) -> Value {
     serde_json::from_slice(&buf).unwrap()
 }
 
-/// `file:///d:/x/a.dng` -> `d:/x/a.dng`, `file:///home/x/a.dng` -> `/home/x/a.dng` (std-src paths are plain).
+/// `file:///d:/x/a.dg` -> `d:/x/a.dg`, `file:///home/x/a.dg` -> `/home/x/a.dg` (std-src paths are plain).
 fn path_of(uri: &str) -> String {
     let p = uri.strip_prefix("file://").unwrap_or(uri);
     let drive = p.len() > 2 && p.as_bytes()[0] == b'/' && p.as_bytes()[2] == b':';
@@ -260,12 +260,12 @@ fn file_name(uri: &str) -> &str {
 
 #[test]
 fn member_completion_struct_str_list_module() {
-    let mut lsp = Lsp::start("complete", &[("main.dng", MAIN), ("util.dng", UTIL)]);
-    lsp.open("main.dng", MAIN);
+    let mut lsp = Lsp::start("complete", &[("main.dg", MAIN), ("util.dg", UTIL)]);
+    lsp.open("main.dg", MAIN);
     let with = |line: &str| MAIN.replacen("    print(name.len())\n", &format!("    {line}\n"), 1);
 
     // struct: fields, inherent method, trait method, generic-trait method
-    let items = lsp.complete("main.dng", &with("p.|"));
+    let items = lsp.complete("main.dg", &with("p.|"));
     assert_eq!(detail(&items, "x"), "field x: int");
     assert_eq!(detail(&items, "y"), "field y: int");
     assert!(detail(&items, "sum").contains("sum") && detail(&items, "sum").contains("-> int"));
@@ -274,43 +274,43 @@ fn member_completion_struct_str_list_module() {
     assert!(!items.iter().any(|(l, _)| l == "len"), "{items:?}");
 
     // a partly typed name keeps working
-    let items = lsp.complete("main.dng", &with("p.su|"));
+    let items = lsp.complete("main.dg", &with("p.su|"));
     assert!(items.iter().any(|(l, _)| l == "sum"));
 
     // str
-    let items = lsp.complete("main.dng", &with("name.|"));
+    let items = lsp.complete("main.dg", &with("name.|"));
     assert!(detail(&items, "len").starts_with("str.len("), "{items:?}");
     assert!(detail(&items, "trim").contains("-> str"));
     assert!(detail(&items, "replace").contains("old: str"));
     assert!(!items.iter().any(|(l, _)| l == "push"));
 
     // list
-    let items = lsp.complete("main.dng", &with("xs.|"));
+    let items = lsp.complete("main.dg", &with("xs.|"));
     assert!(detail(&items, "push").starts_with("list[int].push("));
     assert!(detail(&items, "len").contains("-> int"));
     assert!(items.iter().any(|(l, _)| l == "map"));
 
     // user module and std module
-    let items = lsp.complete("main.dng", &with("util.|"));
+    let items = lsp.complete("main.dg", &with("util.|"));
     assert!(detail(&items, "twice").contains("n: int"));
     assert!(detail(&items, "make").contains("Pair"));
     assert!(detail(&items, "Pair").starts_with("struct"));
-    let items = lsp.complete("main.dng", &with("math.|"));
+    let items = lsp.complete("main.dg", &with("math.|"));
     assert!(detail(&items, "sin").contains("x: float"));
     assert!(items.iter().any(|(l, _)| l == "PI"));
 
     // chained receiver: the field of a value returned by a module function
-    let items = lsp.complete("main.dng", &with("q.|"));
+    let items = lsp.complete("main.dg", &with("q.|"));
     assert_eq!(detail(&items, "left"), "field left: int");
     lsp.finish();
 }
 
 #[test]
 fn completion_falls_back_when_document_does_not_parse() {
-    let mut lsp = Lsp::start("fallback", &[("main.dng", "fn main():\n    print(1)\n")]);
-    lsp.open("main.dng", "fn main():\n    print(1)\n");
+    let mut lsp = Lsp::start("fallback", &[("main.dg", "fn main():\n    print(1)\n")]);
+    lsp.open("main.dg", "fn main():\n    print(1)\n");
     let items = lsp.complete(
-        "main.dng",
+        "main.dg",
         "fn main():\n    let s = \"x\"\n    s.|\n    ((\n",
     );
     assert!(items.iter().any(|(l, _)| l == "len"), "{items:?}");
@@ -336,26 +336,26 @@ fn locations(response: &Value) -> Vec<(String, u64, u64)> {
 
 #[test]
 fn references_across_two_files() {
-    let mut lsp = Lsp::start("refs", &[("main.dng", MAIN), ("util.dng", UTIL)]);
-    lsp.open("main.dng", MAIN);
+    let mut lsp = Lsp::start("refs", &[("main.dg", MAIN), ("util.dg", UTIL)]);
+    lsp.open("main.dg", MAIN);
     let ctx = json!({"context":{"includeDeclaration":true}});
 
     // function used in both files, asked from the use in main
     let at = find(MAIN, "util.twice", 0, "util.".len());
-    let r = locations(&lsp.at("textDocument/references", "main.dng", at, ctx.clone()));
+    let r = locations(&lsp.at("textDocument/references", "main.dg", at, ctx.clone()));
     assert_eq!(
         r,
         vec![
-            ("main.dng".into(), 33, 15),
-            ("util.dng".into(), 4, 3),
-            ("util.dng".into(), 8, 30)
+            ("main.dg".into(), 33, 15),
+            ("util.dg".into(), 4, 3),
+            ("util.dg".into(), 8, 30)
         ],
         "twice"
     );
     // without the declaration
     let r = locations(&lsp.at(
         "textDocument/references",
-        "main.dng",
+        "main.dg",
         at,
         json!({"context":{"includeDeclaration":false}}),
     ));
@@ -363,49 +363,49 @@ fn references_across_two_files() {
 
     // field: declaration, named argument in util, reads in main
     let at = find(MAIN, "q.left", 0, 2);
-    let r = locations(&lsp.at("textDocument/references", "main.dng", at, ctx.clone()));
+    let r = locations(&lsp.at("textDocument/references", "main.dg", at, ctx.clone()));
     assert_eq!(
         r,
         vec![
-            ("main.dng".into(), 33, 23),
-            ("util.dng".into(), 1, 4),
-            ("util.dng".into(), 8, 16)
+            ("main.dg".into(), 33, 23),
+            ("util.dg".into(), 1, 4),
+            ("util.dg".into(), 8, 16)
         ],
         "left"
     );
 
     // method: declaration + two calls
     let at = find(MAIN, "p.sum()", 0, 2);
-    let r = locations(&lsp.at("textDocument/references", "main.dng", at, ctx.clone()));
+    let r = locations(&lsp.at("textDocument/references", "main.dg", at, ctx.clone()));
     assert_eq!(
         r,
         vec![
-            ("main.dng".into(), 14, 7),
-            ("main.dng".into(), 29, 24),
-            ("main.dng".into(), 30, 12)
+            ("main.dg".into(), 14, 7),
+            ("main.dg".into(), 29, 24),
+            ("main.dg".into(), 30, 12)
         ],
         "sum"
     );
 
     // struct: type uses, constructor, impl headers; the type declared in another file
     let at = find(MAIN, "struct Point", 0, "struct ".len());
-    let r = locations(&lsp.at("textDocument/references", "main.dng", at, ctx.clone()));
+    let r = locations(&lsp.at("textDocument/references", "main.dg", at, ctx.clone()));
     assert_eq!(r.len(), 5, "Point: {r:?}"); // decl, impl x3, constructor
-    lsp.open("util.dng", UTIL);
+    lsp.open("util.dg", UTIL);
     let at = find(UTIL, "struct Pair", 0, "struct ".len());
-    let r = locations(&lsp.at("textDocument/references", "util.dng", at, ctx.clone()));
-    assert!(r.iter().any(|(f, _, _)| f == "util.dng"), "{r:?}");
+    let r = locations(&lsp.at("textDocument/references", "util.dg", at, ctx.clone()));
+    assert!(r.iter().any(|(f, _, _)| f == "util.dg"), "{r:?}");
     assert_eq!(r.len(), 3, "Pair: {r:?}"); // decl, return type, constructor
 
     // a local and its uses
     let at = find(MAIN, "let name", 0, "let ".len());
-    let r = locations(&lsp.at("textDocument/references", "main.dng", at, ctx.clone()));
+    let r = locations(&lsp.at("textDocument/references", "main.dg", at, ctx.clone()));
     assert_eq!(r.len(), 3, "name: {r:?}"); // decl + len() + replace()
 
     // std symbols: only the project's own uses, never std locations
     let at = find(MAIN, "math.sin", 0, "math.".len());
-    let r = locations(&lsp.at("textDocument/references", "main.dng", at, ctx));
-    assert!(r.iter().all(|(f, _, _)| f == "main.dng"), "{r:?}");
+    let r = locations(&lsp.at("textDocument/references", "main.dg", at, ctx));
+    assert!(r.iter().all(|(f, _, _)| f == "main.dg"), "{r:?}");
     lsp.finish();
 }
 
@@ -438,31 +438,31 @@ fn refusal(response: &Value) -> String {
 
 #[test]
 fn rename_across_two_files_and_refusals() {
-    let mut lsp = Lsp::start("rename", &[("main.dng", MAIN), ("util.dng", UTIL)]);
-    lsp.open("main.dng", MAIN);
+    let mut lsp = Lsp::start("rename", &[("main.dg", MAIN), ("util.dg", UTIL)]);
+    lsp.open("main.dg", MAIN);
     let rename = |lsp: &mut Lsp, at: (u32, u32), name: &str| {
         lsp.at(
             "textDocument/rename",
-            "main.dng",
+            "main.dg",
             at,
             json!({ "newName": name }),
         )
     };
 
-    // function: declaration and call in util.dng, call in main.dng
+    // function: declaration and call in util.dg, call in main.dg
     let at = find(MAIN, "util.twice", 0, "util.".len());
     let r = rename(&mut lsp, at, "double");
     assert_eq!(
         edits(&r),
         vec![
-            ("main.dng".into(), 33, 15, "double".into()),
-            ("util.dng".into(), 4, 3, "double".into()),
-            ("util.dng".into(), 8, 30, "double".into())
+            ("main.dg".into(), 33, 15, "double".into()),
+            ("util.dg".into(), 4, 3, "double".into()),
+            ("util.dg".into(), 8, 30, "double".into())
         ]
     );
 
     // prepareRename gives the identifier's range
-    let p = lsp.at("textDocument/prepareRename", "main.dng", at, json!({}));
+    let p = lsp.at("textDocument/prepareRename", "main.dg", at, json!({}));
     assert_eq!(p["result"]["placeholder"], "twice");
     assert_eq!(p["result"]["range"]["start"]["character"], 15);
     assert_eq!(p["result"]["range"]["end"]["character"], 20);
@@ -473,9 +473,9 @@ fn rename_across_two_files_and_refusals() {
     assert_eq!(
         edits(&r),
         vec![
-            ("main.dng".into(), 33, 23, "first".into()),
-            ("util.dng".into(), 1, 4, "first".into()),
-            ("util.dng".into(), 8, 16, "first".into())
+            ("main.dg".into(), 33, 23, "first".into()),
+            ("util.dg".into(), 1, 4, "first".into()),
+            ("util.dg".into(), 8, 16, "first".into())
         ]
     );
 
@@ -483,7 +483,7 @@ fn rename_across_two_files_and_refusals() {
     let at = find(MAIN, "struct Point", 0, "struct ".len());
     let e = edits(&rename(&mut lsp, at, "Vec2"));
     assert_eq!(e.len(), 5, "{e:?}");
-    assert!(e.iter().all(|(f, _, _, n)| f == "main.dng" && n == "Vec2"));
+    assert!(e.iter().all(|(f, _, _, n)| f == "main.dg" && n == "Vec2"));
 
     // local variable
     let at = find(MAIN, "let name", 0, "let ".len());
@@ -530,10 +530,10 @@ fn rename_across_two_files_and_refusals() {
 
 #[test]
 fn definition_in_another_module_and_into_std() {
-    let mut lsp = Lsp::start("definition", &[("main.dng", MAIN), ("util.dng", UTIL)]);
-    lsp.open("main.dng", MAIN);
+    let mut lsp = Lsp::start("definition", &[("main.dg", MAIN), ("util.dg", UTIL)]);
+    lsp.open("main.dg", MAIN);
     let def = |lsp: &mut Lsp, at: (u32, u32)| {
-        let r = lsp.at("textDocument/definition", "main.dng", at, json!({}));
+        let r = lsp.at("textDocument/definition", "main.dg", at, json!({}));
         let loc = if r["result"].is_array() {
             r["result"][0].clone()
         } else {
@@ -549,23 +549,23 @@ fn definition_in_another_module_and_into_std() {
 
     // function of a user module
     let (uri, line, ch) = def(&mut lsp, find(MAIN, "util.twice", 0, "util.".len() + 1));
-    assert_eq!(file_name(&uri), "util.dng");
+    assert_eq!(file_name(&uri), "util.dg");
     assert_eq!((line, ch), (4, 3));
     // field of a struct declared in the module
     let (uri, line, ch) = def(&mut lsp, find(MAIN, "q.left", 0, 2));
-    assert_eq!((file_name(&uri), line, ch), ("util.dng", 1, 4));
+    assert_eq!((file_name(&uri), line, ch), ("util.dg", 1, 4));
     // `import util`
     let (uri, ..) = def(&mut lsp, (0, 8));
-    assert_eq!(file_name(&uri), "util.dng");
+    assert_eq!(file_name(&uri), "util.dg");
     // same-file method and local
     let (uri, line, _) = def(&mut lsp, find(MAIN, "p.sum()", 0, 2));
-    assert_eq!((file_name(&uri), line), ("main.dng", 14));
+    assert_eq!((file_name(&uri), line), ("main.dg", 14));
     let (_, line, ch) = def(&mut lsp, find(MAIN, "print(xs.len", 0, 8));
     assert_eq!((line, ch), (28, 8));
 
     // std: a module function, and a method written in the prelude
     let (uri, line, ch) = def(&mut lsp, find(MAIN, "math.sin", 0, "math.".len()));
-    assert_eq!(file_name(&uri), "math.dng");
+    assert_eq!(file_name(&uri), "math.dg");
     let text = std::fs::read_to_string(path_of(&uri)).unwrap();
     assert!(
         text.lines().nth(line as usize).unwrap()[ch as usize..].starts_with("sin"),
@@ -573,7 +573,7 @@ fn definition_in_another_module_and_into_std() {
     );
     assert!(uri.contains("std-src"), "{uri}");
     let (uri, line, _) = def(&mut lsp, find(MAIN, "name.replace", 0, "name.".len()));
-    assert_eq!(file_name(&uri), "prelude.dng");
+    assert_eq!(file_name(&uri), "prelude.dg");
     let text = std::fs::read_to_string(path_of(&uri)).unwrap();
     assert!(text
         .lines()
@@ -594,15 +594,15 @@ fn project_layout_with_src_dir() {
         "layout",
         &[
             ("dng.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\n"),
-            ("src/main.dng", main),
-            ("src/util.dng", UTIL),
+            ("src/main.dg", main),
+            ("src/util.dg", UTIL),
         ],
     );
-    lsp.open("src/main.dng", main);
+    lsp.open("src/main.dg", main);
     let at = find(main, "util.twice", 0, 6);
     let r = locations(&lsp.at(
         "textDocument/references",
-        "src/main.dng",
+        "src/main.dg",
         at,
         json!({"context":{"includeDeclaration":true}}),
     ));
@@ -627,12 +627,12 @@ fn main():
     print(f\"{label} {area(c)}\")
     print(area(Shape.Rect(1.0, 2.0)))
 ";
-    let mut lsp = Lsp::start("enum", &[("main.dng", src)]);
-    lsp.open("main.dng", src);
+    let mut lsp = Lsp::start("enum", &[("main.dg", src)]);
+    lsp.open("main.dg", src);
     let rename = |lsp: &mut Lsp, at: (u32, u32), name: &str| {
         edits(&lsp.at(
             "textDocument/rename",
-            "main.dng",
+            "main.dg",
             at,
             json!({ "newName": name }),
         ))
@@ -716,14 +716,14 @@ fn apply(text: &str, action: &Value) -> String {
 
 /// (title, fixed text) for every quick fix offered for the diagnostics of `text`.
 fn fixes(name: &str, text: &str) -> Vec<(String, String)> {
-    let mut lsp = Lsp::start(name, &[("a.dng", text)]);
-    lsp.open("a.dng", text);
-    let diags = published(&mut lsp, "a.dng");
+    let mut lsp = Lsp::start(name, &[("a.dg", text)]);
+    lsp.open("a.dg", text);
+    let diags = published(&mut lsp, "a.dg");
     assert!(!diags.is_empty(), "no diagnostics for {text}");
     let range = diags[0]["range"].clone();
     let r = lsp.request(
         "textDocument/codeAction",
-        json!({"textDocument":{"uri":lsp.uri("a.dng")},"range":range,"context":{"diagnostics":diags}}),
+        json!({"textDocument":{"uri":lsp.uri("a.dg")},"range":range,"context":{"diagnostics":diags}}),
     );
     let out = r["result"]
         .as_array()
@@ -740,23 +740,23 @@ fn fixes(name: &str, text: &str) -> Vec<(String, String)> {
 
 #[test]
 fn formatting_whole_document_and_refusing_broken_files() {
-    let mut lsp = Lsp::start("fmt", &[("a.dng", "")]);
+    let mut lsp = Lsp::start("fmt", &[("a.dg", "")]);
     let ugly = "fn main():\n  let x=1\n  print( x )\n";
-    lsp.open("a.dng", ugly);
-    let uri = lsp.uri("a.dng");
+    lsp.open("a.dg", ugly);
+    let uri = lsp.uri("a.dg");
     let q = json!({"textDocument":{"uri":uri},"options":{"tabSize":4,"insertSpaces":true}});
     let r = lsp.request("textDocument/formatting", q.clone());
     let e = &r["result"][0];
     assert_eq!(e["newText"], "fn main():\n    let x = 1\n    print(x)\n");
     assert_eq!(e["range"]["start"], json!({"line":0,"character":0}));
     // already formatted: no edits
-    lsp.change("a.dng", "fn main():\n    print(1)\n");
+    lsp.change("a.dg", "fn main():\n    print(1)\n");
     assert_eq!(
         lsp.request("textDocument/formatting", q.clone())["result"],
         json!([])
     );
     // does not parse: no edits, no error
-    lsp.change("a.dng", "fn main(:\n  let x=\n");
+    lsp.change("a.dg", "fn main(:\n  let x=\n");
     let r = lsp.request("textDocument/formatting", q);
     assert_eq!(r["result"], json!([]), "{r}");
     lsp.finish();
@@ -774,13 +774,13 @@ fn quick_fix_numeric_conversion() {
     assert_eq!(f[0].1, src.replace("= a + a", "= (a + a).to_u8()"));
     // not numeric: no fix
     let src = "fn main():\n    let s: str = 1\n    print(s)\n";
-    let mut lsp = Lsp::start("conv3", &[("a.dng", src)]);
-    lsp.open("a.dng", src);
-    let diags = published(&mut lsp, "a.dng");
+    let mut lsp = Lsp::start("conv3", &[("a.dg", src)]);
+    lsp.open("a.dg", src);
+    let diags = published(&mut lsp, "a.dg");
     let range = diags[0]["range"].clone();
     let r = lsp.request(
         "textDocument/codeAction",
-        json!({"textDocument":{"uri":lsp.uri("a.dng")},"range":range,"context":{"diagnostics":diags}}),
+        json!({"textDocument":{"uri":lsp.uri("a.dg")},"range":range,"context":{"diagnostics":diags}}),
     );
     assert_eq!(r["result"], json!([]), "{r}");
     lsp.finish();

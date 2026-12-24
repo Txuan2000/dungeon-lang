@@ -42,9 +42,9 @@ App không có đăng nhập: muốn mở ra mạng thì đặt sau một revers
 
 ## Cấu trúc
 
-- `src/db.dng`: bọc SQLite, mọi `unsafe:` nằm ở đây; `Db.query` trả `Result`, tham số luôn đi qua `?`.
-- `src/api.dng`: route, middleware, kiểm dữ liệu vào.
-- `src/main.dng`: cấu hình, chạy server, test.
+- `src/db.dg`: bọc SQLite, mọi `unsafe:` nằm ở đây; `Db.query` trả `Result`, tham số luôn đi qua `?`.
+- `src/api.dg`: route, middleware, kiểm dữ liệu vào.
+- `src/main.dg`: cấu hình, chạy server, test.
 
 Chỉ có một kết nối SQLite và mỗi câu lệnh chạy ngay trên thread của server: executor của Dungeon một thread, nên pool nhiều kết nối
 không cho thêm song song. Câu lệnh chậm giữ mọi request khác lại; giữ câu lệnh ngắn và có index.

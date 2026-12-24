@@ -120,7 +120,7 @@ pub fn run_script(py: &str, dir: &Path, script: &str) -> (bool, String, String) 
 /// Dungeon source -> C text of the Python extension `module`.
 pub fn emit_from_source(src: &str, module: &str) -> String {
     let mut sm = dng_ast::SourceMap::default();
-    let id = sm.add("t.dng", src);
+    let id = sm.add("t.dg", src);
     let t = dng_front::TargetInfo {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
@@ -140,7 +140,7 @@ pub fn emit_from_source(src: &str, module: &str) -> String {
 /// Dungeon source -> error messages of `compile_python` (empty if it compiles).
 pub fn front_errors(src: &str) -> String {
     let mut sm = dng_ast::SourceMap::default();
-    let id = sm.add("t.dng", src);
+    let id = sm.add("t.dg", src);
     let t = dng_front::TargetInfo {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),

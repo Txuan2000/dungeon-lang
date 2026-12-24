@@ -116,7 +116,7 @@ jobs:
           dng=target/debug/dng
           "$dng" targets
           while read -r target _; do
-            "$dng" build --release --target "$target" -o "build/$target/01_arithmetic" tests/run/01_arithmetic.dng
+            "$dng" build --release --target "$target" -o "build/$target/01_arithmetic" tests/run/01_arithmetic.dg
           done < <("$dng" targets)
       - name: Run Linux ARM64 under QEMU
         run: qemu-aarch64 ./build/linux-arm64/01_arithmetic > linux-arm64.stdout

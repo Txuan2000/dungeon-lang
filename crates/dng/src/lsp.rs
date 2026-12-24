@@ -331,7 +331,7 @@ fn user_module(uri: &Uri, name: &str) -> Result<(String, String), String> {
     }
 }
 
-/// `file:///d%3A/x/a.dng` → `d:/x/a.dng` (absolute local path).
+/// `file:///d%3A/x/a.dg` → `d:/x/a.dg` (absolute local path).
 fn uri_path(uri: &Uri) -> Option<std::path::PathBuf> {
     let rest = uri.as_str().strip_prefix("file://")?;
     let (mut bytes, mut it) = (vec![], rest.bytes());
@@ -1092,7 +1092,7 @@ mod tests {
 
     #[test]
     fn module_without_main_is_a_library() {
-        let uri: Uri = "untitled:util.dng".parse().unwrap();
+        let uri: Uri = "untitled:util.dg".parse().unwrap();
         let module = "fn helper(a: int) -> int:
     return a + 1
 ";
@@ -1119,16 +1119,16 @@ mod tests {
     #[test]
     fn uri_to_path() {
         let uri: Uri = if cfg!(windows) {
-            "file:///d%3A/ws/my%20game/main.dng"
+            "file:///d%3A/ws/my%20game/main.dg"
         } else {
-            "file:///ws/my%20game/main.dng"
+            "file:///ws/my%20game/main.dg"
         }
         .parse()
         .unwrap();
         let want = if cfg!(windows) {
-            "d:/ws/my game/main.dng"
+            "d:/ws/my game/main.dg"
         } else {
-            "/ws/my game/main.dng"
+            "/ws/my game/main.dg"
         };
         assert_eq!(uri_path(&uri), Some(std::path::PathBuf::from(want)));
         assert_eq!(uri_path(&"untitled:x".parse().unwrap()), None);

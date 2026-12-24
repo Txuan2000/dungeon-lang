@@ -3,7 +3,7 @@ use dng_parse::parse_file;
 
 fn parse(src: &str) -> Result<Module, String> {
     let mut sm = SourceMap::default();
-    let f = sm.add("test.dng", src);
+    let f = sm.add("test.dg", src);
     let mut id = 0;
     parse_file(f, src, &mut id).map_err(|ds| {
         ds.iter()
@@ -20,7 +20,7 @@ fn ok(src: &str) -> Module {
 /// Errors as (line, msg, help), rendered output printed for eyeballing.
 fn errs(src: &str) -> Vec<(usize, String, String)> {
     let mut sm = SourceMap::default();
-    let f = sm.add("test.dng", src);
+    let f = sm.add("test.dg", src);
     let mut id = 0;
     let ds = parse_file(f, src, &mut id).expect_err("expected errors");
     ds.iter()
@@ -89,7 +89,7 @@ fn all_examples_parse() {
     let mut n = 0;
     for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
-        if p.extension().is_some_and(|x| x == "dng") {
+        if p.extension().is_some_and(|x| x == "dg") {
             let src = std::fs::read_to_string(&p).unwrap();
             if let Err(e) = parse(&src) {
                 panic!("{}:\n{e}", p.display());
@@ -104,7 +104,7 @@ fn all_examples_parse() {
 fn example_shapes() {
     let src = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/08_concurrency.dng"
+        "/../../examples/08_concurrency.dg"
     ))
     .unwrap();
     let m = ok(&src);
@@ -128,7 +128,7 @@ fn example_shapes() {
 
     let src = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/09_ffi_c.dng"
+        "/../../examples/09_ffi_c.dg"
     ))
     .unwrap();
     let m = ok(&src);
@@ -143,7 +143,7 @@ fn example_shapes() {
 
     let src = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/10_when_target.dng"
+        "/../../examples/10_when_target.dg"
     ))
     .unwrap();
     let m = ok(&src);
@@ -622,7 +622,7 @@ fn no_panic_on_truncated_or_mangled_input() {
     let mut corpus = vec![NEW_SYNTAX.to_string()];
     for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
-        if p.extension().is_some_and(|x| x == "dng") {
+        if p.extension().is_some_and(|x| x == "dg") {
             corpus.push(std::fs::read_to_string(&p).unwrap());
         }
     }

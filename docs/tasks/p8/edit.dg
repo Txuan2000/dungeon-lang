@@ -1,5 +1,5 @@
 ## API sửa file cho câu trả lời của Qwen (docs/tasks/p8/README.md). Mỗi lệnh chỉ ghi một bản ghi vào file thao
-## tác (đường dẫn là tham số đầu tiên của chương trình); runner `p8.dng` kiểm tra mọi bản ghi rồi mới sửa file thật.
+## tác (đường dẫn là tham số đầu tiên của chương trình); runner `p8.dg` kiểm tra mọi bản ghi rồi mới sửa file thật.
 ## Một dòng xuống dòng ngay sau dấu nháy mở của mỗi chuỗi văn bản được bỏ qua.
 
 import std.fs

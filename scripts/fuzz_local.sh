@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# S19: fuzz the stdlib + C runtime. Builds every tests/fuzz/*.dng driver with UBSan (no trap) + DNG_ALLOC_CHECK, exactly
+# S19: fuzz the stdlib + C runtime. Builds every tests/fuzz/*.dg driver with UBSan (no trap) + DNG_ALLOC_CHECK, exactly
 # like check_sanitize.sh, then runs each driver in batches with fresh random seeds. A failing batch prints the seed range
-# and the driver's own "FAIL <seed>: ..." line; replay one case with: dng run tests/fuzz/<driver>.dng -- <seed> 1
+# and the driver's own "FAIL <seed>: ..." line; replay one case with: dng run tests/fuzz/<driver>.dg -- <seed> 1
 # usage: fuzz_local.sh <dng-binary> [driver-filter]
 # env: FUZZ_BATCHES (default 5) batches per driver, FUZZ_ITERS (default 100) seeds per batch, FUZZ_SEED (first seed of
 # the first batch, default random), FUZZ_SECONDS (stop starting new batches after this many seconds, default unlimited);
@@ -34,9 +34,9 @@ start=$SECONDS
 echo "fuzz_local: first seed $seed, $batches batches x $iters seeds per driver"
 failed=0
 
-for file in tests/fuzz/*.dng; do
+for file in tests/fuzz/*.dg; do
     [ -z "$filter" ] || [[ "$file" == *"$filter"* ]] || continue
-    stem="$(basename "${file%.dng}")"
+    stem="$(basename "${file%.dg}")"
     if ! "$dng" emit-c "$file" > "$work/gen.c" 2> "$work/log"; then tail -n 5 "$work/log"; echo "FAIL emit-c $file"; failed=1; continue; fi
     { printf '#define DNG_ALLOC_CHECK 1\n'; cat "$work/gen.c"; } > "$work/main.c"
     if [ "$use_gcc" = 1 ]; then

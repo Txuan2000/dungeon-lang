@@ -1,4 +1,4 @@
-//! Every `.dng` in the repo: parseable → formats, idempotent (AST equality is checked inside
+//! Every `.dg` in the repo: parseable → formats, idempotent (AST equality is checked inside
 //! `format`); unparseable → `Err`, never a panic.
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             collect(&p, out);
-        } else if p.extension().is_some_and(|x| x == "dng") {
+        } else if p.extension().is_some_and(|x| x == "dg") {
             out.push(p);
         }
     }

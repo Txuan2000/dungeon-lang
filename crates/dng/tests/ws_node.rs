@@ -80,12 +80,12 @@ fn node_websocket_client_agrees_with_the_server() {
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ws_node");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("srv.dng"), SERVER).unwrap();
+    std::fs::write(dir.join("srv.dg"), SERVER).unwrap();
     std::fs::write(dir.join("client.mjs"), CLIENT).unwrap();
     let exe = dir.join(format!("srv{}", std::env::consts::EXE_SUFFIX));
     let built = Command::new(env!("CARGO_BIN_EXE_dng"))
         .current_dir(&dir)
-        .args(["build", "srv.dng", "-o"])
+        .args(["build", "srv.dg", "-o"])
         .arg(&exe)
         .output()
         .unwrap();

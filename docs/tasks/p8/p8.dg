@@ -1,8 +1,8 @@
 ## Runner "code mode" cho việc giai đoạn 8 của Qwen (docs/tasks/p8/README.md). Chạy từ gốc repo:
-##   dng run docs/tasks/p8/p8.dng -- prompt t01 [--retry]   (in prompt ra stdout)
-##   dng run docs/tasks/p8/p8.dng -- apply t01 reply.txt     (reply = toàn bộ câu trả lời của Qwen)
-##   dng run docs/tasks/p8/p8.dng -- check t01
-##   dng run docs/tasks/p8/p8.dng -- ask t01 [--retry]       (prompt -> llama-server cục bộ -> apply, một lệnh)
+##   dng run docs/tasks/p8/p8.dg -- prompt t01 [--retry]   (in prompt ra stdout)
+##   dng run docs/tasks/p8/p8.dg -- apply t01 reply.txt     (reply = toàn bộ câu trả lời của Qwen)
+##   dng run docs/tasks/p8/p8.dg -- check t01
+##   dng run docs/tasks/p8/p8.dg -- ask t01 [--retry]       (prompt -> llama-server cục bộ -> apply, một lệnh)
 ## Qwen không đọc repo: prompt chứa sẵn các đoạn code cần xem (cắt theo anchor). Câu trả lời là MỘT khối ```dng chỉ
 ## gọi module `edit`; runner chạy nó (chỉ được `import edit`), nhận các thao tác qua file, kiểm tất cả trong bộ nhớ
 ## (chỉ file được phép, anchor khớp đúng một lần), chỉ ghi khi tất cả hợp lệ, cài test cố định của việc, chạy lệnh
@@ -219,7 +219,7 @@ fn build_prompt(id: str, retry: bool) -> str:
         parts.push(s)
     if retry:
         let d = f"{state()}/{id}"
-        parts.push("=== YOUR PREVIOUS ANSWER ===\n```dng\n" + rtrim(read(d + "/answer.dng")) + "\n```")
+        parts.push("=== YOUR PREVIOUS ANSWER ===\n```dng\n" + rtrim(read(d + "/answer.dg")) + "\n```")
         parts.push("=== RESULT OF YOUR PREVIOUS ANSWER ===\n" + rtrim(read(d + "/report.txt")))
         parts.push("If the result says files were written, they now contain your previous edits (CURRENT CODE above is up to date); if it says nothing was written, no file changed. Answer with ONE ```dng block containing only the edits still needed.")
     else:
@@ -561,8 +561,8 @@ fn cmd_apply(id: str, reply_path: str) -> int:
     let t = load_task(id)
     let d = f"{state()}/{id}"
     let code = answer_code(read(reply_path))
-    write(d + "/answer.dng", code)
-    write(d + "/edit.dng", read(here() + "/edit.dng"))
+    write(d + "/answer.dg", code)
+    write(d + "/edit.dg", read(here() + "/edit.dg"))
     var rep: list[str] = []
     var ok = false
     let why = screen(code)
@@ -578,7 +578,7 @@ fn cmd_apply(id: str, reply_path: str) -> int:
         if fs.exists(local):
             dflt = local
         let dng = env_or("P8_DNG", dflt)
-        let o = run(dng, ["run", "--deny-unsafe", d + "/answer.dng", "--", d + "/ops.txt"], 120000)
+        let o = run(dng, ["run", "--deny-unsafe", d + "/answer.dg", "--", d + "/ops.txt"], 120000)
         if o.code != 0:
             rep.push("KHÔNG ghi file nào: câu trả lời không chạy được\n" + short(o.stderr, 30))
         else:
@@ -617,7 +617,7 @@ fn cmd_apply(id: str, reply_path: str) -> int:
 async fn main():
     let args = os.args()
     if args.len() < 2 or not fs.exists(here() + "/common.md"):
-        fail("chạy từ gốc repo: dng run docs/tasks/p8/p8.dng -- prompt|ask|apply|check tNN [reply.txt|--retry]")
+        fail("chạy từ gốc repo: dng run docs/tasks/p8/p8.dg -- prompt|ask|apply|check tNN [reply.txt|--retry]")
     let cmd = args[0]
     let id = args[1]
     if cmd == "prompt":

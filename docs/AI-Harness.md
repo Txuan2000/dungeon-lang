@@ -15,7 +15,7 @@ dungeon-ai-harness/
 │   ├── language-reference.md   # cú pháp + ngữ nghĩa — nguồn chân lý
 │   ├── anti-patterns.md        # thói quen Python/Rust bị cấm
 │   └── grammar.ebnf            # ngữ pháp bản nháp
-├── examples/                   # 10 file .dng mẫu + dng.toml
+├── examples/                   # 10 file .dg mẫu + dng.toml
 ├── tools/dng_lint.py           # linter, không cần thư viện ngoài
 ├── eval/
 │   ├── tasks.jsonl             # 17 bài đánh giá
@@ -25,13 +25,13 @@ dungeon-ai-harness/
 
 | Môi trường | Cách nạp |
 | --- | --- |
-| Claude Code | Chép `AGENTS.md`, `spec/`, `examples/`, `tools/` vào gốc repo; thêm vào `CLAUDE.md` dòng "Đọc AGENTS.md trước khi đụng vào file .dng" |
+| Claude Code | Chép `AGENTS.md`, `spec/`, `examples/`, `tools/` vào gốc repo; thêm vào `CLAUDE.md` dòng "Đọc AGENTS.md trước khi đụng vào file .dg" |
 | Skill của Claude | `skill/SKILL.md` → `.claude/skills/dungeon-lang/SKILL.md`; `spec/` + `examples/` vào `references/`; `dng_lint.py` vào `scripts/` |
-| Agent local (llama.cpp) | System prompt = `AGENTS.md` + `language-reference.md` + `anti-patterns.md` + 3 ví dụ (khoảng 12 nghìn ký tự); cho agent tool chạy `dng check file.dng`, hoặc `python3 tools/dng_lint.py --stdin` nếu binary chưa có |
+| Agent local (llama.cpp) | System prompt = `AGENTS.md` + `language-reference.md` + `anti-patterns.md` + 3 ví dụ (khoảng 12 nghìn ký tự); cho agent tool chạy `dng check file.dg`, hoặc `python3 tools/dng_lint.py --stdin` nếu binary chưa có |
 
-Tự kiểm tra bằng `dng check file.dng`: đây là kiểm tra có thẩm quyền về kiểu, ownership
-và exhaustiveness; sửa mọi dòng `lỗi:`. Dùng `dng run file.dng` để biên dịch và chạy.
-`python3 tools/dng_lint.py file.dng` chỉ là phương án dự phòng khi binary chưa có.
+Tự kiểm tra bằng `dng check file.dg`: đây là kiểm tra có thẩm quyền về kiểu, ownership
+và exhaustiveness; sửa mọi dòng `lỗi:`. Dùng `dng run file.dg` để biên dịch và chạy.
+`python3 tools/dng_lint.py file.dg` chỉ là phương án dự phòng khi binary chưa có.
 
 Lambda/closure, `thread`, `dng test` và `dng fmt` đã được hỗ trợ. Closure chỉ được truyền
 trực tiếp làm đối số cho tham số kiểu `fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`,
@@ -100,24 +100,24 @@ Mười file mẫu trong `examples/` đều qua linter. AI dùng chúng để b�
 
 | File | Nội dung |
 | --- | --- |
-| `01_hello.dng` | Chương trình nhỏ nhất, f-string |
-| `02_fizzbuzz.dng` | `for`, `if/elif/else` |
-| `03_struct_enum_match.dng` | `struct`, `enum` có dữ liệu, `match`, `inout` |
-| `04_ownership.dng` | Mặc định / `inout` / `owned`, lỗi dùng sau khi move |
-| `05_result_option.dng` | `Result`, `?`, `Option`, `match` lồng nhau |
-| `06_generics_traits.dng` | Generic `[T: Area]`, `trait`, `impl ... for` |
-| `07_ref_struct.dng` | `ref struct` làm view không copy |
-| `08_concurrency.dng` | `thread.scope`, `channel` |
-| `09_ffi_c.dng` | `import c`, `@safe`, `unsafe:` |
-| `10_when_target.dng` | `when os == ...`, `@export_python`, `wrapping_mul` |
+| `01_hello.dg` | Chương trình nhỏ nhất, f-string |
+| `02_fizzbuzz.dg` | `for`, `if/elif/else` |
+| `03_struct_enum_match.dg` | `struct`, `enum` có dữ liệu, `match`, `inout` |
+| `04_ownership.dg` | Mặc định / `inout` / `owned`, lỗi dùng sau khi move |
+| `05_result_option.dg` | `Result`, `?`, `Option`, `match` lồng nhau |
+| `06_generics_traits.dg` | Generic `[T: Area]`, `trait`, `impl ... for` |
+| `07_ref_struct.dg` | `ref struct` làm view không copy |
+| `08_concurrency.dg` | `thread.scope`, `channel` |
+| `09_ffi_c.dg` | `import c`, `@safe`, `unsafe:` |
+| `10_when_target.dg` | `when os == ...`, `@export_python`, `wrapping_mul` |
 
 ## 5. Linter `dng_lint`
 
 `tools/dng_lint.py` kiểm tra cú pháp ở mức bề mặt, chỉ dùng thư viện chuẩn của Python, thoát với mã 1 nếu có `error`. Nó bỏ qua nội dung chuỗi và chú thích, và không kiểm tra thụt lề của các dòng nằm trong ngoặc (lambda nhiều dòng, đối số xuống dòng).
 
 ```bash
-python3 tools/dng_lint.py file.dng other.dng
-python3 tools/dng_lint.py --stdin < file.dng
+python3 tools/dng_lint.py file.dg other.dg
+python3 tools/dng_lint.py --stdin < file.dg
 ```
 
 | Mã | Kiểm tra |

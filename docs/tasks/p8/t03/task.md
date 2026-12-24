@@ -1,14 +1,14 @@
 title: std.bin part 3 - f32/f64 and list[u8] <-> str
 allowed:
-  crates/dng-front/std/bin.dng
+  crates/dng-front/std/bin.dg
   crates/dng-cgen/runtime/dng_rt.h
   crates/dng-jsgen/runtime/rt.js
   crates/dng-jsgen/src/lib.rs
 context:
-  crates/dng-front/std/bin.dng @ enum Error: + 12
-  crates/dng-front/std/bin.dng @ fn put_u32_le + 4
-  crates/dng-front/std/bin.dng @ fn get_u32_le + 3
-  crates/dng-front/std/bin.dng @ fn read_u32_le + 3
+  crates/dng-front/std/bin.dg @ enum Error: + 12
+  crates/dng-front/std/bin.dg @ fn put_u32_le + 4
+  crates/dng-front/std/bin.dg @ fn get_u32_le + 3
+  crates/dng-front/std/bin.dg @ fn read_u32_le + 3
   crates/dng-cgen/runtime/dng_rt.h @ static void dng_random_fill + 7
   crates/dng-cgen/runtime/dng_rt.h @ static bool dng_utf8_valid + 2
   crates/dng-cgen/runtime/dng_rt.h @ static dng_str dng_str_copy_n + 2
@@ -19,7 +19,7 @@ checks:
   build
   run_all b7
 ---
-Append to crates/dng-front/std/bin.dng:
+Append to crates/dng-front/std/bin.dg:
 ```
 ## Bit của số thực 64 bit (IEEE 754) dưới dạng int.
 @extern("dng_bin_f64_bits")

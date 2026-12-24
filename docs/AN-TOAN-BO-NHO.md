@@ -98,16 +98,16 @@ chia sẻ chỉ qua giá trị/channel), mọi truy cập ngoài biên là panic
 
 Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương ứng trong bộ test chính:
 
-1. **[ĐÃ SỬA]** `ref_arg_then_inout.dng` (nay `fail/ms_ref_call_arg_next_to_inout`): `g(first(v), v)` với `g(a: str, xs: inout list[str])`. S1 trước đây chỉ nhìn place, không nhìn
+1. **[ĐÃ SỬA]** `ref_arg_then_inout.dg` (nay `fail/ms_ref_call_arg_next_to_inout`): `g(first(v), v)` với `g(a: str, xs: inout list[str])`. S1 trước đây chỉ nhìn place, không nhìn
    lời gọi `-> ref`; `xs.clear()` giải phóng chuỗi mà `a` còn trỏ tới (**use-after-free**). Nay S1 coi kết quả `-> ref` (kể cả lồng nhau và dạng method) là mượn gốc của đối số nguồn.
-2. **[ĐÃ SỬA]** `ref_arg_inout_self.dng` (nay `fail/ms_ref_call_arg_inout_self`): cùng lớp, dạng method `b.reset(first(b.items))` với `inout self`.
+2. **[ĐÃ SỬA]** `ref_arg_inout_self.dg` (nay `fail/ms_ref_call_arg_inout_self`): cùng lớp, dạng method `b.reset(first(b.items))` với `inout self`.
 3. **[ĐÃ SỬA]** `closure_owned_capture_stolen` (nay `run/ms_closure_owned_capture`): trong closure, truyền biến bắt vào tham số `owned` lẽ ra clone (DESIGN.md)
    nhưng thực tế move ra khỏi môi trường closure: lần gọi thứ hai thấy list rỗng. Sai ngữ nghĩa, không UB quan sát được.
 4. **[ĐÃ SỬA]** `thread_send_capture_stolen` (nay `run/ms_thread_send_capture`): cùng nguyên nhân trong thread: `tx.send(words)` làm rỗng biến `words` (`let`)
    của hàm bao ngoài, từ thread khác. Là **data race tiềm tàng** trên biến mà mô hình nói chỉ đọc.
 5. **[ĐÃ SỬA]** `stack_overflow` (nay `panic/ms_stack_overflow*`): đệ quy vô hạn chết bằng `STATUS_STACK_OVERFLOW` không thông báo, mất stdout chưa flush;
    `dng run` trả exit 0 do `code.clamp(0, 255)` ở `crates/dng/src/main.rs` biến mã âm thành 0.
-6. **[ĐÃ SỬA]** `group_escapes_scope.dng` (nay `fail/ms_group_escapes_scope`): `task.Group` trước đây trả được ra khỏi `task.group(...)` rồi `spawn` tiếp, vi phạm "task con
+6. **[ĐÃ SỬA]** `group_escapes_scope.dg` (nay `fail/ms_group_escapes_scope`): `task.Group` trước đây trả được ra khỏi `task.group(...)` rồi `spawn` tiếp, vi phạm "task con
    không sống lâu hơn nhóm". Nay `task.Group` bị chặn giống `thread.Scope`: chỉ dùng làm receiver của `.spawn` trong thân `task.group`.
 7. **[ĐÃ SỬA]** F14/S1 `closure_captures_view` (nay `fail/ms_closure_captures_view` và các anh em `ms_closure_in_option`,
    `ms_closure_view_in_list`, `ms_closure_captures_ref_result`, `ms_closure_nested_captures_view`,

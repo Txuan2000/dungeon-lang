@@ -31,7 +31,7 @@ impl Span {
 }
 
 pub struct SourceFile {
-    pub name: String, // shown in diagnostics, e.g. "examples/02_fizzbuzz.dng" or "<std>/fs.dng"
+    pub name: String, // shown in diagnostics, e.g. "examples/02_fizzbuzz.dg" or "<std>/fs.dg"
     pub src: String,
 }
 
@@ -128,11 +128,11 @@ impl Diag {
     /// Renders like:
     /// ```text
     /// lỗi: biến `bag` đã bị move
-    ///   --> main.dng:12:11
+    ///   --> main.dg:12:11
     ///    |
     /// 12 |     print(count(bag))
     ///    |           ^^^^^^^^^^
-    ///    = ghi chú (main.dng:11:21): move tại đây
+    ///    = ghi chú (main.dg:11:21): move tại đây
     ///    = cách sửa: ...
     /// ```
     pub fn render(&self, sm: &SourceMap) -> String {

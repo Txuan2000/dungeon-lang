@@ -107,7 +107,7 @@ fn build(dir: &Path, release: bool, backend: &str) -> PathBuf {
     ));
     let mut c = Command::new(env!("CARGO_BIN_EXE_dng"));
     c.current_dir(dir)
-        .args(["build", "many.dng", "--backend", backend, "-o"])
+        .args(["build", "many.dg", "--backend", backend, "-o"])
         .arg(&exe);
     if release {
         c.arg("--release");
@@ -125,7 +125,7 @@ fn ten_thousand_sleeping_tasks_run_in_bounded_memory_and_time() {
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("async_many");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("many.dng"), SRC).unwrap();
+    std::fs::write(dir.join("many.dg"), SRC).unwrap();
     for (release, backend) in [(false, "clif"), (false, "c"), (true, "c")] {
         let exe = build(&dir, release, backend);
         let t = Instant::now();

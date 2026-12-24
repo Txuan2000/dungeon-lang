@@ -19,7 +19,7 @@ Thu thập ngày 2026-12-15 tại commit `c8826f7`. Trạng thái dựa trên m�
 
 Không có: `CHANGELOG`, `CONTRIBUTING`, `ROADMAP`, workflow release.
 
-Quy mô (đếm dòng `src/`, VERIFIED): `dng` 10 159, `dng-front` 11 971, `dng-cgen` 3 458 (+ runtime C 3 483 dòng `dng_rt.h`), `dng-link` 2 882, `dng-ir` 2 722, `dng-parse` 2 295, `dng-clif` 1 765, `dng-llvm` 1 698, `dng-jsgen` 1 259 (+ `rt.js` 1 007), `dng-opt` 1 188, `dng-cbind` 924, `dng-fmt` 565, `dng-ast` 559; std `.dng` 1 528 dòng.
+Quy mô (đếm dòng `src/`, VERIFIED): `dng` 10 159, `dng-front` 11 971, `dng-cgen` 3 458 (+ runtime C 3 483 dòng `dng_rt.h`), `dng-link` 2 882, `dng-ir` 2 722, `dng-parse` 2 295, `dng-clif` 1 765, `dng-llvm` 1 698, `dng-jsgen` 1 259 (+ `rt.js` 1 007), `dng-opt` 1 188, `dng-cbind` 924, `dng-fmt` 565, `dng-ast` 559; std `.dg` 1 528 dòng.
 
 ## 2. Dependency bên ngoài
 
@@ -41,7 +41,7 @@ Từ `Cargo.toml` các crate, 179 package trong `Cargo.lock` (cả gián tiếp)
 | Backend wasm32-wasi | Partial | Build được; chưa chạy trên runtime WASI thật (`TIEN-DO.md`) | NOT_VERIFIED |
 | Linker tự viết ELF/PE (`dng-link`) | Partial | 19 test; `link_pe_x86_64` dùng cho windows-x64; ELF static-PIE cho Linux | Chưa IFUNC, DLL, ARM64, Mach-O, PDB |
 | Runtime C | Implemented, có lỗi | Panic, bounds, overflow, async, net, thread | **R-01, R-02**; `dng_net_read` cắt UTF-8 (đã biết) |
-| Stdlib (`crates/dng-front/std/*.dng`, 15 module) | Partial | `bin`, `crypto`, `fs`, `io`, `json`, `math`, `net`, `os`, `path`, `prelude`, `process`, `random`, `task`, `thread`, `time` | Không có `http`, `ws`, UDP; TLS chỉ Windows/JS (R-10) |
+| Stdlib (`crates/dng-front/std/*.dg`, 15 module) | Partial | `bin`, `crypto`, `fs`, `io`, `json`, `math`, `net`, `os`, `path`, `prelude`, `process`, `random`, `task`, `thread`, `time` | Không có `http`, `ws`, UDP; TLS chỉ Windows/JS (R-10) |
 | FFI C (`import c`, `dng-cbind`, `[c-deps]`) | Implemented | `ffi`, `ffi2` (7+7), `lsp_c`, `tests/ffi`; `dng bindgen` chạy được | Callback `void*` cảnh báo với `-pedantic` |
 | FFI Rust/Python/C++ (F13, S9) | Not implemented | Không có `import rust`/`py`; `DESIGN.md`: "chưa làm" | Mốc GĐ6 một phần |
 | `@export_python` | Implemented | `tests/python` 3 ca + `python.rs` 6+4 test | Chưa thử CPython 3.8–3.13 thật |
@@ -56,7 +56,7 @@ Từ `Cargo.toml` các crate, 179 package trong `Cargo.lock` (cả gián tiếp)
 | Test infrastructure | Implemented | `cargo test` 485; `run_all` 553 | R-06 |
 | CI/CD | Partial | `ci.yml` đủ job nhưng chỉ chạy tay | R-04, R-08 |
 | Tài liệu | Partial | README, DESIGN, đặc tả, TIEN-DO | R-14 |
-| HTTP/WebSocket/UDP/executor đa luồng (GĐ7–8) | Designed only | `docs/KE-HOACH-GIAI-DOAN-7.md`, `-8.md`, `docs/tasks/p8`; `crates/dng-front/std/` chưa có `http.dng`, `ws.dng` | Chưa bắt đầu |
+| HTTP/WebSocket/UDP/executor đa luồng (GĐ7–8) | Designed only | `docs/KE-HOACH-GIAI-DOAN-7.md`, `-8.md`, `docs/tasks/p8`; `crates/dng-front/std/` chưa có `http.dg`, `ws.dg` | Chưa bắt đầu |
 | macOS, Linux arm64/riscv64, Windows arm64 | Unknown (chỉ build) | Có trong `TARGETS`, CI `cross` build 1 chương trình; chưa chạy | R-07 |
 
 ## 4. Điểm vào thực thi

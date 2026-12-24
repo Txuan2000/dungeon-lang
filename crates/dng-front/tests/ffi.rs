@@ -75,7 +75,7 @@ fn run(src: &str) -> (SourceMap, Result<Output, Vec<Diag>>, Vec<String>) {
         }
     };
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     let r = compile(&mut sm, f, &target(), Some(&cb));
     (sm, r, asked.into_inner())
 }
@@ -378,7 +378,7 @@ fn header_callback_errors() {
     );
     let mut sm = SourceMap::default();
     let f = sm.add(
-        "t.dng",
+        "t.dg",
         "fn main():\n    print(1)\n\nimport c \"raylib.h\"\n",
     );
     let ds = compile(&mut sm, f, &target(), None).err().unwrap();
@@ -392,7 +392,7 @@ fn hover_on_c_function() {
     let src = format!("{PRELUDE}fn main():\n    unsafe:\n        InitWindow(1, 2, \"x\")\n");
     let cb = |_: &str| -> Result<String, String> { Ok(BINDING.into()) };
     let mut sm = SourceMap::default();
-    let f = sm.add("h.dng", src.clone());
+    let f = sm.add("h.dg", src.clone());
     let a = analyze(&mut sm, f, &target(), Some(&cb));
     assert!(a.diags.iter().all(|d| d.severity != Severity::Error));
     assert!(a.hovers.iter().any(

@@ -108,7 +108,7 @@ async fn main():
 ";
 
 fn live_after_cancel(dir: &Path, name: &str, src: &str) -> i64 {
-    let dng = dir.join(format!("{name}.dng"));
+    let dng = dir.join(format!("{name}.dg"));
     std::fs::write(&dng, src).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_dng"))
         .current_dir(dir)

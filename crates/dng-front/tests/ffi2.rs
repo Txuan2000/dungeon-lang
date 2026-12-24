@@ -43,7 +43,7 @@ fn run(src: &str) -> (SourceMap, Result<Output, Vec<Diag>>) {
         }
     };
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", format!("import c \"x.h\"\n{src}"));
+    let f = sm.add("t.dg", format!("import c \"x.h\"\n{src}"));
     let t = TargetInfo {
         os: "linux".into(),
         arch: "x86_64".into(),

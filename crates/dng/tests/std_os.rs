@@ -78,7 +78,7 @@ fn run(backend: &str, file: &Path, args: &[&str], stdin: &str) -> (String, Strin
 #[test]
 fn args_and_exit_code() {
     let dir = temp("args");
-    let file = dir.join("args.dng");
+    let file = dir.join("args.dg");
     std::fs::write(
         &file,
         "import std.os\n\nfn main():\n    for a in os.args():\n        print(f\"[{a}]\")\n    print(\"before exit\")\n    os.exit(7)\n    print(\"unreachable\")\n",
@@ -105,7 +105,7 @@ fn args_and_exit_code() {
 #[test]
 fn stdin_lines_and_eof() {
     let dir = temp("stdin");
-    let file = dir.join("echo.dng");
+    let file = dir.join("echo.dg");
     std::fs::write(
         &file,
         "import std.io\n\nfn main():\n    while true:\n        match io.read_line():\n            Some(l) => print(f\"<{l}>\")\n            None => break\n    print(io.read_all().len())\n",
@@ -124,7 +124,7 @@ fn stdin_lines_and_eof() {
 #[test]
 fn fs_on_non_ascii_paths() {
     let dir = temp("fs-thư-mục-ñ");
-    let file = dir.join("fs.dng");
+    let file = dir.join("fs.dg");
     std::fs::write(
         &file,
         r#"import std.fs
@@ -173,7 +173,7 @@ fn main():
 #[test]
 fn io_flush_unblocks_stdio_pipe() {
     let dir = temp("flush");
-    let file = dir.join("rpc.dng");
+    let file = dir.join("rpc.dg");
     std::fs::write(
         &file,
         "import std.io\n\nfn main():\n    io.write(\"ready\\n\")\n    io.flush()\n    match io.read_line():\n        Some(line) => print(f\"got:{line}\")\n        None => print(\"eof\")\n",

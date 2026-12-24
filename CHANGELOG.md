@@ -6,13 +6,14 @@
 
 ### Thêm
 - `std.ws`: WebSocket phía máy chủ (RFC 6455) qua `app.ws(..)`, trên TCP và TLS, có kiểm tra `Origin` và giới hạn mặc định.
-- Mẫu `examples/game_server`: nhiều phòng, 20 nhịp mỗi giây, trình duyệt qua WebSocket và client qua UDP; `bots.dng` để đo tải.
+- Mẫu `examples/game_server`: nhiều phòng, 20 nhịp mỗi giây, trình duyệt qua WebSocket và client qua UDP; `bots.dg` để đo tải.
 - `Rc.replace(v)`/`Arc.replace(v)`: đặt giá trị mới và lấy giá trị cũ ra mà không copy.
 - `task.blocking(fn(): ...)`: chạy việc nặng trên thread nền, các task khác vẫn chạy (tối đa 64 việc cùng lúc).
 - `os.stop_signal()`: đợi Ctrl+C/SIGTERM để tắt êm; tín hiệu thứ hai giết chương trình. `dng run` không còn thoát trước chương trình con khi nhận Ctrl+C.
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
 
 ### Thay đổi
+- Đuôi file nguồn mặc định là `.dg` (`dng new`, `src/main.dg`, `import a` tìm `a.dg`). File `.dng` cũ vẫn chạy khi không có file `.dg` cùng tên.
 - Windows: `task.sleep_ms` và thời hạn ngắn hơn 100 ms chính xác tới khoảng 1 ms (trước đây 15 ms).
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 

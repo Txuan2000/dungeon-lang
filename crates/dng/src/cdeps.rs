@@ -21,7 +21,7 @@ pub struct Manifest {
     pub c_deps: Vec<CDep>,
     /// Target os the manifest was read for (passed to build scripts).
     pub os: String,
-    /// `[build] script = "gen.dng"`: project-level script, permissions in `[permissions.build]`.
+    /// `[build] script = "gen.dg"`: project-level script, permissions in `[permissions.build]`.
     pub build_script: Option<String>,
     /// `[permissions.<c-dep name | build>]` (S11): what that dep's script may do.
     pub permissions: BTreeMap<String, Perms>,
@@ -111,7 +111,7 @@ pub struct CDep {
     pub sources: Vec<String>,
     pub defines: Vec<String>,
     pub libs: Vec<String>,
-    /// `script = "gen.dng"` (relative to the dep root): run by dng before the dep is compiled.
+    /// `script = "gen.dg"` (relative to the dep root): run by dng before the dep is compiled.
     pub script: Option<String>,
 }
 
@@ -331,9 +331,9 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
 
 fn script_path(v: &Value, ctx: &str) -> Result<String, String> {
     let s = string(v, ctx)?;
-    if !safe_rel(&s) || !s.ends_with(".dng") {
+    if !safe_rel(&s) || !crate::source::is_source(&s) {
         return Err(format!(
-            "dng.toml: `{ctx}` phải là đường dẫn tương đối tới file .dng, không chứa `..`"
+            "dng.toml: `{ctx}` phải là đường dẫn tương đối tới file .dg, không chứa `..`"
         ));
     }
     Ok(s)
@@ -1649,7 +1649,7 @@ mod script_tests {
     use super::*;
 
     const BASE: &str =
-        "[package]\nname = \"g\"\n\n[c-deps.gen]\npath = \"c\"\nscript = \"gen.dng\"\n";
+        "[package]\nname = \"g\"\n\n[c-deps.gen]\npath = \"c\"\nscript = \"gen.dg\"\n";
 
     #[test]
     fn script_needs_a_grant() {
@@ -1659,7 +1659,7 @@ mod script_tests {
             "{BASE}\n[permissions.gen]\nread = [\"src\"]\nwrite = [\"gen\"]\nenv = [\"TARGET_OS\"]\n"
         );
         let m = parse_manifest(&ok, "linux").unwrap();
-        assert_eq!(m.c_deps[0].script.as_deref(), Some("gen.dng"));
+        assert_eq!(m.c_deps[0].script.as_deref(), Some("gen.dg"));
         assert_eq!(m.permissions["gen"].write, ["gen"]);
         assert_eq!(m.os, "linux");
     }
@@ -1680,13 +1680,13 @@ mod script_tests {
             "linux",
         );
         assert!(e.err().unwrap().contains("[permissions.zzz]"));
-        let e = parse_manifest(&BASE.replace("gen.dng", "../gen.dng"), "linux");
+        let e = parse_manifest(&BASE.replace("gen.dg", "../gen.dg"), "linux");
         assert!(e.err().unwrap().contains("script"));
     }
 
     #[test]
     fn project_level_build_script() {
-        let t = "[package]\nname = \"g\"\n[build]\nscript = \"tools/gen.dng\"\n";
+        let t = "[package]\nname = \"g\"\n[build]\nscript = \"tools/gen.dg\"\n";
         assert!(parse_manifest(t, "linux")
             .err()
             .unwrap()
@@ -1696,7 +1696,7 @@ mod script_tests {
             "linux",
         )
         .unwrap();
-        assert_eq!(m.build_script.as_deref(), Some("tools/gen.dng"));
+        assert_eq!(m.build_script.as_deref(), Some("tools/gen.dg"));
     }
 
     #[test]
@@ -1767,7 +1767,7 @@ mod l2b_tests {
     fn script_limits_parse() {
         let t = |p: &str| {
             format!(
-                "[package]\nname = \"g\"\n[build]\nscript = \"s.dng\"\n[permissions.build]\n{p}\n"
+                "[package]\nname = \"g\"\n[build]\nscript = \"s.dg\"\n[permissions.build]\n{p}\n"
             )
         };
         let l = parse_manifest(&t(""), "linux").unwrap().limits["build"];
@@ -1787,7 +1787,7 @@ mod run_grant_tests {
     use super::*;
 
     const BASE: &str =
-        "[package]\nname = \"g\"\n\n[c-deps.gen]\npath = \"c\"\nscript = \"gen.dng\"\n\n[permissions.gen]\n";
+        "[package]\nname = \"g\"\n\n[c-deps.gen]\npath = \"c\"\nscript = \"gen.dg\"\n\n[permissions.gen]\n";
 
     #[test]
     fn run_grants_parse_and_validate() {

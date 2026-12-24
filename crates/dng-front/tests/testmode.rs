@@ -11,7 +11,7 @@ fn target() -> TargetInfo {
 
 fn tests(src: &str) -> (SourceMap, Result<Output, Vec<dng_ast::Diag>>) {
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     let r = compile_tests(&mut sm, f, &target(), None);
     (sm, r)
 }
@@ -97,10 +97,7 @@ fn tests_listed_and_asserts_lowered() {
     assert!(m.contains(&"assert thất bại: {}".to_string()), "{m:?}");
     // a normal build accepts `@test` fns and leaves `tests` empty
     let mut sm = SourceMap::default();
-    let f = sm.add(
-        "t.dng",
-        format!("{SRC}\nfn main():\n    print(add(1, 2))\n"),
-    );
+    let f = sm.add("t.dg", format!("{SRC}\nfn main():\n    print(add(1, 2))\n"));
     let p = compile(&mut sm, f, &target(), None).ok().unwrap().program;
     assert!(p.tests.is_empty());
     assert_eq!(p.funcs[p.entry].name, "main");
@@ -163,7 +160,7 @@ fn main():
             print(3)
 ";
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     let out = compile(&mut sm, f, &target(), None).ok().unwrap();
     let lines: Vec<usize> = out
         .unsafe_blocks

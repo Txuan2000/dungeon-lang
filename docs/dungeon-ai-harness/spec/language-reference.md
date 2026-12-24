@@ -4,7 +4,7 @@ Phiên bản đặc tả: khớp compiler 0.1.0. Mục ghi **(đề xuất)** l�
 
 ## 1. Tệp và cấu trúc
 
-- File nguồn: `.dng`, mã hóa UTF-8. Điểm vào: `fn main():`.
+- File nguồn: `.dg`, mã hóa UTF-8. Điểm vào: `fn main():`.
 - Chú thích: `#` đến hết dòng.
 - Khối lệnh: dòng mở khối kết thúc bằng `:`, thân thụt vào 4 dấu cách.
 - Không có `;`, không có `{ }` cho khối lệnh.

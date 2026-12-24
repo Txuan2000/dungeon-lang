@@ -71,7 +71,7 @@ fn programs() -> Vec<PathBuf> {
             .expect("test dir")
             .flatten()
         {
-            if e.path().extension().is_some_and(|x| x == "dng") {
+            if e.path().extension().is_some_and(|x| x == "dg") {
                 v.push(e.path());
             }
         }

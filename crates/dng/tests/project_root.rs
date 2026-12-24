@@ -1,6 +1,6 @@
 //! `dng build/run/check` without a file find the nearest `dng.toml` upward (like cargo): the same
 //! project built from the root or from a subdirectory gives byte-identical output, and an explicit
-//! `.dng` file keeps the single-file behaviour. Native backends are skipped without zig.
+//! `.dg` file keeps the single-file behaviour. Native backends are skipped without zig.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -38,12 +38,12 @@ fn project() -> PathBuf {
     std::fs::create_dir_all(dir.join("src/deep/er")).unwrap();
     std::fs::write(dir.join("dng.toml"), "[package]\nname = \"rootp\"\n").unwrap();
     std::fs::write(
-        dir.join("src/main.dng"),
+        dir.join("src/main.dg"),
         "import util\n\nfn main():\n    print(util.answer())\n    let xs = [1]\n    print(xs[0])\n",
     )
     .unwrap();
     std::fs::write(
-        dir.join("src/util.dng"),
+        dir.join("src/util.dg"),
         "fn answer() -> int:\n    return 42\n",
     )
     .unwrap();
@@ -110,9 +110,9 @@ fn explicit_file_stays_single_file() {
     }
     let root = project();
     let sub = root.join("src");
-    std::fs::write(sub.join("one.dng"), "fn main():\n    print(7)\n").unwrap();
+    std::fs::write(sub.join("one.dg"), "fn main():\n    print(7)\n").unwrap();
     assert_eq!(
-        stdout(&dng(&sub, &["run", "--target", "js", "one.dng"])),
+        stdout(&dng(&sub, &["run", "--target", "js", "one.dg"])),
         "7\n"
     );
 }

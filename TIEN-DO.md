@@ -160,7 +160,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 Làm bằng subagent Sonnet (Copilot và Antigravity hết quota), prompt gốc trong `docs/tasks/`:
 
-- `@export_python`: `dng build --python file.dng` → `.pyd`/`.so` theo stable ABI của CPython (abi3, không
+- `@export_python`: `dng build --python file.dg` → `.pyd`/`.so` theo stable ABI của CPython (abi3, không
   cần `Python.h`); `tests/python/` chạy trong `run_all.sh` khi có `python`.
 - `std.random` (`secure_int`, `secure_bytes`, `rng`) và `std.crypto.constant_time_eq`; test 53, 54.
 - `crates/dng-jsgen`: IR → JavaScript, 44/55 chương trình `tests/run` khớp backend C từng byte trên node.

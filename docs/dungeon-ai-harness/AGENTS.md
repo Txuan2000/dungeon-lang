@@ -1,7 +1,7 @@
 # Dungeon (dng) — hướng dẫn cho AI agent
 
 Bạn đang làm việc với **Dungeon**, một ngôn ngữ lập trình mới: viết gọn như Python,
-chạy nhanh như Rust, toolchain một binary như Go. Tên lệnh `dng`, file nguồn `.dng`.
+chạy nhanh như Rust, toolchain một binary như Go. Tên lệnh `dng`, file nguồn `.dg`.
 
 Dungeon KHÔNG phải Python và KHÔNG phải Rust. Mô hình của bạn chưa từng thấy ngôn ngữ
 này khi huấn luyện, nên mọi kiến thức về nó phải lấy từ các file trong thư mục này.
@@ -10,7 +10,7 @@ này khi huấn luyện, nên mọi kiến thức về nó phải lấy từ cá
 
 1. `spec/language-reference.md` — cú pháp và ngữ nghĩa (nguồn chân lý).
 2. `spec/anti-patterns.md` — thói quen Python/Rust bị cấm trong Dungeon.
-3. `examples/*.dng` — code mẫu chuẩn; bắt chước phong cách ở đây.
+3. `examples/*.dg` — code mẫu chuẩn; bắt chước phong cách ở đây.
 4. `spec/grammar.ebnf` — ngữ pháp khi cần độ chính xác.
 
 ## Quy tắc bắt buộc
@@ -31,18 +31,18 @@ này khi huấn luyện, nên mọi kiến thức về nó phải lấy từ cá
 Sau khi viết code, ưu tiên kiểm tra bằng compiler thật:
 
 ```bash
-dng check path/to/file.dng
+dng check path/to/file.dg
 ```
 
 `dng check` là nguồn xác thực về kiểu, ownership và exhaustiveness. Sửa mọi dòng
 `lỗi:` trước khi trả kết quả. Nếu chưa có binary `dng`, dùng linter dự phòng:
 
 ```bash
-python3 tools/dng_lint.py path/to/file.dng
+python3 tools/dng_lint.py path/to/file.dg
 ```
 
 Linter chỉ bắt lỗi cú pháp phổ biến, không thay cho compiler. Dùng `dng run
-path/to/file.dng` để biên dịch và chạy chương trình.
+path/to/file.dg` để biên dịch và chạy chương trình.
 
 Lambda/closure và `thread` đã được hỗ trợ; closure không thoát và không được lưu lại.
 Các tính năng chưa hỗ trợ: `async`/`await`, `import rust`/`import py` (giai đoạn 6),

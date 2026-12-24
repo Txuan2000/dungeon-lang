@@ -3,7 +3,7 @@
 //!
 //! A package is a directory with its own `dng.toml` (`[package] name` = the key in `[deps]`) and
 //! `src/`. Its modules live in the one global module namespace: `import util` is
-//! `<pkg>/src/lib.dng`, `import util.parse` is `<pkg>/src/parse.dng`; inside a package, siblings
+//! `<pkg>/src/lib.dg`, `import util.parse` is `<pkg>/src/parse.dg`; inside a package, siblings
 //! are imported by the same full name (`import util.parse`).
 
 use crate::cdeps::{self, Lock, Manifest, PkgDep, PkgSource};
@@ -51,15 +51,14 @@ pub enum Unlock<'a> {
 /// `import util[.a.b]` for package `pkg`: (name shown in diagnostics and panic locations, file).
 /// The shown name is `<pkg>/src/<path inside the package>`, never a cache or checkout path.
 pub fn module_file(pkg: &Package, rest: &[&str]) -> (String, PathBuf) {
-    let rel = if rest.is_empty() {
-        "lib.dng".to_string()
+    let module = if rest.is_empty() {
+        "lib".to_string()
     } else {
-        format!("{}.dng", rest.join("/"))
+        rest.join("/")
     };
-    (
-        format!("{}/src/{rel}", pkg.name),
-        pkg.dir.join("src").join(rel),
-    )
+    let src = pkg.dir.join("src");
+    let rel = crate::source::file_name(&src, &module);
+    (format!("{}/src/{rel}", pkg.name), src.join(rel))
 }
 
 /// SHA-256 over every file (sorted by `/`-separated relative path), ignoring the marker.
@@ -459,7 +458,7 @@ mod tests {
 
     const FILES: &[(&str, &str)] = &[
         ("util-1/dng.toml", "[package]\nname = \"util\"\n"),
-        ("util-1/src/lib.dng", "fn one() -> int:\n    return 1\n"),
+        ("util-1/src/lib.dg", "fn one() -> int:\n    return 1\n"),
     ];
 
     #[test]
@@ -472,14 +471,14 @@ mod tests {
             toolchain::fetch_archive(&root, &url, Some(&sha), false, Some(seal)).unwrap();
         assert_eq!(got, sha);
         assert_eq!(dir, root.join(&sha));
-        assert!(dir.join("src/lib.dng").is_file());
-        assert!(fs::metadata(dir.join("src/lib.dng"))
+        assert!(dir.join("src/lib.dg").is_file());
+        assert!(fs::metadata(dir.join("src/lib.dg"))
             .unwrap()
             .permissions()
             .readonly());
         verify(&dir, "util").unwrap();
         // tampering is caught on the next build
-        let f = dir.join("src/lib.dng");
+        let f = dir.join("src/lib.dg");
         let mut perm = fs::metadata(&f).unwrap().permissions();
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);
@@ -505,10 +504,10 @@ mod tests {
             version: None,
             dir: PathBuf::from("/x/util"),
         };
-        assert_eq!(module_file(&p, &[]).0, "util/src/lib.dng");
+        assert_eq!(module_file(&p, &[]).0, "util/src/lib.dg");
         let (shown, path) = module_file(&p, &["a", "b"]);
-        assert_eq!(shown, "util/src/a/b.dng");
-        assert!(path.ends_with("src/a/b.dng"));
+        assert_eq!(shown, "util/src/a/b.dg");
+        assert!(path.ends_with("src/a/b.dg"));
     }
 
     #[test]
@@ -532,7 +531,7 @@ mod tests {
         let toml = "[package]\nname = \"app\"\n[deps]\nutil = { git = \"https://github.com/o/util\", tag = \"v1\" }\n";
         let m = cdeps::parse_manifest(toml, "linux").unwrap();
         assert!(resolve(&m, &root, true).is_ok());
-        let f = dir.join("src/lib.dng");
+        let f = dir.join("src/lib.dg");
         let mut perm = fs::metadata(&f).unwrap().permissions();
         #[allow(clippy::permissions_set_readonly_false)]
         perm.set_readonly(false);

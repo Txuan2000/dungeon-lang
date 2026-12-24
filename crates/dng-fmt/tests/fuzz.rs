@@ -159,11 +159,11 @@ fn fuzz_lexer_parser_formatter() {
                 if let Some(why) = check(&input) {
                     let _ = std::panic::take_hook();
                     let _ = std::fs::write(
-                        std::env::temp_dir().join(format!("dng-fuzz-{seed}.dng")),
+                        std::env::temp_dir().join(format!("dng-fuzz-{seed}.dg")),
                         &input,
                     );
                     return Err(format!(
-                        "seed {seed}: {why}; input saved to temp dir dng-fuzz-{seed}.dng"
+                        "seed {seed}: {why}; input saved to temp dir dng-fuzz-{seed}.dg"
                     ));
                 }
             }

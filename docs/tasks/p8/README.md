@@ -2,9 +2,9 @@
 
 Kế hoạch và danh sách việc: [docs/KE-HOACH-GIAI-DOAN-8.md](../../KE-HOACH-GIAI-DOAN-8.md), mục "MVP chi tiết".
 
-Qwen không đọc repo và không gọi tool từng bước. Runner [p8.dng](p8.dng) (viết bằng Dungeon) ghép một prompt gồm quy
+Qwen không đọc repo và không gọi tool từng bước. Runner [p8.dg](p8.dg) (viết bằng Dungeon) ghép một prompt gồm quy
 tắc ([common.md](common.md)), đặc tả việc (`tNN/task.md`), test cố định (`tNN/files/`) và các đoạn code hiện tại cắt
-theo anchor. Qwen trả lời đúng một khối ```dng gọi module [edit.dng](edit.dng). Runner chạy khối đó, chỉ cho phép
+theo anchor. Qwen trả lời đúng một khối ```dng gọi module [edit.dg](edit.dg). Runner chạy khối đó, chỉ cho phép
 `import edit`, kiểm mọi thao tác trong bộ nhớ (chỉ file được phép, anchor khớp đúng một lần), chỉ ghi khi tất cả hợp
 lệ, cài test, build, chạy test, rồi in báo cáo ngắn. Lần sửa (`--retry`) chỉ gửi thêm câu trả lời và báo cáo trước.
 
@@ -15,7 +15,7 @@ lệ, cài test, build, chạy test, rồi in báo cáo ngắn. Lần sửa (`--
 2. Build `dng` từ repo (cần bản có chuỗi thô `r"""`): `cargo build -p dng` → `target/debug/dng.exe`.
 3. Tạo nhánh riêng cho việc: `git switch -c qwen/p8-t01 main`.
 4. Hỏi model và áp kết quả, một lệnh:
-   `target/debug/dng run docs/tasks/p8/p8.dng -- ask t01`
+   `target/debug/dng run docs/tasks/p8/p8.dg -- ask t01`
 5. `KẾT QUẢ: CHƯA ĐẠT` → `... -- ask t01 --retry` (2–3 lần là đủ; quá thì báo Claude).
 6. `KẾT QUẢ: ĐẠT` → commit trên nhánh (`git add -A && git commit -m "p8 t01: ..."`), báo Claude "review t01".
    Claude review; đạt thì merge vào `main`, chưa đạt thì ghi `review/t01.md` để đưa lại cho Qwen.

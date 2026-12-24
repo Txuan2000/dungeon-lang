@@ -16,11 +16,11 @@ fn build(name: &str, perms: &str, script: &str) -> Output {
         (
             "dng.toml",
             format!(
-                "[package]\nname = \"r\"\nversion = \"0.1.0\"\n\n[build]\nscript = \"build.dng\"\n\n[permissions.build]\n{perms}\n"
+                "[package]\nname = \"r\"\nversion = \"0.1.0\"\n\n[build]\nscript = \"build.dg\"\n\n[permissions.build]\n{perms}\n"
             ),
         ),
-        ("build.dng", script.to_string()),
-        ("src/main.dng", "fn main():\n    print(1)\n".to_string()),
+        ("build.dg", script.to_string()),
+        ("src/main.dg", "fn main():\n    print(1)\n".to_string()),
     ];
     for (p, body) in files {
         let p = dir.join(p);

@@ -1,27 +1,27 @@
 title: std.bin part 1 - write integers into list[u8]
 allowed:
-  crates/dng-front/std/bin.dng
+  crates/dng-front/std/bin.dg
   crates/dng-front/src/lib.rs
   crates/dng/src/doc.rs
 context:
-  crates/dng-front/std/random.dng @ ## Bộ sinh splitmix64 + 12
+  crates/dng-front/std/random.dg @ ## Bộ sinh splitmix64 + 12
 checks:
   build
   run_all b70
 ---
-Create the new std module `std.bin` in crates/dng-front/std/bin.dng (pure Dungeon, no @extern) and register it.
+Create the new std module `std.bin` in crates/dng-front/std/bin.dg (pure Dungeon, no @extern) and register it.
 
 GIVEN EDITS (copy these three calls into your answer unchanged):
 ```
-    edit.insert_after("crates/dng-front/src/lib.rs", r"""const NET_SRC: &str = include_str!("../std/net.dng");""", r"""
-const BIN_SRC: &str = include_str!("../std/bin.dng");""")
+    edit.insert_after("crates/dng-front/src/lib.rs", r"""const NET_SRC: &str = include_str!("../std/net.dg");""", r"""
+const BIN_SRC: &str = include_str!("../std/bin.dg");""")
     edit.insert_after("crates/dng-front/src/lib.rs", r"""        "net" => Some(NET_SRC),""", r"""
         "bin" => Some(BIN_SRC),""")
-    edit.insert_after("crates/dng/src/doc.rs", r"""    ("net", include_str!("../../dng-front/std/net.dng")),""", r"""
-    ("bin", include_str!("../../dng-front/std/bin.dng")),""")
+    edit.insert_after("crates/dng/src/doc.rs", r"""    ("net", include_str!("../../dng-front/std/net.dg")),""", r"""
+    ("bin", include_str!("../../dng-front/std/bin.dg")),""")
 ```
 
-GIVEN CODE: bin.dng must start exactly with this (module comment, then the three helpers), then your public functions:
+GIVEN CODE: bin.dg must start exactly with this (module comment, then the three helpers), then your public functions:
 ```
 ## Ghi/đọc số dạng nhị phân trên list[u8] (little-endian `_le`, big-endian `_be`).
 

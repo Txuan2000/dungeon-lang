@@ -8,7 +8,7 @@ Answer shape:
 import edit
 
 fn main():
-    edit.create("crates/x/new_file.dng", r"""
+    edit.create("crates/x/new_file.dg", r"""
 ## first line of the new file
 """)
     edit.insert_after("crates/x/old.rs", r"""    let anchor_line = 1;""", r"""
@@ -37,7 +37,7 @@ Dungeon language facts:
   `panic("message")` stops the program; lists: `xs.push(v)`, `xs.len()`, `xs[i]`, `xs.slice(a, b)`.
 - `##` = public doc comment in Vietnamese (one before every public fn/type), `## @internal` before helpers;
   `#` = normal comment in English.
-- Std modules: crates/dng-front/std/*.dng. `@extern("dng_x")` + a body-less `fn` declares a C runtime function from
+- Std modules: crates/dng-front/std/*.dg. `@extern("dng_x")` + a body-less `fn` declares a C runtime function from
   crates/dng-cgen/runtime/dng_rt.h; for the JS target the same function is `function x_dng_x(...)` in
   crates/dng-jsgen/runtime/rt.js and its name is listed in `JS_EXTERNS` (crates/dng-jsgen/src/lib.rs).
 - User-facing messages are Vietnamese, code comments English.

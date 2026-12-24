@@ -84,7 +84,7 @@ Cảnh báo compiler: không có trong các log 1–3 (đã xem `01`–`03`). Wa
 Thất bại cụ thể trên Linux (chi tiết và hướng xử lý trong `RISK_REGISTER.md`):
 
 1. `cargo test` — `crates/dng/src/pkg.rs:415` (`#[path = "../../../tests/common/mod.rs"]`) đi qua thư mục `src/pkg/tests/` không tồn tại; Linux giải `..` theo hệ thống tệp thật nên lỗi, Windows thì không. Thêm vào ở commit `3ceb932` (2026-12-07).
-2. `tests/panic/ms_stack_overflow.dng` và `ms_stack_overflow_async.dng`: exit 139 thay vì panic + 101. Bản thread (`ms_stack_overflow_thread`) đạt.
+2. `tests/panic/ms_stack_overflow.dg` và `ms_stack_overflow_async.dg`: exit 139 thay vì panic + 101. Bản thread (`ms_stack_overflow_thread`) đạt.
 3. `net_tasks::per_turn_cost_does_not_grow_with_idle_sockets`: 172 ms (10 socket rảnh) so với 1093 ms (2000 socket rảnh). POSIX vẫn dùng `poll`.
 4. `project_root::explicit_file_stays_single_file`: thiếu `node` trong WSL (lỗi môi trường, test không tự bỏ qua).
 5. ASan/LSan: `dng_stack_guard_thread` (`dng_rt.h:297-303`) `malloc` 64 KiB làm sigaltstack cho mỗi thread và không bao giờ `free`.

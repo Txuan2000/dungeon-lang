@@ -20,12 +20,7 @@ fn run_target_js() {
     if Command::new("node").arg("--version").output().is_err() {
         return;
     }
-    let out = dng(&[
-        "run",
-        "--target",
-        "js",
-        "tests/run/13_question_operator.dng",
-    ]);
+    let out = dng(&["run", "--target", "js", "tests/run/13_question_operator.dg"]);
     assert!(
         out.status.success(),
         "{}",
@@ -36,7 +31,7 @@ fn run_target_js() {
 
 #[test]
 fn emit_c_release_is_optimized() {
-    let f = "tests/run/33_dungeon_sim.dng";
+    let f = "tests/run/33_dungeon_sim.dg";
     let (d, r) = (dng(&["emit-c", f]), dng(&["emit-c", f, "--release"]));
     assert!(d.status.success() && r.status.success());
     assert_ne!(d.stdout, r.stdout);
@@ -46,7 +41,7 @@ fn emit_c_release_is_optimized() {
 fn emit_c_closed_pipe_exits_cleanly() {
     use std::process::{Command, Stdio};
     let mut c = Command::new(env!("CARGO_BIN_EXE_dng"))
-        .args(["emit-c", "tests/run/33_dungeon_sim.dng"])
+        .args(["emit-c", "tests/run/33_dungeon_sim.dg"])
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -5,6 +5,6 @@ fn read(path: str) -> Result[str, fs.Error]:
     return Ok(text)
 
 fn main():
-    match read("tests/run/13_question_operator.dng"):
+    match read("tests/run/13_question_operator.dg"):
         Ok(text) => print(text.lines().at(0))
         Err(e) => print("error")

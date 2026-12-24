@@ -53,10 +53,10 @@ fi
 failed=0
 cd "$repo_root" || exit 1
 
-for file in tests/run/*.dng; do
+for file in tests/run/*.dg; do
     [ -e "$file" ] || continue
     base="$(basename "$file")"
-    name="${base%.dng}"
+    name="${base%.dg}"
     out1="$dir1/$name"
     out2="$dir2/$name"
     out3="$dir3/$name"

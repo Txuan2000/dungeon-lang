@@ -45,7 +45,7 @@ fn examples() -> Vec<PathBuf> {
         .unwrap()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "dng"))
+        .filter(|p| p.extension().is_some_and(|e| e == "dg"))
         .collect();
     v.sort();
     v
@@ -75,7 +75,7 @@ fn doc_math_matches_golden() {
 #[test]
 fn tutorial_code_blocks_are_excerpts_of_examples() {
     let mut sources: Vec<String> = examples().iter().map(|p| text(p)).collect();
-    for f in ["main.dng", "geometry.dng"] {
+    for f in ["main.dg", "geometry.dg"] {
         sources.push(text(&root().join("examples/hoc/09_modules").join(f)));
     }
     let mut checked = 0;
@@ -106,7 +106,7 @@ fn tutorial_code_blocks_are_excerpts_of_examples() {
 fn examples_are_in_the_corpus_with_expected_output() {
     for p in examples() {
         let name = p.file_name().unwrap().to_str().unwrap().to_string();
-        let stem = name.trim_end_matches(".dng");
+        let stem = name.trim_end_matches(".dg");
         if stem.starts_with("13_") {
             // `dng test` program: expected output is checked in `testing_example`
             assert!(p.with_extension("out").is_file());
@@ -166,7 +166,7 @@ fn testing_example() {
     if !zig_installed() {
         return;
     }
-    let o = dng(&["test", "examples/hoc/13_testing.dng"]);
+    let o = dng(&["test", "examples/hoc/13_testing.dg"]);
     assert!(o.status.success());
     assert_eq!(
         stdout(&o),
@@ -181,7 +181,7 @@ fn modules_example() {
     }
     let o = Command::new(env!("CARGO_BIN_EXE_dng"))
         .current_dir(root().join("examples/hoc/09_modules"))
-        .args(["run", "main.dng"])
+        .args(["run", "main.dg"])
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -193,17 +193,17 @@ fn python_example_builds() {
     if !zig_installed() {
         return;
     }
-    // the module name comes from the file name, hence the copy called fast_sum.dng
+    // the module name comes from the file name, hence the copy called fast_sum.dg
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hoc_py");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(
-        root().join("examples/hoc/15_python.dng"),
-        dir.join("fast_sum.dng"),
+        root().join("examples/hoc/15_python.dg"),
+        dir.join("fast_sum.dg"),
     )
     .unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_dng"))
         .current_dir(&dir)
-        .args(["build", "--python", "fast_sum.dng", "-o", "fast_sum.pyd"])
+        .args(["build", "--python", "fast_sum.dg", "-o", "fast_sum.pyd"])
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

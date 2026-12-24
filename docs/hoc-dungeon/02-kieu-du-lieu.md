@@ -60,7 +60,7 @@ chữ nhật 3.0 x 4.0 12.0
 rỗng 0.0
 ```
 
-Chương trình đầy đủ: [`04_structs_enums.dng`](../../examples/hoc/04_structs_enums.dng).
+Chương trình đầy đủ: [`04_structs_enums.dg`](../../examples/hoc/04_structs_enums.dg).
 
 ## Option, Result và `?`
 
@@ -108,6 +108,6 @@ Err("không phải số: abc")
 Err("tuổi âm")
 ```
 
-Chương trình đầy đủ: [`05_option_result.dng`](../../examples/hoc/05_option_result.dng).
+Chương trình đầy đủ: [`05_option_result.dg`](../../examples/hoc/05_option_result.dg).
 
 Tiếp theo: [Chương 3. Tập hợp và closure](03-tap-hop.md).

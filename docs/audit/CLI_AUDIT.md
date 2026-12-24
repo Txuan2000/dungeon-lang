@@ -11,7 +11,7 @@ Phân loại: **Fully functional** (đã chạy đủ đường thành công và
 | (không đối số) | Fully functional | In USAGE | — | 2 | — |
 | lệnh lạ (`bogus`) | Fully functional | — | "lệnh không tồn tại" + USAGE | 2 | — |
 | `targets` | Fully functional | 11 target, đánh dấu `(host)` | — | 0 | `installers.rs` |
-| `new <tên>` | Fully functional | Tạo `dng.toml` + `src/main.dng` | `dng new` thiếu tên → thông báo cách dùng | 0 / 1 | `cli.rs` |
+| `new <tên>` | Fully functional | Tạo `dng.toml` + `src/main.dg` | `dng new` thiếu tên → thông báo cách dùng | 0 / 1 | `cli.rs` |
 | `check [file]` | Fully functional | Project mới: exit 0 | `let x: int = "a"` → "kiểu không khớp: cần `int`, nhận `str`" kèm vị trí | 0 / 1 | `front` 91+ test, `fail/` 129 ca |
 | `run [file]` | Fully functional | In "Xin chào từ proj1!" | panic chỉ số: `panic: chỉ số ngoài phạm vi: 10 (độ dài 3)` kèm vị trí và backtrace | 0 / 101 | `run_all`, `backtrace.rs` |
 | `run --target js` | Fully functional (cần node) | Chạy qua node, đầu ra đúng | Thiếu node: lỗi rõ ràng (đã thấy ở WSL) | 0 / 1 | 110 ca JS trong `run_all` |

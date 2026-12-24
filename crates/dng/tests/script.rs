@@ -43,7 +43,7 @@ const USER_C: &str = "#include \"answer.h\"\nint answer(void) { return answer_va
 fn manifest(perms: &str) -> String {
     format!(
         "[package]\nname = \"gen_demo\"\nversion = \"0.1.0\"\n\n[c-deps.gen]\npath = \"csrc\"\n\
-         include = [\"gen\"]\nsources = [\"user.c\", \"gen/answer.c\"]\nscript = \"gen.dng\"\n\n\
+         include = [\"gen\"]\nsources = [\"user.c\", \"gen/answer.c\"]\nscript = \"gen.dg\"\n\n\
          [permissions.gen]\n{perms}\n"
     )
 }
@@ -53,10 +53,10 @@ fn scripted(name: &str, perms: &str, script: &str) -> PathBuf {
         name,
         &[
             ("dng.toml", &manifest(perms)),
-            ("src/main.dng", MAIN),
+            ("src/main.dg", MAIN),
             ("csrc/user.c", USER_C),
             ("csrc/in/value.txt", "42\n"),
-            ("csrc/gen.dng", script),
+            ("csrc/gen.dg", script),
             ("secret.txt", "top secret"),
         ],
     )
@@ -201,7 +201,7 @@ fn host_project(name: &str, host_deps: &str) -> PathBuf {
                 ),
             ),
             (
-                "src/main.dng",
+                "src/main.dg",
                 "import c \"fake_host.h\" as f\n\n@safe\nfn v() -> int:\n    unsafe:\n        return f.fake_answer().to_int()\n\nfn main():\n    print(v())\n",
             ),
             ("csrc/fake.c", "int fake_answer(void) { return 7; }\n"),

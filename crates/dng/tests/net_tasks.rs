@@ -93,7 +93,7 @@ fn build(dir: &Path, release: bool, backend: &str) -> PathBuf {
     ));
     let mut c = Command::new(env!("CARGO_BIN_EXE_dng"));
     c.current_dir(dir)
-        .args(["build", "echo.dng", "--backend", backend, "-o"])
+        .args(["build", "echo.dg", "--backend", backend, "-o"])
         .arg(&exe);
     if release {
         c.arg("--release");
@@ -212,7 +212,7 @@ fn echo_server_serves_1000_open_connections_on_one_thread() {
     }
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("net_echo_1000");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("echo.dng"), SRC).unwrap();
+    std::fs::write(dir.join("echo.dg"), SRC).unwrap();
     for (release, backend) in [(false, "clif"), (true, "c")] {
         let exe = build(&dir, release, backend);
         run_once(&dir, &exe);
@@ -228,7 +228,7 @@ fn src_for(conns: usize) -> String {
 /// round trips, or None when the OS refuses that many sockets.
 fn round_trips(dir: &Path, idle: usize, rounds: usize) -> Option<Duration> {
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join("echo.dng"), src_for(idle + 1)).unwrap();
+    std::fs::write(dir.join("echo.dg"), src_for(idle + 1)).unwrap();
     let exe = build(dir, true, "c");
     let _ = std::fs::remove_file(dir.join("addr.txt"));
     let mut child = Command::new(&exe)

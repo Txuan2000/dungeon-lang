@@ -3,7 +3,7 @@ use dng_parse::parse_file;
 
 fn parts(src: &str) -> Vec<FPart> {
     let mut sm = SourceMap::default();
-    let f = sm.add("test.dng", src);
+    let f = sm.add("test.dg", src);
     let mut id = 0;
     let m = parse_file(f, src, &mut id)
         .unwrap_or_else(|ds| panic!("{}", ds.iter().map(|d| d.render(&sm)).collect::<String>()));
@@ -46,7 +46,7 @@ fn nested_errors() {
         "fn main():\n    print(f\"{x:>{w}\")\n",
     ] {
         let mut sm = SourceMap::default();
-        let f = sm.add("test.dng", src);
+        let f = sm.add("test.dg", src);
         let mut id = 0;
         assert!(parse_file(f, src, &mut id).is_err(), "{src}");
     }

@@ -21,7 +21,7 @@ fn run(src: &str) -> (SourceMap, Result<Output, Vec<Diag>>) {
         }
     };
     let mut sm = SourceMap::default();
-    let f = sm.add("t.dng", src);
+    let f = sm.add("t.dg", src);
     let t = TargetInfo {
         os: "linux".into(),
         arch: "x86_64".into(),

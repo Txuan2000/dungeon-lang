@@ -63,11 +63,11 @@ fn json_parse_survives_mutated_input() {
     }
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("json_fuzz");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("f.dng"), PROG).unwrap();
+    std::fs::write(dir.join("f.dg"), PROG).unwrap();
     let exe = dir.join(format!("f{}", std::env::consts::EXE_SUFFIX));
     let o = Command::new(env!("CARGO_BIN_EXE_dng"))
         .current_dir(&dir)
-        .args(["build", "f.dng", "-o"])
+        .args(["build", "f.dg", "-o"])
         .arg(&exe)
         .output()
         .unwrap();

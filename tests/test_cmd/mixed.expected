@@ -2,6 +2,6 @@ test first_pass ... ok
 test second_pass ... ok
 test third_fail ... LỖI
     panic: assert_eq thất bại: 2 != 3
-      tại mixed.dng:11:5
-      trong third_fail (mixed.dng:11)
+      tại mixed.dg:11:5
+      trong third_fail (mixed.dg:11)
 kết quả: 2 đạt, 1 lỗi

@@ -53,7 +53,7 @@ fn own_pe_link_matches_zig_link() {
         for e in std::fs::read_dir(root().join(d)).unwrap().flatten() {
             let p = e.path();
             let src = std::fs::read_to_string(&p).unwrap_or_default();
-            if p.extension().is_some_and(|x| x == "dng") && !src.contains("import c") {
+            if p.extension().is_some_and(|x| x == "dg") && !src.contains("import c") {
                 progs.push(p);
             }
         }
@@ -117,7 +117,7 @@ fn llvm_release_own_pe_link_matches_c_release() {
         for e in std::fs::read_dir(root().join(d)).unwrap().flatten() {
             let p = e.path();
             let src = std::fs::read_to_string(&p).unwrap_or_default();
-            if p.extension().is_some_and(|x| x == "dng") && !src.contains("import c") {
+            if p.extension().is_some_and(|x| x == "dg") && !src.contains("import c") {
                 progs.push(p);
             }
         }
@@ -164,7 +164,7 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
         eprintln!("SKIPPED: windows-x64 + zig toolchain needed");
         return;
     }
-    let src = root().join("bench/dictcount.dng");
+    let src = root().join("bench/dictcount.dg");
     let tmp = std::env::temp_dir().join(format!("dng-rel-pe-{}", std::process::id()));
     let build = |cwd: &Path, out: &str| {
         std::fs::create_dir_all(cwd).unwrap();
@@ -213,8 +213,8 @@ fn debug_clif_reproducible_across_project_dirs() {
     let dir_b = tmp.join("beta/nested");
     std::fs::create_dir_all(&dir_a).unwrap();
     std::fs::create_dir_all(&dir_b).unwrap();
-    let file_a = dir_a.join("h.dng");
-    let file_b = dir_b.join("h.dng");
+    let file_a = dir_a.join("h.dg");
+    let file_b = dir_b.join("h.dg");
     std::fs::write(&file_a, src_text).unwrap();
     std::fs::write(&file_b, src_text).unwrap();
 

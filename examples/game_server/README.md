@@ -29,7 +29,7 @@ Server chỉ gửi trạng thái tới địa chỉ UDP đã gửi lại đúng 
 ## Đo tải
 
 ```bash
-dng run --release bots.dng -- 1000 60
+dng run --release bots.dg -- 1000 60
 ```
 
 Một nửa bot dùng WebSocket, một nửa dùng UDP. `GET /stats` trả số người, độ trễ nhịp và thời gian tính mỗi nhịp trong 60 giây gần nhất.

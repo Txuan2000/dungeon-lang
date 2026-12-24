@@ -227,7 +227,7 @@ fn raylib_game_runs_headless_frames() {
 /// git must keep the BOM of the BOM test program (`.gitattributes` has only text normalization).
 #[test]
 fn bom_program_still_has_bom() {
-    let b = std::fs::read(root().join("tests/run/96_utf8_bom.dng")).unwrap();
+    let b = std::fs::read(root().join("tests/run/96_utf8_bom.dg")).unwrap();
     assert!(b.starts_with(&[0xEF, 0xBB, 0xBF]));
 }
 
@@ -264,5 +264,5 @@ fn game_server_sample_passes_its_own_tests() {
     };
     let out = dng(&["test"]);
     assert!(out.contains("6 đạt, 0 lỗi"), "{out}");
-    dng(&["check", "bots.dng"]);
+    dng(&["check", "bots.dg"]);
 }

@@ -34,7 +34,7 @@ Phạm vi: toolchain `dng`, runtime C/JS, chuỗi cung ứng, phát hành. Mức
 | Quét bí mật cứng trong `crates`, `scripts`, `npm` (`api_key|secret|token|password = "…"`) | 0 kết quả (ngoài test) |
 | Tệp nhạy cảm ngoài git: `.gitignore` có `npm/.env`, `npm/.npmrc`, `*.vsix`, `target/` | `.gitignore`; chỉ `npm/.env.example` được theo dõi |
 | Kiểm tràn số, kiểm biên, ép kiểu có kiểm tra ở cả debug lẫn release | `tests/panic/` 45 ca; `docs/AN-TOAN-BO-NHO.md` (28 ca bị từ chối lúc biên dịch, 6 lỗ hổng đã sửa) |
-| Lỗ hổng bộ nhớ đã biết (`tests/msafety/known_holes`) | thư mục chỉ có script chạy, **không còn chương trình lỗ hổng nào** (không có `*.dng`); `14_known_holes.log` |
+| Lỗ hổng bộ nhớ đã biết (`tests/msafety/known_holes`) | thư mục chỉ có script chạy, **không còn chương trình lỗ hổng nào** (không có `*.dg`); `14_known_holes.log` |
 
 ## 3. Không kiểm được trong audit này
 

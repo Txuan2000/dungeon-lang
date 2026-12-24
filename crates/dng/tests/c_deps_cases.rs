@@ -41,7 +41,7 @@ fn simple(name: &str, c: &str, extra: &str) -> PathBuf {
         name,
         &[
             ("dng.toml", &m),
-            ("src/main.dng", MAIN),
+            ("src/main.dg", MAIN),
             ("csrc/lib.h", HEADER),
             ("csrc/lib.c", c),
         ],
@@ -94,7 +94,7 @@ fn a_missing_source_file_is_an_error() {
         "nosrc",
         &[
             ("dng.toml", &m),
-            ("src/main.dng", MAIN),
+            ("src/main.dg", MAIN),
             ("csrc/lib.h", HEADER),
         ],
     );
@@ -110,7 +110,7 @@ fn a_missing_header_is_an_error() {
         "nohdr",
         &[
             ("dng.toml", &m),
-            ("src/main.dng", MAIN),
+            ("src/main.dg", MAIN),
             ("csrc/lib.c", "int value(void) { return 3; }\n"),
         ],
     );
@@ -187,7 +187,7 @@ fn url_dep_is_served_from_the_sealed_cache() {
     fs::write(cache.join("lib.h"), HEADER).unwrap();
     fs::write(cache.join("lib.c"), "int value(void) { return 77; }\n").unwrap();
     let m = format!("[package]\nname = \"cd\"\nversion = \"0.1.0\"\n\n[c-deps.lib]\nurl = \"https://example.invalid/lib.tar.gz\"\nsha256 = \"{sha}\"\ninclude = [\".\"]\nsources = [\"lib.c\"]\n");
-    let dir = project("url", &[("dng.toml", &m), ("src/main.dng", MAIN)]);
+    let dir = project("url", &[("dng.toml", &m), ("src/main.dg", MAIN)]);
     let got = run_ok(&dir);
     let lock = fs::read_to_string(dir.join("dng.lock")).unwrap_or_default();
     assert_eq!(got, "77");
@@ -199,7 +199,7 @@ fn url_dep_is_served_from_the_sealed_cache() {
 #[test]
 fn url_dep_with_an_unknown_hash_is_not_built_from_anything_else() {
     let m = "[package]\nname = \"cd\"\nversion = \"0.1.0\"\n\n[c-deps.lib]\nurl = \"https://example.invalid/none.tar.gz\"\nsha256 = \"0000000000000000000000000000000000000000000000000000000000000001\"\ninclude = [\".\"]\nsources = [\"lib.c\"]\n";
-    let dir = project("url-miss", &[("dng.toml", m), ("src/main.dng", MAIN)]);
+    let dir = project("url-miss", &[("dng.toml", m), ("src/main.dg", MAIN)]);
     let o = dng(&dir, &["build"]);
     assert!(!o.status.success());
 }

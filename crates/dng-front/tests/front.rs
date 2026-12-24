@@ -22,15 +22,15 @@ fn example(n: &str) -> String {
 #[test]
 fn examples_compile() {
     for n in [
-        "01_hello.dng",
-        "02_fizzbuzz.dng",
-        "03_struct_enum_match.dng",
-        "04_ownership.dng",
-        "05_result_option.dng",
-        "06_generics_traits.dng",
-        "07_ref_struct.dng",
-        "08_concurrency.dng",
-        "10_when_target.dng",
+        "01_hello.dg",
+        "02_fizzbuzz.dg",
+        "03_struct_enum_match.dg",
+        "04_ownership.dg",
+        "05_result_option.dg",
+        "06_generics_traits.dg",
+        "07_ref_struct.dg",
+        "08_concurrency.dg",
+        "10_when_target.dg",
     ] {
         for os in ["linux", "windows"] {
             let (sm, r) = run(n, &example(n), os);
@@ -42,7 +42,7 @@ fn examples_compile() {
             }
         }
     }
-    let (_, r) = run("10.dng", &example("10_when_target.dng"), "linux");
+    let (_, r) = run("10.dg", &example("10_when_target.dg"), "linux");
     let w = r.ok().unwrap().warnings;
     // `@export_python` is an ordinary attribute outside `dng build --python`
     assert!(!w
@@ -53,7 +53,7 @@ fn examples_compile() {
 #[test]
 fn unsupported_examples_fail_cleanly() {
     // no header callback: the import itself is the only error
-    let (n, want) = ("09_ffi_c.dng", "không nạp được header C \"raylib.h\"");
+    let (n, want) = ("09_ffi_c.dg", "không nạp được header C \"raylib.h\"");
     let (_, r) = run(n, &example(n), "linux");
     let ds = r.err().expect(n);
     assert!(
@@ -71,7 +71,7 @@ fn unsupported_examples_fail_cleanly() {
 #[test]
 fn ir_dump_fizzbuzz_and_03() {
     // Eyeball aid: `cargo test -p dng-front ir_dump -- --nocapture`
-    for n in ["02_fizzbuzz.dng", "03_struct_enum_match.dng"] {
+    for n in ["02_fizzbuzz.dg", "03_struct_enum_match.dg"] {
         let (_, r) = run(n, &example(n), "linux");
         let p = r.ok().unwrap().program;
         assert_eq!(p.funcs[p.entry].name, "main");
@@ -81,7 +81,7 @@ fn ir_dump_fizzbuzz_and_03() {
 
 /// Source must fail with a diagnostic containing `msg`, at 1-based `line`.
 fn fails(src: &str, msg: &str, line: usize) {
-    let (sm, r) = run("t.dng", src, "linux");
+    let (sm, r) = run("t.dg", src, "linux");
     let ds = match r {
         Ok(_) => panic!("expected error `{msg}`, compiled fine:\n{src}"),
         Err(ds) => ds,
@@ -186,7 +186,7 @@ fn mutate_while_iterating() {
 #[test]
 fn unknown_name_suggests() {
     let (_, r) = run(
-        "t.dng",
+        "t.dg",
         "fn main():\n    let count = 1\n    print(cuont)\n",
         "linux",
     );
@@ -200,7 +200,7 @@ fn exclusivity() {
     fails("fn f(a: inout list[int], b: list[int]):\n    a.push(b.len())\n\nfn main():\n    var xs = [1]\n    f(xs, xs)\n", "mượn sửa", 6);
     // Copy args are evaluated first: fine
     let (_, r) = run(
-        "t.dng",
+        "t.dg",
         "fn main():\n    var xs = [1]\n    xs.push(xs.len())\n",
         "linux",
     );
@@ -243,7 +243,7 @@ fn dict_rules() {
         "khai báo bằng `let`",
         3,
     );
-    let (_, r) = run("t.dng", "fn main():\n    var d: dict[str, int] = {}\n    d[\"x\"] = 1\n    d[\"x\"] += 2\n    print(d, d.get(\"x\"), d.keys())\n", "linux");
+    let (_, r) = run("t.dg", "fn main():\n    var d: dict[str, int] = {}\n    d[\"x\"] = 1\n    d[\"x\"] += 2\n    print(d, d.get(\"x\"), d.keys())\n", "linux");
     assert!(r.is_ok());
 }
 
@@ -257,7 +257,7 @@ fn format_specs() {
     );
     fails("fn main():\n    print(f\"{1:q}\")\n", "không hợp lệ", 2);
     let (_, r) = run(
-        "t.dng",
+        "t.dg",
         "fn main():\n    let s = \"a\"\n    print(f\"{s:>5}|{3.5:08.2}|{255:x}\")\n",
         "linux",
     );
@@ -276,7 +276,7 @@ fn generic_bounds_checked_once() {
         "không bound nào",
         6,
     );
-    let (_, r) = run("t.dng", "fn big[T: Ord](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\n\nfn main():\n    print(big(1, 2), big[str](\"a\", \"b\"))\n", "linux");
+    let (_, r) = run("t.dg", "fn big[T: Ord](a: T, b: T) -> T:\n    if a < b:\n        return b\n    return a\n\nfn main():\n    print(big(1, 2), big[str](\"a\", \"b\"))\n", "linux");
     assert!(r.is_ok());
 }
 
@@ -293,7 +293,7 @@ fn recursive_types_rejected() {
         3,
     );
     let (_, r) = run(
-        "t.dng",
+        "t.dg",
         "enum Tree:\n    Leaf(int)\n    Node(list[Tree])\nfn main():\n    print(Leaf(1))\n",
         "linux",
     );
@@ -328,7 +328,7 @@ fn main():
 ",
         "",
     );
-    let (sm, r) = run("t.dng", &ok, "linux");
+    let (sm, r) = run("t.dg", &ok, "linux");
     if let Err(ds) = r {
         panic!("{}", ds.iter().map(|d| d.render(&sm)).collect::<String>());
     }
@@ -344,18 +344,18 @@ fn unsafe_methods_through_trait_bounds() {
     };
     let call = "fn f[T: Tr](x: T) -> int:\n    return x.m()\nfn main():\n    print(f(S(1)))\n";
     fails(&format!("{}{call}", imp("")), msg, 11);
-    let (_, r) = run("t.dng", &format!("{}{call}", imp("@safe\n    ")), "linux");
+    let (_, r) = run("t.dg", &format!("{}{call}", imp("@safe\n    ")), "linux");
     assert!(r.is_ok());
     let inside = "@safe
 fn f[T: Tr](x: T) -> int:\n    unsafe:\n        return x.m()\nfn main():\n    print(f(S(1)))\n";
-    let (_, r) = run("t.dng", &format!("{}{inside}", imp("")), "linux");
+    let (_, r) = run("t.dg", &format!("{}{inside}", imp("")), "linux");
     assert!(r.is_ok());
     // default method
     let def = |attr: &str| {
         format!("trait Tr:\n    {attr}fn m(self) -> int:\n        unsafe:\n            let p = null_ptr[int]()\n        return 1\n    fn n(self) -> int\nstruct S:\n    x: int\nimpl Tr for S:\n    fn n(self) -> int:\n        return 0\n")
     };
     fails(&format!("{}{call}", def("")), msg, 13);
-    let (sm, r) = run("t.dng", &format!("{}{call}", def("@safe\n    ")), "linux");
+    let (sm, r) = run("t.dg", &format!("{}{call}", def("@safe\n    ")), "linux");
     if let Err(ds) = r {
         panic!("{}", ds.iter().map(|d| d.render(&sm)).collect::<String>())
     }

@@ -181,7 +181,7 @@ mod tests {
             message: msg.to_string(),
             ..Diagnostic::default()
         };
-        let uri: Uri = "file:///x.dng".parse().unwrap();
+        let uri: Uri = "file:///x.dg".parse().unwrap();
         let msg = "gọi hàm C `InitWindow` phải nằm trong khối `unsafe:`\ncách sửa: bọc";
         let acts = code_actions(src, &uri, &[diag(2, msg)]);
         let CodeActionOrCommand::CodeAction(a) = &acts[0] else {

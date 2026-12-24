@@ -33,7 +33,7 @@ pub fn emit_c(program: &dng_ir::Program) -> String {
 }
 
 /// `emit_c` for debug builds: the program also keeps a shadow stack of active Dungeon functions and
-/// prints it (`trong f (x.dng:3)` / `gọi từ g (x.dng:8)`) after the location of a panic. Release
+/// prints it (`trong f (x.dg:3)` / `gọi từ g (x.dg:8)`) after the location of a panic. Release
 /// builds use `emit_c`: the same code with the stack macros empty, so no run-time cost.
 pub fn emit_c_debug(program: &dng_ir::Program) -> String {
     emit(program, "", None, true)

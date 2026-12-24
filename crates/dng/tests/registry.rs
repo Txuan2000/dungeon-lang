@@ -77,7 +77,7 @@ impl Fake {
             let lib = format!("fn ver() -> str:\n    return \"{v}\"\n");
             let tgz = tar_gz(
                 &format!("{short}-{v}"),
-                &[("dng.toml", &toml), ("src/lib.dng", &lib)],
+                &[("dng.toml", &toml), ("src/lib.dg", &lib)],
             );
             let url = format!("{}t/{short}-{v}.tar.gz", self.base);
             let sha = hex(&Sha256::digest(&tgz));
@@ -141,7 +141,7 @@ impl Proj {
             format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n[registry]\nindex = \"{index}\"\n[deps]\n{deps}"),
         )
         .unwrap();
-        std::fs::write(app.join("src/main.dng"), "fn main():\n    print(1)\n").unwrap();
+        std::fs::write(app.join("src/main.dg"), "fn main():\n    print(1)\n").unwrap();
         Proj {
             app,
             home: d.join("home"),
@@ -198,11 +198,11 @@ fn mvs_picks_minimal_versions_across_a_diamond_and_locks_them() {
         "\"@acme/left\" = \"^1\"\n\"@acme/right\" = \"1.0\"\n",
     );
     std::fs::write(
-        p.app.join("src/main.dng"),
+        p.app.join("src/main.dg"),
         "import left\nimport right\nimport base\n\nfn main():\n    print(base.ver())\n",
     )
     .unwrap();
-    let o = p.dng(&["check"]);
+    let o = p.dg(&["check"]);
     assert!(o.status.success(), "{}", out(&o));
     let lock = p.lock();
     // base: lowest satisfying both (>=1.0 via left, >=1.1 via right) is 1.2.0 (1.1.0 does not exist)
@@ -234,7 +234,7 @@ fn conflicting_requirements_name_both_requirers() {
         &f.base,
         "\"@acme/left\" = \"^1\"\n\"@acme/right\" = \"^1\"\n",
     );
-    let o = p.dng(&["check"]);
+    let o = p.dg(&["check"]);
     assert!(!o.status.success());
     let t = out(&o);
     assert!(t.contains("xung đột phiên bản của `@acme/base`"), "{t}");
@@ -257,7 +257,7 @@ fn yanked_versions_are_skipped() {
         ],
     );
     let p = Proj::new("yank", &f.base, "\"@acme/base\" = \"^1.1\"\n");
-    let o = p.dng(&["check"]);
+    let o = p.dg(&["check"]);
     assert!(o.status.success(), "{}", out(&o));
     assert!(p.lock().contains("version = \"1.2.0\""), "{}", p.lock());
 }
@@ -271,7 +271,7 @@ fn sha_mismatch_is_a_hard_error() {
     let sha = idx.split("\"sha256\":\"").nth(1).unwrap()[..64].to_string();
     f.put("index/acme/base.json", idx.replace(&sha, &"0".repeat(64)));
     let p = Proj::new("sha", &f.base, "\"@acme/base\" = \"1.0\"\n");
-    let o = p.dng(&["check"]);
+    let o = p.dg(&["check"]);
     assert!(!o.status.success());
     assert!(out(&o).contains("không khớp"), "{}", out(&o));
     assert!(!p.app.join("dng.lock").exists());
@@ -282,18 +282,18 @@ fn lock_and_cache_work_offline_and_builds_never_bump() {
     let f = Fake::start();
     f.publish("@acme/base", &[("1.0.0", NONE, false)]);
     let p = Proj::new("offline", &f.base, "\"@acme/base\" = \"^1.0\"\n");
-    assert!(p.dng(&["check"]).status.success());
+    assert!(p.dg(&["check"]).status.success());
     let lock = p.lock();
     // a newer version appears: a plain build keeps the lock
     f.publish(
         "@acme/base",
         &[("1.0.0", NONE, false), ("1.5.0", NONE, false)],
     );
-    assert!(p.dng(&["check"]).status.success());
+    assert!(p.dg(&["check"]).status.success());
     assert_eq!(p.lock(), lock);
     // server gone: still builds from lock + cache
     drop(f);
-    let o = p.dng(&["check"]);
+    let o = p.dg(&["check"]);
     assert!(o.status.success(), "{}", out(&o));
     assert_eq!(p.lock(), lock);
 }
@@ -303,7 +303,7 @@ fn update_bumps_to_the_newest_satisfying_version() {
     let f = Fake::start();
     f.publish("@acme/base", &[("1.0.0", NONE, false)]);
     let p = Proj::new("update", &f.base, "\"@acme/base\" = \"^1.0\"\n");
-    assert!(p.dng(&["check"]).status.success());
+    assert!(p.dg(&["check"]).status.success());
     f.publish(
         "@acme/base",
         &[
@@ -312,9 +312,9 @@ fn update_bumps_to_the_newest_satisfying_version() {
             ("2.0.0", NONE, false),
         ],
     );
-    let o = p.dng(&["update", "@acme/nope"]);
+    let o = p.dg(&["update", "@acme/nope"]);
     assert!(!o.status.success());
-    let o = p.dng(&["update", "@acme/base"]);
+    let o = p.dg(&["update", "@acme/base"]);
     assert!(o.status.success(), "{}", out(&o));
     assert!(
         out(&o).contains("cập nhật @acme/base: 1.0.0 -> 1.3.0"),
@@ -322,7 +322,7 @@ fn update_bumps_to_the_newest_satisfying_version() {
         out(&o)
     );
     assert!(p.lock().contains("version = \"1.3.0\""), "{}", p.lock());
-    let o = p.dng(&["update"]);
+    let o = p.dg(&["update"]);
     assert!(out(&o).contains("không có gì để cập nhật"), "{}", out(&o));
 }
 
@@ -342,8 +342,8 @@ fn audit_reports_matching_advisories_only() {
         &f.base,
         "\"@acme/base\" = \"^1\"\n\"@acme/other\" = \"^2\"\n",
     );
-    assert!(p.dng(&["check"]).status.success());
-    let o = p.dng(&["audit"]);
+    assert!(p.dg(&["check"]).status.success());
+    let o = p.dg(&["audit"]);
     assert_eq!(o.status.code(), Some(1), "{}", out(&o));
     let t = out(&o);
     assert_eq!(t.matches("DNG-2026-").count(), 1, "{t}");
@@ -353,7 +353,7 @@ fn audit_reports_matching_advisories_only() {
     );
     // offline: the advisories fetched above are cached
     drop(f);
-    let o = p.dng(&["audit", "--offline"]);
+    let o = p.dg(&["audit", "--offline"]);
     assert_eq!(o.status.code(), Some(1), "{}", out(&o));
     assert_eq!(out(&o).matches("DNG-2026-").count(), 1);
 }
@@ -363,8 +363,8 @@ fn audit_is_clean_without_advisories() {
     let f = Fake::start();
     f.publish("@acme/base", &[("1.0.0", NONE, false)]);
     let p = Proj::new("audit_clean", &f.base, "\"@acme/base\" = \"^1\"\n");
-    assert!(p.dng(&["check"]).status.success());
-    let o = p.dng(&["audit"]);
+    assert!(p.dg(&["check"]).status.success());
+    let o = p.dg(&["audit"]);
     assert!(o.status.success(), "{}", out(&o));
     assert!(
         out(&o).contains("không có lỗ hổng (1 gói đã kiểm)"),
@@ -372,7 +372,7 @@ fn audit_is_clean_without_advisories() {
         out(&o)
     );
     // --index overrides dng.toml
-    let o = p.dng(&["audit", "--index", &f.base]);
+    let o = p.dg(&["audit", "--index", &f.base]);
     assert!(o.status.success(), "{}", out(&o));
 }
 
@@ -396,7 +396,7 @@ fn add_registry_package_writes_caret_and_locks_newest() {
         f.base
     );
     std::fs::write(p.app.join("dng.toml"), &before).unwrap();
-    let o = p.dng(&["add", "@acme/base"]);
+    let o = p.dg(&["add", "@acme/base"]);
     assert!(o.status.success(), "{}", out(&o));
     let toml = std::fs::read_to_string(p.app.join("dng.toml")).unwrap();
     assert_eq!(
@@ -410,7 +410,7 @@ fn add_registry_package_writes_caret_and_locks_newest() {
         p.lock()
     );
     // explicit requirement
-    let o = p.dng(&["add", "@acme/other@0.4"]);
+    let o = p.dg(&["add", "@acme/other@0.4"]);
     assert!(o.status.success(), "{}", out(&o));
     let toml2 = std::fs::read_to_string(p.app.join("dng.toml")).unwrap();
     assert_eq!(
@@ -419,7 +419,7 @@ fn add_registry_package_writes_caret_and_locks_newest() {
     );
     // duplicate: refused, files untouched
     let lock = p.lock();
-    let o = p.dng(&["add", "@acme/base"]);
+    let o = p.dg(&["add", "@acme/base"]);
     assert!(!o.status.success());
     assert!(
         out(&o).contains("đã có `@acme/base` trong [deps]"),
@@ -432,7 +432,7 @@ fn add_registry_package_writes_caret_and_locks_newest() {
     );
     assert_eq!(p.lock(), lock);
     // unknown package: error, dng.toml untouched
-    let o = p.dng(&["add", "@acme/nope"]);
+    let o = p.dg(&["add", "@acme/nope"]);
     assert!(!o.status.success());
     assert_eq!(
         std::fs::read_to_string(p.app.join("dng.toml")).unwrap(),
@@ -456,21 +456,21 @@ fn add_creates_deps_table_and_path_package() {
         "[package]\nname = \"util\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
-    std::fs::write(util.join("src/lib.dng"), "fn one() -> int:\n    return 1\n").unwrap();
-    let o = p.dng(&["add", "util", "--path", "../util"]);
+    std::fs::write(util.join("src/lib.dg"), "fn one() -> int:\n    return 1\n").unwrap();
+    let o = p.dg(&["add", "util", "--path", "../util"]);
     assert!(o.status.success(), "{}", out(&o));
     assert_eq!(
         std::fs::read_to_string(p.app.join("dng.toml")).unwrap(),
         format!("{before}\n\n[deps]\nutil = {{ path = \"../util\" }}\n")
     );
     std::fs::write(
-        p.app.join("src/main.dng"),
+        p.app.join("src/main.dg"),
         "import util\n\nfn main():\n    print(util.one())\n",
     )
     .unwrap();
-    let o = p.dng(&["check"]);
+    let o = p.dg(&["check"]);
     assert!(o.status.success(), "{}", out(&o));
-    let o = p.dng(&["add", "util", "--path", "../util"]);
+    let o = p.dg(&["add", "util", "--path", "../util"]);
     assert!(!o.status.success());
     assert!(out(&o).contains("đã có `util`"), "{}", out(&o));
 }

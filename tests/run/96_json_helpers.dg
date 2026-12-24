@@ -15,7 +15,7 @@ fn is_none_val(o: Option[json.Value]) -> bool:
 
 fn main():
     let tags = json.Value.Arr([json.Value.Str("a"), json.Value.Num(2.0), json.Value.Bool(false)])
-    let ed = json.obj([("path", json.Value.Str("src/main.dng"))])
+    let ed = json.obj([("path", json.Value.Str("src/main.dg"))])
     let params = json.obj([("editor", ed), ("tags", tags)])
     let msg = json.obj([
         ("jsonrpc", json.Value.Str("2.0")),

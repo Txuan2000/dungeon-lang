@@ -25,11 +25,11 @@ fn node_installed() -> bool {
     Command::new("node").arg("--version").output().is_ok()
 }
 
-/// Writes `src` as `<name>.dng` in the test tmp dir; returns its directory and file name.
+/// Writes `src` as `<name>.dg` in the test tmp dir; returns its directory and file name.
 fn prog(name: &str, src: &str) -> (PathBuf, String) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("backtrace");
     std::fs::create_dir_all(&dir).unwrap();
-    let file = format!("{name}.dng");
+    let file = format!("{name}.dg");
     std::fs::write(dir.join(&file), src).unwrap();
     (dir, file)
 }
@@ -74,7 +74,7 @@ fn nested_calls() {
     check(
         "bt_nested",
         "fn chia(a: int, b: int) -> int:\n    return a / b\n\nfn mid(n: int) -> int:\n    let r = chia(n, 0)\n    return r + 1\n\nfn main():\n    print(mid(7))\n",
-        "panic: chia cho 0\n  tại bt_nested.dng:2:12\n  trong chia (bt_nested.dng:2)\n  gọi từ mid (bt_nested.dng:5)\n  gọi từ main (bt_nested.dng:9)\n",
+        "panic: chia cho 0\n  tại bt_nested.dg:2:12\n  trong chia (bt_nested.dg:2)\n  gọi từ mid (bt_nested.dg:5)\n  gọi từ main (bt_nested.dg:9)\n",
         true,
     );
 }
@@ -84,7 +84,7 @@ fn recursion_is_collapsed() {
     check(
         "bt_recursion",
         "fn deep(n: int) -> int:\n    if n == 0:\n        return 10 / n\n    return deep(n - 1) + 1\n\nfn main():\n    print(deep(30))\n",
-        "panic: chia cho 0\n  tại bt_recursion.dng:3:16\n  trong deep (bt_recursion.dng:3)\n  gọi từ deep (bt_recursion.dng:4)\n  … lặp lại thêm 29 lần\n  gọi từ main (bt_recursion.dng:7)\n",
+        "panic: chia cho 0\n  tại bt_recursion.dg:3:16\n  trong deep (bt_recursion.dg:3)\n  gọi từ deep (bt_recursion.dg:4)\n  … lặp lại thêm 29 lần\n  gọi từ main (bt_recursion.dg:7)\n",
         true,
     );
 }
@@ -96,7 +96,7 @@ fn deep_recursion_depth_is_capped() {
     check(
         "bt_deep",
         "fn deep(n: int) -> int:\n    if n == 0:\n        return 10 / n\n    return deep(n - 1) + 1\n\nfn main():\n    print(deep(10000))\n",
-        "panic: chia cho 0\n  tại bt_deep.dng:3:16\n  trong deep (bt_deep.dng:3)\n  gọi từ deep (bt_deep.dng:4)\n  … lặp lại thêm 62 lần\n  … 9938 khung nữa\n",
+        "panic: chia cho 0\n  tại bt_deep.dg:3:16\n  trong deep (bt_deep.dg:3)\n  gọi từ deep (bt_deep.dg:4)\n  … lặp lại thêm 62 lần\n  … 9938 khung nữa\n",
         false,
     );
 }
@@ -117,10 +117,10 @@ fn many_distinct_frames_are_capped() {
     }
     src.push_str("fn main():\n    print(a0(0))\n");
     let mut want =
-        String::from("panic: chia cho 0\n  tại bt_chain.dng:2:12\n  trong a24 (bt_chain.dng:2)\n");
+        String::from("panic: chia cho 0\n  tại bt_chain.dg:2:12\n  trong a24 (bt_chain.dg:2)\n");
     for i in (5..24).rev() {
         let line = (24 - i) * 3 + 2;
-        want.push_str(&format!("  gọi từ a{i} (bt_chain.dng:{line})\n"));
+        want.push_str(&format!("  gọi từ a{i} (bt_chain.dg:{line})\n"));
     }
     want.push_str("  … 6 khung nữa\n");
     check("bt_chain", &src, &want, true);
@@ -131,7 +131,7 @@ fn panic_inside_closure() {
     check(
         "bt_closure",
         "fn main():\n    let f = fn(x: int) -> int:\n        return 5 / x\n    print(f(0))\n",
-        "panic: chia cho 0\n  tại bt_closure.dng:3:16\n  trong main.lambda0 (bt_closure.dng:3)\n  gọi từ main (bt_closure.dng:4)\n",
+        "panic: chia cho 0\n  tại bt_closure.dg:3:16\n  trong main.lambda0 (bt_closure.dg:3)\n  gọi từ main (bt_closure.dg:4)\n",
         true,
     );
 }
@@ -144,7 +144,7 @@ fn early_return_and_try_pop_frames() {
     check(
         "bt_early",
         src,
-        "panic: chia cho 0\n  tại bt_early.dng:31:11\n  trong main (bt_early.dng:31)\n",
+        "panic: chia cho 0\n  tại bt_early.dg:31:11\n  trong main (bt_early.dg:31)\n",
         true,
     );
 }
@@ -154,7 +154,7 @@ fn panic_in_spawned_thread() {
     check(
         "bt_thread",
         "import std.thread\n\nfn work(n: int) -> int:\n    return 10 / n\n\nfn main():\n    thread.scope(fn(s):\n        s.spawn(fn():\n            print(work(0))\n        )\n    )\n",
-        "panic: chia cho 0\n  tại bt_thread.dng:4:12\n  trong work (bt_thread.dng:4)\n  gọi từ main.lambda0.lambda0 (bt_thread.dng:9)\n",
+        "panic: chia cho 0\n  tại bt_thread.dg:4:12\n  trong work (bt_thread.dg:4)\n  gọi từ main.lambda0.lambda0 (bt_thread.dg:9)\n",
         false,
     );
 }
@@ -171,5 +171,5 @@ fn release_prints_no_backtrace() {
     );
     let (err, code) = run(&dir, &file, &["--release"]);
     assert_eq!(code, Some(101), "{err}");
-    assert_eq!(err, "panic: chia cho 0\n  tại bt_release.dng:2:12\n");
+    assert_eq!(err, "panic: chia cho 0\n  tại bt_release.dg:2:12\n");
 }

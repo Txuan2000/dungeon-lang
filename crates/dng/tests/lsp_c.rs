@@ -48,7 +48,7 @@ fn import_c_diagnostics_and_hover() {
     }
     let dir = std::env::temp_dir().join(format!("dng_lsp_c_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("a.dng");
+    let file = dir.join("a.dg");
     let src = "import c \"stdlib.h\"\n\n@safe\nfn absolute(value: int) -> int:\n    unsafe:\n        let c_value = value.to_i32()\n        let result = abs(c_value)\n        return result.to_int()\n\nfn main():\n    print(absolute(-17))\n";
     std::fs::write(&file, src).unwrap();
     let uri = format!("file:///{}", file.to_string_lossy().replace('\\', "/"));

@@ -285,7 +285,7 @@ fn panicking_export_leaks_nothing() {
 fn programs_without_exports_or_callbacks_register_nothing() {
     let src = "fn f(s: str) -> str:\n    return s + s\n\nfn main():\n    print(f(\"a\"))\n";
     let mut sm = dng_ast::SourceMap::default();
-    let id = sm.add("t.dng", src);
+    let id = sm.add("t.dg", src);
     let t = dng_front::TargetInfo {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),

@@ -38,7 +38,7 @@ passed=0
 # build <file> -> $work/prog ; prints the failure reason and returns 1 on error
 build() {
     local file="$1" stem
-    stem="$(basename "${file%.dng}")"
+    stem="$(basename "${file%.dg}")"
     if ! "$dng" emit-c "$file" > "$work/gen.c" 2> "$work/log"; then tail -n 5 "$work/log"; return 1; fi
     { printf '#define DNG_ALLOC_CHECK 1\n'; cat "$work/gen.c"; } > "$work/main.c"
     rm -f "$work/prog"*
@@ -54,13 +54,13 @@ prog() { echo "$work/prog$exe"; }
 ubsan_hit() { grep -Eq 'cannot be represented|runtime error|out of bounds|misaligned|null pointer|overflow in|shift exponent|invalid (bool|enum)' "$1"; }
 run_limited() { if command -v timeout >/dev/null; then timeout 60 "$@"; else "$@"; fi; }
 
-for file in tests/run/*.dng tests/panic/*.dng tests/stdin/*.dng tests/audit/*.dng; do
+for file in tests/run/*.dg tests/panic/*.dg tests/stdin/*.dg tests/audit/*.dg; do
     [ -e "$file" ] || continue
     [ -z "$filter" ] || [[ "$file" == *"$filter"* ]] || continue
     kind="$(basename "$(dirname "$file")")"
     if ! build "$file"; then echo "FAIL build $file"; failed=$((failed + 1)); continue; fi
     input=/dev/null
-    [ "$kind" = stdin ] && input="${file%.dng}.in"
+    [ "$kind" = stdin ] && input="${file%.dg}.in"
     run_limited "$(prog)" < "$input" > "$work/out" 2> "$work/err"
     status=$?
     tr -d '\r' < "$work/out" > "$work/out.n"
@@ -73,7 +73,7 @@ for file in tests/run/*.dng tests/panic/*.dng tests/stdin/*.dng tests/audit/*.dn
         expected="$(sed -n '1s/^# expect-panic: //p' "$file")"
         if [ "$status" -eq 101 ] && grep -Fq "$expected" "$work/err.n"; then ok=1; else ok=0; fi ;;
     *)
-        tr -d '\r' < "${file%.dng}.out" > "$work/exp"
+        tr -d '\r' < "${file%.dg}.out" > "$work/exp"
         if [ "$status" -eq 0 ] && cmp -s "$work/out.n" "$work/exp"; then ok=1; else ok=0; fi ;;
     esac
     if [ "$ok" = 0 ] && [ -n "${DNG_SAN_DEBUG:-}" ]; then diff "$work/out.n" "$work/exp" | head -n 8; fi

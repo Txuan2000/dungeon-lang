@@ -1,4 +1,4 @@
-//! Corpus test: every `tests/run/*.dng` and `tests/panic/*.dng` is compiled, optimized, validated,
+//! Corpus test: every `tests/run/*.dg` and `tests/panic/*.dg` is compiled, optimized, validated,
 //! emitted to C before and after optimization, and both executables must behave identically.
 //! Skipped (with a note) when the pinned zig is missing. Files that need a C-header callback
 //! (`import c`) fail to compile without one and are skipped and listed.
@@ -75,7 +75,7 @@ fn corpus_behaves_identically() {
             .unwrap()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "dng"))
+            .filter(|p| p.extension().is_some_and(|e| e == "dg"))
             .collect();
         v.sort();
         files.extend(v);

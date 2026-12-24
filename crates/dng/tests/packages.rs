@@ -70,22 +70,22 @@ fn tree(root: &Path, main: &str) {
                 "app/dng.toml",
                 &format!("{APP_TOML}[deps]\nutil = {{ path = \"../util\" }}\n"),
             ),
-            ("app/src/main.dng", main),
+            ("app/src/main.dg", main),
             (
                 "util/dng.toml",
                 "[package]\nname = \"util\"\nversion = \"1.0.0\"\n[deps]\nmathx = { path = \"../mathx\" }\n",
             ),
             (
-                "util/src/lib.dng",
+                "util/src/lib.dg",
                 "import mathx\nimport util.parse\n\nfn answer() -> int:\n    return mathx.double(parse.base())\n\nfn boom(xs: list[int]) -> int:\n    return xs[5]\n",
             ),
             (
-                "util/src/parse.dng",
+                "util/src/parse.dg",
                 "fn base() -> int:\n    return 21\n",
             ),
             ("mathx/dng.toml", "[package]\nname = \"mathx\"\n"),
             (
-                "mathx/src/lib.dng",
+                "mathx/src/lib.dg",
                 "fn double(x: int) -> int:\n    return x * 2\n",
             ),
         ],
@@ -119,17 +119,14 @@ fn missing_dep_module_is_a_clear_error() {
     tree(&d, "import util.nope\n\nfn main():\n    print(1)\n");
     let o = dng(&d.join("app"), &["check"]);
     assert!(!o.status.success());
-    assert!(out(&o).contains("util/src/nope.dng"), "{}", out(&o));
+    assert!(out(&o).contains("util/src/nope.dg"), "{}", out(&o));
 }
 
 #[test]
 fn module_name_clash_with_a_package_is_an_error() {
     let d = sandbox("clash");
     tree(&d, MAIN);
-    put(
-        &d,
-        &[("app/src/util.dng", "fn x() -> int:\n    return 1\n")],
-    );
+    put(&d, &[("app/src/util.dg", "fn x() -> int:\n    return 1\n")]);
     let o = dng(&d.join("app"), &["check"]);
     assert!(!o.status.success());
     assert!(out(&o).contains("trùng tên với gói"), "{}", out(&o));
@@ -151,7 +148,7 @@ fn same_name_from_two_sources_is_an_error() {
             ),
             ("mathx2/dng.toml", "[package]\nname = \"mathx\"\n"),
             (
-                "mathx2/src/lib.dng",
+                "mathx2/src/lib.dg",
                 "fn double(x: int) -> int:\n    return x + x\n",
             ),
         ],
@@ -184,9 +181,9 @@ fn dep_build_script_needs_a_grant_in_the_root() {
         &[
             (
                 "util/dng.toml",
-                "[package]\nname = \"util\"\n[deps]\nmathx = { path = \"../mathx\" }\n[build]\nscript = \"gen.dng\"\n",
+                "[package]\nname = \"util\"\n[deps]\nmathx = { path = \"../mathx\" }\n[build]\nscript = \"gen.dg\"\n",
             ),
-            ("util/gen.dng", "fn main():\n    print(1)\n"),
+            ("util/gen.dg", "fn main():\n    print(1)\n"),
         ],
     );
     let app = d.join("app");
@@ -198,7 +195,7 @@ fn dep_build_script_needs_a_grant_in_the_root() {
         &d,
         &[(
             "util/dng.toml",
-            "[package]\nname = \"util\"\n[build]\nscript = \"gen.dng\"\n[permissions.build]\nread = [\".\"]\n",
+            "[package]\nname = \"util\"\n[build]\nscript = \"gen.dg\"\n[permissions.build]\nread = [\".\"]\n",
         )],
     );
     let o = dng(&app, &["check"]);
@@ -245,7 +242,7 @@ fn registry_style_dep_is_an_error() {
         &d,
         &[
             ("dng.toml", &format!("{APP_TOML}[deps]\njson = \"1.2\"\n")),
-            ("src/main.dng", "fn main():\n    print(1)\n"),
+            ("src/main.dg", "fn main():\n    print(1)\n"),
         ],
     );
     let o = dng(&d, &["check"]);
@@ -282,7 +279,7 @@ fn reproducible_with_a_dep_and_panic_location_is_package_relative() {
     assert!(first == again, "second build differs");
     assert!(first == sub, "build from a subdirectory differs");
     assert!(first == elsewhere, "build in another directory differs");
-    let needle = b"util/src/lib.dng";
+    let needle = b"util/src/lib.dg";
     assert!(first.windows(needle.len()).any(|w| w == needle));
     let tmp = a.to_string_lossy().replace('\\', "/");
     let tmp_b = tmp.as_bytes();
@@ -293,7 +290,7 @@ fn reproducible_with_a_dep_and_panic_location_is_package_relative() {
     // the panic names the package file
     let o = dng(&a.join("app"), &["run"]);
     assert!(!o.status.success());
-    assert!(out(&o).contains("util/src/lib.dng:"), "{}", out(&o));
+    assert!(out(&o).contains("util/src/lib.dg:"), "{}", out(&o));
 }
 
 #[test]
@@ -303,7 +300,7 @@ fn unsafe_blocks_are_counted_per_package() {
     put(
         &d,
         &[(
-            "mathx/src/lib.dng",
+            "mathx/src/lib.dg",
             "fn double(x: int) -> int:\n    return x * 2\n\n@safe\nfn raw() -> int:\n    unsafe:\n        let v = 1\n    return 0\n",
         )],
     );
@@ -320,7 +317,7 @@ fn unsafe_blocks_are_counted_per_package() {
     );
     let o = dng(&app, &["build", "--deny-unsafe"]);
     assert!(!o.status.success());
-    assert!(out(&o).contains("mathx/src/lib.dng"), "{}", out(&o));
+    assert!(out(&o).contains("mathx/src/lib.dg"), "{}", out(&o));
 }
 
 // ---- git packages: pre-seeded cache under a private HOME ----
@@ -331,7 +328,7 @@ const PKG_FILES: &[(&str, &str)] = &[
         "dng.toml",
         "[package]\nname = \"gutil\"\nversion = \"1.2.0\"\n",
     ),
-    ("src/lib.dng", "fn five() -> int:\n    return 5\n"),
+    ("src/lib.dg", "fn five() -> int:\n    return 5\n"),
 ];
 
 /// Same algorithm as `pkg::tree_hash`.
@@ -366,7 +363,7 @@ fn git_project(name: &str, seed: bool) -> (PathBuf, PathBuf, String, common::Tmp
                 &format!("# x\n\n[deps.gutil]\nurl = \"{URL}\"\nsha256 = \"{sha}\"\n"),
             ),
             (
-                "app/src/main.dng",
+                "app/src/main.dg",
                 "import gutil\n\nfn main():\n    print(gutil.five())\n",
             ),
         ],
@@ -391,7 +388,7 @@ fn git_dep_from_cache_verified_against_the_lock() {
     // a cache entry that no longer matches its sealed hash is a hard error
     put(
         &home.join(".dng/cache/pkg").join(&sha),
-        &[("src/lib.dng", "fn five() -> int:\n    return 6\n")],
+        &[("src/lib.dg", "fn five() -> int:\n    return 6\n")],
     );
     let o = dng_in(&app, &["check"], &envs);
     assert!(!o.status.success());
@@ -403,7 +400,7 @@ fn git_dep_offline_lsp_never_downloads() {
     // not cached: the LSP must report it, not fetch it (a fetch would fail on https here anyway,
     // but the message proves the offline path ran)
     let (app, home, _, _tmp) = git_project("git_lsp", false);
-    let file = app.join("src/main.dng");
+    let file = app.join("src/main.dg");
     let src = std::fs::read_to_string(&file).unwrap();
     let diags = lsp_diagnostics(&app, &file, &src, &home);
     let msgs: Vec<String> = diags.iter().map(|d| d["message"].to_string()).collect();
@@ -480,7 +477,7 @@ fn lsp_resolves_path_deps_offline() {
     let d = sandbox("lsp");
     tree(&d, MAIN);
     let app = d.join("app");
-    let file = app.join("src/main.dng");
+    let file = app.join("src/main.dg");
     let errors = |src: &str| -> Vec<Value> {
         lsp_diagnostics(&app, &file, src, &d.join("home"))
             .into_iter()

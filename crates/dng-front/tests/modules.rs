@@ -7,11 +7,11 @@ fn run(main: &str, files: &[(&str, &str)]) -> (SourceMap, Result<Output, Vec<Dia
         files
             .iter()
             .find(|(k, _)| *k == n)
-            .map(|(k, v)| (format!("{k}.dng"), v.to_string()))
+            .map(|(k, v)| (format!("{k}.dg"), v.to_string()))
             .ok_or_else(|| format!("không tìm thấy file `{n}`"))
     };
     let mut sm = SourceMap::default();
-    let f = sm.add("main.dng", main);
+    let f = sm.add("main.dg", main);
     let t = TargetInfo {
         os: "linux".into(),
         arch: "x86_64".into(),
@@ -74,7 +74,7 @@ fn cycle() {
 fn missing_file_reports_on_the_import() {
     let e = errors("import nope\n\nfn main():\n    nope.f()\n", &[]);
     assert!(
-        e.contains("không nạp được module `nope`") && e.contains("main.dng:1:1"),
+        e.contains("không nạp được module `nope`") && e.contains("main.dg:1:1"),
         "{e}"
     );
 }
@@ -100,7 +100,7 @@ fn user_module_named_like_std_is_rejected() {
 #[test]
 fn without_loader_user_imports_are_unsupported() {
     let mut sm = SourceMap::default();
-    let f = sm.add("main.dng", "import util\n\nfn main():\n    util.f()\n");
+    let f = sm.add("main.dg", "import util\n\nfn main():\n    util.f()\n");
     let t = TargetInfo {
         os: "linux".into(),
         arch: "x86_64".into(),

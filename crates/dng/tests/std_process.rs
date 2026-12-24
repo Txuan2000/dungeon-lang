@@ -60,7 +60,7 @@ fn run(backend: &str, file: &Path) -> (String, String, Option<i32>) {
 fn program(name: &str, src: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("std-process");
     std::fs::create_dir_all(&dir).unwrap();
-    let f = dir.join(format!("{name}.dng"));
+    let f = dir.join(format!("{name}.dg"));
     std::fs::write(&f, src).unwrap();
     f
 }
@@ -68,7 +68,7 @@ fn program(name: &str, src: &str) -> PathBuf {
 #[test]
 fn shared_programs_match_their_expected_output_on_every_backend() {
     for name in ["std_process", "std_process_timeout"] {
-        let file = root().join(format!("tests/run/{name}.dng"));
+        let file = root().join(format!("tests/run/{name}.dg"));
         let want = std::fs::read_to_string(file.with_extension("out"))
             .unwrap()
             .replace("\r\n", "\n");
