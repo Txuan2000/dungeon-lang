@@ -247,20 +247,12 @@ fn serve(cfg: Arc<rustls::ServerConfig>, tcp: TcpStream, counter: Arc<AtomicUsiz
     while matches!(tls.read(&mut sink), Ok(n) if n > 0) {}
 }
 
-/// Linux builds that get TLS (glibc target: libssl is opened with dlopen; static musl has none).
-fn build(dir: &Path, name: &str, release: bool, backend: Option<&str>, js: bool) -> PathBuf {
-    let target = cfg!(target_os = "linux").then_some("linux-x64-gnu");
-    build_with(dir, name, release, backend, js, target)
+fn uses_system_openssl(release: bool, backend: Option<&str>) -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64")) && !release && backend == Some("c")
 }
 
-fn build_with(
-    dir: &Path,
-    name: &str,
-    release: bool,
-    backend: Option<&str>,
-    js: bool,
-    target: Option<&str>,
-) -> PathBuf {
+fn build(dir: &Path, name: &str, release: bool, backend: Option<&str>, js: bool) -> PathBuf {
+    let target = uses_system_openssl(release, backend).then_some("linux-x64-gnu");
     let ext = if js {
         ".js"
     } else {
@@ -331,8 +323,12 @@ fn configs() -> Vec<(bool, Option<&'static str>, bool)> {
         v.push((true, Some("llvm"), false)); // LLVM release
         v.push((true, Some("c"), false));
     }
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) && libssl_installed() {
-        v.push((false, Some("c"), false));
+    if cfg!(target_os = "linux") {
+        v.push((true, Some("c"), false));
+        v.push((false, Some("clif"), false));
+        if libssl_installed() {
+            v.push((false, Some("c"), false));
+        }
     }
     if node_installed() {
         v.push((false, None, true));
@@ -626,20 +622,6 @@ fn concurrent_clients_in_one_program() {
         let exe = build(&dir, "many", release, backend, js);
         assert_eq!(run(&dir, &exe, js), want, "{release} {backend:?} js={js}");
     }
-}
-
-/// Where C has no TLS library (static musl) the calls must fail cleanly instead of failing to build.
-#[test]
-fn posix_c_backend_reports_tls_unsupported() {
-    if !zig_installed() || cfg!(windows) {
-        return;
-    }
-    let ca = make_ca("dg test CA");
-    let srv = start_server(&ca);
-    let dir = setup("posix", &ca.cert.pem(), &srv.addr, "localhost");
-    let exe = build_with(&dir, "one", false, Some("c"), false, None);
-    let out = run(&dir, &exe, false);
-    assert!(out.contains("TLS chưa hỗ trợ trên nền tảng này"), "{out}");
 }
 
 /// Opt-in (`DG_TEST_LIVE_TLS=1`): a real HTTPS host through the OS trust store; no network otherwise.

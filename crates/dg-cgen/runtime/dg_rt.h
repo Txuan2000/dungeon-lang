@@ -4815,11 +4815,11 @@ static int64_t dg_py_call(dg_str lib, dg_str code, void* request, void* reply, d
    the certificate is validated by this code (CertGetCertificateChain + CERT_CHAIN_POLICY_SSL with the host name)
    against the OS store, or only against the given PEM CA(s) through a chain engine with an exclusive root.
    shortcut: no revocation checking (a CRL/OCSP fetch would block the event loop) and CA-issuer (AIA) downloads are
-   cache-only; upgrade with an async fetch. shortcut: static musl and wasm have no TLS (dlopen is a stub there). */
+   cache-only; upgrade with an async fetch. */
 #ifdef DG_NET
-#if defined(__wasm__) || (defined(__linux__) && !defined(__GLIBC__))
+#if defined(__wasm__)
 static int64_t dg_tls_unsupported(dg_str* msg) {
-    const char* t = "TLS chưa hỗ trợ trên nền tảng này (musl tĩnh / wasm; trên Linux dùng --target linux-x64-gnu)";
+    const char* t = "TLS chưa hỗ trợ trên nền tảng này";
     dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
     return 6;
 }
@@ -4834,14 +4834,46 @@ static int64_t dg_tls_write(int64_t fd, dg_str d, int64_t off, int64_t* n, dg_st
 static int64_t dg_tls_flush(int64_t fd, dg_str* msg) { (void)fd; return dg_tls_unsupported(msg); }
 static void dg_tls_close(int64_t fd) { dg_net_close(fd); }
 #elif !defined(_WIN32)
-/* POSIX with a dynamic libc (glibc, macOS, BSD): OpenSSL/LibreSSL 1.1+ opened with dlopen at run time, so building
-   needs no OpenSSL headers or libraries and a program that never calls `tls_connect` never needs libssl. The
-   certificate chain and the host name are verified by OpenSSL during the handshake (SSL_VERIFY_PEER + SSL_set1_host)
-   against the system trust store, or only against the given PEM CA(s). TLS 1.2+. The socket is the non-blocking
-   `std.net` one, so WANT_READ / WANT_WRITE map straight to 10 / 11.
-   shortcut: no revocation checking; an IP-literal host name is matched as a DNS name (use a name); a close without
-   close_notify reads as a clean end of stream (same as Windows). Not available on static musl (dlopen is a stub
-   there): build with `--target linux-x64-gnu`. Only tested with glibc/OpenSSL 3; macOS is untested. */
+typedef struct { int64_t fd; void *ctx, *ssl; int hs, eof, server; unsigned char* pl; size_t pl_len, pl_off, pl_cap; } dg_tls;
+static int64_t dg_tls_msg(dg_str* msg, const char* t) {
+    dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
+    return 6;
+}
+#if defined(__linux__) && !defined(__GLIBC__)
+#define DG_WEAK extern __attribute__((weak))
+DG_WEAK void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, const char** why);
+DG_WEAK void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char** why);
+DG_WEAK void* dgm_server(void* config, int fd);
+DG_WEAK int dgm_handshake(void* s);
+DG_WEAK int dgm_read(void* s, void* p, int n);
+DG_WEAK int dgm_write(void* s, const void* p, int n);
+DG_WEAK void dgm_close_notify(void* s);
+DG_WEAK void dgm_error(void* s, char* b, size_t cap);
+DG_WEAK void dgm_free(void* s);
+static const char* dg_tls_missing(void) { return dgm_client ? NULL : "chương trình được link mà không có mbedTLS"; }
+static void dg_tls_drop(dg_tls* t) { if (t->ssl) dgm_free(t->ssl); }
+static int64_t dg_tls_status(dg_tls* t, int rc, dg_str* msg) {
+    if (rc != -6) return -rc;
+    char b[320];
+    dgm_error(t->ssl, b, sizeof b);
+    return dg_tls_msg(msg, b);
+}
+static const char* dg_tls_client(dg_tls* t, const char* host, dg_str ca, int64_t use_ca) {
+    const char* why = NULL;
+    t->ssl = dgm_client((int)t->fd, host, use_ca ? ca.ptr : NULL, use_ca ? (size_t)ca.len : 0, &why);
+    return t->ssl ? NULL : why;
+}
+static const char* dg_tls_server_ctx(dg_str cert, dg_str key, void** ctx) {
+    const char* why = NULL;
+    *ctx = dgm_config(cert.ptr, (size_t)cert.len, key.ptr, (size_t)key.len, &why);
+    return *ctx ? NULL : why;
+}
+static bool dg_tls_server(dg_tls* t, void* ctx) { return (t->ssl = dgm_server(ctx, (int)t->fd)) != NULL; }
+static int dg_tls_step(dg_tls* t) { return dgm_handshake(t->ssl); }
+static int dg_tls_recv_some(dg_tls* t, void* p, int n) { return dgm_read(t->ssl, p, n); }
+static int dg_tls_send_some(dg_tls* t, const void* p, int n) { return dgm_write(t->ssl, p, n); }
+static void dg_tls_bye(dg_tls* t) { dgm_close_notify(t->ssl); }
+#else
 #include <dlfcn.h>
 typedef struct {
     void* (*client_method)(void); void* (*ctx_new)(void*); void (*ctx_free)(void*); long (*ctx_ctrl)(void*, int, long, void*);
@@ -4890,32 +4922,10 @@ static int dg_tls_load(void) {
     dg_tls_loaded = 1;
     return 1;
 }
-typedef struct { int64_t fd; void *ctx, *ssl; int hs, eof, server; unsigned char* pl; size_t pl_len, pl_off, pl_cap; } dg_tls;
-static dg_tls** dg_tls_tab;
-static int64_t dg_tls_captab;
-static int64_t dg_tls_msg(dg_str* msg, const char* t) {
-    dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
-    return 6;
-}
-static dg_tls* dg_tls_find(int64_t fd) {
-    return fd >= 0 && fd < dg_tls_captab ? dg_tls_tab[fd] : NULL;
-}
-static void dg_tls_add(dg_tls* t) {
-    if (t->fd >= dg_tls_captab) {
-        int64_t cap = dg_tls_captab ? dg_tls_captab : 64;
-        while (cap <= t->fd) cap *= 2;
-        dg_tls_tab = (dg_tls**)realloc(dg_tls_tab, (size_t)cap * sizeof *dg_tls_tab);
-        if (!dg_tls_tab) dg_panic_oom();
-        memset(dg_tls_tab + dg_tls_captab, 0, (size_t)(cap - dg_tls_captab) * sizeof *dg_tls_tab);
-        dg_tls_captab = cap;
-    }
-    dg_tls_tab[t->fd] = t;
-}
-static void dg_tls_free(dg_tls* t) {
+static const char* dg_tls_missing(void) { return dg_tls_load() ? NULL : "không nạp được OpenSSL (cần libssl/libcrypto 1.1+)"; }
+static void dg_tls_drop(dg_tls* t) {
     if (t->ssl) dg_tlsa.ssl_free(t->ssl);
     if (t->ctx) dg_tlsa.ctx_free(t->ctx);
-    free(t->pl);
-    free(t);
 }
 /* OpenSSL's verdict for a failed call -> 10/11 (retry when the socket is ready), 3 (end of stream), 6 (error) */
 static int64_t dg_tls_status(dg_tls* t, int rc, dg_str* msg) {
@@ -4934,22 +4944,10 @@ static int64_t dg_tls_status(dg_tls* t, int rc, dg_str* msg) {
     else snprintf(b, sizeof b, "%s", d);
     return dg_tls_msg(msg, b);
 }
-static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, dg_str* msg) {
-    if (fd < 0 || fd > 0x3fffffff || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
-    if (!dg_tls_load()) return dg_tls_msg(msg, "không nạp được OpenSSL (cần libssl/libcrypto 1.1+; trên Linux musl tĩnh dùng --target linux-x64-gnu)");
-    if (name.len == 0 || name.len > 253 || memchr(name.ptr, 0, (size_t)name.len)) return dg_tls_msg(msg, "tên máy chủ TLS không hợp lệ");
-    if (use_ca && (ca.len <= 0 || ca.len > 0x7fffffff)) return dg_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)");
-    char nm[254];
-    memcpy(nm, name.ptr, (size_t)name.len);
-    nm[name.len] = 0;
-    signal(SIGPIPE, SIG_IGN); /* SSL_write on a closed peer must fail with an error, not kill the process */
-    dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
-    if (!t) dg_panic_oom();
-    t->fd = fd;
-    t->hs = 1;
+static const char* dg_tls_client(dg_tls* t, const char* nm, dg_str ca, int64_t use_ca) {
     dg_tlsa.err_clear();
     t->ctx = dg_tlsa.ctx_new(dg_tlsa.client_method());
-    if (!t->ctx) { dg_tls_free(t); return dg_tls_msg(msg, "SSL_CTX_new thất bại"); }
+    if (!t->ctx) { return "SSL_CTX_new thất bại"; }
     dg_tlsa.ctx_ctrl(t->ctx, 123, 0x0303, NULL); /* SSL_CTRL_SET_MIN_PROTO_VERSION: TLS 1.2 */
     dg_tlsa.ctx_ctrl(t->ctx, 33, 3, NULL);       /* SSL_CTRL_MODE: partial writes, moving write buffer */
     if (use_ca) {
@@ -4962,32 +4960,23 @@ static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, 
         }
         if (bio) dg_tlsa.bio_free(bio);
         dg_tlsa.err_clear(); /* the loop ends on the "no start line" error at the end of the PEM text */
-        if (count == 0) { dg_tls_free(t); return dg_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)"); }
+        if (count == 0) { return "không đọc được chứng chỉ CA (PEM)"; }
     } else if (dg_tlsa.ctx_default_paths(t->ctx) != 1) {
-        dg_tls_free(t);
-        return dg_tls_msg(msg, "không nạp được kho chứng chỉ gốc của hệ thống");
+        return "không nạp được kho chứng chỉ gốc của hệ thống";
     }
     t->ssl = dg_tlsa.ssl_new(t->ctx);
-    if (!t->ssl) { dg_tls_free(t); return dg_tls_msg(msg, "SSL_new thất bại"); }
+    if (!t->ssl) { return "SSL_new thất bại"; }
     dg_tlsa.set_verify(t->ssl, 1, NULL); /* SSL_VERIFY_PEER */
     dg_tlsa.set1_host(t->ssl, nm);
     dg_tlsa.ssl_ctrl(t->ssl, 55, 0, nm); /* SSL_CTRL_SET_TLSEXT_HOSTNAME: SNI */
-    if (dg_tlsa.set_fd(t->ssl, (int)fd) != 1) { dg_tls_free(t); return dg_tls_msg(msg, "SSL_set_fd thất bại"); }
-    dg_tls_add(t);
-    return 0;
+    if (dg_tlsa.set_fd(t->ssl, (int)t->fd) != 1) { return "SSL_set_fd thất bại"; }
+    return NULL;
 }
-static void** dg_tls_cfgs;
-static int64_t dg_tls_ncfg;
 static int dg_tls_no_password(char* b, int n, int w, void* u) { (void)b; (void)n; (void)w; (void)u; return 0; }
-static int64_t dg_tls_config(dg_str cert, dg_str key, int64_t* id, dg_str* msg) {
-    dg_exec_only();
-    if (!dg_tls_load()) return dg_tls_msg(msg, "không nạp được OpenSSL (cần libssl/libcrypto 1.1+; trên Linux musl tĩnh dùng --target linux-x64-gnu)");
-    if (cert.len <= 0 || cert.len > 0x7fffffff) return dg_tls_msg(msg, "không đọc được chứng chỉ máy chủ (PEM)");
-    if (key.len <= 0 || key.len > 0x7fffffff) return dg_tls_msg(msg, "không đọc được khóa riêng (PEM, không mật khẩu)");
-    signal(SIGPIPE, SIG_IGN);
+static const char* dg_tls_server_ctx(dg_str cert, dg_str key, void** out) {
     dg_tlsa.err_clear();
     void* ctx = dg_tlsa.ctx_new(dg_tlsa.server_method());
-    if (!ctx) return dg_tls_msg(msg, "SSL_CTX_new thất bại");
+    if (!ctx) return "SSL_CTX_new thất bại";
     dg_tlsa.ctx_ctrl(ctx, 123, 0x0303, NULL); /* SSL_CTRL_SET_MIN_PROTO_VERSION: TLS 1.2 */
     dg_tlsa.ctx_ctrl(ctx, 33, 3, NULL);       /* SSL_CTRL_MODE: partial writes, moving write buffer */
     void* bio = dg_tlsa.bio_mem(cert.ptr, (int)cert.len);
@@ -5016,7 +5005,73 @@ static int64_t dg_tls_config(dg_str cert, dg_str key, int64_t* id, dg_str* msg) 
         }
     }
     dg_tlsa.err_clear();
-    if (why) { dg_tlsa.ctx_free(ctx); return dg_tls_msg(msg, why); }
+    if (why) dg_tlsa.ctx_free(ctx);
+    else *out = ctx;
+    return why;
+}
+static bool dg_tls_server(dg_tls* t, void* ctx) {
+    dg_tlsa.err_clear();
+    t->ssl = dg_tlsa.ssl_new(ctx);
+    return t->ssl && dg_tlsa.set_fd(t->ssl, (int)t->fd) == 1;
+}
+static int dg_tls_step(dg_tls* t) {
+    dg_tlsa.err_clear();
+    return t->server ? dg_tlsa.accept(t->ssl) : dg_tlsa.connect(t->ssl);
+}
+static int dg_tls_recv_some(dg_tls* t, void* p, int n) { dg_tlsa.err_clear(); return dg_tlsa.read(t->ssl, p, n); }
+static int dg_tls_send_some(dg_tls* t, const void* p, int n) { dg_tlsa.err_clear(); return dg_tlsa.write(t->ssl, p, n); }
+static void dg_tls_bye(dg_tls* t) { dg_tlsa.err_clear(); dg_tlsa.shutdown(t->ssl); }
+#endif
+static dg_tls** dg_tls_tab;
+static int64_t dg_tls_captab;
+static dg_tls* dg_tls_find(int64_t fd) {
+    return fd >= 0 && fd < dg_tls_captab ? dg_tls_tab[fd] : NULL;
+}
+static void dg_tls_add(dg_tls* t) {
+    if (t->fd >= dg_tls_captab) {
+        int64_t cap = dg_tls_captab ? dg_tls_captab : 64;
+        while (cap <= t->fd) cap *= 2;
+        dg_tls_tab = (dg_tls**)realloc(dg_tls_tab, (size_t)cap * sizeof *dg_tls_tab);
+        if (!dg_tls_tab) dg_panic_oom();
+        memset(dg_tls_tab + dg_tls_captab, 0, (size_t)(cap - dg_tls_captab) * sizeof *dg_tls_tab);
+        dg_tls_captab = cap;
+    }
+    dg_tls_tab[t->fd] = t;
+}
+static void dg_tls_free(dg_tls* t) {
+    dg_tls_drop(t);
+    free(t->pl);
+    free(t);
+}
+static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, dg_str* msg) {
+    if (fd < 0 || fd > 0x3fffffff || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
+    if (dg_tls_missing()) return dg_tls_msg(msg, dg_tls_missing());
+    if (name.len == 0 || name.len > 253 || memchr(name.ptr, 0, (size_t)name.len)) return dg_tls_msg(msg, "tên máy chủ TLS không hợp lệ");
+    if (use_ca && (ca.len <= 0 || ca.len > 0x7fffffff)) return dg_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)");
+    char nm[254];
+    memcpy(nm, name.ptr, (size_t)name.len);
+    nm[name.len] = 0;
+    signal(SIGPIPE, SIG_IGN); /* SSL_write on a closed peer must fail with an error, not kill the process */
+    dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
+    if (!t) dg_panic_oom();
+    t->fd = fd;
+    t->hs = 1;
+    const char* why = dg_tls_client(t, nm, ca, use_ca);
+    if (why) { dg_tls_free(t); return dg_tls_msg(msg, why); }
+    dg_tls_add(t);
+    return 0;
+}
+static void** dg_tls_cfgs;
+static int64_t dg_tls_ncfg;
+static int64_t dg_tls_config(dg_str cert, dg_str key, int64_t* id, dg_str* msg) {
+    dg_exec_only();
+    if (dg_tls_missing()) return dg_tls_msg(msg, dg_tls_missing());
+    if (cert.len <= 0 || cert.len > 0x7fffffff) return dg_tls_msg(msg, "không đọc được chứng chỉ máy chủ (PEM)");
+    if (key.len <= 0 || key.len > 0x7fffffff) return dg_tls_msg(msg, "không đọc được khóa riêng (PEM, không mật khẩu)");
+    signal(SIGPIPE, SIG_IGN);
+    void* ctx = NULL;
+    const char* why = dg_tls_server_ctx(cert, key, &ctx);
+    if (why) return dg_tls_msg(msg, why);
     dg_tls_cfgs = (void**)realloc(dg_tls_cfgs, (size_t)(dg_tls_ncfg + 1) * sizeof *dg_tls_cfgs);
     if (!dg_tls_cfgs) dg_panic_oom();
     dg_tls_cfgs[dg_tls_ncfg] = ctx;
@@ -5030,9 +5085,7 @@ static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
     if (!t) dg_panic_oom();
     t->fd = fd;
     t->hs = t->server = 1;
-    dg_tlsa.err_clear();
-    t->ssl = dg_tlsa.ssl_new(dg_tls_cfgs[id]);
-    if (!t->ssl || dg_tlsa.set_fd(t->ssl, (int)fd) != 1) { dg_tls_free(t); return dg_tls_msg(msg, "SSL_new thất bại"); }
+    if (!dg_tls_server(t, dg_tls_cfgs[id])) { dg_tls_free(t); return dg_tls_msg(msg, "không tạo được phiên TLS"); }
     dg_tls_add(t);
     return 0;
 }
@@ -5040,8 +5093,7 @@ static int64_t dg_tls_handshake(int64_t fd, dg_str* msg) {
     dg_tls* t = dg_tls_find(fd);
     if (!t) return dg_tls_msg(msg, "luồng TLS chưa khởi tạo");
     if (!t->hs) return 0;
-    dg_tlsa.err_clear();
-    int rc = t->server ? dg_tlsa.accept(t->ssl) : dg_tlsa.connect(t->ssl);
+    int rc = dg_tls_step(t);
     if (rc == 1) { t->hs = 0; return 0; }
     int64_t r = dg_tls_status(t, rc, msg);
     return r == 3 || r == 13 ? dg_tls_msg(msg, "bên kia đóng kết nối trong lúc bắt tay TLS") : r;
@@ -5087,8 +5139,7 @@ static int64_t dg_tls_take(int64_t fd, int64_t max, dg_str* out, void* bytes, dg
             t->pl = (unsigned char*)realloc(t->pl, t->pl_cap);
             if (!t->pl) dg_panic_oom();
         }
-        dg_tlsa.err_clear();
-        int n = dg_tlsa.read(t->ssl, t->pl + t->pl_len, (int)max);
+        int n = dg_tls_recv_some(t, t->pl + t->pl_len, (int)max);
         if (n > 0) { t->pl_len += (size_t)n; continue; }
         int64_t r = dg_tls_status(t, n, msg);
         if (r == 13) { t->eof = 1; continue; }
@@ -5106,8 +5157,7 @@ static int64_t dg_tls_put(int64_t fd, const char* data, int64_t len, int64_t off
     int64_t chunk = len - off;
     if (chunk > 16384) chunk = 16384; /* one record; a retry after 10/11 passes the same length, as SSL_write requires */
     if (chunk == 0) { *n = 0; return 0; }
-    dg_tlsa.err_clear();
-    int rc = dg_tlsa.write(t->ssl, data + off, (int)chunk);
+    int rc = dg_tls_send_some(t, data + off, (int)chunk);
     if (rc > 0) { *n = rc; return 0; }
     int64_t r = dg_tls_status(t, rc, msg);
     return r == 3 ? dg_tls_msg(msg, "kết nối TLS đã đóng") : r;
@@ -5120,7 +5170,7 @@ static void dg_tls_close(int64_t fd) {
     dg_exec_only();
     dg_tls* t = dg_tls_find(fd);
     if (t) {
-        if (!t->hs) { dg_tlsa.err_clear(); dg_tlsa.shutdown(t->ssl); } /* best-effort close_notify, never blocks */
+        if (!t->hs) dg_tls_bye(t); /* best-effort close_notify, never blocks */
         dg_tls_tab[fd] = NULL;
         dg_tls_free(t);
     }
@@ -5699,7 +5749,7 @@ static void dg_tls_close(int64_t fd) {
     dg_net_close(fd);
 }
 #endif
-#if !(defined(__wasm__) || (defined(__linux__) && !defined(__GLIBC__)))
+#ifndef __wasm__
 static int64_t dg_tls_read(int64_t fd, int64_t max, dg_str* out, dg_str* msg) { return dg_tls_take(fd, max, out, NULL, msg); }
 static int64_t dg_tls_read_bytes(int64_t fd, int64_t max, void* out, dg_str* msg) { return dg_tls_take(fd, max, NULL, out, msg); }
 static int64_t dg_tls_write(int64_t fd, dg_str data, int64_t off, int64_t* n, dg_str* msg) { return dg_tls_put(fd, data.ptr, data.len, off, n, msg); }

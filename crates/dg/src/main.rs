@@ -14,6 +14,7 @@ mod release;
 mod rust_dep;
 mod script;
 mod source;
+mod tls_dep;
 #[allow(unsafe_code)]
 mod toolchain;
 
@@ -781,7 +782,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if o.clif && o.release {
         eprintln!("ghi chú: backend clif chưa hỗ trợ (chỉ dành cho build debug), dùng backend C");
     }
-    let objects = toolchain::build_objects(&deps, target, o.release)?;
+    let mut objects = toolchain::build_objects(&deps, target, o.release)?;
+    objects.extend(tls_dep::objects(&fe.program, target)?);
     if o.python {
         toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
     } else if o.release
@@ -958,7 +960,8 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     let out = Path::new("build")
         .join(target.name)
         .join(format!("{}-test{ext}", input.stem));
-    let objects = toolchain::build_objects(&deps, target, false)?;
+    let mut objects = toolchain::build_objects(&deps, target, false)?;
+    objects.extend(tls_dep::objects(&fe.program, target)?);
     // Debug build: the Cranelift backend unless it cannot take the program.
     if c_only || !try_clif(&fe.program, target, &env, &objects, &out)? {
         toolchain::compile_c(&c, &out, target, false, &env, &objects)?;

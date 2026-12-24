@@ -337,6 +337,28 @@ pub fn fetch_source(url: &str, expected: Option<&str>) -> Result<(PathBuf, Strin
     fetch_archive(&root, url, expected, true, None)
 }
 
+pub fn keep_files(name: &str, files: &[(&str, &str)]) -> Result<(PathBuf, String), String> {
+    let mut h = Sha256::new();
+    for (file, text) in files {
+        h.update(file);
+        h.update([0]);
+        h.update(text);
+        h.update([0]);
+    }
+    let id = hex(&h.finalize());
+    let dir = dg_home()?
+        .join("cache")
+        .join(format!("{name}-{}", &id[..16]));
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    for (file, text) in files {
+        let path = dir.join(file);
+        if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+            write_atomic(&path, text.as_bytes())?;
+        }
+    }
+    Ok((dir, id))
+}
+
 /// Same for a Dungeon package, into `~/.dg/cache/pkg/<sha256>`; the tree is sealed (hash marker +
 /// read-only) before it appears in the cache.
 pub fn fetch_package(url: &str, expected: Option<&str>) -> Result<(PathBuf, String), String> {

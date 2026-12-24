@@ -25,6 +25,8 @@ mod rtsplit;
 pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp};
 
 const RUNTIME: &str = include_str!("../runtime/dg_rt.h");
+pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
+pub const TLS_CONFIG: &str = include_str!("../runtime/dg_mbedtls_config.h");
 
 /// Returns one self-contained C translation unit (runtime included, `int main` included)
 /// that compiles with `zig cc -std=c11` for every supported target, with no warnings-as-errors.
