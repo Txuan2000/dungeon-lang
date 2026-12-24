@@ -1,0 +1,17 @@
+import std.thread
+
+fn count(n: int) -> int:
+    var d: dict[str, int] = {}
+    for i in range(1000):
+        d[f"k{i % n}"] = i
+    for i in range(n / 2):
+        d.remove(f"k{i}")
+    return d.len()
+
+fn main():
+    thread.scope(fn(s):
+        let a = s.spawn(fn() -> int: count(100))
+        let b = s.spawn(fn() -> int: count(200))
+        let c = s.spawn(fn() -> int: count(300))
+        print(a.join(), b.join(), c.join())
+    )

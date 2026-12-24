@@ -450,7 +450,7 @@ return {cname}({args}); }}
         let (k, v) = (g.cty(k), g.cty(v));
         let _ = writeln!(
             out,
-            "struct dng_{key} {{ {k}* keys; {v}* vals; int64_t len; int64_t cap; int64_t* idx; int64_t icap; }};"
+            "struct dng_{key} {{ {k}* keys; {v}* vals; int64_t len; int64_t used; int64_t cap; int64_t* idx; int64_t icap; uint64_t* dead; }};"
         );
     }
     for (elem, n, key) in g.arrays.clone() {
@@ -923,7 +923,8 @@ static PyObject* dng_pyout_$K(const $C* v) {
 static PyObject* dng_pyout_$K(const $C* v) {
     PyObject* r = PyDict_New();
     if (!r) return NULL;
-    for (int64_t j = 0; j < v->len; j++) {
+    for (int64_t j = 0; j < v->used; j++) {
+        if (DNG_DDEAD(v, j)) continue;
         PyObject* k = dng_pyout_$KK(&v->keys[j]);
         if (!k) { Py_DecRef(r); return NULL; }
         PyObject* x = dng_pyout_$VK(&v->vals[j]);
@@ -1460,8 +1461,6 @@ static PyObject* dng_pyout_$K(const $C* v) {
         );
     }
 
-    /// Insertion-ordered hash map: entries in `keys`/`vals` (insertion order), `idx` is an
-    /// open-addressing (linear probing) table of entry positions + 1 (0 = empty), load <= 1/2.
     fn dict_helpers(&mut self, i: usize, protos: &mut String, o: &mut String) {
         let (kt, vt, k) = self.dicts[i].clone();
         let c = format!("dng_{k}");
@@ -1485,21 +1484,15 @@ static PyObject* dng_pyout_$K(const $C* v) {
         let drop_loop = if drop_kv.is_empty() {
             String::new()
         } else {
-            format!("for (int64_t i = 0; i < v->len; i++) {{ {drop_kv} }} ")
+            format!("for (int64_t i = 0; i < v->used; i++) if (!DNG_DDEAD(v, i)) {{ {drop_kv} }} ")
         };
         let _ = writeln!(
             o,
-            "static void dng_drop_{k}({c}* v) {{ {drop_loop}dng_free(v->keys); dng_free(v->vals); dng_free(v->idx); memset(v, 0, sizeof *v); }}"
+            "static void dng_drop_{k}({c}* v) {{ {drop_loop}dng_free(v->keys); dng_free(v->vals); dng_free(v->idx); dng_free(v->dead); memset(v, 0, sizeof *v); }}"
         );
         let _ = writeln!(
             o,
-            "static {c} dng_clone_{k}(const {c}* v) {{ {c} r = {{0}}; if (v->len > 0) {{ r.keys = ({kc}*)dng_realloc_n(NULL, v->len, sizeof({kc})); r.vals = ({vc}*)dng_realloc_n(NULL, v->len, sizeof({vc})); for (int64_t i = 0; i < v->len; i++) {{ r.keys[i] = {}; r.vals[i] = {}; }} r.len = r.cap = v->len; r.idx = (int64_t*)dng_realloc_n(NULL, v->icap, sizeof(int64_t)); memcpy(r.idx, v->idx, (size_t)v->icap * sizeof(int64_t)); r.icap = v->icap; }} return r; }}",
-            self.clone_val(&kt, "v->keys[i]"),
-            self.clone_val(&vt, "v->vals[i]")
-        );
-        let _ = writeln!(
-            o,
-            "static void dng_fmt_{k}(dng_sb* sb, const {c}* v) {{ dng_sb_byte(sb, '{{'); for (int64_t i = 0; i < v->len; i++) {{ if (i > 0) dng_sb_lit(sb, \", \", 2); {} dng_sb_lit(sb, \": \", 2); {} }} dng_sb_byte(sb, '}}'); }}",
+            "static void dng_fmt_{k}(dng_sb* sb, const {c}* v) {{ dng_sb_byte(sb, '{{'); bool first = true; for (int64_t i = 0; i < v->used; i++) {{ if (DNG_DDEAD(v, i)) continue; if (!first) dng_sb_lit(sb, \", \", 2); first = false; {} dng_sb_lit(sb, \": \", 2); {} }} dng_sb_byte(sb, '}}'); }}",
             self.fmt_stmt(&kt, "v->keys[i]", "sb"),
             self.fmt_stmt(&vt, "v->vals[i]", "sb")
         );
@@ -1516,19 +1509,102 @@ static PyObject* dng_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static void dng_dreindex_{k}({c}* d, int64_t icap) {{ if (icap != d->icap) {{ dng_free(d->idx); d->idx = (int64_t*)dng_realloc_n(NULL, icap, sizeof(int64_t)); d->icap = icap; }} memset(d->idx, 0, (size_t)icap * sizeof(int64_t)); for (int64_t i = 0; i < d->len; i++) dng_dslot_{k}(d, i); }}"
+            "static void dng_dreindex_{k}({c}* d, int64_t icap) {{ dng_hash_init(); if (icap != d->icap) {{ dng_free(d->idx); d->idx = (int64_t*)dng_realloc_n(NULL, icap, sizeof(int64_t)); d->icap = icap; }} memset(d->idx, 0, (size_t)icap * sizeof(int64_t)); for (int64_t i = 0; i < d->used; i++) dng_dslot_{k}(d, i); }}"
         );
         let _ = writeln!(
             o,
-            "static void dng_dinsert_{k}({c}* d, {kc} key, {vc} val) {{ int64_t i = dng_dfind_{k}(d, key); if (i >= 0) {{ {}{} d->vals[i] = val; return; }} if (d->len == d->cap) {{ int64_t c = d->cap ? d->cap * 2 : 4; d->keys = ({kc}*)dng_realloc_n(d->keys, c, sizeof({kc})); d->vals = ({vc}*)dng_realloc_n(d->vals, c, sizeof({vc})); d->cap = c; }} if ((uint64_t)d->len >= UINT32_MAX) dng_panic_oom(); d->keys[d->len] = key; d->vals[d->len] = val; d->len++; if (d->len * 2 > d->icap) dng_dreindex_{k}(d, d->icap ? d->icap * 2 : 8); else dng_dslot_{k}(d, d->len - 1); }}",
+            "static {c} dng_clone_{k}(const {c}* v) {{
+    {c} r = {{0}};
+    if (v->len == 0) return r;
+    r.keys = ({kc}*)dng_realloc_n(NULL, v->len, sizeof({kc}));
+    r.vals = ({vc}*)dng_realloc_n(NULL, v->len, sizeof({vc}));
+    for (int64_t i = 0; i < v->used; i++) {{ if (DNG_DDEAD(v, i)) continue; r.keys[r.used] = {}; r.vals[r.used] = {}; r.used++; }}
+    r.len = r.cap = v->len;
+    if (v->used == v->len) {{
+        r.idx = (int64_t*)dng_realloc_n(NULL, v->icap, sizeof(int64_t));
+        memcpy(r.idx, v->idx, (size_t)v->icap * sizeof(int64_t));
+        r.icap = v->icap;
+    }} else dng_dreindex_{k}(&r, v->icap);
+    return r;
+}}",
+            self.clone_val(&kt, "v->keys[i]"),
+            self.clone_val(&vt, "v->vals[i]")
+        );
+        let _ = writeln!(
+            o,
+            "static void dng_dcompact_{k}({c}* d) {{
+    int64_t n = 0;
+    for (int64_t i = 0; i < d->used; i++) {{
+        if (DNG_DDEAD(d, i)) continue;
+        if (n != i) {{ d->keys[n] = d->keys[i]; d->vals[n] = d->vals[i]; }}
+        n++;
+    }}
+    d->used = n;
+    dng_free(d->dead);
+    d->dead = NULL;
+    dng_dreindex_{k}(d, d->icap);
+}}"
+        );
+        let _ = writeln!(
+            o,
+            "static void dng_dinsert_{k}({c}* d, {kc} key, {vc} val) {{
+    int64_t i = dng_dfind_{k}(d, key);
+    if (i >= 0) {{ {}{} d->vals[i] = val; return; }}
+    if (d->used == d->cap) {{
+        if (d->used - d->len > d->cap / 4) dng_dcompact_{k}(d);
+        else {{
+            int64_t c = d->cap ? d->cap * 2 : 4;
+            d->keys = ({kc}*)dng_realloc_n(d->keys, c, sizeof({kc}));
+            d->vals = ({vc}*)dng_realloc_n(d->vals, c, sizeof({vc}));
+            if (d->dead) {{
+                d->dead = (uint64_t*)dng_realloc_n(d->dead, DNG_DWORDS(c), 8);
+                memset(d->dead + DNG_DWORDS(d->cap), 0, (size_t)(DNG_DWORDS(c) - DNG_DWORDS(d->cap)) * 8);
+            }}
+            d->cap = c;
+        }}
+    }}
+    if ((uint64_t)d->used >= UINT32_MAX) dng_panic_oom();
+    d->keys[d->used] = key; d->vals[d->used] = val; d->used++; d->len++;
+    if (d->len * 2 <= d->icap) {{ dng_dslot_{k}(d, d->used - 1); return; }}
+    int64_t icap = d->icap ? d->icap * 2 : 8;
+    if (d->used != d->len) dng_dcompact_{k}(d);
+    dng_dreindex_{k}(d, icap);
+}}",
             self.drop_stmt(&kt, "key"),
             self.drop_stmt(&vt, "d->vals[i]")
         );
-        // shortcut: remove compacts the entry arrays and rebuilds the index (O(n)) to keep
-        // insertion order without tombstones; switch to tombstones if remove-heavy code is slow.
         let _ = writeln!(
             o,
-            "static bool dng_dremove_{k}({c}* d, {kc} key, {vc}* out) {{ int64_t i = dng_dfind_{k}(d, key); if (i < 0) return false; *out = d->vals[i]; {} memmove(d->keys + i, d->keys + i + 1, (size_t)(d->len - i - 1) * sizeof({kc})); memmove(d->vals + i, d->vals + i + 1, (size_t)(d->len - i - 1) * sizeof({vc})); d->len--; dng_dreindex_{k}(d, d->icap); return true; }}",
+            "static bool dng_dremove_{k}({c}* d, {kc} key, {vc}* out) {{
+    int64_t i = dng_dfind_{k}(d, key);
+    if (i < 0) return false;
+    uint64_t m = (uint64_t)d->icap - 1;
+    int shift = 64 - __builtin_ctzll((uint64_t)d->icap);
+    uint64_t hole = {} >> shift;
+    while ((uint32_t)d->idx[hole] != (uint32_t)(i + 1)) hole = (hole + 1) & m;
+    for (uint64_t h = (hole + 1) & m; d->idx[h] != 0; h = (h + 1) & m) {{
+        int64_t e = (int64_t)(uint32_t)d->idx[h] - 1;
+        uint64_t home = {} >> shift;
+        if (((h - home) & m) >= ((h - hole) & m)) {{ d->idx[hole] = d->idx[h]; hole = h; }}
+    }}
+    d->idx[hole] = 0;
+    *out = d->vals[i];
+    {}
+    d->len--;
+    if (i == d->used - 1) d->used--;
+    else {{
+        if (!d->dead) {{
+            d->dead = (uint64_t*)dng_realloc_n(NULL, DNG_DWORDS(d->cap), 8);
+            memset(d->dead, 0, (size_t)DNG_DWORDS(d->cap) * 8);
+        }}
+        d->dead[i >> 6] |= UINT64_C(1) << (i & 63);
+    }}
+    while (d->used > 0 && DNG_DDEAD(d, d->used - 1)) {{ d->used--; d->dead[d->used >> 6] &= ~(UINT64_C(1) << (d->used & 63)); }}
+    if (d->used - d->len > 32 && d->used - d->len > d->len) dng_dcompact_{k}(d);
+    return true;
+}}",
+            hash("key"),
+            hash("d->keys[e]"),
             self.drop_stmt(&kt, "d->keys[i]")
         );
         let miss = "khóa không tồn tại: ";
@@ -1547,10 +1623,10 @@ static PyObject* dng_pyout_$K(const $C* v) {
             miss.len(),
             self.fmt_stmt(&kt, "key", "&sb")
         );
-        let drop_loop = drop_loop.replace("v->", "d->");
+        let drop_loop = drop_loop.replace("v->", "d->").replace("(v,", "(d,");
         let _ = writeln!(
             o,
-            "static void dng_clear_{k}({c}* d) {{ {drop_loop}d->len = 0; if (d->icap > 0) memset(d->idx, 0, (size_t)d->icap * sizeof(int64_t)); }}"
+            "static void dng_clear_{k}({c}* d) {{ {drop_loop}d->len = d->used = 0; dng_free(d->dead); d->dead = NULL; if (d->icap > 0) memset(d->idx, 0, (size_t)d->icap * sizeof(int64_t)); }}"
         );
     }
 
@@ -2808,7 +2884,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 let cl = self.clone_val(&et, &format!("{d}->{field}[{i}]"));
                 let _ = write!(
                     pre,
-                    "dng_{lk} {r} = {{0}}; for (int64_t {i} = 0; {i} < {d}->len; {i}++) dng_push_{lk}(&{r}, {cl}); "
+                    "dng_{lk} {r} = {{0}}; for (int64_t {i} = 0; {i} < {d}->used; {i}++) if (!DNG_DDEAD({d}, {i})) dng_push_{lk}(&{r}, {cl}); "
                 );
                 r
             }

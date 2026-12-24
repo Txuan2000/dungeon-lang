@@ -828,19 +828,73 @@ static void* dng_realloc_n(void* p, int64_t n, size_t elsz) {
     if (n < 0 || (uint64_t)n > (uint64_t)PTRDIFF_MAX / (elsz ? elsz : 1)) dng_panic_oom();
     return dng_realloc(p, (size_t)n * elsz);
 }
-/* shortcut: fixed-seed hashes keep output reproducible but are open to HashDoS with adversarial
-   keys; add a per-process random seed if untrusted input is hashed at scale. */
-static inline uint64_t dng_hash_u64(uint64_t x) { /* splitmix64 finalizer */
-    x += UINT64_C(0x9E3779B97F4A7C15);
-    x = (x ^ (x >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
-    x = (x ^ (x >> 27)) * UINT64_C(0x94D049BB133111EB);
-    return x ^ (x >> 31);
+#if defined(__linux__)
+#include <sys/random.h>
+#elif defined(__wasi__)
+#include <wasi/api.h>
+#endif
+#define DNG_DWORDS(n) (((n) + 63) >> 6)
+#define DNG_DDEAD(d, i) ((d)->dead && ((d)->dead[(i) >> 6] >> ((i) & 63) & 1))
+static uint64_t dng_hash_k0;
+static uint64_t dng_hash_k1;
+static int dng_hash_ready;
+static DNG_COLD void dng_hash_seed(void) {
+    int none = 0;
+    if (!__atomic_compare_exchange_n(&dng_hash_ready, &none, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(&dng_hash_ready, __ATOMIC_ACQUIRE) != 2) {}
+        return;
+    }
+    uint64_t k[2] = { 0, 0 };
+#if defined(_WIN32)
+    extern int __cdecl rand_s(unsigned int*);
+    unsigned int w[4] = { 0 };
+    for (int i = 0; i < 4; i++) (void)rand_s(&w[i]);
+    memcpy(k, w, sizeof k);
+#elif defined(__linux__)
+    while (getrandom(k, sizeof k, 0) < 0 && errno == EINTR) {}
+#elif defined(__APPLE__)
+    arc4random_buf(k, sizeof k);
+#elif defined(__wasi__)
+    (void)!__wasi_random_get((uint8_t*)k, sizeof k);
+#endif
+    if ((k[0] | k[1]) == 0) {
+        k[0] = (uint64_t)(uintptr_t)&none ^ (uint64_t)time(NULL) * UINT64_C(0x9E3779B97F4A7C15);
+        k[1] = (uint64_t)(uintptr_t)&dng_hash_ready * UINT64_C(0xBF58476D1CE4E5B9) ^ (uint64_t)clock();
+    }
+    dng_hash_k0 = k[0];
+    dng_hash_k1 = k[1] | 1;
+    __atomic_store_n(&dng_hash_ready, 2, __ATOMIC_RELEASE);
 }
-static inline uint64_t dng_hash_int(uint64_t x) { return x * UINT64_C(0x9E3779B97F4A7C15); } /* dict index = the high bits (top-bit linear probing; middle bits clustered badly), tag = the low 32 bits */
-static uint64_t dng_hash_str(dng_str s) { /* FNV-1a, then mixed so low bits are usable */
-    uint64_t h = UINT64_C(0xCBF29CE484222325);
-    for (int64_t i = 0; i < s.len; i++) { h ^= (unsigned char)s.ptr[i]; h *= UINT64_C(0x100000001B3); }
-    return dng_hash_u64(h);
+static inline void dng_hash_init(void) {
+    if (__atomic_load_n(&dng_hash_ready, __ATOMIC_ACQUIRE) != 2) dng_hash_seed();
+}
+static inline uint64_t dng_hash_int(uint64_t x) {
+    unsigned __int128 p = (unsigned __int128)(x ^ dng_hash_k0) * dng_hash_k1;
+    return (uint64_t)p ^ (uint64_t)(p >> 64);
+}
+#define DNG_ROTL(x, b) (((x) << (b)) | ((x) >> (64 - (b))))
+#define DNG_SIP_ROUND do { \
+    v0 += v1; v1 = DNG_ROTL(v1, 13); v1 ^= v0; v0 = DNG_ROTL(v0, 32); \
+    v2 += v3; v3 = DNG_ROTL(v3, 16); v3 ^= v2; \
+    v0 += v3; v3 = DNG_ROTL(v3, 21); v3 ^= v0; \
+    v2 += v1; v1 = DNG_ROTL(v1, 17); v1 ^= v2; v2 = DNG_ROTL(v2, 32); \
+} while (0)
+static uint64_t dng_siphash13(const unsigned char* p, int64_t n, uint64_t k0, uint64_t k1) {
+    uint64_t v0 = k0 ^ UINT64_C(0x736f6d6570736575), v1 = k1 ^ UINT64_C(0x646f72616e646f6d);
+    uint64_t v2 = k0 ^ UINT64_C(0x6c7967656e657261), v3 = k1 ^ UINT64_C(0x7465646279746573);
+    uint64_t last = (uint64_t)n << 56, m;
+    for (; n >= 8; p += 8, n -= 8) {
+        memcpy(&m, p, 8);
+        v3 ^= m; DNG_SIP_ROUND; v0 ^= m;
+    }
+    for (int64_t i = 0; i < n; i++) last |= (uint64_t)p[i] << (8 * i);
+    v3 ^= last; DNG_SIP_ROUND; v0 ^= last;
+    v2 ^= 0xff;
+    DNG_SIP_ROUND; DNG_SIP_ROUND; DNG_SIP_ROUND;
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+static uint64_t dng_hash_str(dng_str s) {
+    return dng_siphash13((const unsigned char*)s.ptr, s.len, dng_hash_k0, dng_hash_k1);
 }
 
 /* ---------------------------------------------------------------- format specs */

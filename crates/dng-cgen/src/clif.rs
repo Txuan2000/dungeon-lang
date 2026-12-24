@@ -164,7 +164,7 @@ impl<'a> Layouts<'a> {
             Ty::Float(FloatTy::F32) => (4, 4),
             Ty::Float(FloatTy::F64) => (8, 8),
             Ty::Str | Ty::List(_) => (24, 8),
-            Ty::Dict(..) => (48, 8),
+            Ty::Dict(..) => (64, 8),
             Ty::Ref(_)
             | Ty::Ptr(_)
             | Ty::CFn(..)
@@ -357,7 +357,7 @@ impl Gen<'_> {
             );
         }
         for (_, _, key) in &self.dicts {
-            sa(format!("sizeof(dng_{key}) == 48"), key);
+            sa(format!("sizeof(dng_{key}) == 64"), key);
         }
         for (e, n, key) in self.arrays.clone() {
             if !lay.laid_out(&e) {
