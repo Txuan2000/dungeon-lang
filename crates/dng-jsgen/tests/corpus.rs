@@ -115,6 +115,10 @@ fn panic_corpus() {
             .find_map(|l| l.strip_prefix("# expect-panic:"))
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
+        if let Some(why) = src.lines().find_map(|l| l.strip_prefix("# native-only: ")) {
+            skipped.push(format!("{name} ({why})"));
+            continue;
+        }
         match build(&p) {
             Err(e) => failed.push(format!("{name}: {e}")),
             Ok(Built::Skip(why)) => skipped.push(format!("{name} ({why})")),
