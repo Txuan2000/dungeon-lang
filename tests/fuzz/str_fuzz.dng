@@ -1,0 +1,138 @@
+# S19 fuzz driver: string methods over random UTF-8 text. Only valid calls are made (slice at char boundaries, ...), so any
+# panic or failed check is a bug. usage: str_fuzz <seed> [iters]. Prints "ok <seed>" or "FAIL <seed>: ..." (exit 1).
+import std.math
+import std.os
+import std.random
+
+fn arg(i: int, default: int) -> int:
+    let a = os.args()
+    if i < a.len():
+        match a[i].parse_int():
+            Some(v) => return v
+            None => return default
+    return default
+
+fn nop():
+    return
+
+fn die(seed: int, msg: str):
+    print(f"FAIL {seed}: {msg}")
+    os.exit(1)
+
+fn rand_str(rng: inout random.Rng, max_len: int) -> str:
+    let pieces = ["a", "b", "Z", "0", "7", " ", "\t", "\n", "é", "Ä", "ß", "中", "😀", "ж", ".", "-", "+", "e", "E", "x", "\"", "\\", "ÿ", "\r"]
+    var s = ""
+    for i in range(rng.next_int(0, max_len)):
+        s += pieces[rng.next_int(0, pieces.len() - 1)]
+    return s
+
+fn rand_float(rng: inout random.Rng) -> float:
+    var x = (rng.next_float() - 0.5) * 2000.0
+    let k = rng.next_int(-12, 12)
+    for i in range(math.max(k, -k)):
+        if k > 0:
+            x = x * 10.0
+        else:
+            x = x / 10.0
+    return x
+
+fn one(seed: int):
+    var rng = random.rng(seed)
+    let s = rand_str(rng, 40)
+    let cs = s.chars()
+    # utf-8 length and boundary-aligned slices
+    var offs: list[int] = [0]
+    var pos = 0
+    for c in cs:
+        let n = c.to_int()
+        if n < 128:
+            pos += 1
+        elif n < 2048:
+            pos += 2
+        elif n < 65536:
+            pos += 3
+        else:
+            pos += 4
+        offs.push(pos)
+    if pos != s.len():
+        die(seed, f"len {s.len()} != {pos} for {s}")
+    let a = rng.next_int(0, cs.len())
+    let b = rng.next_int(a, cs.len())
+    if s.slice(0, offs[a]) + s.slice(offs[a], s.len()) != s:
+        die(seed, "slice halves")
+    let mid = s.slice(offs[a], offs[b])
+    if mid.chars().len() != b - a:
+        die(seed, "slice char count")
+    if s.slice(0, s.len()) != s:
+        die(seed, "full slice")
+    # find / contains / replace / split
+    if mid.len() > 0:
+        match s.find(mid):
+            Some(i) =>
+                if i > offs[a] or s.slice(i, i + mid.len()) != mid:
+                    die(seed, f"find {i} vs {offs[a]}")
+            None => die(seed, "find missed a substring")
+        if not s.contains(mid):
+            die(seed, "contains")
+        if s.replace(mid, mid) != s:
+            die(seed, "replace identity")
+        if s.split(mid).join(mid) != s:
+            die(seed, "split/join")
+        let r = s.replace(mid, "<>")
+        if r.len() > s.len() * 2 + 2:
+            die(seed, "replace grew too much")
+    if not s.starts_with(s.slice(0, offs[a])) or not s.ends_with(s.slice(offs[b], s.len())):
+        die(seed, "starts_with/ends_with")
+    for line in s.lines():
+        if line.contains("\n"):
+            die(seed, "line has newline")
+    for w in s.split_whitespace():
+        if w.len() == 0 or w.contains(" ") or w.contains("\t") or w.contains("\n"):
+            die(seed, "split_whitespace piece")
+    let t = s.trim()
+    if t.trim() != t:
+        die(seed, "trim idempotent")
+    if s.to_upper().chars().len() != cs.len() or s.to_lower().chars().len() != cs.len():
+        die(seed, "case changed char count")
+    if s.to_upper().to_lower().to_upper() != s.to_upper():
+        die(seed, "case not stable")
+    # pad / repeat
+    let width = rng.next_int(-3, 60)
+    let pl = s.pad_left(width, '*')
+    let pr = s.pad_right(width, '*')
+    let want = math.max(width, cs.len())
+    if pl.chars().len() != want or pr.chars().len() != want or not pl.ends_with(s) or not pr.starts_with(s):
+        die(seed, f"pad width {width}")
+    let rn = rng.next_int(0, 5)
+    if s.repeat(rn).len() != s.len() * rn:
+        die(seed, "repeat")
+    # parse_int / parse_float: garbage must not crash, canonical text must round-trip
+    var junk = s.parse_int()
+    var junk2 = s.parse_float()
+    var big = rng.next_int(-1000000000, 1000000000) * rng.next_int(-1000000000, 1000000000)
+    match f"{big}".parse_int():
+        Some(v) =>
+            if v != big:
+                die(seed, f"parse_int {big} -> {v}")
+        None => die(seed, f"parse_int rejected {big}")
+    for lit in ["9223372036854775807", "-9223372036854775808", "+5", "-0"]:
+        match lit.parse_int():
+            Some(v) => junk = Some(v)
+            None => die(seed, f"parse_int rejected {lit}")
+    for lit in ["9223372036854775808", "-9223372036854775809", "99999999999999999999999", "", "-", "+", "0x10", "1 ", " 1", "١"]:
+        match lit.parse_int():
+            Some(v) => die(seed, f"parse_int accepted {lit}")
+            None => nop()
+    let x = rand_float(rng)
+    match f"{x}".parse_float():
+        Some(y) =>
+            if y != x:
+                die(seed, f"parse_float {x} -> {y}")
+        None => die(seed, f"parse_float rejected {x}")
+
+fn main():
+    let seed0 = arg(0, 1)
+    let iters = arg(1, 300)
+    for i in range(iters):
+        one(seed0 + i)
+    print(f"ok {seed0}")
