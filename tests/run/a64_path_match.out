@@ -1,0 +1,15 @@
+true false true true true
+false true true false
+ false
+. false
+.. false
+/ false
+// false
+C:\ false
+C:/ false
+a/.. false
+a/. false
+a\..\ false
+a true
+a/b/ true
+C:\x true

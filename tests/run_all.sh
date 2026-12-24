@@ -314,7 +314,7 @@ elif ! command -v node >/dev/null; then
 else
     while IFS= read -r file; do
         matches_filter "$file" || continue
-        if [ -n "$exe" ] && [ "$file" = tests/run/81_std_fs.dg ]; then
+        if [ -n "$exe" ] && [[ "$file" = tests/run/81_std_fs.dg || "$file" = tests/run/a64_fs_tree.dg ]]; then
             spawn echo "SKIP wasm $file (node on Windows cannot list directories)"
             continue
         fi

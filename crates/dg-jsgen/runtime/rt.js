@@ -658,6 +658,19 @@ function x_dg_fs_write_text(path, text, append, err) {
   } catch (e) { return fs_fail(err, path, e); }
   return 0n;
 }
+function x_dg_fs_write_bytes(path, data, append, err) {
+  try {
+    fsm().writeFileSync(path, Uint8Array.from(data.o[data.k]), { flag: append ? "a" : "w" });
+  } catch (e) { return fs_fail(err, path, e); }
+  return 0n;
+}
+function x_dg_fs_is_link(path) {
+  try { return fsm().lstatSync(path).isSymbolicLink() ? 1n : 0n; } catch (e) { return 0n; }
+}
+function x_dg_fs_remove_all(path, err) {
+  try { fsm().rmSync(path.replace(/(?<=[^\/\\])[\/\\]+$/, ""), { recursive: true }); } catch (e) { return fs_fail(err, path, e); }
+  return 0n;
+}
 function x_dg_fs_exists(path) {
   try { fsm().statSync(path); return 1n; } catch (e) { return 0n; }
 }

@@ -1,5 +1,7 @@
 ## Đọc và ghi file văn bản, duyệt thư mục. Lỗi trả về dưới dạng `fs.Error`.
 
+import std.path
+
 ## Lỗi file: `NotFound(đường dẫn)` khi không tồn tại, `Io("đường dẫn: lý do")` cho lỗi khác.
 enum Error:
     NotFound(str)
@@ -36,6 +38,15 @@ fn create_dir_all_raw(path: str, err: inout str) -> int
 
 @extern("dg_fs_remove")
 fn remove_raw(path: str, err: inout str) -> int
+
+@extern("dg_fs_write_bytes")
+fn write_bytes_raw(path: str, data: inout list[u8], append: int, err: inout str) -> int
+
+@extern("dg_fs_is_link")
+fn is_link_raw(path: str) -> int
+
+@extern("dg_fs_remove_all")
+fn remove_all_raw(path: str, err: inout str) -> int
 
 @extern("dg_fs_rename")
 fn rename_raw(from: str, to: str, err: inout str) -> int
@@ -100,6 +111,28 @@ fn exists(path: str) -> bool:
 fn is_dir(path: str) -> bool:
     return is_dir_raw(path) != 0
 
+## `true` nếu `path` là liên kết (symlink, junction của Windows), dù nơi nó trỏ tới có tồn tại hay không.
+fn is_link(path: str) -> bool:
+    return is_link_raw(path) != 0
+
+## Ghi (đè) `data` vào file.
+fn write_bytes(path: str, data: list[u8]) -> Result[bool, Error]:
+    var msg = ""
+    var copy = data
+    let code = write_bytes_raw(path, copy, 0, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)
+
+## Thêm `data` vào cuối file, tạo file nếu chưa có.
+fn append_bytes(path: str, data: list[u8]) -> Result[bool, Error]:
+    var msg = ""
+    var copy = data
+    let code = write_bytes_raw(path, copy, 1, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)
+
 ## Tên các mục (không phải đường dẫn) sắp theo byte, bỏ `.` và `..`.
 fn list_dir(path: str) -> Result[list[str], Error]:
     var names: list[str] = []
@@ -123,6 +156,72 @@ fn remove(path: str) -> Result[bool, Error]:
     let code = remove_raw(path, msg)
     if code != 0:
         return Err(to_error(code, msg))
+    return Ok(true)
+
+## @internal
+fn can_remove_all(p: str) -> bool:
+    let name = path.file_name(p)
+    return name != "" and name != "." and name != ".."
+
+## Xóa file, hoặc thư mục cùng mọi thứ bên trong. Liên kết tới nơi khác thì chỉ xóa liên kết, không đụng nơi nó trỏ tới, kể cả khi có
+## chương trình khác tráo thư mục thành liên kết trong lúc xóa. Từ chối thư mục gốc, `.` và `..`.
+fn remove_all(p: str) -> Result[bool, Error]:
+    if not can_remove_all(p):
+        return Err(Io(p + ": từ chối xóa cả thư mục này"))
+    var msg = ""
+    let code = remove_all_raw(p, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(true)
+
+## Mọi file trong `dir` và các thư mục con, dạng đường dẫn bắt đầu bằng `dir`, theo thứ tự tên. Không đi vào liên kết.
+fn walk(dir: str) -> Result[list[str], Error]:
+    var out: list[str] = []
+    walk_into(dir, out)?
+    return Ok(out)
+
+## @internal
+fn walk_into(dir: str, out: inout list[str]) -> Result[bool, Error]:
+    for name in list_dir(dir)?:
+        let p = path.join(dir, name)
+        if is_dir(p) and not is_link(p):
+            walk_into(p, out)?
+        else:
+            out.push(p)
+    return Ok(true)
+
+## Đường dẫn khớp mẫu, theo thứ tự tên: `*`, `?`, `[a-z]`, `[!a-z]` trong một tên; `**` là không hay nhiều thư mục (không đi vào liên kết).
+## Tên bắt đầu bằng `.` chỉ khớp khi đoạn mẫu cũng bắt đầu bằng `.`. Ví dụ `fs.glob("src/**/*.dg")`.
+fn glob(pattern: str) -> Result[list[str], Error]:
+    var out: list[str] = []
+    var parts = pattern.replace("\\", "/").split("/")
+    if parts[parts.len() - 1] == "**":
+        parts.push("*")
+    glob_into("", parts, 0, out)?
+    return Ok(out)
+
+## @internal
+fn glob_into(base: str, parts: list[str], i: int, out: inout list[str]) -> Result[bool, Error]:
+    if i == parts.len():
+        if exists(base) or is_link(base):
+            out.push(base)
+        return Ok(true)
+    let part = parts[i]
+    if part == "**":
+        glob_into(base, parts, i + 1, out)?
+    elif not path.has_wildcard(part):
+        let next = "/" if base == "" and part == "" and i == 0 else (base if part == "" else path.join(base, part))
+        return glob_into(next, parts, i + 1, out)
+    let dir = "." if base == "" else base
+    if not is_dir(dir):
+        return Ok(true)
+    for name in list_dir(dir)?:
+        let p = path.join(base, name)
+        if part == "**":
+            if not name.starts_with(".") and is_dir(p) and not is_link(p):
+                glob_into(p, parts, i, out)?
+        elif path.match_name(part, name) and (i + 1 == parts.len() or is_dir(p)):
+            glob_into(p, parts, i + 1, out)?
     return Ok(true)
 
 ## Đổi tên hoặc di chuyển; file đích đã có sẽ bị ghi đè.

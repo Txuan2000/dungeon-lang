@@ -121,3 +121,63 @@ fn with_extension(p: str, ext: str) -> str:
     if k < ec.len():
         out = out + "." + sub(ec, k, ec.len())
     return out
+
+## @internal
+fn has_wildcard(s: str) -> bool:
+    return s.contains("*") or s.contains("?") or s.contains("[")
+
+## `true` nếu một tên khớp mẫu gồm `*`, `?`, `[a-z]`, `[!a-z]` (phân biệt hoa thường). Muốn khớp chính `*` thì viết `[*]`.
+fn match_name(pattern: str, name: str) -> bool:
+    if name.starts_with(".") and not pattern.starts_with("."):
+        return false
+    let p = pattern.chars()
+    let s = name.chars()
+    var i = 0
+    var k = 0
+    var star = -1
+    var from = 0
+    while k < s.len():
+        var next = -1
+        if i < p.len() and p[i] == '*':
+            star = i
+            from = k
+            i += 1
+            continue
+        if i < p.len():
+            next = match_one(p, i, s[k])
+        if next >= 0:
+            i = next
+            k += 1
+        elif star >= 0:
+            from += 1
+            k = from
+            i = star + 1
+        else:
+            return false
+    while i < p.len() and p[i] == '*':
+        i += 1
+    return i == p.len()
+
+## Vị trí sau phần mẫu khớp `c`, hoặc -1.
+## @internal
+fn match_one(p: list[char], i: int, c: char) -> int:
+    if p[i] == '?':
+        return i + 1
+    if p[i] != '[':
+        return i + 1 if p[i] == c else -1
+    var j = i + 1
+    let negated = j < p.len() and p[j] == '!'
+    if negated:
+        j += 1
+    let first = j
+    var hit = false
+    while j < p.len() and (p[j] != ']' or j == first):
+        if j + 2 < p.len() and p[j + 1] == '-' and p[j + 2] != ']':
+            hit = hit or (p[j] <= c and c <= p[j + 2])
+            j += 3
+        else:
+            hit = hit or p[j] == c
+            j += 1
+    if j == p.len():
+        return i + 1 if c == '[' else -1
+    return j + 1 if hit != negated else -1

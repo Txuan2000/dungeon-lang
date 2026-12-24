@@ -1,0 +1,31 @@
+/a/b/c được
+/a/.an được
+/d [x] được
+/rỗng được
+/1.dg được
+/a/2.dg được
+/a/b/3.dg được
+/a/b/c/4.txt được
+/a/.an/5.dg được
+/a/.6.dg được
+/d [x]/7.dg được
+/a/é.dg được
+nối được
+258 255 8
+8 /1.dg /a/.6.dg /a/.an/5.dg /a/2.dg /a/b/3.dg /a/b/c/4.txt /a/é.dg /d [x]/7.dg
+/*.dg => /1.dg
+/**/*.dg => /1.dg /a/2.dg /a/é.dg /a/b/3.dg /d [x]/7.dg
+/a/** => /a/2.dg /a/b /a/é.dg /a/b/3.dg /a/b/c /a/b/c/4.txt
+/?/b/* => /a/b/3.dg /a/b/c
+/a/[!a-z2].dg => /a/é.dg
+/d [[]x]/* => /d [x]/7.dg
+/a/.* => /a/.6.dg /a/.an
+/none/* => 
+/a/b => /a/b
+/*/ => /a /d [x] /rỗng
+/a/**/c/4.txt => /a/b/c/4.txt
+false false
+file được
+file lần hai không thấy
+cây được
+false

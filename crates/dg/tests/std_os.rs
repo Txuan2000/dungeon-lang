@@ -221,3 +221,76 @@ fn io_flush_unblocks_stdio_pipe() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(windows)]
+fn link_dir(target: &Path, link: &Path) {
+    let o = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(link.to_string_lossy().replace('/', "\\"))
+        .arg(target.to_string_lossy().replace('/', "\\"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[test]
+fn remove_all_never_follows_a_link() {
+    let dir = temp("rmall");
+    std::fs::write(
+        dir.join("rm.dg"),
+        r#"
+import std.fs
+
+fn main():
+    for p in ["tree", "top/", "top"]:
+        match fs.walk(p):
+            Ok(ps) => print(p, fs.is_link("tree/link"), ps.len())
+            Err(_) => print(p, "không liệt kê được")
+        match fs.remove_all(p):
+            Ok(_) => print("xóa", fs.exists(p))
+            Err(fs.Error.NotFound(_)) => print("không thấy")
+            Err(fs.Error.Io(m)) => print(m)
+"#,
+    )
+    .unwrap();
+    for b in ["clif", "c"] {
+        let work = dir.join(b);
+        let keep = work.join("outside/keep.txt");
+        std::fs::create_dir_all(work.join("outside")).unwrap();
+        std::fs::write(&keep, "keep").unwrap();
+        std::fs::create_dir_all(work.join("tree/in")).unwrap();
+        let mut deep = work.join("tree").canonicalize().unwrap();
+        for _ in 0..12 {
+            deep.push("a-directory-with-a-long-name");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("f.txt"), "x").unwrap();
+        link_dir(&work.join("outside"), &work.join("tree/link"));
+        link_dir(&work.join("outside"), &work.join("tree/in/link"));
+        link_dir(&work.join("outside"), &work.join("top"));
+        let exe = work.join(format!("rm{}", std::env::consts::EXE_SUFFIX));
+        let o = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["build", "--backend", b, "-o"])
+            .arg(&exe)
+            .arg(dir.join("rm.dg"))
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new(&exe).current_dir(&work).output().unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n");
+        assert!(keep.is_file(), "{b}: followed a link\n{out}");
+        assert!(!work.join("tree").exists(), "{b}: {out}");
+        assert!(!work.join("top").exists(), "{b}: {out}");
+        assert!(
+            out.ends_with("top không liệt kê được\nkhông thấy\n"),
+            "{b}: {out}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

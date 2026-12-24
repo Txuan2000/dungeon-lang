@@ -2466,7 +2466,7 @@ static int64_t dg_fs_fail(dg_str path, int e, dg_str* err) {
     dg_pc* pc = dg_pc_new(path); \
     if (!pc) return dg_fs_fail(path, EINVAL, err)
 
-static int64_t dg_fs_write_text(dg_str path, dg_str text, int64_t append, dg_str* err) {
+static int64_t dg_fs_put(dg_str path, const void* data, int64_t len, int64_t append, dg_str* err) {
     DG_PC_OR_FAIL(pc, path, err);
     errno = 0;
 #ifdef _WIN32
@@ -2478,10 +2478,11 @@ static int64_t dg_fs_write_text(dg_str path, dg_str text, int64_t append, dg_str
     dg_free(pc);
     if (!f) return dg_fs_fail(path, e0 ? e0 : EIO, err);
     errno = 0;
-    bool bad = text.len > 0 && fwrite(text.ptr, 1, (size_t)text.len, f) != (size_t)text.len;
+    bool bad = len > 0 && fwrite(data, 1, (size_t)len, f) != (size_t)len;
     if (fclose(f) != 0) bad = true;
     return bad ? dg_fs_fail(path, errno ? errno : EIO, err) : 0;
 }
+static int64_t dg_fs_write_text(dg_str path, dg_str text, int64_t append, dg_str* err) { return dg_fs_put(path, text.ptr, text.len, append, err); }
 static int64_t dg_fs_exists(dg_str path) {
     dg_pc* pc = dg_pc_new(path);
     if (!pc) return 0;
@@ -2557,6 +2558,10 @@ static int64_t dg_fs_read_bytes(dg_str path, void* out, dg_str* err) {
     e = errno;
     fclose(f);
     return bad ? dg_fs_fail(path, e ? e : EIO, err) : 0;
+}
+static int64_t dg_fs_write_bytes(dg_str path, void* data, int64_t append, dg_str* err) {
+    const dg_u8s* l = (const dg_u8s*)data;
+    return dg_fs_put(path, l->data, l->len, append, err);
 }
 static int dg_name_cmp(const void* a, const void* b) {
     const dg_str* x = (const dg_str*)a;
@@ -2661,6 +2666,132 @@ __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t*, const wchar_t*, 
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
 #define DG_MoveFileExW MoveFileExW
 #define DG_GetLastError GetLastError
+#endif
+#ifdef _WIN32
+#ifndef DG_WINDOWS_H
+__declspec(dllimport) void* __stdcall FindFirstFileW(const wchar_t*, void*);
+__declspec(dllimport) int __stdcall FindNextFileW(void*, void*);
+__declspec(dllimport) int __stdcall FindClose(void*);
+__declspec(dllimport) void* __stdcall CreateFileW(const wchar_t*, unsigned long, unsigned long, void*, unsigned long, unsigned long, void*);
+__declspec(dllimport) int __stdcall CloseHandle(void*);
+__declspec(dllimport) int __stdcall GetFileInformationByHandle(void*, void*);
+__declspec(dllimport) int __stdcall RemoveDirectoryW(const wchar_t*);
+__declspec(dllimport) int __stdcall DeleteFileW(const wchar_t*);
+__declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t*, unsigned long, wchar_t*, wchar_t**);
+#endif
+typedef struct { uint32_t attributes, times[6], size[2], tag, reserved; wchar_t name[260], short_name[14]; } dg_find;
+_Static_assert(sizeof(dg_find) == 592, "WIN32_FIND_DATAW");
+#define DG_BAD_HANDLE ((void*)(intptr_t)-1)
+static bool dg_find_is_link(const dg_find* f) { return (f->attributes & 0x400) && (f->tag & 0x20000000); /* a name surrogate: symlink or junction */ }
+static int dg_win_errno(void) {
+    unsigned long e = GetLastError();
+    return e == 2 || e == 3 ? ENOENT : e == 5 ? EACCES : e == 32 ? EBUSY : e == 145 ? ENOTEMPTY : e == 267 ? ENOTDIR : EIO;
+}
+static int64_t dg_fs_is_link(dg_str path) {
+    dg_pc* pc = dg_pc_new(path);
+    if (!pc) return 0;
+    dg_find f;
+    void* h = wcspbrk(pc, L"*?") ? DG_BAD_HANDLE : FindFirstFileW(pc, (void*)&f);
+    dg_free(pc);
+    if (h == DG_BAD_HANDLE) return 0;
+    FindClose(h);
+    return dg_find_is_link(&f);
+}
+/* The open handle denies FILE_SHARE_DELETE, so nobody can swap the directory for a link while its content is removed. */
+static int dg_fs_rm_dir(const wchar_t* p) {
+    void* h = CreateFileW(p, 0x81 /* LIST_DIRECTORY | READ_ATTRIBUTES */, 3 /* SHARE_READ | SHARE_WRITE */, NULL, 3 /* OPEN_EXISTING */, 0x02200000 /* BACKUP_SEMANTICS | OPEN_REPARSE_POINT */, NULL);
+    if (h == DG_BAD_HANDLE) return dg_win_errno();
+    uint32_t info[13];
+    int e = GetFileInformationByHandle(h, (void*)info) ? 0 : dg_win_errno();
+    if (!e && !(info[0] & 0x10)) e = ENOTDIR;
+    if (!e && !(info[0] & 0x400)) {
+        size_t n = wcslen(p);
+        wchar_t* child = (wchar_t*)dg_alloc((n + 262) * sizeof(wchar_t));
+        memcpy(child, p, n * sizeof(wchar_t));
+        child[n] = L'\\';
+        child[n + 1] = L'*';
+        child[n + 2] = 0;
+        dg_find* f = (dg_find*)dg_alloc(sizeof *f);
+        void* it = FindFirstFileW(child, (void*)f);
+        if (it == DG_BAD_HANDLE) e = dg_win_errno();
+        else {
+            do {
+                if (!wcscmp(f->name, L".") || !wcscmp(f->name, L"..")) continue;
+                wcscpy(child + n + 1, f->name);
+                if (!(f->attributes & 0x10)) e = DeleteFileW(child) ? 0 : dg_win_errno();
+                else e = dg_find_is_link(f) ? (RemoveDirectoryW(child) ? 0 : dg_win_errno()) : dg_fs_rm_dir(child);
+            } while (!e && FindNextFileW(it, (void*)f));
+            FindClose(it);
+        }
+        dg_free(f);
+        dg_free(child);
+    }
+    CloseHandle(h);
+    if (e) return e;
+    return RemoveDirectoryW(p) ? 0 : dg_win_errno();
+}
+static int64_t dg_fs_remove_all(dg_str path, dg_str* err) {
+    DG_PC_OR_FAIL(pc, path, err);
+    unsigned long cap = GetFullPathNameW(pc, 0, NULL, NULL);
+    wchar_t* full = (wchar_t*)dg_alloc(((size_t)cap + 8) * sizeof(wchar_t));
+    unsigned long n = cap ? GetFullPathNameW(pc, cap, full + 7, NULL) : 0;
+    dg_free(pc);
+    int e = n > 0 && n < cap ? 0 : EINVAL;
+    if (!e) {
+        wchar_t* p = full + 7;
+        while (n > 3 && p[n - 1] == L'\\') p[--n] = 0;
+        if (wcsncmp(p, L"\\\\?\\", 4) && wcsncmp(p, L"\\\\.\\", 4)) {
+            if (p[0] == L'\\' && p[1] == L'\\') { p -= 6; memcpy(p, L"\\\\?\\UNC", 7 * sizeof(wchar_t)); }
+            else { p -= 4; memcpy(p, L"\\\\?\\", 4 * sizeof(wchar_t)); }
+        }
+        e = dg_fs_rm_dir(p);
+        if (e == ENOTDIR) e = DeleteFileW(p) ? 0 : dg_win_errno();
+    }
+    dg_free(full);
+    return e ? dg_fs_fail(path, e, err) : 0;
+}
+#else
+#include <fcntl.h>
+static int64_t dg_fs_is_link(dg_str path) {
+    dg_pc* pc = dg_pc_new(path);
+    if (!pc) return 0;
+    struct stat st;
+    int64_t r = lstat(pc, &st) == 0 && S_ISLNK(st.st_mode);
+    dg_free(pc);
+    return r;
+}
+static int dg_fs_rm_at(int at, const char* name) {
+    int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        int e = errno;
+        if (e != ENOTDIR && e != ELOOP) return e;
+        return unlinkat(at, name, 0) == 0 ? 0 : errno;
+    }
+    DIR* d = fdopendir(fd);
+    if (!d) { int e = errno; close(fd); return e; }
+    int e = 0, removed = 1;
+    while (!e && removed) {
+        removed = 0;
+        struct dirent* de;
+        while (!e && (de = readdir(d)) != NULL) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            e = dg_fs_rm_at(fd, de->d_name);
+            removed = 1;
+        }
+        rewinddir(d);
+    }
+    closedir(d);
+    if (e) return e;
+    return unlinkat(at, name, AT_REMOVEDIR) == 0 ? 0 : errno;
+}
+static int64_t dg_fs_remove_all(dg_str path, dg_str* err) {
+    DG_PC_OR_FAIL(pc, path, err);
+    size_t n = strlen(pc);
+    while (n > 1 && pc[n - 1] == '/') pc[--n] = 0;
+    int e = dg_fs_rm_at(AT_FDCWD, pc);
+    dg_free(pc);
+    return e ? dg_fs_fail(path, e, err) : 0;
+}
 #endif
 static int64_t dg_fs_rename(dg_str from, dg_str to, dg_str* err) {
     dg_pc* a = dg_pc_new(from);
