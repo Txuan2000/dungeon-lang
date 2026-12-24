@@ -56,7 +56,8 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgl1 libgl1-mesa-dri libx11-6 libxcursor1 libxi6 libxinerama1 libxrandr2
+          sudo apt-get install -y xvfb xorg-dev libgl1-mesa-dev libgl1-mesa-dri
+          (cd examples/raylib_game && ../../target/debug/dg build --target linux-x64-gnu)
           DG_TEST_GUI=1 xvfb-run -a -s '-screen 0 1280x720x24' cargo test -p dg --test milestones -- --nocapture | tee gui.log
           ! grep -q '^SKIP raylib' gui.log
 
@@ -72,7 +73,7 @@ jobs:
           - name: dg-unit
             run: cargo test -p dg --bin dg
           - name: dg-integration
-            run: cargo test -p dg --test '*'
+            run: cargo build -p dg && (cd examples/raylib_game && ../../target/debug/dg build) && cargo test -p dg --test '*'
           - name: other-crates
             run: cargo test --workspace --exclude dg
           - name: run_all
