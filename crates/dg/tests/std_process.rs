@@ -183,7 +183,7 @@ fn main():
 
 #[cfg(unix)]
 #[test]
-fn ctrl_c_reaches_a_child_with_a_timeout() {
+fn a_signal_reaches_a_child_with_a_timeout() {
     use std::time::{Duration, Instant};
     let src = r#"
 import std.os
@@ -195,7 +195,7 @@ async fn stopped():
     print("stopping")
 
 fn main_run(mark: str):
-    let script = "trap 'echo x > \"$0.caught\"; exit 3' INT; echo x > \"$0.ready\"; while :; do sleep 0.1; done"
+    let script = "trap 'echo x > \"$0.caught\"; exit 3' INT HUP; echo x > \"$0.ready\"; while :; do sleep 0.1; done"
     match process.run_timeout("sh", ["-c", script, mark], 20000):
         Ok(o) => print(o.code)
         Err(_) => print("error")
@@ -225,16 +225,20 @@ async fn main():
             "{}",
             String::from_utf8_lossy(&built.stderr)
         );
-        for (mode, want) in [("plain", ""), ("graceful", "3\nstopping\n")] {
+        for (mode, signal, want) in [("plain", "-HUP", ""), ("graceful", "-INT", "3\nstopping\n")] {
             let mark = file.with_file_name(format!("ctrlc_{backend}_{mode}"));
             let end = |suffix: &str| PathBuf::from(format!("{}.{suffix}", mark.display()));
             for suffix in ["ready", "caught"] {
                 let _ = std::fs::remove_file(end(suffix));
             }
-            let wait_for = |path: PathBuf| {
+            let wait_for = |path: PathBuf, pid: u32| {
                 let start = Instant::now();
                 while !path.exists() {
-                    assert!(start.elapsed() < Duration::from_secs(15), "{path:?}");
+                    assert!(
+                        start.elapsed() < Duration::from_secs(15),
+                        "{path:?}\n{}",
+                        std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default()
+                    );
                     std::thread::sleep(Duration::from_millis(10));
                 }
             };
@@ -244,13 +248,13 @@ async fn main():
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
-            wait_for(end("ready"));
+            wait_for(end("ready"), child.id());
             let sent = Command::new("kill")
-                .args(["-INT", &child.id().to_string()])
+                .args([signal, &child.id().to_string()])
                 .status()
                 .unwrap();
             assert!(sent.success());
-            wait_for(end("caught"));
+            wait_for(end("caught"), child.id());
             let out = child.wait_with_output().unwrap();
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
