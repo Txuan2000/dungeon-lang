@@ -145,12 +145,9 @@ fn tokenize(src: &str) -> Vec<Line> {
                 continue;
             }
             b' ' | b'\t' | b'\r' => {
+                at_start &= b[i] != b'\r';
                 if at_start {
-                    width += match b[i] {
-                        b' ' => 1,
-                        b'\t' => 4,
-                        _ => 0,
-                    };
+                    width += if b[i] == b'\t' { 4 } else { 1 };
                 }
                 i += 1;
                 continue;

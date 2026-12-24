@@ -1,0 +1,26 @@
+# expect-panic: bế tắc: các thread giữ `Arc` này và chờ `Arc` kia theo vòng
+import std.thread
+
+fn hold_then_take(cells: list[Arc[int]], turns: thread.Receiver[int], ready: Arc[int]):
+    let i = turns.recv()
+    cells[i].update(fn(x: inout int):
+        ready.update(fn(n: inout int):
+            n += 1
+        )
+        while ready.get() < cells.len():
+            x += 1
+        cells[(i + 1) % cells.len()].update(fn(y: inout int):
+            y += 1
+        )
+    )
+
+fn main():
+    let cells = [arc(0), arc(0), arc(0)]
+    let ready = arc(0)
+    let (tx, turns) = thread.channel[int]()
+    for i in range(3):
+        tx.send(i)
+    thread.scope(fn(s):
+        for i in range(3):
+            s.spawn(fn(): hold_then_take(cells, turns, ready))
+    )

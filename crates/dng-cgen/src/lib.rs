@@ -1046,8 +1046,17 @@ static PyObject* dng_pyout_$K(const $C* v) {
             Ty::JoinHandle(_) => "jh".into(),
             Ty::Sender(_) => "tx".into(),
             Ty::Receiver(_) => "rx".into(),
-            Ty::Rc(_, false) => "rc".into(),
-            Ty::Rc(_, true) => "arc".into(),
+            Ty::Rc(e, atomic) => {
+                let nests = self.drops_rc(e, &mut vec![]);
+                match (atomic, nests) {
+                    (false, false) => "rc",
+                    (false, true) => "rcn",
+                    (true, false) => "arc",
+                    (true, true) => "arcn",
+                }
+                .into()
+            }
+            Ty::Weak(_) => "weak".into(),
             Ty::Clo(..) => "clo".into(),
             Ty::Bool => "bool".into(),
             Ty::Char => "char".into(),
@@ -1077,6 +1086,9 @@ static PyObject* dng_pyout_$K(const $C* v) {
         ) {
             self.threads = true;
         }
+        if let Ty::Weak(r) = t {
+            return self.cty(r);
+        }
         self.arcs |= matches!(t, Ty::Rc(_, true));
         match t {
             Ty::Array(..) => format!("dng_{}", self.array_key(t)),
@@ -1086,7 +1098,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
             Ty::Scope => "dng_scope*".into(),
             Ty::JoinHandle(_) => "dng_thread*".into(),
             Ty::Sender(_) | Ty::Receiver(_) => "dng_chan*".into(),
-            Ty::Rc(..) => "dng_rc*".into(),
+            Ty::Rc(..) | Ty::Weak(_) => "dng_rc*".into(),
             Ty::Unit | Ty::Never => "void".into(),
             Ty::Bool => "bool".into(),
             Ty::Char => "uint32_t".into(),
@@ -1106,6 +1118,31 @@ static PyObject* dng_pyout_$K(const $C* v) {
         t.is_copy()
             || matches!(t, Ty::JoinHandle(_))
             || matches!(t, Ty::Adt(id) if self.p.types[*id].c_name.is_some())
+    }
+
+    fn drops_rc(&self, t: &Ty, seen: &mut Vec<TypeId>) -> bool {
+        match t {
+            Ty::Rc(..) | Ty::Clo(..) => true,
+            Ty::List(e) | Ty::Array(e, _) | Ty::Sender(e) | Ty::Receiver(e) => {
+                self.drops_rc(e, seen)
+            }
+            Ty::Dict(k, v) => self.drops_rc(k, seen) || self.drops_rc(v, seen),
+            Ty::Adt(id) => {
+                if seen.contains(id) {
+                    return false;
+                }
+                seen.push(*id);
+                match &self.p.types[*id].kind {
+                    TypeDefKind::Struct { fields, .. } => {
+                        fields.iter().any(|(_, t)| self.drops_rc(t, seen))
+                    }
+                    TypeDefKind::Enum { variants } => variants
+                        .iter()
+                        .any(|(_, ts)| ts.iter().any(|t| self.drops_rc(t, seen))),
+                }
+            }
+            _ => false,
+        }
     }
 
     /// C member name of struct field `n` of ADT `id`.
@@ -2526,6 +2563,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 }
             }
             RcPtrEq => format!("({} == {})", v(self, 0), v(self, 1)),
+            RcDowngrade => format!("dng_rc_downgrade({})", v(self, 0)),
             ChannelNew => {
                 let Ty::Adt(tup) = ret else {
                     panic!("dng-cgen: channel result {ret:?}")
@@ -2561,12 +2599,17 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 );
                 tmp
             }
-            ChannelTryRecv => {
+            ChannelTryRecv | RcUpgrade => {
                 let Ty::Adt(opt) = ret else {
-                    panic!("dng-cgen: try_recv result {ret:?}")
+                    panic!("dng-cgen: {b:?} result {ret:?}")
                 };
                 let TypeDefKind::Enum { variants } = &self.p.types[*opt].kind else {
-                    panic!("dng-cgen: try_recv result {ret:?}")
+                    panic!("dng-cgen: {b:?} result {ret:?}")
+                };
+                let take = if matches!(b, RcUpgrade) {
+                    "dng_rc_upgrade"
+                } else {
+                    "dng_chan_try_recv"
                 };
                 let t = variants[0].1[0].clone();
                 let (r, x) = (self.fresh(), self.fresh());
@@ -2575,7 +2618,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 let none = self.variant(*opt, 1, &[]);
                 let _ = write!(
                     pre,
-                    "{tc} {x} = {z}; {c} {r} = dng_chan_try_recv({}, &{x}) ? {some} : {none}; ",
+                    "{tc} {x} = {z}; {c} {r} = {take}({}, &{x}) ? {some} : {none}; ",
                     v(self, 0)
                 );
                 r

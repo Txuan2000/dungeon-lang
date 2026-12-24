@@ -41,7 +41,7 @@ Biến phải được gán trước khi dùng. Không có biến chưa khởi t
 | Tập hợp | `list[T]`, `dict[K, V]`, tuple `(A, B)` |
 | Lựa chọn | `Option[T]` = `Some(x)` / `None` |
 | Lỗi | `Result[T, E]` = `Ok(x)` / `Err(e)` |
-| Chia sẻ | `Rc[T]`, `Arc[T]` (luôn tường minh) |
+| Chia sẻ | `Rc[T]`, `Arc[T]` (luôn tường minh); liên kết ngược: `Weak[Rc[T]]`, `Weak[Arc[T]]` |
 | FFI | `ptr[T]` — chỉ dereference trong `unsafe:` |
 
 Generic dùng ngoặc vuông: `list[int]`, `fn max[T: Ord](a: T, b: T) -> T:`.

@@ -92,6 +92,7 @@ impl<'g> ProgB<'g> {
             Ty::Sender(e) => ir::Ty::Sender(Box::new(self.ir_ty(e))),
             Ty::Receiver(e) => ir::Ty::Receiver(Box::new(self.ir_ty(e))),
             Ty::Rc(e, a) => ir::Ty::Rc(Box::new(self.ir_ty(e)), *a),
+            Ty::Weak(e) => ir::Ty::Weak(Box::new(self.ir_ty(e))),
             // a future is a channel receiver; a unit result travels as a `u8` 0
             Ty::Task(e) => ir::Ty::Receiver(Box::new(match **e {
                 Ty::Unit => ir::Ty::Int(ir::IntTy::U8),
@@ -2358,7 +2359,9 @@ impl<'a, 'g> Lx<'a, 'g> {
                 | B::ChannelRecv
                 | B::ChannelTryRecv
                 | B::RcGet
-                | B::RcSet),
+                | B::RcSet
+                | B::RcDowngrade
+                | B::RcUpgrade),
             ) => {
                 let rv = self.expr(recv);
                 let mut ops = vec![self.borrow(rv, rty)];

@@ -1043,9 +1043,11 @@ static void dng_range_check(int64_t a, int64_t b, int64_t n, const char* L) {
 typedef SRWLOCK dng_mutex;
 typedef CONDITION_VARIABLE dng_cond;
 typedef HANDLE dng_os_thread;
+#define DNG_MUTEX_INIT SRWLOCK_INIT
 static void dng_mutex_init(dng_mutex* m) { InitializeSRWLock(m); }
 static void dng_mutex_destroy(dng_mutex* m) { (void)m; }
 static void dng_lock(dng_mutex* m) { AcquireSRWLockExclusive(m); }
+static bool dng_trylock(dng_mutex* m) { return TryAcquireSRWLockExclusive(m) != 0; }
 static void dng_unlock(dng_mutex* m) { ReleaseSRWLockExclusive(m); }
 static void dng_cond_init(dng_cond* c) { InitializeConditionVariable(c); }
 static void dng_cond_destroy(dng_cond* c) { (void)c; }
@@ -1056,9 +1058,11 @@ static void dng_cond_broadcast(dng_cond* c) { WakeAllConditionVariable(c); }
 typedef pthread_mutex_t dng_mutex;
 typedef pthread_cond_t dng_cond;
 typedef pthread_t dng_os_thread;
+#define DNG_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
 static void dng_mutex_init(dng_mutex* m) { pthread_mutex_init(m, NULL); }
 static void dng_mutex_destroy(dng_mutex* m) { pthread_mutex_destroy(m); }
 static void dng_lock(dng_mutex* m) { pthread_mutex_lock(m); }
+static bool dng_trylock(dng_mutex* m) { return pthread_mutex_trylock(m) == 0; }
 static void dng_unlock(dng_mutex* m) { pthread_mutex_unlock(m); }
 static void dng_cond_init(dng_cond* c) { pthread_cond_init(c, NULL); }
 static void dng_cond_destroy(dng_cond* c) { pthread_cond_destroy(c); }
@@ -1605,34 +1609,72 @@ static void dng_run_loop(dng_chan* rx) {
 }
 #endif /* DNG_THREADS */
 
-/* ---------------------------------------------------------------- Rc[T] / Arc[T] */
+/* ---------------------------------------------------------------- Rc[T] / Arc[T] / Weak */
 
 typedef struct dng_rc {
     int64_t refs;
+    int64_t weaks;
     void (*drop)(void*);
     int busy;
+    bool atomic;
     void* owner;
 #ifdef DNG_THREADS
     dng_mutex m;
 #endif
 } dng_rc;
-static _Thread_local char dng_rc_tid;
 #define DNG_RC_HDR ((sizeof(dng_rc) + 15) & ~(size_t)15)
 static inline void* dng_rc_val(dng_rc* c) { return (char*)c + DNG_RC_HDR; }
 static dng_rc* dng_rc_new(size_t elsz, void (*drop)(void*), const void* v, bool atomic) {
     dng_rc* c = (dng_rc*)dng_alloc(DNG_RC_HDR + elsz);
     c->refs = 1;
+    c->weaks = 1;
     c->drop = drop;
     c->busy = 0;
+    c->atomic = atomic;
     c->owner = NULL;
 #ifdef DNG_THREADS
     if (atomic) dng_mutex_init(&c->m);
-#else
-    (void)atomic;
 #endif
     if (elsz) memcpy(dng_rc_val(c), v, elsz);
     return c;
 }
+#ifdef DNG_THREADS
+typedef struct dng_rc_wait {
+    const void* thread;
+    dng_rc* cell;
+    struct dng_rc_wait* next;
+} dng_rc_wait;
+static _Thread_local int dng_rc_held;
+static dng_mutex dng_rc_waits_m = DNG_MUTEX_INIT;
+static dng_rc_wait* dng_rc_waits;
+static bool dng_rc_would_deadlock(dng_rc* c) {
+    const void* owner = __atomic_load_n(&c->owner, __ATOMIC_ACQUIRE);
+    dng_rc_wait* w = dng_rc_waits;
+    while (owner && w) {
+        if (w->thread != owner) { w = w->next; continue; }
+        owner = __atomic_load_n(&w->cell->owner, __ATOMIC_ACQUIRE);
+        if (owner == (void*)&dng_rc_held) return true;
+        w = dng_rc_waits;
+    }
+    return false;
+}
+static DNG_COLD void dng_rc_lock_nested(dng_rc* c) {
+    dng_lock(&dng_rc_waits_m);
+    if (dng_rc_would_deadlock(c)) {
+        dng_unlock(&dng_rc_waits_m);
+        dng_panic_cstr("bế tắc: các thread giữ `Arc` này và chờ `Arc` kia theo vòng; `update` lồng nhau phải theo cùng một thứ tự");
+    }
+    dng_rc_wait self = { &dng_rc_held, c, dng_rc_waits };
+    dng_rc_waits = &self;
+    dng_unlock(&dng_rc_waits_m);
+    dng_lock(&c->m);
+    dng_lock(&dng_rc_waits_m);
+    dng_rc_wait** p = &dng_rc_waits;
+    while (*p != &self) p = &(*p)->next;
+    *p = self.next;
+    dng_unlock(&dng_rc_waits_m);
+}
+#endif
 static void dng_rc_enter(dng_rc* c, bool atomic) {
 #ifdef DNG_THREADS
     if (!atomic) {
@@ -1642,10 +1684,12 @@ static void dng_rc_enter(dng_rc* c, bool atomic) {
 #ifdef DNG_THREADS
         return;
     }
-    if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) == (void*)&dng_rc_tid)
+    if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) == (void*)&dng_rc_held)
         dng_panic_cstr("Arc đang được cập nhật");
-    dng_lock(&c->m);
-    __atomic_store_n(&c->owner, (void*)&dng_rc_tid, __ATOMIC_RELEASE);
+    if (dng_rc_held == 0) dng_lock(&c->m);
+    else if (!dng_trylock(&c->m)) dng_rc_lock_nested(c);
+    dng_rc_held++;
+    __atomic_store_n(&c->owner, (void*)&dng_rc_held, __ATOMIC_RELEASE);
 #endif
 }
 static void dng_rc_leave(dng_rc* c, bool atomic) {
@@ -1653,6 +1697,7 @@ static void dng_rc_leave(dng_rc* c, bool atomic) {
     if (atomic) {
         __atomic_store_n(&c->owner, NULL, __ATOMIC_RELEASE);
         dng_unlock(&c->m);
+        dng_rc_held--;
         return;
     }
 #else
@@ -1660,21 +1705,66 @@ static void dng_rc_leave(dng_rc* c, bool atomic) {
 #endif
     c->busy = 0;
 }
-static void dng_rc_release(dng_rc* c, bool atomic) {
-    int64_t n = atomic ? DNG_ATOMIC_ADD(&c->refs, -1) : --c->refs;
-    if (n != 0) return;
-    if (c->drop) c->drop(dng_rc_val(c));
+static inline void dng_rc_release_weak(dng_rc* c, bool atomic) {
+    if ((atomic ? DNG_ATOMIC_ADD(&c->weaks, -1) : --c->weaks) != 0) return;
 #ifdef DNG_THREADS
     if (atomic) dng_mutex_destroy(&c->m);
 #endif
     dng_free(c);
 }
-static void dng_drop_rc(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, false); }
-static void dng_drop_arc(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, true); }
+static _Thread_local dng_rc* dng_rc_dead;
+static _Thread_local bool dng_rc_draining;
+static void dng_rc_drain(dng_rc* c) {
+    c->owner = dng_rc_dead;
+    dng_rc_dead = c;
+    if (dng_rc_draining) return;
+    dng_rc_draining = true;
+    while ((c = dng_rc_dead)) {
+        dng_rc_dead = (dng_rc*)c->owner;
+        c->drop(dng_rc_val(c));
+        dng_rc_release_weak(c, c->atomic);
+    }
+    dng_rc_draining = false;
+}
+static inline void dng_rc_release(dng_rc* c, bool atomic, bool nests) {
+    int64_t n = atomic ? DNG_ATOMIC_ADD(&c->refs, -1) : --c->refs;
+    if (n != 0) return;
+    if (nests) { dng_rc_drain(c); return; }
+    if (c->drop) c->drop(dng_rc_val(c));
+    dng_rc_release_weak(c, atomic);
+}
+static dng_rc* dng_rc_downgrade(dng_rc* c) {
+    if (c->atomic) DNG_ATOMIC_ADD(&c->weaks, 1); else c->weaks++;
+    return c;
+}
+static bool dng_rc_upgrade(dng_rc* c, dng_rc** out) {
+    if (!c->atomic) {
+        if (c->refs == 0) return false;
+        c->refs++;
+    } else {
+        int64_t n = __atomic_load_n(&c->refs, __ATOMIC_ACQUIRE);
+        do {
+            if (n == 0) return false;
+        } while (!__atomic_compare_exchange_n(&c->refs, &n, n + 1, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    }
+    *out = c;
+    return true;
+}
+static void dng_drop_rc(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, false, false); }
+static void dng_drop_rcn(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, false, true); }
+static void dng_drop_arc(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, true, false); }
+static void dng_drop_arcn(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release(c, true, true); }
+static void dng_drop_weak(dng_rc** p) { dng_rc* c = *p; *p = NULL; if (c) dng_rc_release_weak(c, c->atomic); }
 static dng_rc* dng_clone_rc(dng_rc* const* p) { dng_rc* c = *p; if (c) c->refs++; return c; }
 static dng_rc* dng_clone_arc(dng_rc* const* p) { dng_rc* c = *p; if (c) DNG_ATOMIC_ADD(&c->refs, 1); return c; }
+#define dng_clone_rcn dng_clone_rc
+#define dng_clone_arcn dng_clone_arc
+static dng_rc* dng_clone_weak(dng_rc* const* p) { return *p ? dng_rc_downgrade(*p) : NULL; }
 static void dng_fmt_rc(dng_sb* sb, dng_rc* const* v) { (void)v; dng_sb_lit(sb, "Rc", 2); }
 static void dng_fmt_arc(dng_sb* sb, dng_rc* const* v) { (void)v; dng_sb_lit(sb, "Arc", 3); }
+#define dng_fmt_rcn dng_fmt_rc
+#define dng_fmt_arcn dng_fmt_arc
+static void dng_fmt_weak(dng_sb* sb, dng_rc* const* v) { (void)v; dng_sb_lit(sb, "Weak", 4); }
 
 /* ---------------------------------------------------------------- std.random / std.crypto */
 

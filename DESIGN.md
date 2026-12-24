@@ -621,8 +621,17 @@ nằm trong `unsafe:` như giai đoạn 3.
 - Closure được lưu lại cũng không bắt được các handle đó: trước 23/12/2026 closure bắt `JoinHandle` trả ra khỏi
   `thread.scope` đọc bộ nhớ đã giải phóng.
 - Không in, không so `==`, không làm khóa dict. JS: ô thường, GC thu hồi.
-- Giới hạn: chu trình `Rc` rò bộ nhớ (chưa có `Weak`); hai thread `update` hai `Arc` lồng nhau ngược thứ tự thì treo; hủy
-  chuỗi `Rc` quá dài thì panic tràn ngăn xếp. Cả ba đều không phải UB.
+- **`Weak[Rc[T]]` / `Weak[Arc[T]]` (24/12/2026):** `r.downgrade()` tạo tham chiếu yếu, không giữ giá trị sống; `w.upgrade()` trả
+  `Option[Rc[T]]`/`Option[Arc[T]]`, là `None` khi chủ mạnh cuối cùng đã bị hủy. Dùng cho liên kết ngược (con → cha) để không tạo
+  chu trình. **Ngoài `unsafe:` không gây UB vì**: `Weak` không có thao tác nào chạm giá trị ngoài `upgrade`; khối nhớ (header) chỉ
+  được trả khi hết cả chủ mạnh lẫn yếu; `upgrade` của `Arc` tăng bộ đếm bằng CAS và không bao giờ tăng từ 0. `Weak` là `Send` khi ô
+  nó trỏ tới là `Send`. Không có trên JS: GC không cho biết lúc nào giá trị bị hủy, nên là lỗi biên dịch thay vì chạy khác đi.
+- **Hủy chuỗi dài:** ô hết chủ được xếp vào danh sách của thread và hủy lần lượt, không đệ quy, nên độ dài chuỗi `Rc`/`Arc` không
+  tốn ngăn xếp.
+- **Bế tắc giữa các `Arc`:** thread đang giữ một `Arc` mà phải chờ `Arc` khác thì ghi lại việc chờ và dò vòng chờ; thấy vòng thì
+  panic thay vì treo. Thread không giữ `Arc` nào thì khóa thẳng, không tốn thêm khóa chung.
+- Giới hạn: chu trình toàn tham chiếu mạnh vẫn rò (dùng `Weak` cho một chiều); treo do chờ channel hoặc `join` trong `update` không
+  được phát hiện. Cả hai đều không phải UB.
 
 ### Giá trị con trỏ hàm C: `cfn(A, B) -> R` (16/12/2026)
 
