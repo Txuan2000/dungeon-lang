@@ -53,6 +53,7 @@ jobs:
       - shell: bash
         run: bash tests/run_all.sh target/debug/dg
       - name: Raylib game in a virtual display
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1 libgl1-mesa-dri libx11-6 libxcursor1 libxi6 libxinerama1 libxrandr2
