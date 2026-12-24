@@ -1,0 +1,11 @@
+# expect-error-line: 11
+# hint: chỉ chia sẻ dữ liệu thường giữa các thread
+import std.pool
+
+struct Conn:
+    id: int
+
+async fn main():
+    let seen = rc(0)
+    let p = pool.open(1, fn(): Conn(id=1), fn(c): print("đóng"))
+    print(await p.run(fn(c): seen.get()))

@@ -27,6 +27,8 @@
 - `process.run_timeout` trên Linux/macOS: Ctrl+C ở terminal tới được tiến trình con.
 - File tĩnh của `std.http` trả lời `Range` (một đoạn) và `If-Range`; `If-None-Match` nhận danh sách và thẻ yếu.
 - Lambda bất đồng bộ: `async fn(x): ...`, dùng `await` và `?` trong thân. Kiểu trả về ghi trên lambda (`fn(x) -> str: ..`) nay được kiểm, trước đây bị bỏ qua.
+- `std.pool`: nhóm kết nối dùng lại được (SQLite, thư viện C chặn), chạy trên thread nền mà không giữ các task khác; `examples/web_todo` dùng nó.
+- `rx.next()`: như `recv` nhưng trả `None` khi không còn ai gửi. `print` từ nhiều thread không còn trộn dòng.
 - `http.stream(..)`: response gửi dần (dữ liệu lớn, sự kiện từ máy chủ).
 - Nén thông điệp WebSocket (`ws.Options.compress`, tắt sẵn).
 - `fetch.websocket(..)`: WebSocket phía khách (`ws://`, `wss://`); subprotocol cho cả hai phía (`Options.protocols`, `Socket.protocol`).

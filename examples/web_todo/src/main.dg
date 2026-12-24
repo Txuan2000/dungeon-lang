@@ -1,7 +1,9 @@
 import api
 import db
+import std.fs
 import std.http
 import std.os
+import std.task
 
 fn setting(name: str, other: str) -> str:
     match os.env(name):
@@ -10,15 +12,15 @@ fn setting(name: str, other: str) -> str:
 
 async fn main():
     let addr = setting("TODO_ADDR", "127.0.0.1:8080")
-    match db.open(setting("TODO_DB", "todo.db")):
+    let data = db.connect(setting("TODO_DB", "todo.db"), 4)
+    let mine = data
+    match await api.setup(mine):
         Err(e) => print("không mở được dữ liệu:", e.text)
-        Ok(d) =>
-            match api.setup(d):
-                Err(e) => print("không tạo được bảng:", e.text)
-                Ok(_) =>
-                    print(f"mở http://{addr}")
-                    let e = await http.serve(addr, api.build(d, setting("TODO_WEB", "web")))
-                    print("dừng:", e.text())
+        Ok(_) =>
+            print(f"mở http://{addr}")
+            let e = await http.serve(addr, api.build(data, setting("TODO_WEB", "web")))
+            print("dừng:", e.text())
+    await data.close()
 
 async fn send(app: http.App, method: str, target: str, body: str) -> str:
     let r = await app.handle(http.request(method, target, [("Content-Type", "application/json")], body))
@@ -26,17 +28,16 @@ async fn send(app: http.App, method: str, target: str, body: str) -> str:
         Some(t) => return f"{r.status} {t}"
         None => return f"{r.status} ?"
 
-fn fresh() -> http.App:
-    match db.open(":memory:"):
+async fn fresh() -> http.App:
+    let data = db.connect(":memory:", 1)
+    let mine = data
+    match await api.setup(mine):
         Err(e) => panic(e.text)
-        Ok(d) =>
-            match api.setup(d):
-                Err(e) => panic(e.text)
-                Ok(_) => return api.build(d, "web")
+        Ok(_) => return api.build(data, "web")
 
 @test
 async fn them_sua_xoa():
-    let app = fresh()
+    let app = await fresh()
     let a = app
     assert_eq(await send(a, "GET", "/api/todos", ""), "200 []")
     let b = app
@@ -52,7 +53,7 @@ async fn them_sua_xoa():
 
 @test
 async fn dau_vao_sai():
-    let app = fresh()
+    let app = await fresh()
     for (method, target, body, status) in [
         ("POST", "/api/todos", "{", "400"),
         ("POST", "/api/todos", "{}", "422"),
@@ -75,14 +76,42 @@ async fn dau_vao_sai():
 
 @test
 async fn loi_co_so_du_lieu():
-    match db.open(":memory:"):
+    for path in [":memory:", "khong/co/thu/muc.db"]:
+        let empty = db.connect(path, 1)
+        assert_eq(await send(api.build(empty, "web"), "GET", "/api/todos", ""), "500 {\"loi\":\"không đọc ghi được dữ liệu\"}")
+
+@test
+async fn nhieu_ket_noi():
+    let path = "test-pool.db"
+    for end in ["", "-wal", "-shm"]:
+        let gone = fs.remove(path + end)
+    let data = db.connect(path, 4)
+    let mine = data
+    match await api.setup(mine):
         Err(e) => panic(e.text)
-        Ok(d) => assert_eq(await send(api.build(d, "web"), "GET", "/api/todos", ""), "500 {\"loi\":\"không đọc ghi được dữ liệu\"}")
+        Ok(_) => pass
+    let app = api.build(data, "web")
+    var waiting: list[task.Task[str]] = []
+    for i in range(40):
+        let same = app
+        waiting.push(send(same, "POST", "/api/todos", f"{{\"title\":\"việc {i}\"}}"))
+    for w in waiting:
+        assert_eq((await w).slice(0, 3), "201")
+    match await data.query("SELECT count(*) FROM todo", []):
+        Ok(rows) => assert(rows[0][0] == db.Cell.Int(40))
+        Err(e) => panic(e.text)
+    await data.close()
+    for end in ["", "-wal", "-shm"]:
+        let gone = fs.remove(path + end)
+
+@test
+async fn mo_that_bai():
     match db.open("khong/co/thu/muc.db"):
         Ok(_) => assert(false, "phải lỗi")
         Err(e) => assert_eq(e.code, 14)
 
 @test
 async fn trang_tinh():
-    let r = await fresh().handle(http.request("GET", "/", [], ""))
+    let app = await fresh()
+    let r = await app.handle(http.request("GET", "/", [], ""))
     assert_eq(r.status, 200)

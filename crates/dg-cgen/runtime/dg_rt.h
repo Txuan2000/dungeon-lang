@@ -1127,9 +1127,21 @@ static void dg_sb_pad(dg_sb* out, dg_sb* tmp, uint32_t fill, int align, bool zer
 
 /* ---------------------------------------------------------------- io */
 
+#ifdef _WIN32
+#define DG_LOCK_OUT() _lock_file(stdout)
+#define DG_UNLOCK_OUT() _unlock_file(stdout)
+#elif defined(__wasm__)
+#define DG_LOCK_OUT() ((void)0)
+#define DG_UNLOCK_OUT() ((void)0)
+#else
+#define DG_LOCK_OUT() flockfile(stdout)
+#define DG_UNLOCK_OUT() funlockfile(stdout)
+#endif
 static void dg_print_str(dg_str s) {
+    DG_LOCK_OUT();
     if (s.len > 0) fwrite(s.ptr, 1, (size_t)s.len, stdout);
     fputc('\n', stdout);
+    DG_UNLOCK_OUT();
 }
 static _Noreturn void dg_panic_str(dg_str s, const char* L) { dg_panic_at(L, s.ptr, s.len); }
 
@@ -1568,6 +1580,14 @@ static void dg_chan_recv(dg_chan* c, void* out) {
     dg_chan_take(c, out);
     dg_unlock(&c->m);
 }
+static bool dg_chan_next(dg_chan* c, void* out) {
+    dg_lock(&c->m);
+    while (c->len == 0 && c->senders > 0) dg_cond_wait(&c->c, &c->m);
+    bool ok = c->len > 0;
+    if (ok) dg_chan_take(c, out);
+    dg_unlock(&c->m);
+    return ok;
+}
 static bool dg_chan_try_recv(dg_chan* c, void* out) {
     dg_lock(&c->m);
     bool ok = c->len > 0;
@@ -1677,7 +1697,6 @@ static void dg_task_wake(void* p) {
     if (dg_rq_tail) dg_rq_tail->next = t; else dg_rq_head = t;
     dg_rq_tail = t;
 }
-#define DG_JOB_THREADS 64
 typedef struct dg_job {
     dg_clo* clo;
     void (*run)(dg_clo*);
@@ -1689,7 +1708,7 @@ static dg_cond dg_job_cv = DG_COND_INIT;
 static dg_cond dg_job_end = DG_COND_INIT;
 static dg_task* dg_rhead;
 static dg_job *dg_job_head, *dg_job_tail;
-static int64_t dg_jobs, dg_jobs_queued, dg_job_threads, dg_job_idle;
+static int64_t dg_jobs, dg_jobs_queued, dg_job_threads, dg_job_idle, dg_job_limit = 64;
 static bool dg_wk_up;
 #ifdef _WIN32
 static HANDLE dg_wk_event;
@@ -1751,6 +1770,19 @@ static void dg_wake(void* p) {
     if (dg_wk_up) dg_wk_signal();
     dg_unlock(&dg_rmx);
 }
+static void dg_job_done(void) {
+    if (dg_jobs != 0) return;
+    dg_cond_broadcast(&dg_job_end);
+    dg_wk_signal();
+}
+static void dg_job_count(int64_t jobs, int64_t threads) {
+    dg_wk_init();
+    dg_lock(&dg_rmx);
+    dg_jobs += jobs;
+    dg_job_limit += threads;
+    dg_job_done();
+    dg_unlock(&dg_rmx);
+}
 static void dg_job_loop(void) {
     dg_in_thread = true;
     dg_lock(&dg_rmx);
@@ -1772,10 +1804,8 @@ static void dg_job_loop(void) {
         dg_drop_clo(&j->clo);
         dg_free(j);
         dg_lock(&dg_rmx);
-        if (--dg_jobs == 0) {
-            dg_cond_broadcast(&dg_job_end);
-            dg_wk_signal();
-        }
+        dg_jobs--;
+        dg_job_done();
     }
 }
 #ifdef __wasm__
@@ -1821,7 +1851,7 @@ static void dg_job_start(dg_clo* c, void (*run)(dg_clo*)) {
     dg_job_tail = j;
     dg_jobs++;
     dg_jobs_queued++;
-    bool grow = dg_jobs_queued > dg_job_idle && dg_job_threads < DG_JOB_THREADS;
+    bool grow = dg_jobs_queued > dg_job_idle && dg_job_threads < dg_job_limit;
     if (grow) dg_job_threads++;
     dg_cond_signal(&dg_job_cv);
     dg_unlock(&dg_rmx);

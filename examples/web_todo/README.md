@@ -46,5 +46,5 @@ App không có đăng nhập: muốn mở ra mạng thì đặt sau một revers
 - `src/api.dg`: route, middleware, kiểm dữ liệu vào.
 - `src/main.dg`: cấu hình, chạy server, test.
 
-Chỉ có một kết nối SQLite và mỗi câu lệnh chạy ngay trên thread của server: executor của Dungeon một thread, nên pool nhiều kết nối
-không cho thêm song song. Câu lệnh chậm giữ mọi request khác lại; giữ câu lệnh ngắn và có index.
+Có bốn kết nối SQLite (`std.pool`), mỗi kết nối trên một thread nền: câu lệnh chậm không giữ các request khác lại, và các câu đọc chạy song song.
+SQLite vẫn chỉ cho một câu ghi mỗi lúc; các câu ghi khác đợi tối đa 2 giây.

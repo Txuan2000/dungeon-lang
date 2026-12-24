@@ -1165,6 +1165,10 @@ impl<'a> Cx<'a> {
                 [Ty::Clo(ps, r)] if ps.is_empty() && **r == Ty::Unit => want_ret(Ty::Unit),
                 _ => Err(format!("{what}: expects one `Clo([], ())`")),
             },
+            JobCount => {
+                self.expect_args(&what, got, &[INT, INT])?;
+                want_ret(Ty::Unit)
+            }
             TaskWait | RunLoop => match got {
                 [Ty::Ref(r)] if matches!(**r, Ty::Receiver(_)) => want_ret(Ty::Unit),
                 _ => Err(format!("{what}: expects one `&Receiver[T]`")),
@@ -1225,7 +1229,7 @@ impl<'a> Cx<'a> {
                 },
                 _ => Err(format!("{what}: expects (&thread.Sender[T], T)")),
             },
-            ChannelRecv | ChannelTryRecv => {
+            ChannelRecv | ChannelTryRecv | ChannelNext => {
                 let t = match got {
                     [Ty::Ref(rx)] => match &**rx {
                         Ty::Receiver(t) => (**t).clone(),

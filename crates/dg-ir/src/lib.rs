@@ -378,6 +378,7 @@ pub enum Builtin {
     ChannelNew, // () -> (Sender[T], Receiver[T]) (ret Ty = that tuple Adt); unbounded FIFO
     ChannelSend, // (&Sender[T], owned v: T) -> unit
     ChannelRecv, // (&Receiver[T]) -> T; blocks until a value arrives
+    ChannelNext, // (&Receiver[T]) -> Option[T]; blocks, None once every sender is gone
     ChannelTryRecv, // (&Receiver[T]) -> Option[T]; never blocks
     RcNew,
     RcGet,
@@ -410,6 +411,7 @@ pub enum Builtin {
     Sleep,
     /// `(job: Clo([], ())) -> unit`: run `job` on a background thread; the event loop keeps turning.
     JobStart,
+    JobCount,
     /// `() -> bool`: the current task was cancelled (a sibling in its group panicked). The front end
     /// emits `if Cancelled() { <the drops of a `return`>; return }` right after every `Await` /
     /// `TaskGroup`; `asynclower` resumes a cancelled task past its suspension point without a value.

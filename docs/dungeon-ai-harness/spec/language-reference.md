@@ -212,7 +212,8 @@ let next = rx.try_recv()
 - `thread.scope(body)` chạy body, đợi mọi thread được `spawn` trong scope kết thúc rồi trả kết quả.
   `spawn` trả handle; `join()` đợi và lấy kết quả.
 - `thread.channel[T]()` tạo kênh FIFO không giới hạn; `send(v)` gửi và move giá trị,
-  `recv()` đợi dữ liệu, `try_recv()` trả `Option[T]` ngay lập tức.
+  `recv()` đợi dữ liệu, `try_recv()` trả `Option[T]` ngay lập tức,
+  `next()` đợi như `recv()` nhưng trả `None` khi mọi `Sender` đã bị hủy và kênh đã rỗng.
 - `Send`/`Sync` là tính chất ngầm. Kiểu có chúng trừ khi chứa `ptr[T]`, `ref struct`,
   `thread.Scope`, `thread.JoinHandle` hoặc kiểu `fn`. Dữ liệu qua thread và kiểu phần tử kênh
   phải thỏa `Send`/`Sync`. Biến lambda `spawn` bắt phải khai báo ngoài lời gọi `thread.scope(...)`;

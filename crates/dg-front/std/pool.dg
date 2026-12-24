@@ -1,0 +1,123 @@
+## Nhóm kết nối dùng lại được (cơ sở dữ liệu, thư viện C chặn): mỗi kết nối nằm yên trên một thread nền, task gửi việc vào và `await` kết quả.
+##
+##     import std.pool
+##
+##     let p = pool.open(4, fn(): db.open("app.db"), fn(d): d.close())
+##     let rows = await p.run(fn(d): d.query("SELECT 1", []))
+##     await p.close()
+
+import std.task
+import std.thread
+
+when os != "none" and os != "wasi":
+    ## @internal
+    struct Job[C]:
+        run: fn(C) + Send
+
+    ## Một nhóm thread nền, mỗi thread giữ một kết nối `C` riêng; xem `pool.open`.
+    struct Pool[C]:
+        ## @internal
+        jobs: thread.Sender[Option[Job[C]]]
+        ## @internal
+        stopped: thread.Receiver[bool]
+        ## @internal
+        size: int
+        ## @internal
+        closed: Rc[bool]
+
+    ## Mở `size` kết nối (1 đến 64), mỗi cái trên một thread riêng do `make` tạo ra, và dùng lại chúng cho mọi `run`. Kết nối không bao giờ sang thread khác,
+    ## nên `C` được phép giữ con trỏ C (SQLite, `libpq`...). `shut` chạy khi `close()` hoặc khi không còn ai giữ `Pool`.
+    fn open[C](size: int, make: owned fn() -> C + Send, shut: owned fn(C) + Send) -> Pool[C]:
+        check_size(size)
+        let (tx, rx) = thread.channel[Option[Job[C]]]()
+        let (gone, stopped) = thread.channel[bool]()
+        count_jobs(0, size)
+        for _ in range(size):
+            start_job(fn(): serve(rx, gone, make, shut))
+        return Pool(jobs=tx, stopped=stopped, size=size, closed=rc(false))
+
+    ## @internal
+    fn serve[C](jobs: thread.Receiver[Option[Job[C]]], gone: thread.Sender[bool], make: fn() -> C, shut: fn(C)):
+        count_jobs(-1, 0)
+        let c = make()
+        while true:
+            match jobs.next():
+                None =>
+                    shut(c)
+                    count_jobs(1, -1)
+                    return
+                Some(None) =>
+                    shut(c)
+                    count_jobs(0, -1)
+                    gone.send(true)
+                    return
+                Some(Some(job)) => job.run(c)
+            count_jobs(-1, 0)
+
+    impl Pool[C]:
+        ## Chạy `f` với một kết nối đang rảnh rồi trả kết quả; mọi kết nối đều bận thì xếp hàng. `f` chỉ bắt được giá trị `Send`.
+        fn run[R](self, f: owned fn(C) -> R + Send) -> task.Task[R]:
+            return pooled(self, f)
+
+        ## Đợi các việc đã xếp hàng chạy xong rồi đóng mọi kết nối. Gọi `run` sau đó thì panic.
+        fn close(self) -> task.Task[()]:
+            return shut_pool(self)
+
+    ## @internal
+    async fn pooled[C, R](p: Pool[C], f: owned fn(C) -> R + Send) -> R:
+        if p.closed.get():
+            panic("pool.Pool đã đóng")
+        let (tx, rx) = thread.channel[R]()
+        count_jobs(1, 0)
+        p.jobs.send(Some(Job(run=fn(c): tx.send(f(c)))))
+        return await rx.recv()
+
+    ## @internal
+    async fn shut_pool[C](p: Pool[C]):
+        if p.closed.replace(true):
+            return
+        count_jobs(p.size, 0)
+        for _ in range(p.size):
+            p.jobs.send(None)
+        for _ in range(p.size):
+            let done = await p.stopped.recv()
+
+when os == "none" or os == "wasi":
+    ## Một kết nối `C`; xem `pool.open`.
+    struct Pool[C]:
+        ## @internal
+        conn: C
+        ## @internal
+        shut: fn(C) + Send
+        ## @internal
+        closed: Rc[bool]
+
+    ## Đích này không có thread: chỉ mở một kết nối, và `run` chạy ngay tại chỗ.
+    fn open[C](size: int, make: owned fn() -> C + Send, shut: owned fn(C) + Send) -> Pool[C]:
+        check_size(size)
+        return Pool(conn=make(), shut=shut, closed=rc(false))
+
+    impl Pool[C]:
+        ## Chạy `f` với kết nối rồi trả kết quả.
+        fn run[R](self, f: owned fn(C) -> R + Send) -> task.Task[R]:
+            return pooled(self, f)
+
+        ## Đóng kết nối. Gọi `run` sau đó thì panic.
+        fn close(self) -> task.Task[()]:
+            return shut_pool(self)
+
+    ## @internal
+    async fn pooled[C, R](p: Pool[C], f: owned fn(C) -> R + Send) -> R:
+        if p.closed.get():
+            panic("pool.Pool đã đóng")
+        return f(p.conn)
+
+    ## @internal
+    async fn shut_pool[C](p: Pool[C]):
+        if not p.closed.replace(true):
+            p.shut(p.conn)
+
+## @internal
+fn check_size(size: int):
+    if size < 1 or size > 64:
+        panic(f"pool.open: cần từ 1 đến 64 kết nối, nhận {size}")

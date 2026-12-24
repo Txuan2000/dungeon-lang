@@ -77,6 +77,7 @@ const PATH_SRC: &str = include_str!("../std/path.dg");
 const TIME_SRC: &str = include_str!("../std/time.dg");
 const PROCESS_SRC: &str = include_str!("../std/process.dg");
 const GZIP_SRC: &str = include_str!("../std/gzip.dg");
+const POOL_SRC: &str = include_str!("../std/pool.dg");
 const CRYPTO_SRC: &str = include_str!("../std/crypto.dg");
 const JSON_SRC: &str = include_str!("../std/json.dg");
 const MATH_SRC: &str = include_str!("../std/math.dg");
@@ -102,6 +103,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "process" => Some(PROCESS_SRC),
         "crypto" => Some(CRYPTO_SRC),
         "gzip" => Some(GZIP_SRC),
+        "pool" => Some(POOL_SRC),
         "json" => Some(JSON_SRC),
         "math" => Some(MATH_SRC),
         "net" => Some(NET_SRC),
@@ -607,6 +609,7 @@ fn run_pipeline(
             }
         }
     }
+    let mut callers: Vec<Option<(usize, dg_ast::Span)>> = vec![None; order.len()];
     let mut tables = vec![];
     let mut i = 0;
     while i < order.len() {
@@ -617,6 +620,7 @@ fn run_pipeline(
             continue;
         }
         let mut reqs = vec![];
+        let before = diags.len();
         let (table, fn_hovers, fn_members) = check::check_fn(
             &g,
             f,
@@ -632,8 +636,10 @@ fn run_pipeline(
             push_hover(&mut hovers, &mut hover_spans, hover, main_file);
         }
         tables.push(table);
-        for r in reqs {
-            request(r, &mut ids, &mut order);
+        blame_caller(&mut diags, before, i, &callers, sm);
+        for (callee, targs, span) in reqs {
+            request((callee, targs), &mut ids, &mut order);
+            callers.resize(order.len(), Some((i, span)));
         }
         i += 1;
         if order.len() > 5000 {
@@ -737,6 +743,32 @@ fn find_cycle(
         }
     }
     stack.pop();
+}
+
+fn blame_caller(
+    diags: &mut Vec<Diag>,
+    from: usize,
+    instance: usize,
+    callers: &[Option<(usize, dg_ast::Span)>],
+    sm: &SourceMap,
+) {
+    let in_std = |span: dg_ast::Span| sm.get(span.file).name.starts_with("<std>/");
+    let mut at = callers[instance];
+    while let Some((caller, _)) = at.filter(|(_, span)| in_std(*span)) {
+        at = callers[caller];
+    }
+    let Some((_, span)) = at else { return };
+    let Some(first) = diags[from..]
+        .iter()
+        .position(|d| d.severity == Severity::Error && in_std(d.span))
+    else {
+        return;
+    };
+    let mut kept = diags.split_off(from).swap_remove(first);
+    kept.notes
+        .insert(0, (kept.span, "lỗi phát sinh ở đây trong std".into()));
+    kept.span = span;
+    diags.push(kept);
 }
 
 fn push_hover(

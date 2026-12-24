@@ -2457,6 +2457,13 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let it = self.pb.ir_ty(ty);
                 self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::Sleep, vec![ms], it))
             }
+            CallRes::JobCount => {
+                let ops = args.iter().map(|a| self.consume_expr(&a.value)).collect();
+                self.assign_temp(
+                    ty,
+                    Rvalue::Builtin(ir::Builtin::JobCount, ops, ir::Ty::Unit),
+                )
+            }
             CallRes::JobStart => {
                 let a = &args[0].value;
                 let op = if self.t.moves.contains(&a.id) {
@@ -2707,6 +2714,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 b @ (B::JoinWait
                 | B::ChannelSend
                 | B::ChannelRecv
+                | B::ChannelNext
                 | B::ChannelTryRecv
                 | B::RcGet
                 | B::RcSet

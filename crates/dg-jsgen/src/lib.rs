@@ -1315,8 +1315,8 @@ impl<'a> Gen<'a> {
                 self.fail(WEAK_JS.into());
                 "null".into()
             }
-            JobStart | ThreadScope | ScopeSpawn | JoinWait | ChannelNew | ChannelSend
-            | ChannelRecv | ChannelTryRecv => {
+            JobStart | JobCount | ThreadScope | ScopeSpawn | JoinWait | ChannelNew
+            | ChannelSend | ChannelRecv | ChannelNext | ChannelTryRecv => {
                 self.fail(format!(
                     "thread/kênh ({b:?}) không chạy được trên đích JavaScript"
                 ));

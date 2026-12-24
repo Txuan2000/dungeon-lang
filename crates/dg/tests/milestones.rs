@@ -244,7 +244,7 @@ fn web_todo_sample_passes_its_own_tests() {
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(
-        o.status.success() && out.contains("4 đạt, 0 lỗi"),
+        o.status.success() && out.contains("6 đạt, 0 lỗi"),
         "{out}\n{}",
         String::from_utf8_lossy(&o.stderr)
     );

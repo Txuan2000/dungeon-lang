@@ -2719,17 +2719,17 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 );
                 tmp
             }
-            ChannelTryRecv | RcUpgrade => {
+            ChannelTryRecv | ChannelNext | RcUpgrade => {
                 let Ty::Adt(opt) = ret else {
                     panic!("dg-cgen: {b:?} result {ret:?}")
                 };
                 let TypeDefKind::Enum { variants } = &self.p.types[*opt].kind else {
                     panic!("dg-cgen: {b:?} result {ret:?}")
                 };
-                let take = if matches!(b, RcUpgrade) {
-                    "dg_rc_upgrade"
-                } else {
-                    "dg_chan_try_recv"
+                let take = match b {
+                    RcUpgrade => "dg_rc_upgrade",
+                    ChannelNext => "dg_chan_next",
+                    _ => "dg_chan_try_recv",
                 };
                 let t = variants[0].1[0].clone();
                 let (r, x) = (self.fresh(), self.fresh());
@@ -2754,6 +2754,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 self.bt_site(),
                 v(self, 0)
             ),
+            JobCount => format!("dg_job_count({}, {})", v(self, 0), v(self, 1)),
             TaskWait => format!("({}dg_task_wait({}))", self.bt_site(), v(self, 0)),
             TaskYield => "dg_task_wake(dg_cur_task)".to_string(),
             Cancelled => "dg_task_cancelled()".to_string(),

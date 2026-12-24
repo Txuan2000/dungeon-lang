@@ -22,6 +22,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("random", include_str!("../../dg-front/std/random.dg")),
     ("crypto", include_str!("../../dg-front/std/crypto.dg")),
     ("gzip", include_str!("../../dg-front/std/gzip.dg")),
+    ("pool", include_str!("../../dg-front/std/pool.dg")),
     ("thread", include_str!("../../dg-front/std/thread.dg")),
     ("task", include_str!("../../dg-front/std/task.dg")),
     ("net", include_str!("../../dg-front/std/net.dg")),

@@ -1,4 +1,6 @@
 import std.bin
+import std.pool
+import std.task
 import c "sqlite3.h" as sq
 
 enum Cell:
@@ -104,3 +106,31 @@ impl Db:
             if not ok:
                 return Err(e)
             return Ok(rows)
+
+    @safe
+    fn close(self):
+        unsafe:
+            let code = sq.sqlite3_close(self.handle)
+
+struct Data:
+    links: pool.Pool[Result[Db, DbError]]
+
+fn connect(path: str, size: int) -> Data:
+    return Data(links=pool.open(size, fn(): open(path), fn(link): shut(link)))
+
+fn shut(link: Result[Db, DbError]):
+    match link:
+        Ok(d) => d.close()
+        Err(_) => pass
+
+fn ask(link: Result[Db, DbError], sql: str, args: list[Cell]) -> Result[list[list[Cell]], DbError]:
+    match link:
+        Ok(d) => return d.query(sql, args)
+        Err(e) => return Err(e)
+
+impl Data:
+    fn query(self, sql: str, args: list[Cell]) -> task.Task[Result[list[list[Cell]], DbError]]:
+        return self.links.run(fn(link): ask(link, sql, args))
+
+    fn close(self) -> task.Task[()]:
+        return self.links.close()

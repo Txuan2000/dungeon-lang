@@ -1864,6 +1864,10 @@ impl Globals {
             && !self.modules[m].user
     }
 
+    pub fn runs_jobs(&self, m: ModId) -> bool {
+        self.is_task(m) || (self.modules[m].name == "pool" && !self.modules[m].user)
+    }
+
     /// The std `thread` module: its items are known to the compiler (`std/thread.dg` is empty).
     pub fn is_thread(&self, m: ModId) -> bool {
         self.modules[m].name == "thread"

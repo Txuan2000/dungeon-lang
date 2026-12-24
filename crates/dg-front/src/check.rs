@@ -89,6 +89,7 @@ pub enum CallRes {
     /// `task.sleep_ms(n)`: a unit future
     Sleep,
     JobStart,
+    JobCount,
     /// `assert(cond)` / `assert(cond, msg)`
     Assert,
     /// `assert_eq(a, b)`
@@ -317,7 +318,7 @@ pub fn check_fn(
     f: FnId,
     targs: &[Ty],
     diags: &mut Vec<Diag>,
-    requests: &mut Vec<(FnId, Vec<Ty>)>,
+    requests: &mut Vec<(FnId, Vec<Ty>, Span)>,
     main_file: FileId,
     main_src: &str,
     collect_hovers: bool,
@@ -344,7 +345,7 @@ fn check_fn_in(
     f: FnId,
     targs: &[Ty],
     diags: &mut Vec<Diag>,
-    requests: &mut Vec<(FnId, Vec<Ty>)>,
+    requests: &mut Vec<(FnId, Vec<Ty>, Span)>,
     main_file: FileId,
     main_src: &str,
     collect_hovers: bool,
@@ -2972,10 +2973,17 @@ impl<'g> Cx<'g> {
         if let ExprKind::Name(n) = &callee.kind {
             if self.lookup_var(n).is_none() && self.g.lookup(self.module, n).is_none() {
                 match n.as_str() {
-                    "start_job" if self.g.is_task(self.module) => {
+                    "start_job" if self.g.runs_jobs(self.module) => {
                         let job = Ty::Clo(vec![], Box::new(Ty::Unit), true);
                         self.expect(&args[0].value, &job);
                         self.t.res.insert(e.id, Res::Call(CallRes::JobStart));
+                        return Ty::Unit;
+                    }
+                    "count_jobs" if self.g.runs_jobs(self.module) => {
+                        for a in args {
+                            self.expect(&a.value, &INT);
+                        }
+                        self.t.res.insert(e.id, Res::Call(CallRes::JobCount));
                         return Ty::Unit;
                     }
                     "assert" => {
@@ -5398,6 +5406,7 @@ impl<'g> Cx<'g> {
             }
             Ty::Receiver(t) => match m {
                 "recv" => (BM::Ir(B::ChannelRecv), vec![], (**t).clone(), false),
+                "next" => (BM::Ir(B::ChannelNext), vec![], opt((**t).clone()), false),
                 "try_recv" => (BM::Ir(B::ChannelTryRecv), vec![], opt((**t).clone()), false),
                 _ => return None,
             },
@@ -5452,7 +5461,7 @@ impl<'g> Cx<'g> {
 
     // ------------------------------------------------------------ finalize
 
-    fn finalize(&mut self, requests: &mut Vec<(FnId, Vec<Ty>)>) {
+    fn finalize(&mut self, requests: &mut Vec<(FnId, Vec<Ty>, Span)>) {
         // an escaping lambda has no `fn` parameter to take its types from
         let unknown: Vec<(VarId, Span)> = self
             .t
@@ -5778,7 +5787,7 @@ impl<'g> Cx<'g> {
                 }
             }
             if ok && !targs.iter().any(|t| t.any(&|x| matches!(x, Ty::Param(_)))) {
-                requests.push((f, targs));
+                requests.push((f, targs, span));
             }
         }
         // dict keys
@@ -6227,7 +6236,7 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
         Ty::Group => vec!["spawn"],
         Ty::JoinHandle(_) => vec!["join"],
         Ty::Sender(_) => vec!["send"],
-        Ty::Receiver(_) => vec!["recv", "try_recv"],
+        Ty::Receiver(_) => vec!["recv", "next", "try_recv"],
         Ty::Rc(..) => vec!["get", "set", "replace", "update", "ptr_eq", "downgrade"],
         Ty::Weak(_) => vec!["upgrade"],
         Ty::Ptr(el) if **el == Ty::Int(IntTy::U8) => {

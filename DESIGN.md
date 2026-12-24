@@ -1431,6 +1431,17 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - Panic trong `f` kết thúc tiến trình như panic ở thread khác. `main` trả về thì vòng lặp đợi các việc đang chạy, để không cắt ngang việc ghi dữ liệu; một
   việc không bao giờ xong làm chương trình không thoát. Đích JS chạy `f` ngay tại chỗ.
 
+### Nhóm kết nối: `std.pool`
+- `pool.open(size, make, shut)` tạo `size` thread, mỗi thread gọi `make()` và giữ kết nối `C` của mình tới lúc `shut`. `p.run(f)` gửi closure `f` vào kênh chung,
+  thread rảnh chạy `f(c)` và gửi kết quả về. Không có thread nào rảnh thì xếp hàng.
+- **Ngoài `unsafe:` có gây UB được không? Không.** Kết nối (thường là `ptr` C, không `Send`) sinh ra, được dùng và đóng trên đúng một thread; `f`, `make`, `shut` chỉ bắt
+  giá trị `Send` và kết quả của `f` phải `Send`, nên kết nối không trả ra ngoài được (`tests/fail/b86_pool_returns_connection`, `b86_pool_captures_rc`).
+- Builtin nội bộ `count_jobs(jobs, threads)` chỉnh hai số đếm dưới khóa của hàng đợi việc nền: thread của pool không tính vào trần 64 của `task.blocking` và lúc rảnh không
+  giữ chương trình lại; việc đang chờ hay đang chạy thì có, nên `main` xong vẫn đợi chúng như `task.blocking`.
+- Mọi bản sao của `Pool` bị hủy thì thread tự đóng kết nối và thoát (`rx.next()` trả `None`); `close()` làm việc đó và đợi xong. JS và wasm: một kết nối, chạy tại chỗ.
+- `print` giữ khóa của `stdout` cho cả dòng, nên hai thread in cùng lúc không trộn vào nhau.
+- Lỗi kiểu phát sinh khi đơn hình hóa một hàm generic của std nay chỉ vào lời gọi trong code người dùng, kèm ghi chú vị trí trong std.
+
 ### Tín hiệu dừng: `os.stop_signal`
 - Chưa gọi thì tín hiệu giết chương trình như thường. Từ lần gọi đầu, tín hiệu thứ nhất (SIGINT/SIGTERM; Windows: Ctrl+C, Ctrl+Break, đóng console, tắt máy)
   hoàn tất mọi lời đợi và mọi lời gọi về sau; tín hiệu thứ hai giết chương trình. Handler POSIX chỉ dùng thao tác an toàn trong tín hiệu (atomic, `write`,

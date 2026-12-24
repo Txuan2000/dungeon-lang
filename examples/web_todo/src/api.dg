@@ -3,14 +3,14 @@ import std.http
 import std.io
 import std.json
 
-fn setup(d: db.Db) -> Result[bool, db.DbError]:
+async fn setup(d: db.Data) -> Result[bool, db.DbError]:
     let steps = [
         "PRAGMA journal_mode=WAL",
         "PRAGMA synchronous=NORMAL",
         "CREATE TABLE IF NOT EXISTS todo(id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
     ]
     for sql in steps:
-        match d.query(sql, []):
+        match await d.query(sql, []):
             Ok(_) => continue
             Err(e) => return Err(e)
     return Ok(true)
@@ -56,8 +56,8 @@ fn one(result: Result[list[list[db.Cell]], db.DbError], status: int) -> http.Res
                 return fail(404, "không có việc này")
             return http.json(status, row_json(rows[0]))
 
-fn list_todos(d: db.Db) -> http.Response:
-    match d.query("SELECT id, title, done FROM todo ORDER BY done, id DESC LIMIT 500", []):
+async fn list_todos(d: db.Data) -> http.Response:
+    match await d.query("SELECT id, title, done FROM todo ORDER BY done, id DESC LIMIT 500", []):
         Err(e) => return db_fail(e)
         Ok(rows) =>
             var out: list[json.Value] = []
@@ -65,7 +65,7 @@ fn list_todos(d: db.Db) -> http.Response:
                 out.push(row_json(row))
             return http.json(200, json.Value.Arr(out))
 
-fn create(d: db.Db, r: http.Request) -> http.Response:
+async fn create(d: db.Data, r: http.Request) -> http.Response:
     match r.json():
         Err(e) => return fail(400, e)
         Ok(v) =>
@@ -75,9 +75,9 @@ fn create(d: db.Db, r: http.Request) -> http.Response:
                     let problem = title_problem(title)
                     if problem != "":
                         return fail(422, problem)
-                    return one(d.query("INSERT INTO todo(title) VALUES (CAST(? AS TEXT)) RETURNING id, title, done", [db.Cell.Text(title)]), 201)
+                    return one(await d.query("INSERT INTO todo(title) VALUES (CAST(? AS TEXT)) RETURNING id, title, done", [db.Cell.Text(title)]), 201)
 
-fn update(d: db.Db, r: http.Request) -> http.Response:
+async fn update(d: db.Data, r: http.Request) -> http.Response:
     match r.json():
         Err(e) => return fail(400, e)
         Ok(v) =>
@@ -97,10 +97,10 @@ fn update(d: db.Db, r: http.Request) -> http.Response:
                         None => return fail(422, "done phải là true hoặc false")
                         Some(b) => done = db.Cell.Int(1 if b else 0)
             let sql = "UPDATE todo SET title = coalesce(CAST(? AS TEXT), title), done = coalesce(?, done) WHERE id = ? RETURNING id, title, done"
-            return one(d.query(sql, [title, done, db.Cell.Int(todo_id(r))]), 200)
+            return one(await d.query(sql, [title, done, db.Cell.Int(todo_id(r))]), 200)
 
-fn remove(d: db.Db, r: http.Request) -> http.Response:
-    match d.query("DELETE FROM todo WHERE id = ? RETURNING id", [db.Cell.Int(todo_id(r))]):
+async fn remove(d: db.Data, r: http.Request) -> http.Response:
+    match await d.query("DELETE FROM todo WHERE id = ? RETURNING id", [db.Cell.Int(todo_id(r))]):
         Err(e) => return db_fail(e)
         Ok(rows) => return fail(404, "không có việc này") if rows.is_empty() else http.empty(204)
 
@@ -122,14 +122,14 @@ fn log(r: http.Request, res: http.Response) -> http.Response:
 fn secure(res: http.Response) -> http.Response:
     return res.with_header("Content-Security-Policy", "default-src 'self'").with_header("Referrer-Policy", "no-referrer")
 
-fn build(d: db.Db, web: str) -> http.App:
+fn build(d: db.Data, web: str) -> http.App:
     var app = http.app()
     app.before(fn(r): only_json(r))
     app.after(fn(r, res): log(r, res))
     app.after(fn(r, res): secure(res))
-    app.get("/api/todos", fn(r): list_todos(d))
-    app.post("/api/todos", fn(r): create(d, r))
-    app.put("/api/todos/:id", fn(r): update(d, r))
-    app.delete("/api/todos/:id", fn(r): remove(d, r))
+    app.on_async("GET", "/api/todos", fn(r): list_todos(d))
+    app.on_async("POST", "/api/todos", fn(r): create(d, r))
+    app.on_async("PUT", "/api/todos/:id", fn(r): update(d, r))
+    app.on_async("DELETE", "/api/todos/:id", fn(r): remove(d, r))
     app.files("/", web, 0)
     return app
