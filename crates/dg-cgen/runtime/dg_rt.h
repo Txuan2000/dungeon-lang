@@ -95,7 +95,7 @@ static _Thread_local char dg_cb_msg[1024];
 /* @export_python: while a wrapper's jump buffer is set on this thread, a panic longjmps back to it. */
 static _Thread_local jmp_buf* dg_py_jmp;
 static _Thread_local dg_frame* dg_py_base;
-static _Thread_local char dg_py_msg[256];
+static _Thread_local char dg_py_msg[5120];
 #endif
 
 /* Source locations are static "file:line:col" C strings passed (as the last argument, `L`) only to the code that
@@ -195,6 +195,16 @@ static void dg_bt_fmt(char* b, size_t cap, const char* L, const char* top) {
 #ifdef DG_THREADS
 static void dg_task_cancel_on_panic(void);
 #endif
+#if defined(DG_PYEXT) && defined(DG_BT)
+static size_t dg_utf8_whole(const char* s, size_t n) {
+    size_t i = n;
+    while (i > 0 && ((unsigned char)s[i - 1] & 0xC0) == 0x80) i--;
+    if (i == 0) return 0;
+    unsigned char lead = (unsigned char)s[i - 1];
+    size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    return n - (i - 1) < need ? i - 1 : n;
+}
+#endif
 static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_t len) {
 #ifndef DG_NO_CB_CATCH
     if (dg_cb_jmp) {
@@ -213,11 +223,19 @@ static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_
 #endif
 #ifdef DG_PYEXT
     if (dg_py_jmp) {
-        size_t k = len > 0 ? (size_t)len : 0, cap = sizeof dg_py_msg - 8;
+        size_t k = len > 0 ? (size_t)len : 0, cap = 240;
         if (k > cap) { k = cap; while (k > 0 && ((unsigned char)msg[k] & 0xC0) == 0x80) k--; } /* cut on a UTF-8 boundary */
         memcpy(dg_py_msg, "panic: ", 7);
         if (k) memcpy(dg_py_msg + 7, msg, k);
         dg_py_msg[7 + k] = 0;
+        size_t used = 7 + k;
+        if (L && *L && strlen(L) < 500) used += (size_t)snprintf(dg_py_msg + used, 600, "\n  t\xE1\xBA\xA1i %s", L);
+#ifdef DG_BT
+        dg_py_msg[used++] = '\n';
+        dg_bt_fmt(dg_py_msg + used, sizeof dg_py_msg - used, L, "  trong ");
+        used += strlen(dg_py_msg + used);
+        dg_py_msg[dg_utf8_whole(dg_py_msg, used - 1)] = 0;
+#endif
         fflush(stdout);
         dg_fr_unwind(dg_py_base);
         longjmp(*dg_py_jmp, 1);
@@ -1520,11 +1538,14 @@ static void dg_fmt_jh(dg_sb* sb, dg_thread* const* v) { (void)v; dg_sb_lit(sb, "
 static void dg_task_wake(void* t);
 static void dg_wake(void* t);
 static void dg_group_done(void* g);
+static void dg_job_count(int64_t jobs, int64_t threads);
+static _Thread_local bool dg_job_parks;
 typedef struct dg_chan {
     dg_mutex m;
     dg_cond c;
     int64_t refs; /* atomic: every Sender and Receiver end */
     int64_t senders; /* live Sender ends; guarded by m */
+    int64_t parked;
     char* buf;
     int64_t head, len, cap;
     void* waiter; /* async: task to wake on send */
@@ -1581,10 +1602,19 @@ static void dg_chan_recv(dg_chan* c, void* out) {
     dg_unlock(&c->m);
 }
 static bool dg_chan_next(dg_chan* c, void* out) {
+    bool parks = dg_job_parks, parked = false;
+    dg_job_parks = false;
     dg_lock(&c->m);
+    if (parks && c->len == 0 && c->senders > 0) {
+        parked = true;
+        c->parked++;
+        dg_job_count(-1, 0);
+    }
     while (c->len == 0 && c->senders > 0) dg_cond_wait(&c->c, &c->m);
     bool ok = c->len > 0;
     if (ok) dg_chan_take(c, out);
+    if (ok && parked && c->parked > 0) c->parked--;
+    else if (ok && parks) dg_job_count(-1, 0);
     dg_unlock(&c->m);
     return ok;
 }
@@ -1612,6 +1642,8 @@ static void dg_drop_tx(dg_chan** p) {
     void* wk = NULL;
     if (--c->senders == 0) { /* wake receivers: they panic */
         dg_cond_broadcast(&c->c);
+        if (c->parked > 0) dg_job_count(c->parked, 0);
+        c->parked = 0;
         wk = c->waiter; /* an async waiter retries and reports the closed channel (dg_task_wait) */
         c->waiter = NULL;
     }
@@ -1657,6 +1689,7 @@ typedef struct dg_task {
     uint8_t mark;           /* panic path: 1 = on the chain of the panicking task, 2 = cancelled, 3 = chain, handled */
     struct dg_group* grp;
     struct dg_task *gprev, *gnext, *parent;
+    struct dg_task *aprev, *anext;
     struct dg_group* groups;
     dg_chan* waiting;      /* future this task is suspended on */
     const char* bt_fn;
@@ -1672,6 +1705,8 @@ typedef struct dg_group {
 typedef struct { int64_t at, seq; dg_chan* c; int64_t fd; void* wait; } dg_timer;
 
 static dg_task* dg_cur_task;
+static dg_task* dg_suspended;
+static bool dg_closing;
 static dg_task *dg_rq_head, *dg_rq_tail;
 static dg_timer* dg_timers;
 static int64_t dg_ntimers, dg_captimers, dg_timer_seq;
@@ -1691,7 +1726,7 @@ static int64_t dg_now_ms(void) {
 }
 static void dg_task_wake(void* p) {
     dg_task* t = (dg_task*)p;
-    if (!t || t->queued) return;
+    if (!t || t->queued || dg_closing) return;
     t->queued = true;
     t->next = NULL;
     if (dg_rq_tail) dg_rq_tail->next = t; else dg_rq_head = t;
@@ -1756,6 +1791,7 @@ static void dg_wk_drain(void) {
     while (read(dg_wk[0], b, sizeof b) == (ssize_t)sizeof b) {}
 #endif
 }
+static void dg_job_park(void) { dg_job_parks = true; }
 static void dg_exec_only(void) {
     if (dg_in_thread) {
         dg_panic_cstr("không gọi được `async fn` / `task.sleep_ms` / socket từ trong thread: executor chỉ chạy trên thread của `main`");
@@ -1926,10 +1962,13 @@ static int dg_remote_state(void) {
     dg_unlock(&dg_rmx);
     return r;
 }
-static void dg_loop_end(void) {
+static void dg_jobs_wait(void) {
     dg_lock(&dg_rmx);
     while (dg_jobs > 0) dg_cond_wait(&dg_job_end, &dg_rmx);
     dg_unlock(&dg_rmx);
+}
+static void dg_loop_end(void) {
+    dg_jobs_wait();
     while (dg_nstop > 0) dg_drop_tx(&dg_stop_ws[--dg_nstop]);
 }
 static void dg_fine_timer(int64_t ms) {
@@ -2009,8 +2048,13 @@ static bool dg_task_run(dg_task* t) { /* true: finished (t is freed) */
     dg_bt_task = resumed;
 #endif
     dg_cur_task = prev;
-    if (fin) { dg_group_unlink(t); dg_drop_clo(&t->clo); dg_free(t); } else t->eager = false;
-    return fin;
+    if (!fin) { t->eager = false; return false; }
+    if (t->anext) t->anext->aprev = t->aprev;
+    if (t->aprev) t->aprev->anext = t->anext; else if (dg_suspended == t) dg_suspended = t->anext;
+    dg_group_unlink(t);
+    dg_drop_clo(&t->clo);
+    dg_free(t);
+    return true;
 }
 /* Takes ownership of the poll closure and polls it once, right now (an async call runs eagerly
    until its first suspension). */
@@ -2027,7 +2071,10 @@ static void dg_task_spawn(dg_clo* c, bool (*poll)(dg_clo*)) {
     }
     if (dg_loop_now < 0) dg_loop_now = dg_now_ms();
     t->eager = true;
-    dg_task_run(t); /* frees t when it finishes at once */
+    if (dg_task_run(t)) return;
+    t->anext = dg_suspended;
+    if (dg_suspended) dg_suspended->aprev = t;
+    dg_suspended = t;
 }
 static void dg_bt_suspend(dg_task* t) {
 #ifdef DG_BT
@@ -2187,7 +2234,7 @@ static void dg_task_cancel_on_panic(void) {
     dg_task* x = dg_cur_task;
     if (!x || dg_in_thread) return; /* a thread panic just ends the process: `dg_cur_task` is the executor's */
     for (dg_task* y = x; y && !y->mark; y = dg_task_up(y)) y->mark = 1;
-    dg_rq_head = dg_rq_tail = NULL; /* nothing but the cancelled tasks runs from here on */
+    dg_closing = true;
     for (dg_task* y = x; y && y->mark == 1; y = dg_task_up(y)) {
         y->mark = 3;
         for (dg_group* g = y->groups; g; g = g->up)
@@ -2268,6 +2315,20 @@ static bool dg_slot_drop(dg_chan** list, const dg_chan* c) {
 }
 #endif
 #endif
+static void dg_tasks_end(void) {
+    dg_closing = true;
+    for (;;) {
+        dg_task* t = dg_suspended;
+        while (t && t->mark) t = t->anext;
+        if (!t) break;
+        dg_task_cancel(t);
+    }
+#if defined(DG_NET) && !defined(__wasm__)
+    for (int64_t i = 0; i < dg_capslots; i++) { dg_slot_wake(&dg_slots[i].r); dg_slot_wake(&dg_slots[i].w); }
+#endif
+    while (dg_ntimers > 0) { dg_timer t = dg_timer_take(0); dg_drop_tx(&t.c); }
+    dg_jobs_wait();
+}
 static void dg_run_ready(void) {
     for (;;) {
         dg_remote_drain(); /* wakes sent by threads while the executor thread was in a thread.scope */
@@ -2300,7 +2361,7 @@ static void dg_run_loop(dg_chan* rx) {
     for (;;) {
         dg_stop_deliver();
         dg_run_ready();
-        if (dg_chan_has(rx)) { dg_loop_end(); return; }
+        if (dg_chan_has(rx)) { dg_loop_end(); dg_tasks_end(); return; }
         int ext = dg_remote_state();
         if (ext == 0) continue;
 #ifdef DG_NET
@@ -2328,7 +2389,7 @@ static void dg_run_loop(dg_chan* rx) {
             dg_chan_send(t.c, &z);
             dg_drop_tx(&t.c);
             dg_run_ready();
-            if (dg_chan_has(rx)) { dg_loop_end(); return; }
+            if (dg_chan_has(rx)) { dg_loop_end(); dg_tasks_end(); return; }
         }
     }
 }

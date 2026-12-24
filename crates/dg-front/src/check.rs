@@ -5115,6 +5115,7 @@ impl<'g> Cx<'g> {
                 _ => vec![],
             };
             cands.extend(names.iter().map(|s| s.as_str()));
+            cands.sort_unstable();
             if let Some(s) = suggest(m, cands.iter().copied()) {
                 d = d.help(format!("có phải ý bạn là `.{s}()`?"));
             } else if !cands.is_empty() {

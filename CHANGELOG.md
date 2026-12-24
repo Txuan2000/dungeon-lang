@@ -30,6 +30,9 @@
 - Mọi kiểu viết được làm đối số kiểu trong lời gọi, kể cả kiểu hàm: `thread.channel[fn(int) -> int + Send]()`.
 - `dg build -g`: bản có thông tin gỡ lỗi. Đặt breakpoint theo dòng `.dg`, xem ngăn xếp và biến bằng gdb, lldb hay Visual Studio (Windows kèm file `.pdb`).
 - `dg` báo lỗi khi máy chủ tải về im lặng quá một phút, trước đây chờ mãi.
+- Khi `main` xong, task còn đang đợi được hủy và dọn bộ nhớ, và `Pool` còn mở được đóng (`shut` chạy) trước khi chương trình thoát.
+- Sửa lỗi ghi vào bộ nhớ đã giải phóng có thể xảy ra trong runtime khi một task của `task.group` panic làm hủy các task anh em.
+- Module Python: exception của một panic có thêm vị trí trong file `.dg`, và ngăn xếp gọi ở bản debug. Script build cũng in ngăn xếp gọi.
 - TLS (`https://`, `wss://`, phía khách và máy chủ) chạy được trong bản Linux tĩnh (đích Linux mặc định; trước đây trả `Err`) và trên macOS không cần cài OpenSSL. Chứng chỉ ghi địa chỉ IP được kiểm đúng.
 - `std.pool`: nhóm kết nối dùng lại được (SQLite, thư viện C chặn), chạy trên thread nền mà không giữ các task khác; `examples/web_todo` dùng nó.
 - `rx.next()`: như `recv` nhưng trả `None` khi không còn ai gửi. `print` từ nhiều thread không còn trộn dòng.

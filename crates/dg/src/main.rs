@@ -764,7 +764,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         dg_opt::optimize(&mut fe.program); // debug keeps the IR as written
     }
     let c = if o.python {
-        dg_cgen::emit_c_python(&fe.program, &module)
+        dg_cgen::emit_c_python(&fe.program, &module, o.release)
     } else if o.debugger {
         dg_cgen::emit_c_with_lines(&fe.program, &source_root(&input)?, o.release)
     } else if o.release {

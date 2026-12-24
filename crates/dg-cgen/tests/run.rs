@@ -3017,7 +3017,7 @@ fn python_glue_converts_panics_and_leaves_code_page_alone() {
     );
     let mut p = prog(vec![], vec![func]);
     p.exports = vec![("boom".into(), 0)];
-    let c = dg_cgen::emit_c_python(&p, "m");
+    let c = dg_cgen::emit_c_python(&p, "m", true);
     assert!(c.contains("#define DG_PYEXT 1"));
     assert!(c.contains("PyErr_SetString(PyExc_RuntimeError, dg_py_msg)"));
     let init = &c[c.find("PyInit_m(void)").unwrap()..];
@@ -3210,7 +3210,7 @@ fn python_callback_panic_leaks_nothing() {
     if let Err(e) = validate::validate(&prg) {
         panic!("IR invalid: {e:?}");
     }
-    let c = dg_cgen::emit_c_python(&prg, "cbmod");
+    let c = dg_cgen::emit_c_python(&prg, "cbmod", true);
     let script = "import sys
 sys.path.insert(0, sys.argv[1])
 import cbmod as m
@@ -3220,7 +3220,7 @@ for i in range(1000):
         m.go()
         raise AssertionError('no panic')
     except RuntimeError as e:
-        assert str(e) == 'panic: cb boom', e
+        assert str(e).startswith('panic: cb boom'), e
 print('leaked', m._dg_live_allocs() - base)
 ";
     let Some(py) = pyharness::python() else {

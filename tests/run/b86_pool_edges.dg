@@ -42,7 +42,7 @@ async fn main():
     await many_pools()
     await dropped()
     time.sleep_ms(300)
-    let p = pool.open(1, fn(): make(), fn(c): print("không kịp chạy"))
+    let p = pool.open(1, fn(): make(), fn(c): print("đóng khi main xong"))
     let left = p.run(fn(c): report(slow(c)))
     print("main xong")
 

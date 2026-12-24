@@ -728,7 +728,7 @@ pub fn run(job: &Job) -> Result<(), String> {
     let ext = if target.os == "windows" { ".exe" } else { "" };
     let exe = dir.join(format!("script{ext}"));
     toolchain::compile_c(
-        &dg_cgen::emit_c(&fe.program),
+        &dg_cgen::emit_c_debug(&fe.program),
         &exe,
         target,
         false,

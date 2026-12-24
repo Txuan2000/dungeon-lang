@@ -10,7 +10,7 @@ for i in range(100_000):
     try:
         m.crash(*args, 0)
     except RuntimeError as e:
-        assert str(e) == "panic: chia cho 0", e
+        assert str(e).startswith("panic: chia cho 0\n  tại "), e
     else:
         raise AssertionError("no panic")
 print("growth", m._dg_live_allocs() - base)

@@ -95,14 +95,14 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
-| Backtrace: chỉ bản debug; module Python và script build không có backtrace; callback do C gọi in `gọi từ` không vị trí; JS không có khung cho hàm async | Vòng 64 khung mỗi thread | 6 |
+| Backtrace: chỉ bản debug (module Python đưa cả backtrace vào thông điệp của exception); callback do C gọi in `gọi từ` không vị trí; JS không có khung cho hàm async | Vòng 64 khung mỗi thread | 6 |
 | Raylib macOS chưa có bảng (cần Cocoa và SDK macOS, không thử được; zig không kèm header Cocoa) | Linux đã build và chạy thật qua `linux-x64-gnu` + `[host-deps]`, `dg add raylib` có bảng Linux | 6 |
 
 **Giai đoạn 5 — nợ từ MVP (cắt theo quyết định 06/12/2026)**
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Async | Chưa dùng chung `std.thread` với async; task tách rời bị bỏ khi `main` xong; panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic và task tách rời không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
+| Async | Chưa dùng chung `std.thread` với async; task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và Linux glibc qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build), Linux musl tĩnh và macOS qua mbedTLS link sẵn; không kiểm tra thu hồi, wasm trả `Err`, chưa chứng chỉ máy khách/ALPN/kiểm tra thu hồi; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure | 6 |
 | Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
 | An toàn bộ nhớ | ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |

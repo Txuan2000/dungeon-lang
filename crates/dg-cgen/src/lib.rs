@@ -227,8 +227,8 @@ static void dg_py_unknown_key(PyObject* o, const char* const* names, int n, cons
 /// Like `emit_c` for a program with `exports` (`dg build --python`): no `main`; instead the
 /// CPython extension entry point `PyInit_<module>` (stable ABI only, no Python.h; see
 /// `Gen::py_glue`). `module` must be a C identifier.
-pub fn emit_c_python(program: &dg_ir::Program, module: &str) -> String {
-    emit(program, module, None, false)
+pub fn emit_c_python(program: &dg_ir::Program, module: &str, release: bool) -> String {
+    emit(program, module, None, !release)
 }
 
 /// The *helper unit* of the Cranelift debug backend (`dg-clif`): runtime, every per-type helper,
@@ -3052,7 +3052,7 @@ mod python_tests {
 
     #[test]
     fn glue_has_entry_no_main_and_declared_symbols() {
-        let c = emit_c_python(&export_prog(), "mod_x");
+        let c = emit_c_python(&export_prog(), "mod_x", true);
         assert!(c.contains("PyInit_mod_x(void)"));
         assert!(!c.contains("int main("));
         assert!(!c.contains("Python.h"));

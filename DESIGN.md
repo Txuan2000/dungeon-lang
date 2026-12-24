@@ -1195,6 +1195,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   trước), bỏ hàng đợi sẵn sàng, xả timer còn lại, rồi `exit(101)`. Task trên chuỗi (task panic và các nơi đang đợi nhóm)
   không bị chạm tới. Build `DG_ALLOC_CHECK` in thêm `dg: live allocations after cancel: N` (test dùng để chứng minh
   khung bị hủy không rò).
+- `main` xong: `dg_tasks_end` hủy cùng cách mọi task còn treo (danh sách `dg_suspended`), rồi xả waiter của socket và timer. Từ lúc bắt đầu hủy (`dg_closing`),
+  `dg_task_wake` không làm gì nữa: hàng đợi sẵn sàng không bao giờ giữ con trỏ tới task vừa giải phóng. Test `tests/run/b88_tasks_left_at_exit` (ASan trong CI).
 - Executor một thread: hàng đợi sẵn sàng FIFO (`dg_task_wake`), `dg_task_spawn(clo, poll)` poll ngay lần đầu,
   `dg_run_loop(rx)` chạy tới khi `rx` có giá trị. Timer: heap nhị phân theo (hạn, thứ tự tạo); `dg_task_sleep(ms)`
   trả kênh; tới hạn thì gửi 0 và drop sender. **Xác định**: mỗi lần chỉ bắn một timer tới hạn rồi chạy hết hàng đợi sẵn
@@ -1445,6 +1447,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   giá trị `Send` và kết quả của `f` phải `Send`, nên kết nối không trả ra ngoài được (`tests/fail/b86_pool_returns_connection`, `b86_pool_captures_rc`).
 - Builtin nội bộ `count_jobs(jobs, threads)` chỉnh hai số đếm dưới khóa của hàng đợi việc nền: thread của pool không tính vào trần 64 của `task.blocking` và lúc rảnh không
   giữ chương trình lại; việc đang chờ hay đang chạy thì có, nên `main` xong vẫn đợi chúng như `task.blocking`.
+- Thread đang rảnh được đếm ngay trên kênh việc (`parked`): lúc `Sender` cuối cùng mất, chính lời hủy đó cộng số thread này vào số việc đang chạy, nên chương trình
+  đợi `shut` của chúng xong rồi mới thoát, kể cả khi `Pool` chỉ mất vì `main` xong.
 - Mọi bản sao của `Pool` bị hủy thì thread tự đóng kết nối và thoát (`rx.next()` trả `None`); `close()` làm việc đó và đợi xong. JS và wasm: một kết nối, chạy tại chỗ.
 - `print` giữ khóa của `stdout` cho cả dòng, nên hai thread in cùng lúc không trộn vào nhau.
 - Lỗi kiểu phát sinh khi đơn hình hóa một hàm generic của std nay chỉ vào lời gọi trong code người dùng, kèm ghi chú vị trí trong std.
@@ -1469,8 +1473,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 
 ### Giới hạn / nợ
 - Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
-  nhóm của nó) và task rời rạc không thuộc nhóm không được dọn khung; không epoll/kqueue/IOCP, không DNS
-  bất đồng bộ; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
+  nhóm của nó) không được dọn khung; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
 - Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`

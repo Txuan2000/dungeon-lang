@@ -246,7 +246,7 @@ def boom(f, *a):
     try:
         f(*a)
     except RuntimeError as e:
-        assert str(e) == "panic: chia cho 0", e
+        assert str(e).startswith("panic: chia cho 0\n  tại "), e
         return
     raise AssertionError("no panic")
 assert m.fine(xs, 2) == 6
@@ -395,7 +395,7 @@ for i in range(300):
             try:
                 c(0)
             except RuntimeError as e:
-                assert str(e) == "panic: chia cho 0", e
+                assert str(e).startswith("panic: chia cho 0\n  tại "), e
             else:
                 raise AssertionError("no panic")
 print("leaked", live() - base)

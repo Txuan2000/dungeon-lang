@@ -26,7 +26,7 @@ when os != "none" and os != "wasi":
         closed: Rc[bool]
 
     ## Mở `size` kết nối (1 đến 64), mỗi cái trên một thread riêng do `make` tạo ra, và dùng lại chúng cho mọi `run`. Kết nối không bao giờ sang thread khác,
-    ## nên `C` được phép giữ con trỏ C (SQLite, `libpq`...). `shut` chạy khi `close()` hoặc khi không còn ai giữ `Pool`.
+    ## nên `C` được phép giữ con trỏ C (SQLite, `libpq`...). `shut` chạy khi `close()`, khi không còn ai giữ `Pool`, hoặc khi `main` xong.
     fn open[C](size: int, make: owned fn() -> C + Send, shut: owned fn(C) + Send) -> Pool[C]:
         check_size(size)
         let (tx, rx) = thread.channel[Option[Job[C]]]()
@@ -37,14 +37,18 @@ when os != "none" and os != "wasi":
         return Pool(jobs=tx, stopped=stopped, size=size, closed=rc(false))
 
     ## @internal
+    @extern("dg_job_park")
+    fn park_job()
+
+    ## @internal
     fn serve[C](jobs: thread.Receiver[Option[Job[C]]], gone: thread.Sender[bool], make: fn() -> C, shut: fn(C)):
-        count_jobs(-1, 0)
         let c = make()
         while true:
+            park_job()
             match jobs.next():
                 None =>
                     shut(c)
-                    count_jobs(1, -1)
+                    count_jobs(0, -1)
                     return
                 Some(None) =>
                     shut(c)
@@ -52,7 +56,6 @@ when os != "none" and os != "wasi":
                     gone.send(true)
                     return
                 Some(Some(job)) => job.run(c)
-            count_jobs(-1, 0)
 
     impl Pool[C]:
         ## Chạy `f` với một kết nối đang rảnh rồi trả kết quả; mọi kết nối đều bận thì xếp hàng. `f` chỉ bắt được giá trị `Send`.

@@ -126,7 +126,7 @@ pub fn emit_from_source(src: &str, module: &str) -> String {
         arch: std::env::consts::ARCH.to_string(),
     };
     match dg_front::compile_python(&mut sm, id, &t, None) {
-        Ok(out) => dg_cgen::emit_c_python(&out.program, module),
+        Ok(out) => dg_cgen::emit_c_python(&out.program, module, false),
         Err(d) => panic!(
             "{}",
             d.iter()
