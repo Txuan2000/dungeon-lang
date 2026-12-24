@@ -243,7 +243,10 @@ async fn main():
                 Ok(server) =>
                     print(f"mở http://{server.local_addr()} (UDP {udp.local_addr()}), Ctrl+C để dừng")
                     io.flush()
-                    print("dừng:", (await server.run(build(world, setting("GAME_WEB", "web")))).text())
+                    let running = server.run(build(world, setting("GAME_WEB", "web")))
+                    await os.stop_signal()
+                    await server.drain(5000)
+                    print("dừng:", (await running).text())
 
 @test
 fn di_chuyen_khong_ra_ngoai_ban_do():

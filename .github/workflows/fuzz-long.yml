@@ -50,3 +50,18 @@ jobs:
       - run: target/debug/dg run tests/run/01_arithmetic.dg
       - name: Three hours of random seeds with UBSan and the allocation check
         run: FUZZ_SECONDS=10800 FUZZ_BATCHES=1000000 FUZZ_ITERS=500 bash scripts/fuzz_local.sh target/debug/dg "${{ matrix.driver }}"
+
+  game-server:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - run: cargo build -p dg
+      - run: target/debug/dg run tests/run/01_arithmetic.dg
+      - name: 1000 bots for a minute, then a clean stop
+        run: bash scripts/check_game_server.sh target/debug/dg 1000 60 10
