@@ -97,7 +97,7 @@ fn llvm_release_own_pe_link_matches_c_release() {
     }
     // private cwd: `dg run` writes `build/windows-x64/<name>.exe` under it, and the other tests of this
     // file run the same programs at the same time from the repo root (same exe path = sharing violations)
-    let cwd = std::env::temp_dir().join(format!("dg-llvm-rel-cwd-{}", std::process::id()));
+    let cwd = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("llvm-rel-cwd");
     std::fs::create_dir_all(&cwd).unwrap();
     let run = |file: &Path, backend: &str| {
         let o = Command::new(env!("CARGO_BIN_EXE_dg"))
@@ -165,7 +165,7 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
         return;
     }
     let src = root().join("bench/dictcount.dg");
-    let tmp = std::env::temp_dir().join(format!("dg-rel-pe-{}", std::process::id()));
+    let tmp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rel-pe");
     let build = |cwd: &Path, out: &str| {
         std::fs::create_dir_all(cwd).unwrap();
         let o = Command::new(env!("CARGO_BIN_EXE_dg"))

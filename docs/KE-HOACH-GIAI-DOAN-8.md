@@ -60,6 +60,10 @@ bộ đa luồng, ráp nhiều tầng) ghi "Sonnet" — người dùng quyết n
 
 - **Dữ liệu nhị phân = `list[u8]`** (đã có, truyền được sang C) + module mới `std.bin`, thay vì kiểu `bytes` mới
   trong ngôn ngữ. Kiểu mới phải sửa parser, check, IR và 4 backend — quá sức 4B. Kiểu `bytes` riêng ghi thành nợ.
+- **F26 vẫn chưa cần (chốt lại 25/12/2026).** `examples/game_server` với 1000 bot trong 60 giây trên windows-x64 dùng khoảng nửa nhân, nhịp
+  trễ p99 5 ms, nên một nhân còn dư cho quy mô mục tiêu. Executor đa luồng bắt mọi task phải thỏa `Send` và thêm khóa vào đường nóng của mạng,
+  tức là chậm và khó dùng hơn cho mọi chương trình. Việc nặng dùng `task.blocking` hoặc `std.thread`; cần nhiều nhân thì chạy nhiều tiến trình.
+  Làm F26 khi có số đo cho thấy một server thật đầy một nhân vì mạng.
 - **F26 (executor đa luồng) dời khỏi MVP.** Mẫu thay thế cho MVP: mô phỏng nặng chạy ở `std.thread`, mạng chạy trên
   executor một thread, nối bằng `await rx.recv()` (đã có).
 - **Mốc nghiệm thu MVP trên Windows** (như giai đoạn 6); Linux (epoll, TLS POSIX) vẫn là nợ đợt 0.

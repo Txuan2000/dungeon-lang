@@ -36,7 +36,7 @@ fn zig_cmd(z: &Path) -> Command {
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("dg-link-harden-{name}"));
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("link-harden-{name}"));
     std::fs::create_dir_all(&d).unwrap();
     d
 }

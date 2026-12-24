@@ -128,7 +128,9 @@ impl Lsp {
     /// A project in a fresh temp dir (`files`: relative path, text); `HOME` is a sibling dir so
     /// the std cache stays out of the real home.
     fn start(name: &str, files: &[(&str, &str)]) -> Lsp {
-        let dir = std::env::temp_dir().join(format!("dg_lsp_feat_{name}_{}", std::process::id()));
+        let dir =
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lsp-features-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (rel, text) in files {
             let path = dir.join(rel);

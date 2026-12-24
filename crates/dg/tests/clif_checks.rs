@@ -50,7 +50,7 @@ fn inline_overflow_checks_match_c() {
         eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("dg-clif-checks-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("clif-checks");
     std::fs::create_dir_all(&dir).unwrap();
 
     // No false positives: values at the edge that fit.

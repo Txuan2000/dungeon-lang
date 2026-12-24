@@ -169,7 +169,7 @@ fn links_and_runs() {
     let Some(z) = zig() else {
         return eprintln!("skip: no zig");
     };
-    let dir = std::env::temp_dir().join("dg-link-test");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("link-test");
     std::fs::create_dir_all(&dir).unwrap();
     let ins = inputs(&z, &dir);
     let exe = link_static_x86_64(&ins, "_start").unwrap();
@@ -190,7 +190,7 @@ fn reports_errors() {
     let Some(z) = zig() else {
         return eprintln!("skip: no zig");
     };
-    let dir = std::env::temp_dir().join("dg-link-test-err");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("link-test-err");
     std::fs::create_dir_all(&dir).unwrap();
     let main = cc(
         &z,
