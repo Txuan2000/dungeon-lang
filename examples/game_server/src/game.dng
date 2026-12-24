@@ -1,0 +1,78 @@
+import std.bin
+import std.math
+import std.random
+
+struct Player:
+    id: int
+    x: int
+    y: int
+    dx: int
+    dy: int
+    score: int
+
+struct Room:
+    players: list[Player]
+    gems: list[(int, int)]
+    dice: random.Rng
+
+fn world_size() -> int:
+    return 2000
+
+fn seats() -> int:
+    return 50
+
+fn room(seed: int) -> Room:
+    var r = Room(players=[], gems=[], dice=random.rng(seed))
+    for _ in range(12):
+        let spot = r.spot()
+        r.gems.push(spot)
+    return r
+
+impl Room:
+    fn spot(inout self) -> (int, int):
+        let x = self.dice.next_int(60, world_size() - 60)
+        return (x, self.dice.next_int(60, world_size() - 60))
+
+    fn join(inout self, id: int):
+        let (x, y) = self.spot()
+        self.players.push(Player(id=id, x=x, y=y, dx=0, dy=0, score=0))
+
+    fn leave(inout self, id: int):
+        self.players = self.players.filter(fn(p): p.id != id)
+
+    fn steer(inout self, id: int, dx: int, dy: int):
+        let far = (dx * dx + dy * dy).to_float().sqrt().to_int()
+        for i in range(self.players.len()):
+            if self.players[i].id == id:
+                self.players[i].dx = dx if far <= 100 else dx * 100 / far
+                self.players[i].dy = dy if far <= 100 else dy * 100 / far
+
+    fn step(inout self):
+        for i in range(self.players.len()):
+            let x = clamp(self.players[i].x + self.players[i].dx * 15 / 100)
+            let y = clamp(self.players[i].y + self.players[i].dy * 15 / 100)
+            self.players[i].x = x
+            self.players[i].y = y
+            for k in range(self.gems.len()):
+                let (gx, gy) = self.gems[k]
+                if (gx - x) * (gx - x) + (gy - y) * (gy - y) < 44 * 44:
+                    self.players[i].score += 1
+                    self.gems[k] = self.spot()
+
+    fn encode(self, tick: int) -> list[u8]:
+        var out: list[u8] = [2]
+        bin.put_u32_be(out, tick % 4294967296)
+        bin.put_u8(out, self.gems.len())
+        for (x, y) in self.gems:
+            bin.put_u16_be(out, x)
+            bin.put_u16_be(out, y)
+        bin.put_u8(out, self.players.len())
+        for p in self.players:
+            bin.put_u32_be(out, p.id)
+            bin.put_u16_be(out, p.x)
+            bin.put_u16_be(out, p.y)
+            bin.put_u16_be(out, p.score if p.score < 65535 else 65535)
+        return out
+
+fn clamp(v: int) -> int:
+    return math.clamp(v, 0, world_size())

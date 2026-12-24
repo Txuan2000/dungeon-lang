@@ -249,3 +249,20 @@ fn web_todo_sample_passes_its_own_tests() {
         String::from_utf8_lossy(&o.stderr)
     );
 }
+
+#[test]
+fn game_server_sample_passes_its_own_tests() {
+    let dir = root().join("examples/game_server");
+    let dng = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_dng"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    let out = dng(&["test"]);
+    assert!(out.contains("6 đạt, 0 lỗi"), "{out}");
+    dng(&["check", "bots.dng"]);
+}

@@ -1304,6 +1304,12 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Giới hạn**: chưa có `permessage-deflate`, subprotocol, phía khách.
 - Test: `tests/run/a62_ws_frames`, `a62_ws_server` (mọi backend), `crates/dng/tests/ws_node.rs` (client WebSocket của Node), `net_tls.rs` (WSS).
 
+### Đồng hồ của vòng lặp
+- `task.sleep_ms` tính từ thời điểm đầu lượt của vòng lặp (như Node), nên task tính toán lâu rồi mới ngủ sẽ thức sớm hơn đúng phần thời gian đã tính. Nhịp cố
+  định thì lặp `while time.now_ms() < due: await task.sleep_ms(due - time.now_ms())` (xem `examples/game_server`).
+- Windows: đồng hồ mặc định chính xác khoảng 15,6 ms. Khi lần đợi kế tiếp ngắn hơn 100 ms, vòng lặp xin độ chính xác 1 ms (`timeBeginPeriod`) và trả lại khi
+  đợi lâu hơn, để chương trình rảnh không tốn điện.
+
 ### `list.extend`
 - `xs.extend(ys)` là builtin `ListExtend`: cấp chỗ một lần (`dng_reserve`, kiểm tràn), kiểu không sở hữu thì `memcpy`, kiểu có sở hữu thì sao chép từng phần
   tử. `xs.extend(xs)` vẫn là lỗi biên dịch (`tests/fail/ms_extend_self`).

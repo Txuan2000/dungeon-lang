@@ -1,0 +1,206 @@
+import std.io
+import std.net
+import std.os
+import std.random
+import std.task
+import std.time
+
+struct Tally:
+    playing: int
+    lost: int
+    states: int
+    gaps: list[int]
+
+fn note(t: Rc[Tally], last: int) -> int:
+    let now = time.now_ms()
+    t.update(fn(v: inout Tally):
+        v.states += 1
+        if last != 0:
+            let gap = now - last if now - last < 1000 else 999
+            v.gaps[gap] += 1
+    )
+    return now
+
+fn joined(t: Rc[Tally]):
+    t.update(fn(v: inout Tally):
+        v.playing += 1
+    )
+
+fn lost(t: Rc[Tally]):
+    t.update(fn(v: inout Tally):
+        v.lost += 1
+    )
+
+fn heading(dice: inout random.Rng) -> list[u8]:
+    return [dice.next_int(0, 255).to_u8(), dice.next_int(0, 255).to_u8()]
+
+async fn steer_ws(s: net.Stream, seed: int, until: int):
+    var dice = random.rng(seed)
+    while time.now_ms() < until:
+        var frame: list[u8] = [0x82, 0x82, 0, 0, 0, 0]
+        frame.extend(heading(dice))
+        match await s.write_bytes(frame):
+            Ok(_) => await task.sleep_ms(100)
+            Err(_) => return
+    s.finish()
+
+async fn ws_bot(addr: str, seed: int, until: int, t: Rc[Tally]):
+    match await net.connect(addr):
+        Err(_) => lost(t)
+        Ok(s) =>
+            let asked = await s.write(f"GET /play HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+            joined(t)
+            let out = s
+            let hands = steer_ws(out, seed, until)
+            var buf: list[u8] = []
+            var last = 0
+            var upgraded = false
+            var open = true
+            while open:
+                match await s.read_bytes_timeout(65536, 10000):
+                    Err(_) => open = false
+                    Ok(b) =>
+                        open = not b.is_empty()
+                        buf.extend(b)
+                if not upgraded:
+                    match head_end(buf):
+                        Some(end) =>
+                            upgraded = true
+                            buf = buf.slice(end, buf.len())
+                        None => pass
+                var at = 0
+                while upgraded and buf.len() - at >= 4:
+                    let short = buf[at + 1].to_int()
+                    let size = short + 2 if short < 126 else buf[at + 2].to_int() * 256 + buf[at + 3].to_int() + 4
+                    if buf.len() - at < size:
+                        break
+                    if buf[at] == 0x82 and size > 20:
+                        last = note(t, last)
+                    at += size
+                if at > 0:
+                    buf = buf.slice(at, buf.len())
+            await hands
+            if time.now_ms() < until:
+                lost(t)
+            s.close()
+
+fn head_end(buf: list[u8]) -> Option[int]:
+    for i in range(3, buf.len()):
+        if buf[i] == 10 and buf[i - 1] == 13 and buf[i - 2] == 10 and buf[i - 3] == 13:
+            return Some(i + 1)
+    return None
+
+async fn steer_udp(s: net.Udp, addr: str, cookie: list[u8], seed: int, until: int):
+    var dice = random.rng(seed)
+    while time.now_ms() < until:
+        var p: list[u8] = [2]
+        p.extend(cookie)
+        p.extend(heading(dice))
+        let to = addr
+        let sent = await s.send_to(to, p)
+        await task.sleep_ms(100)
+
+async fn udp_bot(addr: str, seed: int, until: int, t: Rc[Tally]):
+    match net.udp_bind("127.0.0.1:0"):
+        Err(_) => lost(t)
+        Ok(s) =>
+            var cookie: list[u8] = []
+            for _ in range(10):
+                if cookie.is_empty():
+                    let to = addr
+                    let ask: list[u8] = [1, 0, 0, 0, 0, 0, 0, 0, 0]
+                    let sent = await s.send_to(to, ask)
+                    match await s.recv_from_timeout(2048, 1000):
+                        Ok(p) =>
+                            if p.data.len() == 9:
+                                cookie = p.data.slice(1, 9)
+                        Err(_) => pass
+            if cookie.is_empty():
+                lost(t)
+                s.close()
+                return
+            joined(t)
+            let out = s
+            let hands = steer_udp(out, addr, cookie, seed, until)
+            var last = 0
+            while time.now_ms() < until:
+                match await s.recv_from_timeout(2048, 1000):
+                    Ok(p) =>
+                        if p.data.len() > 20:
+                            last = note(t, last)
+                    Err(_) => pass
+            await hands
+            s.close()
+
+fn percentile(gaps: list[int], percent: int) -> int:
+    var total = 0
+    for n in gaps:
+        total += n
+    var seen = 0
+    for i in range(gaps.len()):
+        seen += gaps[i]
+        if total > 0 and seen * 100 >= total * percent:
+            return i
+    return 0
+
+async fn stats(addr: str) -> str:
+    match await net.connect(addr):
+        Err(e) => return e.text()
+        Ok(s) =>
+            let sent = await s.write(f"GET /stats HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n")
+            var got = ""
+            var open = true
+            while open:
+                match await s.read(4096):
+                    Ok(part) =>
+                        open = part != ""
+                        got += part
+                    Err(_) => open = false
+            s.close()
+            let parts = got.split("\r\n\r\n")
+            return parts[parts.len() - 1]
+
+fn number(args: list[str], at: int, other: int) -> int:
+    if args.len() <= at:
+        return other
+    match args[at].parse_int():
+        Some(n) => return n
+        None => return other
+
+async fn main():
+    let args = os.args()
+    let bots = number(args, 0, 1000)
+    let seconds = number(args, 1, 60)
+    let http_addr = args[2] if args.len() > 2 else "127.0.0.1:8080"
+    let udp_addr = args[3] if args.len() > 3 else "127.0.0.1:8081"
+    var none: list[int] = []
+    for _ in range(1000):
+        none.push(0)
+    let t = rc(Tally(playing=0, lost=0, states=0, gaps=none))
+    let until = time.now_ms() + seconds * 1000 + bots * 2
+    var running: list[task.Task[()]] = []
+    for i in range(bots):
+        let mine = t
+        let to = http_addr if i % 2 == 0 else udp_addr
+        running.push(late_start(i, to, i % 2 == 0, until, mine))
+    let a = http_addr
+    running.push(report(a, until))
+    for one in running:
+        await one
+    let r = t.get()
+    print(f"bot: {bots}, vào được {r.playing}, rớt {r.lost}, nhận {r.states} trạng thái")
+    print(f"khoảng cách giữa hai trạng thái: p50 {percentile(r.gaps, 50)} ms, p99 {percentile(r.gaps, 99)} ms, lớn nhất {percentile(r.gaps, 100)} ms")
+    await task.sleep_ms(6000)
+    print("sau khi bot rời:", await stats(http_addr))
+
+async fn late_start(i: int, addr: str, web: bool, until: int, t: Rc[Tally]):
+    await task.sleep_ms(i * 2)
+    if web:
+        await ws_bot(addr, i, until, t)
+    else:
+        await udp_bot(addr, i, until, t)
+
+async fn report(addr: str, until: int):
+    await task.sleep_ms(until - time.now_ms() - 1000)
+    print("lúc đông nhất:", await stats(addr))
+    io.flush()

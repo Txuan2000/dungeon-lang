@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Săn ngọc</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="game.css">
+<script src="game.js" defer></script>
+</head>
+<body>
+<canvas id="map" aria-label="Bản đồ trò chơi"></canvas>
+<header class="glass">
+  <p><b id="score">0</b> ngọc</p>
+  <p id="crowd">Đang kết nối…</p>
+</header>
+<section class="glass" aria-label="Bảng điểm">
+  <h1>Dẫn đầu</h1>
+  <ol id="top"></ol>
+</section>
+<p id="hint" class="glass">Giữ chuột hoặc chạm để đi về hướng đó, hoặc dùng phím mũi tên / WASD.</p>
+<div id="gone" class="glass" role="alert" hidden>
+  <p id="why"></p>
+  <button type="button" id="again">Vào lại</button>
+</div>
+</body>
+</html>

@@ -1,0 +1,325 @@
+import game
+import std.bin
+import std.http
+import std.io
+import std.json
+import std.net
+import std.os
+import std.random
+import std.task
+import std.time
+import std.ws
+
+struct Peer:
+    cookie: list[u8]
+    id: int
+    seen: int
+
+struct World:
+    rooms: list[game.Room]
+    homes: dict[int, int]
+    screens: dict[int, ws.Socket]
+    peers: dict[str, Peer]
+    next: int
+    tick: int
+    late: list[int]
+    busy: list[int]
+
+fn tick_ms() -> int:
+    return 50
+
+fn max_players() -> int:
+    return 2000
+
+fn empty_world() -> World:
+    return World(rooms=[], homes={}, screens={}, peers={}, next=1, tick=0, late=[], busy=[])
+
+impl World:
+    fn enter(inout self) -> int:
+        if self.homes.len() >= max_players():
+            return 0
+        let id = self.next
+        self.next = id + 1 if id < 4294967295 else 1
+        for i in range(self.rooms.len()):
+            if self.rooms[i].players.len() < game.seats():
+                self.rooms[i].join(id)
+                self.homes.insert(id, i)
+                return id
+        self.homes.insert(id, self.rooms.len())
+        var fresh = game.room(random.secure_int(0, 1000000000))
+        fresh.join(id)
+        self.rooms.push(fresh)
+        return id
+
+    fn leave(inout self, id: int):
+        match self.homes.remove(id):
+            Some(home) => self.rooms[home].leave(id)
+            None => pass
+        self.screens.remove(id)
+
+    fn steer(inout self, id: int, dx: u8, dy: u8):
+        match self.homes.get(id):
+            Some(home) => self.rooms[home].steer(id, signed(dx), signed(dy))
+            None => pass
+
+    fn forget_silent_peers(inout self):
+        for addr in self.peers.keys():
+            if time.now_ms() - self.peers[addr].seen > 5000:
+                self.leave(self.peers[addr].id)
+                self.peers.remove(addr)
+
+    fn advance(inout self) -> list[(str, list[u8])]:
+        self.tick += 1
+        if self.tick % 20 == 0:
+            self.forget_silent_peers()
+        var views: list[list[u8]] = []
+        for i in range(self.rooms.len()):
+            self.rooms[i].step()
+            views.push(self.rooms[i].encode(self.tick))
+        for id in self.screens:
+            let sent = self.screens[id].send(ws.Message.Binary(views[self.homes[id]]))
+        var mail: list[(str, list[u8])] = []
+        for addr in self.peers:
+            let id = self.peers[addr].id
+            if id != 0:
+                mail.push((addr, views[self.homes[id]]))
+        return mail
+
+    fn record(inout self, late: int, busy: int):
+        if self.late.len() < 1200:
+            self.late.push(late)
+            self.busy.push(busy)
+        else:
+            self.late[self.tick % 1200] = late
+            self.busy[self.tick % 1200] = busy
+
+    fn hear(inout self, addr: str, data: list[u8]) -> list[u8]:
+        if data.len() == 9 and data[0] == 1:
+            if not self.peers.contains(addr):
+                if self.peers.len() >= max_players():
+                    return [3]
+                self.peers.insert(addr, Peer(cookie=random.secure_bytes(8), id=0, seen=time.now_ms()))
+            var out: list[u8] = [1]
+            out.extend(self.peers[addr].cookie)
+            return out
+        if data.len() != 11 or data[0] != 2 or not self.peers.contains(addr):
+            return []
+        let known = self.peers[addr]
+        for i in range(8):
+            if data[1 + i] != known.cookie[i]:
+                return []
+        let id = known.id if known.id != 0 else self.enter()
+        if id == 0:
+            return [3]
+        self.peers.insert(addr, Peer(cookie=known.cookie, id=id, seen=time.now_ms()))
+        self.steer(id, data[9], data[10])
+        return []
+
+    fn stats(self) -> json.Value:
+        return json.obj([
+            ("players", count(self.homes.len())),
+            ("rooms", count(self.rooms.len())),
+            ("tick", count(self.tick)),
+            ("late_ms_p99", count(p99(self.late))),
+            ("late_ms_max", count(p99_of(self.late, 100))),
+            ("busy_ms_p99", count(p99(self.busy))),
+        ])
+
+fn count(n: int) -> json.Value:
+    return json.Value.Num(n.to_float())
+
+fn p99(xs: list[int]) -> int:
+    return p99_of(xs, 99)
+
+fn p99_of(xs: list[int], percent: int) -> int:
+    if xs.is_empty():
+        return 0
+    var sorted = xs
+    sorted.sort()
+    return sorted[(sorted.len() - 1) * percent / 100]
+
+fn signed(b: u8) -> int:
+    return b.to_int() if b < 128 else b.to_int() - 256
+
+async fn play(s: ws.Socket, world: Rc[World]):
+    let seat = rc(0)
+    world.update(fn(w: inout World):
+        let id = w.enter()
+        seat.set(id)
+        if id != 0:
+            w.screens.insert(id, s)
+    )
+    let id = seat.get()
+    if id == 0:
+        s.close(1013, "máy chủ đầy")
+        return
+    var hello: list[u8] = [1]
+    bin.put_u32_be(hello, id)
+    bin.put_u16_be(hello, game.world_size())
+    let sent = s.send(ws.Message.Binary(hello))
+    var playing = true
+    while playing:
+        match await s.recv():
+            None => playing = false
+            Some(m) =>
+                match m:
+                    ws.Message.Text(_) => s.close(1003, "cần dữ liệu nhị phân")
+                    ws.Message.Binary(b) =>
+                        if b.len() == 2:
+                            world.update(fn(w: inout World): w.steer(id, b[0], b[1]))
+                        else:
+                            s.close(1008, "gói điều khiển dài 2 byte")
+    world.update(fn(w: inout World): w.leave(id))
+
+async fn listen(udp: net.Udp, world: Rc[World]):
+    var turns = 0
+    while true:
+        turns += 1
+        if turns % 64 == 0:
+            await task.sleep_ms(0)
+        match await udp.recv_from(64):
+            Err(_) => await task.sleep_ms(1)
+            Ok(p) =>
+                let answer: Rc[list[u8]] = rc([])
+                world.update(fn(w: inout World): answer.set(w.hear(p.sender, p.data)))
+                let reply = answer.replace([])
+                if not reply.is_empty():
+                    let sent = await udp.send_to(p.sender, reply)
+
+async fn run_ticks(udp: net.Udp, world: Rc[World]):
+    let mail: Rc[list[(str, list[u8])]] = rc([])
+    var due = time.now_ms()
+    while true:
+        due += tick_ms()
+        while time.now_ms() < due:
+            await task.sleep_ms(due - time.now_ms())
+        let start = time.now_ms()
+        world.update(fn(w: inout World): mail.set(w.advance()))
+        for (addr, view) in mail.replace([]):
+            let sent = udp.send_to(addr, view)
+        let late = start - due
+        world.update(fn(w: inout World): w.record(late, time.now_ms() - start))
+        if late > 1000:
+            due = time.now_ms()
+
+fn secure(res: http.Response) -> http.Response:
+    return res.with_header("Content-Security-Policy", "default-src 'self'").with_header("Referrer-Policy", "no-referrer")
+
+fn stats(world: Rc[World]) -> http.Response:
+    let page = rc(http.empty(204))
+    world.update(fn(w: inout World): page.set(http.json(200, w.stats())))
+    return page.get()
+
+fn build(world: Rc[World], web: str) -> http.App:
+    var app = http.app()
+    app.after(fn(r, res): secure(res))
+    var opt = ws.options()
+    opt.max_message = 64
+    opt.max_queue = 65536
+    app.ws("/play", opt, fn(s, r): play(s, world))
+    app.get("/stats", fn(r): stats(world))
+    app.files("/", web, 0)
+    return app
+
+fn setting(name: str, other: str) -> str:
+    match os.env(name):
+        Some(v) => return v
+        None => return other
+
+async fn main():
+    let addr = setting("GAME_ADDR", "127.0.0.1:8080")
+    let world = rc(empty_world())
+    match net.udp_bind(setting("GAME_UDP", "127.0.0.1:8081")):
+        Err(e) => print("không mở được cổng UDP:", e.text())
+        Ok(udp) =>
+            let heard = world
+            let ears = listen(udp, heard)
+            let ticked = world
+            let clock = run_ticks(udp, ticked)
+            var opt = http.options()
+            opt.max_connections = max_players() + 200
+            match http.bind(addr, opt):
+                Err(e) => print("không mở được cổng HTTP:", e.text())
+                Ok(server) =>
+                    print(f"mở http://{server.local_addr()} (UDP {udp.local_addr()}), Ctrl+C để dừng")
+                    io.flush()
+                    print("dừng:", (await server.run(build(world, setting("GAME_WEB", "web")))).text())
+
+@test
+fn di_chuyen_khong_ra_ngoai_ban_do():
+    var r = game.room(1)
+    r.join(7)
+    r.steer(7, -127, 0)
+    assert_eq(r.players[0].dx, -100)
+    for _ in range(400):
+        r.step()
+    assert_eq(r.players[0].x, 0)
+    r.steer(7, 120, 120)
+    assert(r.players[0].dx <= 71, "đi chéo không nhanh hơn đi thẳng")
+
+@test
+fn nhat_ngoc():
+    var r = game.room(2)
+    r.join(1)
+    let (x, y) = r.gems[3]
+    r.players[0].x = x
+    r.players[0].y = y
+    r.step()
+    assert(r.players[0].score >= 1, "phải được điểm")
+    assert_eq(r.gems.len(), 12)
+
+@test
+fn goi_trang_thai_vua_mot_goi_udp():
+    var r = game.room(3)
+    for i in range(game.seats()):
+        r.join(4294967295 - i)
+    let data = r.encode(4294967296 + 5)
+    assert_eq(f"{data.slice(0, 6)}", "[2, 0, 0, 0, 5, 12]")
+    assert_eq(data.len(), 6 + 12 * 4 + 1 + game.seats() * 10)
+    assert(data.len() < 1200, "gói UDP không bị cắt mảnh")
+    r.leave(4294967295)
+    assert_eq(r.players.len(), game.seats() - 1)
+
+@test
+fn udp_phai_chung_minh_dia_chi():
+    var w = empty_world()
+    let ask: list[u8] = [1, 0, 0, 0, 0, 0, 0, 0, 0]
+    let cookie = w.hear("a:1", ask)
+    assert_eq(cookie.len(), ask.len())
+    assert_eq(w.homes.len(), 0)
+    var move: list[u8] = [2]
+    move.extend(cookie.slice(1, 9))
+    move.extend([100, 156])
+    assert_eq(w.hear("b:2", move).len(), 0)
+    var forged = move
+    forged[3] = forged[3] ^ 1
+    assert_eq(w.hear("a:1", forged).len(), 0)
+    assert_eq(w.homes.len(), 0)
+    assert_eq(w.hear("a:1", move).len(), 0)
+    assert_eq(w.homes.len(), 1)
+    assert_eq(w.rooms[0].players[0].dy, -70)
+    assert_eq(w.advance().len(), 1)
+    w.peers.insert("a:1", Peer(cookie=cookie, id=w.peers["a:1"].id, seen=time.now_ms() - 6000))
+    w.forget_silent_peers()
+    assert_eq(w.homes.len() + w.peers.len() + w.rooms[0].players.len(), 0)
+
+@test
+fn phong_day_thi_mo_phong_moi():
+    var w = empty_world()
+    for _ in range(max_players()):
+        assert(w.enter() != 0, "còn chỗ")
+    assert_eq(w.enter(), 0)
+    assert_eq(w.rooms.len(), max_players() / game.seats())
+    w.leave(1)
+    assert(w.enter() != 0, "chỗ trống được dùng lại")
+    assert_eq(w.rooms.len(), max_players() / game.seats())
+
+@test
+async fn trang_va_so_do():
+    let app = build(rc(empty_world()), "web")
+    let a = app
+    assert_eq((await a.handle(http.request("GET", "/", [], ""))).status, 200)
+    let b = app
+    assert_eq((await b.handle(http.request("GET", "/play", [], ""))).status, 426)
+    let r = await app.handle(http.request("GET", "/stats", [], ""))
+    assert_eq(r.status, 200)

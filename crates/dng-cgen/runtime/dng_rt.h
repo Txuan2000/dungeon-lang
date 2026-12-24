@@ -1602,8 +1602,31 @@ static void dng_loop_end(void) {
     dng_unlock(&dng_rmx);
     while (dng_nstop > 0) dng_drop_tx(&dng_stop_ws[--dng_nstop]);
 }
+static void dng_fine_timer(int64_t ms) {
+#ifdef _WIN32
+    enum { UNLOADED, COARSE, FINE, MISSING };
+    static int state = UNLOADED;
+    static unsigned(WINAPI* begin)(unsigned);
+    static unsigned(WINAPI* end)(unsigned);
+    bool want = ms > 0 && ms < 100;
+    if (ms == 0 || state == MISSING || want == (state == FINE)) return;
+    if (state == UNLOADED) {
+        HMODULE lib = LoadLibraryExA("winmm.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (lib) {
+            begin = (void*)GetProcAddress(lib, "timeBeginPeriod");
+            end = (void*)GetProcAddress(lib, "timeEndPeriod");
+        }
+        if (!begin || !end) { state = MISSING; return; }
+    }
+    (want ? begin : end)(1);
+    state = want ? FINE : COARSE;
+#else
+    (void)ms;
+#endif
+}
 static void dng_io_wait(int64_t ms) {
     if (ms == 0) return;
+    dng_fine_timer(ms);
     if (dng_wk_up) {
 #ifdef _WIN32
         WaitForSingleObject(dng_wk_event, ms < 0 ? INFINITE : (DWORD)(ms > 0x7ffffff0 ? 0x7ffffff0 : ms));
@@ -3472,6 +3495,7 @@ static void dng_wk_net_init(void) { dng_net_init(); }
 static bool dng_wk_net_post(void) { return PostQueuedCompletionStatus(dng_iocp, 0, 0, NULL) != 0; }
 static void dng_net_poll(int64_t wait_ms) {
     OVERLAPPED_ENTRY e[64];
+    dng_fine_timer(wait_ms);
     ULONG got = 0;
     DWORD t = wait_ms < 0 ? INFINITE : (DWORD)(wait_ms > 0x7ffffff0 ? 0x7ffffff0 : wait_ms);
     if (!GetQueuedCompletionStatusEx(dng_iocp, e, 64, &got, t, FALSE)) return; /* timeout: the loop turns again */
