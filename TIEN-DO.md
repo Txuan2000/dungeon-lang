@@ -13,7 +13,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | Giai đoạn | Trạng thái | Còn thiếu |
 | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5: đạt mục tiêu ngang Rust+kiểm-tràn (xem dòng N5 bên dưới) |
-| 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz lexer/parser, ASan/UBSan, TSan và test đột biến `std.json`/giải nén, chạy tại máy trên Windows và Linux) | — (CI GitHub chỉ chạy tay từ 07/12/2026 vì hết phút Actions; không tính là nợ của giai đoạn theo quyết định của chủ dự án, nhưng R-04 vẫn là rủi ro P1 đang mở trong audit) |
+| 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz lexer/parser, ASan/UBSan, TSan và test đột biến `std.json`/giải nén, chạy tại máy trên Windows và Linux) | — (CI GitHub chạy tự động lại từ 23/12/2026) |
 | 3 — FFI C | ✅ Xong (F6 `import c`, F7 `[c-deps]` + `dng.lock`, S7, S8). **Mốc "game nhỏ dùng raylib"**: `examples/raylib_game` build và chạy thật trên windows-x64 và linux-x64-gnu (X11; WSL2/WSLg), kịch bản phím `DNG_DEMO_KEYS` kiểm 15 trường hợp (tường, xu, quái, thua, chơi lại, thắng; opt-in `DNG_TEST_GUI=1`). Ma trận kiểm thử đầy đủ F6/F7/S7/S8: [docs/KIEM-THU-MOC-3.md](docs/KIEM-THU-MOC-3.md). `dng add raylib` sinh cả bảng Linux. Ví dụ `02_fizzbuzz` (mốc giai đoạn 1) so đầu ra trong `run_all.sh` | raylib macOS (cần SDK Cocoa, chưa thử được); `import c` chưa nhập macro thực/so sánh/`?:`; `cfn` (con trỏ hàm C) chưa có `null_cfn` và `==`; TLS của lần tải chưa có test (đường tải và so băm đã có) |
 | 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: chưa phát hành, stdlib còn tối thiểu. Hoàn thiện = std cốt lõi + phát hành `0.1.0-alpha` (bước 4.H trong kế hoạch). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
 | 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dng lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dng update`), S13 (`dng audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
@@ -108,8 +108,8 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | LSP | Phân tích lại cả project mỗi lần tìm tham chiếu/đổi tên (chưa cache); method qua bound generic không có tham chiếu/gợi ý; chưa đổi tên module/alias `import`; kiểm "tên đã có" thận trọng; chưa inlay hint | 6 |
 | An toàn bộ nhớ | `let x = first(v)` khóa `v` tới hết khối (chặt hơn NLL của Rust); ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy tại máy trên Linux, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); chưa có fuzz chạy dài | Chạy ASan/TSan trong CI khi có phút Actions |
 | Runtime (audit) | `dng_net_read` biến ký tự UTF-8 bị cắt giữa hai gói TCP thành U+FFFD; `dng_dremove` O(n) mỗi lần xóa; seed hash cố định (HashDoS; làm cùng thiết kế lại dict, xem dòng Hiệu năng) | 6 (HashDoS và `dng_dremove`: dời sang 7) |
-| Linux | Đã kiểm lại 23/12 trên WSL2 (`make verify`): toàn bộ test đạt (kể cả test tái lập có gói phụ thuộc). Chưa có CI tự động nên Linux chỉ được kiểm khi chạy tay | Khi có phút Actions |
-| CI | Chạy tay (hết phút Actions); kiểm chứng tại máy bằng `make verify` (Windows và Linux qua WSL2) | Khi có phút |
+| Linux | Đã kiểm lại 23/12 trên WSL2 (`make verify`): toàn bộ test đạt (kể cả test tái lập có gói phụ thuộc). CI kiểm Linux trên mỗi PR | — |
+| CI | Chạy tự động trên GitHub cho mỗi PR và mỗi lần push vào `main` (Linux, Windows, QEMU, sanitizer, fuzz); `make verify` vẫn dùng tại máy | macOS chưa có trong CI |
 
 **Giai đoạn 6 — nợ từ MVP (07/12/2026)**
 

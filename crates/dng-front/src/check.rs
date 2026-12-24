@@ -262,11 +262,11 @@ pub struct Cx<'g> {
     write_target: Option<NodeId>,
     /// lambdas being checked, innermost last
     lambdas: Vec<LamCx>,
+    stored_captures: Vec<(Ty, Span)>,
     /// the next lambda checked is the body of `task.group` (see `LamCx::async_ok`)
     next_lambda_async: bool,
     next_lambda_inout: bool,
     rcs: Vec<(Ty, Span)>,
-    stored_captures: Vec<(Ty, Span)>,
     /// the one expression allowed to name a `fn` value / `thread.Scope` (call argument / `.spawn`)
     allow: Option<NodeId>,
     /// types that must be `Send` (S5), and `thread.scope` results that must not hold a handle
@@ -360,10 +360,10 @@ fn check_fn_in(
         unsafe_depth: 0,
         write_target: None,
         lambdas: vec![],
+        stored_captures: vec![],
         next_lambda_async: false,
         next_lambda_inout: false,
         rcs: vec![],
-        stored_captures: vec![],
         allow: None,
         sends: vec![],
         escapes: vec![],
