@@ -1034,8 +1034,7 @@ function task_group(body) {
 // Same contract as the C runtime (dg_net_* in dg_rt.h): every operation either completes now or
 // returns 10 ("not ready") and the Dungeon loop awaits `x_dg_net_wait`, a Promise resolved on the next
 // state change of the socket. Node sockets are event driven, so each one buffers its received bytes here.
-// A listener is a raw `tcp_wrap` handle: it is the only way to bind synchronously (`net.listen` returns at once).
-const NET = { next: 1, h: new Map(), names: new Map(), cfgs: [], TCP: null };
+const NET = { next: 1, h: new Map(), names: new Map(), cfgs: [] };
 function net_code(e) {
   const c = e && e.code;
   if (c === "ECONNREFUSED") return 1n;
@@ -1085,12 +1084,10 @@ function x_dg_net_listen(addr, fd, msg) {
   let host = a.host === "" ? "0.0.0.0" : a.host === "localhost" ? "127.0.0.1" : a.host;
   const v6 = require("net").isIP(host) === 6;
   if (!v6 && require("net").isIP(host) !== 4) { msg.o[msg.k] = "không phân giải được địa chỉ (JS chỉ nhận địa chỉ IP)"; return 5n; }
-  if (!NET.TCP) NET.TCP = process.binding("tcp_wrap");
-  const h = new NET.TCP.TCP(NET.TCP.constants.SERVER);
-  let rc = v6 ? h.bind6(host, a.port, 0) : h.bind(host, a.port);
-  if (rc === 0) rc = h.listen(511);
+  const h = require("net")._createServerHandle(host, a.port, v6 ? 6 : 4, -1, 0);
+  const rc = typeof h === "number" ? h : h.listen(511);
   if (rc !== 0) {
-    h.close();
+    if (typeof h !== "number") h.close();
     const name = require("util").getSystemErrorName(rc);
     return net_fail({ code: name, message: name }, msg);
   }
@@ -1110,7 +1107,8 @@ function x_dg_net_local_addr(fd, out) {
   const o = NET.h.get(Number(fd));
   if (!o) return;
   let r;
-  if (o.kind !== "s") { r = {}; o.h.getsockname(r); }
+  if (o.kind === "u") r = o.h.address();
+  else if (o.kind !== "s") { r = {}; o.h.getsockname(r); }
   else r = { address: o.sock.localAddress, family: o.sock.localFamily, port: o.sock.localPort };
   out.o[out.k] = r.family === "IPv6" ? "[" + r.address + "]:" + r.port : r.address + ":" + r.port;
 }
@@ -1213,26 +1211,23 @@ function net_ip(host, any) {
   const h = host === "" ? any : host === "localhost" ? "127.0.0.1" : host;
   return { h, v: require("net").isIP(h) };
 }
-function net_sys(rc, msg) {
-  const name = require("util").getSystemErrorName(rc);
-  return net_fail({ code: name, message: name }, msg);
-}
 function x_dg_net_udp_bind(addr, fd, msg) {
   const a = net_parse(addr, msg);
   if (!a) return 5n;
   const ip = net_ip(a.host, "0.0.0.0");
   if (ip.v === 0) { msg.o[msg.k] = "không phân giải được địa chỉ (JS chỉ nhận địa chỉ IP)"; return 5n; }
-  const W = process.binding("udp_wrap");
-  const h = new W.UDP();
-  const rc = ip.v === 6 ? h.bind6(ip.h, a.port, 0) : h.bind(ip.h, a.port, 0);
-  if (rc !== 0) { h.close(); return net_sys(rc, msg); }
-  const o = { kind: "u", h, W, v: ip.v, q: [], closed: false, ws: [] };
-  h.onmessage = (n, _h, buf, from) => {
-    if (n < 0 || !from || o.q.length >= 1024) return;
-    o.q.push({ b: buf || Buffer.alloc(0), a: ip.v === 6 ? "[" + from.address + "]:" + from.port : from.address + ":" + from.port });
+  const lookup = (host, how, done) => (done || how)(null, host, ip.v);
+  const h = require("dgram").createSocket({ type: ip.v === 6 ? "udp6" : "udp4", lookup });
+  let bad = null;
+  h.on("error", (e) => { bad = e; });
+  h.bind({ port: a.port, address: ip.h, exclusive: true });
+  if (bad) { h.close(); return net_fail(bad, msg); }
+  const o = { kind: "u", h, v: ip.v, q: [], closed: false, ws: [] };
+  h.on("message", (b, from) => {
+    if (o.q.length >= 1024) return;
+    o.q.push({ b, a: ip.v === 6 ? "[" + from.address + "]:" + from.port : from.address + ":" + from.port });
     net_poke(o);
-  };
-  h.recvStart();
+  });
   const id = NET.next++;
   NET.h.set(id, o);
   fd.o[fd.k] = BigInt(id);
@@ -1251,13 +1246,14 @@ function x_dg_net_udp_recv(fd, max, out, sender, msg) {
 function x_dg_net_udp_send(fd, id, data, msg) {
   const o = NET.h.get(Number(fd)), a = NET.names.get(Number(id));
   if (!o || o.kind !== "u") return 3n;
+  if (a && a.sent !== undefined) return a.sent === null ? 10n : a.sent ? net_fail(a.sent, msg) : 0n;
   const b = Buffer.from(data.o[data.k]);
   if (b.length > 65507) { msg.o[msg.k] = "gói UDP dài hơn 65507 byte"; return 5n; }
   const ip = a ? net_ip(a.host, "127.0.0.1") : { v: 0 };
   if (ip.v !== o.v) { msg.o[msg.k] = "không phân giải được địa chỉ"; return 5n; }
-  const req = new o.W.SendWrap();
-  const rc = o.v === 6 ? o.h.send6(req, [b], 1, a.port, ip.h, false) : o.h.send(req, [b], 1, a.port, ip.h, false);
-  return rc < 0 ? net_sys(rc, msg) : 0n;
+  a.sent = null;
+  o.h.send(b, a.port, ip.h, (e) => { a.sent = e || false; net_poke(o); });
+  return 10n;
 }
 function x_dg_net_write(fd, data, off, n, msg) {
   return net_write(fd, Buffer.from(data, "utf8"), off, n, msg);
@@ -1297,7 +1293,7 @@ function x_dg_net_close(fd) {
 function x_dg_net_wait(fd, ev, at) {
   const o = NET.h.get(Number(fd));
   const ready = !o || o.closed ||
-    (o.kind === "l" ? o.q.length > 0 : o.kind === "u" ? ev === 1n || o.q.length > 0 : ev === 1n ? !o.connecting && (!o.sock.writableNeedDrain || o.err !== null || o.closing) : o.size > (o.hold || 0) || o.eof || o.err !== null);
+    (o.kind === "l" ? o.q.length > 0 : o.kind === "u" ? ev !== 1n && o.q.length > 0 : ev === 1n ? !o.connecting && (!o.sock.writableNeedDrain || o.err !== null || o.closing) : o.size > (o.hold || 0) || o.eof || o.err !== null);
   if (ready) return Promise.resolve(0n);
   if (at === 9223372036854775807n) return new Promise((res) => o.ws.push({ res }));
   return new Promise((res) => {
