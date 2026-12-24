@@ -13,8 +13,8 @@
 ## TLS phía khách: `net.tls_connect(addr, server_name)` và `net.tls_connect_ca(addr, server_name, ca_pem)` mở kết
 ## nối TCP rồi bắt tay TLS 1.2+ (SNI = `server_name`); chứng chỉ máy chủ phải được tin cậy VÀ khớp tên `server_name`.
 ## `tls_connect` tin kho chứng chỉ của hệ điều hành; `tls_connect_ca` chỉ tin các CA trong chuỗi PEM `ca_pem`.
-## Không có chế độ bỏ qua kiểm tra chứng chỉ. Windows dùng Schannel, Linux glibc và macOS dùng OpenSSL của máy, JS dùng `tls`
-## của Node; bản Linux tĩnh mang theo mbedTLS và cần file CA của máy (hoặc biến môi trường `SSL_CERT_FILE`). Không kiểm tra thu hồi chứng chỉ (xem DESIGN.md, "TLS (std.net)").
+## Không có chế độ bỏ qua kiểm tra chứng chỉ. Windows dùng Schannel, Linux glibc dùng OpenSSL của máy, JS dùng `tls`
+## của Node; bản Linux tĩnh và macOS mang theo mbedTLS và cần file CA của máy (hoặc biến môi trường `SSL_CERT_FILE`). Không kiểm tra thu hồi chứng chỉ (xem DESIGN.md, "TLS (std.net)").
 
 import std.task
 

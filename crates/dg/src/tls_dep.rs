@@ -8,7 +8,7 @@ const GLUE: &str = "dg_mbedtls.c";
 const CONFIG: &str = "dg_mbedtls_config.h";
 
 fn wanted(program: &dg_ir::Program, target: &Target) -> bool {
-    target.triple.contains("-linux-musl")
+    (target.triple.contains("-linux-musl") || target.os == "macos")
         && program
             .funcs
             .iter()

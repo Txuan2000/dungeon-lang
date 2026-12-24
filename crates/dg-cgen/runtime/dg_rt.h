@@ -3828,7 +3828,10 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
     else posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_adddup2(&fa, po[1], 1);
     posix_spawn_file_actions_adddup2(&fa, pe[1], 2);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
     if (dir) posix_spawn_file_actions_addchdir_np(&fa, dir);
+#pragma GCC diagnostic pop
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);
     if (timeout_ms >= 0) {
@@ -4840,7 +4843,7 @@ static int64_t dg_tls_msg(dg_str* msg, const char* t) {
     dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
     return 6;
 }
-#if defined(DG_TLS_BUNDLED) || defined(__linux__) && !defined(__GLIBC__)
+#if defined(DG_TLS_BUNDLED) || defined(__APPLE__) || (defined(__linux__) && !defined(__GLIBC__))
 #define DG_WEAK extern __attribute__((weak))
 DG_WEAK void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, const char** why);
 DG_WEAK void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char** why);
@@ -4897,10 +4900,8 @@ static void* dg_tls_open(const char* const* names) {
 }
 static int dg_tls_load(void) {
     if (dg_tls_loaded) return dg_tls_loaded > 0;
-    static const char* const ssl_names[] = { "libssl.so.3", "libssl.so.1.1", "libssl.3.dylib", "/opt/homebrew/lib/libssl.3.dylib",
-        "/usr/local/opt/openssl@3/lib/libssl.3.dylib", "libssl.so", NULL };
-    static const char* const cr_names[] = { "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.3.dylib", "/opt/homebrew/lib/libcrypto.3.dylib",
-        "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib", "libcrypto.so", NULL };
+    static const char* const ssl_names[] = { "libssl.so.3", "libssl.so.1.1", "libssl.so", NULL };
+    static const char* const cr_names[] = { "libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so", NULL };
     void* s = dg_tls_open(ssl_names);
     void* c = dg_tls_open(cr_names);
     dg_tls_loaded = -1;
@@ -4972,7 +4973,7 @@ static const char* dg_tls_client(dg_tls* t, const char* nm, dg_str ca, int64_t u
     unsigned char ip[16];
     bool named = inet_pton(AF_INET, nm, ip) != 1 && inet_pton(AF_INET6, nm, ip) != 1;
     if ((named ? dg_tlsa.set1_host(t->ssl, nm) : dg_tlsa.set1_ip(dg_tlsa.get0_param(t->ssl), nm)) != 1) return "tên máy chủ TLS không hợp lệ";
-    if (named) dg_tlsa.ssl_ctrl(t->ssl, 55, 0, nm); /* SSL_CTRL_SET_TLSEXT_HOSTNAME: SNI */
+    if (named) dg_tlsa.ssl_ctrl(t->ssl, 55, 0, (void*)nm); /* SSL_CTRL_SET_TLSEXT_HOSTNAME: SNI */
     if (dg_tlsa.set_fd(t->ssl, (int)t->fd) != 1) { return "SSL_set_fd thất bại"; }
     return NULL;
 }

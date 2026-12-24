@@ -80,6 +80,9 @@ fn ar(members: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn run(exe: &[u8], dir: &Path) -> Option<i32> {
+    if !cfg!(any(windows, target_os = "linux")) {
+        return None;
+    }
     let p = dir.join("t.out");
     std::fs::write(&p, exe).unwrap();
     // wsl.exe without an installed distro (GitHub's Windows runners) prints its error on stdout and
