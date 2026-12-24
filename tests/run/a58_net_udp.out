@@ -1,0 +1,11 @@
+mở lại: địa chỉ đang được dùng
+gửi 2
+[1, 2, 0] true
+gửi 0
+[1] true
+gửi 1
+[255, 2] true
+hết thời gian chờ
+lỗi mạng: gói UDP dài hơn 65507 byte
+gửi 3
+lỗi mạng: gói UDP lớn hơn giới hạn `max`

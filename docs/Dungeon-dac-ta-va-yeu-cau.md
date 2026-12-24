@@ -494,7 +494,7 @@ Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột 
 | F26 | Executor async đa luồng: task chạy trên nhiều nhân CPU, chỉ task thỏa `Send` mới được chuyển thread | 8 |
 | F27 | HTTP/1.1 server tối thiểu và WebSocket (RFC 6455) phía server, trên TCP và TLS | 8 |
 | F28 | Bắt tín hiệu dừng (Ctrl+C, SIGTERM) thành sự kiện async để tắt server êm | 8 |
-| F29 | Bộ công cụ backend web: HTTP server, định tuyến, JSON, middleware, file tĩnh và pool cơ sở dữ liệu | 7 |
+| F29 | Bộ công cụ backend web: HTTP server (`std.http`), định tuyến, JSON, middleware, file tĩnh và truy cập cơ sở dữ liệu trả `Result` (pool bất đồng bộ: chưa có) | 7 |
 | N1 | Toàn bộ toolchain trong một file thực thi | 4 |
 | N2 | Không phụ thuộc bất kỳ thứ gì cài trên máy host | 1 |
 | N3 | Reproducible build: cùng đầu vào, cùng output từng byte | 4 |

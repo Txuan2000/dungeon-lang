@@ -1,0 +1,21 @@
+import std.task
+
+async fn twice(x: int) -> int:
+    await task.sleep_ms(1)
+    return x * 2
+
+@test
+async fn cho_roi_dat():
+    assert_eq(await twice(21), 42)
+
+@test
+fn thuong():
+    assert_eq(1, 1)
+
+@test
+async fn cho_roi_loi():
+    assert_eq(await twice(1), 3)
+
+@test
+async fn khong_cho():
+    assert(true)

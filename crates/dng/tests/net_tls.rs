@@ -78,6 +78,60 @@ async fn main():
         print(await t)
 ";
 
+const SERVER: &str = "
+async fn serve(l: net.Listener, cfg: net.TlsConfig):
+    for i in range(0, 3):
+        match await l.accept():
+            Err(e) => print(e.text())
+            Ok(raw) =>
+                match await raw.tls_accept_timeout(cfg, 10000):
+                    Err(e) => print(\"server: từ chối\")
+                    Ok(s) =>
+                        var line = \"\"
+                        while not line.ends_with(\"\\n\"):
+                            match await s.read(4096):
+                                Ok(part) =>
+                                    if part == \"\":
+                                        break
+                                    line += part
+                                Err(e) => break
+                        if line != \"\":
+                            let w = await s.write(\"ECHO:\" + line.trim())
+                            print(f\"server: {line.len()}\")
+                        s.close()
+
+async fn main():
+    let ca = must(fs.read_text(\"ca.pem\"))
+    let cert = must(fs.read_text(\"cert.pem\"))
+    let key = must(fs.read_text(\"key.pem\"))
+    match net.tls_config(cert, must(fs.read_text(\"other_key.pem\"))):
+        Ok(c) => print(\"lẽ ra phải lỗi\")
+        Err(e) => print(e.text())
+    match net.tls_config(\"rác\", key):
+        Ok(c) => print(\"lẽ ra phải lỗi\")
+        Err(e) => print(e.text())
+    match net.listen(\"127.0.0.1:0\"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let addr = l.local_addr()
+            match net.tls_config(cert, key):
+                Err(e) => print(e.text())
+                Ok(cfg) =>
+                    let srv = serve(l, cfg)
+                    print(await session(addr + \"\", ca + \"\", \"localhost\", payload().trim()))
+                    match await net.tls_connect_ca(addr, \"sai.invalid\", ca):
+                        Ok(c) => print(\"lẽ ra phải lỗi\")
+                        Err(e) => print(\"client: từ chối\")
+                    match await net.connect(addr):
+                        Err(e) => print(e.text())
+                        Ok(c) =>
+                            let w = await c.write(\"GET / HTTP/1.1\\r\\n\\r\\n\")
+                            var got = await c.read(100)
+                            c.close()
+                    await srv
+            l.close()
+";
+
 fn zig_installed() -> bool {
     #[allow(deprecated)]
     let Some(home) = std::env::home_dir() else {
@@ -306,6 +360,112 @@ fn round_trip_large_payload() {
             format!("ok {}\n", expect_len()),
             "{release} {backend:?} js={js}"
         );
+    }
+}
+
+const HTTPS: &str = r#"
+import std.fs
+import std.http
+import std.net
+
+fn file(p: str) -> str:
+    match fs.read_text(p):
+        Ok(s) => return s
+        Err(_) => return ""
+
+async fn get(addr: str, ca: str, req: str) -> str:
+    var got = ""
+    match await net.tls_connect_ca(addr, "localhost", ca):
+        Err(e) => return e.text()
+        Ok(c) =>
+            let w = await c.write(req)
+            while true:
+                match await c.read(65536):
+                    Ok(t) =>
+                        if t == "":
+                            break
+                        got += t
+                    Err(e) => return e.text()
+            c.close()
+    match got.find("\r\n\r\n"):
+        Some(i) => return f"{got.split("\r\n")[0]} {got.len() - i - 4}"
+        None => return got
+
+async fn main():
+    var app = http.app()
+    app.get("/", fn(r): http.text(200, "xin chào! ".repeat(18181) + "123456789"))
+    match net.tls_config(file("cert.pem"), file("key.pem")):
+        Err(e) => print(e.text())
+        Ok(cfg) =>
+            var opt = http.options()
+            opt.tls = Some(cfg)
+            opt.head_ms = 1000
+            match http.bind("127.0.0.1:0", opt):
+                Err(e) => print(e.text())
+                Ok(srv) =>
+                    let addr = srv.local_addr()
+                    let running = srv.run(app)
+                    let a1 = addr
+                    print(await get(a1, file("ca.pem"), "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+                    let a2 = addr
+                    print(await get(a2, file("ca.pem"), "GET / HTTP/1.1\r\n\r\n"))
+                    match await net.connect(addr):
+                        Err(e) => print(e.text())
+                        Ok(c) =>
+                            let w = await c.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                            while true:
+                                match await c.read_bytes(4096):
+                                    Ok(b) =>
+                                        if b.is_empty():
+                                            break
+                                    Err(_) => break
+                            print("http thường: đóng")
+"#;
+
+#[test]
+fn server_side_handshake_and_echo() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dng test CA");
+    for alg in [
+        &rcgen::PKCS_ECDSA_P256_SHA256,
+        &rcgen::PKCS_ECDSA_P384_SHA384,
+    ] {
+        let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        let key = KeyPair::generate_for(alg).unwrap();
+        let leaf = p.signed_by(&key, &ca.cert, &ca.key).unwrap();
+        let dir = setup("server", &ca.cert.pem(), "", "");
+        std::fs::write(dir.join("cert.pem"), leaf.pem()).unwrap();
+        std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
+        let other = KeyPair::generate_for(alg).unwrap();
+        std::fs::write(dir.join("other_key.pem"), other.serialize_pem()).unwrap();
+        std::fs::write(dir.join("srv.dng"), format!("{COMMON}{SERVER}")).unwrap();
+        std::fs::write(dir.join("web.dng"), HTTPS).unwrap();
+        for (release, backend, js) in configs() {
+            let exe = build(&dir, "srv", release, backend, js);
+            let out = run(&dir, &exe, js);
+            for want in [
+                "khóa riêng không khớp chứng chỉ\n".to_string(),
+                "không đọc được chứng chỉ máy chủ (PEM)\n".to_string(),
+                format!("ok {}\n", expect_len() - 1),
+                format!("server: {}\n", UNIT.len() * REPEAT),
+                "client: từ chối\n".to_string(),
+                "server: từ chối\n".to_string(),
+            ] {
+                assert!(
+                    out.contains(&want),
+                    "{release} {backend:?} js={js}: missing {want:?} in\n{out}"
+                );
+            }
+            let exe = build(&dir, "web", release, backend, js);
+            let out = run(&dir, &exe, js);
+            assert_eq!(
+                out, "HTTP/1.1 200 OK 200000\nHTTP/1.1 400 Bad Request 16\nhttp thường: đóng\n",
+                "{release} {backend:?} js={js}"
+            );
+        }
     }
 }
 

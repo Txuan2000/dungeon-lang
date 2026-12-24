@@ -1,0 +1,9 @@
+accept: hết thời gian chờ
+read: hết thời gian chờ
+đọc lại: trả chào
+read 0: hết thời gian chờ
+read x200: hết thời gian chờ
+server hết: ''
+localhost: ok
+lỗi mạng: không phân giải được địa chỉ
+true

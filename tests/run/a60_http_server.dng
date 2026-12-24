@@ -1,0 +1,147 @@
+import std.http
+import std.json
+import std.net
+import std.task
+
+async fn raw(addr: str, req: str) -> str:
+    var got = ""
+    match await net.connect(addr):
+        Err(e) => got = e.text()
+        Ok(c) =>
+            let w = await c.write(req)
+            while true:
+                match await c.read_timeout(65536, 5000):
+                    Ok(t) =>
+                        if t == "":
+                            break
+                        got += t
+                    Err(e) =>
+                        got += "<" + e.text() + ">"
+                        break
+            c.close()
+    var out = ""
+    for line in got.replace("\r\n", "\n").split("\n"):
+        if not line.starts_with("Date: "):
+            out += line + "|"
+    return out
+
+fn head(method: str, target: str) -> str:
+    return f"{method} {target} HTTP/1.1\r\nHost: x\r\n"
+
+async fn slow(r: http.Request) -> http.Response:
+    await task.sleep_ms(20)
+    return http.text(200, "chậm " + r.param("id"))
+
+async fn count(hits: Rc[int], r: http.Request) -> http.Response:
+    hits.set(hits.get() + 1)
+    await task.sleep_ms(1)
+    return http.text(200, f"{hits.get()}")
+
+fn add(r: http.Request) -> http.Response:
+    match r.json():
+        Err(e) => return http.text(400, e)
+        Ok(v) =>
+            match json.get(v, "ten"):
+                Some(t) => return http.json(201, json.obj([("chao", t)]))
+                None => return http.text(422, "thiếu ten")
+
+fn no_auth(r: http.Request) -> bool:
+    match r.header("Authorization"):
+        Some(_) => return false
+        None => return true
+
+fn build(hits: Rc[int]) -> http.App:
+    var app = http.app()
+    app.before(fn(r) -> http.Step:
+        if r.path.starts_with("/kin") and no_auth(r):
+            return http.Step.Reply(http.text(401, "cần đăng nhập"))
+        return http.Step.Next
+    )
+    app.after(fn(r, res): res.with_header("X-Thu-Tu", "ngoài"))
+    app.after(fn(r, res): res.with_header("X-Thu-Tu", "trong"))
+    app.get("/", fn(r): http.text(200, "gốc"))
+    app.get("/u/:id", fn(r): http.text(200, f"u={r.param("id")}"))
+    app.get("/u/:id/sua", fn(r): http.text(200, f"sửa={r.param("id")}"))
+    app.get("/tep/*duong", fn(r): http.text(200, f"tệp={r.param("duong")}"))
+    app.get("/q", fn(r) -> http.Response:
+        var s = ""
+        for (k, v) in r.query:
+            s += f"[{k}={v}]"
+        return http.text(200, s)
+    )
+    app.get("/kin", fn(r): http.text(200, "bí mật"))
+    app.get("/xau", fn(r): http.text(200, "x").with_header("X-A", "1\r\nSet-Cookie: hack=1"))
+    app.post("/them", fn(r): add(r))
+    app.post("/vong", fn(r): http.data(200, "application/octet-stream", r.body))
+    app.on_async("GET", "/cham/:id", fn(r): slow(r))
+    app.on_async("GET", "/dem", fn(r): count(hits, r))
+    return app
+
+async fn main():
+    let hits = rc(0)
+    var opt = http.options()
+    opt.max_head = 2000
+    opt.max_body = 1000
+    opt.head_ms = 200
+    opt.body_ms = 200
+    opt.idle_ms = 300
+    match http.bind("127.0.0.1:0", opt):
+        Err(e) => print(e.text())
+        Ok(srv) =>
+            let addr = srv.local_addr()
+            let running = srv.run(build(hits))
+            let end = "Connection: close\r\n\r\n"
+            let cases = [
+                ("gốc", head("GET", "/") + end),
+                ("param", head("GET", "/u/a%2Fb") + end),
+                ("param giữa", head("GET", "/u/7/sua") + end),
+                ("param rỗng", head("GET", "/u/") + end),
+                ("wildcard", head("GET", "/tep/a/b%20c") + end),
+                ("query", head("GET", "/q?a=1&b=x+y%21&c&&=d") + end),
+                ("404", head("GET", "/khong") + end),
+                ("405", head("DELETE", "/them") + end),
+                ("options", head("OPTIONS", "/q") + end),
+                ("head", head("HEAD", "/") + end),
+                ("chặn", head("GET", "/kin") + end),
+                ("cho qua", head("GET", "/kin") + "authorization: a\r\n" + end),
+                ("header độc", head("GET", "/xau") + end),
+                ("json", head("POST", "/them") + "Content-Length: 14\r\n" + end + "{\"ten\": \"An\"}\n"),
+                ("json hỏng", head("POST", "/them") + "Content-Length: 3\r\n" + end + "{a}"),
+                ("chunked", head("POST", "/vong") + "Transfer-Encoding: chunked\r\n" + end + "4\r\nabcd\r\nA;x=y\r\n0123456789\r\n0\r\nT: 1\r\n\r\n"),
+                ("hai request", head("GET", "/u/1") + "\r\n" + head("GET", "/cham/2") + end),
+                ("http 1.0", "GET / HTTP/1.0\r\n\r\n"),
+                ("body lớn", head("POST", "/vong") + "Content-Length: 1001\r\n" + end),
+                ("chunk lớn", head("POST", "/vong") + "Transfer-Encoding: chunked\r\n" + end + "FFFFFFFFFFFFFFFFFF\r\n"),
+                ("header lớn", head("GET", "/") + "X: " + "a".repeat(3000) + "\r\n" + end),
+                ("CL và TE", head("POST", "/vong") + "Content-Length: 4\r\nTransfer-Encoding: chunked\r\n" + end + "0\r\n\r\n"),
+                ("hai CL", head("POST", "/vong") + "Content-Length: 1\r\nContent-Length: 1\r\n" + end + "a"),
+                ("CL có dấu", head("POST", "/vong") + "Content-Length: +1\r\n" + end + "a"),
+                ("TE lạ", head("POST", "/vong") + "Transfer-Encoding: gzip, chunked\r\n" + end),
+                ("chunk sai", head("POST", "/vong") + "Transfer-Encoding: chunked\r\n" + end + "2\r\nabc\r\n0\r\n\r\n"),
+                ("cách trước hai chấm", head("GET", "/") + "X : 1\r\n" + end),
+                ("dòng nối", head("GET", "/") + "X: 1\r\n Y: 2\r\n" + end),
+                ("LF trần", head("GET", "/") + "X: 1\nY: 2\r\n" + end),
+                ("thiếu host", "GET / HTTP/1.1\r\n" + end),
+                ("hai host", head("GET", "/") + "Host: y\r\n" + end),
+                ("phiên bản", "GET / HTTP/2.0\r\n\r\n"),
+                ("không phải HTTP", "rác\r\n\r\n"),
+                ("phần trăm sai", head("GET", "/u/%zz") + end),
+                ("byte 0", head("GET", "/u/a%00b") + end),
+                ("không UTF-8", head("GET", "/u/%ff") + end),
+                ("expect", head("POST", "/vong") + "Expect: 100-continue\r\nContent-Length: 2\r\n" + end),
+                ("header chậm", "GET / HT"),
+                ("body chậm", head("POST", "/vong") + "Content-Length: 5\r\n\r\nab"),
+                ("để không", ""),
+            ]
+            for (name, req) in cases:
+                let a = addr
+                print(name, "=>", await raw(a, req))
+            var ts: list[task.Task[str]] = []
+            for i in range(50):
+                let a = addr
+                ts.push(raw(a, head("GET", "/dem") + end))
+            for t in ts:
+                let r = await t
+            print("đồng thời:", hits.get())
+            srv.close()
+            print("đóng:", (await running).text())

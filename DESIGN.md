@@ -525,7 +525,8 @@ let (tx, rx) = thread.channel[str]()
 
 ### dng test
 
-- `@test` trên `fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính.
+- `@test` trên `fn tên():` hoặc `async fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính; bản `async`
+  được bọc bằng cùng vòng sự kiện như `async fn main`.
 - Builtin dùng ở mọi nơi: `assert(cond)`, `assert(cond, msg: str)`, `assert_eq(a, b)` (cùng kiểu, so được
   bằng `==`). Panic: `assert thất bại`, `assert thất bại: <msg>`, `assert_eq thất bại: <a> != <b>`
   (a, b hiển thị như trong f-string ở cấp ngoài cùng).
@@ -1162,10 +1163,22 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (và `localhost`). Cuối `main` (cả khi panic) `net_shutdown()` đóng mọi socket còn mở để Node thoát.
 - Tests: `tests/run/a56_net_{echo,errors,concurrent}`, `tests/panic/a56_net_conn_panic`, `tests/fail/a56_net_*`,
   `tests/run/a56_net_refused` (cổng loopback đóng -> `ConnectionRefused`), `crates/dng/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp; và đo chi phí: 3000 vòng echo với 10 vs 2000 socket rảnh phải xấp xỉ nhau, ~150 ms mỗi bên trên Windows).
-- Nợ: không epoll/kqueue (POSIX: mỗi vòng `poll` quét mọi waiter, O(n); Windows đã O(sự kiện) bằng IOCP); DNS đồng bộ (chặn) trong C; không UDP; TLS chỉ phía khách (mục dưới); không
-  timeout cho từng thao tác (dùng `task.sleep_ms` + nhóm); không `read_bytes`; socket là số hiệu HĐH trần — dùng sau
-  `close` là lỗi người dùng trên C (số hiệu có thể bị tái dùng; JS báo `Closed`); `connect` chỉ thử địa chỉ đầu tiên khi
-  đã bắt đầu kết nối; JS `write` không có backpressure; Windows: AFD poll là giao diện nhân không công bố (libuv/mio dùng); nếu gắn socket vào IOCP thất bại thì waiter treo (chưa kiểm).
+- **Thời hạn từng thao tác** (24/12/2026): `connect_timeout`, `accept_timeout`, `read_timeout`, `write_timeout` (và bản `_bytes`, `tls_*`)
+  tính một mốc tuyệt đối (`dng_net_deadline`) rồi truyền vào `dng_net_wait(fd, ev, at)`. Kênh đợi mang chỉ số của nó trong heap timer
+  (`dng_chan.timer`), nên socket sẵn sàng trước hạn thì timer bị gỡ ngay O(log n): server nhiều kết nối không tích timer chết. Hết hạn thì
+  waiter bị gỡ (Windows `CancelIoEx`, gói hoàn tất đến sau được bỏ qua) và future trả 1 -> `Err(TimedOut)`; socket vẫn mở.
+- **Phân giải tên ở nền**: địa chỉ số xử lý tại chỗ; tên máy chạy `getaddrinfo` trong một thread tách rời, báo về bằng gói IOCP
+  (Windows) hoặc đóng đầu ghi của pipe (POSIX), nên thread đó không chạm trạng thái executor. Bản ghi tra cứu đếm tham chiếu
+  nguyên tử (thread + vòng lặp), hết hạn thì vòng lặp bỏ phần của mình. `connect` thử lần lượt mọi địa chỉ. Mỗi tên đang tra
+  là một thread, chưa có trần. `listen`/`udp_bind` vẫn phân giải đồng bộ.
+- **Byte thô**: `read_bytes`/`write_bytes` trên `list[u8]`. `read` (chữ) giữ lại tối đa 3 byte của ký tự dở tới lượt đọc sau, kể cả khi
+  mới chỉ có phần đầu của ký tự đó; `U+FFFD` chỉ còn cho byte sai thật hoặc khi hết luồng.
+- **UDP**: `net.udp_bind`, `send_to`, `recv_from(max)`; gói dài hơn `max` là `Err`, không cắt âm thầm; gửi tối đa 65507 byte.
+- **S1**: không thao tác mới nào cần `unsafe:`. Số hiệu tra tên và cấu hình TLS là chỉ số bảng có kiểm biên, không phải con trỏ; độ lệch ghi
+  được kiểm; `list[u8]` do runtime cấp phát đúng kích thước.
+- Nợ: POSIX ngoài Linux vẫn `poll` (chưa kqueue); socket là số hiệu HĐH trần, dùng sau `close` là lỗi người dùng trên C (số hiệu có thể
+  bị tái dùng; JS báo `Closed`); JS `write` không có backpressure, JS `listen`/UDP chỉ nhận địa chỉ IP và `localhost`; AFD poll
+  là giao diện nhân không công bố.
 
 ### TLS (std.net)
 - API: `await net.tls_connect(addr, server_name) -> Result[net.TlsStream, net.Error]` và `await net.tls_connect_ca(addr, server_name, ca_pem)`.
@@ -1199,19 +1212,51 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   backend C không loại mã chết, nên phụ thuộc link sẽ đè lên mọi chương trình `std.net` (thêm hai DLL lúc khởi động và
   `-lsecur32 -lcrypt32` ở cả linker riêng lẫn zig). Hệ quả: không đổi gì ở `toolchain.rs`; linker PE riêng đã được thử link
   tĩnh hai thư viện này (zig tạo import lib từ `.def`) và chạy được nếu sau này cần.
-- **POSIX (Linux/macOS, backend C) và wasm: chưa hỗ trợ**: các hàm biên dịch được và trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng
-  này"))` (không có thư viện TLS trong toolchain; nợ ghi trong TIEN-DO.md, hướng đi: nhúng một bản TLS client nhỏ hoặc nạp
-  `libssl`/Security.framework).
+- **POSIX**: Linux glibc và macOS nạp OpenSSL 1.1+/3 của máy bằng `dlopen`; bản Linux musl tĩnh và wasm trả `Err(Tls("TLS chưa hỗ trợ trên
+  nền tảng này ..."))`.
 - JS: `tls.connect({socket, servername, ca, minVersion: "TLSv1.2"})` của Node bọc socket TCP đã kết nối (cùng hợp đồng 0/10);
   Node tự kiểm chuỗi và tên (`rejectUnauthorized`), lỗi thành `Tls(thông báo của Node)`. Kho tin cậy của `tls_connect` là kho CA
   gói sẵn của Node (không phải kho OS). `read` giữ lại một ký tự dở đến khi đủ byte.
-- Chưa có: TLS phía máy chủ, chứng chỉ máy khách (máy chủ đòi thì bắt tay tiếp tục không có chứng chỉ), ALPN (không HTTP/2), tái dùng
-  phiên, kiểm tra thu hồi, timeout bắt tay, phát hiện cắt cụt khi đối tác đóng TCP không gửi close_notify (đọc là hết luồng bình thường),
-  chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
+- **TLS phía máy chủ** (24/12/2026): `net.tls_config(cert_pem, key_pem)` rồi `await s.tls_accept(cfg)`; TLS 1.2+, dùng chung máy trạng thái
+  với phía khách. Khóa phải là PEM PKCS#8 không mật khẩu; khóa không khớp chứng chỉ là `Err` lúc nạp. Windows: Schannel chỉ dùng được khóa
+  nằm trong kho khóa, nên khóa được nhập với tên ngẫu nhiên và **xóa ngay sau khi lấy credential** (Schannel giữ khóa của nó); tiến
+  trình chết đúng giữa hai bước đó có thể để lại một khóa trong hồ sơ người dùng. Windows chỉ gửi chứng chỉ trung gian có sẵn trong
+  kho của hệ điều hành; OpenSSL và Node gửi đủ chuỗi trong PEM.
+- Chưa có: chứng chỉ máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi, phát hiện cắt cụt khi đối tác đóng TCP
+  không gửi close_notify (đọc là hết luồng bình thường), chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
 - Tests: `crates/dng/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dng`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DNG_TEST_LIVE_TLS=1`.
   Ví dụ `examples/https_get.dng`.
+
+### `std.http` (giai đoạn 7, 24/12/2026)
+- Viết hoàn toàn bằng Dungeon trên `std.net`/`std.task`, không `unsafe:`, không runtime C riêng. Phần C thêm vào chỉ có `dng_bin_text`
+  (kiểm UTF-8 rồi mới tạo `str`), `dng_bin_set`, `dng_fs_read_bytes`, `dng_fs_stat`, `dng_net_finish` (`shutdown` chiều gửi).
+- **Mô hình**: `http.app()` → `App` (route + middleware) → `http.serve(addr, app)` hoặc `http.bind(addr, opt)` + `srv.run(app)`. Mỗi kết nối
+  là một task giữ bản sao `App` (closure đếm tham chiếu nên bản sao rẻ); trạng thái chung nằm trong `Rc` mà handler bắt.
+  Handler là `fn(Request) -> Response` hoặc (`on_async`) `fn(Request) -> task.Task[Response]`. `App.handle(req)` chạy cả chuỗi không
+  qua mạng, cho test.
+- **Định tuyến**: xét theo thứ tự thêm; `:ten` khớp một đoạn không rỗng, `*ten` ở cuối khớp phần còn lại (kể cả rỗng). Đường dẫn được tách
+  ở `/` **trước** khi giải mã `%XX`, nên `%2F` không tạo ra đoạn mới. Khớp đường dẫn mà sai method → 405 kèm `Allow`; `HEAD` dùng
+  handler `GET`; `OPTIONS` không có handler → 204 kèm `Allow`.
+- **Middleware**: `before` theo thứ tự thêm, trả `Next` / `With(request)` / `Reply(response)`; `after` theo thứ tự ngược lại, chạy cả cho
+  404/405 và `Reply`, không chạy cho lỗi giao thức (request chưa đọc được).
+- **Giới hạn mặc định** (`http.options()`): header 16 KiB → 431, body 1 MiB → 413 (báo trước khi đọc body), 1024 kết nối (đủ thì ngừng
+  `accept`), chờ rảnh 60 giây, header 10 giây và body 30 giây → 408, gửi 30 giây. Thời hạn tính cho cả giai đoạn, không phải cho mỗi lần
+  đọc, nên gửi nhỏ giọt không kéo dài được. Lỗi giao thức luôn đóng kết nối.
+- **Chống request smuggling**: từ chối (400) `Content-Length` cùng `Transfer-Encoding`, hai `Content-Length`, số có dấu, dòng nối, khoảng
+  trắng trước `:`, CR/LF trần và ký tự điều khiển, thiếu hoặc thừa `Host`; `Transfer-Encoding` khác `chunked` → 501.
+- **Header trả về** chứa CR/LF hay tên sai → thay bằng 500, không gửi. `Content-Length`, `Connection`, `Transfer-Encoding` của handler bị
+  bỏ, server tự tính.
+- **File tĩnh** (`app.files(prefix, dir, max_age)`): mỗi đoạn đã giải mã phải là tên thường: cấm rỗng, bắt đầu bằng `.`, kết thúc bằng `.`
+  hoặc dấu cách, chứa `/ \ : * ? " < > |` hay ký tự điều khiển, tên thiết bị Windows; mọi hệ điều hành dùng chung luật. ETag từ kích
+  thước và giờ sửa (giây), trần 64 MiB mỗi file. Symlink trong thư mục được đi theo. Đọc file là đồng bộ.
+- **S1**: không có con trỏ hay thread mới nào ở phía người dùng. Closure `fn(..) -> task.Task[T]` được gọi `async fn` trong giá trị trả về;
+  closure lưu trữ loại này không `Send` (`tests/fail/a59_async_closure_to_thread`) và kiểm tra lúc chạy của executor vẫn nằm phía sau.
+- **Giới hạn**: handler panic dừng tiến trình; HTTP/1.1 trở xuống; không nén, `Range`, WebSocket hay response theo dòng; không gom lỗi trong
+  `accept` (nghỉ 100 ms rồi thử lại, ví dụ khi hết file descriptor).
+- Callback C (`fn(..)`/`cfn(..)`) nhận hàm top-level của **mọi module người dùng** (trước đây chỉ file chính), để module bọc thư viện C tự
+  chứa đủ; std vẫn bị cấm.
 
 ### Thread và async (an toàn executor)
 - **`await rx.recv()`** (`rx: thread.Receiver[T]`) treo task tới khi có một giá trị; `rx` không bị tiêu thụ (await giữ một bản
@@ -1471,6 +1516,19 @@ lọc 32 bit = 32 bit thấp của hash (với khoá int 32 bit nhân hằng l�
 
 dictcount: 1.6x -> 1.16x, đạt mục tiêu <= 1.3x. Phần dư còn lại là chuỗi tải phụ thuộc `idx -> keys/vals` (thiết kế
 thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không có.
+
+## dict: seed ngẫu nhiên và xóa O(1) (24/12/2026)
+
+- **Chống HashDoS.** Mỗi tiến trình lấy 128 bit khóa từ hệ điều hành khi bảng băm đầu tiên được tạo. Khóa `str` dùng SipHash-1-3
+  (như `HashMap` của Rust). Khóa số nguyên dùng nhân gập 128 bit `(x ^ k0) * k1`, không phải hàm mật mã: nó chặn tập khóa trùng
+  băm tính sẵn, còn kẻ đo được thời gian từng thao tác thì chưa được chứng minh là chặn được. Nếu hệ điều hành không cho số
+  ngẫu nhiên thì lùi về địa chỉ ASLR và đồng hồ. JS dùng `Map` của engine, không đổi.
+- **Output vẫn tái lập:** duyệt, in, `keys()`, `values()` theo thứ tự chèn, không phụ thuộc hàm băm.
+- **`remove` trung bình O(1):** mục bị xóa được đánh dấu trong bitmap `dead` (chỉ cấp phát khi cần), bảng `idx` xóa bằng dời lùi nên
+  không có bia mộ; dồn lại khi số mục chết vượt số mục sống (và > 32), hoặc khi đầy mảng mà hơn 1/4 đã chết. `used` là độ dài vùng
+  đã dùng, `len` là số mục sống.
+- Ngoài `unsafe:` không có đường UB mới: chỉ số ô không lộ ra ngoài (`DictSlot` chỉ do `dng-opt` tạo, không có thao tác xóa ở giữa).
+- Đo (release, windows-x64, nhỏ nhất của 8 lần xen kẽ): `dictcount` 76 → 81 ms.
 
 ## N5: "ngang C/Rust" — định nghĩa, đo, nguyên nhân (07/12/2026)
 

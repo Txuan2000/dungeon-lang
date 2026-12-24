@@ -37,8 +37,22 @@ const JS_EXTERNS: &[&str] = &[
     "dng_net_read",
     "dng_net_write",
     "dng_net_close",
+    "dng_net_finish",
     "dng_net_wait",
+    "dng_net_deadline",
+    "dng_net_read_bytes",
+    "dng_net_write_bytes",
+    "dng_net_udp_bind",
+    "dng_net_udp_recv",
+    "dng_net_udp_send",
+    "dng_net_resolve",
+    "dng_net_resolve_wait",
+    "dng_net_resolve_free",
     "dng_tls_start",
+    "dng_tls_config",
+    "dng_tls_accept",
+    "dng_tls_read_bytes",
+    "dng_tls_write_bytes",
     "dng_tls_handshake",
     "dng_tls_read",
     "dng_tls_write",
@@ -47,6 +61,10 @@ const JS_EXTERNS: &[&str] = &[
     "dng_fs_write_text",
     "dng_fs_exists",
     "dng_fs_is_dir",
+    "dng_fs_stat",
+    "dng_fs_read_bytes",
+    "dng_bin_text",
+    "dng_bin_set",
     "dng_fs_list_dir",
     "dng_fs_create_dir_all",
     "dng_fs_remove",
@@ -117,12 +135,11 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
         let names: Vec<String> = p.tests.iter().map(|t| format!("f{}", t.1)).collect();
         let _ = writeln!(
             out,
-            "function main() {{\n  const tests = [{}];\n  const a = process.argv[2];\n  const i = /^[0-9]+$/.test(a === undefined ? \"\" : a) ? Number(a) : -1;\n  if (i < 0 || i >= tests.length) {{\n    process.stderr.write(\"dng: chỉ số test không hợp lệ\\n\");\n    process.exitCode = 2;\n    return;\n  }}\n  tests[i]();\n}}",
+            "async function main() {{\n  const tests = [{}];\n  const a = process.argv[2];\n  const i = /^[0-9]+$/.test(a === undefined ? \"\" : a) ? Number(a) : -1;\n  if (i < 0 || i >= tests.length) {{\n    process.stderr.write(\"dng: chỉ số test không hợp lệ\\n\");\n    process.exitCode = 2;\n    return;\n  }}\n  await tests[i]();\n}}",
             names.join(", ")
         );
     }
-    if p.tests.is_empty() && async_main {
-        // a panic is a rejection that travels up the awaits to here; a detached task's is caught by the handler
+    if async_main || !p.tests.is_empty() {
         out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === PANIC || stack_crash(e)) {\n    flush();\n    process.exit(process.exitCode || 101);\n  }\n  throw e;\n});\nmain().then(() => { flush(); net_shutdown(); }, (e) => {\n  net_shutdown();\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n  flush();\n});\n");
     } else {
         out.push_str("try {\n  main();\n} catch (e) {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n}\nflush();\n");

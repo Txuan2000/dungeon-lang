@@ -1,0 +1,25 @@
+stat 14 true
+stat thư mục: lỗi
+[112, 123, 125]
+/ => HTTP/1.1 200 OK text/html; charset=utf-8 - 14
+/index.html => HTTP/1.1 200 OK text/html; charset=utf-8 - 14
+/css/a%20b.css => HTTP/1.1 200 OK text/css; charset=utf-8 - 3
+/css => HTTP/1.1 308 Permanent Redirect - /css/ 0
+/khong.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/css/ => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/../mat.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/%2e%2e/mat.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/..%2fmat.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/css/..%5c..%5cmat.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/css/../../mat.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/.git/config => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/index.html. => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/index.html%20 => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/index.html::$DATA => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/C:%5cWindows%5cwin.ini => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+//mat.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/NUL => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/con.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/COM1 => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/./index.html => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+public, max-age=60 HTTP/1.1 304 Not Modified -

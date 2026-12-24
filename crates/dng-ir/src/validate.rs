@@ -49,11 +49,16 @@ pub fn validate(p: &Program) -> Result<(), Vec<String>> {
     for (name, fid) in &p.tests {
         match p.funcs.get(*fid) {
             None => errs.push(format!("program: test `{name}`: FuncId {fid} out of range")),
-            Some(f) if !f.params.is_empty() || f.ret != Ty::Unit || !f.captures.is_empty() => errs
-                .push(format!(
+            Some(f)
+                if !f.params.is_empty()
+                    || (f.ret != Ty::Unit && async_out(f) != Some(Ty::Unit))
+                    || !f.captures.is_empty() =>
+            {
+                errs.push(format!(
                     "{}: sig: test function must be `fn()` with no captures",
                     f.name
-                )),
+                ))
+            }
             _ => {}
         }
     }

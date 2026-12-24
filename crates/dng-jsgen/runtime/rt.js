@@ -654,6 +654,28 @@ function x_dng_fs_exists(path) {
 function x_dng_fs_is_dir(path) {
   try { return fsm().statSync(path).isDirectory() ? 1n : 0n; } catch (e) { return 0n; }
 }
+function x_dng_fs_stat(path, size, modified, err) {
+  try {
+    const st = fsm().statSync(path);
+    if (st.isDirectory()) return fs_fail(err, path, { code: "EISDIR" });
+    size.o[size.k] = BigInt(st.size);
+    modified.o[modified.k] = BigInt(Math.floor(st.mtimeMs / 1000)) * 1000n;
+    return 0n;
+  } catch (e) { return fs_fail(err, path, e); }
+}
+function x_dng_fs_read_bytes(path, out, err) {
+  try { out.o[out.k] = Array.from(fsm().readFileSync(path)); } catch (e) { return fs_fail(err, path, e); }
+  return 0n;
+}
+function x_dng_bin_text(buf, out) {
+  try {
+    out.o[out.k] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(buf.o[buf.k]));
+    return 1n;
+  } catch (e) { return 0n; }
+}
+function x_dng_bin_set(buf, s) {
+  buf.o[buf.k] = Array.from(Buffer.from(s, "utf8"));
+}
 function x_dng_fs_list_dir(path, out, err) {
   let names;
   try { names = fsm().readdirSync(path); } catch (e) { return fs_fail(err, path, e); }
@@ -805,7 +827,7 @@ async function task_group(body) {
 // returns 10 ("not ready") and the Dungeon loop awaits `x_dng_net_wait`, a Promise resolved on the next
 // state change of the socket. Node sockets are event driven, so each one buffers its received bytes here.
 // A listener is a raw `tcp_wrap` handle: it is the only way to bind synchronously (`net.listen` returns at once).
-const NET = { next: 1, h: new Map(), TCP: null };
+const NET = { next: 1, h: new Map(), names: new Map(), cfgs: [], TCP: null };
 function net_code(e) {
   const c = e && e.code;
   if (c === "ECONNREFUSED") return 1n;
@@ -816,7 +838,8 @@ function net_code(e) {
 }
 function net_fail(e, msg) {
   const k = net_code(e);
-  if (k === 5n) msg.o[msg.k] = String((e && e.message) || e);
+  const c = e && e.code;
+  if (k === 5n) msg.o[msg.k] = c === "ENOTFOUND" || c === "EAI_AGAIN" ? "không phân giải được địa chỉ" : String((e && e.message) || e);
   return k;
 }
 function net_poke(o) {
@@ -878,7 +901,7 @@ function x_dng_net_local_addr(fd, out) {
   const o = NET.h.get(Number(fd));
   if (!o) return;
   let r;
-  if (o.kind === "l") { r = {}; o.h.getsockname(r); }
+  if (o.kind !== "s") { r = {}; o.h.getsockname(r); }
   else r = { address: o.sock.localAddress, family: o.sock.localFamily, port: o.sock.localPort };
   out.o[out.k] = r.family === "IPv6" ? "[" + r.address + "]:" + r.port : r.address + ":" + r.port;
 }
@@ -892,10 +915,29 @@ function x_dng_net_accept(fd, out, msg) {
   out.o[out.k] = BigInt(id);
   return 0n;
 }
-function x_dng_net_connect(addr, fd, msg) {
+function x_dng_net_deadline(ms) {
+  const now = x_dng_time_now_ms(), max = 9223372036854775807n;
+  return ms <= 0n ? now : ms > max - now ? max : now + ms;
+}
+function x_dng_net_resolve(addr, id, msg) {
   const a = net_parse(addr, msg);
   if (!a) return 5n;
-  const sock = require("net").createConnection({ host: a.host === "" ? "127.0.0.1" : a.host, port: a.port, allowHalfOpen: true, autoSelectFamily: false });
+  const i = NET.next++;
+  NET.names.set(i, a);
+  id.o[id.k] = BigInt(i);
+  return 0n;
+}
+function x_dng_net_resolve_wait(id, at) {
+  return Promise.resolve(0n);
+}
+function x_dng_net_resolve_free(id) {
+  NET.names.delete(Number(id));
+}
+function x_dng_net_connect(name, fd, msg) {
+  const a = NET.names.get(Number(name));
+  if (!a) return 12n;
+  NET.names.delete(Number(name));
+  const sock = require("net").createConnection({ host: a.host === "" ? "127.0.0.1" : a.host, port: a.port, allowHalfOpen: true, autoSelectFamily: true });
   sock.setNoDelay(true);
   const o = net_stream(sock, true);
   const id = NET.next++;
@@ -916,7 +958,13 @@ function x_dng_net_read(fd, max, out, msg) {
     if (o.eof) { out.o[out.k] = ""; return 0n; }
     return 10n;
   }
-  let m = Number(max < 1n ? 1n : max > 65536n ? 65536n : max);
+  if (o.size < 4 && !o.eof && !o.err && max >= 4n) { // a lone incomplete character is held back until its tail arrives
+    const b = Buffer.concat(o.bufs);
+    const need = b[0] >= 0xf0 ? 4 : b[0] >= 0xe0 ? 3 : b[0] >= 0xc0 ? 2 : 1;
+    if (need > b.length && b.subarray(1).every((c) => (c & 0xc0) === 0x80)) { o.hold = o.size; return 10n; }
+  }
+  o.hold = 0;
+  const m = Number(max < 1n ? 1n : max > 65536n ? 65536n : max);
   const all = o.bufs.length === 1 ? o.bufs[0] : Buffer.concat(o.bufs);
   let n = Math.min(m, all.length), k = n;
   for (let j = 1; j <= 3 && j <= n; j++) { // whole characters only (see dng_net_read)
@@ -932,11 +980,83 @@ function x_dng_net_read(fd, max, out, msg) {
   if (o.size <= 1 << 20 && o.sock.isPaused()) o.sock.resume();
   return 0n;
 }
+function x_dng_net_read_bytes(fd, max, out, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o || o.kind !== "s") return 3n;
+  if (o.size === 0) {
+    if (o.err) return net_fail(o.err, msg);
+    if (o.eof) { out.o[out.k] = []; return 0n; }
+    return 10n;
+  }
+  const all = o.bufs.length === 1 ? o.bufs[0] : Buffer.concat(o.bufs);
+  const k = Math.min(Number(max < 1n ? 1n : max > 65536n ? 65536n : max), all.length);
+  out.o[out.k] = Array.from(all.subarray(0, k));
+  o.bufs = k < all.length ? [all.subarray(k)] : [];
+  o.size = all.length - k;
+  o.hold = 0;
+  if (o.size <= 1 << 20 && o.sock.isPaused()) o.sock.resume();
+  return 0n;
+}
+function x_dng_net_write_bytes(fd, data, off, n, msg) {
+  return net_write(fd, Buffer.from(data.o[data.k]), off, n, msg);
+}
+function net_ip(host, any) {
+  const h = host === "" ? any : host === "localhost" ? "127.0.0.1" : host;
+  return { h, v: require("net").isIP(h) };
+}
+function net_sys(rc, msg) {
+  const name = require("util").getSystemErrorName(rc);
+  return net_fail({ code: name, message: name }, msg);
+}
+function x_dng_net_udp_bind(addr, fd, msg) {
+  const a = net_parse(addr, msg);
+  if (!a) return 5n;
+  const ip = net_ip(a.host, "0.0.0.0");
+  if (ip.v === 0) { msg.o[msg.k] = "không phân giải được địa chỉ (JS chỉ nhận địa chỉ IP)"; return 5n; }
+  const W = process.binding("udp_wrap");
+  const h = new W.UDP();
+  const rc = ip.v === 6 ? h.bind6(ip.h, a.port, 0) : h.bind(ip.h, a.port, 0);
+  if (rc !== 0) { h.close(); return net_sys(rc, msg); }
+  const o = { kind: "u", h, W, v: ip.v, q: [], closed: false, ws: [] };
+  h.onmessage = (n, _h, buf, from) => {
+    if (n < 0 || !from || o.q.length >= 1024) return;
+    o.q.push({ b: buf || Buffer.alloc(0), a: ip.v === 6 ? "[" + from.address + "]:" + from.port : from.address + ":" + from.port });
+    net_poke(o);
+  };
+  h.recvStart();
+  const id = NET.next++;
+  NET.h.set(id, o);
+  fd.o[fd.k] = BigInt(id);
+  return 0n;
+}
+function x_dng_net_udp_recv(fd, max, out, sender, msg) {
+  const o = NET.h.get(Number(fd));
+  if (!o || o.kind !== "u") return 3n;
+  const d = o.q.shift();
+  if (!d) return 10n;
+  if (BigInt(d.b.length) > max) { msg.o[msg.k] = "gói UDP lớn hơn giới hạn `max`"; return 5n; }
+  out.o[out.k] = Array.from(d.b);
+  sender.o[sender.k] = d.a;
+  return 0n;
+}
+function x_dng_net_udp_send(fd, id, data, msg) {
+  const o = NET.h.get(Number(fd)), a = NET.names.get(Number(id));
+  if (!o || o.kind !== "u") return 3n;
+  const b = Buffer.from(data.o[data.k]);
+  if (b.length > 65507) { msg.o[msg.k] = "gói UDP dài hơn 65507 byte"; return 5n; }
+  const ip = a ? net_ip(a.host, "127.0.0.1") : { v: 0 };
+  if (ip.v !== o.v) { msg.o[msg.k] = "không phân giải được địa chỉ"; return 5n; }
+  const req = new o.W.SendWrap();
+  const rc = o.v === 6 ? o.h.send6(req, [b], 1, a.port, ip.h, false) : o.h.send(req, [b], 1, a.port, ip.h, false);
+  return rc < 0 ? net_sys(rc, msg) : 0n;
+}
 function x_dng_net_write(fd, data, off, n, msg) {
+  return net_write(fd, Buffer.from(data, "utf8"), off, n, msg);
+}
+function net_write(fd, all, off, n, msg) {
   const o = NET.h.get(Number(fd));
   if (!o || o.kind !== "s" || o.closed) return 3n;
   if (o.err) return net_fail(o.err, msg);
-  const all = Buffer.from(data, "utf8");
   if (off < 0n || off > BigInt(all.length)) { msg.o[msg.k] = "độ lệch ghi ngoài bộ đệm"; return 5n; } // S1: raw entry point
   const b = all.subarray(Number(off));
   o.sock.write(b); // shortcut: Node buffers without limit; the C runtime blocks the task instead
@@ -946,8 +1066,12 @@ function x_dng_net_write(fd, data, off, n, msg) {
 function net_end(o) {
   if (o.closed) return;
   o.closed = true;
-  if (o.kind === "l") { o.h.close(); } else { o.sock.end(() => o.sock.destroy()); o.sock.resume(); }
+  if (o.kind !== "s") { o.h.close(); } else { o.sock.end(() => o.sock.destroy()); o.sock.resume(); }
   net_poke(o);
+}
+function x_dng_net_finish(fd) {
+  const o = NET.h.get(Number(fd));
+  if (o && !o.closed) o.sock.end();
 }
 function x_dng_net_close(fd) {
   const o = NET.h.get(Number(fd));
@@ -955,12 +1079,23 @@ function x_dng_net_close(fd) {
   NET.h.delete(Number(fd));
   net_end(o);
 }
-function x_dng_net_wait(fd, ev) {
+function x_dng_net_wait(fd, ev, at) {
   const o = NET.h.get(Number(fd));
   const ready = !o || o.closed ||
-    (o.kind === "l" ? o.q.length > 0 : ev === 1n ? !o.connecting : o.size > (o.hold || 0) || o.eof || o.err !== null);
+    (o.kind === "l" ? o.q.length > 0 : o.kind === "u" ? ev === 1n || o.q.length > 0 : ev === 1n ? !o.connecting : o.size > (o.hold || 0) || o.eof || o.err !== null);
   if (ready) return Promise.resolve(0n);
-  return new Promise((res) => o.ws.push({ res }));
+  if (at === 9223372036854775807n) return new Promise((res) => o.ws.push({ res }));
+  return new Promise((res) => {
+    const w = { res: (v) => { clearTimeout(w.timer); res(v); } };
+    const tick = () => {
+      const left = Number(at - x_dng_time_now_ms());
+      if (left > 0) { w.timer = setTimeout(tick, Math.min(left, 0x7fffffff)); return; }
+      o.ws = o.ws.filter((x) => x !== w);
+      res(1n);
+    };
+    o.ws.push(w);
+    w.timer = setTimeout(tick, Math.max(0, Math.min(Number(at - x_dng_time_now_ms()), 0x7fffffff)));
+  });
 }
 // TLS client (std.net `tls_connect*`): Node's `tls` wraps the already connected TCP socket. Same 0 / 10 contract;
 // handshake errors (untrusted CA, wrong host name, ...) surface as code 6 with Node's reason.
@@ -970,30 +1105,52 @@ function tls_fail(e, msg) {
   msg.o[msg.k] = String((e && e.message) || e);
   return 6n;
 }
-function x_dng_tls_start(fd, name, ca, use_ca, msg) {
+function net_tls(fd, msg, make, ready) {
   const o = NET.h.get(Number(fd));
   if (!o || o.kind !== "s" || o.closed) { msg.o[msg.k] = "luồng TLS đã đóng"; return 6n; }
-  const opts = { socket: o.sock, servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
-  if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  if (o.tls) { msg.o[msg.k] = "kết nối này đã dùng TLS"; return 6n; }
   const raw = o.sock;
-  raw.removeAllListeners("data");
-  raw.removeAllListeners("end");
-  raw.removeAllListeners("close");
-  raw.removeAllListeners("error");
-  raw.removeAllListeners("connect");
+  for (const e of ["data", "end", "close", "error", "connect"]) raw.removeAllListeners(e);
+  raw.pause();
+  if (o.size > 0) raw.unshift(Buffer.concat(o.bufs));
   let t;
   try {
-    t = require("tls").connect(opts);
+    t = make(raw);
   } catch (e) {
     msg.o[msg.k] = String((e && e.message) || e);
     return 6n;
   }
   const n = net_stream(t, true);
   n.tls = true;
-  t.removeAllListeners("connect"); // only `secureConnect` ends the handshake
-  t.on("secureConnect", () => { n.connecting = false; net_poke(n); });
+  t.removeAllListeners("connect"); // only `ready` ends the handshake
+  t.on(ready, () => { n.connecting = false; net_poke(n); });
   NET.h.set(Number(fd), n);
   return 0n;
+}
+function x_dng_tls_start(fd, name, ca, use_ca, msg) {
+  const opts = { servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
+  if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  return net_tls(fd, msg, (socket) => require("tls").connect({ ...opts, socket }), "secureConnect");
+}
+function x_dng_tls_config(cert, key, id, msg) {
+  try {
+    const c = require("crypto");
+    const x = new c.X509Certificate(cert);
+    let k;
+    try { k = c.createPrivateKey(key); } catch { msg.o[msg.k] = "không đọc được khóa riêng (PEM, không mật khẩu)"; return 6n; }
+    if (!x.checkPrivateKey(k)) { msg.o[msg.k] = "khóa riêng không khớp chứng chỉ"; return 6n; }
+    NET.cfgs.push(require("tls").createSecureContext({ cert, key, minVersion: "TLSv1.2" }));
+    id.o[id.k] = BigInt(NET.cfgs.length - 1);
+    return 0n;
+  } catch (e) {
+    msg.o[msg.k] = "không đọc được chứng chỉ máy chủ (PEM)";
+    return 6n;
+  }
+}
+function x_dng_tls_accept(fd, id, msg) {
+  const secureContext = NET.cfgs[Number(id)];
+  if (!secureContext) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
+  return net_tls(fd, msg, (raw) => new (require("tls").TLSSocket)(raw, { isServer: true, secureContext }), "secure");
 }
 function x_dng_tls_handshake(fd, msg) {
   const o = NET.h.get(Number(fd));
@@ -1003,15 +1160,13 @@ function x_dng_tls_handshake(fd, msg) {
   return 0n;
 }
 function x_dng_tls_read(fd, max, out, msg) {
-  const o = NET.h.get(Number(fd));
-  if (o && o.kind === "s" && o.size > 0 && o.size < 4 && !o.eof && !o.err && max >= 4n) {
-    // TLS records cut anywhere: a lone incomplete character is held back until its tail arrives
-    const b = Buffer.concat(o.bufs);
-    const need = b[0] >= 0xf0 ? 4 : b[0] >= 0xe0 ? 3 : b[0] >= 0xc0 ? 2 : 1;
-    if (need > b.length && b.subarray(1).every((c) => (c & 0xc0) === 0x80)) { o.hold = o.size; return 10n; }
-  }
-  if (o) o.hold = 0;
   return x_dng_net_read(fd, max, out, msg);
+}
+function x_dng_tls_read_bytes(fd, max, out, msg) {
+  return x_dng_net_read_bytes(fd, max, out, msg);
+}
+function x_dng_tls_write_bytes(fd, data, off, n, msg) {
+  return x_dng_net_write_bytes(fd, data, off, n, msg);
 }
 function x_dng_tls_write(fd, data, off, n, msg) {
   return x_dng_net_write(fd, data, off, n, msg);

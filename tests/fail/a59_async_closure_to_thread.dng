@@ -1,0 +1,20 @@
+# expect-error-line: 12
+# hint: không thỏa `Send`
+import std.task
+import std.thread
+
+async fn work() -> int:
+    return 1
+
+fn run_it(f: owned fn() -> task.Task[int]) -> int:
+    thread.scope(fn(s):
+        let h = s.spawn(fn() -> int:
+            let t = f()
+            return 1
+        )
+        print(h.join())
+    )
+    return 0
+
+async fn main():
+    print(run_it(fn(): work()))

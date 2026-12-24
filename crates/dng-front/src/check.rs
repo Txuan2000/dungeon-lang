@@ -217,6 +217,7 @@ struct LamCx {
     captures: Vec<(VarId, Span)>,
     /// the body of `task.group(..)`: runs on the executor thread, so it may call `async fn`s
     async_ok: bool,
+    returns_task: bool,
 }
 
 struct LoopCx {
@@ -1209,7 +1210,9 @@ impl<'g> Cx<'g> {
             },
             StmtKind::Expr(x) => {
                 if tail && ret != Ty::Unit {
+                    self.ret_direct = Some(x.id);
                     let t = self.expr_want(x, &ret);
+                    self.ret_direct = None;
                     if !self.inf.unify(&ret, &t) {
                         let m = format!(
                             "sai kiểu trả về: hàm trả `{}`, câu lệnh cuối có kiểu `{}`",
@@ -3074,11 +3077,14 @@ impl<'g> Cx<'g> {
         let saved_loops = std::mem::take(&mut self.loops);
         let saved = self.state();
         let async_ok = std::mem::take(&mut self.next_lambda_async);
+        let saved_direct = self.ret_direct.take();
+        let returns_task = !send && matches!(self.inf.shallow(&ret), Ty::Task(_));
         self.lambdas.push(LamCx {
             watermark,
             params: pvars.clone(),
             captures: vec![],
             async_ok,
+            returns_task,
         });
         // `fn(x): expr` returns expr; the block form returns only with `return`
         let expr_form = body.stmts.len() == 1 && body.stmts[0].span == body.span;
@@ -3091,6 +3097,7 @@ impl<'g> Cx<'g> {
             self.err(Diag::error(e.span, m).help("thêm `return ...` ở cuối thân lambda"));
         }
         let lc = self.lambdas.pop().unwrap();
+        self.ret_direct = saved_direct;
         if heap {
             // an escaping closure copies its captures: a borrowed `fn` view cannot be copied
             for (v, span) in &lc.captures {
@@ -3829,7 +3836,7 @@ impl<'g> Cx<'g> {
         }
         if fd.decl.is_async
             && self.await_direct != Some(e.id) // `await f()` outside async: reported by the await
-            && !(self.ret_direct == Some(e.id) && self.lambdas.is_empty()) // `return f()`: a plain fn hands the task to its caller
+            && !(self.ret_direct == Some(e.id) && self.lambdas.last().is_none_or(|l| l.returns_task))
             && !self.exec_ok()
         {
             if self.lambdas.is_empty() {
@@ -3903,7 +3910,7 @@ impl<'g> Cx<'g> {
         };
         let good = f.filter(|&f| {
             let fd = &self.g.fns[f];
-            fd.module == MAIN
+            self.g.modules[fd.module].user
                 && fd.generics.is_empty()
                 && fd.decl.body.is_some()
                 && fd.params.len() == ps.len()

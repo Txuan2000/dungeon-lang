@@ -1,0 +1,50 @@
+import std.task
+import std.net
+
+async fn pong(u: net.Udp):
+    for i in range(3):
+        match await u.recv_from(2000):
+            Ok(d) =>
+                var back = d.data
+                back.push(i.to_u8())
+                let r = await u.send_to(d.sender, back)
+            Err(e) => print("server: " + e.text())
+    u.close()
+
+async fn main():
+    match net.udp_bind("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            match net.udp_bind(addr):
+                Ok(u) => print("lẽ ra phải lỗi")
+                Err(e) => print("mở lại: " + e.text())
+            let srv = pong(server)
+            match net.udp_bind("127.0.0.1:0"):
+                Err(e) => print(e.text())
+                Ok(u) =>
+                    let msgs: list[list[u8]] = [[1, 2], [], [255]]
+                    for msg in msgs:
+                        match await u.send_to(addr, msg):
+                            Ok(n) => print("gửi", n)
+                            Err(e) => print(e.text())
+                        match await u.recv_from_timeout(2000, 5000):
+                            Ok(d) => print(d.data, d.sender == addr)
+                            Err(e) => print(e.text())
+                    match await u.recv_from_timeout(2000, 20):
+                        Ok(d) => print("lẽ ra phải hết giờ")
+                        Err(e) => print(e.text())
+                    var big: list[u8] = []
+                    for i in range(70000):
+                        big.push(0)
+                    match await u.send_to(addr, big):
+                        Ok(n) => print("lẽ ra phải lỗi")
+                        Err(e) => print(e.text())
+                    match await u.send_to(u.local_addr(), [1, 2, 3]):
+                        Ok(n) => print("gửi", n)
+                        Err(e) => print(e.text())
+                    match await u.recv_from_timeout(2, 5000):
+                        Ok(d) => print("lẽ ra phải lỗi")
+                        Err(e) => print(e.text())
+                    u.close()
+            await srv

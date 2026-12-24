@@ -1,0 +1,106 @@
+import std.bin
+import c "sqlite3.h" as sq
+
+enum Cell:
+    Int(int)
+    Text(str)
+    Null
+
+struct DbError:
+    code: int
+    text: str
+
+struct Db:
+    handle: ptr[sq.sqlite3]
+
+fn release(p: ptr[u8]):
+    unsafe:
+        sq.sqlite3_free(p)
+
+@safe
+fn last_error(db: Db, code: i32) -> DbError:
+    unsafe:
+        return DbError(code=code.to_int(), text=sq.sqlite3_errmsg(db.handle).to_str())
+
+@safe
+fn open(path: str) -> Result[Db, DbError]:
+    unsafe:
+        let slot = sq.sqlite3_malloc64(8)
+        if slot.is_null():
+            return Err(DbError(code=7, text="hết bộ nhớ"))
+        let out = slot.cast[ptr[sq.sqlite3]]()
+        out.write(null_ptr())
+        let code = sq.sqlite3_open(path, out)
+        let db = Db(handle=out.read())
+        sq.sqlite3_free(slot)
+        if code != 0:
+            let e = last_error(db, code)
+            let closed = sq.sqlite3_close(db.handle)
+            return Err(e)
+        let waited = sq.sqlite3_busy_timeout(db.handle, 2000)
+        return Ok(db)
+
+@safe
+fn bind(stmt: ptr[sq.sqlite3_stmt], index: i32, value: Cell) -> i32:
+    unsafe:
+        match value:
+            Null => return sq.sqlite3_bind_null(stmt, index)
+            Int(n) => return sq.sqlite3_bind_int64(stmt, index, n)
+            Text(s) =>
+                let bytes = bin.from_text(s)
+                let copy = sq.sqlite3_malloc64(bytes.len().to_u64() + 1)
+                if copy.is_null():
+                    return 7
+                for i in range(bytes.len()):
+                    copy.offset(i).write(bytes[i])
+                return sq.sqlite3_bind_blob(stmt, index, copy, bytes.len().to_i32(), release)
+
+@safe
+fn cell(stmt: ptr[sq.sqlite3_stmt], col: i32) -> Cell:
+    unsafe:
+        let kind = sq.sqlite3_column_type(stmt, col)
+        if kind == sq.SQLITE_NULL:
+            return Null
+        if kind == sq.SQLITE_INTEGER:
+            return Int(sq.sqlite3_column_int64(stmt, col))
+        let data = sq.sqlite3_column_blob(stmt, col)
+        let size = sq.sqlite3_column_bytes(stmt, col).to_int()
+        var bytes: list[u8] = []
+        for i in range(size):
+            bytes.push(data.offset(i).read())
+        match bin.to_text(bytes, 0, size):
+            Some(s) => return Text(s)
+            None => return Null
+
+impl Db:
+    @safe
+    fn query(self, sql: str, args: list[Cell]) -> Result[list[list[Cell]], DbError]:
+        if self.handle.is_null():
+            return Err(DbError(code=21, text="chưa mở cơ sở dữ liệu"))
+        unsafe:
+            let slot = sq.sqlite3_malloc64(8)
+            if slot.is_null():
+                return Err(DbError(code=7, text="hết bộ nhớ"))
+            let out = slot.cast[ptr[sq.sqlite3_stmt]]()
+            out.write(null_ptr())
+            var code = sq.sqlite3_prepare_v2(self.handle, sql, -1, out, null_ptr())
+            let stmt = out.read()
+            sq.sqlite3_free(slot)
+            for i in range(args.len()):
+                if code == 0:
+                    code = bind(stmt, (i + 1).to_i32(), args[i])
+            var rows: list[list[Cell]] = []
+            if code == 0:
+                code = sq.sqlite3_step(stmt)
+                while code == sq.SQLITE_ROW:
+                    var row: list[Cell] = []
+                    for c in range(sq.sqlite3_column_count(stmt).to_int()):
+                        row.push(cell(stmt, c.to_i32()))
+                    rows.push(row)
+                    code = sq.sqlite3_step(stmt)
+            let ok = code == sq.SQLITE_DONE
+            let e = last_error(self, code)
+            let finalized = sq.sqlite3_finalize(stmt)
+            if not ok:
+                return Err(e)
+            return Ok(rows)

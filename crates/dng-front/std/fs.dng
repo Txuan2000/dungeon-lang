@@ -46,6 +46,36 @@ fn to_error(code: int, msg: str) -> Error:
         return NotFound(msg)
     return Io(msg)
 
+@extern("dng_fs_read_bytes")
+fn read_bytes_raw(path: str, out: inout list[u8], err: inout str) -> int
+
+@extern("dng_fs_stat")
+fn stat_raw(path: str, size: inout int, modified: inout int, err: inout str) -> int
+
+## Kích thước (byte) và lần sửa cuối (mili giây Unix) của một file.
+struct Stat:
+    size: int
+    modified_ms: int
+
+## Thông tin của file `path`; thư mục là lỗi.
+fn stat(path: str) -> Result[Stat, Error]:
+    var size = 0
+    var modified = 0
+    var msg = ""
+    let code = stat_raw(path, size, modified, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(Stat(size=size, modified_ms=modified))
+
+## Đọc toàn bộ file dưới dạng byte, không đòi UTF-8.
+fn read_bytes(path: str) -> Result[list[u8], Error]:
+    var data: list[u8] = []
+    var msg = ""
+    let code = read_bytes_raw(path, data, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(data)
+
 ## Ghi đè file (tạo mới hoặc cắt về rỗng). Trả `Ok(true)` khi xong.
 fn write_text(path: str, text: str) -> Result[bool, Error]:
     var msg = ""
