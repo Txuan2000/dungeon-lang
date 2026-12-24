@@ -35,7 +35,9 @@ impl MoveState {
 
 pub fn children(e: &Expr) -> Vec<&Expr> {
     match &e.kind {
-        ExprKind::Lit(_) | ExprKind::Name(_) | ExprKind::Lambda { .. } => vec![],
+        ExprKind::Lit(_) | ExprKind::Name(_) | ExprKind::Types(_) | ExprKind::Lambda { .. } => {
+            vec![]
+        }
         ExprKind::FStr(ps) => ps
             .iter()
             .flat_map(|p| match p {

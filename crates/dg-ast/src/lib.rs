@@ -561,4 +561,5 @@ pub enum ExprKind {
         body: Block,
     },
     Await(Box<Expr>),
+    Types(Vec<TypeExpr>),
 }

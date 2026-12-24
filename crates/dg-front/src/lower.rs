@@ -1938,6 +1938,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 self.closure_heap(e, &ty, body)
             }
             ExprKind::Lambda { body, .. } => self.closure(e, body),
+            ExprKind::Types(_) => unreachable!("checked: types are not values"),
             ExprKind::Await(inner) => {
                 if matches!(
                     self.t.res.get(&inner.id),

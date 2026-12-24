@@ -1326,8 +1326,7 @@ impl<'a> Parser<'a> {
                     lo,
                 );
             } else if self.eat("[") {
-                let i = self.expr()?;
-                self.expect("]")?;
+                let i = self.index_or_types()?;
                 e = self.mk(ExprKind::Index(Box::new(e), Box::new(i)), lo);
             } else if allow_try && self.eat("?") {
                 e = self.mk(ExprKind::Try(Box::new(e)), lo);
@@ -1349,6 +1348,26 @@ impl<'a> Parser<'a> {
                 return Ok(e);
             }
         }
+    }
+    fn index_or_types(&mut self) -> P<Expr> {
+        let lo = self.lo();
+        let start = (self.pos, self.last_hi, self.diags.len());
+        let value = self.expr().and_then(|e| self.expect("]").map(|_| e));
+        if value.is_ok() {
+            return value;
+        }
+        let failed = (self.pos, self.last_hi);
+        let errors = self.diags.split_off(start.2);
+        (self.pos, self.last_hi) = (start.0, start.1);
+        if let Ok(types) = self.comma("]", |p| p.ty()) {
+            if !types.is_empty() && self.diags.len() == start.2 {
+                return Ok(self.mk(ExprKind::Types(types), lo));
+            }
+        }
+        self.diags.truncate(start.2);
+        self.diags.extend(errors);
+        (self.pos, self.last_hi) = failed;
+        value
     }
     fn arg(&mut self) -> P<Arg> {
         let lo = self.lo();

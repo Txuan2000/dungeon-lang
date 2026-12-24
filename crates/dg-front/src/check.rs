@@ -2225,6 +2225,16 @@ impl<'g> Cx<'g> {
                 let want = self.inf.fresh(VarKind::Any);
                 self.lambda(e, params, body, &want, true)
             }
+            ExprKind::Types(_) => {
+                self.err(
+                    Diag::error(
+                        e.span,
+                        "trong `[...]` cần một giá trị, không phải danh sách kiểu",
+                    )
+                    .help("khóa nhiều phần tử viết trong ngoặc tròn: `d[(a, b)]`"),
+                );
+                Ty::Err
+            }
             ExprKind::Await(inner) => {
                 if !self.in_async() {
                     self.err(
@@ -3167,27 +3177,27 @@ impl<'g> Cx<'g> {
             ExprKind::Index(base, idx) => match self.resolve_path(base) {
                 Some(p @ (P::Fn(_) | P::Adt(_))) => {
                     // explicit type arguments: `f[int](...)`, `Stack[int](...)`
-                    let items: Vec<&Expr> = match &idx.kind {
-                        ExprKind::Tuple(es) if !es.is_empty() => es.iter().collect(),
-                        _ => vec![&**idx],
-                    };
-                    let mut tys = vec![];
-                    for it in items {
-                        match expr_to_type(it) {
-                            Some(te) => tys.push(
-                                self.g
-                                    .resolve_ty(&te, self.module, &self.gen_names, &mut self.diags)
-                                    .subst(&self.targs),
-                            ),
-                            None => {
-                                self.err(
-                                    Diag::error(it.span, "cần tên kiểu trong `[...]`")
-                                        .help("ví dụ: `max[int](a, b)`"),
-                                );
-                                tys.push(Ty::Err);
-                            }
+                    let written = type_args(idx).unwrap_or_else(|| {
+                        self.err(
+                            Diag::error(idx.span, "cần tên kiểu trong `[...]`")
+                                .help("ví dụ: `max[int](a, b)`"),
+                        );
+                        vec![]
+                    });
+                    if written.is_empty() {
+                        for a in args {
+                            self.expr(&a.value);
                         }
+                        return Ty::Err;
                     }
+                    let tys = written
+                        .iter()
+                        .map(|te| {
+                            self.g
+                                .resolve_ty(te, self.module, &self.gen_names, &mut self.diags)
+                                .subst(&self.targs)
+                        })
+                        .collect();
                     self.explicit = Some((tys, idx.span));
                     self.t.expr_ty.insert(callee.id, Ty::Err);
                     match p {
@@ -6359,6 +6369,13 @@ pub fn parse_spec_dyn(s: &str) -> Result<(FmtSpec, bool, bool), String> {
     Ok((fs, wdyn, pdyn))
 }
 
+fn type_args(e: &Expr) -> Option<Vec<TypeExpr>> {
+    match &e.kind {
+        ExprKind::Types(types) => Some(types.clone()),
+        _ => Some(vec![expr_to_type(e)?]),
+    }
+}
+
 /// `int`, `list[int]`, `fs.Error`, `(int, str)` written in expression position (`f[int](..)`).
 fn expr_to_type(e: &Expr) -> Option<TypeExpr> {
     fn path(e: &Expr) -> Option<Vec<String>> {
@@ -6378,19 +6395,15 @@ fn expr_to_type(e: &Expr) -> Option<TypeExpr> {
             args: vec![],
             span: e.span,
         }),
-        ExprKind::Index(b, i) => {
-            let args = match &i.kind {
-                ExprKind::Tuple(es) if !es.is_empty() => {
-                    es.iter().map(expr_to_type).collect::<Option<Vec<_>>>()?
-                }
-                _ => vec![expr_to_type(i)?],
-            };
-            Some(TypeExpr::Named {
-                path: path(b)?,
-                args,
-                span: e.span,
-            })
-        }
+        ExprKind::Index(b, i) => Some(TypeExpr::Named {
+            path: path(b)?,
+            args: type_args(i)?,
+            span: e.span,
+        }),
+        ExprKind::Types(types) => match types.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        },
         ExprKind::Tuple(es) => Some(TypeExpr::Tuple {
             elems: es.iter().map(expr_to_type).collect::<Option<Vec<_>>>()?,
             span: e.span,

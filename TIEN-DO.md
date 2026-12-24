@@ -130,8 +130,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Tối ưu IR chưa gập số học `f32`, ép float↔int, chuỗi; chỉ gập `Switch` ngay sau phép gán variant | Cố ý thận trọng | 6 |
-| JS: khi đệ quy quá sâu, JS xả stdout trước khi chết, C có thể mất phần stdout đang đệm | Cả hai đều chết với SIGSEGV/0xC00000FD | 6 |
+| Tối ưu IR: chỉ gập `Switch` ngay sau phép gán variant | Cố ý thận trọng: có lời gọi hay ghi qua tham chiếu xen giữa thì không gập | 6 |
 
 **Chưa làm / lệch so với đặc tả (rà soát 04/12/2026)**
 
