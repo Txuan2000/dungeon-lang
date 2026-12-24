@@ -233,6 +233,22 @@ t_js() {
     fi
 }
 
+t_wasm() {
+    local file="$1"
+    tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
+    run_dg build --target wasm32 "$file" -o "$CASE.wasm" >"$CASE.e" 2>&1 \
+        && node --no-warnings tests/wasi.js "$CASE.wasm" >"$CASE.o" 2>"$CASE.e"
+    local status=$?
+    tr -d '\r' <"$CASE.o" >"$CASE.actual"
+    if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$CASE.expected"; then
+        pass "wasm $file"
+    else
+        fail "wasm $file (exit $status)"
+        diff -u "$CASE.expected" "$CASE.actual" | head -n 20
+        head -n 20 "$CASE.e"
+    fi
+}
+
 # tests/stdin: `X.in` is piped in (never the terminal); stdout must equal `X.out` on C, js and --release.
 t_stdin() {
     local file="$1" mode="$2" input="${1%.dg}.in"
@@ -289,6 +305,21 @@ if command -v node >/dev/null; then
     done < <(grep -LE '^import (c |std\.thread)' examples/02_fizzbuzz.dg tests/run/*.dg)
 else
     spawn echo "SKIP --target js (node not found)"
+fi
+
+if [ "${DG_TEST_WASM:-0}" != 1 ]; then
+    spawn echo "SKIP --target wasm32 (set DG_TEST_WASM=1)"
+elif ! command -v node >/dev/null; then
+    spawn echo "SKIP --target wasm32 (node not found)"
+else
+    while IFS= read -r file; do
+        matches_filter "$file" || continue
+        if [ -n "$exe" ] && [ "$file" = tests/run/81_std_fs.dg ]; then
+            spawn echo "SKIP wasm $file (node on Windows cannot list directories)"
+            continue
+        fi
+        spawn t_wasm "$file"
+    done < <(grep -LE '^import (c |std\.(thread|net|http|ws|process))' examples/02_fizzbuzz.dg tests/run/*.dg)
 fi
 
 for file in tests/stdin/*.dg; do

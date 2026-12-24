@@ -51,7 +51,7 @@ jobs:
       - run: cargo build --workspace
       - run: cargo test --workspace
       - shell: bash
-        run: bash tests/run_all.sh target/debug/dg
+        run: DG_TEST_WASM=1 bash tests/run_all.sh target/debug/dg
       - name: Raylib game in a virtual display
         shell: bash
         run: |

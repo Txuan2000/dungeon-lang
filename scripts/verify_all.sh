@@ -77,7 +77,8 @@ add asan         linux 0 'bash scripts/check_asan.sh "$DG"'
 # giới hạn cố hữu: không thể kiểm trên máy này; luôn được in ra, không bị che
 inherent=(
     "macOS arm64, Linux arm64, Windows arm64: CI GitHub kiểm trên máy thật (workflow Platforms)"
-    "macOS x64 và wasm32-wasi: build được nhưng chưa chạy thật; linux-riscv64 chạy dưới QEMU; raylib macOS cần SDK Cocoa"
+    "WebAssembly: CI GitHub kiểm (\`DG_TEST_WASM=1 bash tests/run_all.sh\` để chạy tại máy)"
+    "macOS x64: build được nhưng chưa chạy thật; linux-riscv64 chạy dưới QEMU; raylib macOS cần SDK Cocoa"
     "Linux (test, QEMU, ASan, TSan): CI GitHub kiểm; chạy tại máy bằng \`--linux\`"
     "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"
@@ -157,6 +158,7 @@ allow=(
     '^cargo-test$|WSL|chạy binary Linux: CI GitHub kiểm|linux_on_ci'
     '^cargo-test$|no readelf|đọc ELF bằng readelf của Linux: CI GitHub kiểm|linux_on_ci'
     '^l-|PE tests need a Windows host|test PE chỉ dành cho Windows; đã chạy ở stage host|'
+    '^run-all$|SKIP --target wasm32 .*DG_TEST_WASM|chạy trên WebAssembly: CI GitHub kiểm|'
     '^run-all$|SKIP js .*\(FFI\)|đích JS không hỗ trợ FFI C (theo thiết kế)|'
     '^l-|needs [Ww]indows host|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|needs windows-x64 host|test chỉ dành cho Windows; đã chạy ở stage host|'

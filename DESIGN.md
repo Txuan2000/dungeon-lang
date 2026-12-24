@@ -353,6 +353,9 @@ sources = ["mylib.c"]
   object theo hash(zig version, target, release, hash mã nguồn, defines, include, tên file); biên dịch
   song song (`std::thread::scope`). Link: `main.c` + mọi object + `-l<libs>`, kèm `-I` các include để
   `#include "raylib.h"` trong main.c tìm thấy.
+- **WebAssembly (`wasm32-wasi`)**: executor async chạy trên một thread duy nhất. Khóa và biến điều kiện của runtime là hàm rỗng, `task.blocking` chạy việc ngay tại
+  chỗ (các task khác đợi), `os.stop_signal()` không bao giờ báo; chỉ còn đợi tín hiệu dừng thì báo "bế tắc". `std.net`/`std.http` trả lỗi, `std.thread` bị từ chối lúc
+  biên dịch. CI chạy `tests/run` trên wasm bằng `node` (`DG_TEST_WASM=1 bash tests/run_all.sh`, `tests/wasi.js`).
 - **Nguồn C++** (`.cpp`, `.cc`, `.cxx` trong `sources`): biên dịch bằng `zig c++`, tự link libc++ của zig, luôn dùng đường link của zig. Dungeon chỉ thấy
   header C, nên người dùng viết lớp bọc `extern "C"` (mẫu: `tests/ffi/05_cpp`). Ngoài `unsafe:` có thể gây UB không? Không: mọi hàm bọc vẫn là hàm C nên chỉ gọi
   được trong `unsafe:`. Ngoại lệ C++ không được đi qua ranh giới C: khai báo hàm bọc `noexcept` và bắt ngoại lệ bên trong; sót ngoại lệ thì `noexcept` làm

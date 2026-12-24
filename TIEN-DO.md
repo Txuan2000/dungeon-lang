@@ -124,7 +124,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dg-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
 | Linker PE | Chưa PDB/debug info, DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 | LSP code action | Bọc `unsafe:` chỉ câu lệnh một dòng, không `let`/`var`; thêm `@safe` chỉ khi định nghĩa trong cùng file | 7 |
-| Dời khỏi MVP | Liên thông Rust và gọi Python (F13; C++ qua lớp bọc `extern "C"` đã có), WASI chạy thật, kqueue, trait async, thread song song với async, thử CPython 3.8–3.13, phần cần Linux | Theo `docs/KE-HOACH-GIAI-DOAN-6.md` |
+| Dời khỏi MVP | Liên thông Rust và gọi Python (F13; C++ qua lớp bọc `extern "C"` đã có), kqueue, trait async, thread song song với async, thử CPython 3.8–3.13, phần cần Linux | Theo `docs/KE-HOACH-GIAI-DOAN-6.md` |
 
 **FFI C**
 

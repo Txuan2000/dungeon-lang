@@ -1106,10 +1106,23 @@ static void dg_range_check(int64_t a, int64_t b, int64_t n, const char* L) {
 /* ---------------------------------------------------------------- std.thread (DG_THREADS) */
 
 #ifdef DG_THREADS
-#if defined(__wasi__) || defined(__wasm__)
-#error "std.thread không có trên wasm32"
-#endif
-#ifdef _WIN32
+#ifdef __wasm__
+typedef char dg_mutex;
+typedef char dg_cond;
+typedef char dg_os_thread;
+#define DG_MUTEX_INIT 0
+#define DG_COND_INIT 0
+static void dg_mutex_init(dg_mutex* m) { (void)m; }
+static void dg_mutex_destroy(dg_mutex* m) { (void)m; }
+static void dg_lock(dg_mutex* m) { (void)m; }
+static bool dg_trylock(dg_mutex* m) { (void)m; return true; }
+static void dg_unlock(dg_mutex* m) { (void)m; }
+static void dg_cond_init(dg_cond* c) { (void)c; }
+static void dg_cond_destroy(dg_cond* c) { (void)c; }
+static void dg_cond_wait(dg_cond* c, dg_mutex* m) { (void)c; (void)m; dg_panic_cstr("bế tắc: wasm32 chỉ có một thread"); }
+static void dg_cond_broadcast(dg_cond* c) { (void)c; }
+static void dg_cond_signal(dg_cond* c) { (void)c; }
+#elif defined(_WIN32)
 typedef SRWLOCK dg_mutex;
 typedef CONDITION_VARIABLE dg_cond;
 typedef HANDLE dg_os_thread;
@@ -1159,7 +1172,10 @@ typedef struct dg_thread {
 } dg_thread;
 typedef struct dg_scope { dg_thread* threads; } dg_scope;
 
-#ifdef _WIN32
+#ifdef __wasm__
+static bool dg_os_start(dg_thread* t) { (void)t; return false; }
+static void dg_os_join(dg_thread* t) { (void)t; }
+#elif defined(_WIN32)
 static DWORD WINAPI dg_thread_main(LPVOID t) { dg_in_thread = true; dg_stack_guard_thread(); ((dg_thread*)t)->run((dg_thread*)t); return 0; }
 static bool dg_os_start(dg_thread* t) { t->os = CreateThread(NULL, 0, dg_thread_main, t, 0, NULL); return t->os != NULL; }
 static void dg_os_join(dg_thread* t) { WaitForSingleObject(t->os, INFINITE); CloseHandle(t->os); }
@@ -1412,7 +1428,7 @@ static int64_t dg_jobs, dg_jobs_queued, dg_job_threads, dg_job_idle;
 static bool dg_wk_up;
 #ifdef _WIN32
 static HANDLE dg_wk_event;
-#else
+#elif !defined(__wasm__)
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -1423,7 +1439,7 @@ static bool dg_wk_net_post(void);
 static void dg_wk_signal(void) {
 #ifdef _WIN32
     if (!dg_wk_net_post()) SetEvent(dg_wk_event);
-#else
+#elif !defined(__wasm__)
     int e = errno;
     ssize_t n = write(dg_wk[1], "", 1);
     (void)n;
@@ -1431,11 +1447,14 @@ static void dg_wk_signal(void) {
 #endif
 }
 static void dg_wk_init(void) {
+#ifdef __wasm__
+    return;
+#endif
     if (dg_wk_up) return;
 #ifdef _WIN32
     dg_wk_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!dg_wk_event) dg_panic_cstr("không tạo được event cho vòng lặp async");
-#else
+#elif !defined(__wasm__)
     if (pipe(dg_wk) != 0) dg_panic_cstr("không tạo được pipe cho vòng lặp async");
     for (int i = 0; i < 2; i++) {
         fcntl(dg_wk[i], F_SETFD, FD_CLOEXEC);
@@ -1448,7 +1467,7 @@ static void dg_wk_init(void) {
     dg_unlock(&dg_rmx);
 }
 static void dg_wk_drain(void) {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__wasm__)
     char b[64];
     while (read(dg_wk[0], b, sizeof b) == (ssize_t)sizeof b) {}
 #endif
@@ -1491,17 +1510,18 @@ static void dg_job_loop(void) {
         }
     }
 }
-#ifdef _WIN32
+#ifdef __wasm__
+static bool dg_job_thread(void) { return false; }
+#elif defined(_WIN32)
 static DWORD WINAPI dg_job_main(LPVOID p) { (void)p; dg_stack_guard_thread(); dg_job_loop(); return 0; }
-#else
-static void* dg_job_main(void* p) { (void)p; dg_stack_guard_thread(); dg_job_loop(); return NULL; }
-#endif
 static bool dg_job_thread(void) {
-#ifdef _WIN32
     HANDLE h = CreateThread(NULL, 0, dg_job_main, NULL, 0, NULL);
     if (h) CloseHandle(h);
     return h != NULL;
+}
 #else
+static void* dg_job_main(void* p) { (void)p; dg_stack_guard_thread(); dg_job_loop(); return NULL; }
+static bool dg_job_thread(void) {
     pthread_attr_t a;
     pthread_t th;
     pthread_attr_init(&a);
@@ -1510,10 +1530,15 @@ static bool dg_job_thread(void) {
     bool ok = pthread_create(&th, &a, dg_job_main, NULL) == 0;
     pthread_attr_destroy(&a);
     return ok;
-#endif
 }
+#endif
 static void dg_job_start(dg_clo* c, void (*run)(dg_clo*)) {
     dg_exec_only();
+#ifdef __wasm__
+    run(c);
+    dg_drop_clo(&c);
+    return;
+#endif
     dg_wk_init();
     dg_job* j = (dg_job*)dg_alloc(sizeof *j);
     j->clo = c;
@@ -1546,7 +1571,7 @@ static BOOL WINAPI dg_stop_handler(DWORD ev) {
     if (ev != CTRL_C_EVENT && ev != CTRL_BREAK_EVENT) Sleep(INFINITE);
     return TRUE;
 }
-#else
+#elif !defined(__wasm__)
 static void dg_stop_handler(int sig) {
     if (__atomic_exchange_n(&dg_stop_hit, 1, __ATOMIC_ACQ_REL)) {
         signal(sig, SIG_DFL);
@@ -1572,7 +1597,7 @@ static dg_chan* dg_os_stop_wait(void) {
         dg_stop_on = true;
 #ifdef _WIN32
         SetConsoleCtrlHandler(dg_stop_handler, TRUE);
-#else
+#elif !defined(__wasm__)
         struct sigaction a;
         memset(&a, 0, sizeof a);
         a.sa_handler = dg_stop_handler;
@@ -1593,7 +1618,7 @@ static dg_chan* dg_os_stop_wait(void) {
 }
 static int dg_remote_state(void) {
     dg_lock(&dg_rmx);
-    int r = dg_rhead ? 0 : dg_jobs > 0 || dg_nstop > 0 ? 1 : 2;
+    int r = dg_rhead ? 0 : dg_jobs > 0 || (dg_nstop > 0 && dg_wk_up) ? 1 : 2;
     dg_unlock(&dg_rmx);
     return r;
 }
@@ -1631,7 +1656,7 @@ static void dg_io_wait(int64_t ms) {
     if (dg_wk_up) {
 #ifdef _WIN32
         WaitForSingleObject(dg_wk_event, ms < 0 ? INFINITE : (DWORD)(ms > 0x7ffffff0 ? 0x7ffffff0 : ms));
-#else
+#elif !defined(__wasm__)
         struct pollfd f = { dg_wk[0], POLLIN, 0 };
         if (poll(&f, 1, ms < 0 ? -1 : (int)(ms > 0x7fffffff ? 0x7fffffff : ms)) > 0) dg_wk_drain();
 #endif
