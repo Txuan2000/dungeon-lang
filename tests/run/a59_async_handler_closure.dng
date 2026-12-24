@@ -1,0 +1,66 @@
+import std.task
+
+struct Req:
+    path: str
+    n: int
+
+enum Handler:
+    Plain(fn(Req) -> str)
+    Later(fn(Req) -> task.Task[str])
+
+struct Route:
+    path: str
+    run: Handler
+
+struct App:
+    routes: list[Route]
+
+impl App:
+    fn get(inout self, path: str, run: owned fn(Req) -> str):
+        self.routes.push(Route(path=path, run=Plain(run)))
+
+    fn get_async(inout self, path: str, run: owned fn(Req) -> task.Task[str]):
+        self.routes.push(Route(path=path, run=Later(run)))
+
+    fn start(self, r: Req) -> task.Task[str]:
+        for x in self.routes:
+            if x.path == r.path:
+                match x.run:
+                    Plain(f) => return ready(f(r))
+                    Later(f) => return f(r)
+        return ready("404 " + r.path)
+
+async fn ready(s: str) -> str:
+    return s
+
+async fn client(app: App, name: str):
+    for p in ["/", "/n", "/n", "/block", "/wrap", "/x"]:
+        print(name, await app.start(Req(path=p, n=2)))
+
+async fn hello(r: Req) -> str:
+    await task.sleep_ms(r.n)
+    return f"chào {r.path} {r.n}"
+
+async fn count(hits: Rc[int], r: Req) -> str:
+    hits.set(hits.get() + 1)
+    await task.sleep_ms(1)
+    return f"lượt {hits.get()}"
+
+async fn wrap(tag: str, inner: owned fn(Req) -> task.Task[str], r: Req) -> str:
+    let got = await inner(r)
+    return f"<{tag}>{got}</{tag}>"
+
+async fn main():
+    let hits = rc(0)
+    var app = App(routes=[])
+    app.get("/", fn(r: Req): f"đồng bộ {r.n}")
+    app.get_async("/n", fn(r: Req): count(hits, r))
+    app.get_async("/block", fn(r: Req) -> task.Task[str]:
+        let bigger = Req(path=r.path, n=r.n * 2)
+        return hello(bigger)
+    )
+    app.get_async("/wrap", fn(r: Req): wrap("b", fn(q: Req): hello(q), r))
+    let one = app
+    await client(one, "a")
+    await client(app, "b")
+    print(hits.get())
