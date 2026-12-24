@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// Unique per call, not just per process: parallel builds (threads of one process, e.g. `cargo test`)
 /// must never share a temp file or directory.
@@ -284,11 +285,23 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// Streams `url` (https only) into `dest`; returns the SHA-256 hex of the bytes.
-fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Result<String, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+const SILENT_SERVER: Duration = Duration::from_secs(60);
+
+fn http_agent(https_only: bool, status_as_error: bool, silence: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
         .https_only(https_only)
+        .http_status_as_error(status_as_error)
+        .timeout_resolve(Some(silence))
+        .timeout_connect(Some(silence))
+        .timeout_send_request(Some(silence))
+        .timeout_recv_response(Some(silence))
+        .timeout_per_read(Some(silence))
         .build()
-        .into();
+        .into()
+}
+
+fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Result<String, String> {
+    let agent = http_agent(https_only, true, SILENT_SERVER);
     let mut resp = agent
         .get(url)
         .call()
@@ -384,11 +397,7 @@ pub fn is_loopback(url: &str) -> bool {
 
 /// GET a small text file (registry index, advisories); `None` on HTTP 404. https only (loopback excepted).
 pub fn http_get_text(url: &str) -> Result<Option<String>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(!is_loopback(url))
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent = http_agent(!is_loopback(url), false, SILENT_SERVER);
     let mut resp = agent
         .get(url)
         .call()
@@ -2186,10 +2195,7 @@ fn self_update_from(
     current: &str,
     check_only: bool,
 ) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(https_only)
-        .build()
-        .into();
+    let agent = http_agent(https_only, true, SILENT_SERVER);
     let url = format!(
         "{base}/@dungeon2k/dng-{}/latest",
         crate::release::platform()?
@@ -2680,12 +2686,28 @@ mod selfupdate_tests {
     }
 
     #[test]
+    fn a_server_that_goes_silent_is_an_error_not_a_hang() {
+        for sent in ["", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf"] {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/x", l.local_addr().unwrap());
+            let (done, finished) = std::sync::mpsc::channel::<()>();
+            let server = std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                s.write_all(sent.as_bytes()).unwrap();
+                let _ = finished.recv();
+            });
+            let agent = http_agent(false, true, Duration::from_millis(300));
+            let err = get_bytes(&agent, &url, 1000).unwrap_err();
+            assert!(err.contains("timeout"), "{err}");
+            drop(done);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
     fn real_registry_is_https_only() {
         assert!(REGISTRY.starts_with("https://"));
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .https_only(true)
-            .build()
-            .into();
+        let agent = http_agent(true, true, SILENT_SERVER);
         // refused before any connection is attempted
         let err = get_bytes(&agent, "http://127.0.0.1:1/x", 10).unwrap_err();
         assert!(err.to_lowercase().contains("http"), "{err}");
