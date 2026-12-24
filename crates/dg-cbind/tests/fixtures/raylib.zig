@@ -1878,15 +1878,15 @@ pub const __PIC__ = @as(c_int, 2);
 pub const RAYLIB_H = "";
 pub const __STDC_VERSION_STDARG_H__ = @as(c_int, 0);
 pub const va_start = @compileError("unable to translate macro: undefined identifier `__builtin_va_start`");
-// C:\Users\dungl\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:12:9
+// C:\Users\dev\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:12:9
 pub const va_end = @compileError("unable to translate macro: undefined identifier `__builtin_va_end`");
-// C:\Users\dungl\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:14:9
+// C:\Users\dev\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:14:9
 pub const va_arg = @compileError("unable to translate macro: undefined identifier `__builtin_va_arg`");
-// C:\Users\dungl\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:15:9
+// C:\Users\dev\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:15:9
 pub const __va_copy = @compileError("unable to translate macro: undefined identifier `__builtin_va_copy`");
-// C:\Users\dungl\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:18:9
+// C:\Users\dev\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:18:9
 pub const va_copy = @compileError("unable to translate macro: undefined identifier `__builtin_va_copy`");
-// C:\Users\dungl\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:22:9
+// C:\Users\dev\.dg\toolchain\zig-0.17.1\lib\compiler\aro\include\stdarg.h:22:9
 pub const __GNUC_VA_LIST = @as(c_int, 1);
 pub const RAYLIB_VERSION_MAJOR = @as(c_int, 5);
 pub const RAYLIB_VERSION_MINOR = @as(c_int, 5);
