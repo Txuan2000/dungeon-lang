@@ -818,11 +818,7 @@ impl Fx<'_, '_> {
             av.push(self.abi_arg(*v, t));
         }
         av.extend_from_slice(trail);
-        // wrappers of ops that can panic take the location last (see `dg_cgen::Gen::wrapper`)
-        if matches!(
-            op,
-            WrapOp::Builtin(_) | WrapOp::Bin(_) | WrapOp::Un(_) | WrapOp::Cast | WrapOp::Call(_)
-        ) {
+        if op.takes_location() {
             av.push(self.loc_ptr()?);
         }
         self.call_import(&name, &av, None)?;

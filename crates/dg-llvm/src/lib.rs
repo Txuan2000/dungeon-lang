@@ -779,10 +779,7 @@ impl Fx<'_, '_> {
             av.push(("ptr", a));
         }
         av.extend(trail.iter().cloned());
-        if matches!(
-            op,
-            WrapOp::Builtin(_) | WrapOp::Bin(_) | WrapOp::Un(_) | WrapOp::Cast | WrapOp::Call(_)
-        ) {
+        if op.takes_location() {
             av.push(("ptr", self.loc_ptr()));
         }
         self.call(&name, &av, None);

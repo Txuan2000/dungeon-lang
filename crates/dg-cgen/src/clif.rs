@@ -102,6 +102,20 @@ pub fn tkey(t: &Ty) -> String {
     }
 }
 
+impl WrapOp {
+    pub fn takes_location(self) -> bool {
+        matches!(
+            self,
+            Self::Builtin(_)
+                | Self::Bin(_)
+                | Self::Un(_)
+                | Self::Cast
+                | Self::Call(_)
+                | Self::CallCFn
+        )
+    }
+}
+
 impl Wrap {
     pub fn name(&self) -> String {
         let a: Vec<String> = self.args.iter().map(tkey).collect();
@@ -515,12 +529,7 @@ static void dg_run_job_x(dg_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }
         let ops: Vec<Operand> = (0..w.args.len())
             .map(|i| Operand::Copy(Place::Local(i)))
             .collect();
-        // Ops that can panic take the source location (a static C string, or NULL) as the last
-        // parameter; dg-clif passes it, the generated body hands it on as `L`.
-        let has_loc = matches!(
-            w.op,
-            WrapOp::Builtin(_) | WrapOp::Bin(_) | WrapOp::Un(_) | WrapOp::Cast | WrapOp::Call(_)
-        );
+        let has_loc = w.op.takes_location();
         if has_loc {
             params.push("const char* L".into());
         }
