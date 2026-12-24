@@ -1,0 +1,88 @@
+import api
+import db
+import std.http
+import std.os
+
+fn setting(name: str, other: str) -> str:
+    match os.env(name):
+        Some(v) => return v
+        None => return other
+
+async fn main():
+    let addr = setting("TODO_ADDR", "127.0.0.1:8080")
+    match db.open(setting("TODO_DB", "todo.db")):
+        Err(e) => print("không mở được dữ liệu:", e.text)
+        Ok(d) =>
+            match api.setup(d):
+                Err(e) => print("không tạo được bảng:", e.text)
+                Ok(_) =>
+                    print(f"mở http://{addr}")
+                    let e = await http.serve(addr, api.build(d, setting("TODO_WEB", "web")))
+                    print("dừng:", e.text())
+
+async fn send(app: http.App, method: str, target: str, body: str) -> str:
+    let r = await app.handle(http.request(method, target, [("Content-Type", "application/json")], body))
+    match r.text():
+        Some(t) => return f"{r.status} {t}"
+        None => return f"{r.status} ?"
+
+fn fresh() -> http.App:
+    match db.open(":memory:"):
+        Err(e) => panic(e.text)
+        Ok(d) =>
+            match api.setup(d):
+                Err(e) => panic(e.text)
+                Ok(_) => return api.build(d, "web")
+
+@test
+async fn them_sua_xoa():
+    let app = fresh()
+    let a = app
+    assert_eq(await send(a, "GET", "/api/todos", ""), "200 []")
+    let b = app
+    assert_eq(await send(b, "POST", "/api/todos", "{\"title\":\" Mua sữa ' ; DROP TABLE todo;-- \"}"), "201 {\"id\":1,\"title\":\"Mua sữa ' ; DROP TABLE todo;--\",\"done\":false}")
+    let c = app
+    assert_eq(await send(c, "PUT", "/api/todos/1", "{\"done\":true}"), "200 {\"id\":1,\"title\":\"Mua sữa ' ; DROP TABLE todo;--\",\"done\":true}")
+    let d = app
+    assert_eq(await send(d, "PUT", "/api/todos/1", "{\"title\":\"Trà\"}"), "200 {\"id\":1,\"title\":\"Trà\",\"done\":true}")
+    let e = app
+    assert_eq(await send(e, "DELETE", "/api/todos/1", ""), "204 ")
+    let f = app
+    assert_eq(await send(f, "DELETE", "/api/todos/1", ""), "404 {\"loi\":\"không có việc này\"}")
+
+@test
+async fn dau_vao_sai():
+    let app = fresh()
+    for (method, target, body, status) in [
+        ("POST", "/api/todos", "{", "400"),
+        ("POST", "/api/todos", "{}", "422"),
+        ("POST", "/api/todos", "{\"title\":\"  \"}", "422"),
+        ("POST", "/api/todos", "{\"title\":5}", "422"),
+        ("PUT", "/api/todos/1", "{\"done\":1}", "422"),
+        ("PUT", "/api/todos/abc", "{\"done\":true}", "404"),
+        ("PATCH", "/api/todos", "", "405"),
+        ("GET", "/khong-co", "", "404"),
+        ("GET", "/../dng.toml", "", "404"),
+        ("GET", "/%2e%2e%2fdng.toml", "", "404"),
+    ]:
+        let mine = app
+        let m = method
+        let t = target
+        let b = body
+        assert_eq((await send(mine, m, t, b)).slice(0, 3), status)
+    let r = await app.handle(http.request("POST", "/api/todos", [("Content-Type", "text/plain")], "{\"title\":\"x\"}"))
+    assert_eq(r.status, 415)
+
+@test
+async fn loi_co_so_du_lieu():
+    match db.open(":memory:"):
+        Err(e) => panic(e.text)
+        Ok(d) => assert_eq(await send(api.build(d, "web"), "GET", "/api/todos", ""), "500 {\"loi\":\"không đọc ghi được dữ liệu\"}")
+    match db.open("khong/co/thu/muc.db"):
+        Ok(_) => assert(false, "phải lỗi")
+        Err(e) => assert_eq(e.code, 14)
+
+@test
+async fn trang_tinh():
+    let r = await fresh().handle(http.request("GET", "/", [], ""))
+    assert_eq(r.status, 200)

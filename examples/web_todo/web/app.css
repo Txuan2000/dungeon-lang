@@ -1,0 +1,65 @@
+:root {
+  --ink: #f4f8ff;
+  --soft: #c9d6ec;
+  --tint: rgba(12, 22, 48, .5);
+  --edge: rgba(255, 255, 255, .34);
+  --accent: #6fe9d6;
+  --spring: cubic-bezier(.3, 1.5, .5, 1);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-items: start;
+  padding: clamp(16px, 7vh, 80px) 16px;
+  background: #0b1530;
+  color: var(--ink);
+  font: 17px/1.5 system-ui, "Segoe UI", sans-serif;
+}
+.sea { position: fixed; inset: 0; overflow: hidden; z-index: -1; }
+.sea i { position: absolute; width: 62vmax; height: 62vmax; border-radius: 46% 54% 58% 42%; filter: blur(50px); animation: drift 26s ease-in-out infinite alternate; }
+.sea i:nth-child(1) { background: #1fa7a0; left: -18vmax; top: -22vmax; }
+.sea i:nth-child(2) { background: #3a5be0; right: -16vmax; top: 4vmax; animation-duration: 34s; }
+.sea i:nth-child(3) { background: #e0785a; left: 14vmax; bottom: -46vmax; animation-duration: 42s; }
+@keyframes drift { to { transform: translate(7vmax, 5vmax) rotate(50deg); } }
+.glass {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, .05) 45%), var(--tint);
+  border: 1px solid var(--edge);
+  border-bottom-color: rgba(255, 255, 255, .12);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, .5), inset 0 -10px 24px rgba(255, 255, 255, .05), 0 18px 50px rgba(3, 8, 26, .4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+}
+main { width: min(600px, 100%); border-radius: 36px; padding: clamp(18px, 4vw, 32px); }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin: 0 8px 18px; }
+h1 { margin: 0; font-size: clamp(26px, 6vw, 34px); font-weight: 650; letter-spacing: -.02em; }
+header p { margin: 0; color: var(--soft); }
+.pill { display: flex; gap: 8px; padding: 6px; border-radius: 999px; }
+input[type=text], #title { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: inherit; padding: 10px 14px; border-radius: 999px; text-overflow: ellipsis; }
+::placeholder { color: var(--soft); opacity: 1; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; border-radius: 999px; min-height: 44px; transition: transform .35s var(--spring), background .2s; }
+button:active { transform: scale(.93); }
+.pill button { padding: 0 22px; font-weight: 650; color: #06231f; background: linear-gradient(#a5fff0, var(--accent)); box-shadow: inset 0 1px 1px #fff; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#error { margin: 14px 4px 0; padding: 10px 18px; border-radius: 20px; background: rgba(120, 18, 40, .85); }
+ul { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+li { display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 14px; border-radius: 26px; animation: pour .5s var(--spring); }
+@keyframes pour { from { opacity: 0; transform: translateY(-14px) scale(.96); } }
+.done { appearance: none; flex: none; width: 28px; height: 28px; margin: 0; border-radius: 50%; border: 2px solid var(--soft); background: rgba(255, 255, 255, .08); cursor: pointer; display: grid; place-items: center; transition: transform .35s var(--spring), background .2s; }
+.done::after { content: ""; width: 7px; height: 12px; margin-top: -3px; border: solid #06231f; border-width: 0 3px 3px 0; transform: rotate(45deg) scale(0); transition: transform .35s var(--spring); }
+.done:checked { background: var(--accent); border-color: var(--accent); transform: scale(1.06); }
+.done:checked::after { transform: rotate(45deg) scale(1); }
+.done:checked + .name { color: var(--soft); text-decoration: line-through; }
+.remove { flex: none; width: 44px; background: none; }
+.remove:hover { background: rgba(255, 255, 255, .16); }
+.remove svg { display: block; width: 20px; margin: auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .sea { display: none; }
+  .glass { background: #16233f; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: #9fb2d6; }
+}

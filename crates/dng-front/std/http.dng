@@ -163,6 +163,10 @@ impl App:
     fn after(inout self, run: owned fn(Request, Response) -> Response):
         self.afters.push(run)
 
+    ## Chạy middleware và handler cho `r` mà không qua mạng; dùng trong test.
+    fn handle(self, r: Request) -> task.Task[Response]:
+        return run_app(self, r)
+
     ## @internal
     fn enter(self, r: Request) -> (Request, Option[Response]):
         var req = r
@@ -207,6 +211,22 @@ impl App:
         allowed.push("OPTIONS")
         let page = empty(204) if r.method == "OPTIONS" else status_page(405)
         return ready(page.with_header("Allow", allowed.join(", ")))
+
+## @internal
+async fn run_app(app: App, r: Request) -> Response:
+    let (req, early) = app.enter(r)
+    match early:
+        Some(x) => return app.leave(req, x)
+        None => return app.leave(req, await app.start(req))
+
+## Dựng request để đưa vào `App.handle`; `target` gồm cả query. Panic khi `target` sai cú pháp.
+fn request(method: str, target: str, headers: list[(str, str)], body: str) -> Request:
+    var low: list[(str, str)] = []
+    for (k, v) in headers:
+        low.push((k.to_lower(), v))
+    match build_request(Head(method=method, target=target, minor=1, headers=low), bin.from_text(body)):
+        Some(r) => return r
+        None => panic(f"http: đường dẫn không hợp lệ: {target}")
 
 ## @internal
 fn route(method: str, pattern: str, run: Handler) -> Route:
@@ -287,6 +307,10 @@ impl Request:
                     Err(e) => return Err(j.describe(e))
 
 impl Response:
+    ## Body dạng chữ; `None` khi không phải UTF-8.
+    fn text(self) -> Option[str]:
+        return bin.to_text(self.body, 0, self.body.len())
+
     ## Bản sao có thêm một header.
     fn with_header(self, name: str, value: str) -> Response:
         var r = self

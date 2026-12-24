@@ -35,41 +35,50 @@ pub fn lower(p: &mut Program) {
         lower_one(p, fid);
     }
     if asyncs.contains(&p.entry) && p.exports.is_empty() {
-        // `async fn main()`: a plain entry that starts it and runs the event loop
-        let rx_ty = Ty::Receiver(Box::new(U8));
-        let rxr = Ty::Ref(Box::new(rx_ty.clone()));
-        let body = vec![
-            Stmt::Assign(Place::Local(0), Rvalue::Call(p.entry, vec![])),
-            Stmt::Assign(Place::Local(1), Rvalue::Ref(Place::Local(0))),
-            Stmt::Eval(Rvalue::Builtin(
-                Builtin::RunLoop,
-                vec![Operand::Copy(Place::Local(1))],
-                Ty::Unit,
-            )),
-            Stmt::Drop(Place::Local(0)),
-        ];
-        p.funcs.push(Func {
-            name: "main".into(),
-            params: vec![],
-            ret: Ty::Unit,
-            locals: vec![
-                Local {
-                    name: "rx".into(),
-                    ty: rx_ty,
-                },
-                Local {
-                    name: "r".into(),
-                    ty: rxr,
-                },
-            ],
-            body,
-            extern_c: None,
-            c_abi: false,
-            c_varargs: false,
-            captures: vec![],
-        });
-        p.entry = p.funcs.len() - 1;
+        p.entry = push_loop_entry(p, p.entry, "main".into());
     }
+    for i in 0..p.tests.len() {
+        let (name, fid) = p.tests[i].clone();
+        if asyncs.contains(&fid) {
+            p.tests[i].1 = push_loop_entry(p, fid, name);
+        }
+    }
+}
+
+fn push_loop_entry(p: &mut Program, target: FuncId, name: String) -> FuncId {
+    let rx_ty = Ty::Receiver(Box::new(U8));
+    let rxr = Ty::Ref(Box::new(rx_ty.clone()));
+    let body = vec![
+        Stmt::Assign(Place::Local(0), Rvalue::Call(target, vec![])),
+        Stmt::Assign(Place::Local(1), Rvalue::Ref(Place::Local(0))),
+        Stmt::Eval(Rvalue::Builtin(
+            Builtin::RunLoop,
+            vec![Operand::Copy(Place::Local(1))],
+            Ty::Unit,
+        )),
+        Stmt::Drop(Place::Local(0)),
+    ];
+    p.funcs.push(Func {
+        name,
+        params: vec![],
+        ret: Ty::Unit,
+        locals: vec![
+            Local {
+                name: "rx".into(),
+                ty: rx_ty,
+            },
+            Local {
+                name: "r".into(),
+                ty: rxr,
+            },
+        ],
+        body,
+        extern_c: None,
+        c_abi: false,
+        c_varargs: false,
+        captures: vec![],
+    });
+    p.funcs.len() - 1
 }
 
 fn has_suspend(stmts: &[Stmt]) -> bool {

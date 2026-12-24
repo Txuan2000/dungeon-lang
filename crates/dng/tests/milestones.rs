@@ -8,7 +8,7 @@ fn root() -> PathBuf {
 }
 
 /// `Some(skip reason)` when the offline prerequisites are missing.
-fn skip_reason() -> Option<String> {
+fn skip_reason(example: &str, may_download: bool) -> Option<String> {
     #[allow(deprecated)]
     let home = std::env::home_dir()?.join(".dng");
     let zig = std::fs::read_dir(home.join("toolchain"))
@@ -20,14 +20,17 @@ fn skip_reason() -> Option<String> {
     if !zig {
         return Some("zig is not installed".into());
     }
-    let lock = std::fs::read_to_string(root().join("examples/raylib_game/dng.lock")).unwrap();
+    let lock =
+        std::fs::read_to_string(root().join("examples").join(example).join("dng.lock")).unwrap();
     let sha = lock
         .lines()
         .find_map(|l| l.strip_prefix("sha256 = \""))
         .and_then(|l| l.strip_suffix('"'))
         .expect("sha256 in dng.lock");
-    if !home.join("cache/src").join(sha).is_dir() {
-        return Some(format!("raylib source {sha} is not in ~/.dng/cache/src"));
+    if !may_download && !home.join("cache/src").join(sha).is_dir() {
+        return Some(format!(
+            "{example} C source {sha} is not in ~/.dng/cache/src"
+        ));
     }
     None
 }
@@ -69,7 +72,7 @@ fn build_game(exe: &Path, target: &str) {
 
 #[test]
 fn raylib_game_builds_on_this_host() {
-    if let Some(why) = skip_reason() {
+    if let Some(why) = skip_reason("raylib_game", false) {
         println!("SKIP raylib_game_builds_on_this_host: {why}");
         return;
     }
@@ -92,7 +95,7 @@ fn raylib_game_runs_headless_frames() {
         println!("SKIP raylib_game_runs_headless_frames: set DNG_TEST_GUI=1 (opens a window)");
         return;
     }
-    if let Some(why) = skip_reason() {
+    if let Some(why) = skip_reason("raylib_game", false) {
         println!("SKIP raylib_game_runs_headless_frames: {why}");
         return;
     }
@@ -226,4 +229,23 @@ fn raylib_game_runs_headless_frames() {
 fn bom_program_still_has_bom() {
     let b = std::fs::read(root().join("tests/run/96_utf8_bom.dng")).unwrap();
     assert!(b.starts_with(&[0xEF, 0xBB, 0xBF]));
+}
+
+#[test]
+fn web_todo_sample_passes_its_own_tests() {
+    if let Some(why) = skip_reason("web_todo", std::env::var_os("CI").is_some()) {
+        println!("SKIP web_todo_sample_passes_its_own_tests: {why}");
+        return;
+    }
+    let o = Command::new(env!("CARGO_BIN_EXE_dng"))
+        .arg("test")
+        .current_dir(root().join("examples/web_todo"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        o.status.success() && out.contains("4 đạt, 0 lỗi"),
+        "{out}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
 }

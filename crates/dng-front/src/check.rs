@@ -3910,7 +3910,7 @@ impl<'g> Cx<'g> {
         };
         let good = f.filter(|&f| {
             let fd = &self.g.fns[f];
-            fd.module == MAIN
+            self.g.modules[fd.module].user
                 && fd.generics.is_empty()
                 && fd.decl.body.is_some()
                 && fd.params.len() == ps.len()
