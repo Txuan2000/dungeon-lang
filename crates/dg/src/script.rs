@@ -963,9 +963,10 @@ mod l2b_tests {
 #define start(self) _spawnl(_P_NOWAIT, self, "child", "child", (char*)0)
 #define nap(ms) Sleep(ms)
 #else
+#include <poll.h>
 #include <unistd.h>
 #define start(self) do { if (fork() == 0) { execl(self, self, "child", (char*)0); _exit(1); } } while (0)
-#define nap(ms) usleep((ms) * 1000)
+#define nap(ms) poll(0, 0, ms)
 #endif
 int main(int argc, char** argv) {
     if (strcmp(argv[argc - 1], "child") == 0) {
