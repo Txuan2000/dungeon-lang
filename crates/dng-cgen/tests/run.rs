@@ -228,6 +228,9 @@ fn build(name: &str, p: &Program, target: Option<&str>) -> PathBuf {
         "-fsanitize-undefined-trap-on-error",
     ]);
     cmd.arg(&src).arg("-o").arg(&exe);
+    if cfg!(windows) && target.is_none() {
+        cmd.arg("-lws2_32");
+    }
     let o = cmd.output().expect("run C compiler");
     assert!(
         o.status.success(),

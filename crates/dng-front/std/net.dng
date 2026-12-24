@@ -45,6 +45,7 @@ fn local_addr_raw(fd: int, out: inout str)
 @extern("dng_net_accept")
 fn accept_raw(fd: int, out: inout int, msg: inout str) -> int   # 0 ok, 10 not ready, else error code
 
+## @internal
 @extern("dng_net_deadline")
 fn deadline(ms: int) -> int
 
