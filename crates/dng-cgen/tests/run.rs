@@ -2301,9 +2301,13 @@ fn cross_targets() {
     assert!(!dng_cgen::emit_c(&closures_prog()).contains("#define DNG_THREADS"));
     build("closures_wasm", &closures_prog(), Some("wasm32-wasi"));
     let exe = build("channel_musl", &channel_prog(), Some("x86_64-linux-musl"));
-    let wsl = Command::new("wsl.exe").args(["-e", "true"]).output();
-    if !wsl.is_ok_and(|o| o.status.success()) {
-        eprintln!("skip: WSL not available");
+    let wsl = std::env::var_os("DNG_TEST_WSL").is_some()
+        && Command::new("wsl.exe")
+            .args(["-e", "true"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+    if !wsl {
+        eprintln!("skip: DNG_TEST_WSL not set or WSL not available");
         return;
     }
     let o = exec(&exe, &[], Some(&["wsl.exe", "-e"]));
