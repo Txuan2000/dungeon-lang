@@ -58,17 +58,17 @@ impl<'g> ProgB<'g> {
             Ty::Str => ir::Ty::Str,
             Ty::Int(i) => ir::Ty::Int(*i),
             Ty::Float(f) => ir::Ty::Float(*f),
-            Ty::List(e) => ir::Ty::List(Box::new(self.ir_ty(e))),
+            Ty::List(e) => ir::Ty::List(Box::new(self.slot_ty(e))),
             Ty::Ptr(e) => ir::Ty::Ptr(Box::new(self.ir_ty(e))),
-            Ty::Array(e, n) => ir::Ty::Array(Box::new(self.ir_ty(e)), *n),
-            Ty::Dict(k, v) => ir::Ty::Dict(Box::new(self.ir_ty(k)), Box::new(self.ir_ty(v))),
+            Ty::Array(e, n) => ir::Ty::Array(Box::new(self.slot_ty(e)), *n),
+            Ty::Dict(k, v) => ir::Ty::Dict(Box::new(self.slot_ty(k)), Box::new(self.slot_ty(v))),
             Ty::Tuple(_) | Ty::Adt(..) => ir::Ty::Adt(self.intern(t)),
             // closure params follow the parameter convention: Copy by value, else a borrow
             Ty::Fn(ps, r) | Ty::Clo(ps, r, _) => {
                 let params = ps
                     .iter()
                     .map(|p| {
-                        let it = self.ir_ty(p);
+                        let it = self.slot_ty(p);
                         if self.g.is_copy(p) {
                             it
                         } else {
@@ -89,19 +89,21 @@ impl<'g> ProgB<'g> {
             ),
             Ty::Scope => ir::Ty::Scope,
             Ty::JoinHandle(e) => ir::Ty::JoinHandle(Box::new(self.ir_ty(e))),
-            Ty::Sender(e) => ir::Ty::Sender(Box::new(self.ir_ty(e))),
-            Ty::Receiver(e) => ir::Ty::Receiver(Box::new(self.ir_ty(e))),
-            Ty::Rc(e, a) => ir::Ty::Rc(Box::new(self.ir_ty(e)), *a),
+            Ty::Sender(e) => ir::Ty::Sender(Box::new(self.slot_ty(e))),
+            Ty::Receiver(e) => ir::Ty::Receiver(Box::new(self.slot_ty(e))),
+            Ty::Rc(e, a) => ir::Ty::Rc(Box::new(self.slot_ty(e)), *a),
             Ty::Weak(e) => ir::Ty::Weak(Box::new(self.ir_ty(e))),
-            // a future is a channel receiver; a unit result travels as a `u8` 0
-            Ty::Task(e) => ir::Ty::Receiver(Box::new(match **e {
-                Ty::Unit => ir::Ty::Int(ir::IntTy::U8),
-                _ => self.ir_ty(e),
-            })),
+            Ty::Task(e) => ir::Ty::Receiver(Box::new(self.slot_ty(e))),
             Ty::Group => ir::Ty::Scope,
             Ty::Var(_) | Ty::Param(_) | Ty::Err => {
                 panic!("internal: unresolved type {t:?} reached lowering")
             }
+        }
+    }
+    fn slot_ty(&mut self, t: &Ty) -> ir::Ty {
+        match t {
+            Ty::Unit => ir::Ty::Int(ir::IntTy::U8),
+            t => self.ir_ty(t),
         }
     }
     /// Parameter type of a C-ABI function: a callback `fn(..)` is a C function pointer.
@@ -138,7 +140,7 @@ impl<'g> ProgB<'g> {
                 fields: ts
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| (i.to_string(), self.ir_ty(t)))
+                    .map(|(i, t)| (i.to_string(), self.slot_ty(t)))
                     .collect(),
                 is_tuple: true,
             },
@@ -149,7 +151,7 @@ impl<'g> ProgB<'g> {
                     .map(|(n, tys)| {
                         (
                             n.clone(),
-                            tys.iter().map(|t| self.ir_ty(&t.subst(targs))).collect(),
+                            tys.iter().map(|t| self.slot_ty(&t.subst(targs))).collect(),
                         )
                     })
                     .collect(),
@@ -160,7 +162,7 @@ impl<'g> ProgB<'g> {
                     .iter()
                     .enumerate()
                     .map(|(k, (n, t))| {
-                        let it = self.ir_ty(&t.subst(targs));
+                        let it = self.slot_ty(&t.subst(targs));
                         let it = if g.adts[*a].ref_fields[k] {
                             ir::Ty::Ref(Box::new(it))
                         } else {
@@ -269,7 +271,7 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
         let it = if fd.c_abi {
             lx.pb.ir_c_param(ty)
         } else {
-            lx.pb.ir_ty(ty)
+            lx.pb.slot_ty(ty)
         };
         let ps = pass(g, fd, p.mode, ty);
         let lt = if ps == Pass::Ref {
@@ -353,7 +355,7 @@ fn lower_lambda(
     };
     let mut captures = vec![];
     for &(v, _) in &info.captures {
-        let it = lx.pb.ir_ty(&t.vars[v].ty);
+        let it = lx.pb.slot_ty(&t.vars[v].ty);
         let l = lx.new_local(&t.vars[v].name, ir::Ty::Ref(Box::new(it)));
         lx.vars[v] = Some((l, true));
         captures.push(l);
@@ -361,7 +363,7 @@ fn lower_lambda(
     let mut params = vec![];
     for &v in &info.params {
         let ty = &t.vars[v].ty;
-        let it = lx.pb.ir_ty(ty);
+        let it = lx.pb.slot_ty(ty);
         let by_ref = !g.is_copy(ty) || info.inout;
         let lt = if by_ref {
             ir::Ty::Ref(Box::new(it))
@@ -529,7 +531,7 @@ impl<'a, 'g> Lx<'a, 'g> {
         self.locals.len() - 1
     }
     fn tmp(&mut self, ty: &Ty) -> LocalId {
-        let it = self.pb.ir_ty(ty);
+        let it = self.pb.slot_ty(ty);
         self.new_local("t", it)
     }
     fn ty(&self, e: &Expr) -> Ty {
@@ -714,7 +716,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             Val::Temp(l) => cp(local(l)),
             Val::Place(p) if self.g.is_copy(ty) => self.stabilize(cp(p), ty),
             Val::Place(p) => cp(p),
-            Val::Unit => bool_c(false), // only in unreachable code after a never-returning call
+            Val::Unit => Operand::Const(Const::Int(0, ir::IntTy::U8)),
         }
     }
     /// Owned value for a consuming position (clone places, take temps).
@@ -726,7 +728,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     top.owned.remove(i);
                     cp(local(l))
                 } else {
-                    let it = self.pb.ir_ty(ty);
+                    let it = self.pb.slot_ty(ty);
                     let n = self.new_local("t", it.clone());
                     self.emit(S::Assign(local(n), Rvalue::Use(cp(local(l)))));
                     self.emit(S::Assign(local(l), Rvalue::Zero(it)));
@@ -748,7 +750,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             Val::Place(p) => p,
             v => self.place_of(v, ty),
         };
-        let it = self.pb.ir_ty(ty);
+        let it = self.pb.slot_ty(ty);
         let r = self.new_local("r", ir::Ty::Ref(Box::new(it)));
         self.emit(S::Assign(local(r), Rvalue::Ref(p)));
         cp(local(r))
@@ -765,7 +767,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 }
                 local(l)
             }
-            Val::Unit => panic!("internal: place of unit value"),
+            Val::Unit => self.place_of(Val::Op(Operand::Const(Const::Int(0, ir::IntTy::U8))), ty),
         }
     }
     fn var_place(&self, v: VarId) -> Option<Place> {
@@ -784,7 +786,7 @@ impl<'a, 'g> Lx<'a, 'g> {
         };
         let ty = self.t.vars[*v].ty.clone();
         let p = self.var_place(*v).unwrap();
-        let it = self.pb.ir_ty(&ty);
+        let it = self.pb.slot_ty(&ty);
         let n = self.new_local("mv", it.clone());
         self.emit(S::Assign(local(n), Rvalue::Use(cp(p.clone()))));
         self.emit(S::Assign(p, Rvalue::Zero(it)));
@@ -837,7 +839,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                             unreachable!()
                         };
                         let op = self.consume(v, &pty);
-                        let it = self.pb.ir_ty(&pty);
+                        let it = self.pb.slot_ty(&pty);
                         let l = self.new_local(n, it);
                         self.emit(S::Assign(local(l), Rvalue::Use(op)));
                         self.vars[*var] = Some((l, false));
@@ -1075,7 +1077,7 @@ impl<'a, 'g> Lx<'a, 'g> {
         } else {
             let rop = self.read(vv, vty);
             let kr = self.read(kv.clone(), &kty);
-            let vit = self.pb.ir_ty(vty);
+            let vit = self.pb.slot_ty(vty);
             let slot = self.new_local("slot", ir::Ty::Ref(Box::new(vit.clone())));
             self.emit(S::Assign(
                 local(slot),
@@ -1262,7 +1264,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             PatKind::Ident(n) => {
                 if let Some(PatRes::Bind(v)) = self.t.pats.get(&p.id) {
                     let ty = self.t.pat_ty[&p.id].clone();
-                    let it = self.pb.ir_ty(&ty);
+                    let it = self.pb.slot_ty(&ty);
                     if self.g.is_copy(&ty) {
                         let l = self.new_local(n, it);
                         self.emit(S::Assign(local(l), Rvalue::Use(cp(place))));
@@ -1297,7 +1299,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             PatKind::Ident(n) => {
                 if let Some(PatRes::Bind(v)) = self.t.pats.get(&p.id) {
                     let ty = self.t.pat_ty[&p.id].clone();
-                    let it = self.pb.ir_ty(&ty);
+                    let it = self.pb.slot_ty(&ty);
                     let l = self.new_local(n, it.clone());
                     self.emit(S::Assign(local(l), Rvalue::Use(cp(place.clone()))));
                     if !self.g.is_copy(&ty) {
@@ -1613,11 +1615,11 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let ops = es.iter().map(|x| self.consume_expr(x)).collect();
                 match &ty {
                     Ty::Array(el, _) => {
-                        let eit = self.pb.ir_ty(el);
+                        let eit = self.pb.slot_ty(el);
                         self.assign_temp(&ty, Rvalue::Array(eit, ops))
                     }
                     Ty::List(el) => {
-                        let eit = self.pb.ir_ty(el);
+                        let eit = self.pb.slot_ty(el);
                         self.assign_temp(&ty, Rvalue::List(eit, ops))
                     }
                     _ => unreachable!(),
@@ -1629,7 +1631,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     .iter()
                     .map(|(a, b)| (self.consume_expr(a), self.consume_expr(b)))
                     .collect();
-                let (kit, vit) = (self.pb.ir_ty(k), self.pb.ir_ty(v));
+                let (kit, vit) = (self.pb.slot_ty(k), self.pb.slot_ty(v));
                 self.assign_temp(&ty, Rvalue::Dict(kit, vit, pairs))
             }
             ExprKind::Lambda { body, .. } if matches!(&ty, Ty::Clo(..)) => {
@@ -1752,7 +1754,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             },
             (ExprKind::List(es), Ty::Array(el, _)) => {
                 let ops = es.iter().map(|x| self.const_op(x, el)).collect();
-                let eit = self.pb.ir_ty(el);
+                let eit = self.pb.slot_ty(el);
                 let v = self.assign_temp(ty, Rvalue::Array(eit, ops));
                 return self.read(v, ty);
             }
@@ -1900,7 +1902,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             let rtid = s.pb.intern(&rty);
             let ops = if is_result {
                 let et = &targs[1];
-                let eit = s.pb.ir_ty(et);
+                let eit = s.pb.slot_ty(et);
                 let el = s.new_local("err", eit.clone());
                 let f = Place::VariantField(Box::new(local(t)), 1, 0);
                 s.emit(S::Assign(local(el), Rvalue::Use(cp(f.clone()))));
@@ -1922,7 +1924,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             els: vec![],
         });
         let pt = targs[0].clone();
-        let pit = self.pb.ir_ty(&pt);
+        let pit = self.pb.slot_ty(&pt);
         let p = self.new_local("t", pit.clone());
         let f = Place::VariantField(Box::new(local(t)), 0, 0);
         self.emit(S::Assign(local(p), Rvalue::Use(cp(f.clone()))));
@@ -2013,7 +2015,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                             let Val::Place(p) = v else {
                                 unreachable!("ref field argument is a place")
                             };
-                            let it = self.pb.ir_ty(&aty);
+                            let it = self.pb.slot_ty(&aty);
                             let l = self.new_local("rf", ir::Ty::Ref(Box::new(it)));
                             self.emit(S::Assign(local(l), Rvalue::Ref(p)));
                             cp(local(l))
@@ -2155,6 +2157,18 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let it = self.pb.ir_ty(ty);
                 self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::Sleep, vec![ms], it))
             }
+            CallRes::JobStart => {
+                let a = &args[0].value;
+                let op = if self.t.moves.contains(&a.id) {
+                    self.move_var(a)
+                } else {
+                    self.consume_expr(a)
+                };
+                self.assign_temp(
+                    ty,
+                    Rvalue::Builtin(ir::Builtin::JobStart, vec![op], ir::Ty::Unit),
+                )
+            }
             CallRes::RcNew => {
                 let a = &args[0].value;
                 let op = if self.t.moves.contains(&a.id) {
@@ -2205,7 +2219,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     local(c),
                     Rvalue::Bin(ir::BinOp::Eq, ao.clone(), bo.clone()),
                 ));
-                let it = self.pb.ir_ty(&aty);
+                let it = self.pb.slot_ty(&aty);
                 let els = self.sub(|s| {
                     s.push_frame(false);
                     s.panic_fmt(vec![
@@ -2338,7 +2352,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             }
             BM::RcUpdate => {
                 let Ty::Rc(el, _) = rty else { unreachable!() };
-                let pt = ir::Ty::Ref(Box::new(self.pb.ir_ty(el)));
+                let pt = ir::Ty::Ref(Box::new(self.pb.slot_ty(el)));
                 let rv = self.expr(recv);
                 let r = self.borrow(rv, rty);
                 let aty = self.ty(&args[0].value);
@@ -2372,6 +2386,11 @@ impl<'a, 'g> Lx<'a, 'g> {
                         self.consume_expr(&a.value)
                     });
                 }
+                let ity = if matches!(b, B::ChannelRecv | B::RcGet) {
+                    self.pb.slot_ty(ty)
+                } else {
+                    ity
+                };
                 self.assign_temp(ty, Rvalue::Builtin(b, ops, ity))
             }
             BM::DictIsEmpty => {

@@ -1,0 +1,9 @@
+# expect-panic: socket từ trong thread
+# native-only: JS chạy `task.blocking` tại chỗ, không có thread
+import std.net
+import std.task
+
+async fn main():
+    match net.udp_bind("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(u) => await task.blocking(fn(): u.close())

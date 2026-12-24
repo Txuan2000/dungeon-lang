@@ -1,0 +1,5 @@
+# expect-error-line: 5
+import std.task
+
+fn main():
+    task.start_job(fn(): print(1))

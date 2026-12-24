@@ -404,7 +404,7 @@ Gỡ hai giới hạn của phần trên. Các quy tắc "chỉ được gọi h
 - **Bắt biến theo GIÁ TRỊ:** lúc tạo, mỗi biến bắt được copy/clone vào environment trên heap (nên
   `var k = 10; let f = fn(): k; k = 99; f()` cho 10). Không có lifetime. Gán/`inout`/method `inout`
   lên biến bắt vẫn là lỗi. Tham số `fn` thường (mượn) không bắt được vào closure thoát — lỗi
-  ``closure được lưu lại không bắt được tham số kiểu `fn` `` (dùng `owned f: fn(..)`).
+  ``closure được lưu lại không bắt được tham số kiểu `fn` `` (dùng `f: owned fn(..)`).
 - **Tham chiếu không thoát (S1/F14):** closure thoát (`Ty::Clo`) không được bắt biến có kiểu chứa `ref struct`
   (xuyên tuple/enum/list/struct) hay biến `let r = f(x)` với `f -> ref T` — lỗi ``closure được lưu lại không bắt được tham chiếu``.
   Lambda là đối số trực tiếp của tham số `fn` (mượn) bắt được thoải mái. Vì closure lồng và `async fn`/thread đều
@@ -1051,7 +1051,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - Điểm vào: **`async fn main()`** (không có `task.run`). `fn main()` thường vẫn như cũ; một `fn` thường không gọi được
   `async fn` (lỗi), chỉ `async fn` và lambda (cho `task.group`) mới gọi được.
 - Tham số của `async fn` luôn **nhận theo giá trị** (task giữ đối số sau lời gọi): tham số không ghi gì được coi như
-  `owned`; `inout` là lỗi; tham số kiểu `fn(..)` phải ghi `owned f: fn(..)`.
+  `owned`; `inout` là lỗi; tham số kiểu `fn(..)` phải ghi `f: owned fn(..)`.
 - `task.sleep_ms(ms: int) -> task.Task[()]`: timer bất đồng bộ.
 - `await task.group(fn(g): ...) -> R`: nhóm có cấu trúc. Thân là lambda thường (nhận `g: task.Group`, Copy), có thể
   trả giá trị `R` (kể cả các `task.Task` do `g.spawn` trả về). `g.spawn(t: task.Task[T]) -> task.Task[T]` đăng ký task
@@ -1268,25 +1268,43 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   đánh thức đi qua danh sách đánh thức từ xa (mutex, `dng_wake`), executor chuyển vào hàng đợi ở đầu `dng_run_ready`; gửi từ
   chính thread executor giữ đường nhanh (không khóa). `dng_task_wait` đăng ký waiter dưới khóa của kênh; `dng_task_cancel`
   gỡ waiter dưới khóa.
-- **Vòng lặp không cần bị đánh thức từ thread**: thread chỉ sống trong `thread.scope`, thân scope là mã thường chạy trên thread
-  executor và join hết thread trước khi trả về; vòng lặp chỉ chạy từ điểm treo của `async fn main`. Nên vòng lặp không bao giờ
-  ngủ (IOCP/poll/Sleep) khi còn thread sống, không cần `PostQueuedCompletionStatus`/self-pipe, và "bế tắc" không bao giờ được
-  kết luận khi còn người đánh thức từ xa. Quy tắc sống: task đợi một kênh mà không còn ai gửi được (không timer, socket, task
-  sẵn sàng) là bế tắc như mọi future khác (`panic: bế tắc`).
+- **Đánh thức vòng lặp từ bên ngoài**: khi có việc nền hoặc `os.stop_signal()`, `dng_wk_init` tạo đường đánh thức (Windows: gói tin IOCP nếu có
+  socket, không thì một event; POSIX: self-pipe nằm trong epoll/poll). `dng_wake` ghi danh sách và báo hiệu dưới cùng khóa `dng_rmx`, nên không mất
+  lần đánh thức nào. "Bế tắc" chỉ được kết luận khi không còn việc nền, không ai đợi tín hiệu dừng và danh sách đánh thức từ xa rỗng.
+- **Thứ tự khóa**: khóa kênh rồi tới `dng_rmx`. `dng_wake` chạy khi còn giữ khóa kênh: `dng_task_cancel` gỡ waiter dưới chính khóa đó, nên thread
+  không bao giờ xếp hàng một task đã bị giải phóng.
 - **Bị từ chối (biên dịch)**: gọi `async fn` hoặc `task.sleep_ms` trong lambda không phải thân `async fn` / lambda của
   `task.group` (đặc biệt trong thân `s.spawn(..)`): "không gọi `async fn f` trong lambda này được: lambda có thể chạy trên
   thread khác" (`tests/fail/a57_thread_calls_async`, `a57_thread_sleeps`). Trước đây lambda nào cũng gọi được. `await` vẫn chỉ trong thân
   `async fn`.
 - **Bị chặn (chạy)**: `async fn` hay timer bị khởi động từ thread bằng đường vòng (hàm thường `return f(..)` được gọi trong
   thread) là panic `không gọi được async fn / task.sleep_ms từ trong thread` (`dng_exec_only`); panic trong thread không chạm
-  `dng_cur_task`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định); thread
-  không chạy song song với vòng lặp async (thread tính toán trong khi task khác chạy: chưa có, cần `spawn` tách rời).
+  `dng_cur_task`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định).
+- **Socket thuộc thread của `main`**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread khác là panic (`dng_exec_only`). Trước
+  0.1.0-alpha.4, hai thread cùng `close()` tranh chấp bảng nội bộ không khóa từ mã an toàn (vi phạm S1).
+
+### Việc nền: `task.blocking`
+- `task.blocking(f: owned fn() -> T + Send) -> T` viết bằng Dungeon trong `std/task.dng`: tạo kênh, builtin `JobStart` chạy closure
+  `tx.send(f())` trên pool, rồi `await rx.recv()`. Pool tạo thread theo nhu cầu, tối đa 64; việc dư xếp hàng (không giới hạn độ dài).
+- **Ngoài `unsafe:` có gây UB được không? Không.** Closure bắt theo giá trị và chỉ bắt được kiểu `Send`, kết quả cũng phải `Send` (S5 kiểm lúc biên dịch:
+  `tests/fail/a61_blocking_rc`, `a61_blocking_ptr`); số đếm của `str`, closure và kênh là nguyên tử; thread nền không chạm trạng thái executor; socket
+  từ thread nền panic (`tests/panic/a61_socket_in_job`). `JobStart` chỉ gọi được từ `std/task.dng` (`tests/fail/a61_start_job_is_internal`).
+- Panic trong `f` kết thúc tiến trình như panic ở thread khác. `main` trả về thì vòng lặp đợi các việc đang chạy, để không cắt ngang việc ghi dữ liệu; một
+  việc không bao giờ xong làm chương trình không thoát. Đích JS chạy `f` ngay tại chỗ.
+
+### Tín hiệu dừng: `os.stop_signal`
+- Chưa gọi thì tín hiệu giết chương trình như thường. Từ lần gọi đầu, tín hiệu thứ nhất (SIGINT/SIGTERM; Windows: Ctrl+C, Ctrl+Break, đóng console, tắt máy)
+  hoàn tất mọi lời đợi và mọi lời gọi về sau; tín hiệu thứ hai giết chương trình. Handler POSIX chỉ dùng thao tác an toàn trong tín hiệu (atomic, `write`,
+  `signal`, `raise`). Ngoài `unsafe:` không có đường gây UB: không mã Dungeon nào chạy trong handler.
+- `dng run` không chết vì Ctrl+C mà đợi chương trình con. `http.serve` tự đợi tín hiệu, gọi `Server.drain(10000)` rồi trả `Closed`.
+
+### `()` trong container
+- `()` nằm trong ô nhớ (phần tử list/kênh/`Rc`, field, biến) hạ thành `u8` 0 (`slot_ty`), giống future trả `()`; kết quả hàm vẫn là `Unit`.
 
 ### Giới hạn / nợ
 - Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
   nhóm của nó) và task rời rạc không thuộc nhóm không được dọn khung; không epoll/kqueue/IOCP, không DNS
-  bất đồng bộ; không async closure/trait; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async"; thread không chạy song song với vòng lặp
-  async (thread chỉ sống trong `thread.scope`, nên chưa offload song song với task khác).
+  bất đồng bộ; không async closure/trait; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
 - Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`

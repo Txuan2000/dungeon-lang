@@ -87,6 +87,7 @@ pub enum CallRes {
     TaskGroup,
     /// `task.sleep_ms(n)`: a unit future
     Sleep,
+    JobStart,
     /// `assert(cond)` / `assert(cond, msg)`
     Assert,
     /// `assert_eq(a, b)`
@@ -2732,6 +2733,12 @@ impl<'g> Cx<'g> {
         if let ExprKind::Name(n) = &callee.kind {
             if self.lookup_var(n).is_none() && self.g.lookup(self.module, n).is_none() {
                 match n.as_str() {
+                    "start_job" if self.g.is_task(self.module) => {
+                        let job = Ty::Clo(vec![], Box::new(Ty::Unit), true);
+                        self.expect(&args[0].value, &job);
+                        self.t.res.insert(e.id, Res::Call(CallRes::JobStart));
+                        return Ty::Unit;
+                    }
                     "assert" => {
                         self.record_hover(
                             callee.span,
@@ -3117,7 +3124,7 @@ impl<'g> Cx<'g> {
                             *span,
                             "closure được lưu lại không bắt được tham số kiểu `fn`",
                         )
-                        .help("khai báo tham số là `owned f: fn(..)` để giữ được closure"),
+                        .help("khai báo tham số là `f: owned fn(..)` để giữ được closure"),
                     );
                 }
             }
@@ -5234,7 +5241,7 @@ impl<'g> Cx<'g> {
                     self.name(&t)
                 );
                 self.err(Diag::error(span, m).help(
-                    "task nhận dữ liệu thường (không `ptr`, `ref struct`, `thread.Scope`, `thread.JoinHandle`, kiểu `fn` mượn); closure thì khai báo `owned f: fn(..) -> R + Send`",
+                    "task nhận dữ liệu thường (không `ptr`, `ref struct`, `thread.Scope`, `thread.JoinHandle`, kiểu `fn` mượn); closure thì khai báo `f: owned fn(..) -> R + Send`",
                 ));
             }
         }

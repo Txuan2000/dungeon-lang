@@ -1,5 +1,7 @@
 ## Tham số dòng lệnh, biến môi trường, tên hệ điều hành / kiến trúc và thoát tiến trình.
 
+import std.task
+
 @extern("dng_os_args")
 fn args_raw(out: inout list[str])
 
@@ -49,3 +51,10 @@ fn exe_path() -> str:
     var s = ""
     exe_path_raw(s)
     return s
+
+@extern("dng_os_stop_wait")
+fn stop_wait_raw() -> task.Task[int]
+
+## Đợi yêu cầu dừng: Ctrl+C hoặc SIGTERM (Windows: Ctrl+C, Ctrl+Break, đóng cửa sổ console, tắt máy). Dùng để tắt êm: `await os.stop_signal()` rồi đóng máy chủ, lưu dữ liệu và trả về từ `main`. Từ lời gọi đầu tiên, tín hiệu thứ nhất không giết chương trình nữa mà đánh thức mọi task đang đợi; lời gọi sau đó trả về ngay. Tín hiệu thứ hai giết chương trình như thường.
+async fn stop_signal():
+    await stop_wait_raw()

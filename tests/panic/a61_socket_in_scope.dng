@@ -1,0 +1,9 @@
+# expect-panic: socket từ trong thread
+import std.net
+import std.task
+import std.thread
+
+async fn main():
+    match net.udp_bind("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(u) => thread.scope(fn(s): s.spawn(fn(): u.close()).join())

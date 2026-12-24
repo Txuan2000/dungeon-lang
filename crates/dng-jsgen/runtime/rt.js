@@ -754,6 +754,21 @@ function x_dng_os_name(out) {
 function x_dng_os_arch(out) {
   out.o[out.k] = { x64: "x86_64", arm64: "aarch64", riscv64: "riscv64" }[process.arch] || "unknown";
 }
+const STOP = { wait: null, end: () => {} };
+function x_dng_os_stop_wait() {
+  if (STOP.wait) return STOP.wait;
+  STOP.wait = new Promise((res) => {
+    const keep = setInterval(() => {}, 0x7fffffff);
+    const signals = process.platform === "win32" ? ["SIGINT", "SIGBREAK", "SIGHUP"] : ["SIGINT", "SIGTERM"];
+    const hit = () => { STOP.end(); res(0n); };
+    STOP.end = () => {
+      clearInterval(keep);
+      for (const s of signals) process.removeListener(s, hit);
+    };
+    for (const s of signals) process.on(s, hit);
+  });
+  return STOP.wait;
+}
 function x_dng_os_exe_path(out) { out.o[out.k] = process.argv[1] ? require("path").resolve(process.argv[1]) : ""; }
 // std.process: no shell (`shell: false`), stdin empty, output captured; see dng_proc_run in dng_rt.h.
 function x_dng_proc_run(cmd, packed, timeout, code, out, err, msg) {
@@ -1179,6 +1194,7 @@ function x_dng_tls_close(fd) {
 }
 // at the end of main: close whatever the program left open so Node can exit (written data is flushed first)
 function net_shutdown() {
+  STOP.end();
   for (const o of NET.h.values()) net_end(o);
   NET.h.clear();
 }

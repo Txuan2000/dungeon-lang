@@ -1,0 +1,32 @@
+import std.task
+import std.time
+
+fn slow(ms: int, name: str) -> str:
+    time.sleep_ms(ms)
+    return f"xong {name}"
+
+fn sum_to(n: int) -> int:
+    var total = 0
+    for i in range(n):
+        total += i
+    return total
+
+async fn ticks(n: int) -> int:
+    var seen = 0
+    for i in range(n):
+        await task.sleep_ms(5)
+        seen += 1
+    return seen
+
+async fn main():
+    let name = "một"
+    print(await task.blocking(fn(): slow(5, name)))
+    print(await task.blocking(fn(): "a b c".split(" ")))
+    let (a, b) = await task.group(fn(g): (g.spawn(task.blocking(fn(): sum_to(1000))), g.spawn(ticks(3))))
+    print(await a, await b)
+    await task.blocking(fn(): print("không trả giá trị"))
+    var total = 0
+    for i in range(200):
+        let k = i
+        total += await task.blocking(fn(): k * 2)
+    print(total)

@@ -942,6 +942,7 @@ impl Fx<'_, '_> {
                     Builtin::ThreadScope => WrapOp::ThreadScope,
                     Builtin::ScopeSpawn => WrapOp::ScopeSpawn,
                     Builtin::TaskSpawn => WrapOp::TaskSpawn,
+                    Builtin::JobStart => WrapOp::JobStart,
                     b => WrapOp::Builtin(*b),
                 };
                 let ops: Vec<&Operand> = args.iter().collect();

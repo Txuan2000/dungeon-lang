@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: thread
+import std.task
+
+async fn count(r: Rc[int]):
+    await task.blocking(fn(): r.set(r.get() + 1))
+
+async fn main():
+    await count(rc(1))

@@ -1,0 +1,8 @@
+# expect-panic: hỏng ở nền
+import std.task
+
+fn work() -> int:
+    panic("hỏng ở nền")
+
+async fn main():
+    print(await task.blocking(fn(): work()))

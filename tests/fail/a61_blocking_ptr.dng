@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: thread
+import std.task
+
+async fn use_handle(p: ptr[u8]):
+    await task.blocking(fn(): print(p.is_null()))
+
+async fn main():
+    await use_handle(null_ptr())

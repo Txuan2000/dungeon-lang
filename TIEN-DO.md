@@ -19,7 +19,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dng lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dng update`), S13 (`dng audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
 | 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dng add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dng-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP"; Rust/Python/C++ (F13, S9) |
 | 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29 trừ pool: `std.http`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói) | Pool cơ sở dữ liệu bất đồng bộ: lời gọi SQLite chạy ngay trên thread của executor (thread chỉ sống trong `thread.scope`, scope lại chặn executor); HTTP/2, nén, `Range`, trả dữ liệu theo dòng; dừng êm khi Ctrl+C (giai đoạn 8) |
-| 8 — Server game | Chưa bắt đầu; kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
+| 8 — Server game | Đang làm: xong F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
 
 ## Đã làm được
 
@@ -201,6 +201,7 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dng\bin` / `~/.local/bin`).
+**Đã publish `0.1.0-alpha.3` lên npm (24/12/2026)**, commit `8599f46`: cài thử từ npm trên Windows chạy đúng (debug + release); gói Linux chưa cài thử.
 **Đã publish `0.1.0-alpha.2` lên npm (07/12/2026)** (giai đoạn 5 + MVP giai đoạn 6, commit `c899f2c`): cài thử từ npm trên Windows chạy đúng (debug + release LLVM, chữ ký hợp lệ); gói Linux chỉ thử `--version` + hello trong WSL. Gói nền tảng (~6 MB) mất ~5 phút mới hiện trên registry sau gói chính.
 
 Chữ ký số + `dng self-update` (S14): mỗi gói nền tảng chứa thêm `dng(.exe).sig` (Ed25519 thô 64 byte trên

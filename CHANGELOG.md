@@ -4,6 +4,16 @@
 
 ## [Chưa phát hành]
 
+### Thêm
+- `task.blocking(fn(): ...)`: chạy việc nặng trên thread nền, các task khác vẫn chạy (tối đa 64 việc cùng lúc).
+- `os.stop_signal()`: đợi Ctrl+C/SIGTERM để tắt êm; tín hiệu thứ hai giết chương trình. `dng run` không còn thoát trước chương trình con khi nhận Ctrl+C.
+- `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
+
+### Sửa
+- An toàn bộ nhớ: mở/đóng socket từ thread của `std.thread` tranh chấp dữ liệu nội bộ; giờ là panic.
+- `()` trong `list`, `dict`, kênh, `Rc`, struct hay tuple không còn làm trình biên dịch báo lỗi nội bộ.
+- Gợi ý sửa lỗi cho closure sở hữu ghi đúng cú pháp `f: owned fn(..)`.
+
 ## [0.1.0-alpha.3] — 2026-12-24
 Backend web (giai đoạn 7), nợ mạng, `Rc`/`Arc`/`Weak`, con trỏ hàm C.
 
