@@ -415,6 +415,7 @@ fn front(
             .as_deref()
             .filter(|_| !matches!(mode, dg_front::Mode::Python)),
     };
+    let runs = !matches!(mode, dg_front::Mode::Library);
     let res = dg_front::compile_with(&mut sm, id, &info, loaders, mode);
     let res = res.and_then(|out| {
         if !deny_unsafe || out.unsafe_blocks.is_empty() {
@@ -432,7 +433,7 @@ fn front(
             .collect())
     });
     match res {
-        Ok(out) => {
+        Ok(mut out) => {
             for w in &out.warnings {
                 eprint!("{}", w.render(&sm));
             }
@@ -441,6 +442,9 @@ fn front(
                     "lỗi nội bộ của dg: IR không hợp lệ (đây là bug của compiler, không phải lỗi trong code của bạn):\n  {}",
                     errs.join("\n  ")
                 )));
+            }
+            if runs {
+                dg_ir::prune::prune(&mut out.program);
             }
             // S6: `unsafe:` blocks of the project, then of each package (files are named `<pkg>/src/...`).
             let mut counts = vec![(input.name.clone(), 0)];

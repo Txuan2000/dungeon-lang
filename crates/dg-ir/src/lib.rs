@@ -517,4 +517,5 @@ pub enum Stmt {
 }
 
 pub mod asynclower;
+pub mod prune;
 pub mod validate;

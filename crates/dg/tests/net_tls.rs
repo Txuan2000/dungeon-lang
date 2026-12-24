@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair,
-    KeyUsagePurpose,
+    KeyUsagePurpose, SanType,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -669,6 +669,10 @@ async fn main():
 
 fn write_identity(dir: &Path, who: &str, signer: &Ca, usage: ExtendedKeyUsagePurpose) {
     let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    p.distinguished_name.push(DnType::CommonName, "khách hàng");
+    p.subject_alt_names.push(SanType::Rfc822Name(
+        format!("{who}@example.test").try_into().unwrap(),
+    ));
     p.extended_key_usages = vec![usage];
     let key = KeyPair::generate().unwrap();
     let leaf = p.signed_by(&key, &signer.cert, &signer.key).unwrap();
@@ -712,6 +716,40 @@ fn a_client_certificate_is_shown_to_a_server_that_asks() {
 }
 
 const MUTUAL: &str = r#"
+import std.crypto
+import std.fetch
+import std.http
+
+async fn whoami(url: str, identity: Option[net.TlsConfig]) -> str:
+    var r = fetch.request("GET", url)
+    r.ca_pem = must(fs.read_text("ca.pem"))
+    r.identity = identity
+    match await fetch.send(r):
+        Err(e) => return "từ chối"
+        Ok(res) => return res.text().unwrap_or("không phải chữ")
+
+fn bound(cfg: net.TlsConfig) -> Result[http.Server, net.Error]:
+    var opt = http.options()
+    opt.tls = Some(cfg)
+    return http.bind("127.0.0.1:0", opt)
+
+async fn web(cfg: net.TlsConfig, id: net.TlsConfig):
+    let second = bound(cfg)
+    match (bound(cfg), second):
+        (Ok(one), Ok(two)) =>
+            let there = "https://localhost:" + two.local_addr().split(":")[1]
+            let here = "https://localhost:" + one.local_addr().split(":")[1]
+            var app = http.app()
+            app.get("/", fn(r): http.text(200, r.client.join(" ")))
+            app.get("/away", fn(r): http.redirect(there + "/"))
+            let also = app
+            let a = one.run(app)
+            let b = two.run(also)
+            print("web", await whoami(here + "/", Some(id)))
+            print("web", await whoami(there + "/", None))
+            print("web", await whoami(here + "/away", Some(id)))
+        _ => print("không mở được cổng")
+
 async fn serve(l: net.Listener, cfg: net.TlsConfig, count: int):
     for i in range(0, count):
         match await l.accept():
@@ -723,7 +761,7 @@ async fn serve(l: net.Listener, cfg: net.TlsConfig, count: int):
                         match await s.read(100):
                             Err(e) => print(e.text())
                             Ok(line) =>
-                                print("server:", line.trim())
+                                print("server:", line.trim(), crypto.certificate_names(s.peer_certificate()))
                                 let w = await s.write("ECHO:" + line.trim())
                         s.close()
 
@@ -748,6 +786,9 @@ async fn main():
                             Err(e) => print(e.text())
                             Ok(id) => print(await greet(Some(id)))
                     await serving
+                    match net.tls_config(must(fs.read_text("client.pem")), must(fs.read_text("client_key.pem"))):
+                        Err(e) => print(e.text())
+                        Ok(id) => await web(cfg, id)
 "#;
 
 #[test]
@@ -774,14 +815,32 @@ fn a_server_can_insist_on_client_certificates() {
         lines.sort_unstable();
         let mut want = [
             ["ECHO:chào"; 2].as_slice(),
-            &["server: chào"; 2],
+            &["server: chào [\"cn:khách hàng\", \"dns:localhost\", \"email:client@example.test\"]";
+                2],
             &["server: từ chối"; 3],
             &["từ chối"; 3],
+            &["web cn:khách hàng dns:localhost email:client@example.test"],
+            &["web từ chối"; 2],
             &["lỗi TLS: không đọc được chứng chỉ CA của máy khách (PEM)"; 2],
         ]
         .concat();
         want.sort_unstable();
         assert_eq!(lines, want, "{release} {backend:?} js={js}");
+    }
+}
+
+#[test]
+fn a_program_without_tls_does_not_carry_it() {
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");
+    for (program, uses_tls) in [("a56_net_echo.dg", false), ("a63_fetch.dg", true)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["emit-c", "--target", "linux-x64"])
+            .arg(sources.join(program))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{program}");
+        let c = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(c.contains("dg_tls_start((*"), uses_tls, "{program}");
     }
 }
 

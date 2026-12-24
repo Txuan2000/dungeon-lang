@@ -103,6 +103,9 @@ fn tls_config_raw(cert: str, key: str, client_ca: str, id: inout int, msg: inout
 @extern("dg_tls_accept")
 fn tls_accept_raw(fd: int, config: int, msg: inout str) -> int
 
+@extern("dg_tls_peer")
+fn tls_peer_raw(fd: int, out: inout list[u8])
+
 @extern("dg_tls_read_bytes")
 fn tls_read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) -> int
 
@@ -599,6 +602,12 @@ impl Stream:
         close_raw(self.fd)
 
 impl TlsStream:
+    ## Chứng chỉ của bên kia dạng DER, đã được kiểm khi bắt tay; rỗng khi họ không trình. Đọc tên bằng `crypto.certificate_names`.
+    fn peer_certificate(self) -> list[u8]:
+        var der: list[u8] = []
+        tls_peer_raw(self.fd, der)
+        return der
+
     ## Đọc tối đa `max` byte thô đã giải mã; list rỗng = bên kia đã đóng (EOF).
     fn read_bytes(self, max: int) -> task.Task[Result[list[u8], Error]]:
         return tls_read_bytes_fd(self.fd, max, never())

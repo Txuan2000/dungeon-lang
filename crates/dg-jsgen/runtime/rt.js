@@ -1366,6 +1366,10 @@ function x_dg_tls_write(fd, data, off, n, msg) {
 function x_dg_tls_flush(fd, msg) {
   return 0n; // Node buffers and flushes by itself (and before `end`)
 }
+function x_dg_tls_peer(fd, out) {
+  const o = NET.h.get(Number(fd));
+  out.o[out.k] = Array.from((o && o.tls && o.sock.getPeerCertificate().raw) || []);
+}
 function x_dg_tls_close(fd) {
   x_dg_net_close(fd);
 }

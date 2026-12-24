@@ -1,0 +1,42 @@
+import std.crypto
+
+fn digit(c: char) -> int:
+    return c.to_int() - 48 if c <= '9' else c.to_int() - 87
+
+fn certificate() -> list[u8]:
+    let lines = [
+        "3082017130820118a0030201020214200b5a74ff34af3c28d2bb2d5866e371e985e365300a06082a8648ce3d04030230153113301106035504030c0a",
+        "646720746573742043413020170d3735303130313030303030305a180f34303936303130313030303030305a30173115301306035504030c0c6b68c3",
+        "a163682068c3a06e673059301306072a8648ce3d020106082a8648ce3d03010703420004dd9f23ff348467f8c63d75790679f48bee49911d9bda9578",
+        "20c2051c1cf336c486649f62108c2780541ece25dc1c3bd178db286e4491d3dba6d82854605a1e8da342304030290603551d110422302082096c6f63",
+        "616c686f73748113636c69656e74406578616d706c652e7465737430130603551d25040c300a06082b06010505070302300a06082a8648ce3d040302",
+        "034700304402205b220177cba7cdc4f499024e197d85dbbb04b6f165e22e3ca3ecf2b2ec95e965022032f6cd4a00fc74e88b3c414ea4ca2d43d58297",
+        "64e2a6cd090ca8a074eb9a1986",
+    ]
+    var out: list[u8] = []
+    var high = -1
+    for line in lines:
+        for c in line.chars():
+            if high < 0:
+                high = digit(c)
+            else:
+                out.push((high * 16 + digit(c)).to_u8())
+                high = -1
+    return out
+
+fn main():
+    let der = certificate()
+    print(der.len(), crypto.certificate_names(der))
+    var cut = 0
+    for n in range(der.len()):
+        cut += crypto.certificate_names(der.slice(0, n)).len()
+    print("cắt cụt:", cut)
+    var readable = 0
+    for i in range(der.len()):
+        for wrong in [0, 0x30, 0x7F, 0x80, 0x84, 0xA3, 0xFF]:
+            var broken = der
+            broken[i] = wrong.to_u8()
+            if crypto.certificate_names(broken).len() <= 3:
+                readable += 1
+    print("sửa hỏng:", readable == der.len() * 7)
+    print(crypto.certificate_names([]), crypto.certificate_names([0x30, 0x82]), crypto.certificate_names([0x30, 0x00]))

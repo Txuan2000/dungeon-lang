@@ -54,6 +54,7 @@ const JS_EXTERNS: &[&str] = &[
     "dg_tls_config",
     "dg_tls_accept",
     "dg_tls_read_bytes",
+    "dg_tls_peer",
     "dg_tls_write_bytes",
     "dg_tls_handshake",
     "dg_tls_read",

@@ -137,6 +137,75 @@ fn hmac_sha256(key: list[u8], data: list[u8]) -> list[u8]:
     t.update(s.finish())
     return t.finish()
 
+## @internal
+fn der_items(der: list[u8], from: int, to: int) -> list[(int, int, int)]:
+    var items: list[(int, int, int)] = []
+    var at = from
+    while at < to:
+        if to - at < 2:
+            return []
+        let tag = der[at].to_int()
+        var size = der[at + 1].to_int()
+        at += 2
+        if size >= 128:
+            let digits = size - 128
+            if digits < 1 or digits > 3 or digits > to - at:
+                return []
+            size = 0
+            for i in range(digits):
+                size = size * 256 + der[at + i].to_int()
+            at += digits
+        if size > to - at:
+            return []
+        items.push((tag, at, at + size))
+        at += size
+    return items
+
+## @internal
+fn der_is(der: list[u8], item: (int, int, int), want: list[u8]) -> bool:
+    return der.slice(item.1, item.2) == want
+
+## Các tên trong một chứng chỉ X.509 dạng DER, mỗi tên kèm loại: `cn:` (tên chung của chủ thể), `dns:`, `email:`, `uri:`.
+## Chỉ đọc, không kiểm chữ ký; chứng chỉ hỏng thì trả list rỗng.
+fn certificate_names(der: list[u8]) -> list[str]:
+    var names: list[str] = []
+    let outer = der_items(der, 0, der.len())
+    if outer.len() != 1:
+        return names
+    let signed = der_items(der, outer[0].1, outer[0].2)
+    if signed.len() != 3:
+        return names
+    let fields = der_items(der, signed[0].1, signed[0].2)
+    let first = 1 if fields.len() > 0 and fields[0].0 == 0xA0 else 0
+    if fields.len() < first + 6:
+        return names
+    let subject = fields[first + 4]
+    for group in der_items(der, subject.1, subject.2):
+        for entry in der_items(der, group.1, group.2):
+            let pair = der_items(der, entry.1, entry.2)
+            if pair.len() == 2 and der_is(der, pair[0], [0x55, 0x04, 0x03]) and (pair[1].0 == 0x0C or pair[1].0 == 0x13 or pair[1].0 == 0x16):
+                match bin.to_text(der, pair[1].1, pair[1].2):
+                    Some(text) => names.push("cn:" + text)
+                    None => pass
+    for field in fields:
+        if field.0 != 0xA3:
+            continue
+        for all in der_items(der, field.1, field.2):
+            for extension in der_items(der, all.1, all.2):
+                let parts = der_items(der, extension.1, extension.2)
+                if parts.len() < 2 or not der_is(der, parts[0], [0x55, 0x1D, 0x11]):
+                    continue
+                let value = parts[parts.len() - 1]
+                for list_of_names in der_items(der, value.1, value.2):
+                    for name in der_items(der, list_of_names.1, list_of_names.2):
+                        let kind = "dns:" if name.0 == 0x82 else "email:" if name.0 == 0x81 else "uri:" if name.0 == 0x86 else ""
+                        match bin.to_text(der, name.1, name.2):
+                            Some(text) =>
+                                if kind != "":
+                                    names.push(kind + text)
+                            None => pass
+    return names
+
 ## Chữ thập lục phân thường, ví dụ `[255, 1]` thành `"ff01"`.
 fn hex(data: list[u8]) -> str:
     var out = ""

@@ -13,6 +13,7 @@
 ## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Nén: `app.after(http.gzip)`. Chưa có: HTTP/2, trả dữ liệu theo dòng.
 
 import std.bin
+import std.crypto
 import std.fs
 import std.gzip as gz
 import std.json as j
@@ -36,6 +37,8 @@ struct Request:
     ## Tham số lấy từ mẫu đường dẫn của route.
     params: list[(str, str)]
     body: list[u8]
+    ## Các tên trong chứng chỉ máy khách, dạng `crypto.certificate_names`; rỗng trừ khi `Options.tls` là `net.tls_config_mutual`.
+    client: list[str]
 
 ## Response: mã trạng thái, header và body. `Content-Length`, `Date`, `Connection` do server tự thêm.
 struct Response:
@@ -343,7 +346,7 @@ fn request(method: str, target: str, headers: list[(str, str)], body: str) -> Re
     var low: list[(str, str)] = []
     for (k, v) in headers:
         low.push((k.to_lower(), v))
-    match build_request(Head(method=method, target=target, minor=1, headers=low), bin.from_text(body)):
+    match build_request(Head(method=method, target=target, minor=1, headers=low), bin.from_text(body), []):
         Some(r) => return r
         None => panic(f"http: đường dẫn không hợp lệ: {target}")
 
@@ -730,7 +733,7 @@ fn read_chunks(buf: list[u8], c: inout Chunks, max_body: int, max_head: int) -> 
     return 400
 
 ## @internal
-fn build_request(h: Head, body: list[u8]) -> Option[Request]:
+fn build_request(h: Head, body: list[u8], client: list[str]) -> Option[Request]:
     let cut = find_or(h.target, "?", h.target.len())
     var segs: list[str] = []
     for raw in split_path(h.target.slice(0, cut)):
@@ -740,7 +743,7 @@ fn build_request(h: Head, body: list[u8]) -> Option[Request]:
     let q = h.target.slice(cut + 1, h.target.len()) if cut < h.target.len() else ""
     match parse_query(q):
         None => return None
-        Some(query) => return Some(Request(method=h.method, path="/" + segs.join("/"), segments=segs, query=query, headers=h.headers, params=[], body=body))
+        Some(query) => return Some(Request(method=h.method, path="/" + segs.join("/"), segments=segs, query=query, headers=h.headers, params=[], body=body, client=client))
 
 ## Kiểu nội dung theo đuôi file.
 fn mime_type(name: str) -> str:
@@ -939,6 +942,7 @@ fn wants_close(h: Head) -> bool:
 
 ## @internal
 async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
+    let client = crypto.certificate_names(io.peer_certificate())
     var buf: list[u8] = []
     while true:
         if buf.is_empty():
@@ -1026,7 +1030,7 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                     return
         buf = buf.slice(chunks.pos, buf.len())
         var keep = not wants_close(head)
-        match build_request(head, chunks.body):
+        match build_request(head, chunks.body, client):
             None =>
                 await refuse(io, 400, opt.write_ms)
                 return

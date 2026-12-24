@@ -201,6 +201,12 @@ int dgm_write(void* s, const void* p, int n) {
     return rc > 0 ? rc : dgm_status(c, rc);
 }
 
+size_t dgm_peer(void* s, const unsigned char** der) {
+    const mbedtls_x509_crt* cert = mbedtls_ssl_get_peer_cert(&((dgm_conn*)s)->ssl);
+    *der = cert ? cert->raw.p : NULL;
+    return cert ? cert->raw.len : 0;
+}
+
 void dgm_close_notify(void* s) {
     dgm_conn* c = (dgm_conn*)s;
     if (!c->failed) mbedtls_ssl_close_notify(&c->ssl);

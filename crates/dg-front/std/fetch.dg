@@ -54,6 +54,8 @@ struct Request:
     max_redirects: int
     ## CA (PEM) dùng thay cho kho của hệ điều hành; `""` = kho của hệ điều hành.
     ca_pem: str
+    ## Chứng chỉ (nạp bằng `net.tls_config`) trình cho server nào đòi; không bao giờ trình cho server khác khi bị chuyển hướng.
+    identity: Option[net.TlsConfig]
 
 ## @internal
 struct Url:
@@ -68,7 +70,7 @@ struct Url:
 
 ## Request với giới hạn mặc định, không header, không body.
 fn request(method: str, url: str) -> Request:
-    return Request(method=method, url=url, headers=[], body=[], timeout_ms=30000, max_body=16777216, max_redirects=10, ca_pem="")
+    return Request(method=method, url=url, headers=[], body=[], timeout_ms=30000, max_body=16777216, max_redirects=10, ca_pem="", identity=None)
 
 ## `GET url`.
 fn get(url: str) -> task.Task[Result[http.Response, Error]]:
@@ -170,13 +172,17 @@ fn left(at: int) -> int:
     return math.max(at - time.now_ms(), 1)
 
 ## @internal
-async fn open(u: Url, ca_pem: str, at: int) -> Result[ws.Wire, Error]:
+async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], at: int) -> Result[ws.Wire, Error]:
     if not u.tls:
         match await net.connect_timeout(u.addr, left(at)):
             Ok(s) => return Ok(ws.Wire.Tcp(s))
             Err(e) => return Err(Net(e))
     let use_ca = 0 if ca_pem == "" else 1
-    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, -1, net.deadline(left(at))):
+    var own = -1
+    match identity:
+        Some(cfg) => own = cfg.id
+        None => pass
+    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, own, net.deadline(left(at))):
         Ok(s) => return Ok(ws.Wire.Tls(s))
         Err(e) => return Err(Net(e))
 
@@ -307,7 +313,7 @@ async fn converse(r: Request, u: Url, at: int) -> Result[http.Response, Error]:
     match write_request(r, u, "close"):
         Err(e) => return Err(e)
         Ok(bytes) =>
-            match await open(u, r.ca_pem, at):
+            match await open(u, r.ca_pem, r.identity, at):
                 Err(e) => return Err(e)
                 Ok(io) =>
                     let sent = await io.write(bytes, left(at))
@@ -350,6 +356,7 @@ fn follow(r: Request, u: Url, status: int, location: str) -> Result[Request, Err
     if u.tls and not to.tls:
         return Err(Invalid("từ chối chuyển hướng từ https sang http: " + next.url))
     if to.addr != u.addr or to.tls != u.tls:
+        next.identity = None
         next.headers = []
         for (k, v) in r.headers:
             let low = k.to_lower()
@@ -446,7 +453,7 @@ async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task
     let u = parse_url(asked.url)?
     let bytes = write_request(asked, u, "Upgrade")?
     let ca = asked.ca_pem
-    let io = (await open(u, ca, at))?
+    let io = (await open(u, ca, asked.identity, at))?
     match await start_shake(io, bytes, key, opt, at):
         Err(e) =>
             io.close()

@@ -105,6 +105,12 @@ fn options() -> Options:
 
 impl Wire:
     ## @internal
+    fn peer_certificate(self) -> list[u8]:
+        match self:
+            Tcp(_) => return []
+            Tls(s) => return s.peer_certificate()
+
+    ## @internal
     fn read(self, max: int, ms: int) -> task.Task[Result[list[u8], net.Error]]:
         match self:
             Tcp(s) => return s.read_bytes_timeout(max, ms)

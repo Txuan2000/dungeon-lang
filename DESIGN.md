@@ -1319,7 +1319,12 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Máy chủ đòi chứng chỉ máy khách**: `net.tls_config_mutual(cert, key, client_ca_pem)`. Chỉ tin CA được đưa vào (không bao giờ dùng kho hệ điều hành cho máy
   khách), đòi mục đích `clientAuth`, thiếu hoặc sai thì bắt tay thất bại. CA rỗng hoặc hỏng là `Err`, không lặng lẽ thành máy chủ không kiểm. Schannel để
   `dg_tls_verify` tự kiểm chuỗi (cùng hàm với máy khách) và tắt việc ánh xạ chứng chỉ sang tài khoản Windows; Node kiểm `verifyError()` ở sự kiện `secure`.
-- Chưa có: đọc tên trong chứng chỉ của máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi.
+- **Tên của máy khách**: `TlsStream.peer_certificate()` trả DER; `crypto.certificate_names` đọc tên chung và SAN bằng code Dungeon (có kiểm biên), mỗi tên kèm
+  loại (`cn:`, `dns:`, `email:`, `uri:`) để tên loại này không bị nhận nhầm là loại khác. `http.Request.client` là danh sách đó, đọc một lần cho mỗi kết nối.
+  `fetch.Request.identity` trình chứng chỉ và bị bỏ khi chuyển hướng sang server khác, như mọi header đã đặt.
+- **Chỉ hàm tới được**: sau frontend, `dg_ir::prune` bỏ mọi hàm không tới được từ `main`, test hay hàm xuất, cho mọi backend. Nhờ vậy chương trình chỉ dùng TCP
+  không kéo theo mbedTLS.
+- Chưa có: ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
