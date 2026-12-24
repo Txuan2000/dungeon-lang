@@ -684,11 +684,22 @@ pub fn translate_c(
         .args(["translate-c", "-lc", "-target", target.triple]);
     cmd.args(env.include_args());
     cmd.args(env.defines.iter().map(|d| format!("-D{d}")));
-    let out = cmd
+    let raw = dir.join(format!("out.{}.tmp", uniq()));
+    let raw_file =
+        fs::File::create(&raw).map_err(|e| format!("không ghi được {}: {e}", raw.display()))?;
+    let run = cmd
         .arg("wrapper.h")
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        .stdout(raw_file)
+        .output();
+    let text = fs::read_to_string(&raw);
+    let kept = matches!(&run, Ok(o) if o.status.success())
+        && text.is_ok()
+        && fs::rename(&raw, &out_file).is_ok();
+    if !kept {
+        let _ = fs::remove_file(&raw);
+    }
+    let out = run.map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
     if !out.status.success() {
         return Err(format!(
             "không dịch được header C `{}`:\n{}",
@@ -697,12 +708,7 @@ pub fn translate_c(
         ));
     }
     let _ = fs::write(&marker, "");
-    let s = String::from_utf8(out.stdout).map_err(|_| "translate-c trả về không phải UTF-8")?;
-    let tmp = dir.join(format!("out.{}.tmp", uniq()));
-    if fs::write(&tmp, &s).is_ok() {
-        let _ = fs::rename(&tmp, &out_file);
-    }
-    Ok(s)
+    text.map_err(|e| format!("không đọc được kết quả của translate-c: {e}"))
 }
 
 fn zig_command(zig: &Path) -> Result<Command, String> {
