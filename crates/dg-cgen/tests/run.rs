@@ -933,6 +933,9 @@ fn raw_externs_check_bounds() {
     x.param("cmd", Ty::Str);
     x.param("args", Ty::Str);
     x.param("timeout", INT);
+    for n in ["cwd", "env", "input"] {
+        x.param(n, Ty::Str);
+    }
     x.param("code", r(INT));
     for n in ["out", "err", "msg"] {
         x.param(n, r(Ty::Str));
@@ -986,6 +989,9 @@ fn raw_externs_check_bounds() {
                 cs("no_such_cmd"),
                 cs("abc"),
                 ci(0),
+                cs(""),
+                cs(""),
+                cs(""),
                 cp(rcode),
                 cp(ro),
                 cp(re),

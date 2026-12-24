@@ -12,11 +12,13 @@ enum Result[T, E]:
     Err(E)
 
 impl Option[T]:
+    ## `true` nếu là `Some`.
     fn is_some(self) -> bool:
         match self:
             Some(_) => return true
             None => return false
 
+    ## `true` nếu là `None`.
     fn is_none(self) -> bool:
         return not self.is_some()
 
@@ -51,11 +53,13 @@ impl Option[T]:
             None => return Err(error)
 
 impl Result[T, E]:
+    ## `true` nếu là `Ok`.
     fn is_ok(self) -> bool:
         match self:
             Ok(_) => return true
             Err(_) => return false
 
+    ## `true` nếu là `Err`.
     fn is_err(self) -> bool:
         return not self.is_ok()
 
