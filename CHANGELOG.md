@@ -11,6 +11,9 @@
 - `make verify` (`scripts/verify_all.sh`): chạy mọi kiểm tra trên Windows và Linux (WSL), liệt kê phần chưa kiểm; `scripts/check_asan.sh` (ASan+UBSan+LSan).
 - Fuzz tại máy cho lexer/parser/`dng fmt` (`crates/dng-fmt/tests/fuzz.rs`) và stdlib (`tests/fuzz`, `scripts/fuzz_local.sh`, UBSan + bộ đếm cấp phát); là stage `fuzz` của `make verify`.
 - `std.net`: thời hạn cho từng thao tác (`read_timeout`, `write_timeout`, `accept_timeout`, `connect_timeout`, ...), UDP (`net.udp_bind`), byte thô (`read_bytes`, `write_bytes`), TLS phía máy chủ (`net.tls_config`, `s.tls_accept`).
+- `std.http`: server HTTP/1.1 (định tuyến, JSON, middleware, file tĩnh, HTTPS, giới hạn kích thước và thời gian mặc định); ứng dụng mẫu `examples/web_todo` (REST + SQLite).
+- `@test async fn`; lambda có kiểu `fn(..) -> task.Task[T]` được trả lời gọi `async fn`; callback C được khai báo ở mọi module của người dùng, không chỉ file chính.
+- `bin.to_text`/`bin.from_text`, `fs.read_bytes`, `fs.stat`, `Stream.finish`.
 - `str`: `strip_prefix`, `strip_suffix`, `count`.
 - `docs/KE-HOACH-LIEN-THONG-RUST-CPP.md` (kế hoạch F13/S9, chưa có code).
 

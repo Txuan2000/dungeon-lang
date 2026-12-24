@@ -91,7 +91,7 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 | 4 — Toolchain một binary | ✅ **Đạt mốc thu hẹp** (`dng` tĩnh trong `FROM scratch` cho linux-x64/arm64). Đủ CLI (`run`/`build`/`check`/`emit-c`/`new`/`targets`/`test`/`fmt`/`doc`/`self-update`), debug mặc định dùng Cranelift + linker ELF/PE tự viết cho `windows-x64`/`linux-x64`, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile 11 target | N1 chưa trọn: vẫn cần Zig cho helper C, LLVM/CRT và các target ngoài x64 |
 | 5 — Trải nghiệm lập trình | ✅ **MVP xong:** `@export_python`, `std.random`/`crypto`/`json`/`process`/`net`, `async`/`await` (`task.group`, `task.sleep_ms`), `dng lsp` + extension VS Code (gợi ý member, tham chiếu, đổi tên, format, code action), gói `[deps]` + `dng add`/`update`/`audit` | Đăng gói (`dng publish`), `epoll`/`kqueue`, TLS POSIX/server, inlay hint |
 | 6 — Mở rộng | ✅ **MVP xong (windows-x64):** release mặc định qua LLVM IR (`dng-llvm`) + linker PE (`dng-link`) có section GC, `dng-opt` (gộp dict, bỏ kiểm biên trong `range(len)`), `--target js` chạy trên Node (`dng-jsgen`) | `import rust`/`import py`/C++ (F13, S9); backend tự viết cho macOS/ARM64; JS cho trình duyệt |
-| 7 — Backend web | Chưa bắt đầu; mục tiêu là ứng dụng web mẫu có REST API, lưu dữ liệu và phục vụ trang tĩnh ([kế hoạch](docs/KE-HOACH-GIAI-DOAN-7.md)) | HTTP server cấp ứng dụng, định tuyến, middleware, JSON và pool cơ sở dữ liệu |
+| 7 — Backend web | ✅ MVP xong (24/12/2026): `std.http` (định tuyến, JSON, middleware, file tĩnh, HTTPS), ứng dụng mẫu [`examples/web_todo`](examples/web_todo/README.md) có REST API và SQLite ([kế hoạch](docs/KE-HOACH-GIAI-DOAN-7.md)) | Pool cơ sở dữ liệu bất đồng bộ (executor một thread), HTTP/2, nén, `Range` |
 | 8 — Server game | Đang làm đợt 1 (`std.bin` `put_*` đã merge); kế hoạch chi tiết tại [docs/KE-HOACH-GIAI-DOAN-8.md](docs/KE-HOACH-GIAI-DOAN-8.md) | `std.bin` phần đọc/float/str, `read_bytes`/`write_bytes`, UDP, HTTP/WebSocket, tắt êm, tải 1000 người chơi |
 
 ## Cấu trúc repository
@@ -158,4 +158,4 @@ Sau đó reload VS Code.
 - Quyết định triển khai và phạm vi: `DESIGN.md`
 - AI harness, spec ngôn ngữ, ví dụ và công cụ: `docs/dungeon-ai-harness/`
 
-**Tóm tắt:** các giai đoạn 1–5 và MVP giai đoạn 6 (`--release` LLVM, linker PE/ELF, `--target js`, `dng-opt`) đã chạy được; còn lại `import rust`/`import py`/C++ (F13), Giai đoạn 7 (Backend web) và Giai đoạn 8 (Server game, đang ở đợt 1).
+**Tóm tắt:** các giai đoạn 1–5 và MVP giai đoạn 6 (`--release` LLVM, linker PE/ELF, `--target js`, `dng-opt`) đã chạy được; còn lại `import rust`/`import py`/C++ (F13) và Giai đoạn 8 (Server game, đang ở đợt 1).

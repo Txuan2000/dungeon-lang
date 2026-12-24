@@ -525,7 +525,8 @@ let (tx, rx) = thread.channel[str]()
 
 ### dng test
 
-- `@test` trên `fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính.
+- `@test` trên `fn tên():` hoặc `async fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính; bản `async`
+  được bọc bằng cùng vòng sự kiện như `async fn main`.
 - Builtin dùng ở mọi nơi: `assert(cond)`, `assert(cond, msg: str)`, `assert_eq(a, b)` (cùng kiểu, so được
   bằng `==`). Panic: `assert thất bại`, `assert thất bại: <msg>`, `assert_eq thất bại: <a> != <b>`
   (a, b hiển thị như trong f-string ở cấp ngoài cùng).
@@ -1227,6 +1228,35 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `dng`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DNG_TEST_LIVE_TLS=1`.
   Ví dụ `examples/https_get.dng`.
+
+### `std.http` (giai đoạn 7, 24/12/2026)
+- Viết hoàn toàn bằng Dungeon trên `std.net`/`std.task`, không `unsafe:`, không runtime C riêng. Phần C thêm vào chỉ có `dng_bin_text`
+  (kiểm UTF-8 rồi mới tạo `str`), `dng_bin_set`, `dng_fs_read_bytes`, `dng_fs_stat`, `dng_net_finish` (`shutdown` chiều gửi).
+- **Mô hình**: `http.app()` → `App` (route + middleware) → `http.serve(addr, app)` hoặc `http.bind(addr, opt)` + `srv.run(app)`. Mỗi kết nối
+  là một task giữ bản sao `App` (closure đếm tham chiếu nên bản sao rẻ); trạng thái chung nằm trong `Rc` mà handler bắt.
+  Handler là `fn(Request) -> Response` hoặc (`on_async`) `fn(Request) -> task.Task[Response]`. `App.handle(req)` chạy cả chuỗi không
+  qua mạng, cho test.
+- **Định tuyến**: xét theo thứ tự thêm; `:ten` khớp một đoạn không rỗng, `*ten` ở cuối khớp phần còn lại (kể cả rỗng). Đường dẫn được tách
+  ở `/` **trước** khi giải mã `%XX`, nên `%2F` không tạo ra đoạn mới. Khớp đường dẫn mà sai method → 405 kèm `Allow`; `HEAD` dùng
+  handler `GET`; `OPTIONS` không có handler → 204 kèm `Allow`.
+- **Middleware**: `before` theo thứ tự thêm, trả `Next` / `With(request)` / `Reply(response)`; `after` theo thứ tự ngược lại, chạy cả cho
+  404/405 và `Reply`, không chạy cho lỗi giao thức (request chưa đọc được).
+- **Giới hạn mặc định** (`http.options()`): header 16 KiB → 431, body 1 MiB → 413 (báo trước khi đọc body), 1024 kết nối (đủ thì ngừng
+  `accept`), chờ rảnh 60 giây, header 10 giây và body 30 giây → 408, gửi 30 giây. Thời hạn tính cho cả giai đoạn, không phải cho mỗi lần
+  đọc, nên gửi nhỏ giọt không kéo dài được. Lỗi giao thức luôn đóng kết nối.
+- **Chống request smuggling**: từ chối (400) `Content-Length` cùng `Transfer-Encoding`, hai `Content-Length`, số có dấu, dòng nối, khoảng
+  trắng trước `:`, CR/LF trần và ký tự điều khiển, thiếu hoặc thừa `Host`; `Transfer-Encoding` khác `chunked` → 501.
+- **Header trả về** chứa CR/LF hay tên sai → thay bằng 500, không gửi. `Content-Length`, `Connection`, `Transfer-Encoding` của handler bị
+  bỏ, server tự tính.
+- **File tĩnh** (`app.files(prefix, dir, max_age)`): mỗi đoạn đã giải mã phải là tên thường: cấm rỗng, bắt đầu bằng `.`, kết thúc bằng `.`
+  hoặc dấu cách, chứa `/ \ : * ? " < > |` hay ký tự điều khiển, tên thiết bị Windows; mọi hệ điều hành dùng chung luật. ETag từ kích
+  thước và giờ sửa (giây), trần 64 MiB mỗi file. Symlink trong thư mục được đi theo. Đọc file là đồng bộ.
+- **S1**: không có con trỏ hay thread mới nào ở phía người dùng. Closure `fn(..) -> task.Task[T]` được gọi `async fn` trong giá trị trả về;
+  closure lưu trữ loại này không `Send` (`tests/fail/a59_async_closure_to_thread`) và kiểm tra lúc chạy của executor vẫn nằm phía sau.
+- **Giới hạn**: handler panic dừng tiến trình; HTTP/1.1 trở xuống; không nén, `Range`, WebSocket hay response theo dòng; không gom lỗi trong
+  `accept` (nghỉ 100 ms rồi thử lại, ví dụ khi hết file descriptor).
+- Callback C (`fn(..)`/`cfn(..)`) nhận hàm top-level của **mọi module người dùng** (trước đây chỉ file chính), để module bọc thư viện C tự
+  chứa đủ; std vẫn bị cấm.
 
 ### Thread và async (an toàn executor)
 - **`await rx.recv()`** (`rx: thread.Receiver[T]`) treo task tới khi có một giá trị; `rx` không bị tiêu thụ (await giữ một bản
