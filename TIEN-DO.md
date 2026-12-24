@@ -102,7 +102,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Async | Chưa dùng chung `std.thread` với async; chưa có trait async, closure async chỉ ở dạng `fn(..) -> task.Task[T]`; task tách rời bị bỏ khi `main` xong; panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic và task tách rời không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
+| Async | Chưa dùng chung `std.thread` với async; closure async chỉ ở dạng `fn(..) -> task.Task[T]`; task tách rời bị bỏ khi `main` xong; panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic và task tách rời không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và POSIX động (glibc, macOS) qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build; không kiểm tra thu hồi; tên máy là địa chỉ IP bị so như tên DNS; macOS chưa thử), còn Linux musl tĩnh và wasm trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng này ..."))`, chưa chứng chỉ máy khách/ALPN/kiểm tra thu hồi; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure | 6 |
 | Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
 | An toàn bộ nhớ | ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); chưa có fuzz chạy dài | 6 |
@@ -117,7 +117,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); LLVM chưa có debug info; target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
 | Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dg-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
 | Linker PE | Chưa PDB/debug info, DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
-| Dời khỏi MVP | Trait async, thread song song với async | Theo `docs/KE-HOACH-GIAI-DOAN-6.md` |
+| Dời khỏi MVP | Thread song song với async | Theo `docs/KE-HOACH-GIAI-DOAN-6.md` |
 
 **FFI C**
 

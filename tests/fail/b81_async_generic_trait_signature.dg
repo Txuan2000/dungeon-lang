@@ -1,0 +1,14 @@
+# expect-error-line: 10
+# hint: trait cần
+trait Source[T]:
+    async fn next(self) -> T
+
+struct A:
+    n: int
+
+impl Source[int] for A:
+    async fn next(self) -> str:
+        return "x"
+
+fn main():
+    print(1)

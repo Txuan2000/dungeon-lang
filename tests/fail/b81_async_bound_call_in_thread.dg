@@ -1,0 +1,14 @@
+# expect-error-line: 10
+# hint: lambda có thể chạy trên thread khác
+import std.thread
+
+trait Store:
+    async fn get(self) -> int
+
+async fn start[S: Store](s: owned S):
+    thread.scope(fn(sc):
+        sc.spawn(fn(): s.get())
+    )
+
+fn main():
+    print(1)

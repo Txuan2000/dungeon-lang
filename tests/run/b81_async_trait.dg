@@ -1,0 +1,64 @@
+import std.task
+
+trait Store:
+    async fn get(self, key: str) -> str
+
+    async fn get_twice(self, key: str) -> str:
+        await task.sleep_ms(1)
+        let one = await self.get(key)
+        return one + one
+
+trait Source[T]:
+    async fn next(self) -> Option[T]
+
+struct Memory:
+    prefix: str
+
+struct Slow:
+    ms: int
+
+struct Once:
+    n: int
+
+impl Store for Memory:
+    async fn get(self, key: str) -> str:
+        return f"{self.prefix}:{key}"
+
+impl Store for Slow:
+    async fn get(self, key: str) -> str:
+        await task.sleep_ms(self.ms)
+        return f"{key} sau khi đợi"
+
+    async fn get_twice(self, key: str) -> str:
+        return "riêng " + key
+
+impl Source[int] for Once:
+    async fn next(self) -> Option[int]:
+        await task.sleep_ms(1)
+        return Some(self.n) if self.n > 0 else None
+
+async fn show[S: Store](store: S, key: str):
+    print(await store.get(key))
+
+async fn both[S: Store](a: S, b: S, key: str) -> list[str]:
+    let again = key + "!"
+    let first = a.get(key)
+    let second = b.get_twice(again)
+    return [await first, await second]
+
+async fn drain[S: Source[int]](source: S):
+    match await source.next():
+        Some(v) => print(f"có {v}")
+        None => print("hết")
+
+async fn main():
+    await show(Memory(prefix="nhớ"), "a")
+    await show(Slow(ms=2), "b")
+    print(await both(Memory(prefix="nhớ"), Memory(prefix="lại"), "c"))
+    print(await both(Slow(ms=1), Slow(ms=0), "d"))
+    await drain(Once(n=3))
+    await drain(Once(n=0))
+    await task.group(fn(g):
+        g.spawn(show(Slow(ms=5), "chậm"))
+        g.spawn(show(Memory(prefix="nhanh"), "x"))
+    )

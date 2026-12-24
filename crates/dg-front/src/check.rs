@@ -3512,6 +3512,26 @@ impl<'g> Cx<'g> {
         self.g.fns[self.f].decl.is_async && self.lambdas.iter().all(|l| l.async_ok)
     }
 
+    fn starts_task(&mut self, e: &Expr, f: &FnDecl) {
+        if f.is_async
+            && self.await_direct != Some(e.id) // `await f()` outside async: reported by the await
+            && !(self.ret_direct == Some(e.id) && self.lambdas.last().is_none_or(|l| l.returns_task))
+            && !self.exec_ok()
+        {
+            if self.lambdas.is_empty() {
+                self.err(
+                    Diag::error(e.span, format!("không gọi `async fn {}` ngoài `async fn` được", f.name))
+                        .help("đặt lời gọi trong một `async fn` (rồi `await` nó) hoặc dùng `async fn main()` làm điểm vào"),
+                );
+            } else {
+                self.err(
+                    Diag::error(e.span, format!("không gọi `async fn {}` trong lambda này được: lambda có thể chạy trên thread khác, mà executor chỉ chạy trên thread của `main`", f.name))
+                        .help("chỉ gọi `async fn` trong thân `async fn` hoặc trong lambda của `task.group`; thread gửi kết quả qua `thread.channel` rồi `await rx.recv()`"),
+                );
+            }
+        }
+    }
+
     /// Is the code being checked inside an `async fn` body (not in a lambda inside it)?
     fn in_async(&self) -> bool {
         self.g.fns[self.f].decl.is_async && self.lambdas.is_empty()
@@ -4081,23 +4101,7 @@ impl<'g> Cx<'g> {
                 format!("thêm `@safe` trước `fn {n}` nếu hàm đã tự kiểm tra mọi điều kiện an toàn"),
             );
         }
-        if fd.decl.is_async
-            && self.await_direct != Some(e.id) // `await f()` outside async: reported by the await
-            && !(self.ret_direct == Some(e.id) && self.lambdas.last().is_none_or(|l| l.returns_task))
-            && !self.exec_ok()
-        {
-            if self.lambdas.is_empty() {
-                self.err(
-                    Diag::error(e.span, format!("không gọi `async fn {}` ngoài `async fn` được", fd.name))
-                        .help("đặt lời gọi trong một `async fn` (rồi `await` nó) hoặc dùng `async fn main()` làm điểm vào"),
-                );
-            } else {
-                self.err(
-                    Diag::error(e.span, format!("không gọi `async fn {}` trong lambda này được: lambda có thể chạy trên thread khác, mà executor chỉ chạy trên thread của `main`", fd.name))
-                        .help("chỉ gọi `async fn` trong thân `async fn` hoặc trong lambda của `task.group`; thread gửi kết quả qua `thread.channel` rồi `await rx.recv()`"),
-                );
-            }
-        }
+        self.starts_task(e, &fd.decl);
         // generic instances and C functions are lowered only when called
         if !fd.generics.is_empty() || fd.c_abi {
             self.calls.push((f, targs.clone(), e.span));
@@ -4581,6 +4585,7 @@ impl<'g> Cx<'g> {
         let (ps, ret) = sigs.swap_remove(pick);
         let (tr, _, k) = cands.swap_remove(pick);
         let md = &g.traits[tr].methods[k];
+        self.starts_task(e, md);
         if let ExprKind::Call { callee, .. } = &e.kind {
             let at = match &callee.kind {
                 ExprKind::Index(f, _) => f.span,
@@ -4592,7 +4597,7 @@ impl<'g> Cx<'g> {
             let mode = md
                 .params
                 .first()
-                .map(|p| p.mode)
+                .map(|p| passing_mode(md, p))
                 .unwrap_or(ParamMode::Borrow);
             let rt = self.t.expr_ty[&recv.id].clone();
             match mode {
@@ -4648,13 +4653,14 @@ impl<'g> Cx<'g> {
                     .subst(&sub),
                 None => Ty::Err,
             };
-            ps.push((p.mode, ty));
+            ps.push((passing_mode(md, p), ty));
         }
         let ret = match &md.ret {
             Some(t) => g.resolve_ty(t, tmod, tg, &mut self.diags).subst(&sub),
             None => Ty::Unit,
         };
         *g.self_ty.borrow_mut() = None;
+        let ret = call_result(md, ret);
         (ps, ret)
     }
 

@@ -1113,8 +1113,9 @@ project. Không thêm chữ ký Ed25519 riêng: người dùng vẫn phải lấ
 Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có timer. `std.net` TCP (mục dưới) cắm vào cùng vòng sự kiện.
 
 ### Ngôn ngữ (`import std.task`)
-- `async fn f(a: A) -> T` (hàm cấp ngoài cùng hoặc method trong `impl`; generic được; không có async trait, không async
-  closure). Gọi `f(x)` **chạy ngay** (đồng bộ) tới điểm treo đầu tiên như một hàm `async` của JS, rồi trả `task.Task[T]`
+- `async fn f(a: A) -> T` (hàm cấp ngoài cùng hoặc method trong `impl`/`trait`, có hoặc không có thân mặc định; generic được; không async
+  closure). Method async của trait: tham số thường là giá trị (như mọi `async fn`), `impl` phải cũng là `async fn`,
+  lời gọi qua bound (`s.get(k)` với `S: Store`) chịu cùng luật chỗ gọi (`starts_task`: chỉ trên thread của executor). Test: `b81_*`. Gọi `f(x)` **chạy ngay** (đồng bộ) tới điểm treo đầu tiên như một hàm `async` của JS, rồi trả `task.Task[T]`
   (một "future" đã bắt đầu). `await h` đợi và lấy `T` (tiêu thụ `h`); chỉ viết được trong thân `async fn` (không trong
   lambda của nó). `?` dùng được trong `async fn` (kiểu lỗi theo `T` khai báo); `await f()?` = `(await f())?`.
 - Điểm vào: **`async fn main()`** (không có `task.run`). `fn main()` thường vẫn như cũ; một `fn` thường không gọi được
@@ -1426,7 +1427,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 ### Giới hạn / nợ
 - Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
   nhóm của nó) và task rời rạc không thuộc nhóm không được dọn khung; không epoll/kqueue/IOCP, không DNS
-  bất đồng bộ; không async closure/trait; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
+  bất đồng bộ; không async closure; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
 - Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`

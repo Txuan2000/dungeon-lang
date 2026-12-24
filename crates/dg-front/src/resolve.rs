@@ -161,6 +161,22 @@ pub struct Globals {
     pub refs: std::cell::RefCell<Option<Vec<crate::RefInfo>>>,
 }
 
+pub fn passing_mode(f: &FnDecl, p: &Param) -> ParamMode {
+    if f.is_async && p.mode == ParamMode::Borrow {
+        ParamMode::Owned
+    } else {
+        p.mode
+    }
+}
+
+pub fn call_result(f: &FnDecl, ret: Ty) -> Ty {
+    if f.is_async {
+        Ty::Task(Box::new(ret))
+    } else {
+        ret
+    }
+}
+
 /// Dict keys: integers, bool, char, str.
 pub fn valid_key(t: &Ty) -> bool {
     matches!(t, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Str)
@@ -900,6 +916,17 @@ pub fn collect(
                                         "method `{}` phải có {} tham số như trong trait",
                                         tm.name,
                                         tm.params.len()
+                                    ),
+                                )
+                                .note(tm.span, "khai báo trong trait ở đây"),
+                            );
+                        } else if tm.is_async && !g.fns[fid].decl.is_async {
+                            diags.push(
+                                Diag::error(
+                                    *sp,
+                                    format!(
+                                        "method `{}` phải là `async fn` như trong trait",
+                                        tm.name
                                     ),
                                 )
                                 .note(tm.span, "khai báo trong trait ở đây"),
@@ -1925,11 +1952,12 @@ impl Globals {
                 self.resolve_ty(te, tmod, &tgens, &mut scratch)
             })
             .subst(&sub);
+        let want_ret = call_result(tm, want_ret);
         *self.self_ty.borrow_mut() = None;
         let fd = &self.fns[fid];
         let mut bad = None;
         for ((p, tp), w) in fd.params.iter().zip(&tm.params).zip(&want) {
-            if p.mode != tp.mode {
+            if p.mode != passing_mode(tm, tp) {
                 bad = Some(format!(
                     "tham số `{}` khác chế độ (`inout`/`owned`) so với trait",
                     p.name
@@ -2287,11 +2315,11 @@ impl Globals {
                 ),
             }
         }
-        if f.is_async && (f.body.is_none() || extern_c.is_some()) {
-            diags.push(
-                Diag::error(f.span, "`async` chưa dùng được cho method của trait hay hàm `@extern`")
-                    .help("async trait nằm ngoài phạm vi bản đầu; dùng `async fn` thường hoặc trong `impl`"),
-            );
+        if f.is_async && extern_c.is_some() {
+            diags.push(Diag::error(
+                f.span,
+                "`async` không dùng được cho hàm `@extern`",
+            ));
         }
         if f.body.is_none() && extern_c.is_none() {
             diags.push(
@@ -2346,7 +2374,6 @@ impl Globals {
                     format!("tham số `{}` bị khai báo hai lần", p.name),
                 ));
             }
-            let mut mode = p.mode;
             if f.is_async {
                 if p.mode == ParamMode::Inout {
                     diags.push(
@@ -2368,13 +2395,10 @@ impl Globals {
                         )),
                     );
                 }
-                if mode == ParamMode::Borrow {
-                    mode = ParamMode::Owned; // the task keeps its arguments: always by value
-                }
             }
             params.push(ParamSig {
                 name: p.name.clone(),
-                mode,
+                mode: passing_mode(f, p),
                 ty,
                 span: p.span,
             });
@@ -2384,11 +2408,7 @@ impl Globals {
             .as_ref()
             .map(|t| self.resolve_ty(t, mid, &gens, diags))
             .unwrap_or(Ty::Unit);
-        let ret = if f.is_async {
-            Ty::Task(Box::new(ret))
-        } else {
-            ret
-        };
+        let ret = call_result(f, ret);
         let base = match &own {
             Some((a, o)) if impl_gens.is_empty() && !self.adts[*a].generics.is_empty() => {
                 format!("{}.{}", self.ty_name(o), f.name)
