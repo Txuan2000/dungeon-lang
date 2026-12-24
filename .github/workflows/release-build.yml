@@ -1,0 +1,35 @@
+name: Release build
+
+on:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools rsync
+      - run: bash npm/build-linux.sh
+      - name: Smoke test
+        run: |
+          file npm/dng-linux-x64/dng
+          for mode in "" --release; do
+            npm/dng-linux-x64/dng run $mode examples/02_fizzbuzz.dng | diff - examples/02_fizzbuzz.out
+            npm/dng-linux-x64/dng run $mode tests/run/a60_http_server.dng | diff - tests/run/a60_http_server.out
+          done
+      - run: cd npm/dng-linux-x64 && sha256sum dng | tee dng.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: dng-linux-x64-${{ github.sha }}
+          path: |
+            npm/dng-linux-x64/dng
+            npm/dng-linux-x64/dng.sha256
+          if-no-files-found: error

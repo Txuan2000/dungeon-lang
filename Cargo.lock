@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "dng"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "base64 0.22.1",
  "dng-ast",
@@ -467,15 +467,15 @@ dependencies = [
 
 [[package]]
 name = "dng-ast"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 
 [[package]]
 name = "dng-cbind"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 
 [[package]]
 name = "dng-cgen"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "dng-ast",
  "dng-front",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "dng-clif"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "dng-fmt"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "dng-ast",
  "dng-parse",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "dng-front"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "dng-ast",
  "dng-ir",
@@ -514,11 +514,11 @@ dependencies = [
 
 [[package]]
 name = "dng-ir"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 
 [[package]]
 name = "dng-jsgen"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "dng-ast",
  "dng-front",
@@ -527,14 +527,14 @@ dependencies = [
 
 [[package]]
 name = "dng-link"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "object",
 ]
 
 [[package]]
 name = "dng-llvm"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "dng-cgen",
  "dng-clif",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "dng-opt"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "dng-ast",
  "dng-cgen",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "dng-parse"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "dng-ast",
 ]

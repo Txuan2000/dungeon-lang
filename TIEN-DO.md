@@ -194,9 +194,10 @@ sandbox, `[host-deps]`. 4 test cũ kiểm chính các giới hạn vừa gỡ đ
 
 Cấu hình trong `npm/` (theo mẫu của ngd): gói `@dungeon2k/dng` (lệnh `dng`, chọn binary qua
 `optionalDependencies`, `install.js` tự cài bù khi npm bỏ qua gói nền tảng) + `@dungeon2k/dng-win32-x64` +
-`@dungeon2k/dng-linux-x64` (musl tĩnh, build trong WSL). Version lấy từ `[workspace.package]` của
+`@dungeon2k/dng-linux-x64` (musl tĩnh, build bằng `.github/workflows/release-build.yml`). Version lấy từ `[workspace.package]` của
 `Cargo.toml`; ba `package.json` phải trùng. Phát hành: tạo `npm/.env` từ `npm/.env.example` (NPM_TOKEN),
-rồi `npm/publish.sh` (chạy `pack.sh`: build Windows + WSL, sinh THIRD-PARTY-LICENSES.txt, `npm pack --dry-run`).
+push nhánh `release/<version>` để GitHub build và chạy thử bản Linux, rồi `npm/publish.sh` (chạy `pack.sh`: build Windows tại máy, tải bản Linux
+của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm pack --dry-run`).
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dng\bin` / `~/.local/bin`).
