@@ -5690,14 +5690,14 @@ static int64_t dg_tls_config(dg_str cert, dg_str key, dg_str clients, int64_t* i
     SECURITY_STATUS s = open_prov(&prov, ksp, 0);
     if (s == 0) {
         unsigned char rnd[16];
-        wchar_t name[48] = L"dg-tls-";
+        wchar_t name[] = L"dg-tls-00000000000000000000000000000000";
+        wchar_t* digits = name + sizeof name / sizeof *name - 1 - 2 * sizeof rnd;
         dg_os_random(rnd, sizeof rnd);
         for (int i = 0; i < 16; i++) {
-            name[8 + 2 * i] = L"0123456789abcdef"[rnd[i] >> 4];
-            name[9 + 2 * i] = L"0123456789abcdef"[rnd[i] & 15];
+            digits[2 * i] = L"0123456789abcdef"[rnd[i] >> 4];
+            digits[2 * i + 1] = L"0123456789abcdef"[rnd[i] & 15];
         }
-        name[40] = 0;
-        NCryptBuffer nb = { sizeof(wchar_t) * 41, 45 /* NCRYPTBUFFER_PKCS_KEY_NAME */, name };
+        NCryptBuffer nb = { sizeof name, 45 /* NCRYPTBUFFER_PKCS_KEY_NAME */, name };
         NCryptBufferDesc nd = { 0, 1, &nb };
         s = import_key(prov, 0, L"PKCS8_PRIVATEKEY", &nd, &k, kd, kn, 0x40 /* NCRYPT_SILENT_FLAG */);
         if (s == 0) {

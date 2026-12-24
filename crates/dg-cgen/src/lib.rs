@@ -393,15 +393,14 @@ return {cname}({args}); }}
             .as_deref()
             .is_some_and(|n| n.starts_with("dg_random_") || n == "dg_proc_run")
     });
-    let net = program.funcs.iter().any(|f| {
-        f.extern_c
-            .as_deref()
-            .is_some_and(|n| n.starts_with("dg_net_"))
-    });
-    let python = program
-        .funcs
-        .iter()
-        .any(|f| f.extern_c.as_deref() == Some("dg_py_call"));
+    let calls_runtime = |prefix: &str| {
+        program
+            .funcs
+            .iter()
+            .any(|f| f.extern_c.as_deref().is_some_and(|n| n.starts_with(prefix)))
+    };
+    let net = calls_runtime("dg_net_") || calls_runtime("dg_tls_");
+    let python = calls_runtime("dg_py_");
     if net || python {
         g.threads = true;
     }

@@ -867,6 +867,39 @@ fn untrusted_ca_is_rejected() {
 }
 
 #[test]
+fn programs_starting_together_keep_their_own_keys() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dg test CA");
+    let dir = setup("keys", &ca.cert.pem(), "", "");
+    write_identity(&dir, "one", &ca, ExtendedKeyUsagePurpose::ServerAuth);
+    std::fs::write(
+        dir.join("keys.dg"),
+        r#"import std.net
+import std.fs
+
+fn load() -> str:
+    for i in range(0, 25):
+        match net.tls_config(fs.read_text("one.pem").unwrap_or(""), fs.read_text("one_key.pem").unwrap_or("")):
+            Err(e) => return e.text()
+            Ok(c) => pass
+    return "ok"
+
+fn main():
+    print(load())
+"#,
+    )
+    .unwrap();
+    let exe = build(&dir, "keys", false, Some("clif"), false);
+    let results: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = (0..8).map(|_| s.spawn(|| run(&dir, &exe, false))).collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    assert_eq!(results, vec!["ok\n"; 8]);
+}
+
+#[test]
 fn concurrent_clients_in_one_program() {
     if !zig_installed() {
         return;
