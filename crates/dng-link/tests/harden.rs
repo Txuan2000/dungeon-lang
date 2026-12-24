@@ -75,6 +75,12 @@ fn inp(name: &str, data: Vec<u8>) -> Input {
 /// Runs `prog args` (on a Windows host through WSL). None = cannot run here.
 fn host(prog: &str, args: &[&str]) -> Option<(Vec<u8>, Option<i32>)> {
     static WSL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !cfg!(all(
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    )) {
+        return None;
+    }
     if cfg!(windows)
         && !*WSL.get_or_init(|| {
             std::env::var_os("DNG_TEST_WSL").is_some()

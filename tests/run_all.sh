@@ -45,7 +45,8 @@ matches_filter() {
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac
 work="$(mktemp -d)" # per-case logs, status files and build outputs
 # only ever remove what mktemp made (see the 2026-12-04 deletion incident)
-case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
+tmp_root="${TMPDIR:-/tmp}"
+case "$work" in /tmp/?*|"${tmp_root%/}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
 seq_no=0
 
 # Warm-up, serial and without the per-case time limit: on a fresh machine the first build downloads zig and

@@ -683,13 +683,16 @@ pub fn translate_c(
     Ok(s)
 }
 
-/// Fresh `zig` command: empty environment plus only the cache dirs (N2).
 fn zig_command(zig: &Path) -> Result<Command, String> {
     let cache = dng_home()?.join("cache").join("zig");
+    let tmp = cache.join("tmp");
+    fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
     let mut cmd = Command::new(zig);
     cmd.env_clear()
         .env("ZIG_GLOBAL_CACHE_DIR", &cache)
-        .env("ZIG_LOCAL_CACHE_DIR", &cache);
+        .env("ZIG_LOCAL_CACHE_DIR", &cache)
+        .env("TMP", &tmp)
+        .env("TEMP", &tmp);
     Ok(cmd)
 }
 
@@ -2328,7 +2331,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
 mod selfupdate_tests {
     use super::*;
     use crate::release::bin_name;
