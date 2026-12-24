@@ -82,9 +82,9 @@ add asan         linux 0 'bash scripts/check_asan.sh "$DG"'
 
 # giới hạn cố hữu: không thể kiểm trên máy này; luôn được in ra, không bị che
 inherent=(
-    "macOS arm64, Linux arm64, Windows arm64: CI GitHub kiểm trên máy thật (workflow Platforms)"
+    "macOS arm64 và x64, Linux arm64, Windows arm64: CI GitHub kiểm trên máy thật (workflow Platforms)"
     "WebAssembly: CI GitHub kiểm (\`DG_TEST_WASM=1 bash tests/run_all.sh\` để chạy tại máy)"
-    "macOS x64: build được nhưng chưa chạy thật; linux-riscv64 chạy dưới QEMU; raylib macOS cần SDK Cocoa"
+    "linux-riscv64 chạy dưới QEMU; cửa sổ raylib trên macOS: máy Mac của GitHub không có GPU, CI chỉ kiểm build và vẽ vào ảnh"
     "Linux (test, QEMU, ASan, TSan): CI GitHub kiểm; chạy tại máy bằng \`--linux\`"
     "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"

@@ -36,7 +36,7 @@ fn part(root: PathBuf, id: String, sources: Vec<String>, include: Vec<String>) -
             sha256: Some(SHA256.into()),
         },
         include,
-        host_include: vec![],
+        host_flags: vec![],
         sources,
         defines: vec![format!("MBEDTLS_USER_CONFIG_FILE=\"{CONFIG}\"")],
         libs: vec![],

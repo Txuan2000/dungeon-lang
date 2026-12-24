@@ -403,6 +403,7 @@ system   = ["x11", "gl"]
 include  = ["/usr/include"]
 libs     = ["m"]
 lib_dirs = ["/usr/lib"]
+frameworks = ["Cocoa"]         # chỉ macOS; `dg` tự tìm SDK của Command Line Tools hoặc Xcode
 ```
 
 - Script build không có API mạng, chỉ đọc/ghi trong các thư mục đã cấp quyền và chạy các lệnh đã khai báo trong `run`.

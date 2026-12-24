@@ -332,8 +332,7 @@ fn deps_setup(
     };
     let host = manifest.map(|m| m.host_deps.clone()).unwrap_or_default();
     for r in &mut deps {
-        // host headers are needed to compile the c-dep sources too (absolute, so join keeps them)
-        r.dep.host_include.extend(host.include.iter().cloned());
+        r.dep.host_flags.extend(host.compile_flags());
     }
     let env = CEnv::new(&base, &deps).with_host(&host);
     Ok((pkgs, env, deps))

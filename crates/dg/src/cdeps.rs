@@ -67,10 +67,38 @@ pub struct HostDeps {
     pub include: Vec<String>,
     pub libs: Vec<String>,
     pub lib_dirs: Vec<String>,
+    pub frameworks: Vec<String>,
     pub python: Option<String>,
 }
 
+const MACOS_SDKS: &[&str] = &[
+    "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+    "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+];
+
+fn framework_dir(sdk: &str) -> String {
+    format!("{sdk}/System/Library/Frameworks")
+}
+
 impl HostDeps {
+    fn sdk(&self) -> Option<&'static str> {
+        let mut installed = MACOS_SDKS.iter().copied().filter(|p| Path::new(p).is_dir());
+        installed.next().filter(|_| !self.frameworks.is_empty())
+    }
+
+    pub fn compile_flags(&self) -> Vec<String> {
+        let mut flags: Vec<String> = self
+            .include
+            .iter()
+            .flat_map(|dir| ["-idirafter".into(), dir.clone()])
+            .collect();
+        if let Some(sdk) = self.sdk() {
+            flags.extend(["-idirafter".into(), format!("{sdk}/usr/include")]);
+            flags.extend(["-iframework".into(), framework_dir(sdk)]);
+        }
+        flags
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == HostDeps::default()
     }
@@ -101,9 +129,7 @@ pub struct CDep {
     pub name: String,
     pub source: Source,
     pub include: Vec<String>,
-    /// Absolute `[host-deps]` include dirs: searched AFTER the compiler's own system headers (`-idirafter`),
-    /// so the host's glibc headers never shadow zig's.
-    pub host_include: Vec<String>,
+    pub host_flags: Vec<String>,
     pub sources: Vec<String>,
     pub defines: Vec<String>,
     pub libs: Vec<String>,
@@ -268,7 +294,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
                     return Err(unknown(
                         "(rỗng)",
                         "dg.toml",
-                        "[host-deps] cần ít nhất một khóa: system, include, libs, lib_dirs, python",
+                        "[host-deps] cần ít nhất một khóa: system, include, libs, lib_dirs, frameworks, python",
                     ));
                 }
                 host_deps = parse_host_deps(t, os)?
@@ -433,6 +459,7 @@ fn parse_host_deps(t: &Table, os: &str) -> Result<HostDeps, String> {
                     h.include.extend(sub.include);
                     h.libs.extend(sub.libs);
                     h.lib_dirs.extend(sub.lib_dirs);
+                    h.frameworks.extend(sub.frameworks);
                     h.python = sub.python.or(h.python);
                 }
             }
@@ -444,6 +471,9 @@ fn parse_host_deps(t: &Table, os: &str) -> Result<HostDeps, String> {
             "include" => h.include = str_list(v, &c, host_path, "đường dẫn tuyệt đối của host")?,
             "lib_dirs" => h.lib_dirs = str_list(v, &c, host_path, "đường dẫn tuyệt đối của host")?,
             "libs" => h.libs = str_list(v, &c, valid_lib, "chỉ tên thư viện, vd. `X11`")?,
+            "frameworks" => {
+                h.frameworks = str_list(v, &c, valid_lib, "chỉ tên framework, vd. `Cocoa`")?
+            }
             "python" => {
                 let p = string(v, "host-deps.python")?;
                 let bare =
@@ -459,7 +489,7 @@ fn parse_host_deps(t: &Table, os: &str) -> Result<HostDeps, String> {
                 return Err(unknown(
                     k,
                     "[host-deps]",
-                    "system, include, libs, lib_dirs, python",
+                    "system, include, libs, lib_dirs, frameworks, python",
                 ))
             }
         }
@@ -477,6 +507,11 @@ pub fn check_host_deps(m: &Manifest, target: &str, host: &str) -> Result<(), Str
         return Err(format!(
             "project dùng [host-deps]: không còn cross-compile được (target `{target}` khác host `{host}`)"
         ));
+    }
+    if !m.host_deps.frameworks.is_empty() && m.host_deps.sdk().is_none() {
+        return Err(
+            "[host-deps]: `frameworks` cần SDK của macOS; cài bằng `xcode-select --install`".into(),
+        );
     }
     eprintln!("cảnh báo: project dùng [host-deps]: không còn cross-compile được");
     if m.host_deps.python.is_some() {
@@ -707,7 +742,7 @@ fn empty_dep(name: &str) -> CDep {
         name: name.to_string(),
         source: Source::Path(String::new()),
         include: vec![],
-        host_include: vec![],
+        host_flags: vec![],
         sources: vec![],
         defines: vec![],
         libs: vec![],
@@ -854,7 +889,7 @@ pub fn lock_dep(root: &Path, dep: &CDep) -> Result<(), String> {
 pub const CATALOG: &[(&str, &str)] = &[
     (
         "raylib",
-        r#"# raylib 5.5, bản desktop (GLFW). Đã build và chạy thật trên windows-x64 và linux-x64-gnu (X11).
+        r#"# raylib 5.5, bản desktop (GLFW). Đã build và chạy thật trên windows-x64 và linux-x64-gnu (X11); trên macOS mới kiểm tới bước mở cửa sổ.
 [c-deps.raylib]
 url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
 sha256 = "aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e"
@@ -885,6 +920,35 @@ defines = ["_GLFW_X11"]
 system = ["x11", "xrandr", "xi", "xinerama", "xcursor", "gl", "m", "dl", "pthread", "rt"]
 include = ["/usr/include"]
 lib_dirs = ["/usr/lib/x86_64-linux-gnu"]
+
+[c-deps.raylib.macos]
+sources = [
+    "src/external/glfw/src/context.c",
+    "src/external/glfw/src/init.c",
+    "src/external/glfw/src/input.c",
+    "src/external/glfw/src/monitor.c",
+    "src/external/glfw/src/platform.c",
+    "src/external/glfw/src/vulkan.c",
+    "src/external/glfw/src/window.c",
+    "src/external/glfw/src/cocoa_init.m",
+    "src/external/glfw/src/cocoa_joystick.m",
+    "src/external/glfw/src/cocoa_monitor.m",
+    "src/external/glfw/src/cocoa_time.c",
+    "src/external/glfw/src/cocoa_window.m",
+    "src/external/glfw/src/posix_module.c",
+    "src/external/glfw/src/posix_thread.c",
+    "src/external/glfw/src/nsgl_context.m",
+    "src/external/glfw/src/egl_context.c",
+    "src/external/glfw/src/osmesa_context.c",
+    "src/external/glfw/src/null_init.c",
+    "src/external/glfw/src/null_joystick.c",
+    "src/external/glfw/src/null_monitor.c",
+    "src/external/glfw/src/null_window.c",
+]
+defines = ["_GLFW_COCOA"]
+
+[host-deps.macos]
+frameworks = ["Cocoa", "IOKit", "CoreFoundation", "CoreVideo", "OpenGL"]
 "#,
     ),
     (
@@ -1112,6 +1176,7 @@ pub struct CEnv {
     pub lib_dirs: Vec<PathBuf>,
     /// The `[host-deps]` entries of `include` (flagged `-idirafter`).
     pub host_include: Vec<PathBuf>,
+    pub frameworks: Vec<String>,
     pub python: Option<String>,
 }
 
@@ -1128,6 +1193,7 @@ impl CEnv {
             libs: vec![],
             lib_dirs: vec![],
             host_include: vec![],
+            frameworks: vec![],
             python: None,
         };
         for r in deps {
@@ -1155,6 +1221,14 @@ impl CEnv {
         a
     }
 
+    pub fn link_args(&self) -> Vec<String> {
+        let dirs = self.lib_dirs.iter().map(|d| format!("-L{}", d.display()));
+        let libs = self.libs.iter().map(|l| format!("-l{l}"));
+        dirs.chain(libs)
+            .chain(self.frameworks.iter().cloned())
+            .collect()
+    }
+
     /// Adds the host's headers and libraries from `[host-deps]` (spec §11).
     pub fn with_host(mut self, h: &HostDeps) -> CEnv {
         for i in h.include.iter().map(PathBuf::from) {
@@ -1164,6 +1238,13 @@ impl CEnv {
             }
         }
         self.lib_dirs.extend(h.lib_dirs.iter().map(PathBuf::from));
+        if let Some(sdk) = h.sdk() {
+            self.lib_dirs.push(Path::new(sdk).join("usr/lib"));
+            self.frameworks.push(format!("-F{}", framework_dir(sdk)));
+            for name in &h.frameworks {
+                self.frameworks.extend(["-framework".into(), name.clone()]);
+            }
+        }
         self.libs.extend(h.libs.iter().cloned());
         for s in &h.system {
             let libs = SYSTEM_LIBS
@@ -1898,6 +1979,14 @@ mod l2b_tests {
             .is_empty());
         let bad = "[package]\nname = \"g\"\n[host-deps.linux]\nsystem = [\"nope\"]\n";
         assert!(parse_manifest(bad, "windows").is_err());
+        let mac = "[package]\nname = \"g\"\n[host-deps.macos]\nframeworks = [\"Cocoa\"]\n";
+        let m = parse_manifest(mac, "macos").unwrap();
+        assert_eq!(m.host_deps.frameworks, ["Cocoa"]);
+        assert_eq!(
+            check_host_deps(&m, "macos-arm64", "macos-arm64").is_ok(),
+            cfg!(target_os = "macos")
+        );
+        assert!(parse_manifest(&mac.replace("Cocoa", "-lCocoa"), "macos").is_err());
     }
 
     #[test]

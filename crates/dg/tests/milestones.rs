@@ -54,8 +54,64 @@ fn host_target() -> Option<&'static str> {
         .all(|h| Path::new("/usr/include").join(h).exists())
     {
         Some("linux-x64-gnu")
+    } else if cfg!(target_os = "macos") {
+        Some(if cfg!(target_arch = "aarch64") {
+            "macos-arm64"
+        } else {
+            "macos-x64"
+        })
     } else {
         None
+    }
+}
+
+const PAINT: &str = r#"import c "raylib.h" as rl
+
+fn main():
+    unsafe:
+        var image = rl.GenImageColor(8, 4, rl.Color(r=10, g=20, b=30, a=255))
+        rl.ImageDrawRectangle(image, 2, 1, 3, 2, rl.Color(r=200, g=100, b=50, a=255))
+        for y in range(4):
+            var row = ""
+            for x in range(8):
+                row += "x" if rl.GetImageColor(image, x.to_i32(), y.to_i32()).r == 200 else "."
+            print(row)
+        rl.UnloadImage(image)
+"#;
+
+#[test]
+fn raylib_paints_an_image_without_a_window() {
+    let (Some(target), None) = (host_target(), skip_reason("raylib_game", false)) else {
+        println!("SKIP raylib_paints_an_image_without_a_window: no raylib on this host");
+        return;
+    };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("raylib_paint");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for file in ["dg.toml", "dg.lock"] {
+        std::fs::copy(
+            root().join("examples/raylib_game").join(file),
+            dir.join(file),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.join("src/main.dg"), PAINT).unwrap();
+    for release in [None, Some("--release")] {
+        let exe = dir.join(format!("paint{}", std::env::consts::EXE_SUFFIX));
+        let built = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["build", "--target", target, "-o"])
+            .arg(&exe)
+            .args(release)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&built.stderr).into_owned();
+        assert!(built.status.success(), "{errors}");
+        let out = Command::new(&exe).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+            "........\n..xxx...\n..xxx...\n........\n",
+            "{release:?}"
+        );
     }
 }
 
@@ -103,6 +159,10 @@ fn raylib_game_runs_headless_frames() {
         println!("SKIP raylib_game_runs_headless_frames: no runnable target on this host");
         return;
     };
+    if target.starts_with("macos") && std::env::var_os("CI").is_some() {
+        println!("SKIP raylib_game_runs_headless_frames: the CI Macs have no GPU");
+        return;
+    }
     if target.starts_with("linux")
         && std::env::var_os("DISPLAY").is_none()
         && std::env::var_os("WAYLAND_DISPLAY").is_none()

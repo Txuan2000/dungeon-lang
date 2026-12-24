@@ -570,7 +570,7 @@ pub fn build_objects(
             .defines
             .iter()
             .chain(&r.dep.include)
-            .chain(&r.dep.host_include)
+            .chain(&r.dep.host_flags)
             .map(String::as_str);
         for part in head.into_iter().chain(["--"]).chain(flags) {
             h.update(part);
@@ -647,9 +647,7 @@ fn compile_obj(
     if crate::cdeps::is_cpp(src) && target.triple.starts_with("wasm32") {
         cmd.arg("-fno-exceptions");
     }
-    for i in &r.dep.host_include {
-        cmd.args(["-idirafter", i]);
-    }
+    cmd.args(&r.dep.host_flags);
     cmd.args(r.dep.include.iter().map(|i| format!("-I{i}")));
     cmd.args(r.dep.defines.iter().map(|d| format!("-D{d}")));
     cmd.arg("-o").arg(&tmp).arg(src);
@@ -857,13 +855,9 @@ fn link_c(
         h.update(p.to_string_lossy().as_bytes());
         h.update([0]);
     }
-    for l in &env.libs {
-        h.update(l);
+    for arg in env.link_args() {
+        h.update(arg);
         h.update([1]);
-    }
-    for d in &env.lib_dirs {
-        h.update(d.to_string_lossy().as_bytes());
-        h.update([2]);
     }
     h.update(c_src);
     let key = hex(&h.finalize());
@@ -959,8 +953,7 @@ fn link_c(
             cmd.arg("python3.lib");
         }
         cmd.args(objects);
-        cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
-        cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+        cmd.args(env.link_args());
         if target.os == "windows" && c_src.contains("#define DG_NET 1") {
             cmd.arg("-lws2_32"); // std.net: WinSock
         }
@@ -1190,13 +1183,9 @@ pub fn link_clif(
         h.update(p.to_string_lossy().as_bytes()); // content-addressed names (build_objects)
         h.update([0]);
     }
-    for l in &env.libs {
-        h.update(l);
+    for arg in env.link_args() {
+        h.update(arg);
         h.update([1]);
-    }
-    for d in &env.lib_dirs {
-        h.update(d.to_string_lossy().as_bytes());
-        h.update([2]);
     }
     let lk = hex(&h.finalize())[..32].to_string();
     let ldir = dg_home()?
@@ -1217,8 +1206,7 @@ pub fn link_clif(
         .args(["-o", "out.bin", "user.o"])
         .arg(&helper_o)
         .args(objects);
-    cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
-    cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+    cmd.args(env.link_args());
     if target.os == "windows" && helper_c.contains("#define DG_NET 1") {
         cmd.arg("-lws2_32"); // std.net: WinSock
     }
@@ -1389,8 +1377,7 @@ pub fn link_llvm(
         .arg(&user_o)
         .arg(&helper_o)
         .args(objects);
-    cmd.args(env.lib_dirs.iter().map(|d| format!("-L{}", d.display())));
-    cmd.args(env.libs.iter().map(|l| format!("-l{l}")));
+    cmd.args(env.link_args());
     if target.os == "windows" && helper_c.contains("#define DG_NET 1") {
         cmd.arg("-lws2_32"); // std.net: WinSock
     }

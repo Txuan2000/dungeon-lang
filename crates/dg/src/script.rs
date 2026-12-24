@@ -694,7 +694,7 @@ pub fn run(job: &Job) -> Result<(), String> {
             name: "dg_build".into(),
             source: Source::Path(String::new()),
             include: vec![".".into()],
-            host_include: vec![],
+            host_flags: vec![],
             sources: vec!["dg_build.c".into()],
             defines: vec![],
             libs: vec![],

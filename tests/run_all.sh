@@ -34,7 +34,7 @@ run_dg() {
     if command -v timeout >/dev/null; then
         timeout "$time_limit" "$dg" "$@"
     else
-        "$dg" "$@"
+        perl -e 'alarm shift; exec @ARGV' "$time_limit" "$dg" "$@"
     fi
 }
 
@@ -69,8 +69,13 @@ spawn() {
     local f
     printf -v f '%s/%06d' "$work" "$seq_no"
     if [ "$running" -ge "$jobs_max" ]; then
-        wait -n
-        running=$((running - 1))
+        if [ "${BASH_VERSINFO[0]}" -ge 5 ]; then
+            wait -n
+            running=$((running - 1))
+        else
+            wait
+            running=0
+        fi
     fi
     (ST="$f.st" CASE="$f" "$@") >"$f.log" 2>&1 &
     running=$((running + 1))

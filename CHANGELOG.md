@@ -33,6 +33,7 @@
 - Khi `main` xong, task còn đang đợi được hủy và dọn bộ nhớ, và `Pool` còn mở được đóng (`shut` chạy) trước khi chương trình thoát.
 - Sửa lỗi ghi vào bộ nhớ đã giải phóng có thể xảy ra trong runtime khi một task của `task.group` panic làm hủy các task anh em.
 - Module Python: exception của một panic có thêm vị trí trong file `.dg`, và ngăn xếp gọi ở bản debug. Script build cũng in ngăn xếp gọi.
+- raylib trên macOS: `dg add raylib` có bảng Cocoa; khóa mới `frameworks` trong `[host-deps.macos]`, `dg` tự tìm SDK của macOS.
 - `net.tls_connect_as`: trình chứng chỉ máy khách cho máy chủ đòi xác thực hai chiều (mTLS); `net.tls_config_mutual`: máy chủ chỉ nhận máy khách có chứng chỉ do CA của mình cấp, và đọc được tên họ qua `http.Request.client` hoặc `crypto.certificate_names`; `fetch.Request.identity`.
 - Mã sinh ra không còn chứa hàm thư viện mà chương trình không dùng (file C của một chương trình TCP nhỏ giảm từ 15.800 xuống 9.200 dòng).
 - TLS (`https://`, `wss://`, phía khách và máy chủ) chạy được trong bản Linux tĩnh (đích Linux mặc định; trước đây trả `Err`) và trên macOS không cần cài OpenSSL. Chứng chỉ ghi địa chỉ IP được kiểm đúng.
