@@ -1,0 +1,42 @@
+import std.net
+import std.task
+
+async fn hear(c: net.Stream) -> str:
+    match await c.read_timeout(100, 100):
+        Ok(s) => return s
+        Err(TimedOut) => return "nothing"
+        Err(e) => return "closed"
+
+async fn main():
+    let l = net.listen("127.0.0.1:0").ok().expect("listen")
+    let addr = l.local_addr()
+    for i in range(0, 3):
+        let first = (await net.connect(addr)).ok().expect("first")
+        let peer = (await l.accept()).ok().expect("peer")
+        peer.close()
+        first.close()
+        first.close()
+        let second = (await net.connect(addr)).ok().expect("second")
+        let other = (await l.accept()).ok().expect("other")
+        let a = (await first.write("for the first")).is_ok()
+        let b = (await peer.write("for the peer")).is_ok()
+        first.close()
+        peer.close()
+        let one = second
+        let two = other
+        print(a, b, await hear(one), await hear(two))
+        let sent = (await second.write("still open")).is_ok()
+        let three = other
+        let waiting = hear(three)
+        print(sent, await waiting)
+        let four = second
+        let blocked = hear(four)
+        second.close()
+        let next = (await net.connect(addr)).ok().expect("next")
+        let last = (await l.accept()).ok().expect("last")
+        let told = (await last.write("private")).is_ok()
+        print(told, await blocked, await hear(next))
+        other.close()
+        last.close()
+    l.close()
+    print(l.local_addr() == "")

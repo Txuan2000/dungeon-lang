@@ -1259,8 +1259,10 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - macOS: kqueue, mỗi chiều đọc/ghi là một bộ lọc `EV_ONESHOT`; dùng chung bảng `dg_slots` với epoll. Đăng ký chờ thất bại thì đánh thức task ngay để lần gọi
   lại báo lỗi, không treo.
 - Tra cứu tên: tối đa 64 thread (`DG_DNS_THREADS`), yêu cầu sau xếp hàng; yêu cầu đã bị bỏ thì không tra nữa.
-- Nợ: socket là số hiệu HĐH trần, dùng sau `close` là lỗi người dùng trên C (số hiệu có thể
-  bị tái dùng; JS báo `Closed`); JS `write` không có backpressure, JS `listen`/UDP chỉ nhận địa chỉ IP và `localhost`; AFD poll
+- Socket phía Dungeon là `thế hệ << 32 | số hiệu HĐH` (`dg_net_handle`); mọi lời gọi đi qua `dg_net_os`, so thế hệ với ô của số hiệu đó
+  trong `dg_slots`. `close` tăng thế hệ, nên bản sao cũ, lần `close` thứ hai hay task đang đợi đều nhận `Closed`, không chạm được kết nối
+  mới mang cùng số hiệu. Bảng chỉ thread của executor đọc (gọi từ thread khác thì panic), nên không có data race; S1 giữ nguyên.
+- Nợ: JS `listen`/UDP chỉ nhận địa chỉ IP và `localhost`; AFD poll
   là giao diện nhân không công bố.
 
 ### TLS (std.net)
@@ -1312,8 +1314,10 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **TLS phía máy chủ** (24/12/2026): `net.tls_config(cert_pem, key_pem)` rồi `await s.tls_accept(cfg)`; TLS 1.2+, dùng chung máy trạng thái
   với phía khách. Khóa phải là PEM PKCS#8 không mật khẩu; khóa không khớp chứng chỉ là `Err` lúc nạp. Windows: Schannel chỉ dùng được khóa
   nằm trong kho khóa, nên khóa được nhập với tên ngẫu nhiên và **xóa ngay sau khi lấy credential** (Schannel giữ khóa của nó); tiến
-  trình chết đúng giữa hai bước đó có thể để lại một khóa trong hồ sơ người dùng. Windows chỉ gửi chứng chỉ trung gian có sẵn trong
-  kho của hệ điều hành; OpenSSL và Node gửi đủ chuỗi trong PEM.
+  trình chết đúng giữa hai bước đó có thể để lại một khóa trong hồ sơ người dùng. Schannel dựng chuỗi trong
+  tiến trình hệ thống và chỉ đọc kho của Windows, nên chứng chỉ trung gian được thêm vào kho `CA` của người dùng đúng trong lúc
+  `AcquireCredentialsHandle` rồi gỡ ra (`dg_tls_chain_show/hide`): chỉ gỡ cái vừa thêm (`CERT_STORE_ADD_NEW`), một mutex giữ các chương trình khởi
+  động cùng lúc không gỡ của nhau; không thêm được thì `tls_config` trả lỗi.
 - **Chứng chỉ máy khách**: `net.tls_connect_as(addr, name, ca_pem, identity)` dùng lại `TlsConfig` của `tls_config` làm danh tính. OpenSSL chép chứng chỉ, khóa và
   chuỗi sang `SSL_CTX` của kết nối (tự giữ tham chiếu); mbedTLS trỏ vào cấu hình (sống tới hết chương trình); Schannel giữ thêm một credential chiều đi, lấy
   cùng lúc với chiều đến trước khi khóa bị xóa khỏi kho. Ngoài `unsafe:` không có đường gây UB: code Dungeon chỉ giữ số thứ tự, runtime kiểm phạm vi.

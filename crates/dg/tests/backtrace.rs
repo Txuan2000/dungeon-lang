@@ -44,10 +44,12 @@ fn run(dir: &Path, file: &str, args: &[&str]) -> (String, Option<i32>) {
         .arg(file)
         .output()
         .unwrap();
-    (
-        String::from_utf8_lossy(&o.stderr).replace("\r\n", "\n"),
-        o.status.code(),
-    )
+    let program: String = String::from_utf8_lossy(&o.stderr)
+        .lines()
+        .filter(|l| !l.starts_with("đang "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    (program, o.status.code())
 }
 
 /// Every debug backend must print exactly `want` (and exit 101).

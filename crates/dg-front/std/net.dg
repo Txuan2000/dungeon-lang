@@ -7,7 +7,7 @@
 ## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự trừ khi `max` nhỏ hơn số byte của ký tự đó.
 ## Dữ liệu nhị phân: `read_bytes` / `write_bytes` trên `list[u8]` (không đổi byte nào).
 ## UDP: `net.udp_bind(addr)` rồi `u.send_to(addr, data)`, `u.recv_from(max)`.
-## Không dùng một socket sau `close`.
+## Dùng một socket sau `close` luôn trả `Err(Closed)`, kể cả khi hệ điều hành đã cấp lại số hiệu đó cho kết nối khác.
 ##
 ## TLS phía máy chủ: `net.tls_config(cert_pem, key_pem)` rồi `s.tls_accept(cfg)` trên kết nối vừa nhận.
 ## TLS phía khách: `net.tls_connect(addr, server_name)` và `net.tls_connect_ca(addr, server_name, ca_pem)` mở kết
@@ -396,7 +396,8 @@ struct TlsConfig:
     id: int
 
 ## Nạp chuỗi chứng chỉ PEM (chứng chỉ máy chủ đứng đầu) và khóa riêng PEM dạng PKCS#8 (`BEGIN PRIVATE KEY`), không mật khẩu.
-## Windows chỉ gửi kèm chứng chỉ trung gian khi nó có trong kho chứng chỉ của hệ điều hành.
+## Trên Windows, chứng chỉ trung gian trong `cert_pem` được đặt vào kho `CA` của người dùng trong lúc nạp rồi gỡ ra ngay (Schannel chỉ đọc
+## chuỗi từ kho đó); chứng chỉ có sẵn trong kho không bị đụng tới, và kho này không làm chứng chỉ nào được tin cậy.
 fn tls_config(cert_pem: str, key_pem: str) -> Result[TlsConfig, Error]:
     return tls_config_load(cert_pem, key_pem, "")
 

@@ -866,6 +866,168 @@ fn untrusted_ca_is_rejected() {
     assert_eq!(srv.app_bytes.load(Ordering::SeqCst), 0, "data was sent");
 }
 
+const CHAIN: &str = r#"
+import std.fs
+import std.io
+import std.net
+
+fn file(p: str) -> str:
+    return fs.read_text(p).unwrap_or("")
+
+async fn serve_one(l: net.Listener, cfg: net.TlsConfig):
+    match await l.accept():
+        Err(e) => print(e.text())
+        Ok(s) =>
+            match await s.tls_accept(cfg):
+                Err(e) => print("server", e.text())
+                Ok(t) =>
+                    let n = await t.write("hi")
+                    t.close()
+
+async fn main():
+    match net.tls_config(file("chain.pem"), file("chain_key.pem")):
+        Err(e) => print(e.text())
+        Ok(cfg) =>
+            match net.listen("127.0.0.1:0"):
+                Err(e) => print(e.text())
+                Ok(l) =>
+                    print(l.local_addr())
+                    io.flush()
+                    await serve_one(l, cfg)
+            match await net.tls_connect_as(file("addr.txt"), "localhost", file("ca.pem"), cfg):
+                Err(e) => print("client", e.text())
+                Ok(c) =>
+                    let n = await c.write("hello\n")
+                    match await c.read(100):
+                        Err(e) => print("client", e.text())
+                        Ok(got) => print(got)
+                    c.close()
+"#;
+
+fn sign_ca(cn: &str, signer: &Ca) -> Ca {
+    let mut p = CertificateParams::new(vec![]).unwrap();
+    p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    p.distinguished_name.push(DnType::CommonName, cn);
+    let key = KeyPair::generate().unwrap();
+    let cert = p.signed_by(&key, &signer.cert, &signer.key).unwrap();
+    Ca { cert, key }
+}
+
+#[test]
+fn intermediate_certificates_are_sent_with_the_leaf() {
+    if !zig_installed() {
+        return;
+    }
+    let provider = || Arc::new(rustls::crypto::ring::default_provider());
+    let root = make_ca("dg chain root");
+    let middle = sign_ca("dg chain middle", &root);
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(root.cert.der().clone()).unwrap();
+    let roots = Arc::new(roots);
+    let clients =
+        rustls::server::WebPkiClientVerifier::builder_with_provider(roots.clone(), provider())
+            .build()
+            .unwrap();
+    let srv = start_server_checking(&root, "localhost", clients);
+    let dir = setup("chain", &root.cert.pem(), &srv.addr, "localhost");
+    let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    p.extended_key_usages = vec![
+        ExtendedKeyUsagePurpose::ServerAuth,
+        ExtendedKeyUsagePurpose::ClientAuth,
+    ];
+    let key = KeyPair::generate().unwrap();
+    let leaf = p.signed_by(&key, &middle.cert, &middle.key).unwrap();
+    std::fs::write(dir.join("chain.pem"), leaf.pem() + &middle.cert.pem()).unwrap();
+    std::fs::write(dir.join("chain_key.pem"), key.serialize_pem()).unwrap();
+    std::fs::write(dir.join("chain.dg"), CHAIN).unwrap();
+    let trusting = Arc::new(
+        rustls::ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "chain", release, backend, js);
+        let mut c = if js {
+            let mut c = Command::new("node");
+            c.arg(&exe);
+            c
+        } else {
+            Command::new(&exe)
+        };
+        let mut child = c.current_dir(&dir).stdout(Stdio::piped()).spawn().unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut addr = String::new();
+        out.read_line(&mut addr).unwrap();
+        let conn = rustls::ClientConnection::new(trusting.clone(), "localhost".try_into().unwrap());
+        let tcp = TcpStream::connect(addr.trim()).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn.unwrap(), tcp);
+        let mut got = [0u8; 2];
+        let read = tls.read_exact(&mut got).map(|()| got);
+        drop(tls);
+        let mut rest = String::new();
+        out.read_to_string(&mut rest).unwrap();
+        child.wait().unwrap();
+        let case = format!("{release} {backend:?} js={js}: {rest}");
+        assert_eq!(read.expect(&case), *b"hi", "{case}");
+        assert_eq!(rest.replace("\r\n", "\n"), "ECHO:hello\n", "{case}");
+    }
+    if cfg!(windows) {
+        let store = Command::new("certutil")
+            .args(["-user", "-store", "CA"])
+            .output()
+            .unwrap();
+        let store = String::from_utf8_lossy(&store.stdout);
+        assert!(store.contains("CA") && !store.contains("dg chain middle"));
+    }
+}
+
+const REUSE: &str = "
+async fn main():
+    let addr = must(fs.read_text(\"addr.txt\"))
+    let ca = must(fs.read_text(\"ca.pem\"))
+    for i in range(0, 4):
+        let old = (await net.tls_connect_ca(addr, \"localhost\", ca)).ok().expect(\"old\")
+        old.close()
+        let new = (await net.tls_connect_ca(addr, \"localhost\", ca)).ok().expect(\"new\")
+        let stale = (await old.write(\"stale\\n\")).is_ok()
+        old.close()
+        let sent = (await new.write(\"mine\\n\")).is_ok()
+        var got = \"\"
+        while true:
+            match await new.read(100):
+                Err(e) =>
+                    got += e.text()
+                    break
+                Ok(s) =>
+                    if s == \"\":
+                        break
+                    got += s
+        new.close()
+        print(stale, sent, got)
+";
+
+#[test]
+fn a_closed_stream_never_reaches_the_next_connection() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dg test CA");
+    let srv = start_server(&ca);
+    let dir = setup("reuse", &ca.cert.pem(), &srv.addr, "localhost");
+    std::fs::write(dir.join("reuse.dg"), format!("{COMMON}{REUSE}")).unwrap();
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "reuse", release, backend, js);
+        assert_eq!(
+            run(&dir, &exe, js),
+            "false true ECHO:mine\n".repeat(4),
+            "{release} {backend:?} js={js}"
+        );
+    }
+}
+
 #[test]
 fn programs_starting_together_keep_their_own_keys() {
     if !zig_installed() {

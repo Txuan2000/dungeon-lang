@@ -64,6 +64,8 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- TLS trên Windows: máy chủ (và máy khách trình chứng chỉ) gửi đủ chứng chỉ trung gian trong `cert_pem`, trước đây chỉ gửi khi máy đã cài sẵn.
+- `std.net` (Windows, Linux, macOS): dùng hoặc đóng lại một socket đã `close` trả `Err(Closed)`; trước đây có thể ghi vào, hoặc ngắt, kết nối của người khác khi hệ điều hành cấp lại cùng số hiệu.
 - Macro C là struct lồng hoặc có field mảng, ví dụ `#define IDENT ((Mat){ {{1,0},{0,1}} })`, nay dùng được như hằng qua `import c`.
 - Backtrace: đích JS in chuỗi `đợi bởi` của hàm async như bản native; callback do C gọi in dòng của lời gọi C; hàm async lỗi trước lần `await` đầu không còn bị in hai lần.
 - **An toàn bộ nhớ**: `for Some(x) in xs` (mẫu có thể không khớp) đọc dữ liệu của variant không tồn tại; giờ là lỗi biên dịch, dùng `match`.
