@@ -96,7 +96,6 @@ pub struct Decl {
     pub kind: DeclKind,
     /// type / trait / enum the member belongs to
     pub container: String,
-    /// the trait, for a method of an `impl Trait for T`
     pub impl_of: Option<String>,
 }
 
@@ -125,8 +124,6 @@ pub struct Index {
 
 type Loaded = Result<(String, String), String>;
 
-/// Analyses kept between requests. An entry holds while the file, every module and every C header
-/// it was made from still read the same.
 #[derive(Default)]
 pub struct Cache(RefCell<HashMap<String, Cached>>);
 
@@ -152,7 +149,6 @@ pub struct Ctx<'a> {
     pub mod_dir: Option<PathBuf>,
     /// `[deps]` packages, offline only (path deps + cache; S15: nothing downloaded or run)
     pub pkgs: Vec<crate::pkg::Package>,
-    /// why `pkgs` is empty although dg.toml has `[deps]`
     pkg_error: Option<String>,
     cache: &'a Cache,
     loaded: RefCell<HashMap<String, Loaded>>,
@@ -245,7 +241,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The project after an edit: the same packages, other texts.
     fn with_overlay(&self, overlay: HashMap<String, String>) -> Ctx<'a> {
         Ctx {
             overlay,
@@ -284,7 +279,6 @@ impl<'a> Ctx<'a> {
         self.pkgs.iter().find(|p| p.name == first)
     }
 
-    /// The file of the user module `name` (`a.b`), in the project or in a package.
     fn module_path(&self, name: &str) -> Option<PathBuf> {
         if let Some(p) = self.package(name) {
             let rest: Vec<&str> = name.split('.').skip(1).collect();
@@ -411,7 +405,6 @@ impl Index {
         });
     }
 
-    /// Analyses `src` as the main file `name` (or reuses the last analysis) and adds what it found.
     pub fn add_file(&mut self, ctx: &Ctx, name: &str, uri: &Uri, src: &str) {
         let same = |c: &Cached| {
             let modules = |(n, h): &(String, u64)| hash_of(&ctx.load(n)) == *h;
@@ -636,8 +629,6 @@ impl Index {
             .min_by_key(|o| o.hi - o.lo)
     }
 
-    /// `key`, and when it is a trait's method or an implementation of one: the trait's
-    /// declaration and every implementation, which can only change together.
     fn same_method(&self, key: &Key) -> Vec<Key> {
         let group = |d: &Decl| match d.kind {
             DeclKind::TraitMethod => Some((d.container.clone(), d.name.clone())),
@@ -840,7 +831,6 @@ fn imports(items: &[Item], out: &mut Vec<Import>) {
     }
 }
 
-/// The imports of `src` (also under `when`); none when it does not parse.
 fn imports_of(src: &str) -> Vec<Import> {
     let mut out = vec![];
     if let Some(module) = parse_document(src) {

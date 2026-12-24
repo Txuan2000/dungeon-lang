@@ -1,5 +1,3 @@
-//! `dg publish @owner/name --url URL`: checks the project as a registry package and writes the
-//! tarball and the updated index file under `build/publish/`. Nothing is uploaded.
 use crate::cdeps::{self, Manifest, PkgSource, Source};
 use crate::{registry, toolchain};
 use serde_json::{json, Value};
@@ -107,8 +105,6 @@ fn check(m: &Manifest, full: &str, url: &str) -> Result<(String, Value), String>
     Ok((version, Value::Object(deps)))
 }
 
-/// Only what a user of the package needs, so a stray `.env` or key in the project never ships:
-/// dg.toml, `src/`, the scripts, the local C sources, and README / LICENSE / CHANGELOG.
 fn package_files(m: &Manifest, root: &Path) -> Result<Vec<String>, String> {
     let mut out = vec!["dg.toml".to_string()];
     let sources = walk(root, "src")?;
@@ -157,7 +153,6 @@ fn walk(root: &Path, rel: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The same files give the same bytes: sorted, no times, owners or modes of this machine.
 fn pack(root: &Path, top: &str, files: &[String]) -> Result<Vec<u8>, String> {
     let gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::best());
     let mut tar = tar::Builder::new(gz);

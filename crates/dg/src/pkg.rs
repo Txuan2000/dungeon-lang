@@ -26,7 +26,6 @@ pub struct Package {
     #[allow(dead_code)]
     pub version: Option<String>,
     pub dir: PathBuf,
-    /// Its `[c-deps]`, named `<pkg>/<dep>`; paths are relative to `dir`.
     pub c_deps: Vec<CDep>,
 }
 
@@ -349,8 +348,6 @@ pub fn resolve_with(
     Ok(out.into_iter().map(|(p, _)| p).collect())
 }
 
-/// The project itself when it is a package: its modules import each other as `<name>.x`, the way its
-/// users see them. A module or package that already has that name wins.
 pub fn itself(m: &Manifest, root: &Path, others: &[Package]) -> Option<Package> {
     let src = root.join("src");
     let taken = others.iter().any(|p| p.name == m.name)
@@ -383,7 +380,6 @@ fn package(pm: Manifest, dir: PathBuf) -> Package {
     }
 }
 
-/// `[permissions.<name>]` already belongs to a script of the root project itself.
 fn own_script(root: &Manifest, name: &str) -> bool {
     (name == "build" && root.build_script.is_some())
         || root
@@ -393,9 +389,6 @@ fn own_script(root: &Manifest, name: &str) -> bool {
 }
 
 /// S11: a package cannot run code at build time unless the ROOT project grants `[permissions.<pkg>]`.
-/// Plain Dungeon packages need nothing. With a grant, its scripts run in the same sandbox as a c-dep
-/// script. Returns the dir to build from: a cached package (`sha`: its archive hash) is sealed, so one
-/// whose scripts write into its own tree gets a fresh copy under `<project>/build/pkg/`.
 fn run_scripts_of(
     root: &Manifest,
     pm: &Manifest,

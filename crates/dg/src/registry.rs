@@ -152,7 +152,6 @@ impl Index {
         })
     }
 
-    /// The index file of `name` as it is now, `None` when the package is not published yet.
     pub fn published(&self, name: &str) -> Result<Option<Value>, String> {
         let url = self.url_of(name);
         let Some(text) = toolchain::http_get_text(&url)? else {

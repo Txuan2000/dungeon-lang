@@ -525,7 +525,6 @@ fn rename_across_two_files_and_refusals() {
     let at = find(MAIN, "util.twice", 0, "util.".len());
     let m = refusal(&rename(&mut lsp, at, "make"));
     assert!(m.contains("đã được dùng"), "{m}");
-    // a trait method changes with its trait and every impl
     let at = find(MAIN, "fn area(self) -> int:\n        return", 0, 3);
     let e = edits(&rename(&mut lsp, at, "surface"));
     assert_eq!(e.len(), 2, "{e:?}");

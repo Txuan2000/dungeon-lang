@@ -307,7 +307,6 @@ fn cwd_manifest(target: &Target) -> Result<Option<Manifest>, String> {
     }
 }
 
-/// Fetches + verifies the packages and c-deps (updating dg.lock) and builds what `import c` sees.
 fn deps_setup(
     base: &Path,
     manifest: Option<&Manifest>,

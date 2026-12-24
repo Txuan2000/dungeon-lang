@@ -22,8 +22,6 @@ pub struct Job {
 }
 
 impl Job {
-    /// `name`: shown to the user; `grant`: the `[permissions.<grant>]` of the root project `m`;
-    /// `script`: path relative to `root` (the dep / package / project root).
     pub fn new(
         name: &str,
         grant: &str,

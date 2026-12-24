@@ -1069,7 +1069,6 @@ impl Globals {
         }
     }
 
-    /// `name` at the start of `span` is the local name of an imported module: its import declares it.
     pub fn note_module(&self, mid: ModId, name: &str, span: Span) {
         if let Some(ItemRef::Module(_)) = self.lookup(mid, name) {
             if let Some(def) = self.lookup_span(mid, name) {
@@ -1078,7 +1077,6 @@ impl Globals {
         }
     }
 
-    /// `Name` or `module.Name` written at `span` in module `mid`.
     fn lookup_item(&self, mid: ModId, path: &[String], span: Span) -> Option<ItemRef> {
         let (item, def) = match path {
             [n] => (self.lookup(mid, n)?, self.lookup_span(mid, n)),

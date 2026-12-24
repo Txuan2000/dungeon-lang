@@ -110,7 +110,6 @@ pub struct CDep {
 }
 
 impl CDep {
-    /// `[permissions.<this>]` of the root project covers the script: the package for a package's c-dep (`<pkg>/<dep>`).
     pub fn grant(&self) -> &str {
         self.name.split('/').next().unwrap_or(&self.name)
     }
@@ -316,7 +315,6 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             ));
         }
     }
-    // With `[deps]`, a grant may name any package of the resolved graph: pkg.rs checks it.
     if let Some(n) = permissions
         .keys()
         .find(|k| !scripts.contains(&k.as_str()) && deps.is_empty())
@@ -886,7 +884,6 @@ pub struct Resolved {
     pub id: String,
 }
 
-/// Two packages may ship the same C archive: it is built once, so they must ask for the same build.
 fn is_duplicate<'a>(mut have: impl Iterator<Item = &'a CDep>, dep: &CDep) -> Result<bool, String> {
     let Some(same) = have.find(|d| d.same_archive(dep)) else {
         return Ok(false);
@@ -1020,7 +1017,6 @@ fn make_writable(file: &Path) -> std::io::Result<()> {
     fs::set_permissions(file, perm)
 }
 
-/// Fresh, writable recursive copy of `src` at `dst` (files and dirs only: archives never contain others).
 pub fn stage_tree(src: &Path, dst: &Path) -> Result<(), String> {
     fn copy(src: &Path, dst: &Path) -> std::io::Result<()> {
         fs::create_dir_all(dst)?;

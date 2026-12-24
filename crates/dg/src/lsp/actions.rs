@@ -93,8 +93,6 @@ fn convert(src: &str, d: &Diagnostic, rest: &str) -> Option<(String, Vec<TextEdi
     ))
 }
 
-/// Wrap the statement holding the diagnostic in `unsafe:`. Not `let`/`var`: the binding would leave
-/// scope, and taking the rest of the block along would make more code unsafe than needed.
 fn wrap_unsafe(src: &str, d: &Diagnostic) -> Option<(String, Vec<TextEdit>)> {
     let start = position_to_offset(src, Position::new(d.range.start.line, 0));
     let last = position_to_offset(src, Position::new(d.range.end.line, 0));

@@ -4583,7 +4583,6 @@ impl<'g> Cx<'g> {
         ret
     }
 
-    /// Parameters after the first `skip`, and result, of method `k` of a trait bound of generic `i`.
     fn bound_sig(
         &mut self,
         i: u32,
@@ -4617,7 +4616,6 @@ impl<'g> Cx<'g> {
         (ps, ret)
     }
 
-    /// `x.` with `x: T`: the methods of the traits in T's bounds.
     fn bound_members(&mut self, i: u32) -> Vec<PendingMember> {
         let g = self.g;
         let Some((_, bounds)) = g.fns[self.f].generics.get(i as usize) else {
@@ -5817,7 +5815,6 @@ fn identifier_span(src: &str, span: Span, name: &str) -> Span {
         .unwrap_or(span)
 }
 
-/// `instance`: the type arguments, and the generic names of the fn that calls it.
 pub(super) fn function_signature(
     g: &Globals,
     fd: &FnDef,

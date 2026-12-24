@@ -1,5 +1,3 @@
-//! Rename: symbols, trait methods with their implementations, the local name of an import, and a
-//! module together with its file. The renamed project is analysed again before anything is returned.
 use super::*;
 use lsp_types::{
     DocumentChangeOperation, DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier,
@@ -15,13 +13,10 @@ struct Edit {
 
 enum Target {
     Symbol(Occ),
-    /// `util` in `util.f()`: declared by this import of the file
     Local(Import),
-    /// the last segment of an import path: the module itself
     Module(Import),
 }
 
-/// Byte range of the last segment of the import's path.
 fn last_segment(src: &str, import: &Import) -> Option<(usize, usize)> {
     let (lo, hi) = (import.span.lo as usize, import.span.hi as usize);
     let end = lo + src.get(lo..hi)?.find(&import.path.join("."))? + import.path.join(".").len();
@@ -94,7 +89,6 @@ pub fn prepare_rename(
     Ok((range, src[lo..hi].to_string()))
 }
 
-/// The file of an imported module that belongs to this project.
 fn own_module(ctx: &Ctx, import: &Import) -> Result<PathBuf, String> {
     let full = import.path.join(".");
     if import.path[0] == "std" {
@@ -117,7 +111,6 @@ fn valid_ident(name: &str) -> bool {
     chars.next().is_some_and(|c| c == '_' || c.is_alphabetic()) && chars.all(is_word)
 }
 
-/// Edits that give the module imported by `import` the name `new` inside `file`.
 fn local_edits(
     index: &Index,
     file: &str,
@@ -251,7 +244,6 @@ pub fn rename(
     workspace_edit(ctx, &index, edits, moved)
 }
 
-/// Every declaration must be in a file of this project, not in a package.
 fn check_owned(ctx: &Ctx, uri: &Uri, src: &str, index: &Index, keys: &[Key]) -> Result<(), String> {
     let files = ctx.project_files(uri, src);
     let owned = |k: &Key| files.is_empty() || files.iter().any(|(p, _)| file_key(p) == k.0);
@@ -286,7 +278,6 @@ fn check_owned(ctx: &Ctx, uri: &Uri, src: &str, index: &Index, keys: &[Key]) -> 
     }
 }
 
-/// The text of every edited file after the edits.
 fn apply(index: &Index, edits: &[Edit]) -> HashMap<String, String> {
     let mut by_file: HashMap<&String, Vec<&Edit>> = HashMap::new();
     for e in edits {
@@ -394,12 +385,10 @@ fn workspace_edit(
     })
 }
 
-/// Is `new_name` already used where the symbol lives?
 fn taken(index: &Index, key: &Key, new_name: &str) -> Result<(), String> {
     let clash = |what: &str| Err(format!("tên `{new_name}` đã được dùng {what}"));
     match index.decls.get(key) {
         None => {
-            // local or parameter: any other name use inside the enclosing function
             let def_file = &key.0;
             let def_lo = key.1 as usize;
             let range = index

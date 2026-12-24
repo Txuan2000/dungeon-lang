@@ -60,7 +60,6 @@ pub fn run() -> ServerResult<()> {
 struct Session {
     documents: HashMap<Uri, String>,
     cache: nav::Cache,
-    /// The client applies a `WorkspaceEdit` that also renames a file.
     moves_files: bool,
 }
 
@@ -561,7 +560,6 @@ fn position_to_offset(src: &str, position: Position) -> usize {
     visible_end
 }
 
-/// Analyses `src` as the main file, which is file 0 of the spans.
 fn analyze(ctx: &nav::Ctx, uri: &Uri, src: &str) -> Option<dg_front::Analysis> {
     let mut source_map = SourceMap::default();
     let file = source_map.add(uri.as_str().to_string(), src.to_string());
@@ -579,7 +577,6 @@ fn analyze(ctx: &nav::Ctx, uri: &Uri, src: &str) -> Option<dg_front::Analysis> {
 
 const MAX_HINT: usize = 60;
 
-/// The inferred type after every name bound without one: `let x`, `for x in`, a pattern, a lambda parameter.
 fn inlay_hints(ctx: &nav::Ctx, src: &str, uri: &Uri, range: Range) -> Vec<lsp_types::InlayHint> {
     let Some(analysis) = analyze(ctx, uri, src) else {
         return vec![];
