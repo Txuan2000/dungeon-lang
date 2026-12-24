@@ -1208,7 +1208,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - Cùng mô hình với TCP: máy trạng thái TLS nằm trong C (`dg_tls_*`), vòng lặp nằm trong Dungeon. `dg_tls_handshake` /
   `read` / `write` trả 0, 10 (đợi đọc được), 11 (đợi ghi được) hoặc mã lỗi; `net.dg` `await dg_net_wait(fd, 0|1)` tương ứng,
   nên bắt tay, đọc, ghi đều nhường cho task khác (test chạy 6 client đồng thời trong một chương trình). Trạng thái TLS của một
-  stream nằm trong bảng của runtime theo số hiệu socket (tra tuyến tính; đủ cho ít stream, đổi sang map khi cần hàng trăm).
+  stream nằm trong bảng của runtime theo số hiệu socket (mảng, tra O(1)).
 - **Windows: Schannel (SSPI)**. `AcquireCredentialsHandleW` với `SCH_CREDENTIALS` (Windows 10 1809+, có TLS 1.3), tự rơi về
   `SCHANNEL_CRED` chỉ TLS 1.2 trên bản cũ hơn; tắt SSL2/3, TLS 1.0/1.1; `SCH_USE_STRONG_CRYPTO`; không dùng chứng chỉ máy khách
   mặc định. Bắt tay là vòng `InitializeSecurityContextW` (xử lý `SEC_I_CONTINUE_NEEDED`, `SEC_E_INCOMPLETE_MESSAGE`, dữ liệu

@@ -4277,20 +4277,25 @@ static int dg_tls_load(void) {
     return 1;
 }
 typedef struct { int64_t fd; void *ctx, *ssl; int hs, eof, server; unsigned char* pl; size_t pl_len, pl_off, pl_cap; } dg_tls;
-static dg_tls** dg_tls_tab; /* shortcut: linear lookup by fd, like the Windows side; use a map beyond hundreds of streams */
-static size_t dg_tls_ntab;
+static dg_tls** dg_tls_tab;
+static int64_t dg_tls_captab;
 static int64_t dg_tls_msg(dg_str* msg, const char* t) {
     dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
     return 6;
 }
 static dg_tls* dg_tls_find(int64_t fd) {
-    for (size_t i = 0; i < dg_tls_ntab; i++) if (dg_tls_tab[i]->fd == fd) return dg_tls_tab[i];
-    return NULL;
+    return fd >= 0 && fd < dg_tls_captab ? dg_tls_tab[fd] : NULL;
 }
 static void dg_tls_add(dg_tls* t) {
-    dg_tls_tab = (dg_tls**)realloc(dg_tls_tab, (dg_tls_ntab + 1) * sizeof *dg_tls_tab);
-    if (!dg_tls_tab) dg_panic_oom();
-    dg_tls_tab[dg_tls_ntab++] = t;
+    if (t->fd >= dg_tls_captab) {
+        int64_t cap = dg_tls_captab ? dg_tls_captab : 64;
+        while (cap <= t->fd) cap *= 2;
+        dg_tls_tab = (dg_tls**)realloc(dg_tls_tab, (size_t)cap * sizeof *dg_tls_tab);
+        if (!dg_tls_tab) dg_panic_oom();
+        memset(dg_tls_tab + dg_tls_captab, 0, (size_t)(cap - dg_tls_captab) * sizeof *dg_tls_tab);
+        dg_tls_captab = cap;
+    }
+    dg_tls_tab[t->fd] = t;
 }
 static void dg_tls_free(dg_tls* t) {
     if (t->ssl) dg_tlsa.ssl_free(t->ssl);
@@ -4316,6 +4321,7 @@ static int64_t dg_tls_status(dg_tls* t, int rc, dg_str* msg) {
     return dg_tls_msg(msg, b);
 }
 static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, dg_str* msg) {
+    if (fd < 0 || fd > 0x3fffffff || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     if (!dg_tls_load()) return dg_tls_msg(msg, "không nạp được OpenSSL (cần libssl/libcrypto 1.1+; trên Linux musl tĩnh dùng --target linux-x64-gnu)");
     if (name.len == 0 || name.len > 253 || memchr(name.ptr, 0, (size_t)name.len)) return dg_tls_msg(msg, "tên máy chủ TLS không hợp lệ");
     if (use_ca && (ca.len <= 0 || ca.len > 0x7fffffff)) return dg_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)");
@@ -4405,7 +4411,7 @@ static int64_t dg_tls_config(dg_str cert, dg_str key, int64_t* id, dg_str* msg) 
 }
 static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
     if (id < 0 || id >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
-    if (dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này đã dùng TLS");
+    if (fd < 0 || fd > 0x3fffffff || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
     if (!t) dg_panic_oom();
     t->fd = fd;
@@ -4501,8 +4507,7 @@ static void dg_tls_close(int64_t fd) {
     dg_tls* t = dg_tls_find(fd);
     if (t) {
         if (!t->hs) { dg_tlsa.err_clear(); dg_tlsa.shutdown(t->ssl); } /* best-effort close_notify, never blocks */
-        for (size_t i = 0; i < dg_tls_ntab; i++)
-            if (dg_tls_tab[i] == t) { dg_tls_tab[i] = dg_tls_tab[--dg_tls_ntab]; break; }
+        dg_tls_tab[fd] = NULL;
         dg_tls_free(t);
     }
     dg_net_close(fd);
@@ -4529,8 +4534,8 @@ typedef struct {
     unsigned char *in, *out, *pl; /* ciphertext received / ciphertext to send / plaintext not yet read */
     size_t in_len, in_cap, out_len, out_off, out_cap, pl_len, pl_off, pl_cap;
 } dg_tls;
-static dg_tls** dg_tls_tab; /* shortcut: linear lookup by fd; fine for the few TLS streams of one process, use a map beyond hundreds */
-static size_t dg_tls_ntab;
+static dg_tls** dg_tls_tab;
+static int64_t dg_tls_captab;
 /* secur32 / crypt32 are loaded on the first TLS use (LoadLibraryEx from System32 only), not linked: the C
    program has no dead-code elimination, so a link-time dependency would burden every `std.net` program. The
    header prototypes stay; each call below goes through a pointer of the same name prefixed `dg_f_`. */
@@ -4585,9 +4590,8 @@ static int64_t dg_tls_err(dg_str* msg, const char* fmt, unsigned long code) {
     return 6;
 }
 static dg_tls* dg_tls_find(int64_t fd) {
-    for (size_t i = 0; i < dg_tls_ntab; i++)
-        if (dg_tls_tab[i]->fd == fd) return dg_tls_tab[i];
-    return NULL;
+    dg_tls* t = fd >= 0 && (fd >> 2) < dg_tls_captab ? dg_tls_tab[fd >> 2] : NULL;
+    return t && t->fd == fd ? t : NULL;
 }
 static void dg_tls_grow(unsigned char** p, size_t* cap, size_t need) {
     if (*cap >= need) return;
@@ -4762,9 +4766,15 @@ static int64_t dg_tls_hs(dg_tls* t, dg_str* msg) {
     }
 }
 static void dg_tls_add(dg_tls* t) {
-    dg_tls_tab = (dg_tls**)realloc(dg_tls_tab, (dg_tls_ntab + 1) * sizeof *dg_tls_tab);
-    if (!dg_tls_tab) dg_panic_oom();
-    dg_tls_tab[dg_tls_ntab++] = t;
+    if ((t->fd >> 2) >= dg_tls_captab) {
+        int64_t cap = dg_tls_captab ? dg_tls_captab : 64;
+        while (cap <= (t->fd >> 2)) cap *= 2;
+        dg_tls_tab = (dg_tls**)realloc(dg_tls_tab, (size_t)cap * sizeof *dg_tls_tab);
+        if (!dg_tls_tab) dg_panic_oom();
+        memset(dg_tls_tab + dg_tls_captab, 0, (size_t)(cap - dg_tls_captab) * sizeof *dg_tls_tab);
+        dg_tls_captab = cap;
+    }
+    dg_tls_tab[(t->fd >> 2)] = t;
 }
 static void dg_tls_free(dg_tls* t) {
     if (t->has_ctx) DeleteSecurityContext(&t->ctx);
@@ -4775,10 +4785,6 @@ static void dg_tls_free(dg_tls* t) {
     free(t->out);
     free(t->pl);
     free(t);
-}
-static void dg_tls_forget(dg_tls* t) {
-    for (size_t i = 0; i < dg_tls_ntab; i++)
-        if (dg_tls_tab[i] == t) { dg_tls_tab[i] = dg_tls_tab[--dg_tls_ntab]; break; }
 }
 static const char* dg_tls_find_text(const char* p, const char* end, const char* what) {
     size_t n = strlen(what);
@@ -4917,7 +4923,7 @@ static int64_t dg_tls_config(dg_str cert, dg_str key, int64_t* id, dg_str* msg) 
 }
 static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
     if (id < 0 || id >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
-    if (dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này đã dùng TLS");
+    if (fd < 0 || fd > 0x3fffffff || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
     if (!t) dg_panic_oom();
     t->fd = fd;
@@ -4927,6 +4933,7 @@ static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
     return 0;
 }
 static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, dg_str* msg) {
+    if (fd < 0 || fd > 0x3fffffff || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     if (!dg_tls_load()) return dg_tls_msg(msg, "không nạp được secur32/crypt32 (Schannel)");
     if (name.len == 0 || name.len > 253 || memchr(name.ptr, 0, (size_t)name.len)) return dg_tls_msg(msg, "tên máy chủ TLS không hợp lệ");
     dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
@@ -5072,7 +5079,7 @@ static void dg_tls_close(int64_t fd) {
                 }
             }
         }
-        dg_tls_forget(t);
+        dg_tls_tab[fd >> 2] = NULL;
         dg_tls_free(t);
     }
     dg_net_close(fd);
