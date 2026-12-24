@@ -536,7 +536,7 @@ fn header(p: inout Parser) -> Result[int, Error]:
     for i in range(parts.len()):
         let last = i == parts.len() - 1
         let name = parts[i]
-        let taken = fail_at(p, from, f"`{name}` đã được định nghĩa")
+        let taken = f"`{name}` đã được định nghĩa"
         if not p.nodes[t].names.contains(name):
             var kind = Implied
             if last:
@@ -549,21 +549,21 @@ fn header(p: inout Parser) -> Result[int, Error]:
             match p.nodes[t].kind:
                 Tables =>
                     if last and not many:
-                        return Err(taken)
+                        return Err(fail_at(p, from, taken))
                     if not last:
                         t = p.nodes[t].items[p.nodes[t].items.len() - 1]
                 Implied =>
                     if last and many:
-                        return Err(taken)
+                        return Err(fail_at(p, from, taken))
                     if last:
                         p.nodes[t].kind = Header
                 Header =>
                     if last:
-                        return Err(taken)
+                        return Err(fail_at(p, from, taken))
                 Dotted =>
                     if last:
-                        return Err(taken)
-                _ => return Err(taken)
+                        return Err(fail_at(p, from, taken))
+                _ => return Err(fail_at(p, from, taken))
     if many:
         let id = add(p, Header, p.nodes[t].depth + 1)?
         p.nodes[t].items.push(id)
