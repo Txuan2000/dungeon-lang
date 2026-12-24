@@ -944,10 +944,26 @@ fn take_lock(lock: &Path) -> bool {
     stale && fs::remove_file(lock).is_ok() && create()
 }
 
+#[cfg(unix)]
+fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("không ghi được {}: {e}", dst.display());
+    if dst.exists() && !dst.is_file() {
+        return fs::copy(src, dst).map(|_| ()).map_err(failed);
+    }
+    let mut fresh = dst.as_os_str().to_owned();
+    fresh.push(format!(".{}.tmp", std::process::id()));
+    let moved = fs::copy(src, &fresh).and_then(|_| fs::rename(&fresh, dst));
+    if moved.is_err() {
+        let _ = fs::remove_file(&fresh);
+    }
+    moved.map_err(failed)
+}
+
 /// Copies a freshly linked exe to its final path. ERROR_SHARING_VIOLATION (32): another `dg run` of the
 /// same program may still be executing or scanning the previous exe at that path (two test processes
 /// building `build/windows-x64/<name>.exe` at once did exactly that), so wait for it like `own_link_pe`.
 /// ERROR_USER_MAPPED_FILE (1224): the previous exe is still running (its image is mapped); same wait.
+#[cfg(windows)]
 fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
     let mut tries = 0;
     loop {
@@ -2204,6 +2220,25 @@ fn replace_exe(exe: &Path, bin: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rebuilt_exe_is_a_new_file_and_the_old_one_keeps_its_bytes() {
+        let dir = std::env::temp_dir().join(format!("dg-copy-exe-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (src, dst) = (dir.join("src"), dir.join("dst"));
+        fs::write(&src, "one").unwrap();
+        copy_exe(&src, &dst).unwrap();
+        let mut running = fs::File::open(&dst).unwrap();
+        fs::write(&src, "two").unwrap();
+        copy_exe(&src, &dst).unwrap();
+        let mut old = String::new();
+        running.read_to_string(&mut old).unwrap();
+        assert_eq!(old, "one");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "two");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn tgz(entries: &[(&str, tar::EntryType)]) -> Vec<u8> {
         let gz = flate2::write::GzEncoder::new(vec![], Default::default());
