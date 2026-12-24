@@ -2648,7 +2648,8 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 };
                 let fp = self.fn_ptr(&ps, &r);
                 let s = self.fresh();
-                let call = format!("(({fp})({c}){acc}code)(({c}){acc}env, &{s})");
+                let site = self.bt_site();
+                let call = format!("({site}(({fp})({c}){acc}code)(({c}){acc}env, &{s}))");
                 let _ = write!(pre, "dg_scope {s} = {{0}}; ");
                 if matches!(*r, Ty::Unit | Ty::Never) {
                     let _ = write!(pre, "{call}; dg_scope_end(&{s}); ");
@@ -2820,15 +2821,11 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 v(self, 0)
             ),
             JobCount => format!("dg_job_count({}, {})", v(self, 0), v(self, 1)),
-            TaskWait => format!("({}dg_task_wait({}))", self.bt_site(), v(self, 0)),
+            TaskWait => format!("dg_task_wait({}, {})", v(self, 0), self.loc),
             TaskYield => "dg_task_wake(dg_cur_task)".to_string(),
             Cancelled => "dg_task_cancelled()".to_string(),
             GroupNew => "((dg_scope*)dg_group_new())".to_string(),
-            GroupWait => format!(
-                "({}dg_group_wait((dg_group*){}))",
-                self.bt_site(),
-                v(self, 0)
-            ),
+            GroupWait => format!("dg_group_wait((dg_group*){}, {})", v(self, 0), self.loc),
             GroupEnd => format!("dg_group_end((dg_group*){})", v(self, 0)),
             RunLoop => format!("dg_run_loop({})", v(self, 0)),
             PtrIsNull => format!("({} == NULL)", v(self, 0)),

@@ -127,11 +127,17 @@ t_panic() {
     run_dg run "$file" >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.e" >"$CASE.err"
-    if [ "$status" -eq 101 ] && grep -Fq "$expected" "$CASE.err"; then
-        pass "$file"
-    else
+    if [ "$status" -ne 101 ] || ! grep -Fq "$expected" "$CASE.err"; then
         fail "$file (exit $status)"
         cat "$CASE.err"
+    elif grep -E '^  (trong|gọi từ|tạo từ|đợi bởi) ' "$CASE.err" | grep -qvE '\([^()]+:[0-9]+\)$'; then
+        fail "$file (backtrace thiếu số dòng)"
+        cat "$CASE.err"
+    elif [[ "$file" != *stack_overflow* ]] && ! grep -Eq '^  tại .+:[0-9]+:[0-9]+$' "$CASE.err"; then
+        fail "$file (panic thiếu vị trí)"
+        cat "$CASE.err"
+    else
+        pass "$file"
     fi
 }
 

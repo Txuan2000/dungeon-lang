@@ -156,7 +156,7 @@ fn panic_in_spawned_thread() {
     check(
         "bt_thread",
         "import std.thread\n\nfn work(n: int) -> int:\n    return 10 / n\n\nfn main():\n    thread.scope(fn(s):\n        s.spawn(fn():\n            print(work(0))\n        )\n    )\n",
-        "panic: chia cho 0\n  tại bt_thread.dg:4:12\n  trong work (bt_thread.dg:4)\n  gọi từ main.lambda0.lambda0 (bt_thread.dg:9)\n  tạo từ main.lambda0 (bt_thread.dg:8)\n  gọi từ main\n",
+        "panic: chia cho 0\n  tại bt_thread.dg:4:12\n  trong work (bt_thread.dg:4)\n  gọi từ main.lambda0.lambda0 (bt_thread.dg:9)\n  tạo từ main.lambda0 (bt_thread.dg:8)\n  gọi từ main (bt_thread.dg:7)\n",
         false,
     );
 }

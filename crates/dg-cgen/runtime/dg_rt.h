@@ -1702,7 +1702,7 @@ typedef struct dg_task {
     struct dg_group* groups;
     dg_chan* waiting;      /* future this task is suspended on */
     const char* bt_fn;
-    const char* bt_site;
+    const char* at;
 } dg_task;
 typedef struct dg_group {
     int64_t pending;
@@ -2101,13 +2101,11 @@ static void dg_task_spawn(dg_clo* c, bool (*poll)(dg_clo*)) {
     if (dg_suspended) dg_suspended->aprev = t;
     dg_suspended = t;
 }
-static void dg_bt_suspend(dg_task* t) {
+static void dg_task_suspend(dg_task* t, const char* at) {
+    if (!t) return;
+    t->at = at;
 #ifdef DG_BT
-    if (t && dg_bt_n > 0) t->bt_fn = DG_BT_E(dg_bt_n - 1).fn;
-    if (t) t->bt_site = dg_bt_site_v;
-    dg_bt_site_v = NULL;
-#else
-    (void)t;
+    if (dg_bt_n > 0) t->bt_fn = DG_BT_E(dg_bt_n - 1).fn;
 #endif
 }
 #ifdef DG_BT
@@ -2123,22 +2121,22 @@ static void dg_bt_waiters(char* b, size_t cap, size_t* n, int64_t lines) {
         if (!up || !up->bt_fn) return;
         dg_bt_cats(b, cap, n, "  đợi bởi ");
         dg_bt_cats(b, cap, n, up->bt_fn);
-        dg_bt_cat_loc(b, cap, n, up->bt_site);
+        dg_bt_cat_loc(b, cap, n, up->at);
         dg_bt_cats(b, cap, n, "\n");
         t = up;
     }
 }
 #endif
-static void dg_task_wait(dg_chan* c) {
-    dg_bt_suspend(dg_cur_task);
+static void dg_task_wait(dg_chan* c, const char* at) {
+    dg_task_suspend(dg_cur_task, at);
     dg_lock(&c->m);
     if (c->len > 0) dg_task_wake(dg_cur_task);
     else if (c->senders == 0) {
         dg_unlock(&c->m);
-        dg_panic_cstr("kênh đã đóng: mọi Sender đã bị hủy");
+        dg_panic_cstr_at(at, "kênh đã đóng: mọi Sender đã bị hủy");
     } else if (c->waiter && c->waiter != dg_cur_task) {
         dg_unlock(&c->m);
-        dg_panic_cstr("hai task cùng đợi một kênh: mỗi kênh chỉ có một task đợi tại một thời điểm");
+        dg_panic_cstr_at(at, "hai task cùng đợi một kênh: mỗi kênh chỉ có một task đợi tại một thời điểm");
     } else c->waiter = dg_cur_task;
     dg_cur_task->waiting = c;
     dg_unlock(&c->m);
@@ -2167,8 +2165,8 @@ static dg_chan* dg_group_add(dg_group* g, dg_chan* c) {
     dg_unlock(&c->m);
     return c;
 }
-static bool dg_group_wait(dg_group* g) {
-    dg_bt_suspend(dg_cur_task);
+static bool dg_group_wait(dg_group* g, const char* at) {
+    dg_task_suspend(dg_cur_task, at);
     if (g->pending == 0) return true;
     g->waiter = dg_cur_task;
     return false;
@@ -2411,7 +2409,7 @@ static void dg_run_loop(dg_chan* rx) {
 #else
         int64_t nw = 0;
 #endif
-        if (dg_ntimers == 0 && nw == 0 && ext == 2) dg_panic_cstr("bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
+        if (dg_ntimers == 0 && nw == 0 && ext == 2) dg_panic_cstr_at(rx->task ? ((dg_task*)rx->task)->at : NULL, "bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
         int64_t now = dg_now_ms();
         int64_t wait = dg_ntimers > 0 ? (dg_timers[0].at > now ? dg_timers[0].at - now : 0) : -1;
 #ifdef DG_NET

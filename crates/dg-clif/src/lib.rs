@@ -938,10 +938,7 @@ impl Fx<'_, '_> {
                 };
                 if matches!(
                     b,
-                    Builtin::ScopeSpawn
-                        | Builtin::JobStart
-                        | Builtin::TaskWait
-                        | Builtin::GroupWait
+                    Builtin::ThreadScope | Builtin::ScopeSpawn | Builtin::JobStart
                 ) {
                     self.bt_site()?;
                 }

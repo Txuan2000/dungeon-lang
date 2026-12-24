@@ -69,6 +69,7 @@
 - `std.toml`: thời gian đọc file nhiều bảng tăng tuyến tính (20.000 bảng `[[a]]`: 2,4 giây còn 0,05 giây).
 - `match`: gõ sai tên variant (`Bussy` thay cho `Busy`) hoặc quên ngoặc (`Some =>`) là lỗi biên dịch; trước đây nó thành một biến khớp với mọi giá trị.
 - Đích JS: `net.listen` và UDP không còn dùng `process.binding` (API Node đã ngừng khuyến khích).
+- `await` trên kênh đã đóng và bế tắc của executor in vị trí của `await` (cả bản release); mọi khung backtrace, kể cả `thread.scope`, có số dòng. `tests/run_all.sh` kiểm luật này.
 - Fuzz thêm bộ `parsers`: HTTP, URL, WebSocket, TOML, JSON, regex, gzip, chứng chỉ, đường dẫn.
 - TLS trên Windows: máy chủ (và máy khách trình chứng chỉ) gửi đủ chứng chỉ trung gian trong `cert_pem`, trước đây chỉ gửi khi máy đã cài sẵn.
 - `std.net` (Windows, Linux, macOS): dùng hoặc đóng lại một socket đã `close` trả `Err(Closed)`; trước đây có thể ghi vào, hoặc ngắt, kết nối của người khác khi hệ điều hành cấp lại cùng số hiệu.
