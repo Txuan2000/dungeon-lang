@@ -667,11 +667,9 @@ function x_dng_fs_read_bytes(path, out, err) {
   try { out.o[out.k] = Array.from(fsm().readFileSync(path)); } catch (e) { return fs_fail(err, path, e); }
   return 0n;
 }
-function x_dng_bin_text(buf, from, to, out) {
-  const b = buf;
-  if (from < 0n || to < from || to > BigInt(b.length)) return 0n;
+function x_dng_bin_text(buf, out) {
   try {
-    out.o[out.k] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(b.slice(Number(from), Number(to))));
+    out.o[out.k] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(buf.o[buf.k]));
     return 1n;
   } catch (e) { return 0n; }
 }
@@ -1070,6 +1068,10 @@ function net_end(o) {
   o.closed = true;
   if (o.kind !== "s") { o.h.close(); } else { o.sock.end(() => o.sock.destroy()); o.sock.resume(); }
   net_poke(o);
+}
+function x_dng_net_finish(fd) {
+  const o = NET.h.get(Number(fd));
+  if (o && !o.closed) o.sock.end();
 }
 function x_dng_net_close(fd) {
   const o = NET.h.get(Number(fd));

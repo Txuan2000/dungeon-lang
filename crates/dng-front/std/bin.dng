@@ -1,15 +1,18 @@
 ## Ghi/đọc số dạng nhị phân trên list[u8] (little-endian `_le`, big-endian `_be`).
 
 @extern("dng_bin_text")
-fn text_raw(buf: list[u8], from: int, to: int, out: inout str) -> int
+fn text_raw(buf: inout list[u8], out: inout str) -> int
 
 @extern("dng_bin_set")
 fn set_raw(buf: inout list[u8], s: str)
 
 ## Các byte `[from, to)` của `buf` dưới dạng chữ; `None` khi ngoài phạm vi hoặc không phải UTF-8.
 fn to_text(buf: list[u8], from: int, to: int) -> Option[str]:
+    if from < 0 or to < from or to > buf.len():
+        return None
+    var part = buf.slice(from, to)
     var out = ""
-    if text_raw(buf, from, to, out) == 0:
+    if text_raw(part, out) == 0:
         return None
     return Some(out)
 

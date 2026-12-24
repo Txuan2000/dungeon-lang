@@ -84,6 +84,9 @@ fn udp_recv_raw(fd: int, max: int, out: inout list[u8], sender: inout str, msg: 
 @extern("dng_net_udp_send")
 fn udp_send_raw(fd: int, id: int, data: inout list[u8], msg: inout str) -> int
 
+@extern("dng_net_finish")
+fn finish_raw(fd: int)
+
 @extern("dng_net_close")
 fn close_raw(fd: int)
 
@@ -527,6 +530,10 @@ impl Listener:
         close_raw(self.fd)
 
 impl Stream:
+    ## Báo hết dữ liệu gửi (bên kia đọc tới cuối luồng) nhưng vẫn đọc tiếp được.
+    fn finish(self):
+        finish_raw(self.fd)
+
     ## Phía máy chủ: bắt tay TLS trên kết nối vừa `accept`. Từ đây chỉ dùng `TlsStream` trả về; bắt tay hỏng thì kết nối đã bị đóng.
     fn tls_accept(self, config: TlsConfig) -> task.Task[Result[TlsStream, Error]]:
         return tls_accept_fd(self.fd, config.id, never())

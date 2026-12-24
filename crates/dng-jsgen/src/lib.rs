@@ -37,6 +37,7 @@ const JS_EXTERNS: &[&str] = &[
     "dng_net_read",
     "dng_net_write",
     "dng_net_close",
+    "dng_net_finish",
     "dng_net_wait",
     "dng_net_deadline",
     "dng_net_read_bytes",

@@ -2207,12 +2207,11 @@ static void dng_u8s_set(void* list, const char* b, int64_t n) {
     if (n > 0) memcpy(l->data, b, (size_t)n);
     l->len = n;
 }
-static int64_t dng_bin_text(const void* list, int64_t a, int64_t b, dng_str* out) {
+static int64_t dng_bin_text(void* list, dng_str* out) {
     const dng_u8s* l = (const dng_u8s*)list;
-    if (a < 0 || b < a || b > l->len) return 0;
-    if (b > a && !dng_utf8_valid(l->data + a, b - a)) return 0;
+    if (l->len > 0 && !dng_utf8_valid(l->data, l->len)) return 0;
     dng_sb sb = { NULL, 0, 0 };
-    if (b > a) dng_sb_lit(&sb, (const char*)l->data + a, b - a);
+    if (l->len > 0) dng_sb_lit(&sb, (const char*)l->data, l->len);
     dng_set_owned(out, &sb);
     return 1;
 }
@@ -3003,6 +3002,7 @@ static int64_t dng_net_udp_send(int64_t fd, int64_t id, void* d, dng_str* msg) {
 static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* o, dng_str* msg) { (void)fd; (void)max; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_write(int64_t fd, dng_str d, int64_t off, int64_t* n, dng_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static void dng_net_close(int64_t fd) { (void)fd; }
+static void dng_net_finish(int64_t fd) { (void)fd; }
 static dng_chan* dng_net_done(void) {
     dng_chan* c = dng_chan_new(8, NULL);
     dng_chan* tx = c;
@@ -3642,6 +3642,9 @@ static int64_t dng_net_udp_send(int64_t fd, int64_t id, void* data, dng_str* msg
         }
     dng_net_text(msg, "không phân giải được địa chỉ");
     return 5;
+}
+static void dng_net_finish(int64_t fd) {
+    if (fd >= 0) shutdown((dng_sock)fd, 1);
 }
 static void dng_net_close(int64_t fd) {
     if (fd < 0) return;

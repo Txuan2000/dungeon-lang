@@ -1,0 +1,42 @@
+gốc => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 5|Connection: close||gốc|
+param => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 5|Connection: close||u=a/b|
+param giữa => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 7|Connection: close||sửa=7|
+param rỗng => HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 14|Connection: close||404 Not Found||
+wildcard => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 11|Connection: close||tệp=a/b c|
+query => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 21|Connection: close||[a=1][b=x y!][c=][=d]|
+404 => HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 14|Connection: close||404 Not Found||
+405 => HTTP/1.1 405 Method Not Allowed|Content-Type: text/plain; charset=utf-8|Allow: POST, OPTIONS|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 23|Connection: close||405 Method Not Allowed||
+options => HTTP/1.1 204 No Content|Allow: GET, HEAD, OPTIONS|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Connection: close|||
+head => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 5|Connection: close|||
+chặn => HTTP/1.1 401 Unauthorized|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 19|Connection: close||cần đăng nhập|
+cho qua => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 9|Connection: close||bí mật|
+header độc => HTTP/1.1 500 Internal Server Error|Content-Type: text/plain; charset=utf-8|Content-Length: 26|Connection: close||500 Internal Server Error||
+json => HTTP/1.1 201 Created|Content-Type: application/json|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 13|Connection: close||{"chao":"An"}|
+json hỏng => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 65|Connection: close||JSON lỗi ở dòng 1, cột 2: mong đợi khóa dạng chuỗi|
+chunked => HTTP/1.1 200 OK|Content-Type: application/octet-stream|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 14|Connection: close||abcd0123456789|
+hai request => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 3|Connection: keep-alive||u=1HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 8|Connection: close||chậm 2|
+http 1.0 => HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|X-Thu-Tu: trong|X-Thu-Tu: ngoài|Content-Length: 5|Connection: close||gốc|
+body lớn => HTTP/1.1 413 Content Too Large|Content-Type: text/plain; charset=utf-8|Content-Length: 22|Connection: close||413 Content Too Large||
+chunk lớn => HTTP/1.1 413 Content Too Large|Content-Type: text/plain; charset=utf-8|Content-Length: 22|Connection: close||413 Content Too Large||
+header lớn => HTTP/1.1 431 Request Header Fields Too Large|Content-Type: text/plain; charset=utf-8|Content-Length: 36|Connection: close||431 Request Header Fields Too Large||
+CL và TE => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+hai CL => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+CL có dấu => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+TE lạ => HTTP/1.1 501 Not Implemented|Content-Type: text/plain; charset=utf-8|Content-Length: 20|Connection: close||501 Not Implemented||
+chunk sai => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+cách trước hai chấm => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+dòng nối => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+LF trần => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+thiếu host => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+hai host => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+phiên bản => HTTP/1.1 505 HTTP Version Not Supported|Content-Type: text/plain; charset=utf-8|Content-Length: 31|Connection: close||505 HTTP Version Not Supported||
+không phải HTTP => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+phần trăm sai => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+byte 0 => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+không UTF-8 => HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 16|Connection: close||400 Bad Request||
+expect => HTTP/1.1 100 Continue||HTTP/1.1 408 Request Timeout|Content-Type: text/plain; charset=utf-8|Content-Length: 20|Connection: close||408 Request Timeout||
+header chậm => HTTP/1.1 408 Request Timeout|Content-Type: text/plain; charset=utf-8|Content-Length: 20|Connection: close||408 Request Timeout||
+body chậm => HTTP/1.1 408 Request Timeout|Content-Type: text/plain; charset=utf-8|Content-Length: 20|Connection: close||408 Request Timeout||
+để không => |
+đồng thời: 50
+đóng: kết nối đã đóng

@@ -1,0 +1,77 @@
+import std.bin
+import std.fs
+import std.http
+import std.net
+
+async fn raw(addr: str, target: str, extra: str) -> str:
+    var got: list[u8] = []
+    match await net.connect(addr):
+        Err(e) => return e.text()
+        Ok(c) =>
+            let w = await c.write(f"GET {target} HTTP/1.1\r\nHost: x\r\n{extra}Connection: close\r\n\r\n")
+            while true:
+                match await c.read_bytes_timeout(65536, 5000):
+                    Ok(b) =>
+                        if b.is_empty():
+                            break
+                        got.extend(b)
+                    Err(_) => break
+            c.close()
+    var cut = 0
+    while cut + 3 < got.len() and not (got[cut] == 13 and got[cut + 1] == 10 and got[cut + 2] == 13):
+        cut += 1
+    match bin.to_text(got, 0, cut):
+        None => return "?"
+        Some(h) => return f"{h}\r\n#{got.len() - cut - 4}"
+
+fn pick(reply: str, name: str) -> str:
+    for line in reply.split("\r\n"):
+        match line.strip_prefix(name + ": "):
+            Some(v) => return v
+            None => continue
+    return "-"
+
+async fn main():
+    let root = "_a60_http_files"
+    let r1 = fs.create_dir_all(root + "/web/css")
+    let r2 = fs.create_dir_all(root + "/web/.git")
+    let r3 = fs.write_text(root + "/web/index.html", "<h1>Chào</h1>")
+    let r4 = fs.write_text(root + "/web/css/a b.css", "p{}")
+    let r5 = fs.write_text(root + "/web/.git/config", "bí mật")
+    let r6 = fs.write_text(root + "/mat.txt", "bí mật")
+    match fs.stat(root + "/web/index.html"):
+        Ok(s) => print("stat", s.size, s.modified_ms > 1700000000000)
+        Err(_) => print("stat lỗi")
+    match fs.stat(root):
+        Ok(_) => print("stat thư mục: ok")
+        Err(_) => print("stat thư mục: lỗi")
+    match fs.read_bytes(root + "/web/css/a b.css"):
+        Ok(b) => print(b)
+        Err(_) => print("đọc lỗi")
+    var app = http.app()
+    app.files("/lau/", root + "/web", 60)
+    app.files("/", root + "/web", 0)
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(srv) =>
+            let addr = srv.local_addr()
+            let running = srv.run(app)
+            let targets = [
+                "/", "/index.html", "/css/a%20b.css", "/css", "/khong.txt", "/css/",
+                "/../mat.txt", "/%2e%2e/mat.txt", "/..%2fmat.txt", "/css/..%5c..%5cmat.txt", "/css/../../mat.txt",
+                "/.git/config", "/index.html.", "/index.html%20", "/index.html::$DATA", "/C:%5cWindows%5cwin.ini",
+                "//mat.txt", "/NUL", "/con.txt", "/COM1", "/./index.html",
+            ]
+            for t in targets:
+                let a = addr
+                let target = t
+                let got = await raw(a, target, "")
+                print(t, "=>", got.split("\r\n")[0], pick(got, "Content-Type"), pick(got, "Location"), got.split("#")[1])
+            let a1 = addr
+            let first = await raw(a1, "/lau/index.html", "")
+            let a2 = addr
+            let again = await raw(a2, "/lau/index.html", "If-None-Match: " + pick(first, "ETag") + "\r\n")
+            print(pick(first, "Cache-Control"), again.split("\r\n")[0], pick(again, "Content-Length"))
+            srv.close()
+    for p in ["/web/css/a b.css", "/web/css", "/web/.git/config", "/web/.git", "/web/index.html", "/web", "/mat.txt", ""]:
+        let gone = fs.remove(root + p)

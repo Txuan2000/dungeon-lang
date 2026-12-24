@@ -695,6 +695,9 @@ impl Wire:
 ## @internal
 async fn refuse(io: Wire, status: int, ms: int):
     let sent = await io.write(write_response(status_page(status), false, false), ms)
+    match io:
+        Tcp(s) => s.finish()
+        Tls(_) => pass
     let until = time.now_ms() + 1000
     var left = 64
     while left > 0:
@@ -785,6 +788,9 @@ async fn talk(app: App, opt: Options, io: Wire):
                 if state != 1:
                     await refuse(io, state, opt.write_ms)
                     return
+                if chunks.pos > 0:
+                    buf = buf.slice(chunks.pos, buf.len())
+                    chunks.pos = 0
             match await io.read(65536, until - time.now_ms()):
                 Ok(b) =>
                     if b.is_empty():

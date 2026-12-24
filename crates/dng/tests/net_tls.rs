@@ -363,6 +363,65 @@ fn round_trip_large_payload() {
     }
 }
 
+const HTTPS: &str = r#"
+import std.fs
+import std.http
+import std.net
+
+fn file(p: str) -> str:
+    match fs.read_text(p):
+        Ok(s) => return s
+        Err(_) => return ""
+
+async fn get(addr: str, ca: str, req: str) -> str:
+    var got = ""
+    match await net.tls_connect_ca(addr, "localhost", ca):
+        Err(e) => return e.text()
+        Ok(c) =>
+            let w = await c.write(req)
+            while true:
+                match await c.read(65536):
+                    Ok(t) =>
+                        if t == "":
+                            break
+                        got += t
+                    Err(e) => return e.text()
+            c.close()
+    match got.find("\r\n\r\n"):
+        Some(i) => return f"{got.split("\r\n")[0]} {got.len() - i - 4}"
+        None => return got
+
+async fn main():
+    var app = http.app()
+    app.get("/", fn(r): http.text(200, "xin chào! ".repeat(18181) + "123456789"))
+    match net.tls_config(file("cert.pem"), file("key.pem")):
+        Err(e) => print(e.text())
+        Ok(cfg) =>
+            var opt = http.options()
+            opt.tls = Some(cfg)
+            opt.head_ms = 1000
+            match http.bind("127.0.0.1:0", opt):
+                Err(e) => print(e.text())
+                Ok(srv) =>
+                    let addr = srv.local_addr()
+                    let running = srv.run(app)
+                    let a1 = addr
+                    print(await get(a1, file("ca.pem"), "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+                    let a2 = addr
+                    print(await get(a2, file("ca.pem"), "GET / HTTP/1.1\r\n\r\n"))
+                    match await net.connect(addr):
+                        Err(e) => print(e.text())
+                        Ok(c) =>
+                            let w = await c.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                            while true:
+                                match await c.read_bytes(4096):
+                                    Ok(b) =>
+                                        if b.is_empty():
+                                            break
+                                    Err(_) => break
+                            print("http thường: đóng")
+"#;
+
 #[test]
 fn server_side_handshake_and_echo() {
     if !zig_installed() {
@@ -383,6 +442,7 @@ fn server_side_handshake_and_echo() {
         let other = KeyPair::generate_for(alg).unwrap();
         std::fs::write(dir.join("other_key.pem"), other.serialize_pem()).unwrap();
         std::fs::write(dir.join("srv.dng"), format!("{COMMON}{SERVER}")).unwrap();
+        std::fs::write(dir.join("web.dng"), HTTPS).unwrap();
         for (release, backend, js) in configs() {
             let exe = build(&dir, "srv", release, backend, js);
             let out = run(&dir, &exe, js);
@@ -399,6 +459,12 @@ fn server_side_handshake_and_echo() {
                     "{release} {backend:?} js={js}: missing {want:?} in\n{out}"
                 );
             }
+            let exe = build(&dir, "web", release, backend, js);
+            let out = run(&dir, &exe, js);
+            assert_eq!(
+                out, "HTTP/1.1 200 OK 200000\nHTTP/1.1 400 Bad Request 16\nhttp thường: đóng\n",
+                "{release} {backend:?} js={js}"
+            );
         }
     }
 }
