@@ -1,0 +1,17 @@
+không qua mạng: 426
+/phong/7  => HTTP/1.1 101 Switching Protocols true
+/phong/7 Origin: http://game.vn => HTTP/1.1 101 Switching Protocols true
+/phong/7 Origin: http://xau.vn => HTTP/1.1 403 Forbidden false
+/khong  => HTTP/1.1 404 Not Found false
+1: dội xin chào
+10: 
+2: 300 byte
+1: mọi người ơi | 1: mọi người ơi
+đóng 3001
+hết
+mã lệnh sai: đóng 1002
+ngắt khách đọc chậm: true false
+server dừng: đóng 1001
+đợi khách trả lời rồi dừng ngay: true
+kết nối đã đóng
+handler đã trả về: 6

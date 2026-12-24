@@ -1,0 +1,7 @@
+# expect-panic: Rc đang được cập nhật
+fn main():
+    let c = rc([1])
+    c.update(fn(v: inout list[int]):
+        let old = c.replace([2])
+        v.push(old.len())
+    )

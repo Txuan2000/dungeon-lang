@@ -1,0 +1,23 @@
+struct Box:
+    name: str
+    items: list[int]
+
+fn main():
+    let c = rc([1, 2, 3])
+    let same = c
+    let old = c.replace([9])
+    print(old, same.get())
+    let next = [7, 7]
+    print(c.replace(next), c.get())
+    let b = rc(Box(name="a", items=[1]))
+    let was = b.replace(Box(name="b", items=[]))
+    print(was.name, was.items, b.get().name)
+    let s = arc("x")
+    print(s.replace("y"), s.get())
+    let o: Rc[Option[str]] = rc(Some("giữ"))
+    match o.replace(None):
+        Some(v) => print(v)
+        None => print("trống")
+    print(o.get())
+    c.replace([])
+    print(c.get())

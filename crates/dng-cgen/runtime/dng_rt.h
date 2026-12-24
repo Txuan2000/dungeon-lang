@@ -399,6 +399,15 @@ static void* dng_grow(void* data, int64_t* cap, size_t elsz) {
     return dng_realloc(data, (size_t)nc * elsz);
 }
 
+static void* dng_reserve(void* data, int64_t* cap, int64_t len, int64_t more, size_t elsz) {
+    int64_t max = (int64_t)((uint64_t)PTRDIFF_MAX / (elsz ? elsz : 1));
+    if (more > max - len) dng_panic_oom();
+    int64_t nc = *cap > max / 2 ? max : *cap * 2;
+    if (nc < len + more) nc = len + more;
+    *cap = nc;
+    return dng_realloc(data, (size_t)nc * elsz);
+}
+
 /* ---------------------------------------------------------------- str */
 
 typedef struct dng_str { const char* ptr; int64_t len; int64_t* rc; } dng_str;
@@ -3201,6 +3210,7 @@ static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* o, dng_str* msg) {
 static int64_t dng_net_write(int64_t fd, dng_str d, int64_t off, int64_t* n, dng_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static void dng_net_close(int64_t fd) { (void)fd; }
 static void dng_net_finish(int64_t fd) { (void)fd; }
+static void dng_net_abort(int64_t fd) { (void)fd; }
 static dng_chan* dng_net_done(void) {
     dng_chan* c = dng_chan_new(8, NULL);
     dng_chan* tx = c;
@@ -3861,6 +3871,13 @@ static int64_t dng_net_udp_send(int64_t fd, int64_t id, void* data, dng_str* msg
         }
     dng_net_text(msg, "không phân giải được địa chỉ");
     return 5;
+}
+static void dng_net_abort(int64_t fd) {
+    if (fd < 0) return;
+    shutdown((dng_sock)fd, 2);
+#ifdef _WIN32
+    CancelIoEx(dng_net_base((dng_sock)fd), NULL);
+#endif
 }
 static void dng_net_finish(int64_t fd) {
     if (fd >= 0) shutdown((dng_sock)fd, 1);

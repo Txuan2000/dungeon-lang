@@ -1,0 +1,38 @@
+struct Item:
+    name: str
+    tags: list[int]
+
+fn add(xs: inout list[int], more: list[int]):
+    xs.extend(more)
+    xs.extend(more.slice(0, 1))
+
+fn main():
+    var a: list[int] = []
+    a.extend([])
+    add(a, [1, 2, 3])
+    print(a)
+    let b = [10, 20]
+    a.extend(b)
+    print(a, b)
+    var names = ["x"]
+    let more = ["y".repeat(3), "z"]
+    names.extend(more)
+    print(names, more)
+    var items: list[Item] = []
+    let first = [Item(name="một", tags=[1]), Item(name="hai", tags=[2, 2])]
+    items.extend(first)
+    items.extend(first)
+    items[0].tags.push(9)
+    print(items.len(), items[0].tags, items[2].tags, first[0].tags)
+    var grid = [[1], [2]]
+    let row = grid[1]
+    grid[0].extend(row)
+    grid[0].extend(row)
+    print(grid)
+    var bytes: list[u8] = []
+    for i in range(20):
+        bytes.extend([i.to_u8(), 255])
+    print(bytes.len(), bytes[38], bytes[39])
+    let shared = rc([1])
+    shared.update(fn(v: inout list[int]): v.extend([2, 3]))
+    print(shared.get())

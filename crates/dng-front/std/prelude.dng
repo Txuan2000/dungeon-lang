@@ -239,11 +239,6 @@ fn __list_contains[T: Eq](xs: list[T], x: T) -> bool:
             return true
     return false
 
-## Thêm mọi phần tử của `other` vào cuối `xs`; cần `inout`.
-fn __list_extend[T](xs: inout list[T], other: list[T]):
-    for x in other:
-        xs.push(x)
-
 ## List mới gồm `f(x)` cho từng phần tử.
 fn __list_map[T, U](xs: list[T], f: fn(T) -> U) -> list[U]:
     var ys: list[U] = []

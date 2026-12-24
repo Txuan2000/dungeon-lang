@@ -25,6 +25,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("task", include_str!("../../dng-front/std/task.dng")),
     ("net", include_str!("../../dng-front/std/net.dng")),
     ("http", include_str!("../../dng-front/std/http.dng")),
+    ("ws", include_str!("../../dng-front/std/ws.dng")),
     ("bin", include_str!("../../dng-front/std/bin.dng")),
 ];
 

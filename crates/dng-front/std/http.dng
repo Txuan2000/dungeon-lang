@@ -10,7 +10,7 @@
 ##
 ## Mỗi kết nối là một task trên cùng một thread. Handler chạy lâu (tính toán, gọi C, đọc file lớn) giữ mọi kết nối khác lại.
 ## Dữ liệu dùng chung giữa các request đặt trong `Rc[T]` mà handler bắt. Handler panic thì cả tiến trình dừng.
-## Giới hạn mặc định nằm trong `http.options()`. Chưa có: HTTP/2, WebSocket, nén, `Range`, trả dữ liệu theo dòng.
+## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Chưa có: HTTP/2, nén, `Range`, trả dữ liệu theo dòng.
 
 import std.bin
 import std.fs
@@ -19,6 +19,7 @@ import std.net
 import std.os
 import std.task
 import std.time
+import std.ws
 
 ## Một request đã đọc xong cả body.
 struct Request:
@@ -55,6 +56,7 @@ enum Handler:
     Plain(fn(Request) -> Response)
     Later(fn(Request) -> task.Task[Response])
     Files(str, int)
+    Upgrade(ws.Options, fn(ws.Socket, Request) -> task.Task[()])
 
 ## @internal
 struct Route:
@@ -98,11 +100,8 @@ struct Live:
     open: Rc[int]
     idle: Rc[int]
     closing: Rc[bool]
-
-## @internal
-enum Wire:
-    Tcp(net.Stream)
-    Tls(net.TlsStream)
+    sockets: Rc[dict[int, ws.Socket]]
+    next: Rc[int]
 
 ## @internal
 struct Head:
@@ -163,6 +162,10 @@ impl App:
         let base = prefix if prefix.ends_with("/") else prefix + "/"
         self.routes.push(route("GET", base + "*file", Files(dir, max_age)))
 
+    ## Nhận WebSocket tại `pattern`: sau khi bắt tay, `run` được gọi với socket và request mở đầu; `run` trả về thì kết nối đóng. Các hàm `before` chạy trước (nơi kiểm đăng nhập), và nguồn (`Origin`) lạ bị từ chối theo `opt.origins`.
+    fn ws(inout self, pattern: str, opt: ws.Options, run: owned fn(ws.Socket, Request) -> task.Task[()]):
+        self.routes.push(route("GET", pattern, Upgrade(opt, run)))
+
     ## Middleware chạy trước handler, theo thứ tự thêm.
     fn before(inout self, run: owned fn(Request) -> Step):
         self.befores.push(run)
@@ -196,6 +199,16 @@ impl App:
         return out
 
     ## @internal
+    fn socket_route(self, r: Request) -> Option[(ws.Options, list[(str, str)], fn(ws.Socket, Request) -> task.Task[()])]:
+        for x in self.routes:
+            var params: list[(str, str)] = []
+            if x.method == r.method and match_parts(x.parts, r.segments, params):
+                match x.run:
+                    Upgrade(opt, run) => return Some((opt, params, run))
+                    _ => return None
+        return None
+
+    ## @internal
     fn start(self, r: Request) -> task.Task[Response]:
         var allowed: list[str] = []
         for x in self.routes:
@@ -212,6 +225,7 @@ impl App:
                 Plain(f) => return ready(f(q))
                 Later(f) => return f(q)
                 Files(dir, age) => return ready(send_file(dir, r.segments.slice(x.parts.len() - 1, r.segments.len()), r, age))
+                Upgrade(_, _) => return ready(status_page(426).with_header("Upgrade", "websocket"))
         if allowed.is_empty():
             return ready(status_page(404))
         if allowed.contains("GET"):
@@ -219,6 +233,31 @@ impl App:
         allowed.push("OPTIONS")
         let page = empty(204) if r.method == "OPTIONS" else status_page(405)
         return ready(page.with_header("Allow", allowed.join(", ")))
+
+## @internal
+fn upgrade(r: Request, minor: int, opt: ws.Options) -> Response:
+    let key = lookup_or(r.headers, "sec-websocket-key", "")
+    if minor == 0 or r.method != "GET" or not has_token(r.headers, "upgrade", "websocket") or not has_token(r.headers, "connection", "upgrade"):
+        return status_page(426).with_header("Upgrade", "websocket")
+    if lookup_or(r.headers, "sec-websocket-version", "") != "13":
+        return status_page(426).with_header("Upgrade", "websocket").with_header("Sec-WebSocket-Version", "13")
+    if not ws.is_key(key) or not r.body.is_empty():
+        return status_page(400)
+    match lookup(r.headers, "origin"):
+        Some(origin) =>
+            if not ws.is_allowed(opt, origin, lookup_or(r.headers, "host", "")):
+                return status_page(403)
+        None => pass
+    return Response(status=101, headers=[("Upgrade", "websocket"), ("Sec-WebSocket-Accept", ws.accept_key(key))], body=[])
+
+## @internal
+fn has_token(headers: list[(str, str)], name: str, token: str) -> bool:
+    for (k, v) in headers:
+        if k == name:
+            for t in v.to_lower().split(","):
+                if t.trim() == token:
+                    return true
+    return false
 
 ## @internal
 async fn run_app(app: App, r: Request) -> Response:
@@ -356,6 +395,7 @@ fn escape_html(s: str) -> str:
 ## @internal
 fn reason(status: int) -> str:
     match status:
+        101 => return "Switching Protocols"
         200 => return "OK"
         201 => return "Created"
         202 => return "Accepted"
@@ -377,6 +417,7 @@ fn reason(status: int) -> str:
         415 => return "Unsupported Media Type"
         417 => return "Expectation Failed"
         422 => return "Unprocessable Content"
+        426 => return "Upgrade Required"
         429 => return "Too Many Requests"
         431 => return "Request Header Fields Too Large"
         500 => return "Internal Server Error"
@@ -685,74 +726,47 @@ fn http_date(unix_ms: int) -> str:
 
 ## @internal
 fn write_response(r: Response, head_only: bool, keep: bool) -> list[u8]:
+    if r.status < 200 or r.status > 999:
+        return render(status_page(500), head_only, false)
+    return render(r, head_only, keep)
+
+## @internal
+fn render(r: Response, head_only: bool, keep: bool) -> list[u8]:
     for (k, v) in r.headers:
         if not is_token(k) or not is_field_value(v):
-            return write_response(status_page(500), head_only, false)
-    if r.status < 200 or r.status > 999:
-        return write_response(status_page(500), head_only, false)
+            return render(status_page(500), head_only, false)
     var head = f"HTTP/1.1 {r.status} {reason(r.status)}\r\n"
     for (k, v) in r.headers:
         let low = k.to_lower()
         if low != "content-length" and low != "connection" and low != "transfer-encoding":
             head += f"{k}: {v}\r\n"
-    let no_body = r.status == 204 or r.status == 304
+    let no_body = r.status == 204 or r.status == 304 or r.status == 101
     if not no_body:
         head += f"Content-Length: {r.body.len()}\r\n"
     head += f"Date: {http_date(time.unix_ms())}\r\nConnection: "
-    head += "keep-alive\r\n\r\n" if keep else "close\r\n\r\n"
+    if r.status == 101:
+        head += "Upgrade\r\n\r\n"
+    else:
+        head += "keep-alive\r\n\r\n" if keep else "close\r\n\r\n"
     var out = bin.from_text(head)
     if not no_body and not head_only:
         out.extend(r.body)
     return out
 
-impl Wire:
-    ## @internal
-    fn read(self, max: int, ms: int) -> task.Task[Result[list[u8], net.Error]]:
-        match self:
-            Tcp(s) => return s.read_bytes_timeout(max, ms)
-            Tls(s) => return s.read_bytes_timeout(max, ms)
-
-    ## @internal
-    fn write(self, data: list[u8], ms: int) -> task.Task[Result[int, net.Error]]:
-        match self:
-            Tcp(s) => return s.write_bytes_timeout(data, ms)
-            Tls(s) => return s.write_bytes_timeout(data, ms)
-
-    ## @internal
-    fn close(self):
-        match self:
-            Tcp(s) => s.close()
-            Tls(s) => s.close()
-
 ## @internal
-async fn refuse(io: Wire, status: int, ms: int):
+async fn refuse(io: ws.Wire, status: int, ms: int):
     let sent = await io.write(write_response(status_page(status), false, false), ms)
-    match io:
-        Tcp(s) => s.finish()
-        Tls(_) => pass
-    let until = time.now_ms() + 1000
-    var left = 64
-    while left > 0:
-        left -= 1
-        match await io.read(65536, until - time.now_ms()):
-            Ok(b) =>
-                if b.is_empty():
-                    break
-            Err(_) => break
+    io.finish()
+    await ws.linger(io, 1000)
 
 ## @internal
 fn wants_close(h: Head) -> bool:
     if h.minor == 0:
         return true
-    for (k, v) in h.headers:
-        if k == "connection":
-            for t in v.to_lower().split(","):
-                if t.trim() == "close":
-                    return true
-    return false
+    return has_token(h.headers, "connection", "close")
 
 ## @internal
-async fn talk(app: App, opt: Options, live: Live, io: Wire):
+async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
     var buf: list[u8] = []
     while true:
         if buf.is_empty():
@@ -849,7 +863,22 @@ async fn talk(app: App, opt: Options, live: Live, io: Wire):
                 var res = empty(500)
                 match early:
                     Some(x) => res = x
-                    None => res = await app.start(req)
+                    None =>
+                        match app.socket_route(req):
+                            Some((opt_ws, params, run)) =>
+                                var asked = req
+                                asked.params = params
+                                res = upgrade(req, head.minor, opt_ws)
+                                if res.status == 101:
+                                    res = app.leave(req, res)
+                                    match await io.write(render(res, false, true), opt.write_ms):
+                                        Ok(_) => pass
+                                        Err(_) => return
+                                    let rest = buf
+                                    buf = []
+                                    await converse(live, ws.attach(io, opt_ws, rest), asked, run)
+                                    return
+                            None => res = await app.start(req)
                 keep = keep and not live.closing.get()
                 match await io.write(write_response(app.leave(req, res), head.method == "HEAD", keep), opt.write_ms):
                     Ok(_) => bad = 0
@@ -858,13 +887,25 @@ async fn talk(app: App, opt: Options, live: Live, io: Wire):
             return
 
 ## @internal
-async fn wire(s: net.Stream, opt: Options) -> Option[Wire]:
+async fn wire(s: net.Stream, opt: Options) -> Option[ws.Wire]:
     match opt.tls:
-        None => return Some(Tcp(s))
+        None => return Some(ws.Wire.Tcp(s))
         Some(cfg) =>
             match await s.tls_accept_timeout(cfg, opt.head_ms):
-                Ok(t) => return Some(Tls(t))
+                Ok(t) => return Some(ws.Wire.Tls(t))
                 Err(_) => return None
+
+## @internal
+async fn converse(live: Live, s: ws.Socket, r: Request, run: owned fn(ws.Socket, Request) -> task.Task[()]):
+    let id = live.next.get()
+    live.next.set(id + 1)
+    live.sockets.update(fn(all: inout dict[int, ws.Socket]): all.insert(id, s))
+    if live.closing.get():
+        s.close(1001, "")
+    await run(s, r)
+    let ending = s
+    await ws.finish(ending)
+    live.sockets.update(fn(all: inout dict[int, ws.Socket]): all.remove(id))
 
 ## @internal
 async fn connection(app: App, opt: Options, s: net.Stream, live: Live):
@@ -899,7 +940,9 @@ async fn accept_loop(l: net.Listener, opt: Options, live: Live, app: App) -> net
 ## Mở cổng tại `addr` (`"127.0.0.1:0"` = hệ điều hành chọn cổng) nhưng chưa nhận kết nối.
 fn bind(addr: str, opt: Options) -> Result[Server, net.Error]:
     match net.listen(addr):
-        Ok(l) => return Ok(Server(listener=l, opt=opt, live=Live(open=rc(0), idle=rc(0), closing=rc(false))))
+        Ok(l) =>
+            let none: dict[int, ws.Socket] = {}
+            return Ok(Server(listener=l, opt=opt, live=Live(open=rc(0), idle=rc(0), closing=rc(false), sockets=rc(none), next=rc(0))))
         Err(e) => return Err(e)
 
 impl Server:
@@ -911,11 +954,13 @@ impl Server:
     fn run(self, app: App) -> task.Task[net.Error]:
         return accept_loop(self.listener, self.opt, self.live, app)
 
-    ## Ngừng nhận kết nối mới; request đang xử lý chạy tiếp và kết nối của nó đóng sau khi trả lời.
+    ## Ngừng nhận kết nối mới; request đang xử lý chạy tiếp và kết nối của nó đóng sau khi trả lời; mọi WebSocket nhận mã đóng 1001.
     fn close(self):
         if not self.live.closing.get():
             self.live.closing.set(true)
             self.listener.close()
+            for s in self.live.sockets.get().values():
+                s.close(1001, "")
 
     ## Tắt êm: `close()` rồi đợi các request đang xử lý trả lời xong, tối đa `ms` mili giây. Kết nối đang rảnh không được đợi.
     fn drain(self, ms: int) -> task.Task[()]:

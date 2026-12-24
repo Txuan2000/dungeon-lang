@@ -88,6 +88,9 @@ fn udp_send_raw(fd: int, id: int, data: inout list[u8], msg: inout str) -> int
 @extern("dng_net_finish")
 fn finish_raw(fd: int)
 
+@extern("dng_net_abort")
+fn abort_raw(fd: int)
+
 @extern("dng_net_close")
 fn close_raw(fd: int)
 

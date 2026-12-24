@@ -422,6 +422,67 @@ async fn main():
                             print("http thường: đóng")
 "#;
 
+const WSS: &str = r#"
+import std.fs
+import std.http
+import std.net
+import std.ws
+
+fn file(p: str) -> str:
+    match fs.read_text(p):
+        Ok(s) => return s
+        Err(_) => return ""
+
+async fn talk(s: ws.Socket):
+    let big = "z".repeat(1000)
+    while true:
+        match await s.recv():
+            None => return
+            Some(m) =>
+                for i in range(200):
+                    let sent = s.send(ws.Message.Text(big))
+
+async fn main():
+    var app = http.app()
+    app.ws("/", ws.options(), fn(s, r): talk(s))
+    match net.tls_config(file("cert.pem"), file("key.pem")):
+        Err(e) => print(e.text())
+        Ok(cfg) =>
+            var opt = http.options()
+            opt.tls = Some(cfg)
+            match http.bind("127.0.0.1:0", opt):
+                Err(e) => print(e.text())
+                Ok(srv) =>
+                    let addr = srv.local_addr()
+                    let running = srv.run(app)
+                    match await net.tls_connect_ca(addr, "localhost", file("ca.pem")):
+                        Err(e) => print(e.text())
+                        Ok(c) =>
+                            let w = await c.write("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+                            var asked = 0
+                            var frames = 0
+                            var status = ""
+                            while frames < 1000 * 1004:
+                                match await c.read_bytes(65536):
+                                    Err(e) =>
+                                        print(e.text())
+                                        return
+                                    Ok(b) =>
+                                        if b.is_empty():
+                                            print("đóng sớm", frames)
+                                            return
+                                        if status == "":
+                                            status = f"{b[9] - 48}{b[10] - 48}{b[11] - 48}"
+                                        else:
+                                            frames += b.len()
+                                        if asked < 5:
+                                            asked += 1
+                                            let ping: list[u8] = [0x81, 0x81, 0, 0, 0, 0, 0x61]
+                                            let n = await c.write_bytes(ping)
+                            print("wss", status, frames)
+                            c.close()
+"#;
+
 #[test]
 fn server_side_handshake_and_echo() {
     if !zig_installed() {
@@ -443,6 +504,7 @@ fn server_side_handshake_and_echo() {
         std::fs::write(dir.join("other_key.pem"), other.serialize_pem()).unwrap();
         std::fs::write(dir.join("srv.dng"), format!("{COMMON}{SERVER}")).unwrap();
         std::fs::write(dir.join("web.dng"), HTTPS).unwrap();
+        std::fs::write(dir.join("wss.dng"), WSS).unwrap();
         for (release, backend, js) in configs() {
             let exe = build(&dir, "srv", release, backend, js);
             let out = run(&dir, &exe, js);
@@ -465,6 +527,9 @@ fn server_side_handshake_and_echo() {
                 out, "HTTP/1.1 200 OK 200000\nHTTP/1.1 400 Bad Request 16\nhttp thường: đóng\n",
                 "{release} {backend:?} js={js}"
             );
+            let exe = build(&dir, "wss", release, backend, js);
+            let out = run(&dir, &exe, js);
+            assert_eq!(out, "wss 101 1004000\n", "{release} {backend:?} js={js}");
         }
     }
 }

@@ -4856,10 +4856,15 @@ impl<'g> Cx<'g> {
                 Some(p) => self.expect(&a.value, p),
                 None => self.expr(&a.value),
             };
-            if let BM::Ir(B::ChannelSend | B::GroupSpawn | B::RcSet) = bm {
+            if let BM::Ir(B::ChannelSend | B::GroupSpawn | B::RcSet | B::RcReplace) = bm {
                 self.arg_mode(&a.value, ParamMode::Owned, &t); // `tx.send(v)` moves a local `v`
             }
-            excl.push((&a.value, ParamMode::Owned, t));
+            let mode = if matches!(bm, BM::Ir(B::ListExtend)) {
+                ParamMode::Borrow
+            } else {
+                ParamMode::Owned
+            };
+            excl.push((&a.value, mode, t));
         }
         self.exclusivity(&excl);
         if let (BM::Ir(B::ScopeSpawn), Some(a)) = (&bm, args.first()) {
@@ -4957,6 +4962,12 @@ impl<'g> Cx<'g> {
                     "pop" => (BM::Ir(B::ListPop), vec![], opt(el), true),
                     "remove" => (BM::Ir(B::ListRemove), vec![INT], el, true),
                     "insert" => (BM::Ir(B::ListInsert), vec![INT, el], Ty::Unit, true),
+                    "extend" => (
+                        BM::Ir(B::ListExtend),
+                        vec![Ty::List(Box::new(el))],
+                        Ty::Unit,
+                        true,
+                    ),
                     "clear" => (BM::Ir(B::ListClear), vec![], Ty::Unit, true),
                     "as_ptr" => (BM::Ir(B::ListAsPtr), vec![], Ty::Ptr(Box::new(el)), false),
                     "split_half" => (
@@ -5008,6 +5019,7 @@ impl<'g> Cx<'g> {
                 match m {
                     "get" => (BM::Ir(B::RcGet), vec![], el, false),
                     "set" => (BM::Ir(B::RcSet), vec![el], Ty::Unit, false),
+                    "replace" => (BM::Ir(B::RcReplace), vec![el.clone()], el, false),
                     "update" => (
                         BM::RcUpdate,
                         vec![Ty::Fn(vec![el], Box::new(Ty::Unit))],
@@ -5844,7 +5856,7 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
         Ty::JoinHandle(_) => vec!["join"],
         Ty::Sender(_) => vec!["send"],
         Ty::Receiver(_) => vec!["recv", "try_recv"],
-        Ty::Rc(..) => vec!["get", "set", "update", "ptr_eq", "downgrade"],
+        Ty::Rc(..) => vec!["get", "set", "replace", "update", "ptr_eq", "downgrade"],
         Ty::Weak(_) => vec!["upgrade"],
         Ty::Ptr(el) if **el == Ty::Int(IntTy::U8) => {
             vec!["is_null", "read", "write", "offset", "to_str"]

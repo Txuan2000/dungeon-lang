@@ -325,6 +325,7 @@ pub enum Builtin {
     ListPop,    // (&list) -> Option[T]
     ListRemove, // (&list, i: int) -> T (bounds-checked)
     ListInsert, // (&list, i: int, owned elem) -> unit (0 <= i <= len)
+    ListExtend, // (&list[T], &list[T]) -> unit (appends clones)
     ListClear,  // (&list) -> unit (drops elements)
     // ---- dict (first arg is &dict; keys/values compared and hashed by value; insertion order)
     DictLen,      // (&dict) -> int
@@ -381,6 +382,7 @@ pub enum Builtin {
     RcNew,
     RcGet,
     RcSet,
+    RcReplace,
     RcBegin,
     RcEnd,
     RcPtrEq,

@@ -389,6 +389,12 @@ function rc_get(c, cl, a, L) {
   rc_busy(c, a, L);
   return cl(c.v);
 }
+function rc_replace(c, x, a, L) {
+  rc_busy(c, a, L);
+  const old = c.v;
+  c.v = x;
+  return old;
+}
 function rc_set(c, x, a, L) {
   rc_busy(c, a, L);
   c.v = x;
@@ -504,6 +510,10 @@ const fmt_dict = (m, fk, fv) => {
   for (const [k, v] of m) r.push(fk(k) + ": " + fv(v));
   return "{" + r.join(", ") + "}";
 };
+function l_extend(xs, other, cl) {
+  const n = other.length;
+  for (let i = 0; i < n; i++) xs.push(cl(other[i]));
+}
 function l_slice(l, a, b, L) {
   l_range(l.length, a, b, L);
   return l.slice(Number(a), Number(b));
@@ -1083,6 +1093,10 @@ function net_end(o) {
   o.closed = true;
   if (o.kind !== "s") { o.h.close(); } else { o.sock.end(() => o.sock.destroy()); o.sock.resume(); }
   net_poke(o);
+}
+function x_dng_net_abort(fd) {
+  const o = NET.h.get(Number(fd));
+  if (o && !o.closed) o.sock.destroy();
 }
 function x_dng_net_finish(fd) {
   const o = NET.h.get(Number(fd));

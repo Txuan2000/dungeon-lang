@@ -39,6 +39,7 @@ const JS_EXTERNS: &[&str] = &[
     "dng_net_write",
     "dng_net_close",
     "dng_net_finish",
+    "dng_net_abort",
     "dng_net_wait",
     "dng_net_deadline",
     "dng_net_read_bytes",
@@ -1166,6 +1167,15 @@ impl<'a> Gen<'a> {
                 self.operand(f, &args[2]).0,
                 self.loc
             ),
+            ListExtend => {
+                let (other, t) = self.operand_val(f, &args[1]);
+                let Ty::List(elem) = t else {
+                    self.fail("nội bộ: ListExtend trên kiểu không phải list".into());
+                    return "null".into();
+                };
+                let cl = self.clone_expr(&elem, "x");
+                format!("l_extend({}, {other}, (x) => {cl})", v(self, 0))
+            }
             ListClear => format!("({}.length = 0)", v(self, 0)),
             ListSlice => {
                 let e = format!(
@@ -1285,6 +1295,11 @@ impl<'a> Gen<'a> {
                 let (c, t) = self.operand_val(f, &args[0]);
                 let a = matches!(t, Ty::Rc(_, true));
                 format!("rc_set({c}, {}, {a}, {})", v(self, 1), self.loc)
+            }
+            RcReplace => {
+                let (c, t) = self.operand_val(f, &args[0]);
+                let a = matches!(t, Ty::Rc(_, true));
+                format!("rc_replace({c}, {}, {a}, {})", v(self, 1), self.loc)
             }
             RcBegin => {
                 let (c, t) = self.operand_val(f, &args[0]);

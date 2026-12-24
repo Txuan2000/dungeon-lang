@@ -80,6 +80,7 @@ const JSON_SRC: &str = include_str!("../std/json.dng");
 const MATH_SRC: &str = include_str!("../std/math.dng");
 const NET_SRC: &str = include_str!("../std/net.dng");
 const HTTP_SRC: &str = include_str!("../std/http.dng");
+const WS_SRC: &str = include_str!("../std/ws.dng");
 const BIN_SRC: &str = include_str!("../std/bin.dng");
 
 fn std_src(name: &str) -> Option<&'static str> {
@@ -98,6 +99,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "math" => Some(MATH_SRC),
         "net" => Some(NET_SRC),
         "http" => Some(HTTP_SRC),
+        "ws" => Some(WS_SRC),
         "bin" => Some(BIN_SRC),
         _ => None,
     }

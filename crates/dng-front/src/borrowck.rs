@@ -99,6 +99,7 @@ fn go(cx: &Cx, e: &Expr, out: &mut Vec<VarId>) {
                 | Builtin::ListPop
                 | Builtin::ListRemove
                 | Builtin::ListInsert
+                | Builtin::ListExtend
                 | Builtin::ListClear,
             )) => {
                 out.extend(recv.and_then(|r| cx.place_root(r)));

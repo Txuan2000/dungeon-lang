@@ -1,0 +1,472 @@
+## WebSocket phía máy chủ (RFC 6455), mở qua `app.ws(..)` của `std.http`; chạy trên cả TCP và TLS.
+##
+##     async fn talk(s: ws.Socket):
+##         while true:
+##             match await s.recv():
+##                 Some(m) => s.send(m)
+##                 None => return
+##
+##     app.ws("/ws", ws.options(), fn(s, r): talk(s))
+##
+## Trình duyệt ở trang khác nguồn bị từ chối (403) trừ khi nguồn đó nằm trong `Options.origins`.
+## Chưa có: nén `permessage-deflate`, subprotocol, WebSocket phía khách.
+
+import std.bin
+import std.net
+import std.task
+import std.time
+
+## Một thông điệp trọn vẹn (các mảnh đã được ghép).
+enum Message:
+    Text(str)
+    Binary(list[u8])
+
+## Giới hạn của một WebSocket; lấy mặc định bằng `ws.options()` rồi sửa field.
+struct Options:
+    ## Thông điệp nhận dài nhất, tính bằng byte (mặc định 1 MiB); vượt thì đóng với mã 1009.
+    max_message: int
+    ## Dữ liệu chờ gửi nhiều nhất, tính bằng byte (mặc định 1 MiB); khách đọc quá chậm làm vượt thì bị ngắt.
+    max_queue: int
+    ## Im lặng chừng này thì server gửi ping; im lặng thêm chừng này nữa thì ngắt (mặc định 30 giây).
+    ping_ms: int
+    ## Thời gian để gửi hết một lần ghi (mặc định 30 giây).
+    write_ms: int
+    ## Nguồn (`Origin`) được phép ngoài chính máy chủ này, ví dụ `["https://game.vn"]`; `["*"]` nhận mọi nguồn.
+    origins: list[str]
+
+## @internal
+enum Wire:
+    Tcp(net.Stream)
+    Tls(net.TlsStream)
+
+## @internal
+struct Inbound:
+    data: list[u8]
+    pos: int
+    partial: list[u8]
+    text: bool
+    open: bool
+
+## @internal
+enum Event:
+    More
+    Got(Message)
+    Ping(list[u8])
+    Skip
+    Closed(int)
+    Bad(int)
+
+## Một kết nối WebSocket. Sao chép giá trị này là thêm một tay cầm tới cùng kết nối, nên giữ được trong danh sách phòng chơi.
+struct Socket:
+    ## @internal
+    io: Wire
+    ## @internal
+    opt: Options
+    ## @internal
+    inbound: Rc[Inbound]
+    ## @internal
+    event: Rc[Event]
+    ## @internal
+    output: Rc[list[u8]]
+    ## @internal
+    queued: Rc[int]
+    ## @internal
+    turns: Rc[int]
+    ## @internal
+    closing: Rc[bool]
+    ## @internal
+    ended: Rc[bool]
+    ## @internal
+    dead: Rc[bool]
+    ## @internal
+    reading: Rc[bool]
+    ## @internal
+    writing: Rc[bool]
+
+## Giới hạn mặc định.
+fn options() -> Options:
+    return Options(max_message=1048576, max_queue=1048576, ping_ms=30000, write_ms=30000, origins=[])
+
+impl Wire:
+    ## @internal
+    fn read(self, max: int, ms: int) -> task.Task[Result[list[u8], net.Error]]:
+        match self:
+            Tcp(s) => return s.read_bytes_timeout(max, ms)
+            Tls(s) => return s.read_bytes_timeout(max, ms)
+
+    ## @internal
+    fn write(self, data: owned list[u8], ms: int) -> task.Task[Result[int, net.Error]]:
+        match self:
+            Tcp(s) => return net.write_bytes_fd(s.fd, data, net.deadline(ms))
+            Tls(s) => return net.tls_write_bytes_fd(s.fd, data, net.deadline(ms))
+
+    ## @internal
+    fn abort(self):
+        match self:
+            Tcp(s) => net.abort_raw(s.fd)
+            Tls(s) => net.abort_raw(s.fd)
+
+    ## @internal
+    fn finish(self):
+        match self:
+            Tcp(s) => s.finish()
+            Tls(_) => pass
+
+    ## @internal
+    fn close(self):
+        match self:
+            Tcp(s) => s.close()
+            Tls(s) => s.close()
+
+## @internal
+fn rotl(x: u32, n: u32) -> u32:
+    return (x << n) | (x >> (32 - n))
+
+## @internal
+fn handshake_sha1(data: list[u8]) -> list[u8]:
+    var m = data
+    m.push(128)
+    while m.len() % 64 != 56:
+        m.push(0)
+    bin.put_u64_be(m, data.len() * 8)
+    var h: list[u32] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+    var w: list[u32] = []
+    for _ in range(80):
+        w.push(0)
+    for block in range(m.len() / 64):
+        for i in range(16):
+            let p = block * 64 + i * 4
+            w[i] = (m[p].to_u32() << 24) | (m[p + 1].to_u32() << 16) | (m[p + 2].to_u32() << 8) | m[p + 3].to_u32()
+        for i in range(16, 80):
+            w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
+        var a = h[0]
+        var b = h[1]
+        var c = h[2]
+        var d = h[3]
+        var e = h[4]
+        for i in range(80):
+            var f = b ^ c ^ d
+            var k: u32 = 0x6ED9EBA1
+            if i < 20:
+                f = d ^ (b & (c ^ d))
+                k = 0x5A827999
+            elif i >= 60:
+                k = 0xCA62C1D6
+            elif i >= 40:
+                f = (b & c) | (b & d) | (c & d)
+                k = 0x8F1BBCDC
+            let t = rotl(a, 5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i])
+            e = d
+            d = c
+            c = rotl(b, 30)
+            b = a
+            a = t
+        h[0] = h[0].wrapping_add(a)
+        h[1] = h[1].wrapping_add(b)
+        h[2] = h[2].wrapping_add(c)
+        h[3] = h[3].wrapping_add(d)
+        h[4] = h[4].wrapping_add(e)
+    var out: list[u8] = []
+    for x in h:
+        bin.put_u32_be(out, x.to_int())
+    return out
+
+## @internal
+fn base64(data: list[u8]) -> str:
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    var out = ""
+    var i = 0
+    while i < data.len():
+        let left = data.len() - i
+        let n = (data[i].to_int() << 16) | ((data[i + 1].to_int() if left > 1 else 0) << 8) | (data[i + 2].to_int() if left > 2 else 0)
+        for k in range(4):
+            let at = (n >> (18 - 6 * k)) & 63
+            out += letters.slice(at, at + 1) if k <= left else "="
+        i += 3
+    return out
+
+## @internal
+fn accept_key(key: str) -> str:
+    return base64(handshake_sha1(bin.from_text(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+
+## @internal
+fn is_key(key: str) -> bool:
+    if key.len() != 24 or not key.ends_with("=="):
+        return false
+    for b in bin.from_text(key.slice(0, 22)):
+        let c = b.to_int()
+        if not ((c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 43 or c == 47):
+            return false
+    return true
+
+## @internal
+fn is_allowed(opt: Options, origin: str, host: str) -> bool:
+    if opt.origins.contains("*") or opt.origins.contains(origin):
+        return true
+    match origin.find("://"):
+        Some(i) => return host != "" and origin.slice(i + 3, origin.len()).to_lower() == host.to_lower()
+        None => return false
+
+## @internal
+fn put_frame(out: inout list[u8], op: int, payload: list[u8]):
+    out.push((128 | op).to_u8())
+    let n = payload.len()
+    if n < 126:
+        out.push(n.to_u8())
+    elif n < 65536:
+        out.push(126)
+        bin.put_u16_be(out, n)
+    else:
+        out.push(127)
+        bin.put_u64_be(out, n)
+    out.extend(payload)
+
+## @internal
+fn is_close_code(code: int) -> bool:
+    return (code >= 3000 and code <= 4999) or (code >= 1000 and code <= 1014 and code != 1004 and code != 1005 and code != 1006)
+
+## @internal
+fn next_event(v: inout Inbound, max: int) -> Event:
+    let left = v.data.len() - v.pos
+    if left < 2:
+        return More
+    let b0 = v.data[v.pos].to_int()
+    let b1 = v.data[v.pos + 1].to_int()
+    let op = b0 & 15
+    let fin = b0 >= 128
+    if (b0 & 112) != 0 or b1 < 128:
+        return Bad(1002)
+    var size = b1 & 127
+    if op >= 8:
+        if op > 10 or not fin or size > 125:
+            return Bad(1002)
+    elif op > 2 or (op == 0) != v.open:
+        return Bad(1002)
+    var start = v.pos + 2
+    if size >= 126:
+        let wide = 2 if size == 126 else 8
+        if left < 2 + wide:
+            return More
+        if wide == 8 and v.data[start] >= 128:
+            return Bad(1002)
+        size = 0
+        for i in range(wide):
+            size = (size << 8) | v.data[start + i].to_int()
+        if size < (126 if wide == 2 else 65536):
+            return Bad(1002)
+        start += wide
+    if op < 8 and size > max - v.partial.len():
+        return Bad(1009)
+    if v.data.len() - start - 4 < size:
+        return More
+    let key = [v.data[start], v.data[start + 1], v.data[start + 2], v.data[start + 3]]
+    start += 4
+    var p = v.data.slice(start, start + size)
+    for i in range(size):
+        p[i] = p[i] ^ key[i & 3]
+    v.pos = start + size
+    if op == 9:
+        return Ping(p)
+    if op == 10:
+        return Skip
+    if op == 8:
+        if size == 0:
+            return Closed(1000)
+        if size == 1:
+            return Bad(1002)
+        let code = (p[0].to_int() << 8) | p[1].to_int()
+        if not is_close_code(code):
+            return Bad(1002)
+        match bin.to_text(p, 2, size):
+            Some(_) => return Closed(code)
+            None => return Bad(1007)
+    if op != 0:
+        v.text = op == 1
+        if fin:
+            return whole(p, v.text)
+    v.partial.extend(p)
+    v.open = not fin
+    if not fin:
+        return Skip
+    let all = v.partial
+    v.partial = []
+    return whole(all, v.text)
+
+## @internal
+fn whole(data: owned list[u8], text: bool) -> Event:
+    if not text:
+        return Got(Binary(data))
+    match bin.to_text(data, 0, data.len()):
+        Some(s) => return Got(Text(s))
+        None => return Bad(1007)
+
+## @internal
+fn fill(v: inout Inbound, more: list[u8]):
+    if v.pos == v.data.len():
+        v.data = []
+    elif v.pos > 0:
+        v.data = v.data.slice(v.pos, v.data.len())
+    v.pos = 0
+    v.data.extend(more)
+
+## @internal
+fn empty() -> list[u8]:
+    return []
+
+## @internal
+fn attach(io: Wire, opt: Options, early: list[u8]) -> Socket:
+    let inbound = Inbound(data=early, pos=0, partial=[], text=false, open=false)
+    return Socket(io=io, opt=opt, inbound=rc(inbound), event=rc(More), output=rc(empty()), queued=rc(0), turns=rc(0), closing=rc(false), ended=rc(false), dead=rc(false), reading=rc(false), writing=rc(false))
+
+## @internal
+async fn flush(s: Socket):
+    while not s.dead.get():
+        await task.sleep_ms(0)
+        let data = s.output.replace([])
+        if data.is_empty():
+            break
+        let size = data.len()
+        match await s.io.write(data, s.opt.write_ms):
+            Ok(_) => s.queued.set(s.queued.get() - size)
+            Err(_) => s.cut()
+    s.writing.set(false)
+
+## @internal
+async fn receive(s: Socket, until: int) -> Option[Message]:
+    if s.reading.get():
+        panic("ws: hai task cùng gọi `recv` trên một socket")
+    s.reading.set(true)
+    let same = s
+    let got = await receive_next(same, until)
+    s.reading.set(false)
+    return got
+
+## @internal
+async fn receive_next(s: Socket, until: int) -> Option[Message]:
+    var quiet = false
+    while not s.dead.get():
+        s.inbound.update(fn(v: inout Inbound): s.event.set(next_event(v, s.opt.max_message)))
+        match s.event.replace(More):
+            Got(m) =>
+                if not s.closing.get():
+                    return Some(m)
+            Skip => pass
+            Ping(p) =>
+                let sent = s.push(10, p)
+            Closed(code) =>
+                s.end(code)
+                return None
+            Bad(code) =>
+                s.end(code)
+                return None
+            More =>
+                s.turns.set(s.turns.get() + 1)
+                if s.turns.get() % 16 == 0:
+                    await task.sleep_ms(0)
+                let wait = s.opt.ping_ms if until < 0 else until - time.now_ms()
+                match await s.io.read(65536, wait):
+                    Ok(b) =>
+                        if b.is_empty():
+                            s.cut()
+                        s.inbound.update(fn(v: inout Inbound): fill(v, b))
+                        quiet = false
+                    Err(e) =>
+                        match e:
+                            net.Error.TimedOut =>
+                                if quiet or until >= 0:
+                                    s.cut()
+                                else:
+                                    quiet = s.push(9, [])
+                            _ => s.cut()
+    return None
+
+## @internal
+async fn linger(io: Wire, ms: int):
+    let until = time.now_ms() + ms
+    var left = 64
+    while left > 0:
+        left -= 1
+        match await io.read(65536, until - time.now_ms()):
+            Ok(b) =>
+                if b.is_empty():
+                    return
+            Err(_) => return
+
+## @internal
+async fn finish(s: Socket):
+    s.close(1000, "")
+    let until = time.now_ms() + 5000
+    if not s.reading.get() and not s.ended.get():
+        let same = s
+        let rest = await receive(same, until)
+    while s.writing.get() and time.now_ms() < until:
+        await task.sleep_ms(5)
+    if not s.dead.get() and not s.reading.get():
+        s.io.finish()
+        await linger(s.io, 1000)
+    s.cut()
+    while s.writing.get() or s.reading.get():
+        await task.sleep_ms(5)
+    s.inbound.set(Inbound(data=[], pos=0, partial=[], text=false, open=false))
+    s.output.set([])
+
+impl Socket:
+    ## Thông điệp kế tiếp, hoặc `None` khi kết nối đã đóng. Ping, pong và ghép mảnh do server tự lo. Mỗi lúc chỉ một task được đợi `recv` trên một socket.
+    fn recv(self) -> task.Task[Option[Message]]:
+        return receive(self, -1)
+
+    ## Xếp `m` vào hàng đợi gửi và trả về ngay, nên gửi cho cả phòng không phải đợi ai. `false`: kết nối đã đóng, hoặc khách đọc quá chậm nên vừa bị ngắt.
+    fn send(self, m: Message) -> bool:
+        match m:
+            Text(s) => return self.push(1, bin.from_text(s))
+            Binary(b) => return self.push(2, b)
+
+    ## Đóng êm: báo cho phía bên kia bằng `code` (1000 = xong, 1001 = máy chủ dừng, 3000–4999 = mã riêng) và lý do dài tối đa 123 byte. `recv` đang đợi sẽ trả `None`.
+    fn close(self, code: int, reason: str):
+        if not is_close_code(code):
+            panic(f"ws: mã đóng không hợp lệ: {code}")
+        var payload: list[u8] = []
+        bin.put_u16_be(payload, code)
+        payload.extend(bin.from_text(reason))
+        if payload.len() > 125:
+            panic("ws: lý do đóng dài quá 123 byte")
+        if self.push(8, payload):
+            self.closing.set(true)
+
+    ## Kết nối còn gửi được không.
+    fn is_open(self) -> bool:
+        return not self.closing.get() and not self.dead.get()
+
+    ## @internal
+    fn end(self, code: int):
+        self.close(code, "")
+        self.ended.set(true)
+
+    ## @internal
+    fn push(self, op: int, payload: list[u8]) -> bool:
+        if not self.is_open():
+            return false
+        let waiting = self.queued.get()
+        if waiting > 0 and waiting + payload.len() > self.opt.max_queue:
+            self.cut()
+            return false
+        self.output.update(fn(v: inout list[u8]):
+            let before = v.len()
+            put_frame(v, op, payload)
+            let added = v.len() - before
+            self.queued.set(self.queued.get() + added)
+        )
+        if not self.writing.get():
+            self.writing.set(true)
+            let running = self.start_flush()
+        return true
+
+    ## @internal
+    fn start_flush(self) -> task.Task[()]:
+        return flush(self)
+
+    ## @internal
+    fn cut(self):
+        if not self.dead.get():
+            self.dead.set(true)
+            self.io.abort()

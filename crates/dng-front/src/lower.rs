@@ -2287,6 +2287,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 | B::ListPop
                 | B::ListRemove
                 | B::ListInsert
+                | B::ListExtend
                 | B::ListClear
                 | B::ListAsPtr
                 | B::ListSlice
@@ -2299,6 +2300,10 @@ impl<'a, 'g> Lx<'a, 'g> {
                     let owned_elem = matches!((b, i), (B::ListPush, 0) | (B::ListInsert, 1));
                     let o = if owned_elem {
                         self.consume_expr(&a.value)
+                    } else if b == B::ListExtend {
+                        let aty = self.ty(&a.value);
+                        let v = self.expr(&a.value);
+                        self.borrow(v, &aty)
                     } else {
                         let v = self.expr(&a.value);
                         self.read(v, &crate::types::INT)
@@ -2374,6 +2379,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 | B::ChannelTryRecv
                 | B::RcGet
                 | B::RcSet
+                | B::RcReplace
                 | B::RcDowngrade
                 | B::RcUpgrade),
             ) => {
@@ -2386,7 +2392,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                         self.consume_expr(&a.value)
                     });
                 }
-                let ity = if matches!(b, B::ChannelRecv | B::RcGet) {
+                let ity = if matches!(b, B::ChannelRecv | B::RcGet | B::RcReplace) {
                     self.pb.slot_ty(ty)
                 } else {
                     ity

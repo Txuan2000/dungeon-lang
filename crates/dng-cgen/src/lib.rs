@@ -1447,6 +1447,16 @@ static PyObject* dng_pyout_$K(const $C* v) {
             o,
             "static inline void dng_push_{k}({c}* l, {e} x) {{ if (l->len == l->cap) l->data = ({e}*)dng_grow(l->data, &l->cap, sizeof({e})); l->data[l->len++] = x; }}"
         );
+        let append = if self.pod(&elem) {
+            format!("memcpy(l->data + l->len, o->data, (size_t)n * sizeof({e}));")
+        } else {
+            let cl = self.clone_val(&elem, "o->data[i]");
+            format!("for (int64_t i = 0; i < n; i++) l->data[l->len + i] = {cl};")
+        };
+        let _ = writeln!(
+            o,
+            "static void dng_extend_{k}({c}* l, const {c}* o) {{ int64_t n = o->len; if (n <= 0) return; if (n > l->cap - l->len) l->data = ({e}*)dng_reserve(l->data, &l->cap, l->len, n, sizeof({e})); {append} l->len += n; }}"
+        );
         let _ = writeln!(
             o,
             "static inline {e} dng_remove_{k}({c}* l, int64_t i, const char* L) {{ dng_idx(i, l->len, L); {e} r = l->data[i]; memmove(l->data + i, l->data + i + 1, (size_t)(l->len - i - 1) * sizeof({e})); l->len--; return r; }}"
@@ -2624,7 +2634,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
                 let _ = write!(pre, "{tc} {tmp} = {x}; ");
                 format!("dng_rc_new(sizeof({tc}), {drop}, &{tmp}, {})", *a as u8)
             }
-            RcGet | RcSet | RcBegin | RcEnd => {
+            RcGet | RcSet | RcReplace | RcBegin | RcEnd => {
                 let (c, ct) = self.operand_val(f, &args[0]);
                 let Ty::Rc(t, a) = ct else {
                     panic!("dng-cgen: {b:?} on {ct:?}")
@@ -2642,15 +2652,20 @@ static PyObject* dng_pyout_$K(const $C* v) {
                         );
                         tmp
                     }
-                    RcSet => {
+                    RcSet | RcReplace => {
                         let x = self.operand(f, &args[1]).0;
                         let (tmp, old) = (self.fresh(), self.fresh());
-                        let drop = self.drop_stmt(&t, &old);
                         let _ = write!(
                             pre,
-                            "{tc} {tmp} = {x}; dng_loc_p = {loc}; dng_rc_enter({c}, {a}); {tc} {old} = {val}; {val} = {tmp}; dng_rc_leave({c}, {a}); {drop} "
+                            "{tc} {tmp} = {x}; dng_loc_p = {loc}; dng_rc_enter({c}, {a}); {tc} {old} = {val}; {val} = {tmp}; dng_rc_leave({c}, {a}); "
                         );
-                        "0".into()
+                        if matches!(b, RcReplace) {
+                            old
+                        } else {
+                            let drop = self.drop_stmt(&t, &old);
+                            let _ = write!(pre, "{drop} ");
+                            "0".into()
+                        }
                     }
                     RcBegin => {
                         let _ = write!(pre, "dng_loc_p = {loc}; dng_rc_enter({c}, {a}); ");
@@ -2787,6 +2802,11 @@ static PyObject* dng_pyout_$K(const $C* v) {
             ListPush => {
                 let (l, _, k) = self.list_arg(f, &args[0]);
                 format!("dng_push_{k}({l}, {})", self.operand(f, &args[1]).0)
+            }
+            ListExtend => {
+                let (l, _, k) = self.list_arg(f, &args[0]);
+                let (other, _, _) = self.list_arg(f, &args[1]);
+                format!("dng_extend_{k}({l}, {other})")
             }
             ListPop => {
                 let Ty::Adt(opt) = ret else {

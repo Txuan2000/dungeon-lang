@@ -1273,7 +1273,7 @@ impl<'a> Cx<'a> {
                 }
                 Ok(())
             }
-            RcGet | RcSet | RcBegin | RcEnd | RcPtrEq => {
+            RcGet | RcSet | RcReplace | RcBegin | RcEnd | RcPtrEq => {
                 let inner = match got.first() {
                     Some(Ty::Ref(r)) => match &**r {
                         Ty::Rc(t, _) => (**t).clone(),
@@ -1289,6 +1289,10 @@ impl<'a> Cx<'a> {
                     RcSet => {
                         self.expect_args(&what, got, &[got[0].clone(), inner])?;
                         want_ret(Ty::Unit)
+                    }
+                    RcReplace => {
+                        self.expect_args(&what, got, &[got[0].clone(), inner.clone()])?;
+                        want_ret(inner)
                     }
                     RcBegin => {
                         self.expect_args(&what, got, &[got[0].clone()])?;
@@ -1390,7 +1394,7 @@ impl<'a> Cx<'a> {
                 self.expect_args(&what, got, &[s])?;
                 want_ret(list_of(&Ty::Char))
             }
-            ListLen | ListPush | ListPop | ListRemove | ListInsert | ListClear => {
+            ListLen | ListPush | ListPop | ListRemove | ListInsert | ListExtend | ListClear => {
                 let elem = match got.first() {
                     Some(Ty::Ref(l)) => match &**l {
                         Ty::List(e) => (**e).clone(),
@@ -1414,6 +1418,10 @@ impl<'a> Cx<'a> {
                     ListLen => {
                         self.expect_args(&what, got, &[lr])?;
                         want_ret(INT)
+                    }
+                    ListExtend => {
+                        self.expect_args(&what, got, &[lr.clone(), lr])?;
+                        want_ret(Ty::Unit)
                     }
                     ListPush => {
                         self.expect_args(&what, got, &[lr, elem])?;
