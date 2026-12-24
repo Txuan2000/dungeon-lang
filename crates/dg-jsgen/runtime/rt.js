@@ -1048,6 +1048,7 @@ function net_stream(sock, connecting) {
   sock.on("close", () => { o.eof = true; o.closing = true; net_poke(o); });
   sock.on("error", (e) => { o.err = e; o.connecting = false; net_poke(o); });
   sock.on("connect", () => { o.connecting = false; net_poke(o); });
+  sock.on("drain", () => net_poke(o));
   return o;
 }
 function x_dg_net_listen(addr, fd, msg) {
@@ -1237,9 +1238,11 @@ function net_write(fd, all, off, n, msg) {
   const o = NET.h.get(Number(fd));
   if (!o || o.kind !== "s" || o.closed) return 3n;
   if (o.err) return net_fail(o.err, msg);
+  if (o.closing) return 3n;
+  if (o.sock.writableNeedDrain) return o.tls ? 11n : 10n;
   if (off < 0n || off > BigInt(all.length)) { msg.o[msg.k] = "độ lệch ghi ngoài bộ đệm"; return 5n; } // S1: raw entry point
   const b = all.subarray(Number(off));
-  o.sock.write(b); // shortcut: Node buffers without limit; the C runtime blocks the task instead
+  o.sock.write(b);
   n.o[n.k] = BigInt(b.length);
   return 0n;
 }
@@ -1266,7 +1269,7 @@ function x_dg_net_close(fd) {
 function x_dg_net_wait(fd, ev, at) {
   const o = NET.h.get(Number(fd));
   const ready = !o || o.closed ||
-    (o.kind === "l" ? o.q.length > 0 : o.kind === "u" ? ev === 1n || o.q.length > 0 : ev === 1n ? !o.connecting : o.size > (o.hold || 0) || o.eof || o.err !== null);
+    (o.kind === "l" ? o.q.length > 0 : o.kind === "u" ? ev === 1n || o.q.length > 0 : ev === 1n ? !o.connecting && (!o.sock.writableNeedDrain || o.err !== null || o.closing) : o.size > (o.hold || 0) || o.eof || o.err !== null);
   if (ready) return Promise.resolve(0n);
   if (at === 9223372036854775807n) return new Promise((res) => o.ws.push({ res }));
   return new Promise((res) => {

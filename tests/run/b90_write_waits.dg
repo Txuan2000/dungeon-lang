@@ -1,0 +1,46 @@
+import std.net
+import std.task
+
+async fn flood(s: net.Stream) -> str:
+    let part = "x".repeat(1 << 20)
+    for sent in range(256):
+        match await s.write_timeout(part, 300):
+            Ok(_) => pass
+            Err(e) => return e.text()
+    return "gửi hết 256 MiB mà không ai đọc"
+
+async fn count(s: net.Stream) -> int:
+    var total = 0
+    while true:
+        match await s.read_bytes(65536):
+            Ok(b) =>
+                if b.is_empty():
+                    return total
+                total += b.len()
+            Err(_) => return -1
+    return total
+
+async fn send(s: net.Stream) -> bool:
+    let part = "y".repeat(1 << 20)
+    for i in range(32):
+        match await s.write(part):
+            Ok(_) => pass
+            Err(_) => return false
+    s.close()
+    return true
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            match (await net.connect(l.local_addr()), await l.accept()):
+                (Ok(a), Ok(b)) =>
+                    print(await flood(a))
+                    a.close()
+                    b.close()
+                _ => print("không nối được")
+            match (await net.connect(l.local_addr()), await l.accept()):
+                (Ok(a), Ok(b)) =>
+                    let counting = count(b)
+                    print(await send(a), await counting)
+                _ => print("không nối được")
