@@ -219,10 +219,9 @@ pub fn emit_helper_unit_split(program: &dng_ir::Program, wraps: &[Wrap]) -> Help
     let (before, after) = unit
         .split_once(RUNTIME)
         .expect("helper unit embeds the runtime");
-    let features: String = before
-        .split_inclusive('\n')
-        .take_while(|l| l.starts_with("#define DNG_"))
-        .collect();
+    let (features, _) = before
+        .split_once("#if defined(_WIN32)")
+        .expect("helper unit starts with the feature macros, then helper_prelude");
     HelperUnits {
         helper: format!("{before}{declarations}{after}"),
         separate_runtime: Some(format!(
