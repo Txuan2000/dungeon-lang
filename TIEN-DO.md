@@ -105,7 +105,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Async | Chưa dùng chung `std.thread` với async; task tách rời bị bỏ khi `main` xong; panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic và task tách rời không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và POSIX động (glibc, macOS) qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build; không kiểm tra thu hồi; macOS chưa thử), Linux musl tĩnh qua mbedTLS link sẵn, wasm trả `Err`, chưa chứng chỉ máy khách/ALPN/kiểm tra thu hồi; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure | 6 |
 | Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
-| An toàn bộ nhớ | ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); chưa có fuzz chạy dài | 6 |
+| An toàn bộ nhớ | ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |
 | Linux | Đã kiểm lại 23/12 trên WSL2 (`make verify`): toàn bộ test đạt (kể cả test tái lập có gói phụ thuộc). CI kiểm Linux trên mỗi PR | — |
 | CI | Chạy tự động trên GitHub cho mỗi PR và mỗi lần push vào `main` (Linux x64/arm64, Windows x64/arm64, macOS Intel/arm64, wasm32 qua node, CPython 3.8–3.14, QEMU, sanitizer, fuzz); `make verify` là bản kiểm nhanh tại máy | Job macOS hay phải chờ máy của GitHub |
 
@@ -137,7 +137,6 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Hạng mục | Hiện trạng | Xử lý |
 | --- | --- | --- |
 | N5 (bảng duy nhất hiện hành; `RUNS=15 bash bench/run.sh`, windows-x64, LLVM release, min-of-15 xen kẽ, ms, nền main `dee4cc8`, 07/12/2026; máy nhiễu ±10%): Dungeon / C / Rust / Rust+kiểm-tràn — fib 466 / 337 / 353 / 524 (1,38× C; 0,89× Rust+ov); dictcount 78 / 65 / 114 / 114 (1,20× C; 0,68×); sieve 99 / 84 / 101 / 103 (1,18× C; 0,96×); nbody 122 / 120 / 123 / 125 (1,02× C; 0,98×); strbuild 53 / 52 / 52 / 52 (1,02× C; 1,02×). Các số N5 cũ ở trên là lịch sử | Chi phí còn lại so với C là kiểm tràn/biên bắt buộc theo S2/S3 (fib: C có kiểm tràn cộng cũng 535 ms); định nghĩa "ngang" ở DESIGN.md mục N5 | — |
-| Cú pháp tự thêm ngoài đặc tả | `const` (chỉ binding), `array[T, N]`, `@c_type/@c_partial/@c_union/@c_varargs`, `@test`, `assert`, `p.cast[U]()`, `null_ptr()` | Đưa vào đặc tả nếu giữ |
 
 
 **Công cụ**
