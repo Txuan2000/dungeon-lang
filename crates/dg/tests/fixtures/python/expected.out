@@ -1,0 +1,12 @@
+Float(1.4142135623730951)
+Float(3.141592653589793)
+List([List([Nil, Bool(true), Int(-7), Str("chào"), Bytes([1, 2]), List([Int(1)]), Dict([(Str("a"), Float(0.5))])]), Dict([])])
+List([List([]), Dict([(Str("k"), Int(9007199254740993))])])
+Floats([2.0, 3.5])
+ValueError: hỏng
+RecursionError
+TypeError
+SystemExit
+OverflowError
+AttributeError
+Int(1001)

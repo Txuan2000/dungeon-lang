@@ -1,0 +1,6 @@
+# expect-error-line: 3
+# hint: [host-deps]
+import py "math" as math
+
+fn main():
+    print(1)

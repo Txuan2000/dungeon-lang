@@ -4484,6 +4484,142 @@ static void dg_net_close(int64_t fd) {
 #endif
 #endif
 
+/* ---------------------------------------------------------------- std.python */
+#ifdef DG_PY
+typedef struct { double* data; int64_t len, cap; } dg_f64s;
+static void dg_py_put(void* list, void* values) {
+    dg_u8s* l = (dg_u8s*)list;
+    const dg_f64s* xs = (const dg_f64s*)values;
+    int64_t n = xs->len * 8;
+    if (n == 0) return;
+    if (l->cap - l->len < n) {
+        int64_t cap = l->len + n > l->cap * 2 ? l->len + n : l->cap * 2;
+        l->data = (uint8_t*)dg_realloc_n(l->data, cap, 1);
+        l->cap = cap;
+    }
+    memcpy(l->data + l->len, xs->data, (size_t)n);
+    l->len += n;
+}
+static int64_t dg_py_get(void* list, int64_t from, int64_t n, void* values) {
+    const dg_u8s* l = (const dg_u8s*)list;
+    dg_f64s* xs = (dg_f64s*)values;
+    if (from < 0 || n < 0 || from > l->len || n > (l->len - from) / 8) return 0;
+    if (xs->cap < n) {
+        xs->data = (double*)dg_realloc_n(xs->data, n, 8);
+        xs->cap = n;
+    }
+    if (n > 0) memcpy(xs->data, l->data + from, (size_t)n * 8);
+    xs->len = n;
+    return 1;
+}
+static int64_t dg_py_fail(const char* t, dg_str* msg) {
+    dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
+    return 1;
+}
+#if defined(__wasm__) || (defined(__linux__) && !defined(__GLIBC__))
+static int64_t dg_py_call(dg_str lib, dg_str code, void* request, void* reply, dg_str* msg) {
+    (void)lib; (void)code; (void)request; (void)reply;
+    return dg_py_fail("không gọi được Python trên nền tảng này (trên Linux dùng --target linux-x64-gnu)", msg);
+}
+#else
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+typedef struct {
+    int (*is_init)(void); void (*init)(int); void* (*save)(void); int (*enter)(void); void (*leave)(int);
+    void* (*compile)(const char*, const char*, int); void* (*eval)(void*, void*, void*); void* (*builtins)(void);
+    void* (*dict)(void); int (*dict_set)(void*, const char*, void*); void* (*dict_get)(void*, const char*);
+    void* (*bytes)(const char*, intptr_t); int (*bytes_view)(void*, char**, intptr_t*);
+    void* (*call)(void*, ...); void (*incref)(void*); void (*decref)(void*); void (*clear)(void);
+} dg_py_api;
+static dg_py_api dg_pya;
+static void* dg_py_entry;
+static dg_mutex dg_py_mx = DG_MUTEX_INIT;
+static bool dg_py_symbols(dg_str lib) {
+#ifdef _WIN32
+    size_t n = 0;
+    wchar_t* path = dg_proc_wide(lib.ptr, lib.len, &n);
+    HMODULE h = path ? LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) : NULL;
+    dg_free(path);
+#define DG_PY_SYM(f, name) if (!(*(void**)&dg_pya.f = (void*)GetProcAddress(h, name))) return false
+#else
+    char* path = (char*)dg_pc_new(lib);
+    void* h = path ? dlopen(path, RTLD_NOW | RTLD_GLOBAL) : NULL;
+    dg_free(path);
+#define DG_PY_SYM(f, name) if (!(*(void**)&dg_pya.f = dlsym(h, name))) return false
+#endif
+    if (!h) return false;
+    DG_PY_SYM(is_init, "Py_IsInitialized"); DG_PY_SYM(init, "Py_InitializeEx"); DG_PY_SYM(save, "PyEval_SaveThread");
+    DG_PY_SYM(enter, "PyGILState_Ensure"); DG_PY_SYM(leave, "PyGILState_Release"); DG_PY_SYM(compile, "Py_CompileString");
+    DG_PY_SYM(eval, "PyEval_EvalCode"); DG_PY_SYM(builtins, "PyEval_GetBuiltins"); DG_PY_SYM(dict, "PyDict_New");
+    DG_PY_SYM(dict_set, "PyDict_SetItemString"); DG_PY_SYM(dict_get, "PyDict_GetItemString");
+    DG_PY_SYM(bytes, "PyBytes_FromStringAndSize"); DG_PY_SYM(bytes_view, "PyBytes_AsStringAndSize");
+    DG_PY_SYM(call, "PyObject_CallFunctionObjArgs"); DG_PY_SYM(incref, "Py_IncRef"); DG_PY_SYM(decref, "Py_DecRef");
+    DG_PY_SYM(clear, "PyErr_Clear");
+#undef DG_PY_SYM
+    return true;
+}
+static void* dg_py_boot(dg_str code) {
+    char* text = (char*)dg_alloc((size_t)code.len + 1);
+    memcpy(text, code.ptr, (size_t)code.len);
+    text[code.len] = 0;
+    void* entry = NULL;
+    void* globals = dg_pya.dict();
+    void* compiled = dg_pya.compile(text, "<dungeon>", 257);
+    dg_free(text);
+    if (globals && compiled && dg_pya.dict_set(globals, "__builtins__", dg_pya.builtins()) == 0) {
+        void* done = dg_pya.eval(compiled, globals, globals);
+        if (done) {
+            entry = dg_pya.dict_get(globals, "call");
+            if (entry) dg_pya.incref(entry);
+            dg_pya.decref(done);
+        }
+    }
+    dg_pya.clear();
+    if (compiled) dg_pya.decref(compiled);
+    if (globals) dg_pya.decref(globals);
+    return entry;
+}
+static const char* dg_py_start(dg_str lib, dg_str code) {
+    static bool tried, loaded;
+    if (dg_py_entry) return NULL;
+    if (!tried) {
+        tried = true;
+        loaded = dg_py_symbols(lib);
+        if (loaded && !dg_pya.is_init()) {
+            dg_pya.init(0);
+            dg_pya.save();
+        }
+    }
+    if (!loaded) return "không nạp được thư viện Python đã chọn lúc build";
+    int gil = dg_pya.enter();
+    dg_py_entry = dg_py_boot(code);
+    dg_pya.leave(gil);
+    return dg_py_entry ? NULL : "Python không chạy được mã khởi động (cần Python 3.8 trở lên)";
+}
+static int64_t dg_py_call(dg_str lib, dg_str code, void* request, void* reply, dg_str* msg) {
+    const dg_u8s* in = (const dg_u8s*)request;
+    dg_lock(&dg_py_mx);
+    const char* bad = dg_py_start(lib, code);
+    dg_unlock(&dg_py_mx);
+    if (bad) return dg_py_fail(bad, msg);
+    fflush(stdout);
+    int gil = dg_pya.enter();
+    void* arg = dg_pya.bytes((const char*)in->data, (intptr_t)in->len);
+    void* res = arg ? dg_pya.call(dg_py_entry, arg, (void*)NULL) : NULL;
+    char* data = NULL;
+    intptr_t len = 0;
+    bool ok = res && dg_pya.bytes_view(res, &data, &len) == 0;
+    if (ok) dg_u8s_set(reply, data, (int64_t)len);
+    else dg_pya.clear();
+    if (res) dg_pya.decref(res);
+    if (arg) dg_pya.decref(arg);
+    dg_pya.leave(gil);
+    return ok ? 0 : dg_py_fail("Python hết bộ nhớ hoặc lỗi nội bộ", msg);
+}
+#endif
+#endif
+
 /* ---------------------------------------------------------------- std.net TLS client */
 /* A TLS stream is a connected `std.net` socket plus a state record kept here (looked up by the fd). Same
    contract as the TCP calls: 0 ok, 10 wants the socket readable, 11 wants it writable, 6 TLS error (message in

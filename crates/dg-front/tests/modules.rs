@@ -19,6 +19,7 @@ fn run(main: &str, files: &[(&str, &str)]) -> (SourceMap, Result<Output, Vec<Dia
     let loaders = Loaders {
         c_headers: None,
         modules: Some(&load),
+        python: None,
     };
     let r = compile_with(&mut sm, f, &t, loaders, Mode::Normal);
     (sm, r)

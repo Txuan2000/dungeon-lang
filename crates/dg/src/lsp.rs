@@ -420,6 +420,7 @@ fn diagnostics(ctx: &nav::Ctx, uri: &Uri, src: &str) -> Vec<Diagnostic> {
         let loaders = dg_front::Loaders {
             c_headers: Some(&headers),
             modules: Some(&modules),
+            python: ctx.python,
         };
         dg_front::compile_with(
             &mut source_map,
@@ -569,6 +570,7 @@ fn analyze(ctx: &nav::Ctx, uri: &Uri, src: &str) -> Option<dg_front::Analysis> {
         let loaders = dg_front::Loaders {
             c_headers: Some(&headers),
             modules: Some(&modules),
+            python: ctx.python,
         };
         dg_front::analyze_with(&mut source_map, file, &host_target_info(), loaders)
     }))

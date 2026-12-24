@@ -122,6 +122,7 @@ jobs:
             "python$v" --version
             DG_PYTHON="python$v" bash tests/run_all.sh target/debug/dg tests/python | tee python.log
             grep -q 'SUMMARY pass=3 ' python.log
+            DG_PYTHON="python$v" cargo test -q -p dg --test python_call
           done
 
   cross:
@@ -261,6 +262,9 @@ jobs:
             ~/.cargo
             ~/.dg/toolchain
           key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.14"
       - name: Build dg
         run: cargo build -p dg
       - name: ThreadSanitizer over the threaded programs

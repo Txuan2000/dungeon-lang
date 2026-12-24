@@ -84,6 +84,7 @@ const HTTP_SRC: &str = include_str!("../std/http.dg");
 const WS_SRC: &str = include_str!("../std/ws.dg");
 const FETCH_SRC: &str = include_str!("../std/fetch.dg");
 const TOML_SRC: &str = include_str!("../std/toml.dg");
+const PYTHON_SRC: &str = include_str!("../std/python.dg");
 const REGEX_SRC: &str = include_str!("../std/regex.dg");
 const BIN_SRC: &str = include_str!("../std/bin.dg");
 
@@ -106,6 +107,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "ws" => Some(WS_SRC),
         "fetch" => Some(FETCH_SRC),
         "toml" => Some(TOML_SRC),
+        "python" => Some(PYTHON_SRC),
         "regex" => Some(REGEX_SRC),
         "bin" => Some(BIN_SRC),
         _ => None,
@@ -136,6 +138,7 @@ pub type ModuleLoader<'a> = &'a dyn Fn(&str) -> Result<(String, String), String>
 pub struct Loaders<'a> {
     pub c_headers: Option<CHeaders<'a>>,
     pub modules: Option<ModuleLoader<'a>>,
+    pub python: Option<&'a str>,
 }
 
 /// Front end entry. `main_file` is already in `sm`; std modules (embedded with include_str!)
@@ -237,10 +240,40 @@ pub fn analyze(
     }
 }
 
+fn is_name(s: &str) -> bool {
+    !s.starts_with(|c: char| c.is_ascii_digit())
+        && !s.is_empty()
+        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+fn python_module(name: &str, host: &str) -> String {
+    let host = host
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    format!(
+        r#"import std.python
+
+## Gọi hàm `name` của module Python `{name}`; tên có thể có dấu chấm (`linalg.norm`).
+fn call(name: str, args: list[python.Value]) -> Result[python.Value, python.Error]:
+    return python.invoke("{host}", "{name}", name, true, args, {{}})
+
+## Như `call`, thêm đối số có tên.
+fn call_named(name: str, args: list[python.Value], named: dict[str, python.Value]) -> Result[python.Value, python.Error]:
+    return python.invoke("{host}", "{name}", name, true, args, named)
+
+## Giá trị của `name` trong module Python `{name}`, không gọi.
+fn get(name: str) -> Result[python.Value, python.Error]:
+    return python.invoke("{host}", "{name}", name, false, [], {{}})
+"#
+    )
+}
+
 fn ch(c_headers: Option<CHeaders>) -> Loaders {
     Loaders {
         c_headers,
         modules: None,
+        python: None,
     }
 }
 
@@ -351,6 +384,32 @@ fn run_pipeline(
         &mut cycles,
     );
     diags.extend(cycles);
+    let mut py_names: Vec<String> = vec![];
+    for i in 1..mods.len() {
+        for (name, span) in resolve::py_imports(&mods[i].1, target) {
+            let Some(host) = loaders.python else {
+                diags.push(Diag::error(span, "gọi Python cần khai báo Python của máy này").help(
+                    "thêm `python = \"python3\"` vào `[host-deps]` trong dg.toml; đích js, wasm và `--python` không gọi được Python",
+                ));
+                continue;
+            };
+            let Some(name) = name else { continue };
+            unsafe_blocks.push(span);
+            if !name.split('.').all(is_name) {
+                let msg = format!("tên module Python `{name}` không hợp lệ");
+                diags.push(Diag::error(span, msg));
+                continue;
+            }
+            if py_names.contains(&name) {
+                continue;
+            }
+            let file = sm.add(format!("<py>/{name}.dg"), python_module(&name, host));
+            if let Some(m) = parse(sm, file, &mut diags) {
+                mods.push((format!("py:{name}"), m, resolve::ModKind::Std));
+            }
+            py_names.push(name);
+        }
+    }
     let mut imported: Vec<String> = mods[1..]
         .iter()
         .flat_map(|(_, m, _)| resolve::std_imports(m))

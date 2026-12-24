@@ -384,8 +384,12 @@ return {cname}({args}); }}
             .as_deref()
             .is_some_and(|n| n.starts_with("dg_net_"))
     });
-    if net {
-        g.threads = true; // sockets are futures of the async executor
+    let python = program
+        .funcs
+        .iter()
+        .any(|f| f.extern_c.as_deref() == Some("dg_py_call"));
+    if net || python {
+        g.threads = true;
     }
     if g.threads || g.arcs || os_random {
         out.push_str("#define DG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
@@ -400,6 +404,9 @@ return {cname}({args}); }}
     }
     if net {
         out.push_str("#define DG_NET 1\n");
+    }
+    if python {
+        out.push_str("#define DG_PY 1\n");
     }
     if bt {
         out.push_str("#define DG_BT 1\n");

@@ -1,0 +1,29 @@
+import std.python
+import std.thread
+import py "math" as math
+import py "helper" as helper
+
+fn show(r: Result[python.Value, python.Error]):
+    match r:
+        Ok(v) => print(v)
+        Err(e) => print(f"{e.kind}: {e.msg}")
+
+fn main():
+    show(math.call("sqrt", [python.Value.Float(2.0)]))
+    show(math.get("pi"))
+    show(helper.call("echo", [python.Value.Nil, python.Value.Bool(true), python.Value.Int(-7), python.Value.Str("chào"), python.Value.Bytes([1, 2]), python.Value.List([python.Value.Int(1)]), python.Value.Dict([(python.Value.Str("a"), python.Value.Float(0.5))])]))
+    show(helper.call_named("echo", [], {"k": python.Value.Int(9007199254740993)}))
+    show(helper.call("add", [python.Value.Floats([1.0, 2.5])]))
+    show(helper.call("bad", []))
+    for name in ["loop", "odd", "leave", "big", "missing"]:
+        match helper.call(name, []):
+            Ok(v) => print(v)
+            Err(e) => print(e.kind)
+    thread.scope(fn(s):
+        for t in range(0, 4):
+            s.spawn(fn():
+                for i in range(0, 250):
+                    assert(helper.call("remember", [python.Value.Int(i)]).is_ok())
+            )
+    )
+    show(helper.call("remember", [python.Value.Nil]))

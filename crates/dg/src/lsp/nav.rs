@@ -150,6 +150,7 @@ pub struct Ctx<'a> {
     /// `[deps]` packages, offline only (path deps + cache; S15: nothing downloaded or run)
     pub pkgs: Vec<crate::pkg::Package>,
     pkg_error: Option<String>,
+    pub python: Option<&'static str>,
     cache: &'a Cache,
     loaded: RefCell<HashMap<String, Loaded>>,
     headers: RefCell<HashMap<String, Result<String, String>>>,
@@ -235,6 +236,9 @@ impl<'a> Ctx<'a> {
             mod_dir: uri_path(doc).map(|p| module_dir(&p)),
             pkgs,
             pkg_error,
+            python: uri_path(doc)
+                .filter(|p| crate::cdeps::declares_python(p, &host_target_info().os))
+                .map(|_| ""),
             cache,
             loaded: Default::default(),
             headers: Default::default(),
@@ -248,6 +252,7 @@ impl<'a> Ctx<'a> {
             mod_dir: self.mod_dir.clone(),
             pkgs: self.pkgs.clone(),
             pkg_error: self.pkg_error.clone(),
+            python: self.python,
             cache: self.cache,
             loaded: Default::default(),
             headers: Default::default(),
@@ -409,7 +414,9 @@ impl Index {
         let same = |c: &Cached| {
             let modules = |(n, h): &(String, u64)| hash_of(&ctx.load(n)) == *h;
             let headers = |(n, h): &(String, u64)| hash_of(&ctx.header(uri, n)) == *h;
-            c.src == hash_of(&src) && c.modules.iter().all(modules) && c.headers.iter().all(headers)
+            c.src == hash_of(&(src, ctx.python))
+                && c.modules.iter().all(modules)
+                && c.headers.iter().all(headers)
         };
         let kept = ctx
             .cache
@@ -428,7 +435,7 @@ impl Index {
                 cache.clear();
             }
             let entry = Cached {
-                src: hash_of(&src),
+                src: hash_of(&(src, ctx.python)),
                 modules: modules.into_inner(),
                 headers: headers.into_inner(),
                 found: found.clone(),
@@ -479,6 +486,7 @@ impl Index {
             let loaders = dg_front::Loaders {
                 c_headers: Some(&headers),
                 modules: Some(&modules),
+                python: ctx.python,
             };
             dg_front::analyze_with(&mut sm, id, &host_target_info(), loaders)
         }));

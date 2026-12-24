@@ -8,6 +8,7 @@ mod doc;
 mod lsp;
 mod pkg;
 mod publish;
+mod python;
 mod registry;
 mod release;
 mod script;
@@ -365,6 +366,13 @@ pub(crate) fn load_user_module(
     }
 }
 
+fn main_dir(input: &Input) -> PathBuf {
+    Path::new(&input.name)
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_path_buf()
+}
+
 /// S6: (what, number of `unsafe:` blocks) for the project and each package.
 type UnsafeCounts = Vec<(String, usize)>;
 
@@ -390,10 +398,7 @@ fn front(
     };
     let headers: dg_front::CHeaders =
         &|h: &str| cdeps::binding(env, target, h, true).map(|b| b.dg_src);
-    let mod_dir = Path::new(&input.name)
-        .parent()
-        .unwrap_or(Path::new(""))
-        .to_path_buf();
+    let mod_dir = main_dir(input);
     let modules: dg_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, pkgs, n);
     let mode = if tests {
         dg_front::Mode::Tests
@@ -405,6 +410,7 @@ fn front(
     let loaders = dg_front::Loaders {
         c_headers: Some(headers),
         modules: Some(modules),
+        python: env.python.as_deref().filter(|_| !python),
     };
     let res = dg_front::compile_with(&mut sm, id, &info, loaders, mode);
     let res = res.and_then(|out| {
@@ -683,6 +689,10 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let orig = enter_project_root(&o.file)?;
     let input = load_input(&o.file, target)?;
+    let target = match o.target {
+        Some(_) => target,
+        None => python::target_for(input.manifest.as_ref(), target),
+    };
     if let (Some(m), false) = (&input.manifest, cmd == "check") {
         let host = host_target()?;
         // a glibc/musl pair of the same os+arch runs on this machine: same host for `[host-deps]`
@@ -700,7 +710,14 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             "tên module Python `{module}` không hợp lệ (chỉ chữ ASCII, số, `_`, không bắt đầu bằng số)"
         )));
     }
-    let (pkgs, env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, mut env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    if let Some(m) = &input.manifest {
+        if cmd == "check" {
+            env.python = m.host_deps.python.as_ref().map(|_| String::new());
+        } else {
+            python::setup(&mut env, m, target, &main_dir(&input))?;
+        }
+    }
     let (mut fe, unsafe_counts) =
         front(&input, target, &env, &pkgs, false, o.python, o.deny_unsafe)?;
     if cmd == "check" {
@@ -925,10 +942,14 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     let target = host_target()?;
     let orig = enter_project_root(&file)?;
     let input = load_input(&file, target)?;
+    let target = python::target_for(input.manifest.as_ref(), target);
     if let Some(m) = &input.manifest {
         cdeps::check_host_deps(m, target.name, target.name)?;
     }
-    let (pkgs, env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, mut env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    if let Some(m) = &input.manifest {
+        python::setup(&mut env, m, target, &main_dir(&input))?;
+    }
     let (mut fe, _) = front(&input, target, &env, &pkgs, true, false, false)?;
     lower_async(&mut fe.program)?;
     let c = dg_cgen::emit_c_debug(&fe.program);

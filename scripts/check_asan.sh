@@ -31,5 +31,19 @@ for f in tests/run/*.dg; do
     fi
     n=$((n + 1))
 done
+py=crates/dg/tests/fixtures/python
+if ! (cd "$py" && "$dg" emit-c) >"$work/g.c" 2>"$work/e"; then
+    echo "FAIL emit $py"; tail -3 "$work/e"; fail=$((fail + 1))
+else
+    { printf '#define DG_ALLOC_CHECK 1\n'; cat "$work/g.c"; } >"$work/m.c"
+    echo 'leak:libpython' >"$work/lsan.supp"
+    gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread -ldl 2>"$work/cl" || head -3 "$work/cl"
+    LSAN_OPTIONS="suppressions=$work/lsan.supp:print_suppressions=0" timeout 120 "$work/p" >"$work/o" 2>"$work/e" </dev/null
+    rc=$?
+    if [ "$rc" != 0 ] || ! cmp -s "$work/o" "$py/expected.out"; then
+        echo "FAIL exit $rc $py"; head -30 "$work/e"; fail=$((fail + 1))
+    fi
+    n=$((n + 1))
+fi
 echo "asan/ubsan/lsan: $n run, $fail failed"
 [ "$fail" = 0 ]

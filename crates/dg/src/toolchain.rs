@@ -1440,9 +1440,9 @@ fn own_link(
     Ok(())
 }
 
-/// glibc before 2.34 keeps `dlopen` in libdl (the runtime's POSIX TLS opens libssl with it).
 fn needs_libdl(target: &Target, c_src: &str) -> bool {
-    target.os == "linux" && target.triple.contains("gnu") && c_src.contains("#define DG_NET 1")
+    let loads = ["#define DG_NET 1", "#define DG_PY 1"];
+    target.os == "linux" && target.triple.contains("gnu") && loads.iter().any(|d| c_src.contains(d))
 }
 
 /// mingw CRT pieces for x86_64-windows-gnu, copied once per zig version (and per `-lws2_32`

@@ -66,6 +66,7 @@ pub struct HostDeps {
     pub include: Vec<String>,
     pub libs: Vec<String>,
     pub lib_dirs: Vec<String>,
+    pub python: Option<String>,
 }
 
 impl HostDeps {
@@ -261,7 +262,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
                     return Err(unknown(
                         "(rỗng)",
                         "dg.toml",
-                        "[host-deps] cần ít nhất một khóa: system, include, libs, lib_dirs",
+                        "[host-deps] cần ít nhất một khóa: system, include, libs, lib_dirs, python",
                     ));
                 }
                 host_deps = parse_host_deps(t, os)?
@@ -426,6 +427,7 @@ fn parse_host_deps(t: &Table, os: &str) -> Result<HostDeps, String> {
                     h.include.extend(sub.include);
                     h.libs.extend(sub.libs);
                     h.lib_dirs.extend(sub.lib_dirs);
+                    h.python = sub.python.or(h.python);
                 }
             }
             "system" => {
@@ -436,7 +438,24 @@ fn parse_host_deps(t: &Table, os: &str) -> Result<HostDeps, String> {
             "include" => h.include = str_list(v, &c, host_path, "đường dẫn tuyệt đối của host")?,
             "lib_dirs" => h.lib_dirs = str_list(v, &c, host_path, "đường dẫn tuyệt đối của host")?,
             "libs" => h.libs = str_list(v, &c, valid_lib, "chỉ tên thư viện, vd. `X11`")?,
-            _ => return Err(unknown(k, "[host-deps]", "system, include, libs, lib_dirs")),
+            "python" => {
+                let p = string(v, "host-deps.python")?;
+                let bare =
+                    !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+                if !bare && !host_path(&p) {
+                    return Err(format!(
+                        "dg.toml: {c} phải là tên lệnh (vd. \"python3\") hoặc đường dẫn tuyệt đối tới trình thông dịch"
+                    ));
+                }
+                h.python = Some(p)
+            }
+            _ => {
+                return Err(unknown(
+                    k,
+                    "[host-deps]",
+                    "system, include, libs, lib_dirs, python",
+                ))
+            }
         }
     }
     Ok(h)
@@ -454,6 +473,9 @@ pub fn check_host_deps(m: &Manifest, target: &str, host: &str) -> Result<(), Str
         ));
     }
     eprintln!("cảnh báo: project dùng [host-deps]: không còn cross-compile được");
+    if m.host_deps.python.is_some() {
+        eprintln!("cảnh báo: project gọi Python: mã Python và thư viện C của nó nằm ngoài bảo đảm an toàn bộ nhớ của Dungeon");
+    }
     Ok(())
 }
 
@@ -1059,6 +1081,7 @@ pub struct CEnv {
     pub lib_dirs: Vec<PathBuf>,
     /// The `[host-deps]` entries of `include` (flagged `-idirafter`).
     pub host_include: Vec<PathBuf>,
+    pub python: Option<String>,
 }
 
 pub fn is_cpp(source: &str) -> bool {
@@ -1074,6 +1097,7 @@ impl CEnv {
             libs: vec![],
             lib_dirs: vec![],
             host_include: vec![],
+            python: None,
         };
         for r in deps {
             env.include
@@ -1410,6 +1434,13 @@ pub fn offline_env(file: &Path, target: &Target) -> Result<CEnv, String> {
     let pkgs = pkg::resolve(&m, &root, true).unwrap_or_default();
     let deps = resolve(&m, &root, &pkgs, true)?;
     Ok(CEnv::new(&root, &deps))
+}
+
+pub fn declares_python(file: &Path, os: &str) -> bool {
+    project_root(file)
+        .and_then(|root| fs::read_to_string(root.join("dg.toml")).ok())
+        .and_then(|text| parse_manifest(&text, os).ok())
+        .is_some_and(|m| m.host_deps.python.is_some())
 }
 
 /// Finds the project (dir with dg.toml) at or above `file`'s directory.

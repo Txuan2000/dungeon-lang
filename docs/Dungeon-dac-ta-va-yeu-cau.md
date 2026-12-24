@@ -294,6 +294,18 @@ fn fast_sum(xs: list[float]) -> float:
     ...
 ```
 
+Module Python là động nên lời gọi viết rõ tên hàm và giá trị, kết quả luôn là `Result`:
+
+```dg
+import std.python
+import py "math" as math
+
+fn main():
+    match math.call("sqrt", [python.Value.Float(2.0)]):
+        Ok(v) => print(v)
+        Err(e) => print(f"{e.kind}: {e.msg}")
+```
+
 ### 10.1. Thuộc tính của binding C
 
 Binding sinh từ header là mã Dungeon bình thường cộng các thuộc tính chỉ hợp lệ trong binding (dùng ngoài binding là lỗi). Người dùng không viết tay chúng, nhưng cần biết ý nghĩa:

@@ -364,6 +364,20 @@ pub fn user_imports(m: &Module, t: &TargetInfo) -> Vec<(Vec<String>, Span)> {
         .collect()
 }
 
+pub fn py_imports(m: &Module, t: &TargetInfo) -> Vec<(Option<String>, Span)> {
+    let mut flat = vec![];
+    flatten(&m.items, t, &mut flat, &mut vec![]);
+    flat.iter()
+        .filter_map(|it| match &it.kind {
+            ItemKind::Import(i) if i.kind == ImportKind::Py => {
+                Some((i.path.first().cloned(), i.span))
+            }
+            ItemKind::Import(i) if i.path == ["std", "python"] => Some((None, i.span)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `import std.x` targets mentioned anywhere in the module (std modules to load).
 pub fn std_imports(m: &Module) -> Vec<String> {
     fn go(items: &[Item], out: &mut Vec<String>) {
@@ -1024,12 +1038,29 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
                 (None, a) => poison(g, &a.clone().unwrap_or_else(|| stem(&header))),
             }
         }
-        ImportKind::Rust | ImportKind::Py => {
-            let what = match imp.kind {
-                ImportKind::Rust => "`import rust`",
-                _ => "`import py`",
-            };
-            diags.push(unsupported(imp.span, what, 6));
+        ImportKind::Py => {
+            let path = imp.path.first().cloned().unwrap_or_default();
+            let module = format!("py:{path}");
+            let local = imp.alias.clone().unwrap_or(path);
+            if local.contains('.') {
+                diags.push(Diag::error(
+                    imp.span,
+                    format!(
+                        "module Python có dấu chấm cần tên ngắn: `import py \"{local}\" as ten`"
+                    ),
+                ));
+                return;
+            }
+            match g.modules.iter().position(|m| m.name == module) {
+                Some(m) => {
+                    let item = (ItemRef::Module(m), imp.span);
+                    g.modules[mid].scope.insert(local, item);
+                }
+                None => poison(g, &local),
+            }
+        }
+        ImportKind::Rust => {
+            diags.push(unsupported(imp.span, "`import rust`", 6));
             let local = imp
                 .alias
                 .clone()

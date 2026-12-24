@@ -27,7 +27,7 @@ thuật toán usefulness), `if/elif/else`, biểu thức `a if cond else b`, `wh
 `@unchecked`, `when os/arch`, `unsafe:`, closure thoát, `std.thread.scope` + `channel`, `async`/`await`,
 FFI C (`import c`, `ptr[T]`, `@safe`), tràn số panic, kiểm tra biên, chuỗi thô `r"..."`/`r"""..."""`.
 
-Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust/py` (giai đoạn 6).
+Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust` (giai đoạn 6).
 Chi tiết các giai đoạn sau (LSP, package, async/net, Cranelift/LLVM/JS/linker) nằm ở các mục tương ứng bên dưới.
 
 ## Ngữ nghĩa
@@ -1026,6 +1026,23 @@ Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dg aud
 - **`url`:** `util = { url = "https://.../util-1.0.tar.gz", sha256 = ".." }` cho nơi lưu mã ngoài bốn host của `git`; tải, khóa, niêm phong như gói git.
 - `[permissions]` trong dg.toml của gói bị bỏ qua khi nó là phụ thuộc (chỉ dùng khi build riêng gói đó); quyền vẫn chỉ do project gốc cấp.
 - **Giới hạn:** tên file gói trong diag là tên ảo (không bấm mở được).
+
+### Gọi Python (F13, S9)
+
+`import py "numpy.linalg" as la` sinh một module Dungeon với ba hàm `call(tên, [đối số])`, `call_named(.., {tên: giá trị})` và `get(tên)`, đều trả
+`Result[python.Value, python.Error]`. Kiểu dữ liệu nằm trong `import std.python`. File `.py` của project đặt trong `src/` thì import được theo tên.
+
+- **Ngoài `unsafe:` có thể gây UB không?** Phía Dungeon: không. Chỉ dữ liệu được sao chép qua lại (một chuỗi byte mỗi chiều), không có tham chiếu tới
+  object Python nào lọt sang, nên không có con trỏ treo, không có đếm tham chiếu do người dùng quản, không rò; `python.Value` là giá trị thường nên thỏa `Send`.
+  Trạng thái (model, kết nối...) giữ ở phía Python, trong một file `.py` của project. Mã Python và thư viện C của nó thì `dg` không bảo đảm được: vì vậy phải khai
+  báo `[host-deps] python = "python3"`, mỗi lần build có cảnh báo, và mỗi `import py` được đếm như một khối `unsafe:` (`--deny-unsafe` từ chối).
+- **Nạp:** lúc build `dg` chạy trình thông dịch đã khai báo (chế độ `-I`, chỉ project gốc khai báo được, tên trần hoặc đường dẫn tuyệt đối) để hỏi đường dẫn
+  `libpython` và `sys.path` (kể cả venv), rồi ghi vào chương trình. Lúc chạy `dlopen`/`LoadLibraryExW` ở lần gọi đầu; thiếu thư viện là `Err(load)`, không phải
+  lỗi khởi động. `dg check` và editor không chạy Python (S15). Chỉ dùng hàm thuộc stable ABI, Python 3.8 trở lên.
+- **Thread:** mỗi lời gọi tự giữ và trả GIL, nên gọi từ `std.thread` hay `task.blocking` đều được; gọi thẳng trong hàm async thì chặn executor như mọi việc nặng.
+- **Lỗi:** mọi ngoại lệ (kể cả `SystemExit`, `RecursionError`) thành `Err(Error(kind, msg))`; kết quả không phải dữ liệu là `TypeError`.
+- **Tốc độ (windows-x64, Python 3.14):** khoảng 15 µs mỗi lời gọi; mảng một triệu số thực đi và về khoảng 25 ms (`Floats` chép nguyên khối).
+- **Linux:** cần libc động, nên project có `python` tự chọn target `-gnu`. Không có ở `js`, `wasm32` và `dg build --python`.
 
 ### Registry và `dg audit` (5.4, phần 2)
 
