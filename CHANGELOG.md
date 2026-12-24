@@ -12,6 +12,10 @@
 - `task.blocking(fn(): ...)`: chạy việc nặng trên thread nền, các task khác vẫn chạy (tối đa 64 việc cùng lúc).
 - `os.stop_signal()`: đợi Ctrl+C/SIGTERM để tắt êm; tín hiệu thứ hai giết chương trình. `dg run` không còn thoát trước chương trình con khi nhận Ctrl+C.
 - `process.run_with(cmd, args, options())`: thư mục làm việc, biến môi trường, dữ liệu cho stdin và thời hạn.
+- `std.fetch`: HTTP client `http`/`https` có chuyển hướng, thời hạn và giới hạn kích thước.
+- `std.toml` (TOML 1.0) và `std.regex` (thời gian tuyến tính, không bị ReDoS).
+- `crypto.sha256`, `crypto.hmac_sha256`, `crypto.hex`.
+- `fs.write_bytes`, `fs.append_bytes`, `fs.remove_all`, `fs.walk`, `fs.glob`, `fs.is_link`; `path.match_name`.
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
 
 ### Thay đổi
@@ -30,6 +34,7 @@
 - An toàn: luồng TLS bị cắt trước khi bên kia báo hết dữ liệu giờ là lỗi, không còn đọc như kết thúc bình thường.
 - An toàn: tiến trình con trên Windows chỉ nhận ba handle vào/ra của nó, không thừa kế socket và file khác.
 - `process.run_timeout` hết hạn thì giết cả các tiến trình cháu.
+- `to_upper`, `to_lower`, `is_alpha` đúng cho mọi hệ chữ của Unicode; trước đây sai với `ư`, `ơ`, `ẵ`, `ộ` và phần lớn chữ có dấu tiếng Việt.
 - `()` trong `list`, `dict`, kênh, `Rc`, struct hay tuple không còn làm trình biên dịch báo lỗi nội bộ.
 - Gợi ý sửa lỗi cho closure sở hữu ghi đúng cú pháp `f: owned fn(..)`.
 

@@ -1,0 +1,39 @@
+\w+ => true 0-3:xin | 4-9:chào | 11-23:thế_giới | 24-26:12
+(\d{4})-(\d{2})(-(\d{2}))? => true 0-10:2026-12-25,2026,12,-25,25 | 15-22:2027-01,2027,01,-,-
+a|ab => true 0-1:a
+ab|a => true 0-2:ab
+a+? => true 0-1:a | 1-2:a | 2-3:a
+a{2,3} => true 0-3:aaa | 3-6:aaa
+a{,3} => true 0-5:a{,3}
+^$|b* => true 0-0: | 1-3:bb | 3-3:
+(?i)ĐÀ nẵng|straße => true 0-11:Đà Nẵng | 12-23:đà NẴNG
+(?m)^\S+$ => true 0-5:một | 13-18:bốn
+^\S+$ => false 
+(?s)a.b => true 0-3:a⏎b
+a.b => false 
+[^\d\s-]+ => true 0-2:ab | 6-12:é😀
+[]a-c^-]+ => true 1-5:]b^-
+\bcon\b => true 0-3:con | 9-12:con
+\B. => true 1-2:b
+(a*)*b => false 
+((a{0,100}){0,100}){0,100} => mẫu quá lớn sau khi khai triển các phép lặp
+\x41\u00e9 => true 0-3:Aé
+a** => mẫu sai ở ký tự 3: hai phép lặp liền nhau
+( => mẫu sai ở ký tự 2: thiếu `)`
+) => mẫu sai ở ký tự 1: thừa `)`
+[ => mẫu sai ở ký tự 2: thiếu `]`
+[b-a] => mẫu sai ở ký tự 5: khoảng ký tự bị ngược
+a{2,1} => mẫu sai ở ký tự 7: số lần lặp bị ngược
+\1 => mẫu sai ở ký tự 2: không hỗ trợ `\1`
+(?=a) => mẫu sai ở ký tự 2: không hỗ trợ kiểu nhóm này
+* => mẫu sai ở ký tự 1: phép lặp không có gì đứng trước
+a{1001} => mẫu sai ở ký tự 7: số lần lặp tối đa 1000
+\ => mẫu sai ở ký tự 2: thiếu ký tự sau `\`
+(?x)a => mẫu sai ở ký tự 2: không hỗ trợ kiểu nhóm này
+(?P<a>.)(?P<a>.) => mẫu sai ở ký tự 14: tên nhóm sai hoặc đã dùng
+[a-\d] => mẫu sai ở ký tự 5: khoảng ký tự không hợp lệ
+\u12 => mẫu sai ở ký tự 5: mã ký tự cần đủ chữ số hex
+An_Nguyễn$ Nguyễn An , Bình_Trần$ Trần Bình 
+Lợi
+a/b/c//d 1
+true false

@@ -26,6 +26,9 @@ cd "$repo_root" || exit 1
 WSL_DISTRO="${WSL_DISTRO:-Ubuntu-24.04}"
 case "$(uname -s)" in Linux) on_linux=1 ;; *) on_linux=0 ;; esac
 
+target="${CARGO_TARGET_DIR:-target}"
+if command -v cygpath >/dev/null 2>&1; then target="$(cygpath -u "$target")"; fi
+export DG_BIN="$target/debug/dg"
 out="${VERIFY_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 
@@ -61,10 +64,10 @@ add fmt          host  1 'cargo fmt --all --check'
 add clippy       host  1 'cargo clippy --workspace --all-targets -- -D warnings'
 add build        host  1 'cargo build -p dg'
 add cargo-test   host  0 'cargo test --workspace --no-fail-fast -- --nocapture'
-add run-all      host  1 'bash tests/run_all.sh target/debug/dg'
+add run-all      host  1 'bash tests/run_all.sh "$DG_BIN"'
 add gui          host  0 'DG_TEST_GUI=1 cargo test -p dg --test milestones -- --nocapture'
 add audit        host  1 'cargo audit'
-add fuzz         host  0 'DG_FUZZ_ITERS=200000 cargo test --release -p dg-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dg'
+add fuzz         host  0 'DG_FUZZ_ITERS=200000 cargo test --release -p dg-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh "$DG_BIN"'
 add l-build      linux 0 'cargo build -p dg'
 add l-cargo-test linux 0 'cargo test --workspace --no-fail-fast -- --nocapture'
 add l-run-all    linux 0 'bash tests/run_all.sh "$DG"'

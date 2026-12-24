@@ -1,0 +1,65 @@
+import std.toml
+
+fn show(v: toml.Value) -> str:
+    match v:
+        toml.Value.Str(s) => return "\"" + s.replace("\n", "|") + "\""
+        toml.Value.Int(n) => return f"{n}"
+        toml.Value.Float(x) => return f"{x}f"
+        toml.Value.Bool(b) => return f"{b}"
+        toml.Value.Moment(s) => return "@" + s
+        toml.Value.Arr(items) =>
+            var out: list[str] = []
+            for i in items:
+                out.push(show(i))
+            return "[" + out.join(", ") + "]"
+        toml.Value.Table(t) =>
+            var out: list[str] = []
+            for k in t:
+                out.push(k + "=" + show(t[k]))
+            return "{" + out.join(", ") + "}"
+
+fn bad(s: str):
+    match toml.parse(s):
+        Ok(v) => print("SAI:", show(v))
+        Err(e) => print(toml.describe(e))
+
+fn main():
+    let text = """# cấu hình
+ten = "Dũng \\u00e9"
+"khóa lạ" = 'C:\\x'
+a.b.c = -9223372036854775808
+so = [0xFF, 0o17, 0b101, 1_000, 6.5e-2, -inf,
+  1979-05-27T07:32:00Z, 07:32:00.5, 1979-05-27 07:32:00, # chú thích
+]
+bang = { x = 1, y.z = true }
+
+[server.http]
+cong = 8080
+
+[[nguoi]]
+ten = "a"
+[[nguoi.con]]
+ten = "a1"
+[[nguoi]]
+ten = "b"
+
+[server]
+nghi = 1.0
+"""
+    match toml.parse(text):
+        Err(e) => print(toml.describe(e))
+        Ok(v) =>
+            print(show(v))
+            match (toml.get_int(v, "server.http.cong"), toml.get_float(v, "server.http.cong"), toml.get_str(v, "ten"), toml.get_bool(v, "bang.y.z")):
+                (Some(a), Some(b), Some(c), Some(d)) => print(a, b, c, d)
+                _ => print("thiếu")
+            match toml.get_int(v, "ten.x"):
+                Some(_) => print("SAI")
+                None => print(toml.get_list(v, "nguoi").len(), toml.get_list(v, "khong").len())
+    match toml.parse("s = '''\nmột \"\"\"\\\nhai''''\nt = \"\"\"a\\\n   \n  b\"\"\"\"\"\r\n"):
+        Ok(v) => print(show(v))
+        Err(e) => print(toml.describe(e))
+    for s in ["a = 1\na = 2", "a = 1\n[a]", "[a]\n[a]", "a = 01", "a = 1__0", "a = 9223372036854775808", "a = 1.", "a = \"x", "a = 1 b = 2", "a = 2023-02-29", "a = {x = 1}\na.y = 2", "a = [1 2]", "= 1", "a = \"\\q\"", "a = x", "[a.b]\n[[a]]", "a = \"\\uD800\"", "a = 1\r"]:
+        bad(s)
+    bad("a = " + "[".repeat(100000))
+    bad("x" + ".x".repeat(5000) + " = 1")

@@ -1,0 +1,4 @@
+fn main():
+    print("đắc nhân tâm ưởng ỹ".to_upper(), "ĐẮC NHÂN TÂM ƯỞNG Ỹ".to_lower())
+    print("ß ŉ ǆ Σς ա 𐐨 ა".to_upper(), "İ Ǆ ΣΑΣ Ա 𐐀 Ა".to_lower())
+    print('ẵ'.is_alpha(), 'ư'.is_alpha(), 'ก'.is_alpha(), '𠀀'.is_alpha(), '٣'.is_alpha(), '€'.is_alpha(), '×'.is_alpha())

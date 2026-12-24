@@ -1,0 +1,24 @@
+{ten="Dũng é", khóa lạ="C:\x", a={b={c=-9223372036854775808}}, so=[255, 15, 5, 1000, 0.065f, -inff, @1979-05-27T07:32:00Z, @07:32:00.5, @1979-05-27 07:32:00], bang={x=1, y={z=true}}, server={http={cong=8080}, nghi=1.0f}, nguoi=[{ten="a", con=[{ten="a1"}]}, {ten="b"}]}
+8080 8080.0 Dũng é true
+2 0
+{s="một """\|hai'", t="ab"""}
+TOML lỗi ở dòng 2, cột 1: `a` đã được định nghĩa
+TOML lỗi ở dòng 2, cột 1: `a` đã được định nghĩa
+TOML lỗi ở dòng 2, cột 1: `a` đã được định nghĩa
+TOML lỗi ở dòng 1, cột 5: giá trị không hợp lệ (chuỗi phải nằm trong dấu nháy; số nguyên phải vừa 64 bit): 01
+TOML lỗi ở dòng 1, cột 5: giá trị không hợp lệ (chuỗi phải nằm trong dấu nháy; số nguyên phải vừa 64 bit): 1__0
+TOML lỗi ở dòng 1, cột 5: giá trị không hợp lệ (chuỗi phải nằm trong dấu nháy; số nguyên phải vừa 64 bit): 9223372036854775808
+TOML lỗi ở dòng 1, cột 5: giá trị không hợp lệ (chuỗi phải nằm trong dấu nháy; số nguyên phải vừa 64 bit): 1.
+TOML lỗi ở dòng 1, cột 5: chuỗi chưa đóng
+TOML lỗi ở dòng 1, cột 7: mong đợi hết dòng
+TOML lỗi ở dòng 1, cột 5: giá trị không hợp lệ (chuỗi phải nằm trong dấu nháy; số nguyên phải vừa 64 bit): 2023-02-29
+TOML lỗi ở dòng 2, cột 1: `a` đã được định nghĩa
+TOML lỗi ở dòng 1, cột 8: mong đợi `,` hoặc `]`
+TOML lỗi ở dòng 1, cột 1: mong đợi tên khóa
+TOML lỗi ở dòng 1, cột 6: dấu escape không hợp lệ
+TOML lỗi ở dòng 1, cột 5: giá trị không hợp lệ (chuỗi phải nằm trong dấu nháy; số nguyên phải vừa 64 bit): x
+TOML lỗi ở dòng 2, cột 1: `a` đã được định nghĩa
+TOML lỗi ở dòng 1, cột 6: không phải ký tự Unicode
+TOML lỗi ở dòng 1, cột 6: mong đợi hết dòng
+TOML lỗi ở dòng 1, cột 133: lồng nhau quá sâu (tối đa 128 tầng)
+TOML lỗi ở dòng 1, cột 10003: lồng nhau quá sâu (tối đa 128 tầng)

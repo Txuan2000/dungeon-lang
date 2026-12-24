@@ -73,7 +73,7 @@ fn __str_count(s: str, needle: str) -> int:
         pos = i + needle.len()
     return n
 
-## Chữ hoa (ánh xạ 1-1 cho Latin-1, Latin mở rộng-A, Hy Lạp, Cyrillic; không có `ß` thành `SS`).
+## Chữ hoa (ánh xạ 1-1 của Unicode cho mọi hệ chữ; `ß` giữ nguyên, không thành `SS`).
 fn __str_to_upper(s: str) -> str:
     var out = ""
     __str_case_raw(s, true, out)

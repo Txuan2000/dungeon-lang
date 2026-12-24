@@ -133,7 +133,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 | `null_ptr()`, `null_ptr[T]()` | → `ptr[T]` (giai đoạn 3) | `Rvalue::Zero(Ptr)` |
 | `p.is_null()`; unsafe: `p.read() p.write(v) p.offset(n: int) p.to_str()` (`to_str` chỉ `ptr[u8]`) | `ptr[T]` | Builtin Ptr* |
 | `xs.as_ptr()` (unsafe) | `list[T]`, T số/bool/`ptr`/struct C | Builtin ListAsPtr |
-| `s.replace(old, new) s.to_upper() s.to_lower() s.find(x) -> Option[int] s.repeat(n) s.split_whitespace() s.parse_float() -> Option[float] s.pad_left(width, fill: char) s.pad_right(width, fill: char)`, `xs.join(sep)` (`list[str]`) | str / list[str] | viết bằng Dungeon trong `std/prelude.dg` (`__str_<m>`, `__list_<m>`; `check.rs` `method_call` gọi chúng khi không có builtin cùng tên) + `@extern dg_sx_find/dg_str_case/dg_str_parse_float`. `find` trả chỉ số byte (`""` → `Some(0)`); `replace` với `old == ""` trả nguyên chuỗi; `to_upper/to_lower` ánh xạ 1-1 Latin-1/Latin Mở rộng-A/Hy Lạp/Cyrillic (không có `ß`→`SS`); `parse_float` chỉ nhận dạng thập phân (`1`, `-2.5`, `.5`, `1e3`), không khoảng trắng/`inf`/hex; `pad_*` đếm theo ký tự Unicode, không cắt |
+| `s.replace(old, new) s.to_upper() s.to_lower() s.find(x) -> Option[int] s.repeat(n) s.split_whitespace() s.parse_float() -> Option[float] s.pad_left(width, fill: char) s.pad_right(width, fill: char)`, `xs.join(sep)` (`list[str]`) | str / list[str] | viết bằng Dungeon trong `std/prelude.dg` (`__str_<m>`, `__list_<m>`; `check.rs` `method_call` gọi chúng khi không có builtin cùng tên) + `@extern dg_sx_find/dg_str_case/dg_str_parse_float`. `find` trả chỉ số byte (`""` → `Some(0)`); `replace` với `old == ""` trả nguyên chuỗi; `to_upper/to_lower`, `is_alpha` theo bảng Unicode 17 đầy đủ, ánh xạ 1-1 (không có `ß`→`SS`); bảng trong `dg_rt.h` và `rt.js` sinh bằng `scripts/gen_unicode.py <thư mục UCD>`; `parse_float` chỉ nhận dạng thập phân (`1`, `-2.5`, `.5`, `1e3`), không khoảng trắng/`inf`/hex; `pad_*` đếm theo ký tự Unicode, không cắt |
 | `xs.sort()` (`T: Ord`, ổn định, `inout`), `xs.sort_by(fn(a, b) -> int)` (ổn định: `< 0` = a trước b, `inout`), `xs.reverse()` (`inout`), `xs.extend(other)` (`inout`), `xs.contains(x)` / `xs.index_of(x) -> Option[int]` (`T: Eq`), `xs.map(fn(T) -> U)`, `xs.filter(fn(T) -> bool)`, `xs.reduce(init, fn(acc, T) -> acc)`, `xs.any(f)`, `xs.all(f)` | list | như trên (`__list_<m>`, generic + `fn` không thoát); merge sort tạo list mới rồi gán lại nên bản sao khác không bị ảnh hưởng |
 | `math.sin cos tan atan2 exp ln log10 pow floor ceil round` (float → float; `round` làm tròn xa 0), `math.min/max/clamp` (`T: Ord`; `clamp` với `lo > hi` panic), `math.gcd(a, b: int)` (≥ 0, `abs` kiểm tra tràn), `math.PI`, `math.E` (`import std.math`) | số | `std/math.dg`; `@extern dg_math_*` (C: `<math.h>`, JS: `Math`) |
 
@@ -1297,6 +1297,18 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `dg_cur_task`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định).
 - **Socket thuộc thread của `main`**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread khác là panic (`dg_exec_only`). Trước
   0.1.0-alpha.4, hai thread cùng `close()` tranh chấp bảng nội bộ không khóa từ mã an toàn (vi phạm S1).
+
+### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)
+
+- **An toàn (S1)**: `std.fetch`, `std.toml`, `std.regex`, `std.crypto` viết thuần Dungeon, không thêm `unsafe` hay C. Trong `std.fs`, hàm C mới (`dg_fs_write_bytes`,
+  `dg_fs_is_link`, `dg_fs_remove_all`) chỉ nhận chuỗi và danh sách có độ dài, nên ngoài `unsafe:` không gây UB.
+- `fetch.send`: một thời hạn cho toàn bộ, giới hạn body, tối đa 10 lần chuyển hướng. Sang máy, cổng hoặc giao thức khác thì bỏ mọi header người dùng đặt (trừ
+  `Accept`, `User-Agent`) để không lộ khóa; không bao giờ xuống từ `https` sang `http`. Mỗi request một kết nối (`Connection: close`).
+- `toml.parse`: đủ TOML 1.0, đạt 717/717 của bộ `toml-lang/toml-test`. Cây dựng trong mảng `nodes` rồi mới thành `Value`; lồng tối đa 128 tầng.
+- `regex`: máy Pike (tập luồng theo thứ tự ưu tiên), thời gian O(độ dài mẫu × độ dài văn bản) nên không có ReDoS; mẫu khai triển tối đa 50.000 bước, nhóm lồng tối
+  đa 200. Đối chiếu 80.000 cặp mẫu/văn bản ngẫu nhiên với `re` của Python: không lệch. Vòng lặp có thân khớp rỗng (`(a|)*`) theo luật RE2/Rust, khác Python.
+- `fs.remove_all` không đi theo liên kết, kể cả khi bị tráo giữa chừng (lỗi loại CVE-2022-21658 của Rust): POSIX dùng `openat(O_NOFOLLOW)` và `unlinkat`; Windows giữ
+  handle của thư mục mà không cho chia sẻ quyền xóa trong lúc xóa bên trong. Từ chối thư mục gốc, `.`, `..` trước khi đụng tới hệ thống file.
 
 ### WebSocket: `std.ws`
 - `app.ws(pattern, ws.options(), fn(s, r): talk(s))`: `talk` là `async fn` nhận `ws.Socket`; trả về thì kết nối đóng. `s.recv() -> Option[Message]`

@@ -1,0 +1,713 @@
+## Biểu thức chính quy trên Unicode, viết thuần Dungeon. Thời gian luôn tuyến tính theo độ dài văn bản: không mẫu nào làm chương trình treo.
+##
+##     import std.regex
+##
+##     match regex.compile("(?P<ten>\\w+)@(\\w+)\\.vn"):
+##         Err(e) => print(e)
+##         Ok(re) =>
+##             match re.find("gửi an@cty.vn nhé"):
+##                 Some(m) => print(m.text, m.named("ten"), m.group(2))
+##                 None => print("không thấy")
+##
+## Cú pháp: `. [a-z] [^a-z] \d \w \s \D \W \S \b \B ^ $ ( ) (?: ) (?P<tên> ) | * + ? {m,n}`, thêm `?` sau phép lặp để lấy ít nhất.
+## Đầu mẫu có thể có cờ: `(?i)` không phân biệt hoa thường, `(?m)` cho `^ $` khớp từng dòng, `(?s)` cho `.` khớp cả xuống dòng.
+## Không có tham chiếu ngược (`\1`) và nhìn trước/sau (`(?=..)`) vì chúng làm mất bảo đảm tuyến tính.
+
+## @internal
+enum Look:
+    Start
+    End
+    LineStart
+    LineEnd
+    Word
+    NotWord
+
+## @internal
+struct Set:
+    ranges: list[(int, int)]
+    negated: bool
+
+## @internal
+enum Tree:
+    Nothing
+    One(Set)
+    Seq(list[Tree])
+    Any(list[Tree])
+    Loop(list[Tree], int, int, bool)
+    Group(list[Tree], int)
+    At(Look)
+
+## @internal
+enum Step:
+    Take(Set)
+    Fork(int, int)
+    Jump(int)
+    Save(int)
+    Check(Look)
+    Done
+
+## @internal
+struct Parser:
+    cs: list[char]
+    pos: int
+    names: list[str]
+    fold: bool
+    lines: bool
+    dot_all: bool
+    depth: int
+    error: str
+
+## Biểu thức đã biên dịch; dùng lại nhiều lần thay vì `compile` mỗi lần.
+struct Regex:
+    ## @internal
+    steps: list[Step]
+    ## @internal
+    names: list[str]
+    ## @internal
+    first: Option[char]
+
+## Một chỗ khớp. `start`, `end` là chỉ số byte, dùng được với `s.slice`.
+struct Match:
+    start: int
+    end: int
+    text: str
+    ## @internal
+    groups: list[Option[str]]
+    ## @internal
+    names: list[str]
+
+## @internal
+struct Threads:
+    pcs: list[int]
+    seen: list[int]
+    slots: list[int]
+
+## @internal
+struct Scratch:
+    stack: list[int]
+    slots: list[int]
+
+impl Match:
+    ## Phần khớp của nhóm thứ `i` (nhóm 0 là toàn bộ); `None` khi nhóm không tham gia hoặc không có nhóm đó.
+    fn group(self, i: int) -> Option[str]:
+        return self.groups[i] if i >= 0 and i < self.groups.len() else None
+
+    ## Phần khớp của nhóm đặt tên bằng `(?P<name>..)`.
+    fn named(self, name: str) -> Option[str]:
+        for i in range(1, self.names.len()):
+            if self.names[i] == name and name != "":
+                return self.groups[i]
+        return None
+
+## @internal
+fn look_ahead(p: Parser, i: int) -> char:
+    return p.cs[p.pos + i] if p.pos + i < p.cs.len() else '\0'
+
+## @internal
+fn more(p: Parser) -> bool:
+    return p.pos < p.cs.len() and p.error == ""
+
+## @internal
+fn fail(p: inout Parser, msg: str):
+    if p.error == "":
+        p.error = f"mẫu sai ở ký tự {p.pos + 1}: {msg}"
+
+## Mã âm trong `ranges` là một lớp ký tự: (-1, c) với c = `d`, `w`, `s`, viết hoa là phần bù.
+## @internal
+fn class_of(c: char) -> bool:
+    return c == 'd' or c == 'w' or c == 's' or c == 'D' or c == 'W' or c == 'S'
+
+## @internal
+fn is_word(c: char) -> bool:
+    let n = c.to_int()
+    return c.is_alpha() or c == '_' or (n >= 48 and n <= 57) or (n >= 0x300 and n <= 0x36F)
+
+## @internal
+fn in_class(kind: int, c: char) -> bool:
+    let n = c.to_int()
+    if kind == 100:
+        return n >= 48 and n <= 57
+    if kind == 68:
+        return not (n >= 48 and n <= 57)
+    if kind == 119:
+        return is_word(c)
+    if kind == 87:
+        return not is_word(c)
+    let space = n == 32 or (n >= 9 and n <= 13) or n == 0x85 or n == 0xA0 or n == 0x1680 or (n >= 0x2000 and n <= 0x200A) or n == 0x2028 or n == 0x2029 or n == 0x202F or n == 0x205F or n == 0x3000
+    return space if kind == 115 else not space
+
+## @internal
+fn holds(s: Set, c: char) -> bool:
+    let n = c.to_int()
+    for (lo, hi) in s.ranges:
+        if lo < 0:
+            if in_class(hi, c):
+                return not s.negated
+        elif lo <= n and n <= hi:
+            return not s.negated
+    return s.negated
+
+## @internal
+fn push_range(p: Parser, out: inout list[(int, int)], lo: int, hi: int):
+    out.push((lo, hi))
+    if not p.fold:
+        return
+    for n in range(lo, (hi if hi - lo < 4096 else lo + 4096) + 1):
+        if n < 0xD800 or n > 0xDFFF:
+            let c = n.to_char()
+            for other in [f"{c}".to_lower(), f"{c}".to_upper()]:
+                for o in other.chars():
+                    if o != c:
+                        out.push((o.to_int(), o.to_int()))
+
+## Ký tự sau `\`; -1 khi không phải một ký tự đơn.
+## @internal
+fn escape(p: inout Parser) -> int:
+    let c = look_ahead(p, 0)
+    if not more(p):
+        fail(p, "thiếu ký tự sau `\\`")
+        return 0
+    p.pos += 1
+    if c == 'n':
+        return 10
+    if c == 't':
+        return 9
+    if c == 'r':
+        return 13
+    if c == 'f':
+        return 12
+    if c == 'v':
+        return 11
+    if c == 'x' or c == 'u':
+        let wide = 2 if c == 'x' else 4
+        var n = 0
+        for _ in range(wide):
+            let d = "0123456789abcdef".find(f"{look_ahead(p, 0)}".to_lower())
+            match d:
+                Some(v) =>
+                    n = n * 16 + v
+                    p.pos += 1
+                None => fail(p, "mã ký tự cần đủ chữ số hex")
+        if n >= 0xD800 and n <= 0xDFFF:
+            fail(p, "không phải ký tự Unicode")
+            return 0
+        return n
+    let n = c.to_int()
+    if (n >= 48 and n <= 57) or (n >= 65 and n <= 90) or (n >= 97 and n <= 122):
+        p.pos -= 1
+        fail(p, f"không hỗ trợ `\\{c}`")
+        return 0
+    return n
+
+## @internal
+fn bracket(p: inout Parser) -> Set:
+    var s = Set(ranges=[], negated=false)
+    if look_ahead(p, 0) == '^':
+        s.negated = true
+        p.pos += 1
+    let first = p.pos
+    while true:
+        if not more(p):
+            fail(p, "thiếu `]`")
+            return s
+        let c = p.cs[p.pos]
+        if c == ']' and p.pos > first:
+            p.pos += 1
+            return s
+        p.pos += 1
+        var lo = c.to_int()
+        if c == '\\':
+            if class_of(look_ahead(p, 0)):
+                s.ranges.push((-1, look_ahead(p, 0).to_int()))
+                p.pos += 1
+                continue
+            if look_ahead(p, 0) == 'b':
+                lo = 8
+                p.pos += 1
+            else:
+                lo = escape(p)
+        var hi = lo
+        if look_ahead(p, 0) == '-' and look_ahead(p, 1) != ']' and p.pos + 1 < p.cs.len():
+            p.pos += 1
+            let d = p.cs[p.pos]
+            p.pos += 1
+            hi = d.to_int()
+            if d == '\\':
+                if class_of(look_ahead(p, 0)):
+                    fail(p, "khoảng ký tự không hợp lệ")
+                    return s
+                hi = escape(p)
+            if hi < lo:
+                fail(p, "khoảng ký tự bị ngược")
+                return s
+        push_range(p, s.ranges, lo, hi)
+    return s
+
+## @internal
+fn number(p: inout Parser) -> int:
+    var n = -1
+    while more(p) and look_ahead(p, 0) >= '0' and look_ahead(p, 0) <= '9':
+        n = (0 if n < 0 else n) * 10 + p.cs[p.pos].to_int() - 48
+        p.pos += 1
+        if n > 1000:
+            fail(p, "số lần lặp tối đa 1000")
+            return 0
+    return n
+
+## @internal
+fn single(p: Parser, n: int) -> Tree:
+    var ranges: list[(int, int)] = []
+    push_range(p, ranges, n, n)
+    return One(Set(ranges=ranges, negated=false))
+
+## @internal
+fn group(p: inout Parser) -> Tree:
+    var index = 0
+    if look_ahead(p, 0) == '?':
+        if look_ahead(p, 1) == ':':
+            p.pos += 2
+        elif (look_ahead(p, 1) == 'P' and look_ahead(p, 2) == '<') or (look_ahead(p, 1) == '<' and look_ahead(p, 2) != '=' and look_ahead(p, 2) != '!'):
+            p.pos += 3 if look_ahead(p, 1) == 'P' else 2
+            var name = ""
+            while more(p) and is_word(p.cs[p.pos]):
+                name += f"{p.cs[p.pos]}"
+                p.pos += 1
+            if name == "" or look_ahead(p, 0) != '>' or p.names.contains(name):
+                fail(p, "tên nhóm sai hoặc đã dùng")
+            p.pos += 1
+            index = p.names.len()
+            p.names.push(name)
+        else:
+            fail(p, "không hỗ trợ kiểu nhóm này")
+    else:
+        index = p.names.len()
+        p.names.push("")
+    let inner = choice(p)
+    if look_ahead(p, 0) != ')' or not more(p):
+        fail(p, "thiếu `)`")
+    p.pos += 1
+    return inner if index == 0 else Group([inner], index)
+
+## @internal
+fn atom(p: inout Parser) -> Tree:
+    let c = p.cs[p.pos]
+    p.pos += 1
+    if c == '(':
+        return group(p)
+    if c == '[':
+        return One(bracket(p))
+    if c == '.':
+        return One(Set(ranges=[] if p.dot_all else [(10, 10)], negated=true))
+    if c == '^':
+        return At(LineStart if p.lines else Start)
+    if c == '$':
+        return At(LineEnd if p.lines else End)
+    if c == '*' or c == '+' or c == '?':
+        p.pos -= 1
+        fail(p, "phép lặp không có gì đứng trước")
+        return Nothing
+    if c == '\\':
+        let d = look_ahead(p, 0)
+        if d == 'b' or d == 'B':
+            p.pos += 1
+            return At(Word if d == 'b' else NotWord)
+        if class_of(d):
+            p.pos += 1
+            return One(Set(ranges=[(-1, d.to_int())], negated=false))
+        let n = escape(p)
+        return single(p, n)
+    return single(p, c.to_int())
+
+## @internal
+fn repeat(p: inout Parser) -> Tree:
+    var t = atom(p)
+    var loops = 0
+    while more(p):
+        let c = p.cs[p.pos]
+        var lo = 0
+        var hi = -1
+        let from = p.pos
+        p.pos += 1
+        if c == '+':
+            lo = 1
+        elif c == '?':
+            hi = 1
+        elif c == '{':
+            lo = number(p)
+            hi = lo
+            if look_ahead(p, 0) == ',':
+                p.pos += 1
+                hi = number(p)
+            if look_ahead(p, 0) != '}' or lo < 0:
+                p.pos = from
+                if loops == 0:
+                    return t
+                fail(p, "phép lặp sai")
+                return t
+            p.pos += 1
+            if hi >= 0 and hi < lo:
+                fail(p, "số lần lặp bị ngược")
+        elif c != '*':
+            p.pos = from
+            return t
+        loops += 1
+        if loops > 1:
+            p.pos = from
+            fail(p, "hai phép lặp liền nhau")
+            return t
+        let lazy = look_ahead(p, 0) == '?'
+        if lazy:
+            p.pos += 1
+        t = Loop([t], lo, hi, not lazy)
+    return t
+
+## @internal
+fn choice(p: inout Parser) -> Tree:
+    p.depth += 1
+    if p.depth > 200:
+        fail(p, "nhóm lồng nhau quá sâu (tối đa 200 tầng)")
+    var options: list[Tree] = []
+    var seq: list[Tree] = []
+    while more(p) and p.cs[p.pos] != ')':
+        if p.cs[p.pos] == '|':
+            p.pos += 1
+            options.push(Seq(seq))
+            seq = []
+        else:
+            seq.push(repeat(p))
+    p.depth -= 1
+    if options.len() == 0:
+        return Seq(seq)
+    options.push(Seq(seq))
+    return Any(options)
+
+## @internal
+struct Builder:
+    steps: list[Step]
+    work: int
+
+## @internal
+fn fork(greedy: bool, enter: int, leave: int) -> Step:
+    return Fork(enter, leave) if greedy else Fork(leave, enter)
+
+## @internal
+fn emit(b: inout Builder, t: Tree):
+    b.work += 1
+    if b.work > 50000:
+        return
+    match t:
+        Nothing => pass
+        One(s) => b.steps.push(Take(s))
+        At(l) => b.steps.push(Check(l))
+        Seq(ts) =>
+            for x in ts:
+                emit(b, x)
+        Group(ts, i) =>
+            b.steps.push(Save(i * 2))
+            emit(b, ts[0])
+            b.steps.push(Save(i * 2 + 1))
+        Any(ts) =>
+            var ends: list[int] = []
+            for i in range(ts.len()):
+                let at = b.steps.len()
+                if i + 1 < ts.len():
+                    b.steps.push(Done)
+                emit(b, ts[i])
+                if i + 1 < ts.len():
+                    ends.push(b.steps.len())
+                    b.steps.push(Done)
+                    b.steps[at] = Fork(at + 1, b.steps.len())
+            for e in ends:
+                b.steps[e] = Jump(b.steps.len())
+        Loop(ts, lo, hi, greedy) =>
+            for _ in range(lo if hi >= 0 or lo == 0 else lo - 1):
+                emit(b, ts[0])
+            if hi < 0:
+                let optional = lo == 0
+                let before = b.steps.len()
+                if optional:
+                    b.steps.push(Done)
+                let start = b.steps.len()
+                emit(b, ts[0])
+                let back = b.steps.len()
+                b.steps.push(fork(greedy, start, back + 1))
+                if optional:
+                    b.steps[before] = fork(greedy, start, back + 1)
+            else:
+                var holes: list[int] = []
+                for _ in range(hi - lo):
+                    holes.push(b.steps.len())
+                    b.steps.push(Done)
+                    emit(b, ts[0])
+                for h in holes:
+                    b.steps[h] = fork(greedy, h + 1, b.steps.len())
+
+## @internal
+fn first_char(steps: list[Step]) -> Option[char]:
+    for s in steps:
+        match s:
+            Save(_) => pass
+            Take(set) =>
+                if set.negated or set.ranges.len() != 1:
+                    return None
+                let (lo, hi) = set.ranges[0]
+                return Some(lo.to_char()) if lo >= 0 and lo == hi else None
+            _ => return None
+    return None
+
+## Biên dịch `pattern`; `Err` kèm lý do và vị trí khi mẫu sai hoặc quá lớn.
+fn compile(pattern: str) -> Result[Regex, str]:
+    var p = Parser(cs=pattern.chars(), pos=0, names=[""], fold=false, lines=false, dot_all=false, depth=0, error="")
+    while look_ahead(p, 0) == '(' and look_ahead(p, 1) == '?' and "ims".contains(f"{look_ahead(p, 2)}") and look_ahead(p, 2) != '\0':
+        p.pos += 2
+        while more(p) and p.cs[p.pos] != ')':
+            let c = p.cs[p.pos]
+            if c == 'i':
+                p.fold = true
+            elif c == 'm':
+                p.lines = true
+            elif c == 's':
+                p.dot_all = true
+            else:
+                fail(p, "cờ không hỗ trợ (chỉ có `i`, `m`, `s`)")
+            p.pos += 1
+        if not more(p):
+            fail(p, "thiếu `)`")
+        p.pos += 1
+    let tree = choice(p)
+    if more(p):
+        fail(p, "thừa `)`")
+    if p.error != "":
+        return Err(p.error)
+    var b = Builder(steps=[Save(0)], work=0)
+    emit(b, tree)
+    if b.work > 50000:
+        return Err("mẫu quá lớn sau khi khai triển các phép lặp")
+    b.steps.push(Save(1))
+    b.steps.push(Done)
+    let first = first_char(b.steps)
+    return Ok(Regex(steps=b.steps, names=p.names, first=first))
+
+## @internal
+fn passes(l: Look, cs: list[char], i: int) -> bool:
+    match l:
+        Start => return i == 0
+        End => return i == cs.len()
+        LineStart => return i == 0 or cs[i - 1] == '\n'
+        LineEnd => return i == cs.len() or cs[i] == '\n'
+        Word => return (i > 0 and is_word(cs[i - 1])) != (i < cs.len() and is_word(cs[i]))
+        NotWord => return (i > 0 and is_word(cs[i - 1])) == (i < cs.len() and is_word(cs[i]))
+
+## @internal
+fn no_threads(re: Regex) -> Threads:
+    var seen: list[int] = []
+    for _ in range(re.steps.len()):
+        seen.push(-1)
+    return Threads(pcs=[], seen=seen, slots=[])
+
+## Thêm luồng `start` và mọi bước không tiêu thụ ký tự sau nó, theo đúng thứ tự ưu tiên. `m.stack` chứa từng cặp: (bước, -1) để đi tiếp,
+## hoặc (giá trị cũ, chỉ số) để trả lại một ô vị trí nhóm.
+## @internal
+fn spawn(re: Regex, t: inout Threads, start: int, cs: list[char], i: int, m: inout Scratch):
+    m.stack.push(start)
+    m.stack.push(-1)
+    while m.stack.len() > 0:
+        let slot = m.stack[m.stack.len() - 1]
+        var pc = m.stack[m.stack.len() - 2]
+        let a = m.stack.pop()
+        let b = m.stack.pop()
+        if slot >= 0:
+            m.slots[slot] = pc
+            continue
+        while pc >= 0 and t.seen[pc] != i:
+            t.seen[pc] = i
+            match re.steps[pc]:
+                Jump(to) => pc = to
+                Fork(a, b) =>
+                    m.stack.push(b)
+                    m.stack.push(-1)
+                    pc = a
+                Save(k) =>
+                    if k < m.slots.len():
+                        m.stack.push(m.slots[k])
+                        m.stack.push(k)
+                        m.slots[k] = i
+                    pc += 1
+                Check(l) => pc = pc + 1 if passes(l, cs, i) else -1
+                _ =>
+                    t.pcs.push(pc)
+                    for x in m.slots:
+                        t.slots.push(x)
+                    pc = -1
+
+## Vị trí (theo ký tự) của lần khớp trái nhất từ `from`; danh sách rỗng khi không có.
+## @internal
+fn search(re: Regex, cs: list[char], from: int, width: int) -> list[int]:
+    var even = no_threads(re)
+    var odd = no_threads(re)
+    var m = Scratch(stack=[], slots=[])
+    for _ in range(width):
+        m.slots.push(-1)
+    var found: list[int] = []
+    var i = from
+    while true:
+        if even.pcs.len() == 0:
+            if found.len() > 0 or not skip_to_first(re, cs, i):
+                return found
+        if advance(re, even, odd, cs, i, m, found) or i >= cs.len():
+            return found
+        i += 1
+        if odd.pcs.len() == 0:
+            if found.len() > 0 or not skip_to_first(re, cs, i):
+                return found
+        if advance(re, odd, even, cs, i, m, found) or i >= cs.len():
+            return found
+        i += 1
+    return found
+
+## @internal
+fn skip_to_first(re: Regex, cs: list[char], i: inout int) -> bool:
+    match re.first:
+        Some(c) =>
+            while i < cs.len() and cs[i] != c:
+                i += 1
+            return i < cs.len()
+        None => return true
+
+## Đưa mọi luồng của `now` qua ký tự thứ `i` sang `next`; `true` khi đã đủ để dừng.
+## @internal
+fn advance(re: Regex, now: inout Threads, next: inout Threads, cs: list[char], i: int, m: inout Scratch, found: inout list[int]) -> bool:
+    let width = m.slots.len()
+    if found.len() == 0:
+        for g in range(width):
+            m.slots[g] = -1
+        spawn(re, now, 0, cs, i, m)
+    for k in range(now.pcs.len()):
+        let pc = now.pcs[k]
+        match re.steps[pc]:
+            Take(s) =>
+                if i < cs.len() and holds(s, cs[i]):
+                    for g in range(width):
+                        m.slots[g] = now.slots[k * width + g]
+                    spawn(re, next, pc + 1, cs, i + 1, m)
+            _ =>
+                if width == 0:
+                    found.push(i)
+                    return true
+                found = now.slots.slice(k * width, (k + 1) * width)
+                break
+    now.pcs.clear()
+    now.slots.clear()
+    return false
+
+## @internal
+fn bytes_of(cs: list[char], a: int, b: int) -> int:
+    var n = 0
+    for i in range(a, b):
+        let c = cs[i].to_int()
+        n += 1 if c < 0x80 else (2 if c < 0x800 else (3 if c < 0x10000 else 4))
+    return n
+
+impl Regex:
+    ## `true` nếu có chỗ khớp trong `s`. Muốn khớp trọn chuỗi thì viết mẫu `^(?:...)$`.
+    fn is_match(self, s: str) -> bool:
+        return search(self, s.chars(), 0, 0).len() > 0
+
+    ## Chỗ khớp đầu tiên (trái nhất).
+    fn find(self, s: str) -> Option[Match]:
+        let all = self.scan(s, 1)
+        return Some(all[0]) if all.len() > 0 else None
+
+    ## Mọi chỗ khớp, không chồng nhau, từ trái sang phải.
+    fn find_all(self, s: str) -> list[Match]:
+        return self.scan(s, -1)
+
+    ## @internal
+    fn scan(self, s: str, limit: int) -> list[Match]:
+        let cs = s.chars()
+        var out: list[Match] = []
+        var at = 0
+        var known = 0
+        var offset = 0
+        while at <= cs.len() and out.len() != limit:
+            let slots = search(self, cs, at, self.names.len() * 2)
+            if slots.len() == 0:
+                return out
+            let start = offset + bytes_of(cs, known, slots[0])
+            let end = start + bytes_of(cs, slots[0], slots[1])
+            var groups: list[Option[str]] = [Some(s.slice(start, end))]
+            for g in range(1, self.names.len()):
+                if slots[g * 2] < 0 or slots[g * 2 + 1] < 0:
+                    groups.push(None)
+                else:
+                    let a = start + bytes_of(cs, slots[0], slots[g * 2])
+                    groups.push(Some(s.slice(a, a + bytes_of(cs, slots[g * 2], slots[g * 2 + 1]))))
+            out.push(Match(start=start, end=end, text=s.slice(start, end), groups=groups, names=self.names))
+            known = slots[1]
+            offset = end
+            at = slots[1] + 1 if slots[1] == slots[0] else slots[1]
+        return out
+
+    ## Thay mọi chỗ khớp bằng `with`; trong đó `$1`, `$name`, `${name}` là nhóm, `$0` là toàn bộ, `$$` là dấu `$`.
+    fn replace(self, s: str, with: str) -> str:
+        var out = ""
+        var at = 0
+        for m in self.find_all(s):
+            out += s.slice(at, m.start) + expand(m, with)
+            at = m.end
+        return out + s.slice(at, s.len())
+
+    ## Cắt `s` tại các chỗ khớp.
+    fn split(self, s: str) -> list[str]:
+        var out: list[str] = []
+        var at = 0
+        for m in self.find_all(s):
+            if m.end > m.start:
+                out.push(s.slice(at, m.start))
+                at = m.end
+        out.push(s.slice(at, s.len()))
+        return out
+
+## @internal
+fn expand(m: Match, with: str) -> str:
+    if not with.contains("$"):
+        return with
+    let cs = with.chars()
+    var out = ""
+    var i = 0
+    while i < cs.len():
+        if cs[i] != '$' or i + 1 == cs.len():
+            out += f"{cs[i]}"
+            i += 1
+            continue
+        i += 1
+        if cs[i] == '$':
+            out += "$"
+            i += 1
+            continue
+        let braced = cs[i] == '{'
+        if braced:
+            i += 1
+        var name = ""
+        while i < cs.len() and is_word(cs[i]) and (braced or cs[i].to_int() < 128):
+            name += f"{cs[i]}"
+            i += 1
+        if braced and i < cs.len() and cs[i] == '}':
+            i += 1
+        var got = m.named(name)
+        match name.parse_int():
+            Some(n) => got = m.group(n)
+            None => pass
+        match got:
+            Some(t) => out += t
+            None => pass
+    return out
+
+## `s` với mọi ký tự đặc biệt được thêm `\`, để tìm đúng nguyên văn.
+fn escape_text(s: str) -> str:
+    var out = ""
+    for c in s.chars():
+        if "\\.+*?()|[]{}^$".contains(f"{c}"):
+            out += "\\"
+        out += f"{c}"
+    return out

@@ -82,6 +82,8 @@ const NET_SRC: &str = include_str!("../std/net.dg");
 const HTTP_SRC: &str = include_str!("../std/http.dg");
 const WS_SRC: &str = include_str!("../std/ws.dg");
 const FETCH_SRC: &str = include_str!("../std/fetch.dg");
+const TOML_SRC: &str = include_str!("../std/toml.dg");
+const REGEX_SRC: &str = include_str!("../std/regex.dg");
 const BIN_SRC: &str = include_str!("../std/bin.dg");
 
 fn std_src(name: &str) -> Option<&'static str> {
@@ -102,6 +104,8 @@ fn std_src(name: &str) -> Option<&'static str> {
         "http" => Some(HTTP_SRC),
         "ws" => Some(WS_SRC),
         "fetch" => Some(FETCH_SRC),
+        "toml" => Some(TOML_SRC),
+        "regex" => Some(REGEX_SRC),
         "bin" => Some(BIN_SRC),
         _ => None,
     }
