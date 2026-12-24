@@ -1,0 +1,34 @@
+get 200 17 GET /echo 1 0 - -
+404 404 14 404 Not Found
+
+lớn 200 300000 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+lặp lỗi: chuyển hướng quá nhiều lần
+tương đối 200 17 GET /echo 2 0 - -
+tương đối 2 200 17 GET /echo 1 0 - -
+303 200 25 GET /echo 0 0 bí-mật -
+không theo 303 0 
+307 200 28 PUT /a/echo 0 11 bí-mật -
+header lỗi: header không hợp lệ: X
+host lỗi: header không hợp lệ: Host
+head 200 0 
+server khác 200 18 GET /echo 0 0 - dg
+url lỗi: URL không hợp lệ: 
+url lỗi: URL không hợp lệ: ftp://a/
+url lỗi: URL không hợp lệ: http://
+url lỗi: URL không hợp lệ: http:///x
+url lỗi: URL không hợp lệ: http://a b/
+url lỗi: URL không hợp lệ: http://u@h/
+url lỗi: URL không hợp lệ: http://h:12x/
+url lỗi: URL không hợp lệ: http://h/é
+url lỗi: URL không hợp lệ: http://[::1/
+url lỗi: URL không hợp lệ: http://h:123456/
+đến hết 200 3 abc
+khúc 200 5 abcde
+thiếu lỗi: kết nối đã đóng
+quá lớn lỗi: nội dung trả về vượt giới hạn
+quá lớn 2 lỗi: nội dung trả về vượt giới hạn
+quá lớn 3 lỗi: nội dung trả về vượt giới hạn
+hai độ dài lỗi: server trả lời sai chuẩn HTTP: độ dài nội dung
+không HTTP lỗi: server trả lời sai chuẩn HTTP: phần đầu không đọc được
+rỗng lỗi: kết nối đã đóng
+im lặng lỗi: hết thời gian chờ

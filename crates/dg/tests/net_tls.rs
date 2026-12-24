@@ -384,6 +384,7 @@ fn a_cut_stream_is_an_error() {
 }
 
 const HTTPS: &str = r#"
+import std.fetch
 import std.fs
 import std.http
 import std.net
@@ -411,8 +412,16 @@ async fn get(addr: str, ca: str, req: str) -> str:
         Some(i) => return f"{got.split("\r\n")[0]} {got.len() - i - 4}"
         None => return got
 
+async fn fetched(url: str, ca: str) -> str:
+    var r = fetch.request("GET", url)
+    r.ca_pem = ca
+    match await fetch.send(r):
+        Err(e) => return e.text().split(":")[0]
+        Ok(res) => return f"{res.status} {res.body.len()}"
+
 async fn main():
     var app = http.app()
+    app.get("/http", fn(r): http.redirect("http://localhost:1/"))
     app.get("/", fn(r): http.text(200, "xin chào! ".repeat(18181) + "123456789"))
     match net.tls_config(file("cert.pem"), file("key.pem")):
         Err(e) => print(e.text())
@@ -429,6 +438,11 @@ async fn main():
                     print(await get(a1, file("ca.pem"), "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
                     let a2 = addr
                     print(await get(a2, file("ca.pem"), "GET / HTTP/1.1\r\n\r\n"))
+                    let port = addr.split(":")[1]
+                    print("fetch", await fetched(f"https://localhost:{port}/", file("ca.pem")))
+                    print("fetch", await fetched(f"https://localhost:{port}/", ""))
+                    print("fetch", await fetched(f"https://127.0.0.1:{port}/", file("ca.pem")))
+                    print("fetch", await fetched(f"https://localhost:{port}/http", file("ca.pem")))
                     match await net.connect(addr):
                         Err(e) => print(e.text())
                         Ok(c) =>
@@ -544,7 +558,7 @@ fn server_side_handshake_and_echo() {
             let exe = build(&dir, "web", release, backend, js);
             let out = run(&dir, &exe, js);
             assert_eq!(
-                out, "HTTP/1.1 200 OK 200000\nHTTP/1.1 400 Bad Request 16\nhttp thường: đóng\n",
+                out, "HTTP/1.1 200 OK 200000\nHTTP/1.1 400 Bad Request 16\nfetch 200 200000\nfetch lỗi TLS\nfetch lỗi TLS\nfetch từ chối chuyển hướng từ https sang http\nhttp thường: đóng\n",
                 "{release} {backend:?} js={js}"
             );
             let exe = build(&dir, "wss", release, backend, js);

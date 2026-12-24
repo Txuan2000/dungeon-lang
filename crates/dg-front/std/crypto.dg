@@ -1,5 +1,142 @@
-## Phép toán mật mã nhỏ; hiện chỉ có so sánh hằng thời gian.
+## SHA-256, HMAC-SHA-256 và so sánh hằng thời gian.
+
+import std.bin
+
+const ROUND_WORDS: array[u32, 64] = [
+    0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5, 0x3956C25B, 0x59F111F1, 0x923F82A4, 0xAB1C5ED5,
+    0xD807AA98, 0x12835B01, 0x243185BE, 0x550C7DC3, 0x72BE5D74, 0x80DEB1FE, 0x9BDC06A7, 0xC19BF174,
+    0xE49B69C1, 0xEFBE4786, 0x0FC19DC6, 0x240CA1CC, 0x2DE92C6F, 0x4A7484AA, 0x5CB0A9DC, 0x76F988DA,
+    0x983E5152, 0xA831C66D, 0xB00327C8, 0xBF597FC7, 0xC6E00BF3, 0xD5A79147, 0x06CA6351, 0x14292967,
+    0x27B70A85, 0x2E1B2138, 0x4D2C6DFC, 0x53380D13, 0x650A7354, 0x766A0ABB, 0x81C2C92E, 0x92722C85,
+    0xA2BFE8A1, 0xA81A664B, 0xC24B8B70, 0xC76C51A3, 0xD192E819, 0xD6990624, 0xF40E3585, 0x106AA070,
+    0x19A4C116, 0x1E376C08, 0x2748774C, 0x34B0BCB5, 0x391C0CB3, 0x4ED8AA4A, 0x5B9CCA4F, 0x682E6FF3,
+    0x748F82EE, 0x78A5636F, 0x84C87814, 0x8CC70208, 0x90BEFFFA, 0xA4506CEB, 0xBEF9A3F7, 0xC67178F2]
 
 ## So sánh hai chuỗi không thoát sớm (thời gian không phụ thuộc vị trí khác biệt); dùng cho bí mật.
 @extern("dg_crypto_constant_time_eq")
 fn constant_time_eq(a: str, b: str) -> bool   # no early exit; safe for comparing secrets
+
+## @internal
+fn rotr(x: u32, n: u32) -> u32:
+    return (x >> n) | (x << (32 - n))
+
+## Băm từng phần: `update` nhiều lần rồi `finish`. Dùng khi dữ liệu lớn, ví dụ đọc file hay luồng mạng theo từng khúc.
+struct Sha256:
+    h: list[u32]
+    w: list[u32]
+    rest: list[u8]
+    total: int
+
+fn sha256_start() -> Sha256:
+    var w: list[u32] = []
+    for _ in range(64):
+        w.push(0)
+    return Sha256(h=[0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19], w=w, rest=[], total=0)
+
+impl Sha256:
+    ## @internal
+    fn block(inout self, m: list[u8], at: int):
+        for i in range(16):
+            let p = at + i * 4
+            self.w[i] = (m[p].to_u32() << 24) | (m[p + 1].to_u32() << 16) | (m[p + 2].to_u32() << 8) | m[p + 3].to_u32()
+        for i in range(16, 64):
+            let x = self.w[i - 15]
+            let y = self.w[i - 2]
+            let s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)
+            let s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >> 10)
+            self.w[i] = self.w[i - 16].wrapping_add(s0).wrapping_add(self.w[i - 7]).wrapping_add(s1)
+        var a = self.h[0]
+        var b = self.h[1]
+        var c = self.h[2]
+        var d = self.h[3]
+        var e = self.h[4]
+        var f = self.h[5]
+        var g = self.h[6]
+        var h = self.h[7]
+        for i in range(64):
+            let s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
+            let t1 = h.wrapping_add(s1).wrapping_add(g ^ (e & (f ^ g))).wrapping_add(ROUND_WORDS[i]).wrapping_add(self.w[i])
+            let s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
+            let t2 = s0.wrapping_add((a & b) | (c & (a | b)))
+            h = g
+            g = f
+            f = e
+            e = d.wrapping_add(t1)
+            d = c
+            c = b
+            b = a
+            a = t1.wrapping_add(t2)
+        self.h[0] = self.h[0].wrapping_add(a)
+        self.h[1] = self.h[1].wrapping_add(b)
+        self.h[2] = self.h[2].wrapping_add(c)
+        self.h[3] = self.h[3].wrapping_add(d)
+        self.h[4] = self.h[4].wrapping_add(e)
+        self.h[5] = self.h[5].wrapping_add(f)
+        self.h[6] = self.h[6].wrapping_add(g)
+        self.h[7] = self.h[7].wrapping_add(h)
+
+    fn update(inout self, data: list[u8]):
+        self.total += data.len()
+        var at = 0
+        if self.rest.len() > 0:
+            while at < data.len() and self.rest.len() < 64:
+                self.rest.push(data[at])
+                at += 1
+            if self.rest.len() < 64:
+                return
+            let full = self.rest
+            self.block(full, 0)
+            self.rest = []
+        while data.len() - at >= 64:
+            self.block(data, at)
+            at += 64
+        while at < data.len():
+            self.rest.push(data[at])
+            at += 1
+
+    ## 32 byte kết quả của mọi dữ liệu đã `update`. Không đổi trạng thái, nên có thể `update` tiếp.
+    fn finish(self) -> list[u8]:
+        var last = self
+        var tail: list[u8] = [128]
+        while (self.total + tail.len()) % 64 != 56:
+            tail.push(0)
+        bin.put_u64_be(tail, self.total * 8)
+        last.update(tail)
+        var out: list[u8] = []
+        for x in last.h:
+            bin.put_u32_be(out, x.to_int())
+        return out
+
+## SHA-256 của `data` (32 byte).
+fn sha256(data: list[u8]) -> list[u8]:
+    var s = sha256_start()
+    s.update(data)
+    return s.finish()
+
+## HMAC-SHA-256 của `data` với khóa `key` (32 byte). So với chữ ký nhận được bằng `constant_time_eq(hex(a), hex(b))`.
+fn hmac_sha256(key: list[u8], data: list[u8]) -> list[u8]:
+    var k = key
+    if k.len() > 64:
+        k = sha256(k)
+    var inner: list[u8] = []
+    var outer: list[u8] = []
+    for i in range(64):
+        var b: u8 = 0
+        if i < k.len():
+            b = k[i]
+        inner.push(b ^ 0x36)
+        outer.push(b ^ 0x5C)
+    var s = sha256_start()
+    s.update(inner)
+    s.update(data)
+    var t = sha256_start()
+    t.update(outer)
+    t.update(s.finish())
+    return t.finish()
+
+## Chữ thập lục phân thường, ví dụ `[255, 1]` thành `"ff01"`.
+fn hex(data: list[u8]) -> str:
+    var out = ""
+    for b in data:
+        out += f"{b:02x}"
+    return out
