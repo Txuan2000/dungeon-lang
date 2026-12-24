@@ -3016,6 +3016,51 @@ fn python_glue_converts_panics_and_leaves_code_page_alone() {
 }
 
 #[test]
+fn dict_str_hash_is_siphash13() {
+    use std::hash::Hasher;
+    let empty = F::default().done("main", Ty::Unit, vec![]);
+    let c = dng_cgen::emit_c(&prog(vec![], vec![empty]));
+    let (runtime, _) = c.split_once("int main(void)").unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cgen");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("siphash.c");
+    std::fs::write(
+        &src,
+        format!(
+            "{runtime}int main(void) {{ unsigned char b[64]; for (int i = 0; i < 64; i++) b[i] = (unsigned char)(i * 37);
+for (int n = 0; n <= 63; n++) printf(\"%016llx\\n\", (unsigned long long)dng_siphash13(b + 1, n, 0, 0)); return 0; }}"
+        ),
+    )
+    .unwrap();
+    let exe = dir.join(format!("siphash{}", std::env::consts::EXE_SUFFIX));
+    let (cc, pre) = compiler();
+    let mut cmd = Command::new(cc);
+    cmd.args(pre)
+        .args(["-std=c11", "-O1"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe);
+    if cfg!(windows) {
+        cmd.arg("-lws2_32");
+    } else {
+        cmd.args(["-lm", "-pthread"]);
+    }
+    let o = cmd.output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = Command::new(&exe).output().unwrap().stdout;
+    let bytes: Vec<u8> = (0..64u32).map(|i| (i * 37) as u8).collect();
+    let want: Vec<String> = (0..=63)
+        .map(|n| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            h.write(&bytes[1..1 + n]);
+            format!("{:016x}", h.finish())
+        })
+        .collect();
+    let got = String::from_utf8(out).unwrap();
+    assert_eq!(got.lines().collect::<Vec<_>>(), want);
+}
+
+#[test]
 fn ptr_eq_ne_compare() {
     let p = ptr(I32);
     let mut f = F::default();

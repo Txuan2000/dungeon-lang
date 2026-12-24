@@ -28,6 +28,7 @@
 - LSP offline kiểm băm cache gói git trước khi tin (R-12).
 
 ### Bảo mật / độ cứng
+- `dict`: hàm băm có khóa ngẫu nhiên theo tiến trình (chống HashDoS; `str` dùng SipHash-1-3); `remove` trung bình O(1) thay vì O(n). Thứ tự chèn không đổi.
 - `#![forbid(unsafe_code)]` cho mọi crate trừ `dng`; trong `dng` chỉ `toolchain.rs` được dùng `unsafe` (R-16).
 - CI: `permissions: contents: read`, action ghim theo SHA (R-15).
 - Khóa thử trong fixture đổi tên `test-only-release.key`.

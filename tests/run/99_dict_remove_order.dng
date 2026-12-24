@@ -1,0 +1,63 @@
+import std.random
+
+fn check(d: dict[int, str], keys: list[int]):
+    assert_eq(d.len(), keys.len())
+    let got = d.keys()
+    for i in range(keys.len()):
+        assert_eq(got[i], keys[i])
+        assert_eq(d[keys[i]], f"v{keys[i]}")
+
+fn main():
+    var d: dict[int, str] = {}
+    var order: list[int] = []
+    var rng = random.rng(7)
+    for step in range(20000):
+        let k = rng.next_int(0, 299)
+        if rng.next_int(0, 99) < 52:
+            if not d.contains(k):
+                order.push(k)
+            d[k] = f"v{k}"
+        else:
+            let had = d.contains(k)
+            match d.remove(k):
+                Some(v) =>
+                    assert(had)
+                    assert_eq(v, f"v{k}")
+                    match order.index_of(k):
+                        Some(i) => order.remove(i)
+                        None => panic("khóa không có trong mô hình")
+                None => assert(not had)
+        if step % 97 == 0:
+            check(d, order)
+            let c = d
+            check(c, order)
+    check(d, order)
+    for k in d.keys():
+        d.remove(k)
+    print(d.len(), d)
+    d[5] = "a"
+    d[1] = "b"
+    d[9] = "c"
+    d.remove(1)
+    d[1] = "d"
+    print(d, d.values())
+    d.clear()
+    d[2] = "z"
+    print(d)
+
+    var s: dict[str, int] = {"": 0, "a": 1, "bảy ký": 2, "một chuỗi dài hơn tám byte": 3}
+    s.remove("a")
+    print(s, s.contains(""), s.contains("a"), s["một chuỗi dài hơn tám byte"])
+
+    var q: dict[int, int] = {}
+    for i in range(300000):
+        q[i] = i
+    for i in range(299990):
+        q.remove(i)
+    print(q.keys())
+    var fifo: dict[int, int] = {}
+    for i in range(400000):
+        fifo[i] = i
+        if i >= 1000:
+            fifo.remove(i - 1000)
+    print(fifo.len(), fifo.contains(398999), fifo[399999])

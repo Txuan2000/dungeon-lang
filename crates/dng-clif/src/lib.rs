@@ -998,8 +998,8 @@ impl Fx<'_, '_> {
             }
             Rvalue::Dict(kt, vt, pairs) => {
                 let t = Ty::Dict(Box::new(kt.clone()), Box::new(vt.clone()));
-                let a = self.tmp(48, 8);
-                self.zero_mem(a, 48)?;
+                let a = self.tmp(64, 8);
+                self.zero_mem(a, 64)?;
                 let dref = Ty::Ref(Box::new(t.clone()));
                 for (k, v) in pairs {
                     let (kx, vx) = (self.operand(k)?, self.operand(v)?);

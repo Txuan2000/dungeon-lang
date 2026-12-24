@@ -1461,6 +1461,19 @@ lọc 32 bit = 32 bit thấp của hash (với khoá int 32 bit nhân hằng l�
 dictcount: 1.6x -> 1.16x, đạt mục tiêu <= 1.3x. Phần dư còn lại là chuỗi tải phụ thuộc `idx -> keys/vals` (thiết kế
 thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không có.
 
+## dict: seed ngẫu nhiên và xóa O(1) (24/12/2026)
+
+- **Chống HashDoS.** Mỗi tiến trình lấy 128 bit khóa từ hệ điều hành khi bảng băm đầu tiên được tạo. Khóa `str` dùng SipHash-1-3
+  (như `HashMap` của Rust). Khóa số nguyên dùng nhân gập 128 bit `(x ^ k0) * k1`, không phải hàm mật mã: nó chặn tập khóa trùng
+  băm tính sẵn, còn kẻ đo được thời gian từng thao tác thì chưa được chứng minh là chặn được. Nếu hệ điều hành không cho số
+  ngẫu nhiên thì lùi về địa chỉ ASLR và đồng hồ. JS dùng `Map` của engine, không đổi.
+- **Output vẫn tái lập:** duyệt, in, `keys()`, `values()` theo thứ tự chèn, không phụ thuộc hàm băm.
+- **`remove` trung bình O(1):** mục bị xóa được đánh dấu trong bitmap `dead` (chỉ cấp phát khi cần), bảng `idx` xóa bằng dời lùi nên
+  không có bia mộ; dồn lại khi số mục chết vượt số mục sống (và > 32), hoặc khi đầy mảng mà hơn 1/4 đã chết. `used` là độ dài vùng
+  đã dùng, `len` là số mục sống.
+- Ngoài `unsafe:` không có đường UB mới: chỉ số ô không lộ ra ngoài (`DictSlot` chỉ do `dng-opt` tạo, không có thao tác xóa ở giữa).
+- Đo (release, windows-x64, nhỏ nhất của 8 lần xen kẽ): `dictcount` 76 → 81 ms.
+
 ## N5: "ngang C/Rust" — định nghĩa, đo, nguyên nhân (07/12/2026)
 
 `bench/run.sh` build mỗi `bench/<tên>.dng` cùng bản C (`<tên>.c`, `zig cc -O3`, không kiểm tràn/biên), bản Rust
