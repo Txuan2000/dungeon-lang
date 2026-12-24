@@ -4840,7 +4840,7 @@ static int64_t dg_tls_msg(dg_str* msg, const char* t) {
     dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
     return 6;
 }
-#if defined(__linux__) && !defined(__GLIBC__)
+#if defined(DG_TLS_BUNDLED) || defined(__linux__) && !defined(__GLIBC__)
 #define DG_WEAK extern __attribute__((weak))
 DG_WEAK void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, const char** why);
 DG_WEAK void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char** why);

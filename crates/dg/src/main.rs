@@ -141,6 +141,7 @@ cách dùng:
   dg run [file.dg] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
   dg run --target js [file.dg]                    sinh JavaScript rồi chạy bằng node
   dg build [file.dg] [--release] [--target X] [-o out] [--deny-unsafe]
+  dg build -g [file.dg] ...                       bản có thông tin gỡ lỗi (gdb, lldb, Visual Studio)
   dg build --python [file.dg] ...                 module CPython (.pyd/.so) từ các hàm @export_python
   dg check [file.dg] [--target X] [--deny-unsafe] chỉ kiểm tra lỗi, không cần zig
   dg test [file.dg] [lọc]                         chạy các hàm @test
@@ -168,6 +169,7 @@ struct Opts {
     out: Option<String>,
     deny_unsafe: bool,
     python: bool,
+    debugger: bool,
     /// hidden test flag `--alloc-check` (with `--python`): the module exports `_dg_live_allocs()`
     alloc_check: bool,
     /// `--backend clif` given: say why when the Cranelift backend cannot be used. Without it,
@@ -189,6 +191,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         out: None,
         deny_unsafe: false,
         python: false,
+        debugger: false,
         alloc_check: false,
         clif: false,
         c_only: false,
@@ -205,6 +208,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--release" => o.release = true,
             "--deny-unsafe" => o.deny_unsafe = true,
             "--python" => o.python = true,
+            "-g" => o.debugger = true,
             "--alloc-check" => o.alloc_check = true,
             "--backend" => match it.next().map(String::as_str) {
                 Some("clif") => (o.clif, o.c_only, o.llvm) = (true, false, false),
@@ -379,18 +383,19 @@ fn main_dir(input: &Input) -> PathBuf {
 type UnsafeCounts = Vec<(String, usize)>;
 
 /// Front end (+ IR validation). Prints diagnostics; Err(None) means errors were already reported.
-/// `tests`: `dg test` mode. `python`: `dg build --python` mode. `deny_unsafe`: every `unsafe:` block is an error (S6).
+/// `deny_unsafe`: every `unsafe:` block is an error (S6).
 fn front(
     input: &Input,
     target: &Target,
     env: &CEnv,
     pkgs: &[pkg::Package],
-    tests: bool,
-    python: bool,
+    mode: dg_front::Mode,
     deny_unsafe: bool,
+    debugger: bool,
 ) -> Result<(dg_front::Output, UnsafeCounts), Option<String>> {
     let mut sm = SourceMap {
         loc_root: input.base.clone(),
+        mark_statements: debugger,
         ..Default::default()
     };
     let id = sm.add(input.name.clone(), input.src.clone());
@@ -402,17 +407,13 @@ fn front(
         &|h: &str| cdeps::binding(env, target, h, true).map(|b| b.dg_src);
     let mod_dir = main_dir(input);
     let modules: dg_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, pkgs, n);
-    let mode = if tests {
-        dg_front::Mode::Tests
-    } else if python {
-        dg_front::Mode::Python
-    } else {
-        dg_front::Mode::Normal
-    };
     let loaders = dg_front::Loaders {
         c_headers: Some(headers),
         modules: Some(modules),
-        python: env.python.as_deref().filter(|_| !python),
+        python: env
+            .python
+            .as_deref()
+            .filter(|_| !matches!(mode, dg_front::Mode::Python)),
     };
     let res = dg_front::compile_with(&mut sm, id, &info, loaders, mode);
     let res = res.and_then(|out| {
@@ -689,6 +690,12 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if js && (cmd == "emit-c" || o.clif || o.llvm) {
         return Err(Some("target js chỉ có `build`, `run` và `check`".into()));
     }
+    if o.debugger && (js || o.python || o.clif || o.llvm) {
+        return Err(Some(
+            "`-g` chỉ dùng cho chương trình native qua backend C (không kèm --python, --target js, --backend clif)"
+                .into(),
+        ));
+    }
     let orig = enter_project_root(&o.file)?;
     let input = load_input(&o.file, target)?;
     let target = match o.target {
@@ -720,8 +727,13 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             python::setup(&mut env, m, target, &main_dir(&input))?;
         }
     }
+    let mode = if o.python {
+        dg_front::Mode::Python
+    } else {
+        dg_front::Mode::Normal
+    };
     let (mut fe, unsafe_counts) =
-        front(&input, target, &env, &pkgs, false, o.python, o.deny_unsafe)?;
+        front(&input, target, &env, &pkgs, mode, o.deny_unsafe, o.debugger)?;
     if cmd == "check" {
         return Ok(ExitCode::SUCCESS);
     }
@@ -753,6 +765,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let c = if o.python {
         dg_cgen::emit_c_python(&fe.program, &module)
+    } else if o.debugger {
+        dg_cgen::emit_c_with_lines(&fe.program, &source_root(&input)?, o.release)
     } else if o.release {
         dg_cgen::emit_c(&fe.program)
     } else {
@@ -786,6 +800,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     objects.extend(tls_dep::objects(&fe.program, target)?);
     if o.python {
         toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
+    } else if o.debugger {
+        toolchain::compile_c_for_debugger(&c, &out, target, o.release, &env, &objects)?;
     } else if o.release
         && !o.c_only
         && !o.clif
@@ -806,6 +822,13 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     Ok(ExitCode::from(
         if code < 0 { 101 } else { code.min(255) } as u8
     ))
+}
+
+fn source_root(input: &Input) -> Result<String, String> {
+    let root = std::path::absolute(input.base.join("."))
+        .map_err(|e| format!("không xác định được {}: {e}", input.base.display()))?;
+    let root = root.to_string_lossy().replace('\\', "/");
+    Ok(root.trim_end_matches(['/', '.']).to_string())
 }
 
 /// `async fn` -> state machines (every backend but JS), then re-validate the IR.
@@ -953,7 +976,15 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }
-    let (mut fe, _) = front(&input, target, &env, &pkgs, true, false, false)?;
+    let (mut fe, _) = front(
+        &input,
+        target,
+        &env,
+        &pkgs,
+        dg_front::Mode::Tests,
+        false,
+        false,
+    )?;
     lower_async(&mut fe.program)?;
     let c = dg_cgen::emit_c_debug(&fe.program);
     let ext = if target.os == "windows" { ".exe" } else { "" };

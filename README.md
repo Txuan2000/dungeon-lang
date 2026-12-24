@@ -60,6 +60,7 @@ Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.1
 | `dg run --target js [file.dg]` | Sinh JavaScript rồi chạy bằng `node` | Có |
 | `dg build [file.dg] [--release] [--target X] [-o out]` | Biên dịch executable (hoặc `--python` cho `.pyd`/`.so`); `--release` dùng `-O3` | Có |
 | `dg check [file.dg] [--target X]` | Chỉ kiểm tra lỗi; không cần tải Zig | Có |
+| `dg build -g [file.dg]` | Bản có thông tin gỡ lỗi: breakpoint theo dòng `.dg`, ngăn xếp, biến (gdb, lldb, Visual Studio) | Có |
 | `dg emit-c [file.dg] [--release] [--target X]` | In mã C11 sinh ra | Có |
 | `dg new <tên>` | Tạo project với `dg.toml` và `src/main.dg` | Có |
 | `dg targets` | Liệt kê 11 target cross-compile | Có |

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$#" = 1 ] || { echo "usage: $0 <dg-binary>" >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo "SKIPPED: ASan needs Linux"; exit 0; }
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+dg="$(realpath "$1")"
+programs="${CARGO_TARGET_DIR:-$repo_root/target}/tmp/net_tls_server"
+[ -f "$programs/cert.pem" ] || { echo "run first: cargo test -p dg --test net_tls server_side" >&2; exit 1; }
+header="$(find "$HOME/.dg/cache/src" -path '*/include/mbedtls/ssl.h' | head -1)"
+library="${header%/include/mbedtls/ssl.h}"
+runtime="$repo_root/crates/dg-cgen/runtime"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+flags=(-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all)
+config=("-I$library/include" "-I$library/library" "-I$runtime" '-DMBEDTLS_USER_CONFIG_FILE="dg_mbedtls_config.h"')
+objects=()
+for source in "$library"/library/*.c "$runtime/dg_mbedtls.c"; do
+    object="$work/$(basename "$source").o"
+    objects+=("$object")
+    while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
+    gcc "${flags[@]}" "${config[@]}" -c "$source" -o "$object" &
+done
+wait
+for program in srv web wss; do
+    "$dg" emit-c "$programs/$program.dg" >"$work/$program.c"
+    for library_name in mbedtls openssl; do
+        exe="$work/$program-$library_name"
+        if [ "$library_name" = mbedtls ]; then
+            gcc -std=c11 "${flags[@]}" -DDG_TLS_BUNDLED "$work/$program.c" "${objects[@]}" -o "$exe" -lm -pthread -ldl
+        else
+            gcc -std=c11 "${flags[@]}" "$work/$program.c" -o "$exe" -lm -pthread -ldl
+        fi
+        (cd "$programs" && ASAN_OPTIONS=detect_leaks=1 timeout 200 "$exe") >"$work/out" 2>&1 \
+            || { echo "FAIL $program $library_name"; tail -60 "$work/out"; exit 1; }
+        echo "ok $program $library_name"
+    done
+done

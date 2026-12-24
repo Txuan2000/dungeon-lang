@@ -765,7 +765,27 @@ pub fn compile_c(
     env: &CEnv,
     objects: &[PathBuf],
 ) -> Result<(), String> {
-    link_c(c_src, out_exe, target, release, env, objects, false)
+    link_c(
+        c_src,
+        out_exe,
+        target,
+        release,
+        env,
+        objects,
+        Output::Program,
+    )
+}
+
+pub fn compile_c_for_debugger(
+    c_src: &str,
+    out_exe: &Path,
+    target: &Target,
+    release: bool,
+    env: &CEnv,
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    let kind = Output::DebuggableProgram;
+    link_c(c_src, out_exe, target, release, env, objects, kind)
 }
 
 /// Like `compile_c` but links a CPython extension module (shared library, stable ABI). Python
@@ -779,7 +799,15 @@ pub fn compile_python(
     env: &CEnv,
     objects: &[PathBuf],
 ) -> Result<(), String> {
-    link_c(c_src, out, target, release, env, objects, true)
+    link_c(
+        c_src,
+        out,
+        target,
+        release,
+        env,
+        objects,
+        Output::PythonModule,
+    )
 }
 
 /// Import library source for `python3.dll`: exactly the symbols the glue uses.
@@ -794,6 +822,13 @@ fn python3_def() -> String {
     d
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    Program,
+    DebuggableProgram,
+    PythonModule,
+}
+
 fn link_c(
     c_src: &str,
     out_exe: &Path,
@@ -801,8 +836,10 @@ fn link_c(
     release: bool,
     env: &CEnv,
     objects: &[PathBuf],
-    python: bool,
+    kind: Output,
 ) -> Result<(), String> {
+    let python = kind == Output::PythonModule;
+    let debuggable = kind == Output::DebuggableProgram;
     let zig = ensure_zig()?;
     // A CPython extension must load into a normal (glibc) interpreter, not carry its own static musl.
     let glibc = format!("{}-linux-gnu", target.arch);
@@ -813,6 +850,9 @@ fn link_c(
     };
     let mut h = Sha256::new();
     h.update(format!("{ZIG_VERSION}\0{triple}\0{release}\0{python}\0"));
+    if debuggable {
+        h.update(out_exe.to_string_lossy().as_bytes());
+    }
     for p in env.include.iter().chain(objects) {
         h.update(p.to_string_lossy().as_bytes());
         h.update([0]);
@@ -843,7 +883,10 @@ fn link_c(
     let res = (|| -> Result<(), String> {
         fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
         fs::write(dir.join("main.c"), c_src).map_err(|e| format!("không ghi được main.c: {e}"))?;
-        let tmp_out = "out.bin";
+        let tmp_out = match out_exe.file_name().and_then(|n| n.to_str()) {
+            Some(name) if debuggable => name,
+            _ => "out.bin",
+        };
         let _ = fs::remove_file(dir.join(tmp_out));
         let mut cmd = zig_command(&zig)?;
         // cwd-relative names so no absolute path ends up in the binary (N3).
@@ -855,7 +898,7 @@ fn link_c(
         // include path, so keep only the file name.
         cmd.args([
             if release { "-O3" } else { "-O0" },
-            "-s",
+            if debuggable { "-g" } else { "-s" },
             "-fsanitize-undefined-strip-path-components=-1",
         ]);
         if target.os == "windows" {
@@ -951,6 +994,10 @@ fn link_c(
                 .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
         }
         copy_exe(&dir.join(tmp_out), out_exe)?;
+        let symbols = Path::new(tmp_out).with_extension("pdb");
+        if debuggable && dir.join(&symbols).is_file() {
+            copy_exe(&dir.join(&symbols), &out_exe.with_extension("pdb"))?;
+        }
         Ok(())
     })();
     if owned {

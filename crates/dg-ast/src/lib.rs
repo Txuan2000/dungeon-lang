@@ -40,6 +40,7 @@ pub struct SourceMap {
     pub files: Vec<SourceFile>,
     /// Dir the paths embedded in generated code (panic locations) are relative to.
     pub loc_root: std::path::PathBuf,
+    pub mark_statements: bool,
 }
 
 impl SourceMap {

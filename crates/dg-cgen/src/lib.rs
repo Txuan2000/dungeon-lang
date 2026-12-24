@@ -41,6 +41,35 @@ pub fn emit_c_debug(program: &dg_ir::Program) -> String {
     emit(program, "", None, true)
 }
 
+pub fn emit_c_with_lines(program: &dg_ir::Program, source_root: &str, release: bool) -> String {
+    let mut g = Gen::new(program, !release);
+    g.source_root = Some(source_root.to_string());
+    one_line_marker_per_line(&emit_with(g, "", None))
+}
+
+fn one_line_marker_per_line(c: &str) -> String {
+    let mut out = String::with_capacity(c.len() * 2);
+    let mut written = 0;
+    let mut current: Option<&str> = None;
+    for line in c.lines() {
+        if line.starts_with("#line ") {
+            current = Some(line);
+            continue;
+        }
+        if let Some(marker) = current {
+            let _ = writeln!(out, "{marker}");
+            written += 1;
+        }
+        let _ = writeln!(out, "{line}");
+        written += 1;
+        if line == "}" && current.take().is_some() {
+            let _ = writeln!(out, "#line {} \"main.c\"", written + 2);
+            written += 1;
+        }
+    }
+    out
+}
+
 /// Python function symbols (and `DATA` symbols) of `python3.dll` the generated glue calls. The
 /// CLI writes them into the import library's `.def` on Windows; a test keeps this in step with
 /// the glue text.
@@ -237,28 +266,11 @@ pub fn emit_helper_unit_release(program: &dg_ir::Program, wraps: &[Wrap]) -> Str
 }
 
 fn emit(program: &dg_ir::Program, module: &str, helper: Option<&[Wrap]>, bt: bool) -> String {
-    let mut g = Gen {
-        p: program,
-        lists: Vec::new(),
-        list_ids: HashMap::new(),
-        dicts: Vec::new(),
-        dict_ids: HashMap::new(),
-        arrays: Vec::new(),
-        array_ids: HashMap::new(),
-        cbs: BTreeSet::new(),
-        tmp: 0,
-        threads: false,
-        arcs: false,
-        tramps: BTreeSet::new(),
-        thread_helpers: BTreeMap::new(),
-        hoist: String::new(),
-        reg: cleanup_funcs(program),
-        cur_reg: false,
-        bt,
-        loc: "NULL".into(),
-        cons: HashSet::new(),
-        sub: HashMap::new(),
-    };
+    emit_with(Gen::new(program, bt), module, helper)
+}
+
+fn emit_with(mut g: Gen, module: &str, helper: Option<&[Wrap]>) -> String {
+    let (program, bt) = (g.p, g.bt);
     for td in &program.types {
         for t in field_tys(td) {
             g.cty(t);
@@ -696,8 +708,19 @@ fn deref_all(mut e: String, mut t: &Ty) -> (String, Ty) {
     (e, t.clone())
 }
 
+fn set_loc(s: &Stmt) -> Option<&str> {
+    match s {
+        Stmt::Eval(Rvalue::Builtin(Builtin::SetLoc, args, _)) => match &args[0] {
+            Operand::Const(Const::Str(loc)) => Some(loc),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 struct Gen<'a> {
     p: &'a Program,
+    source_root: Option<String>,
     lists: Vec<(Ty, String)>, // (element type, key)
     list_ids: HashMap<Ty, usize>,
     dicts: Vec<(Ty, Ty, String)>, // (key type, value type, key)
@@ -732,6 +755,32 @@ struct Gen<'a> {
 }
 
 impl<'a> Gen<'a> {
+    fn new(program: &'a Program, bt: bool) -> Self {
+        Gen {
+            p: program,
+            source_root: None,
+            lists: Vec::new(),
+            list_ids: HashMap::new(),
+            dicts: Vec::new(),
+            dict_ids: HashMap::new(),
+            arrays: Vec::new(),
+            array_ids: HashMap::new(),
+            cbs: BTreeSet::new(),
+            tmp: 0,
+            threads: false,
+            arcs: false,
+            tramps: BTreeSet::new(),
+            thread_helpers: BTreeMap::new(),
+            hoist: String::new(),
+            reg: cleanup_funcs(program),
+            cur_reg: false,
+            bt,
+            loc: "NULL".into(),
+            cons: HashSet::new(),
+            sub: HashMap::new(),
+        }
+    }
+
     // ------------------------------------------------------------ types
 
     fn adt_key(&self, id: TypeId) -> String {
@@ -1649,6 +1698,19 @@ static PyObject* dg_pyout_$K(const $C* v) {
 
     // ------------------------------------------------------------ functions
 
+    fn line_marker(&self, loc: &str) -> Option<String> {
+        let root = self.source_root.as_ref()?;
+        let (rest, _column) = loc.rsplit_once(':')?;
+        let (file, line) = rest.rsplit_once(':')?;
+        let inside_project = !file.starts_with('<') && !std::path::Path::new(file).is_absolute();
+        let path = if inside_project {
+            format!("{root}/{file}")
+        } else {
+            file.to_string()
+        };
+        Some(format!("#line {line} {}\n", c_lit(&path)))
+    }
+
     fn local_name(f: &Func, i: LocalId) -> String {
         format!("l{i}_{}", sanitize(&f.locals[i].name))
     }
@@ -1810,6 +1872,9 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 "#ifndef DG_NO_CB_CATCH\nstatic void dg_fd{id}(void** s) {{ (void)s; {drops} }}\n#endif\n"
             );
         }
+        if let Some(loc) = f.body.iter().find_map(set_loc) {
+            o.push_str(&self.line_marker(loc).unwrap_or_default());
+        }
         o.push_str(&self.func_sig(id, f));
         o.push_str(" {\n");
         let mut body = String::new();
@@ -1885,10 +1950,9 @@ static PyObject* dg_pyout_$K(const $C* v) {
                     let _ = writeln!(o, "{pad}{{ {mv}{pre}{dst} = {e}; }}");
                 }
             }
-            Stmt::Eval(Rvalue::Builtin(Builtin::SetLoc, args, _)) => {
-                let Operand::Const(Const::Str(s)) = &args[0] else {
-                    panic!("dg-cgen: SetLoc needs a str literal")
-                };
+            Stmt::Eval(Rvalue::Builtin(Builtin::SetLoc, ..)) => {
+                let s = set_loc(s).expect("dg-cgen: SetLoc needs a str literal");
+                o.push_str(&self.line_marker(s).unwrap_or_default());
                 self.loc = c_lit(s);
             }
             Stmt::Eval(rv) => {

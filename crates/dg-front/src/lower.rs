@@ -690,20 +690,23 @@ impl<'a, 'g> Lx<'a, 'g> {
 
     // ------------------------------------------------------------ plumbing
 
+    fn mark_loc(&mut self) {
+        let Some(span) = self.cur else { return };
+        let loc = self.pb.loc(span);
+        if self.last_loc.as_ref() != Some(&loc) {
+            let set = S::Eval(Rvalue::Builtin(
+                ir::Builtin::SetLoc,
+                vec![Operand::Const(Const::Str(loc.clone()))],
+                ir::Ty::Unit,
+            ));
+            self.bufs.last_mut().unwrap().push(set);
+            self.last_loc = Some(loc);
+        }
+    }
+
     fn emit(&mut self, s: S) {
         if may_panic(&s) {
-            if let Some(span) = self.cur {
-                let loc = self.pb.loc(span);
-                if self.last_loc.as_ref() != Some(&loc) {
-                    let set = S::Eval(Rvalue::Builtin(
-                        ir::Builtin::SetLoc,
-                        vec![Operand::Const(Const::Str(loc.clone()))],
-                        ir::Ty::Unit,
-                    ));
-                    self.bufs.last_mut().unwrap().push(set);
-                    self.last_loc = Some(loc);
-                }
-            }
+            self.mark_loc();
         }
         // anything but plain data ops may run other code (which sets its own location)
         if !simple(&s) {
@@ -1013,6 +1016,9 @@ impl<'a, 'g> Lx<'a, 'g> {
 
     fn stmt(&mut self, s: &Stmt) {
         let prev = self.cur.replace(s.span);
+        if self.pb.sm.mark_statements {
+            self.mark_loc();
+        }
         self.stmt_inner(s);
         self.cur = prev;
     }

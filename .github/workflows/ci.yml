@@ -276,5 +276,9 @@ jobs:
         run: bash scripts/check_tsan.sh target/debug/dg
       - name: AddressSanitizer, UBSan and leak check over every program
         run: bash scripts/check_asan.sh target/debug/dg
+      - name: AddressSanitizer, UBSan and leak check over TLS (mbedTLS and OpenSSL)
+        run: |
+          cargo test -p dg --test net_tls server_side
+          bash scripts/check_asan_tls.sh target/debug/dg
       - name: Fuzz the stdlib with UBSan and the allocation check
         run: FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dg

@@ -138,6 +138,20 @@ python -c "import fast_sum; print(fast_sum.fast_sum([1.5, 2.5, 3.0]), fast_sum.f
 Kiểu hỗ trợ ở biên: `int`, `float`, `bool`, `str`, `list`, `dict`, tuple, `Option`, struct; lỗi và panic thành
 exception Python.
 
+## Gỡ lỗi bằng debugger
+
+`dg build -g` tạo bản có thông tin gỡ lỗi; trên Windows kèm file `.pdb` cạnh file `.exe`. Đặt breakpoint theo dòng
+của file `.dg`:
+
+```sh
+dg build -g examples/hoc/01_hello.dg -o hello
+gdb hello -ex 'break 01_hello.dg:2' -ex run
+```
+
+Debugger thấy tên do trình biên dịch sinh: biến `total` hiện là `l5_total` (số thứ tự khác nhau mỗi biến), hàm `area`
+là `dg_f18_area`, field của struct là `f0`, `f1`... theo thứ tự khai báo. Bản này chứa đường dẫn thư mục nguồn của bạn,
+đừng phát hành nó.
+
 ## Cross-compile
 
 `dg targets` liệt kê đích; `--target` chọn đích. Zig lo trình biên dịch và libc nên không cần cài toolchain
