@@ -2933,6 +2933,11 @@ static void dng_net_local_addr(int64_t fd, dng_str* out) { (void)fd; (void)out; 
 static int64_t dng_net_accept(int64_t fd, int64_t* o, dng_str* msg) { (void)fd; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_connect(int64_t id, int64_t* fd, dng_str* msg) { (void)id; (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_connect_done(int64_t fd, dng_str* msg) { (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_read_bytes(int64_t fd, int64_t max, void* o, dng_str* msg) { (void)fd; (void)max; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_write_bytes(int64_t fd, void* d, int64_t off, int64_t* n, dng_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_udp_bind(dng_str a, int64_t* fd, dng_str* msg) { (void)a; (void)fd; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_udp_recv(int64_t fd, int64_t max, void* o, dng_str* from, dng_str* msg) { (void)fd; (void)max; (void)o; (void)from; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
+static int64_t dng_net_udp_send(int64_t fd, int64_t id, void* d, dng_str* msg) { (void)fd; (void)id; (void)d; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* o, dng_str* msg) { (void)fd; (void)max; (void)o; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static int64_t dng_net_write(int64_t fd, dng_str d, int64_t off, int64_t* n, dng_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dng_net_fail_str(msg, "std.net không có trên wasm32"); }
 static void dng_net_close(int64_t fd) { (void)fd; }
@@ -3083,11 +3088,11 @@ static void dng_dns_release(dng_dns* d) {
     free(d);
 }
 static dng_dns* dng_dns_get(int64_t id) { return id >= 0 && id < dng_dns_cap ? dng_dns_tab[id] : NULL; }
-static int dng_dns_query(dng_dns* d, int flags) {
+static int dng_dns_query(dng_dns* d, int type, int flags) {
     struct addrinfo hints;
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_socktype = type;
     hints.ai_flags = flags;
     return getaddrinfo(*d->host ? d->host : NULL, d->port, &hints, &d->res);
 }
@@ -3115,7 +3120,7 @@ static int64_t dng_dns_parse(dng_str addr, dng_dns** out, dng_str* msg) {
     return 0;
 }
 static void dng_dns_work(dng_dns* d) {
-    d->rc = dng_dns_query(d, 0);
+    d->rc = dng_dns_query(d, SOCK_STREAM, 0);
     d->cur = d->res;
 #ifdef _WIN32
     dng_afd_wait* w = d->w;
@@ -3170,7 +3175,7 @@ static int64_t dng_net_resolve(dng_str addr, int64_t* id, dng_str* msg) {
     dng_dns* d;
     int64_t rc = dng_dns_parse(addr, &d, msg);
     if (rc) return rc;
-    if (dng_dns_query(d, AI_NUMERICHOST) == 0) { d->cur = d->res; d->done = 1; rc = 0; }
+    if (dng_dns_query(d, SOCK_STREAM, AI_NUMERICHOST) == 0) { d->cur = d->res; d->done = 1; rc = 0; }
     else if (dng_dns_start(d)) rc = 10;
     else { dng_dns_release(d); dng_net_text(msg, "không tạo được luồng phân giải địa chỉ"); return 5; }
     int64_t i = 0;
@@ -3367,12 +3372,12 @@ static void dng_net_resolve_free(int64_t id) {
 #endif
     dng_dns_release(d);
 }
-static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
+static int64_t dng_net_open(dng_str addr, int type, int64_t* fd, dng_str* msg) {
     dng_net_init();
     dng_dns* d;
     int64_t rc = dng_dns_parse(addr, &d, msg);
     if (rc) return rc;
-    if (dng_dns_query(d, AI_PASSIVE) != 0) { dng_dns_release(d); dng_net_text(msg, "không phân giải được địa chỉ"); return 5; }
+    if (dng_dns_query(d, type, AI_PASSIVE) != 0) { dng_dns_release(d); dng_net_text(msg, "không phân giải được địa chỉ"); return 5; }
     dng_sock s = DNG_BADSOCK;
     int err = 0;
     for (struct addrinfo* p = d->res; p; p = p->ai_next) {
@@ -3380,9 +3385,9 @@ static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
         if (s == DNG_BADSOCK) { err = dng_net_errno(); continue; }
 #ifndef _WIN32
         int one = 1;
-        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        if (type == SOCK_STREAM) setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 #endif
-        if (bind(s, p->ai_addr, (int)p->ai_addrlen) == 0 && listen(s, SOMAXCONN) == 0) break;
+        if (bind(s, p->ai_addr, (int)p->ai_addrlen) == 0 && (type == SOCK_DGRAM || listen(s, SOMAXCONN) == 0)) break;
         err = dng_net_errno();
         dng_sock_close(s);
         s = DNG_BADSOCK;
@@ -3394,15 +3399,18 @@ static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) {
     *fd = (int64_t)s;
     return 0;
 }
+static int64_t dng_net_listen(dng_str addr, int64_t* fd, dng_str* msg) { return dng_net_open(addr, SOCK_STREAM, fd, msg); }
+static void dng_net_addr_text(const struct sockaddr_storage* ss, socklen_t n, dng_str* out) {
+    char h[256], sv[32];
+    if (getnameinfo((const struct sockaddr*)ss, n, h, sizeof h, sv, sizeof sv, NI_NUMERICHOST | NI_NUMERICSERV) != 0) return;
+    char b[320];
+    snprintf(b, sizeof b, ss->ss_family == AF_INET6 ? "[%s]:%s" : "%s:%s", h, sv);
+    dng_net_text(out, b);
+}
 static void dng_net_local_addr(int64_t fd, dng_str* out) {
     struct sockaddr_storage ss;
     socklen_t n = (socklen_t)sizeof ss;
-    if (getsockname((dng_sock)fd, (struct sockaddr*)&ss, &n) != 0) return;
-    char h[256], sv[32];
-    if (getnameinfo((struct sockaddr*)&ss, n, h, sizeof h, sv, sizeof sv, NI_NUMERICHOST | NI_NUMERICSERV) != 0) return;
-    char b[320];
-    snprintf(b, sizeof b, ss.ss_family == AF_INET6 ? "[%s]:%s" : "%s:%s", h, sv);
-    dng_net_text(out, b);
+    if (getsockname((dng_sock)fd, (struct sockaddr*)&ss, &n) == 0) dng_net_addr_text(&ss, n, out);
 }
 static int64_t dng_net_accept(int64_t fd, int64_t* out, dng_str* msg) {
     dng_sock s = accept((dng_sock)fd, NULL, NULL);
@@ -3502,17 +3510,86 @@ static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg)
     dng_set_owned_str(out, dng_proc_text(&sb)); /* bad UTF-8 -> U+FFFD, like std.process output */
     return 0;
 }
-static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) {
-    if (off < 0 || off > data.len) { dng_net_text(msg, "độ lệch ghi ngoài bộ đệm"); return 5; } /* S1: raw entry point */
-    int64_t left = data.len - off;
+typedef struct { uint8_t* data; int64_t len, cap; } dng_u8s;
+static void dng_u8s_set(void* list, const char* b, int64_t n) {
+    dng_u8s* l = (dng_u8s*)list;
+    if (l->cap < n) {
+        l->data = (uint8_t*)dng_realloc_n(l->data, n, 1);
+        l->cap = n;
+    }
+    if (n > 0) memcpy(l->data, b, (size_t)n);
+    l->len = n;
+}
+static int64_t dng_net_read_bytes(int64_t fd, int64_t max, void* out, dng_str* msg) {
+    char buf[65536];
+    if (max < 1) max = 1;
+    if (max > (int64_t)sizeof buf) max = (int64_t)sizeof buf;
+    int64_t n = dng_part_take(fd, buf);
+    if (n > max) {
+        dng_part_put(fd, buf + max, (int)(n - max));
+        n = max;
+    } else if (n == 0) {
+        n = (int64_t)recv((dng_sock)fd, buf, (int)max, 0);
+        if (n < 0) {
+            int e = dng_net_errno();
+            return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
+        }
+    }
+    dng_u8s_set(out, buf, n);
+    return 0;
+}
+static int64_t dng_net_send(int64_t fd, const void* data, int64_t len, int64_t off, int64_t* n, dng_str* msg) {
+    if (off < 0 || off > len) { dng_net_text(msg, "độ lệch ghi ngoài bộ đệm"); return 5; } /* S1: raw entry point */
+    int64_t left = len - off;
     if (left > 1 << 20) left = 1 << 20;
-    int64_t w = (int64_t)send((dng_sock)fd, data.ptr + off, (int)left, DNG_SEND_FLAGS);
+    int64_t w = (int64_t)send((dng_sock)fd, (const char*)data + off, (int)left, DNG_SEND_FLAGS);
     if (w < 0) {
         int e = dng_net_errno();
         return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
     }
     *n = w;
     return 0;
+}
+static int64_t dng_net_write(int64_t fd, dng_str data, int64_t off, int64_t* n, dng_str* msg) { return dng_net_send(fd, data.ptr, data.len, off, n, msg); }
+static int64_t dng_net_write_bytes(int64_t fd, void* data, int64_t off, int64_t* n, dng_str* msg) {
+    const dng_u8s* l = (const dng_u8s*)data;
+    return dng_net_send(fd, l->data, l->len, off, n, msg);
+}
+static int64_t dng_net_udp_bind(dng_str addr, int64_t* fd, dng_str* msg) { return dng_net_open(addr, SOCK_DGRAM, fd, msg); }
+static int64_t dng_net_udp_recv(int64_t fd, int64_t max, void* out, dng_str* from, dng_str* msg) {
+    char buf[65536];
+    struct sockaddr_storage ss;
+    socklen_t sn = (socklen_t)sizeof ss;
+    int64_t n = (int64_t)recvfrom((dng_sock)fd, buf, sizeof buf, 0, (struct sockaddr*)&ss, &sn);
+    if (n < 0) {
+        int e = dng_net_errno();
+#ifdef _WIN32
+        if (e == WSAECONNRESET || e == WSAENETRESET) return 10;
+#endif
+        return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
+    }
+    if (n > max) { dng_net_text(msg, "gói UDP lớn hơn giới hạn `max`"); return 5; }
+    dng_net_addr_text(&ss, sn, from);
+    dng_u8s_set(out, buf, n);
+    return 0;
+}
+static int64_t dng_net_udp_send(int64_t fd, int64_t id, void* data, dng_str* msg) {
+    const dng_u8s* l = (const dng_u8s*)data;
+    dng_dns* d = dng_dns_get(id);
+    if (l->len > 65507) { dng_net_text(msg, "gói UDP dài hơn 65507 byte"); return 5; }
+    struct sockaddr_storage me;
+    socklen_t mn = (socklen_t)sizeof me;
+    if (getsockname((dng_sock)fd, (struct sockaddr*)&me, &mn) != 0) return dng_net_fail(dng_net_errno(), msg);
+    if (d && DNG_ATOMIC_ADD(&d->done, 0) != 0)
+        for (struct addrinfo* p = d->res; p; p = p->ai_next) {
+            if (p->ai_family != (int)me.ss_family) continue;
+            int64_t w = (int64_t)sendto((dng_sock)fd, l->len ? (const char*)l->data : "", (int)l->len, DNG_SEND_FLAGS, p->ai_addr, (socklen_t)p->ai_addrlen);
+            if (w >= 0) return 0;
+            int e = dng_net_errno();
+            return dng_net_again(e) ? 10 : dng_net_fail(e, msg);
+        }
+    dng_net_text(msg, "không phân giải được địa chỉ");
+    return 5;
 }
 static void dng_net_close(int64_t fd) {
     if (fd < 0) return;

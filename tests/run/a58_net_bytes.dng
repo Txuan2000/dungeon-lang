@@ -1,0 +1,55 @@
+import std.task
+import std.net
+
+async fn chars(l: net.Listener):
+    match await l.accept():
+        Err(e) => print(e.text())
+        Ok(s) =>
+            let first: list[u8] = [225, 186, 191, 97, 240, 159]
+            for b in first:
+                let w = await s.write_bytes([b])
+                await task.sleep_ms(20)
+            let go = await s.read(1)
+            var big: list[u8] = []
+            for i in range(300000):
+                big.push((i % 251).to_u8())
+            let w = await s.write_bytes(big)
+            s.close()
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let addr = l.local_addr()
+            let srv = chars(l)
+            match await net.connect(addr):
+                Err(e) => print(e.text())
+                Ok(c) =>
+                    var text = ""
+                    while text.len() < 4:
+                        match await c.read(100):
+                            Ok(t) => text += t
+                            Err(e) => print(e.text())
+                    print(text)
+                    match await c.read_timeout(100, 200):
+                        Ok(t) => print("trả ký tự dở: " + t)
+                        Err(e) => print(e.text())
+                    let go = await c.write("x")
+                    var all: list[u8] = []
+                    while true:
+                        match await c.read_bytes(50000):
+                            Ok(b) =>
+                                if b.len() == 0:
+                                    break
+                                for x in b:
+                                    all.push(x)
+                            Err(e) =>
+                                print(e.text())
+                                break
+                    var bad = 0
+                    for i in range(all.len()):
+                        if i >= 2 and all[i] != ((i - 2) % 251).to_u8():
+                            bad += 1
+                    print(all.len(), all[0], all[1], bad)
+                    c.close()
+            await srv

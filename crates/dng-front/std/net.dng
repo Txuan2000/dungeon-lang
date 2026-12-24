@@ -5,6 +5,8 @@
 ## chặn task khác) và thử lần lượt mọi địa chỉ của tên đó; `listen` phân giải đồng bộ.
 ## Mỗi thao tác chờ có bản `*_timeout(.., ms)`: quá `ms` mili giây thì trả `Err(TimedOut)`, socket vẫn mở.
 ## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự trừ khi `max` nhỏ hơn số byte của ký tự đó.
+## Dữ liệu nhị phân: `read_bytes` / `write_bytes` trên `list[u8]` (không đổi byte nào).
+## UDP: `net.udp_bind(addr)` rồi `u.send_to(addr, data)`, `u.recv_from(max)`.
 ## Không dùng một socket sau `close`.
 ##
 ## TLS (chỉ phía khách): `net.tls_connect(addr, server_name)` và `net.tls_connect_ca(addr, server_name, ca_pem)` mở kết
@@ -65,6 +67,21 @@ fn read_raw(fd: int, max: int, out: inout str, msg: inout str) -> int   # 0 ok (
 
 @extern("dng_net_write")
 fn write_raw(fd: int, data: str, off: int, n: inout int, msg: inout str) -> int   # 0 ok (n > 0 bytes), 10 not ready
+
+@extern("dng_net_read_bytes")
+fn read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) -> int
+
+@extern("dng_net_write_bytes")
+fn write_bytes_raw(fd: int, data: inout list[u8], off: int, n: inout int, msg: inout str) -> int
+
+@extern("dng_net_udp_bind")
+fn udp_bind_raw(addr: str, fd: inout int, msg: inout str) -> int
+
+@extern("dng_net_udp_recv")
+fn udp_recv_raw(fd: int, max: int, out: inout list[u8], sender: inout str, msg: inout str) -> int
+
+@extern("dng_net_udp_send")
+fn udp_send_raw(fd: int, id: int, data: inout list[u8], msg: inout str) -> int
 
 @extern("dng_net_close")
 fn close_raw(fd: int)
@@ -220,6 +237,114 @@ async fn write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
             return Err(to_error(r, msg))
     return Ok(total)
 
+## @internal
+async fn read_bytes_fd(fd: int, max: int, at: int) -> Result[list[u8], Error]:
+    while true:
+        var out: list[u8] = []
+        var msg = ""
+        let r = read_bytes_raw(fd, max, out, msg)
+        if r == 0:
+            return Ok(out)
+        if r != 10:
+            return Err(to_error(r, msg))
+        if await wait_raw(fd, 0, at) != 0:
+            return Err(TimedOut)
+    return Err(Closed)
+
+## @internal
+async fn write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Error]:
+    var buf = data
+    var off = 0
+    let total = buf.len()
+    while off < total:
+        var n = 0
+        var msg = ""
+        let r = write_bytes_raw(fd, buf, off, n, msg)
+        if r == 0:
+            off += n
+        elif r == 10:
+            if await wait_raw(fd, 1, at) != 0:
+                return Err(TimedOut)
+        else:
+            return Err(to_error(r, msg))
+    return Ok(total)
+
+## Một socket UDP.
+struct Udp:
+    fd: int
+
+## Một gói UDP nhận được: nội dung và địa chỉ người gửi (dùng lại được cho `send_to`).
+struct Datagram:
+    data: list[u8]
+    sender: str
+
+## Mở socket UDP tại `addr` (cổng 0 = hệ điều hành chọn). Socket IPv4 chỉ gửi được tới địa chỉ IPv4, IPv6 cũng vậy.
+fn udp_bind(addr: str) -> Result[Udp, Error]:
+    var fd = -1
+    var msg = ""
+    let r = udp_bind_raw(addr, fd, msg)
+    if r != 0:
+        return Err(to_error(r, msg))
+    return Ok(Udp(fd=fd))
+
+## @internal
+async fn udp_recv(fd: int, max: int, at: int) -> Result[Datagram, Error]:
+    while true:
+        var out: list[u8] = []
+        var sender = ""
+        var msg = ""
+        let r = udp_recv_raw(fd, max, out, sender, msg)
+        if r == 0:
+            return Ok(Datagram(data=out, sender=sender))
+        if r != 10:
+            return Err(to_error(r, msg))
+        if await wait_raw(fd, 0, at) != 0:
+            return Err(TimedOut)
+    return Err(Closed)
+
+## @internal
+async fn udp_send(fd: int, addr: str, data: list[u8]) -> Result[int, Error]:
+    var buf = data
+    var id = -1
+    var msg = ""
+    var r = resolve_raw(addr, id, msg)
+    if r == 10:
+        await resolve_wait_raw(id, never())
+    elif r != 0:
+        return Err(to_error(r, msg))
+    while true:
+        r = udp_send_raw(fd, id, buf, msg)
+        if r != 10:
+            break
+        await wait_raw(fd, 1, never())
+    resolve_free_raw(id)
+    if r != 0:
+        return Err(to_error(r, msg))
+    return Ok(buf.len())
+
+impl Udp:
+    ## Địa chỉ đang mở (có cổng thật khi mở bằng cổng 0).
+    fn local_addr(self) -> str:
+        var out = ""
+        local_addr_raw(self.fd, out)
+        return out
+
+    ## Gửi một gói tới `addr`; gói dài hơn 65507 byte là lỗi. UDP không báo gói có tới nơi hay không.
+    fn send_to(self, addr: str, data: list[u8]) -> task.Task[Result[int, Error]]:
+        return udp_send(self.fd, addr, data)
+
+    ## Đợi một gói; gói dài hơn `max` byte bị bỏ và trả `Err`.
+    fn recv_from(self, max: int) -> task.Task[Result[Datagram, Error]]:
+        return udp_recv(self.fd, max, never())
+
+    ## Như `recv_from` nhưng đợi tối đa `ms` mili giây.
+    fn recv_from_timeout(self, max: int, ms: int) -> task.Task[Result[Datagram, Error]]:
+        return udp_recv(self.fd, max, deadline(ms))
+
+    ## Đóng socket. Không dùng lại sau đó.
+    fn close(self):
+        close_raw(self.fd)
+
 ## Một kết nối TLS (phía khách) đã bắt tay xong và xác thực chứng chỉ máy chủ.
 struct TlsStream:
     fd: int
@@ -322,6 +447,22 @@ impl Listener:
         close_raw(self.fd)
 
 impl Stream:
+    ## Đọc tối đa `max` byte thô; list rỗng = bên kia đã đóng (EOF).
+    fn read_bytes(self, max: int) -> task.Task[Result[list[u8], Error]]:
+        return read_bytes_fd(self.fd, max, never())
+
+    ## Như `read_bytes` nhưng đợi tối đa `ms` mili giây.
+    fn read_bytes_timeout(self, max: int, ms: int) -> task.Task[Result[list[u8], Error]]:
+        return read_bytes_fd(self.fd, max, deadline(ms))
+
+    ## Ghi hết `data`; trả số byte đã ghi.
+    fn write_bytes(self, data: list[u8]) -> task.Task[Result[int, Error]]:
+        return write_bytes_fd(self.fd, data, never())
+
+    ## Như `write_bytes` nhưng phải ghi hết trong `ms` mili giây; khi `TimedOut` thì một phần có thể đã được gửi.
+    fn write_bytes_timeout(self, data: list[u8], ms: int) -> task.Task[Result[int, Error]]:
+        return write_bytes_fd(self.fd, data, deadline(ms))
+
     ## Đọc tối đa `max` byte; `""` = bên kia đã đóng (EOF).
     fn read(self, max: int) -> task.Task[Result[str, Error]]:
         return read_fd(self.fd, max, never())
