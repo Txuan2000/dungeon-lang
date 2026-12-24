@@ -1,7 +1,7 @@
 #!/bin/bash
-# Runs inside WSL (Ubuntu with rustup target x86_64-unknown-linux-musl and musl-tools): builds the static
+# Runs on Linux x64 with rustup target x86_64-unknown-linux-musl, musl-tools and rsync (GitHub: release-build.yml): builds the static
 # Linux x64 binary from a copy of the workspace on the Linux filesystem (building on /mnt/d is slow) and
-# puts it in dng-linux-x64/dng. Called by pack.sh.
+# puts it in dng-linux-x64/dng. Called by pack.sh on a Linux host.
 set -e
 [ -f ~/.cargo/env ] && . ~/.cargo/env # wsl.exe starts a non-login shell, so rustup's PATH is not set
 npm_dir="$(cd "$(dirname "$0")" && pwd)"

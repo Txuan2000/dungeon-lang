@@ -4,6 +4,9 @@
 
 ## [Chưa phát hành]
 
+## [0.1.0-alpha.3] — 2026-12-24
+Backend web (giai đoạn 7), nợ mạng, `Rc`/`Arc`/`Weak`, con trỏ hàm C.
+
 ### Thêm
 - `Rc[T]`/`Arc[T]`: `rc(v)`, `arc(v)`, `get`, `set`, `update(fn(v: inout T): ...)`, `ptr_eq`; các `Arc` chờ nhau theo vòng thì panic thay vì treo.
 - `Weak[Rc[T]]`/`Weak[Arc[T]]`: `r.downgrade()`, `w.upgrade() -> Option[..]`, cho liên kết ngược không rò bộ nhớ (không có trên JS).
@@ -36,6 +39,7 @@
 - `dict`: hàm băm có khóa ngẫu nhiên theo tiến trình (chống HashDoS; `str` dùng SipHash-1-3); `remove` trung bình O(1) thay vì O(n). Thứ tự chèn không đổi.
 - `#![forbid(unsafe_code)]` cho mọi crate trừ `dng`; trong `dng` chỉ `toolchain.rs` được dùng `unsafe` (R-16).
 - CI: `permissions: contents: read`, action ghim theo SHA (R-15).
+- `dng.exe` phát hành không còn chứa đường dẫn thư mục người dùng của máy build (có trong `0.1.0-alpha.2` trở về trước).
 - Khóa thử trong fixture đổi tên `test-only-release.key`.
 
 ## [0.1.0-alpha.2] — 2026-12-07

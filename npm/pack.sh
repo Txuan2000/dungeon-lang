@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the release binaries (Windows host: Windows here + Linux musl in WSL; Linux host: Linux musl natively), put them in the platform packages, check
+# Build the release binaries (Windows host: Windows here + the Linux musl one GitHub built from this commit; Linux host: Linux musl natively), put them in the platform packages, check
 # versions, dry-run every pack. Publish with publish.sh.
 set -e
 cd "$(dirname "$0")"
@@ -21,7 +21,10 @@ case "$(uname -s)" in
   *) win_host=0; signer=dng-linux-x64/dng ;;
 esac
 if [ $win_host = 1 ]; then
-  (cd .. && cargo build --release -p dng)
+  home=$(cygpath -w "$HOME")
+  root=$(cygpath -w "$(cd .. && pwd)")
+  (cd .. && cargo build --release -p dng --config "build.rustflags=['--remap-path-prefix=$home=~','--remap-path-prefix=$root=dng']")
+  ! grep -aqiF "$home" ../target/release/dng.exe || { echo "dng.exe còn chứa đường dẫn thư mục người dùng"; exit 1; }
   cp ../target/release/dng.exe dng-win32-x64/
 else
   [ -f dng-win32-x64/dng.exe ] || { echo "dng-win32-x64/dng.exe missing: build it on Windows first (a Linux host only builds the Linux binary)"; exit 1; }
@@ -29,8 +32,13 @@ fi
 dng-win32-x64/dng.exe --version 2>/dev/null | grep -q "^dng $v " || [ $win_host = 0 ] || { echo "dng.exe version is not $v"; exit 1; }
 python3 third_party.py dng-win32-x64/THIRD-PARTY-LICENSES.txt 2>/dev/null || python third_party.py dng-win32-x64/THIRD-PARTY-LICENSES.txt
 if [ $win_host = 1 ]; then
-  # Git Bash path /d/ws/... is /mnt/d/ws/... in WSL; MSYS_NO_PATHCONV keeps Git Bash from rewriting it
-  MSYS_NO_PATHCONV=1 wsl.exe -- bash "/mnt$(pwd)/build-linux.sh"
+  [ -z "$(git status --porcelain)" ] || { echo "cây làm việc có thay đổi chưa commit: hai binary sẽ không cùng mã nguồn"; exit 1; }
+  sha=$(git rev-parse HEAD)
+  run=$(gh run list --workflow release-build.yml --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+  [ -n "$run" ] || { echo "chưa có lượt release-build.yml đạt cho commit $sha: push nhánh release/<version> rồi chờ GitHub build xong"; exit 1; }
+  rm -f dng-linux-x64/dng dng-linux-x64/dng.sha256
+  gh run download "$run" --name "dng-linux-x64-$sha" --dir dng-linux-x64
+  (cd dng-linux-x64 && sha256sum -c dng.sha256)
 else
   bash build-linux.sh
 fi

@@ -28,7 +28,7 @@ Ví dụ này lấy từ `examples/02_fizzbuzz.dng`. Muốn học cả ngôn ng�
 
 ## Cài bản dựng sẵn
 
-Windows x64 và Linux x64, bản thử nghiệm `0.1.0-alpha.2` trên npm.
+Windows x64 và Linux x64, bản thử nghiệm `0.1.0-alpha.3` trên npm.
 
 ```sh
 npm install -g @dungeon2k/dng      # cần Node 14+
@@ -56,21 +56,24 @@ Lần chạy đầu tiên, `dng` tải Zig `0.17.1` vào `~/.dng/toolchain/zig-0
 
 | Lệnh / cờ | Mục đích | Trạng thái |
 | --- | --- | --- |
-| `dng run [file.dng] [-- tham số...]` | Biên dịch debug và chạy; không có file thì đọc `dng.toml` ở thư mục hiện tại | Có |
-| `dng build [file.dng] [--release] [--target X] [-o out]` | Biên dịch executable; `--release` dùng `-O3`, mặc định dùng `-O0` | Có |
+| `dng run [file.dng] [-- tham số...]` | Biên dịch debug và chạy; không có file thì tìm `dng.toml` gần nhất đi lên | Có |
+| `dng run --target js [file.dng]` | Sinh JavaScript rồi chạy bằng `node` | Có |
+| `dng build [file.dng] [--release] [--target X] [-o out]` | Biên dịch executable (hoặc `--python` cho `.pyd`/`.so`); `--release` dùng `-O3` | Có |
 | `dng check [file.dng] [--target X]` | Chỉ kiểm tra lỗi; không cần tải Zig | Có |
 | `dng emit-c [file.dng] [--release] [--target X]` | In mã C11 sinh ra | Có |
 | `dng new <tên>` | Tạo project với `dng.toml` và `src/main.dng` | Có |
-| `dng targets` | Liệt kê các target cross-compile | Có |
+| `dng targets` | Liệt kê 11 target cross-compile | Có |
 | `dng --version` / `dng version` | In phiên bản `dng` và Zig ghim | Có |
 | `dng toolchain install` | Cài/chạy xác thực Zig ghim | Có, lệnh nội bộ |
 | `dng toolchain cc <file.c> [--release] [--target X] [-o out]` | Biên dịch file C bằng Zig ghim | Có, lệnh nội bộ |
-| `dng fmt [file.dng]` | Định dạng mã nguồn | Chưa hỗ trợ — giai đoạn 4 |
+| `dng fmt [--check] [file\|thư mục...]` | Định dạng mã nguồn chuẩn | Có |
 | `dng doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dng` (mặc định vào `dng-doc/`) | Có |
-| `dng test [file.dng]` | Chạy test Dungeon | Chưa hỗ trợ — giai đoạn 4 |
-| `dng add <gói>` | Thêm package | Chưa hỗ trợ — giai đoạn 5 |
-| `dng lsp` | Ngôn ngữ server cho editor | Chưa hỗ trợ — giai đoạn 5 |
-| `dng audit` | Kiểm tra lỗ hổng từ `dng.lock` | Chưa hỗ trợ — giai đoạn 5 |
+| `dng test [file.dng] [lọc]` | Chạy các hàm `@test` | Có |
+| `dng add <gói\|raylib\|sqlite>` | Thêm C dep có sẵn hoặc gói `@chủ/tên` từ registry | Có |
+| `dng update [@chủ/tên]` | Giải lại phiên bản registry và cập nhật `dng.lock` | Có |
+| `dng audit` | Kiểm tra lỗ hổng từ `dng.lock` | Có |
+| `dng lsp` | Language server cho editor qua stdio | Có |
+| `dng self-update [--check]` | Cập nhật `dng` kèm kiểm tra checksum + chữ ký Ed25519 | Có |
 
 `dng run --target X` không được hỗ trợ; dùng `dng build --target X` rồi chạy binary cho target đó. Không có file `.dng` được truyền, CLI tìm `dng.toml` và `src/main.dng`.
 
@@ -78,16 +81,18 @@ Lần chạy đầu tiên, `dng` tải Zig `0.17.1` vào `~/.dng/toolchain/zig-0
 
 Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md).
 
-Đo ngày 04/12/2026: `cargo test --workspace` 356/356, `tests/run_all.sh` 317/317, clippy `-D warnings` sạch. `examples/raylib_game` build và chạy trên windows-x64.
+Đo ngày 16/12/2026 (Windows, số mới nhất luôn ở [TIEN-DO.md](TIEN-DO.md)): `cargo test --workspace` 485/485, `tests/run_all.sh` 558/558, clippy `-D warnings` sạch. `examples/raylib_game` build trên windows-x64 (chạy thật là test opt-in).
 
 | Giai đoạn | Đã chạy được | Chưa làm |
 | --- | --- | --- |
-| 1 — Lõi ngôn ngữ | ✅ **Hoàn thành. Mốc: `dng run fizzbuzz.dng`.** Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, `while`, `for`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng `{x:>5}` `{x:.2}` `{x:x}`, chuỗi nhiều dòng `"""`, backend sinh C, panic khi tràn số / vượt biên / khóa vắng | Định dạng lồng `{x:{w}}`, xuống dòng trong `{...}` của f-string |
-| 2 — Hệ kiểu | ✅ **Hoàn thành. Mốc: báo lỗi dùng biến sau khi move.** Suy luận kiểu cục bộ, generic (đơn hình hóa) + tham số kiểu tường minh `f[int]()`, `trait`/`impl` + method mặc định, `impl Stack[T]:`, bound kiểm tra trong thân generic, `Option`/`Result`/`?`, `inout`/`owned`, độc quyền khi gọi, đóng băng khi duyệt, `ref struct`, cấm kiểu đệ quy theo giá trị, `when` | Lambda/closure (giai đoạn 4 cùng `thread.scope`), trait có tham số kiểu |
-| 3 — FFI C | ✅ **Hoàn thành. Mốc: game raylib `examples/raylib_game`.** `import c "x.h"` tự sinh binding qua `zig translate-c` (cả macro hằng như `RAYWHITE`, chỉ lấy tên của header project), `[c-deps]` với `url`/`git`+`tag` (github)/`path`, SHA-256 trong `dng.lock`, build bằng `zig cc` có cache, `ptr[T]` + `p.cast[U]()`, callback C, hàm varargs, union, mảng cố định `array[T, N]`, hàm C chỉ gọi trong `unsafe:`, `@safe`, `dng bindgen` | Bảng raylib cho linux/macos (cần header hệ thống ngoài zig) |
-| 4 — Toolchain một binary | ✅ **Xong. Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64. `run`/`build`/`check`/`emit-c`/`new`/`targets`/`test`/`fmt`/`add`/`self-update` (ký Ed25519 + checksum), lambda/closure, `std.thread.scope` + `channel` + `Send`/`Sync`, `--deny-unsafe`, hardening, Zig ghim hash, cross-compile 8 target, build tái lập | N1 chưa trọn: zig vẫn cần cho helper C, release và Windows; backend debug Cranelift + linker ELF tự viết (`--backend clif`, linux-x64) chưa là mặc định |
-| 5 — Trải nghiệm lập trình | `@export_python` (`dng build --python` → module Python, mốc của giai đoạn), `std.random` + `std.crypto`, `dng lsp` + extension VS Code: lỗi khi gõ, hover kiểu, outline, nhảy định nghĩa, gợi ý; thông báo lỗi có dòng/cột và cách sửa | async/await, registry, `audit` |
-| 6 — Mở rộng | Crate backend JS (`dng-jsgen`) và tối ưu IR (`dng-opt`) — chưa nối vào CLI | `--target js`, tối ưu ở `--release`, Rust/C++/Python |
+| 1 — Lõi ngôn ngữ | ✅ **Hoàn thành. Mốc: `dng run fizzbuzz.dng`.** Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, biểu thức `a if cond else b`, `while`, `for`, `pass`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng lồng, chuỗi `"""` và chuỗi thô `r"..."`, panic khi tràn số / vượt biên / khóa vắng | Xuống dòng trong `{...}` của f-string |
+| 2 — Hệ kiểu | ✅ **Hoàn thành. Mốc: báo lỗi dùng biến sau khi move.** Suy luận kiểu cục bộ, generic (đơn hình hóa) + tham số kiểu tường minh `f[int]()`, `trait`/`impl` + method mặc định + tham số kiểu, `impl Stack[T]:`, `Option`/`Result`/`?`, `inout`/`owned`, độc quyền & đóng băng, `ref struct`, `-> ref T`, `@unchecked`, `when`, closure thoát | `Rc[T]`/`Arc[T]` |
+| 3 — FFI C | ✅ **Hoàn thành. Mốc: `examples/raylib_game` build được trên Windows.** `import c "x.h"` qua `zig translate-c`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dng.lock`, `ptr[T]` + `p.cast[U]()`, callback C, varargs, union, mảng cố định `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dng bindgen` | Bảng raylib cho macOS; test chạy GUI raylib là opt-in |
+| 4 — Toolchain một binary | ✅ **Đạt mốc thu hẹp** (`dng` tĩnh trong `FROM scratch` cho linux-x64/arm64). Đủ CLI (`run`/`build`/`check`/`emit-c`/`new`/`targets`/`test`/`fmt`/`doc`/`self-update`), debug mặc định dùng Cranelift + linker ELF/PE tự viết cho `windows-x64`/`linux-x64`, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile 11 target | N1 chưa trọn: vẫn cần Zig cho helper C, LLVM/CRT và các target ngoài x64 |
+| 5 — Trải nghiệm lập trình | ✅ **MVP xong:** `@export_python`, `std.random`/`crypto`/`json`/`process`/`net`, `async`/`await` (`task.group`, `task.sleep_ms`), `dng lsp` + extension VS Code (gợi ý member, tham chiếu, đổi tên, format, code action), gói `[deps]` + `dng add`/`update`/`audit` | Đăng gói (`dng publish`), `epoll`/`kqueue`, TLS POSIX/server, inlay hint |
+| 6 — Mở rộng | ✅ **MVP xong (windows-x64):** release mặc định qua LLVM IR (`dng-llvm`) + linker PE (`dng-link`) có section GC, `dng-opt` (gộp dict, bỏ kiểm biên trong `range(len)`), `--target js` chạy trên Node (`dng-jsgen`) | `import rust`/`import py`/C++ (F13, S9); backend tự viết cho macOS/ARM64; JS cho trình duyệt |
+| 7 — Backend web | ✅ MVP xong (24/12/2026): `std.http` (định tuyến, JSON, middleware, file tĩnh, HTTPS), ứng dụng mẫu [`examples/web_todo`](examples/web_todo/README.md) có REST API và SQLite ([kế hoạch](docs/KE-HOACH-GIAI-DOAN-7.md)) | Pool cơ sở dữ liệu bất đồng bộ (executor một thread), HTTP/2, nén, `Range` |
+| 8 — Server game | Đang làm đợt 1 (`std.bin` `put_*` đã merge); kế hoạch chi tiết tại [docs/KE-HOACH-GIAI-DOAN-8.md](docs/KE-HOACH-GIAI-DOAN-8.md) | `std.bin` phần đọc/float/str, `read_bytes`/`write_bytes`, UDP, HTTP/WebSocket, tắt êm, tải 1000 người chơi |
 
 ## Cấu trúc repository
 
@@ -96,7 +101,13 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 - `crates/dng-parse/`: lexer thụt lề INDENT/DEDENT và parser.
 - `crates/dng-front/`: resolve tên, kiểu, ownership, hạ xuống IR và thư viện std nhúng.
 - `crates/dng-cgen/`: sinh C11 và runtime C nhúng.
-- `crates/dng/`: CLI, công cụ tải và chạy Zig.
+- `crates/dng-clif/`: backend debug Cranelift (mặc định cho `windows-x64`, `linux-x64`).
+- `crates/dng-llvm/`: backend LLVM IR cho `--release` (`windows-x64`).
+- `crates/dng-link/`: linker ELF (`linux-x64`) và PE/COFF (`windows-x64`) tự viết.
+- `crates/dng-opt/`: pass tối ưu IR (`--release`).
+- `crates/dng-jsgen/`: backend JavaScript (`--target js`).
+- `crates/dng-cbind/` & `crates/dng-fmt/`: sinh binding C (`import c`) và `dng fmt`.
+- `crates/dng/`: CLI, LSP, package manager, công cụ tải và chạy Zig.
 - `docs/`: đặc tả và tài liệu hỗ trợ, gồm `docs/dungeon-ai-harness/`.
 - `examples/`: các chương trình `.dng` mẫu.
 - `tests/`: fixture `.dng`, file `.out`, test panic/lỗi và `run_all.sh`.
@@ -134,7 +145,7 @@ Hoặc đóng gói cục bộ:
 npm install --global @vscode/vsce
 cd editors/vscode
 vsce package
-code --install-extension dungeon-lang-0.1.0.vsix
+code --install-extension dungeon-lang-0.2.0.vsix
 ```
 
 Sau đó reload VS Code.
@@ -147,4 +158,4 @@ Sau đó reload VS Code.
 - Quyết định triển khai và phạm vi: `DESIGN.md`
 - AI harness, spec ngôn ngữ, ví dụ và công cụ: `docs/dungeon-ai-harness/`
 
-**Tóm tắt:** giai đoạn 1–2 đạt mốc và có test; toolchain một binary (giai đoạn 4) đã có phần build/cross-compile qua Zig ghim; FFI, thread, LSP, package và các backend khác là việc tiếp theo.
+**Tóm tắt:** các giai đoạn 1–5 và MVP giai đoạn 6 (`--release` LLVM, linker PE/ELF, `--target js`, `dng-opt`) đã chạy được; còn lại `import rust`/`import py`/C++ (F13) và Giai đoạn 8 (Server game, đang ở đợt 1).
