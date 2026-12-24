@@ -1366,7 +1366,10 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 
 ### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)
 
-- **An toàn (S1)**: `std.fetch`, `std.toml`, `std.regex`, `std.crypto` viết thuần Dungeon, không thêm `unsafe` hay C. Trong `std.fs`, hàm C mới (`dg_fs_write_bytes`,
+- **`std.gzip`** (25/12/2026): DEFLATE bảng Huffman cố định, chuỗi băm 32 bước, lùi về khối không nén khi dữ liệu không nén được; `unpack` nhận mọi khối, kiểm CRC và
+  kích thước, dừng ở `max` byte. `http.gzip` là hàm `after` phải bật tay (BREACH), bỏ qua file ảnh và 206, làm yếu `ETag`. `fetch` gửi `Accept-Encoding: gzip`
+  trừ khi người dùng tự đặt header đó hoặc `Range`; trần `max_body` áp cho dữ liệu đã giải nén. Đối chiếu với zlib của Python (mức 1/6/9, 400 file hỏng).
+- **An toàn (S1)**: `std.fetch`, `std.gzip`, `std.toml`, `std.regex`, `std.crypto` viết thuần Dungeon, không thêm `unsafe` hay C. Trong `std.fs`, hàm C mới (`dg_fs_write_bytes`,
   `dg_fs_is_link`, `dg_fs_remove_all`) chỉ nhận chuỗi và danh sách có độ dài, nên ngoài `unsafe:` không gây UB.
 - `fetch.send`: một thời hạn cho toàn bộ, giới hạn body, tối đa 10 lần chuyển hướng. Sang máy, cổng hoặc giao thức khác thì bỏ mọi header người dùng đặt (trừ
   `Accept`, `User-Agent`) để không lộ khóa; không bao giờ xuống từ `https` sang `http`. Mỗi request một kết nối (`Connection: close`).

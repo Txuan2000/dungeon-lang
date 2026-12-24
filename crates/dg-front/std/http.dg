@@ -10,10 +10,11 @@
 ##
 ## Mỗi kết nối là một task trên cùng một thread. Handler chạy lâu (tính toán, gọi C, đọc file lớn) giữ mọi kết nối khác lại.
 ## Dữ liệu dùng chung giữa các request đặt trong `Rc[T]` mà handler bắt. Handler panic thì cả tiến trình dừng.
-## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Chưa có: HTTP/2, nén, `Range`, trả dữ liệu theo dòng.
+## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Nén: `app.after(http.gzip)`. Chưa có: HTTP/2, trả dữ liệu theo dòng.
 
 import std.bin
 import std.fs
+import std.gzip as gz
 import std.json as j
 import std.net
 import std.os
@@ -389,6 +390,42 @@ fn html(status: int, body: str) -> Response:
 ## Response JSON.
 fn json(status: int, value: j.Value) -> Response:
     return data(status, "application/json", bin.from_text(j.to_str(value)))
+
+## Nén response chữ (HTML, CSS, JS, JSON, SVG...) từ 1 KiB trở lên khi trình duyệt nhận gzip; dùng: `app.after(http.gzip)`.
+## Đừng nén trang vừa chứa bí mật vừa chép lại dữ liệu người gửi: độ dài sau khi nén làm lộ bí mật (tấn công BREACH).
+fn gzip(r: Request, res: Response) -> Response:
+    let mime = field(res, "content-type").split(";")[0].trim().to_lower()
+    let plain = mime.starts_with("text/") or mime.ends_with("json") or mime.ends_with("javascript") or mime.ends_with("xml") or mime == "application/wasm"
+    let whole = res.status == 200 and field(res, "content-encoding") == ""
+    if not plain or not whole or res.body.len() < 1024:
+        return res
+    var out = res.with_header("Vary", "Accept-Encoding")
+    if not accepts_gzip(lookup_or(r.headers, "accept-encoding", "")):
+        return out
+    out.body = gz.pack(res.body)
+    out.headers = [("Content-Encoding", "gzip")]
+    for (k, v) in res.with_header("Vary", "Accept-Encoding").headers:
+        let low = k.to_lower()
+        if low == "etag" and v.starts_with("\""):
+            out.headers.push((k, "W/" + v))
+        elif low != "accept-ranges":
+            out.headers.push((k, v))
+    return out
+
+## @internal
+fn field(res: Response, name: str) -> str:
+    for (k, v) in res.headers:
+        if k.to_lower() == name:
+            return v
+    return ""
+
+## @internal
+fn accepts_gzip(accepted: str) -> bool:
+    for one in accepted.to_lower().split(","):
+        let parts = one.split(";")
+        if parts[0].trim() == "gzip":
+            return parts.len() < 2 or not ["q=0", "q=0.0", "q=0.00", "q=0.000"].contains(parts[1].replace(" ", ""))
+    return false
 
 ## Chuyển hướng tới `url` bằng mã 303.
 fn redirect(url: str) -> Response:

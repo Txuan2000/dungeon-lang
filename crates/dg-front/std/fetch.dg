@@ -7,9 +7,11 @@
 ##             Ok(res) => print(res.status, res.body.len())
 ##             Err(e) => print(e.text())
 ##
-## Mã trạng thái 4xx/5xx vẫn là `Ok`: xem `res.status`. Mỗi request dùng một kết nối riêng. Chưa có: HTTP/2, nén, proxy, cookie.
+## Mã trạng thái 4xx/5xx vẫn là `Ok`: xem `res.status`. Mỗi request dùng một kết nối riêng. Nhận nén gzip và tự
+## giải nén (đặt header `Accept-Encoding` thì nhận nguyên bản). Chưa có: HTTP/2, proxy, cookie.
 
 import std.bin
+import std.gzip
 import std.http
 import std.math
 import std.net
@@ -132,11 +134,35 @@ fn write_request(r: Request, u: Url) -> Result[list[u8], Error]:
         if not http.is_token(k) or not http.is_field_value(v) or is_managed(k):
             return Err(Invalid("header không hợp lệ: " + k))
         head += f"{k}: {v}\r\n"
+    if wants_gzip(r):
+        head += "Accept-Encoding: gzip\r\n"
     if r.body.len() > 0 or r.method == "POST" or r.method == "PUT" or r.method == "PATCH":
         head += f"Content-Length: {r.body.len()}\r\n"
     var out = bin.from_text(head + "\r\n")
     out.extend(r.body)
     return Ok(out)
+
+## @internal
+fn wants_gzip(r: Request) -> bool:
+    for (k, _) in r.headers:
+        let low = k.to_lower()
+        if low == "accept-encoding" or low == "range":
+            return false
+    return true
+
+## @internal
+fn opened(r: Request, res: http.Response) -> Result[http.Response, Error]:
+    if not wants_gzip(r) or res.body.is_empty() or http.lookup_or(res.headers, "content-encoding", "").to_lower() != "gzip":
+        return Ok(res)
+    match gzip.unpack(res.body, r.max_body):
+        Err(TooLarge) => return Err(TooLarge)
+        Err(Broken) => return Err(Protocol("nội dung nén gzip"))
+        Ok(body) =>
+            var headers: list[(str, str)] = []
+            for (k, v) in res.headers:
+                if k != "content-encoding" and k != "content-length":
+                    headers.push((k, v))
+            return Ok(http.Response(status=res.status, headers=headers, body=body))
 
 ## @internal
 fn left(at: int) -> int:
@@ -347,7 +373,7 @@ async fn run(r: Request) -> Result[http.Response, Error]:
                         let moved = s == 301 or s == 302 or s == 303 or s == 307 or s == 308
                         let location = http.lookup_or(res.headers, "location", "")
                         if not moved or location == "" or r.max_redirects <= 0:
-                            return Ok(res)
+                            return opened(cur, res)
                         if hops >= r.max_redirects:
                             return Err(TooManyRedirects)
                         hops += 1

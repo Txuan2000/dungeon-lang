@@ -26,6 +26,7 @@
 - Script build: khi script xong, quá giờ hoặc `dg` bị Ctrl+C, mọi tiến trình nó tạo ra đều bị dừng; giới hạn bộ nhớ có cả trên macOS.
 - `process.run_timeout` trên Linux/macOS: Ctrl+C ở terminal tới được tiến trình con.
 - File tĩnh của `std.http` trả lời `Range` (một đoạn) và `If-Range`; `If-None-Match` nhận danh sách và thẻ yếu.
+- `std.gzip`: `pack`, `unpack` (có trần kích thước), `crc32`. Server nén response chữ bằng `app.after(http.gzip)`; `std.fetch` tự nhận và giải nén gzip.
 - Backtrace theo được qua `await` (`đợi bởi ...`), thread và `task.blocking` (`tạo từ ...`).
 - `async fn` trong `trait`, có hoặc không có thân mặc định; gọi được qua bound generic.
 - `let r = f(x)` chỉ khóa `x` tới lần dùng `r` cuối cùng, không còn tới hết khối.

@@ -76,6 +76,7 @@ const OS_SRC: &str = include_str!("../std/os.dg");
 const PATH_SRC: &str = include_str!("../std/path.dg");
 const TIME_SRC: &str = include_str!("../std/time.dg");
 const PROCESS_SRC: &str = include_str!("../std/process.dg");
+const GZIP_SRC: &str = include_str!("../std/gzip.dg");
 const CRYPTO_SRC: &str = include_str!("../std/crypto.dg");
 const JSON_SRC: &str = include_str!("../std/json.dg");
 const MATH_SRC: &str = include_str!("../std/math.dg");
@@ -100,6 +101,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "time" => Some(TIME_SRC),
         "process" => Some(PROCESS_SRC),
         "crypto" => Some(CRYPTO_SRC),
+        "gzip" => Some(GZIP_SRC),
         "json" => Some(JSON_SRC),
         "math" => Some(MATH_SRC),
         "net" => Some(NET_SRC),
