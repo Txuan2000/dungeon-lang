@@ -259,7 +259,10 @@ fn flatten<'a>(items: &'a [Item], t: &TargetInfo, out: &mut Vec<&'a Item>, diags
     }
 }
 
-/// `import c "x.h"` of the module whose `when` conditions hold: (header, import span).
+fn rust_header(i: &Import) -> String {
+    format!("{}.h", i.path.first().map_or("", |s| s.as_str()))
+}
+
 pub fn c_imports(m: &Module, t: &TargetInfo) -> Vec<(String, Span)> {
     let mut flat = vec![];
     flatten(&m.items, t, &mut flat, &mut vec![]); // `when` errors are reported by `collect`
@@ -268,6 +271,7 @@ pub fn c_imports(m: &Module, t: &TargetInfo) -> Vec<(String, Span)> {
             ItemKind::Import(i) if i.kind == ImportKind::C => {
                 Some((i.path.first().cloned().unwrap_or_default(), i.span))
             }
+            ItemKind::Import(i) if i.kind == ImportKind::Rust => Some((rust_header(i), i.span)),
             _ => None,
         })
         .collect()
@@ -1021,13 +1025,22 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
             // a user module that failed to load was reported where it is loaded (lib.rs)
             poison(g, &local);
         }
-        ImportKind::C => {
-            let header = imp.path.first().cloned().unwrap_or_default();
+        ImportKind::C | ImportKind::Rust => {
+            let (header, alias) = match imp.kind {
+                ImportKind::Rust => {
+                    let own = stem(&rust_header(imp)).replace('-', "_");
+                    (rust_header(imp), imp.alias.clone().or(Some(own)))
+                }
+                _ => (
+                    imp.path.first().cloned().unwrap_or_default(),
+                    imp.alias.clone(),
+                ),
+            };
             let found = g
                 .modules
                 .iter()
                 .position(|m| m.c_header.as_deref() == Some(header.as_str()));
-            match (found, &imp.alias) {
+            match (found, &alias) {
                 (Some(m), Some(a)) => {
                     g.modules[mid]
                         .scope
@@ -1058,14 +1071,6 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
                 }
                 None => poison(g, &local),
             }
-        }
-        ImportKind::Rust => {
-            diags.push(unsupported(imp.span, "`import rust`", 6));
-            let local = imp
-                .alias
-                .clone()
-                .unwrap_or_else(|| stem(imp.path.first().map(|s| s.as_str()).unwrap_or("")));
-            poison(g, &local);
         }
     }
 }

@@ -27,7 +27,6 @@ thuật toán usefulness), `if/elif/else`, biểu thức `a if cond else b`, `wh
 `@unchecked`, `when os/arch`, `unsafe:`, closure thoát, `std.thread.scope` + `channel`, `async`/`await`,
 FFI C (`import c`, `ptr[T]`, `@safe`), tràn số panic, kiểm tra biên, chuỗi thô `r"..."`/`r"""..."""`.
 
-Chưa làm (báo lỗi "chưa hỗ trợ (giai đoạn N)" có span): `import rust` (giai đoạn 6).
 Chi tiết các giai đoạn sau (LSP, package, async/net, Cranelift/LLVM/JS/linker) nằm ở các mục tương ứng bên dưới.
 
 ## Ngữ nghĩa
@@ -1026,6 +1025,27 @@ Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dg aud
 - **`url`:** `util = { url = "https://.../util-1.0.tar.gz", sha256 = ".." }` cho nơi lưu mã ngoài bốn host của `git`; tải, khóa, niêm phong như gói git.
 - `[permissions]` trong dg.toml của gói bị bỏ qua khi nó là phụ thuộc (chỉ dùng khi build riêng gói đó); quyền vẫn chỉ do project gốc cấp.
 - **Giới hạn:** tên file gói trong diag là tên ảo (không bấm mở được).
+
+### Gọi crate Rust (F13)
+
+```toml
+[c-deps.shapes]
+path = "shapes"            # hoặc url / git + tag
+cargo = true
+
+[permissions.shapes]
+run = ["cargo", "cbindgen"]
+```
+
+`import rust "shapes"` nhập `shapes.h` dưới tên `shapes` (đổi bằng `as`). `dg` build crate thành thư viện tĩnh cho đúng target (`cargo rustc --locked`), rồi link như mọi c-dep.
+Header lấy từ `include` của crate nếu có sẵn `shapes.h`, không thì `cbindgen` sinh vào `build/rust/shapes/`.
+
+- **Ngoài `unsafe:` có thể gây UB không?** Không: hàm Rust đi qua C ABI nên vẫn là hàm C, chỉ gọi được trong `unsafe:`; bọc `@safe` là việc của người viết.
+  Panic Rust trong hàm `extern "C"` làm chương trình dừng ngay, không đi xuyên qua khung hàm Dungeon.
+- **S11:** cargo chạy `build.rs` và macro của crate với toàn quyền của người dùng, không có sandbox như script build của `dg`. Vì vậy phải cho phép rõ bằng
+  `run = ["cargo"]` ở project gốc; thiếu thì dừng trước khi chạy cargo. Editor không chạy cargo (S15), chỉ đọc header đã sinh ở lần build trước.
+- **S10:** `--locked`, nên crate phải có `Cargo.lock` (cargo tự kiểm hash trong đó).
+- Cần cargo trên máy và `rustup target add <triple>`; Windows dùng `x86_64-pc-windows-gnu`, Linux dùng musl (hoặc gnu khi chọn target `-gnu`). Chưa có cho `wasm32` và windows-arm64.
 
 ### Gọi Python (F13, S9)
 

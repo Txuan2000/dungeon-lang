@@ -3,6 +3,7 @@
 //! `toolchain.rs`; this module only reads/writes project files.
 
 use crate::pkg::{self, Package};
+use crate::rust_dep;
 use crate::script;
 use crate::toolchain;
 use crate::Target;
@@ -108,9 +109,14 @@ pub struct CDep {
     pub libs: Vec<String>,
     /// `script = "gen.dg"` (relative to the dep root): run by dg before the dep is compiled.
     pub script: Option<String>,
+    pub cargo: bool,
 }
 
 impl CDep {
+    pub fn runs_code(&self) -> bool {
+        self.script.is_some() || self.cargo
+    }
+
     pub fn grant(&self) -> &str {
         self.name.split('/').next().unwrap_or(&self.name)
     }
@@ -122,7 +128,7 @@ impl CDep {
     fn same_build(&self, o: &CDep) -> bool {
         let key = |d: &CDep| {
             let lists = [&d.include, &d.sources, &d.defines, &d.libs].map(Vec::clone);
-            (d.source.clone(), lists, d.script.clone())
+            (d.source.clone(), lists, d.script.clone(), d.cargo)
         };
         key(self) == key(o)
     }
@@ -300,7 +306,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
     // S11: a script needs an explicit grant, and a grant needs a script.
     let mut scripts: Vec<&str> = c_deps
         .iter()
-        .filter(|d| d.script.is_some())
+        .filter(|d| d.runs_code())
         .map(|d| d.name.as_str())
         .collect();
     if build_script.is_some() {
@@ -321,7 +327,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         .find(|k| !scripts.contains(&k.as_str()) && deps.is_empty())
     {
         return Err(format!(
-            "dg.toml: [permissions.{n}] không ứng với c-dep nào có `script` (hoặc [build])"
+            "dg.toml: [permissions.{n}] không ứng với c-dep nào có `script` hay `cargo` (hoặc [build])"
         ));
     }
     Ok(Manifest {
@@ -584,6 +590,11 @@ fn parse_cdep(name: &str, t: &Table, os: &str) -> Result<CDep, String> {
             "git" => git = Some(string(v, &format!("c-deps.{name}.git"))?),
             "tag" => tag = Some(string(v, &format!("c-deps.{name}.tag"))?),
             "script" => d.script = Some(script_path(v, &format!("c-deps.{name}.script"))?),
+            "cargo" => {
+                d.cargo = v
+                    .as_bool()
+                    .ok_or_else(|| format!("dg.toml: {ctx}: `cargo` phải là true hoặc false"))?
+            }
             o if OSES.contains(&o) => {
                 let sub_ctx = format!("[c-deps.{name}.{o}]");
                 let mut sub = empty_dep(name);
@@ -599,6 +610,10 @@ fn parse_cdep(name: &str, t: &Table, os: &str) -> Result<CDep, String> {
             }
             _ => add_list(&mut d, k, v, &ctx)?,
         }
+    }
+    if d.cargo {
+        let libs = crate::rust_dep::system_libs(os);
+        d.libs.extend(libs.iter().map(|l| l.to_string()));
     }
     let url = match (url, git, tag) {
         (u, None, None) => u,
@@ -697,6 +712,7 @@ fn empty_dep(name: &str) -> CDep {
         defines: vec![],
         libs: vec![],
         script: None,
+        cargo: false,
     }
 }
 
@@ -718,7 +734,7 @@ fn add_list(d: &mut CDep, key: &str, v: &Value, ctx: &str) -> Result<(), String>
             _ => return Err(unknown(
                 key,
                 ctx,
-                "url, sha256, git, tag, path, script, include, sources, defines, libs, linux, windows, macos, wasi",
+                "url, sha256, git, tag, path, script, cargo, include, sources, defines, libs, linux, windows, macos, wasi",
             )),
         };
     let arr = v
@@ -904,6 +920,7 @@ pub struct Resolved {
     pub root: PathBuf,
     /// Archive sha256 (url deps) or a hash of every file under the dir (path deps); part of object keys.
     pub id: String,
+    pub build_dir: PathBuf,
 }
 
 fn is_duplicate<'a>(mut have: impl Iterator<Item = &'a CDep>, dep: &CDep) -> Result<bool, String> {
@@ -953,7 +970,11 @@ pub fn resolve(
                 if !offline {
                     run_dep_script(m, dep, &dir)?; // before hashing: its outputs are part of the key
                 }
-                let id = hash_c_tree(&dir)?;
+                let id = if dep.cargo && dep.sources.is_empty() {
+                    String::new()
+                } else {
+                    hash_c_tree(&dir)?
+                };
                 (dir, id)
             }
             Source::Url { url, sha256 } => {
@@ -1010,10 +1031,20 @@ pub fn resolve(
             }
             _ => (dir, id),
         };
+        let mut dep = dep.clone();
+        if dep.cargo {
+            if !offline {
+                rust_dep::check_grant(m, &dep)?;
+                rust_dep::write_header(m, root, &dep, &dir)?;
+            }
+            let made = rust_dep::header_dir(root, &dep);
+            dep.include.push(made.to_string_lossy().into_owned());
+        }
         out.push(Resolved {
-            dep: dep.clone(),
+            dep,
             root: dir,
             id,
+            build_dir: root.join("build").join("rust").join("target"),
         });
     }
     if !offline && lock != old {

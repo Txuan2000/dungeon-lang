@@ -517,14 +517,16 @@ pub fn build_objects(
         .iter()
         .flat_map(|r| r.dep.sources.iter().map(move |s| (r, s)))
         .collect();
+    let mut objs = vec![];
+    for r in deps.iter().filter(|r| r.dep.cargo) {
+        objs.push(crate::rust_dep::staticlib(r, target, release)?);
+    }
     if jobs.is_empty() {
-        return Ok(vec![]);
+        return Ok(objs);
     }
     let zig = ensure_zig()?;
-    let obj_dir = dg_home()?.join("cache").join("obj");
-    fs::create_dir_all(&obj_dir)
-        .map_err(|e| format!("không tạo được {}: {e}", obj_dir.display()))?;
-    let (mut objs, mut todo) = (vec![], vec![]);
+    let obj_dir = object_dir()?;
+    let mut todo = vec![];
     for (r, src) in jobs {
         let content = fs::read(r.root.join(src))
             .map_err(|e| format!("c-dep `{}`: không đọc được `{src}`: {e}", r.dep.name))?;
@@ -572,6 +574,19 @@ pub fn build_objects(
         return Err(errors.join("\n"));
     }
     Ok(objs)
+}
+
+pub fn object_dir() -> Result<PathBuf, String> {
+    let dir = dg_home()?.join("cache").join("obj");
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension(format!("{}.tmp", uniq()));
+    fs::write(&tmp, data)
+        .and_then(|_| fs::rename(&tmp, path))
+        .map_err(|e| format!("không ghi được {}: {e}", path.display()))
 }
 
 fn compile_obj(

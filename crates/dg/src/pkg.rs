@@ -382,10 +382,7 @@ fn package(pm: Manifest, dir: PathBuf) -> Package {
 
 fn own_script(root: &Manifest, name: &str) -> bool {
     (name == "build" && root.build_script.is_some())
-        || root
-            .c_deps
-            .iter()
-            .any(|d| d.name == name && d.script.is_some())
+        || root.c_deps.iter().any(|d| d.name == name && d.runs_code())
 }
 
 /// S11: a package cannot run code at build time unless the ROOT project grants `[permissions.<pkg>]`.
@@ -398,7 +395,7 @@ fn run_scripts_of(
     run: bool,
 ) -> Result<PathBuf, String> {
     let name = &pm.name;
-    let has_script = pm.build_script.is_some() || pm.c_deps.iter().any(|d| d.script.is_some());
+    let has_script = pm.build_script.is_some() || pm.c_deps.iter().any(|d| d.runs_code());
     if !has_script {
         if root.permissions.contains_key(name) && !own_script(root, name) {
             return Err(format!(

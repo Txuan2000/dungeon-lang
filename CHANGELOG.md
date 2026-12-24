@@ -23,6 +23,7 @@
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
 - Trait và kiểu của module khác dùng được trong bound và `impl`: `fn f[T: shape.Shape]`, `impl shape.Shape for shapes.Square`.
 - Editor: hiện kiểu suy ra (inlay hint); đổi tên method của trait cùng mọi `impl`, alias của `import`, và module cùng file của nó; gợi ý method theo bound trong hàm generic; phân tích được giữ lại giữa các lần hỏi.
+- Gọi crate Rust: `import rust "tên"` với `cargo = true` trong `[c-deps.tên]`; header do crate kèm sẵn hoặc `cbindgen` sinh.
 - Gọi thư viện Python: `import py "numpy" as np` rồi `np.call("tên", [...])`, khi dg.toml có `[host-deps] python = "python3"`. Chỉ dữ liệu qua lại, lỗi Python thành `Err`.
 - `dg publish @chủ/tên --url URL`: kiểm và đóng gói một gói cho registry (không tải gì lên mạng). `[deps]` nhận `url = "https://....tar.gz"` cho mọi nơi lưu mã. Gói tự import module của mình bằng tên gói nên build, test riêng được.
 - Gói Dungeon có thể kèm mã nguồn C (`[c-deps]`) và script build, kể cả gói từ git/registry và gói gián tiếp; script vẫn cần `[permissions.<gói>]` ở project gốc.

@@ -124,6 +124,11 @@ jobs:
             grep -q 'SUMMARY pass=3 ' python.log
             DG_PYTHON="python$v" cargo test -q -p dg --test python_call
           done
+      - name: Rust crates as C dependencies
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo install cbindgen --version 0.29.4 --locked
+          DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps
 
   cross:
     needs: test-linux

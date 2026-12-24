@@ -700,9 +700,11 @@ pub fn run(job: &Job) -> Result<(), String> {
             defines: vec![],
             libs: vec![],
             script: None,
+            cargo: false,
         },
         root: dir.clone(),
         id: key.clone(),
+        build_dir: dir.clone(),
     };
     let deps = [helper];
     let env = CEnv::new(&dir, &deps);

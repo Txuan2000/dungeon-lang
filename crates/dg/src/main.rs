@@ -11,6 +11,7 @@ mod publish;
 mod python;
 mod registry;
 mod release;
+mod rust_dep;
 mod script;
 mod source;
 #[allow(unsafe_code)]
