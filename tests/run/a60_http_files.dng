@@ -73,5 +73,6 @@ async fn main():
             let again = await raw(a2, "/lau/index.html", "If-None-Match: " + pick(first, "ETag") + "\r\n")
             print(pick(first, "Cache-Control"), again.split("\r\n")[0], pick(again, "Content-Length"))
             srv.close()
+            let stopped = await running
     for p in ["/web/css/a b.css", "/web/css", "/web/.git/config", "/web/.git", "/web/index.html", "/web", "/mat.txt", ""]:
         let gone = fs.remove(root + p)
