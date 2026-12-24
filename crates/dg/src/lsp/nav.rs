@@ -4,11 +4,18 @@
 use super::{
     c_header, host_target_info, offset_to_position, parse_document, position_to_offset, uri_path,
 };
-use dg_ast::{Item, ItemKind, Severity, SourceMap};
+use dg_ast::{Import, ImportKind, Item, ItemKind, Severity, SourceMap};
 use lsp_types::{Location, Position, Range, TextEdit, Uri, WorkspaceEdit};
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+mod rename;
+pub use rename::{prepare_rename, rename};
 
 const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while", "break",
@@ -63,6 +70,7 @@ pub struct Occ {
     pub decl: bool,
 }
 
+#[derive(Clone)]
 pub struct DefLoc {
     /// Name in the source map: a file path, or `<std>/fs.dg`.
     pub file: String,
@@ -81,22 +89,24 @@ pub enum DeclKind {
     Variant,
 }
 
+#[derive(Clone)]
 pub struct Decl {
     pub file: String,
     pub name: String,
     pub kind: DeclKind,
     /// type / trait / enum the member belongs to
     pub container: String,
-    /// method of an `impl Trait for T`
-    pub in_trait_impl: bool,
+    /// the trait, for a method of an `impl Trait for T`
+    pub impl_of: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct FileInfo {
     pub path: PathBuf,
     pub src: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Index {
     pub occs: Vec<Occ>,
     pub defs: HashMap<Key, DefLoc>,
@@ -113,13 +123,38 @@ pub struct Index {
     doc: Option<(String, Uri)>,
 }
 
+type Loaded = Result<(String, String), String>;
+
+/// Analyses kept between requests. An entry holds while the file, every module and every C header
+/// it was made from still read the same.
+#[derive(Default)]
+pub struct Cache(RefCell<HashMap<String, Cached>>);
+
+struct Cached {
+    src: u64,
+    modules: Vec<(String, u64)>,
+    headers: Vec<(String, u64)>,
+    found: Rc<Index>,
+}
+
+const MAX_CACHED: usize = 2000;
+
+fn hash_of(v: &impl Hash) -> u64 {
+    let mut h = DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
 /// What the front end may read: open (unsaved) documents first, then the disk.
-pub struct Ctx {
+pub struct Ctx<'a> {
     pub overlay: HashMap<String, String>,
     pub open: HashMap<String, Uri>,
     pub mod_dir: Option<PathBuf>,
     /// `[deps]` packages, offline only (path deps + cache; S15: nothing downloaded or run)
     pub pkgs: Vec<crate::pkg::Package>,
+    cache: &'a Cache,
+    loaded: RefCell<HashMap<String, Loaded>>,
+    headers: RefCell<HashMap<String, Result<String, String>>>,
 }
 
 pub fn file_key(path: &Path) -> String {
@@ -180,8 +215,8 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-impl Ctx {
-    pub fn new(documents: &HashMap<Uri, String>, doc: &Uri) -> Ctx {
+impl<'a> Ctx<'a> {
+    pub fn new(documents: &HashMap<Uri, String>, cache: &'a Cache, doc: &Uri) -> Ctx<'a> {
         let mut overlay = HashMap::new();
         let mut open = HashMap::new();
         for (uri, text) in documents {
@@ -197,15 +232,64 @@ impl Ctx {
             pkgs: uri_path(doc)
                 .and_then(|p| crate::pkg::offline_packages(&p).ok())
                 .unwrap_or_default(),
+            cache,
+            loaded: Default::default(),
+            headers: Default::default(),
         }
     }
 
-    fn load(&self, name: &str) -> Result<(String, String), String> {
-        let dir = self
-            .mod_dir
-            .as_ref()
-            .ok_or("`import` module chỉ hỗ trợ file trên đĩa")?;
-        let path = dir.join(crate::source::file_name(dir, &name.replace('.', "/")));
+    /// The project after an edit: the same packages, other texts.
+    fn with_overlay(&self, overlay: HashMap<String, String>) -> Ctx<'a> {
+        Ctx {
+            overlay,
+            open: self.open.clone(),
+            mod_dir: self.mod_dir.clone(),
+            pkgs: self.pkgs.clone(),
+            cache: self.cache,
+            loaded: Default::default(),
+            headers: Default::default(),
+        }
+    }
+
+    pub fn header(&self, uri: &Uri, name: &str) -> Result<String, String> {
+        if let Some(found) = self.headers.borrow().get(name) {
+            return found.clone();
+        }
+        let found = c_header(uri, name);
+        let mut headers = self.headers.borrow_mut();
+        headers.insert(name.to_string(), found.clone());
+        found
+    }
+
+    pub fn load(&self, name: &str) -> Loaded {
+        if let Some(found) = self.loaded.borrow().get(name) {
+            return found.clone();
+        }
+        let found = self.read_module(name);
+        let mut loaded = self.loaded.borrow_mut();
+        loaded.insert(name.to_string(), found.clone());
+        found
+    }
+
+    fn package(&self, module: &str) -> Option<&crate::pkg::Package> {
+        let first = module.split('.').next()?;
+        self.pkgs.iter().find(|p| p.name == first)
+    }
+
+    /// The file of the user module `name` (`a.b`), in the project or in a package.
+    fn module_path(&self, name: &str) -> Option<PathBuf> {
+        if let Some(p) = self.package(name) {
+            let rest: Vec<&str> = name.split('.').skip(1).collect();
+            return Some(crate::pkg::module_file(p, &rest).1);
+        }
+        let dir = self.mod_dir.as_ref()?;
+        Some(dir.join(crate::source::file_name(dir, &name.replace('.', "/"))))
+    }
+
+    fn read_module(&self, name: &str) -> Loaded {
+        let (Some(dir), Some(path)) = (&self.mod_dir, self.module_path(name)) else {
+            return Err("`import` module chỉ hỗ trợ file trên đĩa".to_string());
+        };
         match self.overlay.get(&file_key(&path)) {
             Some(text) => Ok((shown_name(&path), text.clone())),
             None => crate::load_user_module(dir, &self.pkgs, name)
@@ -315,13 +399,78 @@ impl Index {
         });
     }
 
-    /// Analyses `src` as the main file `name` and adds what it found.
+    /// Analyses `src` as the main file `name` (or reuses the last analysis) and adds what it found.
     pub fn add_file(&mut self, ctx: &Ctx, name: &str, uri: &Uri, src: &str) {
+        let same = |c: &Cached| {
+            let modules = |(n, h): &(String, u64)| hash_of(&ctx.load(n)) == *h;
+            let headers = |(n, h): &(String, u64)| hash_of(&ctx.header(uri, n)) == *h;
+            c.src == hash_of(&src) && c.modules.iter().all(modules) && c.headers.iter().all(headers)
+        };
+        let kept = ctx
+            .cache
+            .0
+            .borrow()
+            .get(name)
+            .filter(|c| same(c))
+            .map(|c| c.found.clone());
+        let found = kept.unwrap_or_else(|| {
+            let (modules, headers) = (RefCell::new(vec![]), RefCell::new(vec![]));
+            let mut found = Index::default();
+            found.analyse(ctx, name, uri, src, &modules, &headers);
+            let found = Rc::new(found);
+            let mut cache = ctx.cache.0.borrow_mut();
+            if cache.len() >= MAX_CACHED {
+                cache.clear();
+            }
+            let entry = Cached {
+                src: hash_of(&src),
+                modules: modules.into_inner(),
+                headers: headers.into_inner(),
+                found: found.clone(),
+            };
+            cache.insert(name.to_string(), entry);
+            found
+        });
+        for o in &found.occs {
+            if self.seen.insert((o.file.clone(), o.lo, o.hi)) {
+                self.occs.push(o.clone());
+            }
+        }
+        for (k, d) in &found.defs {
+            self.defs.entry(k.clone()).or_insert_with(|| d.clone());
+        }
+        for (k, f) in &found.files {
+            self.files.entry(k.clone()).or_insert_with(|| f.clone());
+        }
+        self.errors.extend(found.errors.iter().cloned());
+    }
+
+    fn analyse(
+        &mut self,
+        ctx: &Ctx,
+        name: &str,
+        uri: &Uri,
+        src: &str,
+        used_modules: &RefCell<Vec<(String, u64)>>,
+        used_headers: &RefCell<Vec<(String, u64)>>,
+    ) {
         let mut sm = SourceMap::default();
         let id = sm.add(name.to_string(), src.to_string());
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            let headers = |h: &str| c_header(uri, h);
-            let modules = |n: &str| ctx.load(n);
+            let headers = |h: &str| {
+                let found = ctx.header(uri, h);
+                used_headers
+                    .borrow_mut()
+                    .push((h.to_string(), hash_of(&found)));
+                found
+            };
+            let modules = |n: &str| {
+                let found = ctx.load(n);
+                used_modules
+                    .borrow_mut()
+                    .push((n.to_string(), hash_of(&found)));
+                found
+            };
             let loaders = dg_front::Loaders {
                 c_headers: Some(&headers),
                 modules: Some(&modules),
@@ -357,7 +506,8 @@ impl Index {
                 continue;
             };
             // prelude methods are declared `__str_m` / `__list_m` and written `.m`
-            let declared = |n: &str| narrow(def_src, r.def.lo, r.def.hi, n, true);
+            let import = def_src[r.def.lo as usize..].starts_with("import");
+            let declared = |n: &str| narrow(def_src, r.def.lo, r.def.hi, n, !import);
             let Some((dlo, dhi)) = declared(&r.name)
                 .or_else(|| declared(&format!("__str_{}", r.name)))
                 .or_else(|| declared(&format!("__list_{}", r.name)))
@@ -421,7 +571,7 @@ impl Index {
         };
         let mut decls = vec![];
         collect_decls(&module.items, &mut decls, &mut self.fn_ranges, file);
-        for (span, name, kind, container, in_trait_impl) in decls {
+        for (span, name, kind, container, impl_of) in decls {
             let Some((lo, hi)) = narrow(src, span.0, span.1, &name, true) else {
                 continue;
             };
@@ -434,7 +584,7 @@ impl Index {
                     name,
                     kind,
                     container,
-                    in_trait_impl,
+                    impl_of,
                 },
             );
         }
@@ -474,6 +624,23 @@ impl Index {
             .min_by_key(|o| o.hi - o.lo)
     }
 
+    /// `key`, and when it is a trait's method or an implementation of one: the trait's
+    /// declaration and every implementation, which can only change together.
+    fn same_method(&self, key: &Key) -> Vec<Key> {
+        let group = |d: &Decl| match d.kind {
+            DeclKind::TraitMethod => Some((d.container.clone(), d.name.clone())),
+            _ => Some((d.impl_of.clone()?, d.name.clone())),
+        };
+        let Some(want) = self.decls.get(key).and_then(group) else {
+            return vec![key.clone()];
+        };
+        let members = self
+            .decls
+            .iter()
+            .filter(|(_, d)| group(d).as_ref() == Some(&want));
+        members.map(|(k, _)| k.clone()).collect()
+    }
+
     fn uri_for(&self, ctx: &Ctx, file: &str) -> Option<Uri> {
         match &self.doc {
             Some((key, uri)) if key == file => Some(uri.clone()),
@@ -489,7 +656,7 @@ impl Index {
     }
 }
 
-type DeclRow = ((u32, u32), String, DeclKind, String, bool);
+type DeclRow = ((u32, u32), String, DeclKind, String, Option<String>);
 
 fn collect_decls(
     items: &[Item],
@@ -500,7 +667,7 @@ fn collect_decls(
     let func = |f: &dg_ast::FnDecl,
                 kind: DeclKind,
                 container: &str,
-                in_trait_impl: bool,
+                impl_of: Option<String>,
                 out: &mut Vec<DeclRow>,
                 fns: &mut Vec<(String, usize, usize)>| {
         out.push((
@@ -508,7 +675,7 @@ fn collect_decls(
             f.name.clone(),
             kind,
             container.to_string(),
-            in_trait_impl,
+            impl_of,
         ));
         if let Some(body) = &f.body {
             fns.push((file.to_string(), f.span.lo as usize, body.span.hi as usize));
@@ -517,14 +684,14 @@ fn collect_decls(
     for item in items {
         match &item.kind {
             ItemKind::When { items, .. } => collect_decls(items, out, fns, file),
-            ItemKind::Fn(f) => func(f, DeclKind::Fn, "", false, out, fns),
+            ItemKind::Fn(f) => func(f, DeclKind::Fn, "", None, out, fns),
             ItemKind::Struct(s) => {
                 out.push((
                     (s.span.lo, s.span.hi),
                     s.name.clone(),
                     DeclKind::Struct,
                     String::new(),
-                    false,
+                    None,
                 ));
                 for field in &s.fields {
                     out.push((
@@ -532,7 +699,7 @@ fn collect_decls(
                         field.name.clone(),
                         DeclKind::Field,
                         s.name.clone(),
-                        false,
+                        None,
                     ));
                 }
             }
@@ -542,7 +709,7 @@ fn collect_decls(
                     e.name.clone(),
                     DeclKind::Enum,
                     String::new(),
-                    false,
+                    None,
                 ));
                 for v in &e.variants {
                     out.push((
@@ -550,7 +717,7 @@ fn collect_decls(
                         v.name.clone(),
                         DeclKind::Variant,
                         e.name.clone(),
-                        false,
+                        None,
                     ));
                 }
             }
@@ -560,17 +727,18 @@ fn collect_decls(
                     t.name.clone(),
                     DeclKind::Trait,
                     String::new(),
-                    false,
+                    None,
                 ));
                 for m in &t.methods {
-                    func(m, DeclKind::TraitMethod, &t.name, false, out, fns);
+                    func(m, DeclKind::TraitMethod, &t.name, None, out, fns);
                 }
             }
             ItemKind::Impl(imp) => {
                 let ty = super::type_name(&imp.ty);
+                let of = imp.trait_.as_ref().map(super::type_name);
                 for m in &imp.methods {
                     if let ItemKind::Fn(f) = &m.kind {
-                        func(f, DeclKind::Method, &ty, imp.trait_.is_some(), out, fns);
+                        func(f, DeclKind::Method, &ty, of.clone(), out, fns);
                     }
                 }
             }
@@ -642,36 +810,47 @@ pub fn definition(
     index.add_file(ctx, &name, uri, src);
     let file = name_key(&name);
     let occ = index.occ_at(&file, offset)?;
+    if occ.key.0 == file {
+        if let Some(location) = import_target(ctx, src, occ.key.1 as usize) {
+            return Some(lsp_types::GotoDefinitionResponse::Scalar(location));
+        }
+    }
     def_location(&index, ctx, &occ.key).map(lsp_types::GotoDefinitionResponse::Scalar)
 }
 
-fn import_target(ctx: &Ctx, src: &str, offset: usize) -> Option<Location> {
-    let module = parse_document(src)?;
-    let mut found = None;
-    fn find<'a>(items: &'a [Item], offset: usize, found: &mut Option<&'a dg_ast::Import>) {
-        for item in items {
-            match &item.kind {
-                ItemKind::Import(i)
-                    if i.kind == dg_ast::ImportKind::Module
-                        && i.span.lo as usize <= offset
-                        && offset <= i.span.hi as usize =>
-                {
-                    *found = Some(i)
-                }
-                ItemKind::When { items, .. } => find(items, offset, found),
-                _ => {}
-            }
+fn imports(items: &[Item], out: &mut Vec<Import>) {
+    for item in items {
+        match &item.kind {
+            ItemKind::Import(i) => out.push(i.clone()),
+            ItemKind::When { items, .. } => imports(items, out),
+            _ => {}
         }
     }
-    find(&module.items, offset, &mut found);
-    let import = found?;
+}
+
+/// The imports of `src` (also under `when`); none when it does not parse.
+fn imports_of(src: &str) -> Vec<Import> {
+    let mut out = vec![];
+    if let Some(module) = parse_document(src) {
+        imports(&module.items, &mut out);
+    }
+    out
+}
+
+fn import_at(src: &str, offset: usize) -> Option<Import> {
+    imports_of(src).into_iter().find(|i| {
+        i.kind == ImportKind::Module && (i.span.lo as usize..=i.span.hi as usize).contains(&offset)
+    })
+}
+
+fn import_target(ctx: &Ctx, src: &str, offset: usize) -> Option<Location> {
+    let import = import_at(src, offset)?;
     let zero = Range::new(Position::new(0, 0), Position::new(0, 0));
     if import.path.first().map(String::as_str) == Some("std") && import.path.len() == 2 {
         let uri = uri_from_path(&std_file(&import.path[1])?).parse().ok()?;
         return Some(Location { uri, range: zero });
     }
-    let dir = ctx.mod_dir.as_ref()?;
-    let path = dir.join(crate::source::file_name(dir, &import.path.join("/")));
+    let path = ctx.module_path(&import.path.join("."))?;
     path.is_file().then_some(())?;
     Some(Location {
         uri: ctx.uri_of(&path)?,
@@ -696,11 +875,11 @@ pub fn references(
     let Some(occ) = index.occ_at(&file, offset) else {
         return vec![];
     };
-    let key = occ.key.clone();
+    let keys = index.same_method(&occ.key);
     index
         .occs
         .iter()
-        .filter(|o| o.key == key && (include_declaration || !o.decl))
+        .filter(|o| keys.contains(&o.key) && (include_declaration || !o.decl))
         .filter_map(|o| index.location(ctx, o))
         .collect()
 }
@@ -710,240 +889,4 @@ fn doc_key(uri: &Uri) -> Option<String> {
         Some(p) => file_key(&p),
         None => name_key(uri.as_str()),
     })
-}
-// ---------------------------------------------------------------- rename
-
-fn word_at(src: &str, offset: usize) -> Option<String> {
-    super::word_under_cursor(src, offset).map(|(w, _)| w)
-}
-
-/// Why the symbol at `offset` cannot be renamed, or its occurrence.
-fn rename_target<'a>(
-    index: &'a Index,
-    uri: &Uri,
-    src: &str,
-    offset: usize,
-) -> Result<&'a Occ, String> {
-    let word = word_at(src, offset);
-    if let Some(w) = word.as_deref().filter(|w| KEYWORDS.contains(w)) {
-        return Err(format!("`{w}` là từ khóa của Dungeon, không đổi tên được"));
-    }
-    let occ = doc_key(uri).and_then(|f| index.occ_at(&f, offset));
-    let Some(occ) = occ else {
-        return Err(match word {
-            Some(w) if BUILTINS.contains(&w.as_str()) => {
-                format!("`{w}` là tên dựng sẵn của ngôn ngữ, không đổi tên được")
-            }
-            Some(w) => format!("không tìm thấy ký hiệu `{w}` để đổi tên (kiểm tra file có lỗi cú pháp/import không)"),
-            None => "không có ký hiệu nào để đổi tên ở vị trí này".to_string(),
-        });
-    };
-    if occ.key.0.starts_with('<') {
-        return Err(format!(
-            "`{}` được khai báo trong thư viện chuẩn (std/prelude), không đổi tên được",
-            occ.name
-        ));
-    }
-    if occ.name == "self" {
-        return Err("`self` không đổi tên được".to_string());
-    }
-    if let Some(d) = index.decls.get(&occ.key) {
-        if d.kind == DeclKind::TraitMethod || d.in_trait_impl {
-            return Err(format!(
-                "`{}` là method của một trait: phải đổi tên cả trait và mọi `impl` của nó, chưa hỗ trợ",
-                occ.name
-            ));
-        }
-    }
-    Ok(occ)
-}
-
-pub fn prepare_rename(
-    ctx: &Ctx,
-    uri: &Uri,
-    src: &str,
-    position: Position,
-) -> Result<(Range, String), String> {
-    let index = Index::build(ctx, uri, src);
-    let occ = rename_target(&index, uri, src, position_to_offset(src, position))?;
-    Ok((occ.range, occ.name.clone()))
-}
-
-fn valid_ident(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic()) && chars.all(is_word)
-}
-
-pub fn rename(
-    ctx: &Ctx,
-    uri: &Uri,
-    src: &str,
-    position: Position,
-    new_name: &str,
-) -> Result<WorkspaceEdit, String> {
-    let index = Index::build(ctx, uri, src);
-    let occ = rename_target(&index, uri, src, position_to_offset(src, position))?.clone();
-    if !valid_ident(new_name) {
-        return Err(format!(
-            "`{new_name}` không phải tên hợp lệ (chữ, số và `_`, không bắt đầu bằng số)"
-        ));
-    }
-    if KEYWORDS.contains(&new_name) || BUILTINS.contains(&new_name) {
-        return Err(format!(
-            "`{new_name}` là từ khóa hoặc tên dựng sẵn, không dùng làm tên được"
-        ));
-    }
-    if let Some(p) = index.broken.first().map(|f| {
-        index
-            .files
-            .get(f)
-            .map_or(f.clone(), |i| shown_name(&i.path))
-    }) {
-        return Err(format!("file `{p}` có lỗi cú pháp: sửa trước khi đổi tên"));
-    }
-    if let Some((f, m)) = index
-        .errors
-        .iter()
-        .find(|(_, m)| m.starts_with("không nạp được") || m.starts_with("vòng lặp import"))
-    {
-        return Err(format!(
-            "project chưa phân tích được đầy đủ ({f}: {m}), sửa trước khi đổi tên"
-        ));
-    }
-    if occ.name == new_name {
-        return Ok(WorkspaceEdit::default());
-    }
-    taken(&index, &occ, new_name)?;
-
-    let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
-    for o in index.occs.iter().filter(|o| o.key == occ.key) {
-        let Some(target) = index.uri_for(ctx, &o.file) else {
-            continue;
-        };
-        changes.entry(target).or_default().push(TextEdit {
-            range: o.range,
-            new_text: new_name.to_string(),
-        });
-    }
-    // the renamed project must analyse without new errors
-    let mut offsets: HashMap<&String, Vec<(usize, usize)>> = HashMap::new();
-    for o in index.occs.iter().filter(|o| o.key == occ.key) {
-        offsets.entry(&o.file).or_default().push((o.lo, o.hi));
-    }
-    let mut after_ctx = Ctx {
-        overlay: ctx.overlay.clone(),
-        open: ctx.open.clone(),
-        mod_dir: ctx.mod_dir.clone(),
-        pkgs: ctx.pkgs.clone(),
-    };
-    let mut doc_after = src.to_string();
-    for (file, spans) in offsets {
-        let Some(info) = index.files.get(file) else {
-            continue;
-        };
-        let mut text = info.src.clone();
-        let mut spans = spans;
-        spans.sort_unstable_by(|a, b| b.cmp(a));
-        for (lo, hi) in spans {
-            text.replace_range(lo..hi, new_name);
-        }
-        if Some(file) == doc_key(uri).as_ref() {
-            doc_after = text.clone();
-        }
-        after_ctx.overlay.insert(file.clone(), text);
-    }
-    let after = Index::build(&after_ctx, uri, &doc_after);
-    let mut before_errors = index.errors.clone();
-    for e in &after.errors {
-        match before_errors.iter().position(|b| b == e) {
-            Some(i) => {
-                before_errors.swap_remove(i);
-            }
-            None => {
-                return Err(format!(
-                    "đổi tên thành `{new_name}` sẽ gây lỗi mới ({}): {}",
-                    e.0, e.1
-                ))
-            }
-        }
-    }
-    Ok(WorkspaceEdit {
-        changes: Some(changes),
-        ..WorkspaceEdit::default()
-    })
-}
-
-/// Is `new_name` already used where the symbol lives?
-fn taken(index: &Index, occ: &Occ, new_name: &str) -> Result<(), String> {
-    let clash = |what: &str| Err(format!("tên `{new_name}` đã được dùng {what}"));
-    match index.decls.get(&occ.key) {
-        None => {
-            // local or parameter: any other name use inside the enclosing function
-            let def_file = &occ.key.0;
-            let def_lo = occ.key.1 as usize;
-            let range = index
-                .fn_ranges
-                .iter()
-                .filter(|(f, lo, hi)| f == def_file && *lo <= def_lo && def_lo <= *hi)
-                .min_by_key(|(_, lo, hi)| hi - lo);
-            if let Some((f, lo, hi)) = range {
-                if index
-                    .occs
-                    .iter()
-                    .any(|o| &o.file == f && o.lo >= *lo && o.hi <= *hi && o.name == new_name)
-                {
-                    return clash("trong hàm này");
-                }
-            }
-        }
-        Some(d) => {
-            let prelude = || {
-                dg_front::std_source("prelude")
-                    .and_then(parse_document)
-                    .is_some_and(|m| {
-                        m.items.iter().any(|i| match &i.kind {
-                            ItemKind::Fn(f) => f.name == new_name,
-                            ItemKind::Struct(s) => s.name == new_name,
-                            ItemKind::Enum(e) => {
-                                e.name == new_name || e.variants.iter().any(|v| v.name == new_name)
-                            }
-                            ItemKind::Trait(t) => t.name == new_name,
-                            _ => false,
-                        })
-                    })
-            };
-            for other in index.decls.values().filter(|o| o.name == new_name) {
-                let same_scope = match d.kind {
-                    DeclKind::Fn | DeclKind::Struct | DeclKind::Enum | DeclKind::Trait => {
-                        other.file == d.file
-                            && matches!(
-                                other.kind,
-                                DeclKind::Fn | DeclKind::Struct | DeclKind::Enum | DeclKind::Trait
-                            )
-                    }
-                    DeclKind::Field | DeclKind::Method => {
-                        other.container == d.container
-                            && matches!(other.kind, DeclKind::Field | DeclKind::Method)
-                    }
-                    DeclKind::Variant => other.file == d.file && other.kind == DeclKind::Variant,
-                    DeclKind::TraitMethod => false,
-                };
-                if same_scope {
-                    return clash("trong phạm vi này");
-                }
-            }
-            if matches!(
-                d.kind,
-                DeclKind::Fn
-                    | DeclKind::Struct
-                    | DeclKind::Enum
-                    | DeclKind::Trait
-                    | DeclKind::Variant
-            ) && prelude()
-            {
-                return clash("trong prelude của ngôn ngữ");
-            }
-        }
-    }
-    Ok(())
 }

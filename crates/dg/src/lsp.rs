@@ -22,9 +22,15 @@ type ServerResult<T> = Result<T, Box<dyn Error>>;
 pub fn run() -> ServerResult<()> {
     let (connection, io_threads) = Connection::stdio();
     let capabilities = serde_json::to_value(server_capabilities())?;
-    connection.initialize(capabilities)?;
-
-    let mut documents: HashMap<Uri, String> = HashMap::new();
+    let client = connection.initialize(capabilities)?;
+    let edits = &client["capabilities"]["workspace"]["workspaceEdit"];
+    let moves = edits["resourceOperations"].as_array();
+    let mut session = Session {
+        documents: HashMap::new(),
+        cache: nav::Cache::default(),
+        moves_files: edits["documentChanges"] == true
+            && moves.is_some_and(|ops| ops.iter().any(|op| op == "rename")),
+    };
     let mut shutdown_received = false;
     for message in &connection.receiver {
         match message {
@@ -32,7 +38,7 @@ pub fn run() -> ServerResult<()> {
                 if connection.handle_shutdown(&request)? {
                     shutdown_received = true;
                 } else if !shutdown_received {
-                    handle_request(&connection, request, &documents)?;
+                    handle_request(&connection, request, &session)?;
                 }
             }
             Message::Notification(notification) => {
@@ -40,7 +46,7 @@ pub fn run() -> ServerResult<()> {
                     break;
                 }
                 if !shutdown_received {
-                    handle_notification(&connection, notification, &mut documents)?;
+                    handle_notification(&connection, notification, &mut session)?;
                 }
             }
             Message::Response(_) => {}
@@ -49,6 +55,19 @@ pub fn run() -> ServerResult<()> {
     drop(connection);
     io_threads.join()?;
     Ok(())
+}
+
+struct Session {
+    documents: HashMap<Uri, String>,
+    cache: nav::Cache,
+    /// The client applies a `WorkspaceEdit` that also renames a file.
+    moves_files: bool,
+}
+
+impl Session {
+    fn ctx(&self, uri: &Uri) -> nav::Ctx<'_> {
+        nav::Ctx::new(&self.documents, &self.cache, uri)
+    }
 }
 
 fn server_capabilities() -> ServerCapabilities {
@@ -63,6 +82,7 @@ fn server_capabilities() -> ServerCapabilities {
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
         references_provider: Some(lsp_types::OneOf::Left(true)),
         document_formatting_provider: Some(lsp_types::OneOf::Left(true)),
+        inlay_hint_provider: Some(lsp_types::OneOf::Left(true)),
         code_action_provider: Some(lsp_types::CodeActionProviderCapability::Simple(true)),
         rename_provider: Some(lsp_types::OneOf::Right(lsp_types::RenameOptions {
             prepare_provider: Some(true),
@@ -75,8 +95,9 @@ fn server_capabilities() -> ServerCapabilities {
 fn handle_request(
     connection: &Connection,
     request: Request,
-    documents: &HashMap<Uri, String>,
+    session: &Session,
 ) -> ServerResult<()> {
+    let documents = &session.documents;
     let result = match request.method.as_str() {
         "textDocument/documentSymbol" => {
             let params = serde_json::from_value::<DocumentSymbolParams>(request.params.clone())?;
@@ -90,7 +111,7 @@ fn handle_request(
             let params = serde_json::from_value::<GotoDefinitionParams>(request.params.clone())?;
             let pos = &params.text_document_position_params;
             let found = documents.get(&pos.text_document.uri).and_then(|src| {
-                let ctx = nav::Ctx::new(documents, &pos.text_document.uri);
+                let ctx = session.ctx(&pos.text_document.uri);
                 catch_unwind(AssertUnwindSafe(|| {
                     nav::definition(&ctx, &pos.text_document.uri, src, pos.position)
                 }))
@@ -105,7 +126,7 @@ fn handle_request(
                 serde_json::from_value::<lsp_types::ReferenceParams>(request.params.clone())?;
             let pos = &params.text_document_position;
             let found = documents.get(&pos.text_document.uri).map(|src| {
-                let ctx = nav::Ctx::new(documents, &pos.text_document.uri);
+                let ctx = session.ctx(&pos.text_document.uri);
                 catch_unwind(AssertUnwindSafe(|| {
                     nav::references(
                         &ctx,
@@ -126,7 +147,7 @@ fn handle_request(
             let Some(src) = documents.get(&params.text_document.uri) else {
                 return send_error(connection, request.id, "tài liệu chưa mở".to_string());
             };
-            let ctx = nav::Ctx::new(documents, &params.text_document.uri);
+            let ctx = session.ctx(&params.text_document.uri);
             match catch_unwind(AssertUnwindSafe(|| {
                 nav::prepare_rename(&ctx, &params.text_document.uri, src, params.position)
             })) {
@@ -148,7 +169,7 @@ fn handle_request(
             let Some(src) = documents.get(&pos.text_document.uri) else {
                 return send_error(connection, request.id, "tài liệu chưa mở".to_string());
             };
-            let ctx = nav::Ctx::new(documents, &pos.text_document.uri);
+            let ctx = session.ctx(&pos.text_document.uri);
             match catch_unwind(AssertUnwindSafe(|| {
                 nav::rename(
                     &ctx,
@@ -156,6 +177,7 @@ fn handle_request(
                     src,
                     pos.position,
                     &params.new_name,
+                    session.moves_files,
                 )
             })) {
                 Ok(Ok(edit)) => serde_json::to_value(edit)?,
@@ -170,11 +192,9 @@ fn handle_request(
             let found = documents
                 .get(&params.text_document_position_params.text_document.uri)
                 .and_then(|src| {
-                    hover(
-                        src,
-                        &params.text_document_position_params.text_document.uri,
-                        params.text_document_position_params.position,
-                    )
+                    let uri = &params.text_document_position_params.text_document.uri;
+                    let position = params.text_document_position_params.position;
+                    hover(&session.ctx(uri), src, uri, position)
                 });
             serde_json::to_value(found)?
         }
@@ -200,6 +220,16 @@ fn handle_request(
                 .unwrap_or_default();
             serde_json::to_value(edits)?
         }
+        "textDocument/inlayHint" => {
+            let params =
+                serde_json::from_value::<lsp_types::InlayHintParams>(request.params.clone())?;
+            let uri = &params.text_document.uri;
+            let hints = documents
+                .get(uri)
+                .map(|src| inlay_hints(&session.ctx(uri), src, uri, params.range))
+                .unwrap_or_default();
+            serde_json::to_value(hints)?
+        }
         "textDocument/codeAction" => {
             let params =
                 serde_json::from_value::<lsp_types::CodeActionParams>(request.params.clone())?;
@@ -220,11 +250,9 @@ fn handle_request(
             let items = documents
                 .get(&params.text_document_position.text_document.uri)
                 .map(|src| {
-                    completions(
-                        src,
-                        &params.text_document_position.text_document.uri,
-                        params.text_document_position.position,
-                    )
+                    let uri = &params.text_document_position.text_document.uri;
+                    let position = params.text_document_position.position;
+                    completions(&session.ctx(uri), src, uri, position)
                 })
                 .unwrap_or_default();
             serde_json::to_value(CompletionResponse::Array(items))?
@@ -248,34 +276,40 @@ fn handle_request(
 fn handle_notification(
     connection: &Connection,
     notification: Notification,
-    documents: &mut HashMap<Uri, String>,
+    session: &mut Session,
 ) -> ServerResult<()> {
     match notification.method.as_str() {
         "textDocument/didOpen" => {
             let params: lsp_types::DidOpenTextDocumentParams =
                 serde_json::from_value(notification.params)?;
             let uri = params.text_document.uri;
-            documents.insert(uri.clone(), params.text_document.text);
-            publish_document_diagnostics(connection, &uri, documents)?;
+            session
+                .documents
+                .insert(uri.clone(), params.text_document.text);
+            publish_document_diagnostics(connection, &uri, session)?;
         }
         "textDocument/didChange" => {
             let params: lsp_types::DidChangeTextDocumentParams =
                 serde_json::from_value(notification.params)?;
             let uri = params.text_document.uri;
             if let Some(change) = params.content_changes.into_iter().last() {
-                documents.insert(uri.clone(), change.text);
+                session.documents.insert(uri.clone(), change.text);
             }
-            publish_document_diagnostics(connection, &uri, documents)?;
+            publish_document_diagnostics(connection, &uri, session)?;
         }
         "textDocument/didSave" => {
             let params: lsp_types::DidSaveTextDocumentParams =
                 serde_json::from_value(notification.params)?;
-            publish_document_diagnostics(connection, &params.text_document.uri, documents)?;
+            let saved = params.text_document.uri;
+            publish_document_diagnostics(connection, &saved, session)?;
+            for other in session.documents.keys().filter(|uri| **uri != saved) {
+                publish_document_diagnostics(connection, other, session)?;
+            }
         }
         "textDocument/didClose" => {
             let params: lsp_types::DidCloseTextDocumentParams =
                 serde_json::from_value(notification.params)?;
-            documents.remove(&params.text_document.uri);
+            session.documents.remove(&params.text_document.uri);
             publish_diagnostics(connection, params.text_document.uri, Vec::new())?;
         }
         _ => {}
@@ -286,10 +320,11 @@ fn handle_notification(
 fn publish_document_diagnostics(
     connection: &Connection,
     uri: &Uri,
-    documents: &HashMap<Uri, String>,
+    session: &Session,
 ) -> ServerResult<()> {
-    if let Some(src) = documents.get(uri) {
-        publish_diagnostics(connection, uri.clone(), diagnostics(uri, src))?;
+    if let Some(src) = session.documents.get(uri) {
+        let diags = diagnostics(&session.ctx(uri), uri, src);
+        publish_diagnostics(connection, uri.clone(), diags)?;
     }
     Ok(())
 }
@@ -319,16 +354,6 @@ fn c_header(uri: &Uri, header: &str) -> Result<String, String> {
     let target = crate::host_target()?;
     let env = crate::cdeps::offline_env(&path, target)?;
     crate::cdeps::binding(&env, target, header, false).map(|b| b.dg_src)
-}
-
-fn user_module(uri: &Uri, name: &str) -> Result<(String, String), String> {
-    let path = uri_path(uri).ok_or("`import` module chỉ hỗ trợ file trên đĩa")?;
-    let dir = path.parent().unwrap_or(&path);
-    // S15: packages come from path deps and the cache only; nothing is downloaded or run here.
-    match crate::pkg::offline_packages(&path) {
-        Ok(pkgs) => crate::load_user_module(dir, &pkgs, name),
-        Err(e) => crate::load_user_module(dir, &[], name).map_err(|l| format!("{l} ({e})")),
-    }
 }
 
 /// `file:///d%3A/x/a.dg` → `d:/x/a.dg` (absolute local path).
@@ -387,12 +412,12 @@ fn has_main(src: &str) -> bool {
     parse_document(src).is_none_or(|module| any(&module.items))
 }
 
-fn diagnostics(uri: &Uri, src: &str) -> Vec<Diagnostic> {
+fn diagnostics(ctx: &nav::Ctx, uri: &Uri, src: &str) -> Vec<Diagnostic> {
     let mut source_map = SourceMap::default();
     let file: FileId = source_map.add(uri.as_str().to_string(), src.to_string());
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let headers = |h: &str| c_header(uri, h);
-        let modules = |n: &str| user_module(uri, n);
+        let headers = |h: &str| ctx.header(uri, h);
+        let modules = |n: &str| ctx.load(n);
         let loaders = dg_front::Loaders {
             c_headers: Some(&headers),
             modules: Some(&modules),
@@ -536,25 +561,82 @@ fn position_to_offset(src: &str, position: Position) -> usize {
     visible_end
 }
 
-fn hover(src: &str, uri: &Uri, position: Position) -> Option<Hover> {
+/// Analyses `src` as the main file, which is file 0 of the spans.
+fn analyze(ctx: &nav::Ctx, uri: &Uri, src: &str) -> Option<dg_front::Analysis> {
     let mut source_map = SourceMap::default();
     let file = source_map.add(uri.as_str().to_string(), src.to_string());
-    let offset = position_to_offset(src, position);
-    let analysis = catch_unwind(AssertUnwindSafe(|| {
-        let headers = |h: &str| c_header(uri, h);
-        let modules = |n: &str| user_module(uri, n);
+    catch_unwind(AssertUnwindSafe(|| {
+        let headers = |h: &str| ctx.header(uri, h);
+        let modules = |n: &str| ctx.load(n);
         let loaders = dg_front::Loaders {
             c_headers: Some(&headers),
             modules: Some(&modules),
         };
         dg_front::analyze_with(&mut source_map, file, &host_target_info(), loaders)
     }))
-    .ok()?;
+    .ok()
+}
+
+const MAX_HINT: usize = 60;
+
+/// The inferred type after every name bound without one: `let x`, `for x in`, a pattern, a lambda parameter.
+fn inlay_hints(ctx: &nav::Ctx, src: &str, uri: &Uri, range: Range) -> Vec<lsp_types::InlayHint> {
+    let Some(analysis) = analyze(ctx, uri, src) else {
+        return vec![];
+    };
+    let (from, to) = (
+        position_to_offset(src, range.start),
+        position_to_offset(src, range.end),
+    );
+    let types: HashMap<u32, &str> = analysis
+        .hovers
+        .iter()
+        .filter_map(|h| Some((h.span.lo, h.text.split_once(": ")?.1)))
+        .collect();
+    let mut hints: Vec<lsp_types::InlayHint> = vec![];
+    for r in analysis.refs.iter().filter(|r| r.span == r.def) {
+        let (lo, hi) = (r.span.lo as usize, r.span.lo as usize + r.name.len());
+        let named = src.get(lo..hi) == Some(r.name.as_str());
+        if r.span.file != 0 || !named || lo < from || hi > to || r.name == "self" {
+            continue;
+        }
+        let Some(ty) = types.get(&r.span.lo) else {
+            continue;
+        };
+        let unknown = ty.split(|c: char| !is_word_char(c)).any(|part| part == "_");
+        if r.name.starts_with('_') || unknown || src[hi..].trim_start().starts_with(':') {
+            continue;
+        }
+        let position = offset_to_position(src, hi);
+        if hints.iter().any(|h| h.position == position) {
+            continue;
+        }
+        let mut label = format!(": {ty}");
+        if label.chars().count() > MAX_HINT {
+            label = label.chars().take(MAX_HINT - 1).chain(['…']).collect();
+        }
+        hints.push(lsp_types::InlayHint {
+            position,
+            label: lsp_types::InlayHintLabel::String(label),
+            kind: Some(lsp_types::InlayHintKind::TYPE),
+            text_edits: None,
+            tooltip: None,
+            padding_left: None,
+            padding_right: None,
+            data: None,
+        });
+    }
+    hints
+}
+
+fn hover(ctx: &nav::Ctx, src: &str, uri: &Uri, position: Position) -> Option<Hover> {
+    let offset = position_to_offset(src, position);
+    let analysis = analyze(ctx, uri, src)?;
     let info = analysis
         .hovers
         .iter()
         .filter(|hover| {
-            hover.span.file == file
+            hover.span.file == 0
                 && hover.span.lo as usize <= offset
                 && offset < hover.span.hi as usize
         })
@@ -813,7 +895,12 @@ fn is_word_char(ch: char) -> bool {
 /// enum. The checker needs a complete expression, so a placeholder name is inserted after the
 /// dot; it reports the candidates at the `recv.name` expression. `None`: not after a dot, or the
 /// document does not analyse (the caller falls back to the generic list).
-fn member_completions(src: &str, uri: &Uri, offset: usize) -> Option<Vec<CompletionItem>> {
+fn member_completions(
+    ctx: &nav::Ctx,
+    src: &str,
+    uri: &Uri,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
     let before = &src[..offset];
     let start = before
         .char_indices()
@@ -835,22 +922,11 @@ fn member_completions(src: &str, uri: &Uri, offset: usize) -> Option<Vec<Complet
     } else {
         end
     };
-    let mut source_map = SourceMap::default();
-    let file = source_map.add(uri.as_str().to_string(), patched);
-    let analysis = catch_unwind(AssertUnwindSafe(|| {
-        let headers = |h: &str| c_header(uri, h);
-        let modules = |n: &str| user_module(uri, n);
-        let loaders = dg_front::Loaders {
-            c_headers: Some(&headers),
-            modules: Some(&modules),
-        };
-        dg_front::analyze_with(&mut source_map, file, &host_target_info(), loaders)
-    }))
-    .ok()?;
+    let analysis = analyze(ctx, uri, &patched)?;
     let set = analysis
         .members
         .iter()
-        .find(|m| m.span.file == file && m.span.hi as usize == at)?;
+        .find(|m| m.span.file == 0 && m.span.hi as usize == at)?;
     Some(
         set.items
             .iter()
@@ -882,9 +958,9 @@ fn send_error(
     Ok(())
 }
 
-fn completions(src: &str, uri: &Uri, position: Position) -> Vec<CompletionItem> {
+fn completions(ctx: &nav::Ctx, src: &str, uri: &Uri, position: Position) -> Vec<CompletionItem> {
     let offset = position_to_offset(src, position);
-    if let Some(items) = member_completions(src, uri, offset) {
+    if let Some(items) = member_completions(ctx, src, uri, offset) {
         return items;
     }
     if offset > 0 && src[..offset].ends_with('.') {
@@ -1093,21 +1169,23 @@ mod tests {
     #[test]
     fn module_without_main_is_a_library() {
         let uri: Uri = "untitled:util.dg".parse().unwrap();
+        let (documents, cache) = (HashMap::new(), nav::Cache::default());
+        let ctx = nav::Ctx::new(&documents, &cache, &uri);
         let module = "fn helper(a: int) -> int:
     return a + 1
 ";
         assert!(!has_main(module));
-        assert!(diagnostics(&uri, module).is_empty());
+        assert!(diagnostics(&ctx, &uri, module).is_empty());
         // a real error in the module still shows
         let bad = "fn helper(a: int) -> int:
     return a + \"x\"
 ";
-        assert_eq!(diagnostics(&uri, bad).len(), 1);
+        assert_eq!(diagnostics(&ctx, &uri, bad).len(), 1);
         let with_main = "fn main():
     print(1)
 ";
         assert!(has_main(with_main));
-        assert!(diagnostics(&uri, with_main).is_empty());
+        assert!(diagnostics(&ctx, &uri, with_main).is_empty());
         assert!(has_main(
             "when os == \"linux\":
     fn main():

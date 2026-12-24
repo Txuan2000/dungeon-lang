@@ -21,6 +21,8 @@
 - `==`, `!=` cho `list`, `dict`, tuple, `array`, struct, enum; `<`, `>` và `sort` cho `list`, tuple, `array`.
 - `Option`: `is_some`, `is_none`, `unwrap_or`, `expect`, `map`, `and_then`, `ok_or`. `Result`: `is_ok`, `is_err`, `unwrap_or`, `ok`, `map`, `map_err`.
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
+- Trait và kiểu của module khác dùng được trong bound và `impl`: `fn f[T: shape.Shape]`, `impl shape.Shape for shapes.Square`.
+- Editor: hiện kiểu suy ra (inlay hint); đổi tên method của trait cùng mọi `impl`, alias của `import`, và module cùng file của nó; gợi ý method theo bound trong hàm generic; phân tích được giữ lại giữa các lần hỏi.
 - Gói Dungeon có thể kèm mã nguồn C (`[c-deps]`) và script build, kể cả gói từ git/registry và gói gián tiếp; script vẫn cần `[permissions.<gói>]` ở project gốc.
 
 ### Thay đổi

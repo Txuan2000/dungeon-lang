@@ -76,7 +76,9 @@ str, `ptr`, và `list`, `dict` (không kể thứ tự), tuple, `array`, struct,
 
 **Enum & variant.** Variant gọi trần (`Heal(5)`, `Quit`, `None`) nếu tên duy nhất trong phạm vi;
 trùng tên giữa nhiều enum → lỗi, help "ghi rõ `Enum.Variant`". Gọi có tên `Shape.Circle(1.0)` luôn
-được. Trong mẫu, variant được tìm theo kiểu của giá trị trước, nên enum của module khác cũng viết trần được (`Str(s) =>` với `toml.Value`).
+được. Trait và kiểu của module khác dùng được trong bound và `impl` (`T: shape.Shape`, `impl shape.Shape for shapes.Square`); method riêng
+(`impl` không trait) chỉ thêm được ở module khai báo kiểu, và một trait chỉ được impl một lần cho một kiểu trong cả chương trình.
+Trong mẫu, variant được tìm theo kiểu của giá trị trước, nên enum của module khác cũng viết trần được (`Str(s) =>` với `toml.Value`).
 Mẫu `A(x) | B(x) => ...` khớp một trong các vế; mọi vế phải đặt cùng tên biến, cùng kiểu; lồng được ở mọi chỗ. Mẫu trong `let` và `for` phải luôn
 khớp. Struct: `Player(name="Dung", hp=10)` hoặc theo vị trí; phải đủ mọi field, không trùng.
 Gọi hàm cũng được dùng đối số có tên.
@@ -1411,28 +1413,29 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   danh sách method tĩnh cũ.
 - **Project**: mọi `.dg` dưới thư mục module (`src/` của `dg.toml` gần nhất, nếu không thì thư mục của file;
   bỏ `.`-folder, `target`, `node_modules`, tối đa 1000 file) mỗi file được phân tích như file chính; tài liệu đang
-  mở (chưa lưu) đè lên đĩa. Mỗi lần references/rename phân tích lại cả project (không cache).
+  mở (chưa lưu) đè lên đĩa. Kết quả phân tích từng file được giữ giữa các request và chỉ dùng lại khi chính file đó, mọi module
+  và mọi header C nó đã nạp còn nguyên nội dung (`nav::Cache`), nên sửa một file chỉ phân tích lại file đó và nơi import nó.
 - **References / rename**: biểu tượng = `(file khai báo, span khai báo)`; kết quả = mọi `Occ` cùng khóa trong file
   người dùng (không bao giờ vào std). Khai báo chưa dùng lấy từ duyệt AST (`collect_decls`).
   Rename từ chối kèm thông báo: từ khóa, tên dựng sẵn (`print`, kiểu nguyên thủy, `Some`...), ký hiệu của std/prelude,
-  `self`, method của trait / `impl Trait for` (cần đổi cả trait và mọi impl), tên mới không hợp lệ / là từ khóa / đã
+  `self`, method của trait khai báo ngoài project, khai báo nằm trong gói, tên mới không hợp lệ / là từ khóa / đã
   dùng trong phạm vi (biến: bất kỳ tên trùng trong hàm; hàm/kiểu: cùng file + prelude; field/method: cùng kiểu;
   variant: cùng file), file trong project có lỗi cú pháp hoặc không nạp được import. Cuối cùng phân tích lại project
   đã đổi tên: có lỗi mới → từ chối (bắt va chạm tên mà kiểm tĩnh bỏ sót).
+  Method của trait đổi cùng khai báo trong trait và mọi `impl`. Tên module ở chỗ dùng (`util.f`) hoặc alias: chỉ đổi trong file này
+  (thêm/sửa `as ...`). Đoạn cuối đường dẫn sau `import`: đổi module, tức là đổi tên file, mọi `import` và chỗ dùng; cần editor nhận
+  `resourceOperations: rename`, không có thì từ chối.
+- **Inlay hint**: kiểu suy ra sau mỗi tên được gắn mà không ghi kiểu (`let`, `for`, mẫu, tham số lambda); bỏ tên bắt đầu bằng `_`
+  và kiểu chưa suy ra được. Trong hàm generic hiện tên tham số kiểu (`T`).
+- Thân hàm generic: hover, completion và ref theo bound (`x.` với `x: T` liệt kê method của các trait trong bound).
 - **Definition**: theo `refs` của file hiện tại (đi qua module người dùng, sang std); `import util` / `import std.x`
   nhảy vào file module; không có thì quay về tra cứu cú pháp trong file như cũ.
 - **std chỉ-đọc**: nguồn std nhúng trong binary được ghi một lần ra `~/.dg/std-src/<version>/<mod>.dg` (file
   thật, đặt read-only) rồi trả `file://` đó. Chọn file thay vì tài liệu ảo (`dg-std:` + request riêng) vì mọi
   editor mở được mà không cần phía client; không cần mạng. Không ghi được → định nghĩa trong std trả `null`.
 
-### Giới hạn (nợ)
-- shortcut: phân tích lại cả project mỗi request; project lớn (hàng trăm file) sẽ chậm, cần cache theo hash file.
-- Hình thức mở rộng chưa phủ: method gọi qua bound generic (`x.m()` với `x: T`) không ghi ref; đổi tên module / alias
-  `import` không hỗ trợ; trait method (xem trên); `const` của std; completion cho kiểu tham số generic `T` (chưa liệt
-  kê method của bound).
-- File khai báo trong thư mục con: `import a.b` được tìm từ thư mục module gốc (như compiler), nhưng chẩn đoán/hover
-  cũ vẫn tìm từ thư mục của file đang mở.
-- Ngoài phạm vi: format on save, code action, inlay hint.
+### Giới hạn
+- `const` của std không có định nghĩa để nhảy tới.
 
 ## Module Python: panic không rò (06/12/2026)
 
@@ -1543,8 +1546,8 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   ngoặc nếu biểu thức ghép), chỉ khi method tồn tại trong bảng cast của check.rs (không có `to_f64`); (b) hàm
   C gọi ngoài `unsafe:` → bọc câu lệnh trong `unsafe:`; hàm `unsafe:` không `@safe` → thêm `@safe` trước `fn`
   (nếu định nghĩa nằm trong file này) hoặc bọc `unsafe:`; (c) `tên `x` chưa xác định` với `x` là module std →
-  chèn `import std.x` sau import cuối. Giới hạn: bọc `unsafe:` chỉ cho câu lệnh một dòng, không phải `let`/`var`
-  (biến sẽ ra khỏi phạm vi).
+  chèn `import std.x` sau import cuối. Cố ý không bọc `let`/`var` (biến sẽ ra khỏi phạm vi, còn kéo cả phần sau vào `unsafe:` thì
+  nhiều code không an toàn hơn cần thiết) và không thêm `@safe` vào file khác (dấu đó là lời cam kết, phải đọc hàm trước).
 - **`dg add`** (`crates/dg/src/add.rs`): `dg add @chủ/tên[@yêu-cầu]` (mặc định `^X.Y` của bản mới nhất chưa
   yanked), `dg add tên --path DIR`, `dg add tên --git URL --tag T`, `--index URL`. Chèn đúng một dòng vào
   `[deps]` (tạo bảng nếu thiếu; giữ nguyên comment, thứ tự, CRLF), giải bằng `pkg::resolve_with(Unlock::One)`

@@ -524,7 +524,7 @@ fn run_pipeline(
                 .map(types::Ty::Param)
                 .collect();
             let before = diags.len();
-            let _ = check::check_fn(
+            let (_, fn_hovers, fn_members) = check::check_fn(
                 &g,
                 f,
                 &params,
@@ -532,8 +532,12 @@ fn run_pipeline(
                 &mut vec![],
                 main_file,
                 main_src,
-                false,
+                collect_hovers,
             );
+            members.extend(fn_members);
+            for hover in fn_hovers {
+                push_hover(&mut hovers, &mut hover_spans, hover, main_file);
+            }
             if diags[before..]
                 .iter()
                 .any(|d| d.severity == Severity::Error)

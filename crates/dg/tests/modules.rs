@@ -178,3 +178,85 @@ fn project_panic_location_is_project_relative() {
     let err = String::from_utf8_lossy(&o.stderr).replace("\r\n", "\n");
     assert!(err.contains("\n  tại src/util/parse.dg:2:12\n"), "{err}");
 }
+
+const SHAPE: &str = "trait Shape:
+    fn area(self) -> int
+    fn twice(self) -> int:
+        return self.area() * 2
+
+trait Scale[T]:
+    fn scale(self, k: T) -> int
+";
+const BOX: &str = "struct Box[T]:
+    v: T
+
+struct Square:
+    side: int
+";
+const TRAITS: &str = "import shape
+import shapes
+
+struct Point:
+    x: int
+
+impl shape.Shape for Point:
+    fn area(self) -> int:
+        return self.x
+
+impl shape.Shape for shapes.Square:
+    fn area(self) -> int:
+        return self.side * self.side
+
+impl shape.Shape for shapes.Box[T]:
+    fn area(self) -> int:
+        return 7
+
+impl shape.Scale[int] for shapes.Square:
+    fn scale(self, k: int) -> int:
+        return self.side * k
+
+impl shape.Shape for Option[T]:
+    fn area(self) -> int:
+        return 1
+
+fn total[T: shape.Shape + shape.Scale[int]](x: T) -> int:
+    return x.twice() + x.scale(10)
+
+fn main():
+    let s = shapes.Square(side=3)
+    print(Point(x=4).twice(), s.area(), total(s))
+    print(shapes.Box(v=\"a\").twice(), Some(1).twice())
+";
+
+#[test]
+fn traits_and_types_from_other_modules() {
+    let files = [("main.dg", TRAITS), ("shape.dg", SHAPE), ("shapes.dg", BOX)];
+    let d = project("traits", &files);
+    if zig_installed() {
+        for args in [&["run", "main.dg"][..], &["run", "main.dg", "--release"]] {
+            let o = dg(&d, args);
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            assert_eq!(stdout(&o), "8 9 48\n14 2\n");
+        }
+    }
+    let refused = |name: &str, extra: &str, want: &str| {
+        let main = TRAITS.replace("fn main()", &format!("{extra}\nfn main()"));
+        let d = project(
+            name,
+            &[("main.dg", &main), ("shape.dg", SHAPE), ("shapes.dg", BOX)],
+        );
+        let o = dg(&d, &["check", "main.dg"]);
+        let text = String::from_utf8_lossy(&o.stderr).to_string();
+        assert!(!o.status.success() && text.contains(want), "{text}");
+    };
+    refused(
+        "own_method",
+        "impl shapes.Square:\n    fn f(self) -> int:\n        return 1\n",
+        "không thêm method riêng",
+    );
+    refused(
+        "twice",
+        "impl shape.Shape for shapes.Square:\n    fn area(self) -> int:\n        return 1\n",
+        "đã được impl",
+    );
+}

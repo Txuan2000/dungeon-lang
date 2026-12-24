@@ -1,6 +1,6 @@
 //! `textDocument/codeAction`: quick fixes keyed on the exact wording of the front end's
 //! diagnostics (dg-front check.rs). Pure text -> WorkspaceEdit; nothing is compiled here.
-use super::{offset_to_position, position_to_offset};
+use super::{offset_to_position, parse_document, position_to_offset};
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, Diagnostic, Position, Range, TextEdit, Uri,
     WorkspaceEdit,
@@ -93,15 +93,12 @@ fn convert(src: &str, d: &Diagnostic, rest: &str) -> Option<(String, Vec<TextEdi
     ))
 }
 
-/// Wrap the statement holding the diagnostic in `unsafe:`.
-// shortcut: single-line statements only, and not `let`/`var` (the binding would leave scope).
+/// Wrap the statement holding the diagnostic in `unsafe:`. Not `let`/`var`: the binding would leave
+/// scope, and taking the rest of the block along would make more code unsafe than needed.
 fn wrap_unsafe(src: &str, d: &Diagnostic) -> Option<(String, Vec<TextEdit>)> {
-    let line = d.range.start.line;
-    if d.range.end.line != line {
-        return None;
-    }
-    let start = position_to_offset(src, Position::new(line, 0));
-    let end = src[start..].find('\n').map_or(src.len(), |n| start + n);
+    let start = position_to_offset(src, Position::new(d.range.start.line, 0));
+    let last = position_to_offset(src, Position::new(d.range.end.line, 0));
+    let end = src[last..].find('\n').map_or(src.len(), |n| last + n);
     let raw = src[start..end].trim_end_matches('\r');
     let body = raw.trim_start();
     if body.is_empty()
@@ -113,12 +110,19 @@ fn wrap_unsafe(src: &str, d: &Diagnostic) -> Option<(String, Vec<TextEdit>)> {
         return None;
     }
     let indent = &raw[..raw.len() - body.len()];
+    let body = body.replace('\n', "\n    ");
+    let text = format!("{indent}unsafe:\n{indent}    {body}");
+    let after = format!("{}{text}{}", &src[..start], &src[start + raw.len()..]);
+    let several = d.range.start.line != d.range.end.line;
+    if several && (raw.contains("\"\"\"") || parse_document(&after).is_none()) {
+        return None;
+    }
     Some((
         "Bọc trong khối `unsafe:`".to_string(),
         vec![edit(
             offset_to_position(src, start),
             offset_to_position(src, start + raw.len()),
-            format!("{indent}unsafe:\n{indent}    {body}"),
+            text,
         )],
     ))
 }
@@ -191,5 +195,22 @@ mod tests {
         assert_eq!(e.new_text, "        unsafe:\n            InitWindow(1, 2)");
         let msg = "gọi hàm C `Get` phải nằm trong khối `unsafe:`";
         assert!(code_actions(src, &uri, &[diag(3, msg)]).is_empty());
+
+        let src = "fn main():\n    Draw(\n        1,\n    )\n    if Get(\n        1):\n        print(1)\n";
+        let over = |from, to| Diagnostic {
+            range: Range::new(Position::new(from, 4), Position::new(to, 5)),
+            message: msg.to_string(),
+            ..Diagnostic::default()
+        };
+        let acts = code_actions(src, &uri, &[over(1, 3)]);
+        let CodeActionOrCommand::CodeAction(a) = &acts[0] else {
+            panic!()
+        };
+        let e = &a.edit.as_ref().unwrap().changes.as_ref().unwrap()[&uri][0];
+        assert_eq!(
+            e.new_text,
+            "    unsafe:\n        Draw(\n            1,\n        )"
+        );
+        assert!(code_actions(src, &uri, &[over(4, 5)]).is_empty());
     }
 }

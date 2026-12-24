@@ -687,39 +687,34 @@ pub fn collect(
         };
         let tr: Option<(TraitId, Vec<Ty>)> = match &imp.trait_ {
             None => None,
-            Some(TypeExpr::Named { path, args, span }) => {
-                match (path.len(), g.lookup(mid, &path[0])) {
-                    (1, Some(ItemRef::Trait(t))) => {
-                        if let Some(d) = g.lookup_span(mid, &path[0]) {
-                            g.note_ref(*span, &path[0], d, true, None);
-                        }
-                        let want = g.traits[t].generics.len();
-                        if args.len() != want {
-                            diags.push(Diag::error(
-                                *span,
-                                format!(
-                                    "trait `{}` cần {want} tham số kiểu, nhận {}",
-                                    g.traits[t].name,
-                                    args.len()
-                                ),
-                            ));
-                            continue;
-                        }
-                        let targs = args
-                            .iter()
-                            .map(|a| g.resolve_ty(a, mid, &impl_gens, diags))
-                            .collect();
-                        Some((t, targs))
-                    }
-                    _ => {
+            Some(TypeExpr::Named { path, args, span }) => match g.lookup_item(mid, path, *span) {
+                Some(ItemRef::Trait(t)) => {
+                    let want = g.traits[t].generics.len();
+                    if args.len() != want {
                         diags.push(Diag::error(
                             *span,
-                            format!("không tìm thấy trait `{}`", path.join(".")),
+                            format!(
+                                "trait `{}` cần {want} tham số kiểu, nhận {}",
+                                g.traits[t].name,
+                                args.len()
+                            ),
                         ));
                         continue;
                     }
+                    let targs = args
+                        .iter()
+                        .map(|a| g.resolve_ty(a, mid, &impl_gens, diags))
+                        .collect();
+                    Some((t, targs))
                 }
-            }
+                _ => {
+                    diags.push(Diag::error(
+                        *span,
+                        format!("không tìm thấy trait `{}`", path.join(".")),
+                    ));
+                    continue;
+                }
+            },
             Some(t) => {
                 diags.push(Diag::error(t.span(), "cần tên trait"));
                 continue;
@@ -1072,6 +1067,35 @@ impl Globals {
                 parent,
             });
         }
+    }
+
+    /// `name` at the start of `span` is the local name of an imported module: its import declares it.
+    pub fn note_module(&self, mid: ModId, name: &str, span: Span) {
+        if let Some(ItemRef::Module(_)) = self.lookup(mid, name) {
+            if let Some(def) = self.lookup_span(mid, name) {
+                self.note_ref(span, name, def, true, None);
+            }
+        }
+    }
+
+    /// `Name` or `module.Name` written at `span` in module `mid`.
+    fn lookup_item(&self, mid: ModId, path: &[String], span: Span) -> Option<ItemRef> {
+        let (item, def) = match path {
+            [n] => (self.lookup(mid, n)?, self.lookup_span(mid, n)),
+            [m, n] => {
+                let ItemRef::Module(id) = self.lookup(mid, m)? else {
+                    return None;
+                };
+                self.note_module(mid, m, span);
+                let (item, def) = self.modules[id].scope.get(n)?;
+                (*item, Some(*def))
+            }
+            _ => return None,
+        };
+        if let Some(def) = def {
+            self.note_ref(span, path.last()?, def, true, None);
+        }
+        Some(item)
     }
 
     /// Declaration span of the item `name` in scope of `mid` (like `lookup`).
@@ -1610,6 +1634,9 @@ impl Globals {
                         _ => {}
                     }
                 }
+                if path.len() == 2 {
+                    self.note_module(mid, &path[0], *span);
+                }
                 if let (2, Some(ItemRef::Module(m))) = (path.len(), self.lookup(mid, &path[0])) {
                     if self.is_task(m) {
                         let t = match path[1].as_str() {
@@ -1915,9 +1942,8 @@ impl Globals {
         diags: &mut Vec<Diag>,
     ) -> Option<(AdtId, Vec<String>, Vec<Ty>)> {
         if let TypeExpr::Named { path, args, span } = &imp.ty {
-            if path.len() == 1 {
-                if let Some(ItemRef::Adt(a)) = self.lookup(mid, &path[0]) {
-                    self.note_ref(*span, &path[0], self.adts[a].span, true, None);
+            {
+                if let Some(ItemRef::Adt(a)) = self.lookup_item(mid, path, *span) {
                     let mut gens: Vec<String> = vec![];
                     let mut pat: Vec<Ty> = vec![];
                     let is_fresh = |t: &TypeExpr| {
@@ -1975,14 +2001,18 @@ impl Globals {
                     if pat.iter().any(|t| t.is_err()) {
                         return None;
                     }
-                    if self.adts[a].module != mid {
-                        diags.push(Diag::error(
-                            *span,
-                            format!(
-                                "không impl được cho kiểu `{}` khai báo ở module khác",
-                                self.adts[a].display
-                            ),
-                        ));
+                    let foreign = self.adts[a].module != mid;
+                    if self.adts[a].opaque || foreign && imp.trait_.is_none() {
+                        diags.push(
+                            Diag::error(
+                                *span,
+                                format!(
+                                    "không thêm method riêng cho kiểu `{}` khai báo ở module khác được",
+                                    self.adts[a].display
+                                ),
+                            )
+                            .help("viết hàm thường nhận kiểu đó, hoặc khai báo trait rồi `impl Trait for ...`"),
+                        );
                         return None;
                     }
                     if !pat.is_empty() && imp.trait_.is_none() {
@@ -2105,14 +2135,11 @@ impl Globals {
         diags: &mut Vec<Diag>,
     ) -> Option<Bound> {
         match b {
-            TypeExpr::Named { path, span, args } if path.len() == 1 => match path[0].as_str() {
+            TypeExpr::Named { path, span, args } => match path.join(".").as_str() {
                 "Ord" => Some(Bound::Ord),
                 "Eq" => Some(Bound::Eq),
-                n => match self.lookup(mid, n) {
+                n => match self.lookup_item(mid, path, *span) {
                     Some(ItemRef::Trait(t)) => {
-                        if let Some(d) = self.lookup_span(mid, n) {
-                            self.note_ref(*span, n, d, true, None);
-                        }
                         let want = self.traits[t].generics.len();
                         if args.len() != want {
                             diags.push(Diag::error(

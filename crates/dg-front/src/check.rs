@@ -497,7 +497,7 @@ impl<'g> Cx<'g> {
         match kind {
             PendingHoverKind::Variable(v) => {
                 let var = &self.t.vars[*v];
-                let ty = self.g.ty_name(&self.inf.zonk(&var.ty));
+                let ty = self.name(&var.ty);
                 match var.kind {
                     VKind::Param(mode) => {
                         format!("{}: {}{}", var.name, param_mode_text(mode), ty)
@@ -510,14 +510,14 @@ impl<'g> Cx<'g> {
                 }
             }
             PendingHoverKind::Field { name, ty } => {
-                format!("field {name}: {}", self.g.ty_name(&self.inf.zonk(ty)))
+                format!("field {name}: {}", self.name(ty))
             }
             PendingHoverKind::Function { f, targs } => {
                 let targs: Vec<Ty> = targs.iter().map(|t| self.inf.zonk(t)).collect();
-                function_signature(self.g, &self.g.fns[*f], Some(&targs))
+                function_signature(self.g, &self.g.fns[*f], Some((&targs, &self.gen_names)))
             }
             PendingHoverKind::Struct(ty) => {
-                format!("struct {}", self.g.ty_name(&self.inf.zonk(ty)))
+                format!("struct {}", self.name(ty))
             }
             PendingHoverKind::Variant { ty, idx } => {
                 let ty = self.inf.zonk(ty);
@@ -533,7 +533,7 @@ impl<'g> Cx<'g> {
                                 .g
                                 .variant_tys(a, *idx, &args)
                                 .iter()
-                                .map(|t| self.g.ty_name(&self.inf.zonk(t)))
+                                .map(|t| self.name(t))
                                 .collect::<Vec<_>>()
                                 .join(", ");
                             format!("{prefix}.{}({fields})", variant.0)
@@ -548,18 +548,18 @@ impl<'g> Cx<'g> {
                 params,
                 ret,
             } => {
-                let receiver = self.g.ty_name(&self.inf.zonk(receiver));
+                let receiver = self.name(receiver);
                 let names = builtin_param_names(method, params.len());
                 let params = params
                     .iter()
                     .zip(names)
-                    .map(|(ty, name)| format!("{name}: {}", self.g.ty_name(&self.inf.zonk(ty))))
+                    .map(|(ty, name)| format!("{name}: {}", self.name(ty)))
                     .collect::<Vec<_>>()
                     .join(", ");
                 let suffix = if self.inf.zonk(ret) == Ty::Unit {
                     String::new()
                 } else {
-                    format!(" -> {}", self.g.ty_name(&self.inf.zonk(ret)))
+                    format!(" -> {}", self.name(ret))
                 };
                 format!("{receiver}.{method}({params}){suffix}")
             }
@@ -712,6 +712,7 @@ impl<'g> Cx<'g> {
                     });
                 }
             }
+            Ty::Param(i) => out = self.bound_members(*i),
             _ => {}
         }
         if !matches!(t, Ty::Var(_) | Ty::Err | Ty::Param(_)) {
@@ -1720,6 +1721,9 @@ impl<'g> Cx<'g> {
             },
             _ => (None, &path[0]),
         };
+        if path.len() == 3 {
+            g.note_module(self.module, &path[0], span);
+        }
         match enum_ref {
             Some(ItemRef::Adt(a)) if g.adts[a].is_enum => {
                 match g.adts[a].variants.iter().position(|(n, _)| n == vname) {
@@ -2338,6 +2342,7 @@ impl<'g> Cx<'g> {
             ExprKind::Field(base, n) => {
                 let base_item = match &base.kind {
                     ExprKind::Name(bn) if self.lookup_var(bn).is_none() => {
+                        g.note_module(self.module, bn, base.span);
                         g.lookup(self.module, bn)
                     }
                     ExprKind::Field(..) => match self.resolve_path(base)? {
@@ -3486,7 +3491,10 @@ impl<'g> Cx<'g> {
             return None;
         }
         match self.g.lookup(self.module, bn) {
-            Some(ItemRef::Module(m)) if self.g.is_task(m) => Some((n.as_str(), targ)),
+            Some(ItemRef::Module(m)) if self.g.is_task(m) => {
+                self.g.note_module(self.module, bn, base.span);
+                Some((n.as_str(), targ))
+            }
             _ => None,
         }
     }
@@ -3627,7 +3635,10 @@ impl<'g> Cx<'g> {
             return None;
         }
         match self.g.lookup(self.module, bn) {
-            Some(ItemRef::Module(m)) if self.g.is_thread(m) => Some((n.as_str(), targ)),
+            Some(ItemRef::Module(m)) if self.g.is_thread(m) => {
+                self.g.note_module(self.module, bn, base.span);
+                Some((n.as_str(), targ))
+            }
             _ => None,
         }
     }
@@ -4489,35 +4500,7 @@ impl<'g> Cx<'g> {
         // parameter types and result of each candidate, `Self` = this generic parameter
         let mut sigs: Vec<(Vec<(ParamMode, Ty)>, Ty)> = vec![];
         for (tr, ta, k) in &cands {
-            let md = &g.traits[*tr].methods[*k];
-            let tmod = g.traits[*tr].module;
-            let tg = g.traits[*tr].generics.clone();
-            let mut sub = ta.clone();
-            sub.push(Ty::Param(i));
-            *g.self_ty.borrow_mut() = Some(Ty::Param(tg.len() as u32));
-            let ps = md
-                .params
-                .iter()
-                .skip(skip)
-                .map(|p| {
-                    (
-                        p.mode,
-                        p.ty.as_ref()
-                            .map(|t| {
-                                g.resolve_param_ty(t, tmod, &tg, &mut self.diags, p.mode)
-                                    .subst(&sub)
-                            })
-                            .unwrap_or(Ty::Err),
-                    )
-                })
-                .collect();
-            let ret = md
-                .ret
-                .as_ref()
-                .map(|t| g.resolve_ty(t, tmod, &tg, &mut self.diags).subst(&sub))
-                .unwrap_or(Ty::Unit);
-            *g.self_ty.borrow_mut() = None;
-            sigs.push((ps, ret));
+            sigs.push(self.bound_sig(i, *tr, ta, *k, skip));
         }
         let mut pick = 0;
         if cands.len() > 1 {
@@ -4554,9 +4537,15 @@ impl<'g> Cx<'g> {
             pick = fit[0];
         }
         let (ps, ret) = sigs.swap_remove(pick);
-        let (tr, ta, k) = cands.swap_remove(pick);
+        let (tr, _, k) = cands.swap_remove(pick);
         let md = &g.traits[tr].methods[k];
-        let _ = ta;
+        if let ExprKind::Call { callee, .. } = &e.kind {
+            let at = match &callee.kind {
+                ExprKind::Index(f, _) => f.span,
+                _ => callee.span,
+            };
+            g.note_ref(at, m, md.span, false, None);
+        }
         if let Some(recv) = recv {
             let mode = md
                 .params
@@ -4592,6 +4581,73 @@ impl<'g> Cx<'g> {
             }
         }
         ret
+    }
+
+    /// Parameters after the first `skip`, and result, of method `k` of a trait bound of generic `i`.
+    fn bound_sig(
+        &mut self,
+        i: u32,
+        tr: TraitId,
+        ta: &[Ty],
+        k: usize,
+        skip: usize,
+    ) -> (Vec<(ParamMode, Ty)>, Ty) {
+        let g = self.g;
+        let md = &g.traits[tr].methods[k];
+        let tmod = g.traits[tr].module;
+        let tg = &g.traits[tr].generics;
+        let mut sub = ta.to_vec();
+        sub.push(Ty::Param(i));
+        *g.self_ty.borrow_mut() = Some(Ty::Param(tg.len() as u32));
+        let mut ps = vec![];
+        for p in md.params.iter().skip(skip) {
+            let ty = match &p.ty {
+                Some(t) => g
+                    .resolve_param_ty(t, tmod, tg, &mut self.diags, p.mode)
+                    .subst(&sub),
+                None => Ty::Err,
+            };
+            ps.push((p.mode, ty));
+        }
+        let ret = match &md.ret {
+            Some(t) => g.resolve_ty(t, tmod, tg, &mut self.diags).subst(&sub),
+            None => Ty::Unit,
+        };
+        *g.self_ty.borrow_mut() = None;
+        (ps, ret)
+    }
+
+    /// `x.` with `x: T`: the methods of the traits in T's bounds.
+    fn bound_members(&mut self, i: u32) -> Vec<PendingMember> {
+        let g = self.g;
+        let Some((_, bounds)) = g.fns[self.f].generics.get(i as usize) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for b in bounds {
+            let Bound::Trait(tr, ta) = b else { continue };
+            for (k, md) in g.traits[*tr].methods.iter().enumerate() {
+                if md.params.first().is_none_or(|p| p.name != "self") {
+                    continue;
+                }
+                let (ps, ret) = self.bound_sig(i, *tr, ta, k, 1);
+                let ps = md.params[1..]
+                    .iter()
+                    .zip(&ps)
+                    .map(|(p, (mode, t))| {
+                        format!("{}: {}{}", p.name, param_mode_text(*mode), self.name(t))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let ret = match ret {
+                    Ty::Unit => String::new(),
+                    t => format!(" -> {}", self.name(&t)),
+                };
+                let text = format!("{}.{}({ps}){ret}", g.traits[*tr].name, md.name);
+                out.push(Self::pending_text(&md.name, "method", text));
+            }
+        }
+        out
     }
 
     fn exclusivity(&mut self, args: &[(&'g Expr, ParamMode, Ty)]) {
@@ -5761,10 +5817,17 @@ fn identifier_span(src: &str, span: Span, name: &str) -> Span {
         .unwrap_or(span)
 }
 
-pub(super) fn function_signature(g: &Globals, fd: &FnDef, instance: Option<&[Ty]>) -> String {
+/// `instance`: the type arguments, and the generic names of the fn that calls it.
+pub(super) fn function_signature(
+    g: &Globals,
+    fd: &FnDef,
+    instance: Option<(&[Ty], &[String])>,
+) -> String {
+    let own: Vec<String> = fd.generics.iter().map(|(name, _)| name.clone()).collect();
+    let scope = instance.map_or(&own[..], |(_, names)| names);
     let generic_names: Vec<String> = match instance {
-        Some(args) => args.iter().map(|t| g.ty_name(t)).collect(),
-        None => fd.generics.iter().map(|(name, _)| name.clone()).collect(),
+        Some((args, names)) => args.iter().map(|t| g.ty_name_g(t, names)).collect(),
+        None => own.clone(),
     };
     let generic_part = if generic_names.is_empty() {
         String::new()
@@ -5785,19 +5848,19 @@ pub(super) fn function_signature(g: &Globals, fd: &FnDef, instance: Option<&[Ty]
                 };
             }
             let ty = instance
-                .map(|args| param.ty.subst(args))
+                .map(|(args, _)| param.ty.subst(args))
                 .unwrap_or_else(|| param.ty.clone());
             format!(
                 "{}: {}{}",
                 param.name,
                 param_mode_text(param.mode),
-                display_ty(g, &ty, &generic_names)
+                display_ty(g, &ty, scope)
             )
         })
         .collect::<Vec<_>>()
         .join(", ");
     let ret = instance
-        .map(|args| fd.ret.subst(args))
+        .map(|(args, _)| fd.ret.subst(args))
         .unwrap_or_else(|| fd.ret.clone());
     // an async fn is shown as written: `async fn f() -> T`, not `-> task.Task[T]`
     let ret = match ret {
@@ -5807,7 +5870,7 @@ pub(super) fn function_signature(g: &Globals, fd: &FnDef, instance: Option<&[Ty]
     let ret = if ret == Ty::Unit {
         String::new()
     } else {
-        format!(" -> {}", display_ty(g, &ret, &generic_names))
+        format!(" -> {}", display_ty(g, &ret, scope))
     };
     let asy = if fd.decl.is_async { "async " } else { "" };
     format!("{asy}fn {}{}({params}){ret}", fd.name, generic_part)

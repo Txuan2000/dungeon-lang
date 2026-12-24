@@ -158,11 +158,16 @@ impl Lsp {
             next_id: 1,
             dir,
         };
-        let init = lsp.request("initialize", json!({"capabilities":{}}));
+        let edits = json!({"documentChanges":true,"resourceOperations":["rename"]});
+        let init = lsp.request(
+            "initialize",
+            json!({"capabilities":{"workspace":{"workspaceEdit":edits}}}),
+        );
         let caps = &init["result"]["capabilities"];
         assert_eq!(caps["referencesProvider"], true);
         assert_eq!(caps["documentFormattingProvider"], true);
         assert_eq!(caps["codeActionProvider"], true);
+        assert_eq!(caps["inlayHintProvider"], true);
         assert_eq!(caps["renameProvider"]["prepareProvider"], true);
         send(
             &mut lsp.tx,
@@ -520,10 +525,10 @@ fn rename_across_two_files_and_refusals() {
     let at = find(MAIN, "util.twice", 0, "util.".len());
     let m = refusal(&rename(&mut lsp, at, "make"));
     assert!(m.contains("đã được dùng"), "{m}");
-    // a trait method: renaming one impl alone would break the trait
+    // a trait method changes with its trait and every impl
     let at = find(MAIN, "fn area(self) -> int:\n        return", 0, 3);
-    let m = refusal(&rename(&mut lsp, at, "surface"));
-    assert!(m.contains("trait"), "{m}");
+    let e = edits(&rename(&mut lsp, at, "surface"));
+    assert_eq!(e.len(), 2, "{e:?}");
     // nothing under the cursor
     let m = refusal(&rename(&mut lsp, (1, 0), "x"));
     assert!(!m.is_empty());
@@ -815,4 +820,161 @@ fn quick_fix_missing_std_import() {
         f[0].1,
         src.replace("import std.io\n", "import std.io\nimport std.math\n")
     );
+}
+
+const TOOLS: &str = "import shapes.square
+import std.math as m
+
+trait Shape:
+    fn area(self) -> int
+    fn scale(self, k: int) -> int
+
+impl Shape for square.Square:
+    fn area(self) -> int:
+        return self.side * self.side
+    fn scale(self, k: int) -> int:
+        return self.side * k
+
+fn total[T: Shape](xs: list[T]) -> int:
+    var sum = 0
+    for x in xs:
+        sum += x.area()
+    return sum
+
+fn main():
+    let root = m.sin(4.0)
+    print(total([square.Square(side=2)]), root)
+    let make: fn(int) -> square.Square = fn(n): square.Square(side=n)
+    print(make(3).side)
+";
+const SQUARE: &str = "struct Square:\n    side: int\n";
+const OTHER: &str =
+    "import shapes.square as sq\n\nfn unit() -> sq.Square:\n    return sq.Square(side=1)\n";
+
+fn tools(name: &str) -> Lsp {
+    let mut lsp = Lsp::start(
+        name,
+        &[
+            ("dg.toml", "[package]\nname = \"tools\"\n"),
+            ("src/main.dg", TOOLS),
+            ("src/other.dg", OTHER),
+            ("src/shapes/square.dg", SQUARE),
+        ],
+    );
+    lsp.open("src/main.dg", TOOLS);
+    lsp
+}
+
+fn rename_main(lsp: &mut Lsp, at: (u32, u32), name: &str) -> Value {
+    let extra = json!({ "newName": name });
+    lsp.at("textDocument/rename", "src/main.dg", at, extra)
+}
+
+#[test]
+fn a_generic_body_knows_its_bounds() {
+    let mut lsp = tools("bounds");
+    let marked = TOOLS.replace("sum += x.area()", "sum += x.|");
+    let items = lsp.complete("src/main.dg", &marked);
+    assert_eq!(detail(&items, "area"), "Shape.area() -> int");
+    assert_eq!(detail(&items, "scale"), "Shape.scale(k: int) -> int");
+    assert!(!items.iter().any(|(l, _)| l == "side"), "{items:?}");
+    lsp.change("src/main.dg", TOOLS);
+    let at = find(TOOLS, "x.area", 0, 2);
+    let e = edits(&rename_main(&mut lsp, at, "surface"));
+    let lines: Vec<u64> = e.iter().map(|e| e.1).collect();
+    assert_eq!(lines, [4, 8, 16], "{e:?}");
+    lsp.finish();
+}
+
+#[test]
+fn the_local_name_of_an_import_can_change() {
+    let mut lsp = tools("alias");
+    let at = find(TOOLS, "m.sin", 0, 0);
+    let e = edits(&rename_main(&mut lsp, at, "maths"));
+    let main = |l: u64, c: u64, t: &str| ("main.dg".to_string(), l, c, t.to_string());
+    assert_eq!(e, [main(1, 19, "maths"), main(20, 15, "maths")]);
+    let at = find(TOOLS, "square.Square(side=2)", 0, 0);
+    let e = edits(&rename_main(&mut lsp, at, "sq"));
+    assert_eq!(e[0], main(0, 20, " as sq"));
+    assert_eq!(e.len(), 5, "{e:?}");
+    let m = refusal(&rename_main(&mut lsp, at, "total"));
+    assert!(m.contains("đã được dùng"), "{m}");
+    lsp.finish();
+}
+
+#[test]
+fn a_module_changes_with_its_file_and_every_import() {
+    let mut lsp = tools("module");
+    let at = find(TOOLS, "import shapes.square", 0, "import shapes.".len());
+    let r = rename_main(&mut lsp, at, "quad");
+    let ops = r["result"]["documentChanges"].as_array().unwrap();
+    let moved = ops.last().unwrap();
+    assert_eq!(moved["kind"], "rename");
+    assert!(moved["oldUri"]
+        .as_str()
+        .unwrap()
+        .ends_with("shapes/square.dg"));
+    assert!(moved["newUri"]
+        .as_str()
+        .unwrap()
+        .ends_with("shapes/quad.dg"));
+    let count = |file: &str| {
+        ops.iter()
+            .filter(|o| {
+                o["textDocument"]["uri"]
+                    .as_str()
+                    .unwrap_or("")
+                    .ends_with(file)
+            })
+            .map(|o| o["edits"].as_array().unwrap().len())
+            .sum::<usize>()
+    };
+    assert_eq!((count("main.dg"), count("other.dg")), (5, 1), "{r}");
+    let at = find(TOOLS, "std.math", 0, 4);
+    let m = refusal(&rename_main(&mut lsp, at, "maths"));
+    assert!(m.contains("thư viện chuẩn"), "{m}");
+    lsp.finish();
+}
+
+#[test]
+fn inferred_types_are_shown_as_hints() {
+    let mut lsp = tools("hints");
+    let range = json!({"start":{"line":0,"character":0},"end":{"line":99,"character":0}});
+    let uri = lsp.uri("src/main.dg");
+    let params = json!({"textDocument":{"uri":uri},"range":range});
+    let r = lsp.request("textDocument/inlayHint", params);
+    let hints: Vec<(u64, String)> = r["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            let line = h["position"]["line"].as_u64().unwrap();
+            (line, h["label"].as_str().unwrap().to_string())
+        })
+        .collect();
+    let want = [(14, ": int"), (15, ": T"), (20, ": float"), (22, ": int")];
+    for (line, label) in want {
+        assert!(hints.contains(&(line, label.to_string())), "{hints:?}");
+    }
+    assert_eq!(hints.len(), want.len(), "{hints:?}");
+    lsp.finish();
+}
+
+#[test]
+fn a_change_on_disk_or_in_another_file_is_seen_after_caching() {
+    let mut lsp = tools("cache");
+    let at = find(TOOLS, "square.Square(side=2)", 0, "square.".len());
+    let extra = json!({"context":{"includeDeclaration":true}});
+    let before = lsp.at("textDocument/references", "src/main.dg", at, extra.clone());
+    let again = lsp.at("textDocument/references", "src/main.dg", at, extra.clone());
+    assert_eq!(before["result"], again["result"]);
+    std::fs::write(lsp.path("src/other.dg"), "fn none():\n    print(1)\n").unwrap();
+    let after = lsp.at("textDocument/references", "src/main.dg", at, extra);
+    let len = |v: &Value| v["result"].as_array().unwrap().len();
+    assert_eq!(len(&before) - len(&after), 2, "{before} {after}");
+    lsp.open("src/shapes/square.dg", "struct Box:\n    side: int\n");
+    lsp.change("src/main.dg", TOOLS);
+    let shown = published(&mut lsp, "src/main.dg");
+    assert!(!shown.is_empty(), "unsaved text of an open module is used");
+    lsp.finish();
 }
