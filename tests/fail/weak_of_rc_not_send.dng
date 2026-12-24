@@ -1,0 +1,13 @@
+# expect-error-line: 12
+# hint: không thỏa `Send`
+import std.thread
+
+fn take(w: Weak[Rc[int]]):
+    w.upgrade()
+
+fn main():
+    let r = rc(1)
+    let w = r.downgrade()
+    thread.scope(fn(s):
+        s.spawn(fn(): take(w))
+    )

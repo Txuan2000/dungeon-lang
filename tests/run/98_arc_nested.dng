@@ -1,0 +1,21 @@
+import std.thread
+
+fn main():
+    let a = arc(0)
+    let b = arc(0)
+    thread.scope(fn(s):
+        for i in range(8):
+            s.spawn(fn():
+                for j in range(2000):
+                    a.update(fn(x: inout int):
+                        x += 1
+                        b.update(fn(y: inout int):
+                            y += 1
+                        )
+                    )
+                    b.update(fn(y: inout int):
+                        y += 1
+                    )
+            )
+    )
+    print(a.get(), b.get())

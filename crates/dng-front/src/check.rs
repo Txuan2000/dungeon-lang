@@ -5001,8 +5001,17 @@ impl<'g> Cx<'g> {
                         false,
                     ),
                     "ptr_eq" => (BM::Ir(B::RcPtrEq), vec![t.clone()], Ty::Bool, false),
+                    "downgrade" => (
+                        BM::Ir(B::RcDowngrade),
+                        vec![],
+                        Ty::Weak(Box::new(t.clone())),
+                        false,
+                    ),
                     _ => return None,
                 }
+            }
+            Ty::Weak(r) if m == "upgrade" => {
+                (BM::Ir(B::RcUpgrade), vec![], opt((**r).clone()), false)
             }
             Ty::Receiver(t) => match m {
                 "recv" => (BM::Ir(B::ChannelRecv), vec![], (**t).clone(), false),
@@ -5424,6 +5433,7 @@ impl<'g> Cx<'g> {
                 Ty::Sender(_)
                     | Ty::Receiver(_)
                     | Ty::Rc(..)
+                    | Ty::Weak(_)
                     | Ty::JoinHandle(_)
                     | Ty::Scope
                     | Ty::Task(_)
@@ -5666,7 +5676,7 @@ fn holds_fn(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
 fn holds_group(t: &Ty) -> bool {
     match t {
         Ty::Group => true,
-        Ty::List(e) | Ty::Array(e, _) | Ty::Rc(e, _) => holds_group(e),
+        Ty::List(e) | Ty::Array(e, _) | Ty::Rc(e, _) | Ty::Weak(e) => holds_group(e),
         Ty::Tuple(ts) => ts.iter().any(holds_group),
         _ => false,
     }
@@ -5675,9 +5685,12 @@ fn holds_group(t: &Ty) -> bool {
 /// Does a value of type `t` hold a `ref struct` anywhere?
 fn holds_ref(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
     match t {
-        Ty::List(e) | Ty::Array(e, _) | Ty::Sender(e) | Ty::Receiver(e) | Ty::Rc(e, _) => {
-            holds_ref(g, e, seen)
-        }
+        Ty::List(e)
+        | Ty::Array(e, _)
+        | Ty::Sender(e)
+        | Ty::Receiver(e)
+        | Ty::Rc(e, _)
+        | Ty::Weak(e) => holds_ref(g, e, seen),
         Ty::Dict(k, v) => holds_ref(g, k, seen) || holds_ref(g, v, seen),
         Ty::Tuple(ts) => ts.iter().any(|t| holds_ref(g, t, seen)),
         Ty::Adt(a, args) => {
@@ -5702,7 +5715,7 @@ fn not_send(g: &Globals, t: &Ty, handles_only: bool, seen: &mut Vec<Ty>) -> bool
         Ty::Scope | Ty::JoinHandle(_) => true,
         Ty::Clo(.., true) => false,
         Ty::Ptr(_) | Ty::CFn(..) | Ty::Fn(..) | Ty::Clo(..) => !handles_only,
-        Ty::List(e) | Ty::Sender(e) | Ty::Receiver(e) | Ty::Rc(e, true) => {
+        Ty::List(e) | Ty::Sender(e) | Ty::Receiver(e) | Ty::Rc(e, true) | Ty::Weak(e) => {
             not_send(g, e, handles_only, seen)
         }
         Ty::Rc(e, false) => !handles_only || not_send(g, e, handles_only, seen),
@@ -5817,7 +5830,8 @@ pub fn builtin_methods(t: &Ty) -> Vec<&'static str> {
         Ty::JoinHandle(_) => vec!["join"],
         Ty::Sender(_) => vec!["send"],
         Ty::Receiver(_) => vec!["recv", "try_recv"],
-        Ty::Rc(..) => vec!["get", "set", "update", "ptr_eq"],
+        Ty::Rc(..) => vec!["get", "set", "update", "ptr_eq", "downgrade"],
+        Ty::Weak(_) => vec!["upgrade"],
         Ty::Ptr(el) if **el == Ty::Int(IntTy::U8) => {
             vec!["is_null", "read", "write", "offset", "to_str"]
         }

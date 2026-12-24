@@ -192,6 +192,9 @@ fn immut(t: &Ty) -> bool {
     )
 }
 
+const WEAK_JS: &str =
+    "`Weak` không chạy được trên đích JavaScript: GC không cho biết lúc nào giá trị bị hủy";
+
 /// Dereference an expression through every Ref layer of its type.
 fn deref_all(mut e: String, mut t: &Ty) -> (String, Ty) {
     while let Ty::Ref(i) = t {
@@ -274,6 +277,7 @@ impl<'a> Gen<'a> {
             Ty::JoinHandle(_) | Ty::Sender(_) => {
                 self.fail("thread/kênh không chạy được trên đích JavaScript".into())
             }
+            Ty::Weak(_) => self.fail(WEAK_JS.into()),
             Ty::Adt(id) if self.p.types[*id].c_name.is_some() || self.p.types[*id].c_union => self
                 .fail(format!(
                     "kiểu C `{}` (FFI) không chạy được trên đích JavaScript",
@@ -1271,6 +1275,10 @@ impl<'a> Gen<'a> {
             }
             RcEnd => format!("rc_end({})", v(self, 0)),
             RcPtrEq => format!("({} === {})", v(self, 0), v(self, 1)),
+            RcDowngrade | RcUpgrade => {
+                self.fail(WEAK_JS.into());
+                "null".into()
+            }
             ThreadScope | ScopeSpawn | JoinWait | ChannelNew | ChannelSend | ChannelRecv
             | ChannelTryRecv => {
                 self.fail(format!(

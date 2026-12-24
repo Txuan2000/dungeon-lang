@@ -86,6 +86,7 @@ pub fn tkey(t: &Ty) -> String {
         Ty::Sender(i) => format!("S_{}_E", tkey(i)),
         Ty::Receiver(i) => format!("Rx_{}_E", tkey(i)),
         Ty::Rc(i, a) => format!("{}_{}_E", if *a { "Arc" } else { "Rc" }, tkey(i)),
+        Ty::Weak(i) => format!("Weak_{}_E", tkey(i)),
         Ty::Fn(ps, r) | Ty::CFn(ps, r) | Ty::Clo(ps, r) => {
             let k = match t {
                 Ty::Fn(..) => "F",
@@ -172,6 +173,7 @@ impl<'a> Layouts<'a> {
             | Ty::Sender(_)
             | Ty::Receiver(_)
             | Ty::Rc(..)
+            | Ty::Weak(_)
             | Ty::Clo(..) => (8, 8),
             Ty::Fn(..) => (24, 8), // dng_fn { code, env, envn }
             Ty::Array(e, n) => {

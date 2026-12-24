@@ -1,0 +1,7 @@
+# expect-error-line: 4
+# hint: chỉ trỏ tới
+struct S:
+    w: Weak[int]
+
+fn main():
+    print(1)

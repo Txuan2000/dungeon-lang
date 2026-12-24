@@ -180,6 +180,7 @@ pub fn show(p: &Program, t: &Ty) -> String {
         Ty::Sender(t) => format!("thread.Sender[{}]", show(p, t)),
         Ty::Receiver(t) => format!("thread.Receiver[{}]", show(p, t)),
         Ty::Rc(t, atomic) => format!("{}[{}]", if *atomic { "Arc" } else { "Rc" }, show(p, t)),
+        Ty::Weak(t) => format!("Weak[{}]", show(p, t)),
     }
 }
 
@@ -194,6 +195,11 @@ fn check_ty(p: &Program, t: &Ty, allow_unit: bool) -> Result<(), String> {
         Ty::List(i) | Ty::Ref(i) | Ty::Sender(i) | Ty::Receiver(i) | Ty::Rc(i, _) => {
             check_ty(p, i, false)
         }
+        Ty::Weak(r) if !matches!(**r, Ty::Rc(..)) => Err(format!(
+            "`{}`: expects Weak[Rc[T]]/Weak[Arc[T]]",
+            show(p, t)
+        )),
+        Ty::Weak(r) => check_ty(p, r, false),
         Ty::JoinHandle(r) => check_ty(p, r, true),
         Ty::Fn(ps, r) | Ty::Clo(ps, r) => {
             for t in ps {
@@ -1234,6 +1240,30 @@ impl<'a> Cx<'a> {
                 ([t], Ty::Rc(i, _)) if t == &**i => Ok(()),
                 _ => Err(format!("{what}: expects (T) -> Rc[T]/Arc[T]")),
             },
+            RcDowngrade => match got {
+                [Ty::Ref(r)] if matches!(**r, Ty::Rc(..)) => want_ret(Ty::Weak(r.clone())),
+                _ => Err(format!("{what}: expects (&Rc[T]/&Arc[T]) -> Weak")),
+            },
+            RcUpgrade => {
+                let rc = match got {
+                    [Ty::Ref(w)] => match &**w {
+                        Ty::Weak(r) => (**r).clone(),
+                        _ => return Err(format!("{what}: arg 0 must be `&Weak[..]`")),
+                    },
+                    _ => return Err(format!("{what}: arg 0 must be `&Weak[..]`")),
+                };
+                let ok = matches!(ret, Ty::Adt(id) if matches!(&self.p.types[*id].kind,
+                    TypeDefKind::Enum { variants } if matches!(variants.as_slice(),
+                        [(_, a), (_, b)] if a.as_slice() == [rc.clone()] && b.is_empty())));
+                if !ok {
+                    return Err(format!(
+                        "{what}: result must be Option[{}], got `{}`",
+                        self.show(&rc),
+                        self.show(ret)
+                    ));
+                }
+                Ok(())
+            }
             RcGet | RcSet | RcBegin | RcEnd | RcPtrEq => {
                 let inner = match got.first() {
                     Some(Ty::Ref(r)) => match &**r {

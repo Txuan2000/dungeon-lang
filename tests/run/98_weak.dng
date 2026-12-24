@@ -1,0 +1,60 @@
+struct Tree:
+    name: str
+    parent: Option[Weak[Rc[Tree]]]
+    kids: list[Rc[Tree]]
+
+struct Gen[T]:
+    w: Weak[Arc[T]]
+
+fn alive[T](w: Weak[Rc[T]]) -> bool:
+    match w.upgrade():
+        Some(_) => return true
+        None => return false
+
+fn dangling() -> Weak[Rc[str]]:
+    let r = rc("a" + "b")
+    return r.downgrade()
+
+fn add_kid(p: Rc[Tree], name: str):
+    let k = rc(Tree(name=name, parent=Some(p.downgrade()), kids=[]))
+    p.update(fn(t: inout Tree): t.kids.push(k))
+
+fn parent_name(k: Rc[Tree]) -> str:
+    match k.get().parent:
+        Some(w) =>
+            match w.upgrade():
+                Some(p) => return p.get().name
+                None => return "gone"
+        None => return "root"
+
+fn orphan() -> Rc[Tree]:
+    let root = rc(Tree(name="tmp", parent=None, kids=[]))
+    add_kid(root, "orphan")
+    return root.get().kids[0]
+
+fn main():
+    print(alive(dangling()))
+    let root = rc(Tree(name="root", parent=None, kids=[]))
+    add_kid(root, "a")
+    add_kid(root, "b")
+    for k in root.get().kids:
+        print(k.get().name, parent_name(k))
+    print(parent_name(root), parent_name(orphan()))
+
+    let w = root.downgrade()
+    let ws = [w, w]
+    print(alive(ws[0]), ws.len())
+    match w.upgrade():
+        Some(r) => print(r.ptr_eq(root))
+        None => print("none")
+
+    let me: Rc[list[Weak[Rc[Tree]]]] = rc([])
+    me.update(fn(v: inout list[Weak[Rc[Tree]]]): v.push(w))
+    print(me.get().len())
+
+    let a = arc([1, 2])
+    let g = Gen(w=a.downgrade())
+    match g.w.upgrade():
+        Some(r) => r.update(fn(v: inout list[int]): v.push(3))
+        None => print("none")
+    print(a.get())

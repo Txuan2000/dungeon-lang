@@ -1,0 +1,23 @@
+struct Node:
+    v: int
+    next: Option[Rc[Node]]
+
+struct ANode:
+    v: int
+    next: list[Arc[ANode]]
+
+fn build(n: int) -> Rc[Node]:
+    var head = rc(Node(v=0, next=None))
+    for i in range(n):
+        head = rc(Node(v=i, next=Some(head)))
+    return head
+
+fn build_arc(n: int) -> Arc[ANode]:
+    var head = arc(ANode(v=0, next=[]))
+    for i in range(n):
+        head = arc(ANode(v=i, next=[head]))
+    return head
+
+fn main():
+    print(build(1000000).get().v)
+    print(build_arc(300000).get().v)
