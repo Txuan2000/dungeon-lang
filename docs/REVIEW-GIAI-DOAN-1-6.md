@@ -49,7 +49,7 @@ Chi tiết từng yêu cầu (bảng, bằng chứng, rủi ro) ở hai phần d
 
 Phạm vi: F1–F7, F14, F19, F21, F23, N2, N4, N5, N8, S1–S4, S7, S8, S10, S11, S19 và mốc §13 giai đoạn 1–3.
 Cách làm: đọc code và test, chạy lại bằng `target/review/debug/dg.exe` trên chương trình nhỏ trong thư mục
-`C:/Users/dungl/AppData/Local/Temp/claude/22231a364e16fcb2/92dbe58f-14e5-41fb-944b-4d481de78c9b/scratchpad/audit13/`
+`C:/Users/dev/AppData/Local/Temp/claude/22231a364e16fcb2/92dbe58f-14e5-41fb-944b-4d481de78c9b/scratchpad/audit13/`
 (file `f14e.dg`, `f2*.dg`, `s*.dg`, `bench.sh`). Không chạy cargo, không chạy bộ test đầy đủ, không sửa repo.
 Mọi dòng "kiểm lại" dưới đây là lệnh tôi đã chạy trong phiên này.
 

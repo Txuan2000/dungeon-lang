@@ -1154,13 +1154,19 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   non-blocking; mỗi thao tác thử ngay, chưa sẵn sàng thì trả 10 và vòng lặp trong `net.dg` `await dg_net_wait(fd, ev)`,
   một future (kênh) đăng ký `(fd, ev, chan)` vào mảng waiter (POSIX). `dg_run_loop` có waiter thì gọi `poll` với timeout
   = timer gần nhất (không có timer: vô hạn), gửi vào kênh của fd sẵn sàng theo thứ tự đăng ký rồi chạy hàng đợi như cũ.
-  **Windows: IOCP + AFD poll** (cách của libuv/mio/wepoll): mỗi `dg_net_wait` đặt một `IOCTL_AFD_POLL` một lần
+  **Windows: IOCP + AFD poll** (cách của libuv/mio/wepoll): **mỗi socket có nhiều nhất một** `IOCTL_AFD_POLL` đang treo, chung cho cả bên đọc lẫn bên ghi
   (`NtDeviceIoControlFile` lấy bằng `GetProcAddress`, trên handle gốc `SIO_BASE_HANDLE` của socket; socket được gắn vào IOCP
-  một lần trong `dg_net_prep`); bản ghi waiter nằm trên heap và đi cùng gói hoàn tất, nên `dg_net_poll` là
+  một lần trong `dg_net_prep`); bản ghi poll nằm trên heap và đi cùng gói hoàn tất, nên `dg_net_poll` là
   `GetQueuedCompletionStatusEx` (timeout = timer gần nhất) rồi đánh thức đúng các waiter có gói: O(sự kiện), không quét
   mọi socket. Thứ tự đánh thức là thứ tự hoàn tất của nhân, không phải thứ tự đăng ký. Connect hỏng báo qua
-  `CONNECT_FAIL` -> `ConnectionRefused` (không phụ thuộc Windows build 19041 như `WSAPoll`). `close` trên Windows không quét
-  waiter: đóng socket làm các poll treo hoàn tất (`LOCAL_CLOSE`), task thức dậy ở vòng sau và thấy lỗi khi thử lại.
+  `CONNECT_FAIL` -> `ConnectionRefused` (không phụ thuộc Windows build 19041 như `WSAPoll`). `close` đánh thức ngay các task đợi
+  socket đó và đánh dấu poll đang treo là bỏ đi, vì số handle có thể được dùng lại trước khi gói hoàn tất của nó về.
+  **Vì sao một poll mỗi socket** (sửa 25/12/2026): khi một socket có hai poll cùng treo, Windows có thể báo sự kiện của poll này cho poll kia
+  (thấy `SEND` về poll chỉ hỏi đọc), nên task còn lại ngủ mãi: ghi nhiều dữ liệu trong lúc task khác đang đợi đọc thì treo. Cần thêm chiều thì hủy
+  poll cũ và chỉ đặt poll mới khi gói của poll cũ đã về.
+  **Danh sách đợi mỗi socket** (`dg_slot`, Linux và Windows): mỗi chiều là một danh sách nối bằng `dg_chan.net_next`, không cấp phát thêm; có sự kiện thì
+  đánh thức cả danh sách. Trước đó trên Linux waiter thứ hai cùng chiều đánh thức waiter thứ nhất, hai task cùng `accept` một cổng đánh thức nhau mãi và
+  vòng lặp không bao giờ tới `epoll_wait`. Test: `a58_net_full_duplex`, `a58_net_two_acceptors`.
   Không waiter: `dg_io_wait` ngủ như trước. Không còn timer lẫn waiter -> "bế tắc". `close` đánh thức waiter của fd đó
   (thử lại thấy lỗi). Windows: `WSAStartup` một lần, link `-lws2_32` (toolchain, chỉ khi dùng net). POSIX: `MSG_NOSIGNAL`.
 - JS: cùng hợp đồng qua `x_dg_net_*` trong `rt.js`; mỗi socket Node đệm byte nhận, `x_dg_net_wait` là Promise được
@@ -1171,7 +1177,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Thời hạn từng thao tác** (24/12/2026): `connect_timeout`, `accept_timeout`, `read_timeout`, `write_timeout` (và bản `_bytes`, `tls_*`)
   tính một mốc tuyệt đối (`dg_net_deadline`) rồi truyền vào `dg_net_wait(fd, ev, at)`. Kênh đợi mang chỉ số của nó trong heap timer
   (`dg_chan.timer`), nên socket sẵn sàng trước hạn thì timer bị gỡ ngay O(log n): server nhiều kết nối không tích timer chết. Hết hạn thì
-  waiter bị gỡ (Windows `CancelIoEx`, gói hoàn tất đến sau được bỏ qua) và future trả 1 -> `Err(TimedOut)`; socket vẫn mở.
+  waiter bị gỡ (poll của socket vẫn treo, lần đợi sau dùng lại) và future trả 1 -> `Err(TimedOut)`; socket vẫn mở.
 - **Phân giải tên ở nền**: địa chỉ số xử lý tại chỗ; tên máy chạy `getaddrinfo` trong một thread tách rời, báo về bằng gói IOCP
   (Windows) hoặc đóng đầu ghi của pipe (POSIX), nên thread đó không chạm trạng thái executor. Bản ghi tra cứu đếm tham chiếu
   nguyên tử (thread + vòng lặp), hết hạn thì vòng lặp bỏ phần của mình. `connect` thử lần lượt mọi địa chỉ. Mỗi tên đang tra
@@ -1301,7 +1307,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Tốc độ**: các `send` trong cùng một lượt được gộp thành một lần ghi (task `flush` nhường một lượt trước khi lấy hàng đợi); hàng đợi được lấy ra bằng
   `Rc.replace`, không copy.
 - **Đóng**: `finish` gửi mã đóng, đợi khách trả lời (tối đa 5 giây), rồi mới đóng fd sau khi task đọc và task ghi đã xong, nên fd không bị dùng lại dưới tay
-  chúng. Ngắt ngang dùng `dg_net_abort` (`shutdown`, Windows thêm `CancelIoEx`) để đánh thức task đang đợi. `Server.drain` gửi 1001 cho mọi WebSocket.
+  chúng. Ngắt ngang dùng `dg_net_abort` (`shutdown`, Windows thêm việc đánh thức thẳng danh sách đợi) để task đang đợi thử lại và thấy lỗi. `Server.drain` gửi 1001 cho mọi WebSocket.
 - **Ngoài `unsafe:` có gây UB được không? Không.** Toàn bộ `std.ws` là code Dungeon không có `unsafe:`; `Socket` chứa `Rc` nên không sang thread khác được.
   Hai task cùng `recv` trên một socket thì panic.
 - **SHA-1 (ngoại lệ của S17)**: RFC 6455 bắt buộc SHA-1 cho `Sec-WebSocket-Accept`. Nó chỉ xác nhận máy chủ hiểu giao thức, không bảo vệ dữ liệu nào.

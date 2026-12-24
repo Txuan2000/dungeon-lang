@@ -1241,6 +1241,7 @@ typedef struct dg_chan {
     void* group;  /* async: group notified on send */
     void* task;   /* async: the unfinished task that will send the value (cancellation) */
     int64_t timer; /* async: position + 1 in the timer heap, 0 = no timer */
+    struct dg_chan* net_next;
     size_t elsz;
     void (*drop)(void*);
 } dg_chan;
@@ -1837,14 +1838,16 @@ static void dg_task_cancel_on_panic(void) {
 #ifdef DG_NET
 static int64_t dg_nwaiters;
 #if defined(__linux__)
-/* epoll: one slot per fd number holds at most one reader and one writer; cost per turn follows the ready sockets, not
-   the idle ones (R-05). A second waiter in the same direction wakes the first, which simply retries its call. */
 #include <sys/epoll.h>
 typedef struct { dg_chan* r; dg_chan* w; bool armed; } dg_slot;
 static dg_slot* dg_slots;
 static int64_t dg_capslots;
 static int dg_epfd = -1;
-#elif !defined(_WIN32)
+#elif defined(_WIN32)
+typedef struct { dg_chan* r; dg_chan* w; struct dg_afd_wait* poll; } dg_slot;
+static dg_slot* dg_slots;
+static int64_t dg_capslots;
+#else
 typedef struct { int64_t fd; int ev; dg_chan* c; } dg_waiter; /* ev: 0 = readable, 1 = writable */
 static dg_waiter* dg_waiters;
 static int64_t dg_capwaiters;
@@ -1859,6 +1862,43 @@ static void dg_net_ready(dg_chan** c) {
     dg_chan_send(*c, &z);
     dg_drop_tx(c);
 }
+#if defined(__linux__) || defined(_WIN32)
+static void dg_slot_reserve(int64_t at) {
+    if (at < dg_capslots) return;
+    int64_t cap = dg_capslots ? dg_capslots : 64;
+    while (cap <= at) cap *= 2;
+    dg_slots = (dg_slot*)realloc(dg_slots, (size_t)cap * sizeof(dg_slot));
+    if (!dg_slots) dg_panic_oom();
+    memset(dg_slots + dg_capslots, 0, (size_t)(cap - dg_capslots) * sizeof(dg_slot));
+    dg_capslots = cap;
+}
+static void dg_slot_add(dg_chan** list, dg_chan* c) {
+    while (*list) list = &(*list)->net_next;
+    *list = c;
+    dg_nwaiters++;
+}
+static void dg_slot_wake(dg_chan** list) {
+    dg_chan* c = *list;
+    *list = NULL;
+    while (c) {
+        dg_chan* next = c->net_next;
+        c->net_next = NULL;
+        dg_net_ready(&c);
+        dg_nwaiters--;
+        c = next;
+    }
+}
+static bool dg_slot_drop(dg_chan** list, const dg_chan* c) {
+    while (*list && *list != c) list = &(*list)->net_next;
+    if (!*list) return false;
+    dg_chan* gone = *list;
+    *list = gone->net_next;
+    gone->net_next = NULL;
+    dg_drop_tx(&gone);
+    dg_nwaiters--;
+    return true;
+}
+#endif
 #endif
 static void dg_run_ready(void) {
     for (;;) {
@@ -3277,18 +3317,16 @@ typedef int dg_sock;
 #endif
 static bool dg_net_up;
 #ifdef _WIN32
-/* Readiness on Windows: one-shot AFD polls (IOCTL_AFD_POLL on the socket's base handle, the mechanism of
-   libuv / mio / wepoll) whose completions land on one IOCP. A waiter is a heap record; its completion
-   packet carries it back, so a loop turn costs O(events), not O(registered sockets). Closing a socket
-   completes its polls (LOCAL_CLOSE / cancelled), which wakes the waiting tasks. */
 typedef LONG (__stdcall *dg_afd_ioctl_fn)(HANDLE, HANDLE, void*, void*, void*, ULONG, void*, ULONG, void*, ULONG);
 typedef struct { HANDLE h; ULONG events; LONG status; } dg_afd_h;
 typedef struct { LARGE_INTEGER timeout; ULONG n; ULONG exclusive; dg_afd_h h[1]; } dg_afd_info;
-typedef struct { OVERLAPPED ov; dg_afd_info info; dg_afd_info out; struct { LONG_PTR a, b; } iosb; dg_chan* c; } dg_afd_wait;
+enum { DG_WAIT_DNS, DG_WAIT_SOCK, DG_WAIT_REARM, DG_WAIT_DEAD };
+typedef struct dg_afd_wait { OVERLAPPED ov; dg_afd_info info; struct { LONG_PTR status, info; } iosb; dg_chan* c; int64_t fd; ULONG mask; int kind; } dg_afd_wait;
 static HANDLE dg_iocp;
 static dg_afd_ioctl_fn dg_afd_ioctl;
-#define DG_AFD_READ (0x1 | 0x8 | 0x10 | 0x20 | 0x80 | 0x100)  /* receive|disconnect|abort|local close|accept|connect fail */
-#define DG_AFD_WRITE (0x4 | 0x8 | 0x10 | 0x20 | 0x100)        /* send|disconnect|abort|local close|connect fail */
+#define DG_AFD_BAD (0x10 | 0x20 | 0x100)              /* abort|local close|connect fail */
+#define DG_AFD_READ (0x1 | 0x8 | 0x80 | DG_AFD_BAD)   /* receive|disconnect|accept */
+#define DG_AFD_WRITE (0x4 | DG_AFD_BAD)               /* send */
 #endif
 static void dg_net_init(void) {
     if (dg_net_up) return;
@@ -3493,6 +3531,31 @@ static int64_t dg_net_resolve(dg_str addr, int64_t* id, dg_str* msg) {
 #ifdef _WIN32
 static void dg_wk_net_init(void) { dg_net_init(); }
 static bool dg_wk_net_post(void) { return PostQueuedCompletionStatus(dg_iocp, 0, 0, NULL) != 0; }
+static void dg_slot_arm(int64_t fd, dg_slot* sl) {
+    ULONG want = (sl->r ? DG_AFD_READ : 0) | (sl->w ? DG_AFD_WRITE : 0);
+    dg_afd_wait* w = sl->poll;
+    if (w) {
+        if ((w->mask & want) == want || w->kind == DG_WAIT_REARM) return;
+        w->kind = DG_WAIT_REARM;
+        CancelIoEx(w->info.h[0].h, (LPOVERLAPPED)&w->iosb);
+        return;
+    }
+    w = (dg_afd_wait*)calloc(1, sizeof *w);
+    if (!w) dg_panic_oom();
+    w->kind = DG_WAIT_SOCK;
+    w->fd = fd;
+    w->mask = want;
+    w->info.timeout.QuadPart = INT64_MAX;
+    w->info.n = 1;
+    w->info.h[0].h = dg_net_base((dg_sock)fd);
+    w->info.h[0].events = want;
+    LONG st = dg_afd_ioctl(w->info.h[0].h, NULL, NULL, &w->ov, &w->iosb, 0x00012024 /* IOCTL_AFD_POLL */,
+                            &w->info, (ULONG)sizeof w->info, &w->info, (ULONG)sizeof w->info);
+    if (st == 0 || st == 0x103 /* PENDING */) { sl->poll = w; return; } /* a packet follows either way */
+    free(w); /* the call failed (e.g. a bad handle): wake now, the task's retry reports the error */
+    dg_slot_wake(&sl->r);
+    dg_slot_wake(&sl->w);
+}
 static void dg_net_poll(int64_t wait_ms) {
     OVERLAPPED_ENTRY e[64];
     dg_fine_timer(wait_ms);
@@ -3502,42 +3565,38 @@ static void dg_net_poll(int64_t wait_ms) {
     for (ULONG i = 0; i < got; i++) { /* any event (even error/hangup) lets the task retry its call */
         dg_afd_wait* w = (dg_afd_wait*)e[i].lpOverlapped;
         if (!w) continue;
-        dg_net_ready(&w->c);
+        if (w->kind == DG_WAIT_DNS) {
+            dg_net_ready(&w->c);
+            dg_nwaiters--;
+        } else if (w->kind != DG_WAIT_DEAD) {
+            dg_slot* sl = &dg_slots[w->fd >> 2];
+            ULONG ev = w->info.h[0].events;
+            if ((LONG)w->iosb.status != 0) ev = w->kind == DG_WAIT_REARM ? 0 : DG_AFD_BAD;
+            sl->poll = NULL;
+            if (ev & DG_AFD_READ) dg_slot_wake(&sl->r);
+            if (ev & DG_AFD_WRITE) dg_slot_wake(&sl->w);
+            if (sl->r || sl->w) dg_slot_arm(w->fd, sl);
+        }
         free(w);
-        dg_nwaiters--;
     }
 }
 static dg_chan* dg_net_arm(int64_t fd, int64_t ev, void** wait) {
     *wait = NULL;
     dg_chan* c = dg_chan_new(8, NULL);
     dg_chan* tx = c;
-    dg_afd_wait* w = fd < 0 ? NULL : (dg_afd_wait*)calloc(1, sizeof *w);
-    if (w) {
-        w->c = tx;
-        w->info.timeout.QuadPart = INT64_MAX;
-        w->info.n = 1;
-        w->info.h[0].h = dg_net_base((dg_sock)fd);
-        w->info.h[0].events = ev ? DG_AFD_WRITE : DG_AFD_READ;
-        LONG st = dg_afd_ioctl(w->info.h[0].h, NULL, NULL, &w->ov, &w->iosb, 0x00012024 /* IOCTL_AFD_POLL */,
-                                &w->info, (ULONG)sizeof w->info, &w->info, (ULONG)sizeof w->info);
-        if (st == 0 || st == 0x103 /* PENDING */) { dg_nwaiters++; *wait = w; return c; } /* a packet follows either way */
-        free(w); /* the call failed (e.g. a bad handle): wake now, the task's retry reports the error */
-    }
-    dg_net_ready(&tx);
+    if (fd < 0 || (fd >> 2) > 0x3fffffff) { dg_net_ready(&tx); return c; }
+    dg_slot_reserve(fd >> 2);
+    dg_slot* sl = &dg_slots[fd >> 2];
+    dg_slot_add(ev ? &sl->w : &sl->r, tx);
+    dg_slot_arm(fd, sl);
     return c;
 }
 static void dg_net_expire(dg_timer* t) {
-    dg_afd_wait* w = (dg_afd_wait*)t->wait;
-    HANDLE h = w->info.h[0].h;
-    if (h) CancelIoEx(h, (LPOVERLAPPED)&w->iosb);
-    dg_drop_tx(&w->c);
+    if (t->wait) { dg_drop_tx(&((dg_afd_wait*)t->wait)->c); return; }
+    dg_slot* sl = &dg_slots[t->fd >> 2];
+    if (!dg_slot_drop(&sl->r, t->c)) dg_slot_drop(&sl->w, t->c);
 }
 #elif defined(__linux__)
-static void dg_slot_wake(dg_chan** c) {
-    if (!*c) return;
-    dg_net_ready(c);
-    dg_nwaiters--;
-}
 static void dg_slot_arm(int fd, dg_slot* sl) { /* (re)arm what is still pending; ONESHOT disarms the whole fd after a hit */
     struct epoll_event e;
     memset(&e, 0, sizeof e);
@@ -3582,26 +3641,15 @@ static dg_chan* dg_net_arm(int64_t fd, int64_t ev, void** wait) {
     dg_chan* tx = c;
     if (fd < 0 || fd > 0x3fffffff) { dg_net_ready(&tx); return c; }
     if (!dg_epoll_up()) { dg_net_ready(&tx); return c; }
-    if (fd >= dg_capslots) {
-        int64_t cap = dg_capslots ? dg_capslots : 64;
-        while (cap <= fd) cap *= 2;
-        dg_slots = (dg_slot*)realloc(dg_slots, (size_t)cap * sizeof(dg_slot)); /* process-lifetime state */
-        if (!dg_slots) dg_panic_oom();
-        memset(dg_slots + dg_capslots, 0, (size_t)(cap - dg_capslots) * sizeof(dg_slot));
-        dg_capslots = cap;
-    }
+    dg_slot_reserve(fd);
     dg_slot* sl = &dg_slots[fd];
-    dg_chan** mine = ev ? &sl->w : &sl->r;
-    dg_slot_wake(mine); /* a previous waiter in this direction retries */
-    *mine = tx;
-    dg_nwaiters++;
+    dg_slot_add(ev ? &sl->w : &sl->r, tx);
     dg_slot_arm((int)fd, sl);
     return c;
 }
 static void dg_net_expire(dg_timer* t) {
     dg_slot* sl = &dg_slots[t->fd];
-    dg_drop_tx(sl->r == t->c ? &sl->r : &sl->w);
-    dg_nwaiters--;
+    if (!dg_slot_drop(&sl->r, t->c)) dg_slot_drop(&sl->w, t->c);
 }
 #else
 static struct pollfd* dg_pfds;
@@ -3903,10 +3951,14 @@ static int64_t dg_net_udp_send(int64_t fd, int64_t id, void* data, dg_str* msg) 
     return 5;
 }
 static void dg_net_abort(int64_t fd) {
+    dg_exec_only();
     if (fd < 0) return;
     shutdown((dg_sock)fd, 2);
 #ifdef _WIN32
-    CancelIoEx(dg_net_base((dg_sock)fd), NULL);
+    if ((fd >> 2) < dg_capslots) {
+        dg_slot_wake(&dg_slots[fd >> 2].r);
+        dg_slot_wake(&dg_slots[fd >> 2].w);
+    }
 #endif
 }
 static void dg_net_finish(int64_t fd) {
@@ -3925,7 +3977,15 @@ static void dg_net_close(int64_t fd) {
         dg_slot_wake(&sl->r);
         dg_slot_wake(&sl->w);
     }
-#elif !defined(_WIN32)
+#elif defined(_WIN32)
+    if ((fd >> 2) < dg_capslots) {
+        dg_slot* sl = &dg_slots[fd >> 2];
+        if (sl->poll) sl->poll->kind = DG_WAIT_DEAD;
+        sl->poll = NULL;
+        dg_slot_wake(&sl->r);
+        dg_slot_wake(&sl->w);
+    }
+#else
     int64_t k = 0; /* tasks waiting on this fd wake up and see the error on retry */
     for (int64_t i = 0; i < dg_nwaiters; i++) {
         if (dg_waiters[i].fd == fd) {
@@ -3934,7 +3994,7 @@ static void dg_net_close(int64_t fd) {
     }
     dg_nwaiters = k;
 #endif
-    dg_sock_close((dg_sock)fd); /* Windows: pending polls complete on their own (LOCAL_CLOSE) */
+    dg_sock_close((dg_sock)fd);
 }
 #endif
 #endif

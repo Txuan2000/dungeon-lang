@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Chuỗi kiểm chứng đầy đủ: chạy mọi công cụ kiểm tra trên máy này; Linux do CI GitHub kiểm, `--linux` để chạy cả Linux qua WSL,
-# rồi gom MỌI thứ "bị bỏ qua / chưa kiểm" thành một danh sách. Chỉ báo xong (exit 0) khi danh sách đó rỗng.
+# Kiểm nhanh trên máy này (mặc định): fmt, clippy, build, run-all, audit chạy song song. Phần còn lại (cargo test, GUI, fuzz, Linux) do CI
+# GitHub kiểm; `--full` chạy cả ở đây, `--linux` thêm Linux qua WSL. Gom MỌI thứ "bị bỏ qua / chưa kiểm" thành một danh sách;
+# chỉ exit 0 khi danh sách đó rỗng.
 # Cần bash >= 4 (mảng kết hợp); macOS cài `brew install bash`.
 #
-#   scripts/verify_all.sh [--quick] [--no-gui] [--linux] [--only a,b] [--skip a,b] [--rounds N] [--list]
+#   scripts/verify_all.sh [--full] [--no-gui] [--linux] [--only a,b] [--skip a,b] [--rounds N] [--list]
 #
-#   --quick     chỉ fmt, clippy, build, cargo-test, run-all (không sanitizer, QEMU, GUI, WSL)
+#   --full      thêm cargo-test, GUI, fuzz trên máy này (khoảng nửa giờ), chạy lần lượt
 #   --no-gui    không chạy phần mở cửa sổ (game raylib); sẽ được báo là CHƯA KIỂM
 #   --linux     trên máy không phải Linux: chạy thêm các stage Linux qua WSL (mặc định không đụng tới WSL)
 #   --only/--skip  chọn/loại stage theo tên (xem --list)
@@ -28,12 +29,12 @@ case "$(uname -s)" in Linux) on_linux=1 ;; *) on_linux=0 ;; esac
 out="${VERIFY_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 
-quick=0; gui=1; rounds=1; linux=0; only=""; skip=""; list=0
+full=0; gui=1; rounds=1; linux=0; only=""; skip=""; list=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --quick) quick=1 ;;
+        --full) full=1 ;;
         --no-gui) gui=0 ;;
-        --linux) linux=1 ;;
+        --linux) linux=1; full=1 ;;
         --only) only="$2"; shift ;;
         --skip) skip="$2"; shift ;;
         --rounds) rounds="$2"; shift ;;
@@ -43,7 +44,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-[ "$on_linux" = 0 ] || linux=1
+[ "$on_linux" = 0 ] || [ "$full" = 0 ] || linux=1
 have_wsl=0
 if [ "$linux" = 1 ] && [ "$on_linux" = 0 ] && [ "$list" = 0 ]; then
     export DG_TEST_WSL=1
@@ -52,17 +53,17 @@ else
     unset DG_TEST_WSL
 fi
 
-# ---- stage table: name | where (host = máy này, linux = Linux: native hoặc WSL) | quick? | command
-names=(); where=(); isq=(); cmds=()
-add() { names+=("$1"); where+=("$2"); isq+=("$3"); cmds+=("$4"); }
+# ---- stage table: name | where (host = máy này, linux = Linux: native hoặc WSL) | nhanh? | command
+names=(); where=(); isfast=(); cmds=()
+add() { names+=("$1"); where+=("$2"); isfast+=("$3"); cmds+=("$4"); }
 
 add fmt          host  1 'cargo fmt --all --check'
 add clippy       host  1 'cargo clippy --workspace --all-targets -- -D warnings'
 add build        host  1 'cargo build -p dg'
-add cargo-test   host  1 'cargo test --workspace --no-fail-fast -- --nocapture'
+add cargo-test   host  0 'cargo test --workspace --no-fail-fast -- --nocapture'
 add run-all      host  1 'bash tests/run_all.sh target/debug/dg'
 add gui          host  0 'DG_TEST_GUI=1 cargo test -p dg --test milestones -- --nocapture'
-add audit        host  0 'cargo audit'
+add audit        host  1 'cargo audit'
 add fuzz         host  0 'DG_FUZZ_ITERS=200000 cargo test --release -p dg-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dg'
 add l-build      linux 0 'cargo build -p dg'
 add l-cargo-test linux 0 'cargo test --workspace --no-fail-fast -- --nocapture'
@@ -75,13 +76,14 @@ add asan         linux 0 'bash scripts/check_asan.sh "$DG"'
 
 # giới hạn cố hữu: không thể kiểm trên máy này; luôn được in ra, không bị che
 inherent=(
-    "macOS (x64/arm64): chưa có máy; raylib macOS cần SDK Cocoa"
-    "Windows arm64 và wasm32-wasi: build được nhưng chưa chạy thật (không có máy/runtime)"
-    "linux-arm64/riscv64 chạy dưới QEMU, chưa chạy trên phần cứng thật"
+    "macOS arm64, Linux arm64, Windows arm64: CI GitHub kiểm trên máy thật (workflow Platforms)"
+    "macOS x64 và wasm32-wasi: build được nhưng chưa chạy thật; linux-riscv64 chạy dưới QEMU; raylib macOS cần SDK Cocoa"
     "Linux (test, QEMU, ASan, TSan): CI GitHub kiểm; chạy tại máy bằng \`--linux\`"
     "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"
 )
+
+[ "$full" = 1 ] || inherent+=("cargo test, cửa sổ raylib, fuzz: CI GitHub kiểm; chạy tại máy bằng \`--full\`")
 
 if [ "$list" = 1 ]; then
     for i in "${!names[@]}"; do printf '%-14s %-6s %s\n' "${names[$i]}" "${where[$i]}" "${cmds[$i]}"; done
@@ -90,11 +92,11 @@ fi
 
 declare -A status note
 in_list() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-wanted() { # name quick where
+wanted() { # name fast where
     [ "$linux" = 1 ] || [ "$3" = host ] || return 1
     [ -z "$only" ] || in_list "$1" "$only" || return 1
     [ -z "$skip" ] || ! in_list "$1" "$skip" || return 1
-    [ "$quick" = 0 ] || [ "$2" = 1 ] || return 1
+    [ "$full" = 1 ] || [ -n "$only" ] || [ "$2" = 1 ] || return 1
     return 0
 }
 
@@ -180,13 +182,27 @@ open_skips() {
 }
 
 pending=()
-for i in "${!names[@]}"; do wanted "${names[$i]}" "${isq[$i]}" "${where[$i]}" && pending+=("$i"); done
+for i in "${!names[@]}"; do wanted "${names[$i]}" "${isfast[$i]}" "${where[$i]}" && pending+=("$i"); done
 [ "${#pending[@]}" -gt 0 ] || { echo "không có stage nào được chọn" >&2; exit 64; }
 
 round=1
 prev=""
 while :; do
     echo "== vòng $round/$rounds: ${#pending[@]} stage =="
+    if [ "$full" = 0 ] && [ "$round" = 1 ]; then
+        rest=()
+        for i in "${pending[@]}"; do if [ "${names[$i]}" = build ]; then run_stage "$i"; else rest+=("$i"); fi; done
+        for i in "${rest[@]}"; do
+            n="${names[$i]}"
+            if [ "${status[build]:-PASS}" = FAIL ] && [ "$n" != fmt ]; then status[$n]=NOTRUN; note[$n]="build hỏng"; continue; fi
+            (run_stage "$i"; printf '%s\n%s\n' "${status[$n]}" "${note[$n]}" >"$out/$n.result") &
+        done
+        wait
+        for i in "${rest[@]}"; do
+            n="${names[$i]}"
+            [ -z "${status[$n]:-}" ] && { IFS= read -r "status[$n]"; IFS= read -r "note[$n]"; } <"$out/$n.result"
+        done
+    else
     for i in "${pending[@]}"; do
         # build phải xong trước các stage dùng target/debug/dg (đã đứng trước trong bảng); nếu build hỏng thì bỏ phần phụ thuộc
         if [ "${names[$i]}" != build ] && [ "${status[build]:-PASS}" = FAIL ] && [ "${where[$i]}" = host ] && [[ "${names[$i]}" =~ ^(run-all|gui)$ ]]; then
@@ -194,6 +210,7 @@ while :; do
         fi
         run_stage "$i"
     done
+    fi
     next=()
     # chạy lại chỉ có ích với FAIL (chập chờn/quá giờ); UNCHECKED/NOTRUN không đổi khi chạy lại
     for i in "${pending[@]}"; do [ "${status[${names[$i]}]}" = FAIL ] && next+=("$i"); done

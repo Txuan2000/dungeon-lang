@@ -1,0 +1,21 @@
+import std.net
+
+fn opened(r: Result[net.Stream, net.Error]) -> str:
+    match r:
+        Ok(s) =>
+            s.close()
+            return "đã nhận"
+        Err(e) => return e.text()
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Ok(l) =>
+            let a = l.accept_timeout(5000)
+            let b = l.accept_timeout(5000)
+            print(opened(await net.connect(l.local_addr())))
+            print(opened(await net.connect(l.local_addr())))
+            print(opened(await a))
+            print(opened(await b))
+            print(opened(await l.accept_timeout(20)))
+            l.close()
+        Err(e) => print(e.text())

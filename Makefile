@@ -1,4 +1,4 @@
-.PHONY: build test lint fmt verify verify-quick clean distclean clean-wsl distclean-wsl
+.PHONY: build test lint fmt verify verify-full clean distclean clean-wsl distclean-wsl
 
 build:
 	cargo build -p dg
@@ -14,12 +14,12 @@ lint:
 fmt:
 	cargo fmt --all
 
-# every check on this machine (Linux runs on GitHub CI; scripts/verify_all.sh --linux adds WSL), then the list of what is still unchecked (exit 0 only when it is empty)
+# fast check on this machine (about a minute); GitHub CI runs the full set, `verify-full` runs it here
 verify:
 	bash scripts/verify_all.sh
 
-verify-quick:
-	bash scripts/verify_all.sh --quick
+verify-full:
+	bash scripts/verify_all.sh --full
 
 CRATES := dg dg-ast dg-cbind dg-cgen dg-clif dg-fmt dg-front dg-ir dg-jsgen dg-link dg-llvm dg-opt dg-parse
 

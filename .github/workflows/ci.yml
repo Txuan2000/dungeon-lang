@@ -52,6 +52,13 @@ jobs:
       - run: cargo test --workspace
       - shell: bash
         run: bash tests/run_all.sh target/debug/dg
+      - name: Raylib game in a virtual display
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1 libgl1-mesa-dri libx11-6 libxcursor1 libxi6 libxinerama1 libxrandr2
+          DG_TEST_GUI=1 xvfb-run -a -s '-screen 0 1280x720x24' cargo test -p dg --test milestones -- --nocapture | tee gui.log
+          ! grep -q '^SKIP raylib' gui.log
 
   # Windows is ~3x slower per test, so its suite runs as parallel parts. Each part is a catch-all for its
   # group (new test files land in a part automatically); together they cover the whole workspace.

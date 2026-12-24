@@ -48,6 +48,7 @@ work="$(mktemp -d)" # per-case logs, status files and build outputs
 tmp_root="${TMPDIR:-/tmp}"
 case "$work" in /tmp/?*|"${tmp_root%/}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
 seq_no=0
+running=0
 
 # Warm-up, serial and without the per-case time limit: on a fresh machine the first build downloads zig and
 # builds its libc/compiler_rt caches; inside the parallel 60-second cases that timed out (Windows CI).
@@ -66,25 +67,37 @@ warn() { echo "WARN $*"; echo W >>"$ST"; }
 spawn() {
     seq_no=$((seq_no + 1))
     local f
-    f="$(printf '%s/%06d' "$work" "$seq_no")"
-    while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do
-        wait -n 2>/dev/null || sleep 0.05
-    done
+    printf -v f '%s/%06d' "$work" "$seq_no"
+    if [ "$running" -ge "$jobs_max" ]; then
+        wait -n
+        running=$((running - 1))
+    fi
     (ST="$f.st" CASE="$f" "$@") >"$f.log" 2>&1 &
+    running=$((running + 1))
 }
 
 t_run() {
-    local file="$1" out="${1%.dg}.out"
-    run_dg run "$file" >"$CASE.o" 2>"$CASE.e"
-    local status=$?
+    local file="$1" with_release="$2" status
+    tr -d '\r' <"${file%.dg}.out" >"$CASE.expected" # a CRLF checkout of the .out file must not fail the test
+    run_dg build "$file" -o "$CASE-dbg$exe" >"$CASE.e" 2>&1 && "$CASE-dbg$exe" >"$CASE.o" 2>"$CASE.e"
+    status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.actual"
-    tr -d '\r' <"$out" >"$CASE.expected" # a CRLF checkout of the .out file must not fail the test
     if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$CASE.expected"; then
         pass "$file"
     else
         fail "$file (exit $status)"
         diff -u "$CASE.expected" "$CASE.actual" | head -n 20
         tr -d '\r' <"$CASE.e" | sed -n '1,20p'
+    fi
+    [ "$with_release" = 1 ] || return
+    run_dg build "$file" --release -o "$CASE-rel$exe" >"$CASE.re" 2>&1 && "$CASE-rel$exe" >"$CASE.ro" 2>"$CASE.re"
+    status=$?
+    if [ "$status" -eq 0 ] && cmp -s "$CASE.o" "$CASE.ro" && cmp -s "$CASE.e" "$CASE.re"; then
+        pass "release==debug $file"
+    else
+        fail "release!=debug $file (exit $status)"
+        diff -u "$CASE.o" "$CASE.ro" | head -n 20
+        diff -u "$CASE.e" "$CASE.re" | head -n 20
     fi
 }
 
@@ -118,17 +131,18 @@ t_panic() {
 }
 
 t_fail() {
-    local file="$1" expected_line hint
-    expected_line="$(sed -n '1s/^# expect-error-line: //p' "$file")"
-    hint="$(sed -n '2s/^# hint: //p' "$file")"
-    run_dg check "$file" >"$CASE.o" 2>&1
+    local file="$1" first second expected_line="" hint="" output
+    { IFS= read -r first; IFS= read -r second; } <"$file"
+    [[ "$first" == "# expect-error-line: "* ]] && expected_line="${first#\# expect-error-line: }"
+    [[ "$second" == "# hint: "* ]] && hint="${second#\# hint: }"
+    expected_line="${expected_line%$'\r'}" hint="${hint%$'\r'}"
+    output="$(run_dg check "$file" 2>&1)"
     local status=$?
-    tr -d '\r' <"$CASE.o" >"$CASE.out"
     local location="--> $file:$expected_line:"
-    if [ "$status" -eq 0 ] || [ -z "$expected_line" ] || ! grep -Fq -- "$location" "$CASE.out"; then
+    if [ "$status" -eq 0 ] || [ -z "$expected_line" ] || [[ "$output" != *"$location"* ]]; then
         fail "$file (exit $status)"
-        sed -n '1,20p' "$CASE.out"
-    elif [ -n "$hint" ] && ! grep -Fq -- "$hint" "$CASE.out"; then
+        head -n 20 <<<"$output"
+    elif [ -n "$hint" ] && [[ "$output" != *"$hint"* ]]; then
         warn "$file (exit $status; location matched, hint absent)"
     else
         pass "$file"
@@ -219,28 +233,6 @@ t_js() {
     fi
 }
 
-# --release (dg-opt) must print exactly what the debug build prints.
-t_release() {
-    local file="$1"
-    : >"$CASE.dbg"
-    : >"$CASE.rel"
-    # both sides run the built program (not `dg run`, whose own stderr notes are not program output)
-    if run_dg build "$file" -o "$CASE-dbg$exe" >/dev/null 2>&1; then
-        "$CASE-dbg$exe" 2>&1 | tr -d '\r' >"$CASE.dbg"
-    fi
-    if run_dg build "$file" --release -o "$CASE-rel$exe" >/dev/null 2>&1; then
-        "$CASE-rel$exe" 2>&1 | tr -d '\r' >"$CASE.rel"
-    fi
-    if cmp -s "$CASE.dbg" "$CASE.rel"; then
-        echo "PASS release==debug $file"
-        echo P >>"$ST"
-    else
-        echo "FAIL release!=debug $file"
-        echo F >>"$ST"
-        diff -u "$CASE.dbg" "$CASE.rel" | head -n 20
-    fi
-}
-
 # tests/stdin: `X.in` is piped in (never the terminal); stdout must equal `X.out` on C, js and --release.
 t_stdin() {
     local file="$1" mode="$2" input="${1%.dg}.in"
@@ -260,9 +252,13 @@ t_stdin() {
     fi
 }
 
-for file in examples/02_fizzbuzz.dg tests/run/*.dg; do
-    [ -e "$file" ] && matches_filter "$file" && spawn t_run "$file"
-done
+# --release (dg-opt) must print exactly what the debug build prints
+while IFS= read -r file; do
+    matches_filter "$file" && spawn t_run "$file" 1
+done < <(grep -L '^import c ' examples/02_fizzbuzz.dg tests/run/*.dg)
+while IFS= read -r file; do
+    matches_filter "$file" && spawn t_run "$file" 0
+done < <(grep -l '^import c ' tests/run/*.dg)
 for project in tests/ffi/*/; do
     [ -d "$project" ] && matches_filter "$project" && spawn t_ffi "$project"
 done
@@ -288,20 +284,12 @@ elif [ -z "$pybin" ]; then
 fi
 
 if command -v node >/dev/null; then
-    for file in examples/02_fizzbuzz.dg tests/run/*.dg; do
-        matches_filter "$file" || continue
-        grep -Eq '^import (c |std\.thread)' "$file" && continue
-        spawn t_js "$file"
-    done
+    while IFS= read -r file; do
+        matches_filter "$file" && spawn t_js "$file"
+    done < <(grep -LE '^import (c |std\.thread)' examples/02_fizzbuzz.dg tests/run/*.dg)
 else
     spawn echo "SKIP --target js (node not found)"
 fi
-
-for file in examples/02_fizzbuzz.dg tests/run/*.dg; do
-    matches_filter "$file" || continue
-    grep -q '^import c ' "$file" && continue
-    spawn t_release "$file"
-done
 
 for file in tests/stdin/*.dg; do
     [ -e "$file" ] && matches_filter "$file" || continue
@@ -313,18 +301,8 @@ done
 
 wait
 
-pass_count=0
-warn_count=0
-fail_count=0
-for log in "$work"/*.log; do
-    [ -e "$log" ] || continue
-    cat "$log"
-    st="${log%.log}.st"
-    [ -f "$st" ] || continue
-    pass_count=$((pass_count + $(grep -c P "$st")))
-    warn_count=$((warn_count + $(grep -c W "$st")))
-    fail_count=$((fail_count + $(grep -c F "$st")))
-done
+cat "$work"/*.log
+read -r pass_count warn_count fail_count < <(cat /dev/null "$work"/*.st | awk '{n[$1]++} END {print n["P"]+0, n["W"]+0, n["F"]+0}')
 rm -rf "$work"
 
 echo "SUMMARY pass=$pass_count warn=$warn_count fail=$fail_count"
