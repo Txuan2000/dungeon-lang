@@ -195,7 +195,7 @@ async fn stopped():
     print("stopping")
 
 fn main_run(mark: str):
-    let script = "trap 'echo x > \"$0.caught\"; exit 3' INT HUP; echo x > \"$0.ready\"; while :; do sleep 0.1; done"
+    let script = "exec 2>/dev/null; trap 'echo x > \"$0.caught\"; exit 3' INT HUP; echo x > \"$0.ready\"; while :; do sleep 0.1; done"
     match process.run_timeout("sh", ["-c", script, mark], 20000):
         Ok(o) => print(o.code)
         Err(_) => print("error")
