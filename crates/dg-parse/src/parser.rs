@@ -1424,13 +1424,16 @@ impl<'a> Parser<'a> {
                     Ok((k, p.expr()?))
                 })?)
             }
-            Tok::Kw("fn") => {
-                self.bump();
+            Tok::Kw("fn") | Tok::Kw("async") => {
+                let is_async = self.eat("async");
+                self.expect("fn")?;
                 self.expect("(")?;
                 let params = self.comma(")", |p| p.param(false))?;
-                if self.eat("->") {
-                    self.ty()?; // shortcut: lambda return type is parsed but dropped (AST has no slot)
-                }
+                let ret = if self.eat("->") {
+                    Some(self.ty()?)
+                } else {
+                    None
+                };
                 self.expect(":")?;
                 let body = if matches!(self.tok(), Tok::Newline) {
                     self.block()?
@@ -1443,7 +1446,12 @@ impl<'a> Parser<'a> {
                         stmts: vec![s],
                     }
                 };
-                ExprKind::Lambda { params, body }
+                ExprKind::Lambda {
+                    is_async,
+                    params,
+                    ret,
+                    body,
+                }
             }
             _ => return Err(self.unexpected("biểu thức")),
         };

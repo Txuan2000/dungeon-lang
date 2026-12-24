@@ -1,0 +1,31 @@
+import std.gzip
+import std.random
+import std.ws
+
+fn main():
+    for o in ["", "permessage-deflate", "permessage-deflate; client_max_window_bits", "permessage-deflate; server_max_window_bits=10, permessage-deflate", "permessage-deflate; server_max_window_bits=10", "x-webkit-deflate-frame"]:
+        print(ws.accept_deflate(o), ws.granted_deflate(o))
+    print(ws.granted_deflate("permessage-deflate; server_no_context_takeover; server_max_window_bits=12"))
+    let hello: list[u8] = [0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00]
+    let final: list[u8] = [0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x00]
+    let stored: list[u8] = [0x00, 0x05, 0x00, 0xfa, 0xff, 0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x00]
+    let two: list[u8] = [0xf2, 0x48, 0x05, 0x00, 0x00, 0x00, 0xff, 0xff, 0xca, 0xc9, 0xc9, 0x07, 0x00]
+    for m in [hello, final, stored, two]:
+        match gzip.unpack_message(m, 100):
+            Ok(b) => print(b)
+            Err(e) => print(e.text())
+    var good = true
+    for n in range(600):
+        var data: list[u8] = []
+        for i in range(n * 7):
+            data.push((i * i % (1 + n % 256)).to_u8())
+        let want = data
+        match gzip.unpack_message(gzip.pack_message(data), n * 7):
+            Ok(b) => good = good and b == want
+            Err(_) => good = false
+        if n > 0:
+            good = good and gzip.unpack_message(gzip.pack_message(data), n * 7 - 1).is_err()
+        match gzip.unpack_message(random.secure_bytes(n), 1000):
+            Ok(_) => pass
+            Err(_) => pass
+    print(good)

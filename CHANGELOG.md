@@ -26,6 +26,9 @@
 - Script build: khi script xong, quá giờ hoặc `dg` bị Ctrl+C, mọi tiến trình nó tạo ra đều bị dừng; giới hạn bộ nhớ có cả trên macOS.
 - `process.run_timeout` trên Linux/macOS: Ctrl+C ở terminal tới được tiến trình con.
 - File tĩnh của `std.http` trả lời `Range` (một đoạn) và `If-Range`; `If-None-Match` nhận danh sách và thẻ yếu.
+- Lambda bất đồng bộ: `async fn(x): ...`, dùng `await` và `?` trong thân. Kiểu trả về ghi trên lambda (`fn(x) -> str: ..`) nay được kiểm, trước đây bị bỏ qua.
+- `http.stream(..)`: response gửi dần (dữ liệu lớn, sự kiện từ máy chủ).
+- Nén thông điệp WebSocket (`ws.Options.compress`, tắt sẵn).
 - `fetch.websocket(..)`: WebSocket phía khách (`ws://`, `wss://`); subprotocol cho cả hai phía (`Options.protocols`, `Socket.protocol`).
 - `std.gzip`: `pack`, `unpack` (có trần kích thước), `crc32`. Server nén response chữ bằng `app.after(http.gzip)`; `std.fetch` tự nhận và giải nén gzip.
 - Backtrace theo được qua `await` (`đợi bởi ...`), thread và `task.blocking` (`tạo từ ...`).

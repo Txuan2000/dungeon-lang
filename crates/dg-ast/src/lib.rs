@@ -554,10 +554,11 @@ pub enum ExprKind {
     Tuple(Vec<Expr>),        // (a, b); `()` = unit value
     List(Vec<Expr>),         // [a, b]
     Dict(Vec<(Expr, Expr)>), // {k: v, ...}; `{}` = empty dict
-    /// `fn(x): expr` / `fn(s):` + block. Parsed, but dg-front reports "chưa hỗ trợ".
     Lambda {
+        is_async: bool,
         params: Vec<Param>,
+        ret: Option<TypeExpr>,
         body: Block,
     },
-    Await(Box<Expr>), // parsed, dg-front reports "chưa hỗ trợ"
+    Await(Box<Expr>),
 }

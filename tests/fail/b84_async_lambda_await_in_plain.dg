@@ -1,0 +1,12 @@
+# expect-error-line: 10
+# hint: hoặc viết lambda là `async fn(..): ...`
+import std.task
+
+async fn work() -> int:
+    return 1
+
+async fn main():
+    let f = async fn():
+        let g = fn(): await work()
+        return g()
+    print(await f())

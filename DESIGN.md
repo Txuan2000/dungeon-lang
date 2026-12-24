@@ -1400,7 +1400,16 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Phía khách**: `fetch.websocket(r, opt, run)` mở, chạy `run` rồi luôn đóng êm và đóng fd (cùng `finish` với máy chủ), nên không có tay cầm nào phải nhớ đóng.
   Khách che mọi khung bằng 4 byte từ `random.secure_bytes` và từ chối khung có mặt nạ; bắt tay sai khóa, phần mở rộng hay subprotocol không xin → `Err`.
 - **Subprotocol**: `Options.protocols`; máy chủ chọn cái đầu tiên trong danh sách của khách mà mình có, kết quả ở `Socket.protocol`.
-- **Giới hạn**: chưa có `permessage-deflate`.
+- **Nén (`permessage-deflate`, RFC 7692)**: `Options.compress`, tắt sẵn. Mỗi thông điệp nén độc lập (`server_no_context_takeover`, `client_no_context_takeover`) nên
+  không giữ cửa sổ 32 KiB cho từng kết nối. Thông điệp dưới 256 byte hoặc không nhỏ đi thì gửi nguyên. Giải nén dừng ở `max_message` byte (bom nén → 1009), dữ liệu
+  hỏng → 1007; bit RSV1 khi chưa thỏa thuận, trên khung điều khiển hay mảnh tiếp theo → 1002. Đề nghị giới hạn cửa sổ của máy chủ bị bỏ qua.
+  Test: `b83_ws_deflate` (ví dụ của RFC, 600 độ dài, dữ liệu ngẫu nhiên), `ws_node.rs` (client Node có nén).
+
+### Response gửi dần: `http.stream`
+- `run` nhận `Writer`; mỗi `write` đợi hệ điều hành nhận hết nên khách đọc chậm không làm phình bộ nhớ. HTTP/1.1 dùng `Transfer-Encoding: chunked`, HTTP/1.0 kết
+  thúc bằng đóng kết nối, `HEAD` không chạy `run`. `abort()` hay ghi lỗi thì ngắt kết nối thay vì gửi mảnh kết thúc, nên khách thấy body bị thiếu.
+- `Writer` giữ lại sau khi `run` xong chỉ trả `false`, không chen được byte nào vào response sau. Hai task cùng ghi thì panic. Ngoài `unsafe:` không có đường gây UB:
+  `Writer` chỉ gồm tay cầm socket của `std.net` và ô `Rc`. Test: `b85_http_stream`.
 - Test: `tests/run/a62_ws_frames`, `a62_ws_server` (mọi backend), `crates/dg/tests/ws_node.rs` (client WebSocket của Node), `net_tls.rs` (WSS).
 
 ### Đồng hồ của vòng lặp
@@ -1428,13 +1437,22 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `signal`, `raise`). Ngoài `unsafe:` không có đường gây UB: không mã Dungeon nào chạy trong handler.
 - `dg run` không chết vì Ctrl+C mà đợi chương trình con. `http.serve` tự đợi tín hiệu, gọi `Server.drain(10000)` rồi trả `Closed`.
 
+### Lambda `async fn`
+- `async fn(x): ...` là closure trả về `task.Task[T]`; `await` và `?` dùng được trong thân, kiểu trả về ghi được (`async fn(s: str) -> Result[int, str]: ...`).
+- Front-end sinh hai hàm: thân bất đồng bộ (hàm `async` thường, sở hữu bản sao của mọi biến bắt và tham số) và closure chép các giá trị đó rồi khởi động thân. Không có
+  IR mới, nên mọi backend chạy như nhau. Mỗi lần gọi là một task riêng với bản sao riêng.
+- **Ngoài `unsafe:` có gây UB được không? Không.** Task không giữ con trỏ nào tới người gọi: tham chiếu (`ref struct`, `-> ref`), `fn` mượn, `task.Group`, handle của thread
+  đều bị chặn cả ở biến bắt lẫn tham số, kể cả khi lambda là đối số trực tiếp. Không thành `+ Send`, không đưa vào `s.spawn` được; đường vòng còn lại bị executor
+  chặn bằng panic. Test: `tests/run/b84_async_lambda`, `tests/fail/b84_*`.
+- Kiểu trả về ghi trên lambda thường trước đây bị bỏ qua; nay được kiểm.
+
 ### `()` trong container
 - `()` nằm trong ô nhớ (phần tử list/kênh/`Rc`, field, biến) hạ thành `u8` 0 (`slot_ty`), giống future trả `()`; kết quả hàm vẫn là `Unit`.
 
 ### Giới hạn / nợ
 - Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
   nhóm của nó) và task rời rạc không thuộc nhóm không được dọn khung; không epoll/kqueue/IOCP, không DNS
-  bất đồng bộ; không async closure; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
+  bất đồng bộ; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
 - Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`

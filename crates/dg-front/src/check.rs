@@ -103,6 +103,7 @@ pub struct LambdaInfo {
     pub captures: Vec<(VarId, Span)>,
     pub ret: Ty,
     pub inout: bool,
+    pub is_async: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -215,6 +216,16 @@ enum P {
     Error,
 }
 
+fn async_off_thread(span: Span) -> Diag {
+    Diag::error(span, "`async fn` không chạy trên thread khác được")
+        .help("executor chỉ chạy trên thread của `main`; dùng lambda thường và gửi kết quả qua `thread.channel`")
+}
+
+fn ref_in_closure(span: Span) -> Diag {
+    Diag::error(span, "closure được lưu lại không bắt được tham chiếu (`ref struct` hoặc kết quả `-> ref`)")
+        .help("tham chiếu chỉ sống ngắn hơn chủ của nó; truyền lambda trực tiếp làm đối số, hoặc copy giá trị ra trước khi bắt")
+}
+
 /// A lambda body being checked: variables with id < `watermark` are captured from outside.
 struct LamCx {
     watermark: VarId,
@@ -223,6 +234,7 @@ struct LamCx {
     /// the body of `task.group(..)`: runs on the executor thread, so it may call `async fn`s
     async_ok: bool,
     returns_task: bool,
+    is_async: bool,
 }
 
 struct LoopCx {
@@ -863,7 +875,7 @@ impl<'g> Cx<'g> {
     }
     /// Like `expr`, but a list literal is an `array[T, N]` when that is the expected type.
     fn expr_want(&mut self, e: &'g Expr, want: &Ty) -> Ty {
-        if let (ExprKind::Lambda { params, body }, Ty::Clo(.., send)) =
+        if let (ExprKind::Lambda { params, body, .. }, Ty::Clo(.., send)) =
             (&e.kind, self.inf.shallow(want))
         {
             self.spans.insert(e.id, e.span);
@@ -2208,7 +2220,7 @@ impl<'g> Cx<'g> {
                 self.dicts.push((k.clone(), e.span));
                 Ty::Dict(Box::new(k), Box::new(v))
             }
-            ExprKind::Lambda { params, body } => {
+            ExprKind::Lambda { params, body, .. } => {
                 let want = self.inf.fresh(VarKind::Any);
                 self.lambda(e, params, body, &want, true)
             }
@@ -2216,7 +2228,7 @@ impl<'g> Cx<'g> {
                 if !self.in_async() {
                     self.err(
                         Diag::error(e.span, "`await` chỉ dùng được trong thân `async fn`")
-                            .help("khai báo hàm chứa nó là `async fn`; lambda truyền cho `task.group` là hàm thường, không `await` được"),
+                            .help("khai báo hàm chứa nó là `async fn`, hoặc viết lambda là `async fn(..): ...`; lambda truyền cho `task.group` là hàm thường, không `await` được"),
                     );
                 }
                 self.await_direct = Some(inner.id);
@@ -3220,7 +3232,7 @@ impl<'g> Cx<'g> {
 
     /// Argument for a parameter of type `fn(..)` (`want`): a lambda, or a `fn` value passed on.
     fn fn_arg(&mut self, a: &'g Expr, want: &Ty) -> Ty {
-        if let ExprKind::Lambda { params, body } = &a.kind {
+        if let ExprKind::Lambda { params, body, .. } = &a.kind {
             self.spans.insert(a.id, a.span);
             let t = self.lambda(a, params, body, want, false);
             self.t.expr_ty.insert(a.id, t.clone());
@@ -3314,7 +3326,28 @@ impl<'g> Cx<'g> {
             pvars.push(v);
         }
         let ret = *ret;
-        let saved_ret = std::mem::replace(&mut self.t.ret, ret.clone());
+        let ExprKind::Lambda {
+            is_async,
+            ret: declared,
+            ..
+        } = &e.kind
+        else {
+            unreachable!("only a lambda gets here")
+        };
+        let is_async = *is_async;
+        let body_ret = if is_async {
+            self.async_lambda_result(e, &ret, &pvars, send)
+        } else {
+            ret.clone()
+        };
+        if let Some(te) = declared {
+            let at = self
+                .g
+                .resolve_ty(te, self.module, &self.gen_names, &mut self.diags)
+                .subst(&self.targs);
+            self.unify_at(te.span(), &body_ret, &at);
+        }
+        let saved_ret = std::mem::replace(&mut self.t.ret, body_ret.clone());
         let saved_loops = std::mem::take(&mut self.loops);
         let saved = self.state();
         let async_ok = std::mem::take(&mut self.next_lambda_async);
@@ -3326,31 +3359,27 @@ impl<'g> Cx<'g> {
             captures: vec![],
             async_ok,
             returns_task,
+            is_async,
         });
         // `fn(x): expr` returns expr; the block form returns only with `return`
         let expr_form = body.stmts.len() == 1 && body.stmts[0].span == body.span;
         self.block(body, expr_form);
-        if self.reachable && !expr_form && !self.inf.unify(&ret, &Ty::Unit) {
+        if self.reachable && !expr_form && !self.inf.unify(&body_ret, &Ty::Unit) {
             let m = format!(
                 "lambda có thể kết thúc mà không trả về `{}`",
-                self.name(&ret)
+                self.name(&body_ret)
             );
             self.err(Diag::error(e.span, m).help("thêm `return ...` ở cuối thân lambda"));
         }
         let lc = self.lambdas.pop().unwrap();
         self.ret_direct = saved_direct;
-        if heap {
-            // an escaping closure copies its captures: a borrowed `fn` view cannot be copied
+        if heap || is_async {
             for (v, span) in &lc.captures {
                 self.stored_captures
                     .push((self.t.vars[*v].ty.clone(), *span));
                 // S1: a `ref struct` or a `-> ref` result is a borrow; the closure may outlive its owner
-                if self.ref_bound.contains(v) || holds_ref(self.g, &self.t.vars[*v].ty, &mut vec![])
-                {
-                    self.err(
-                        Diag::error(*span, "closure được lưu lại không bắt được tham chiếu (`ref struct` hoặc kết quả `-> ref`)")
-                            .help("tham chiếu chỉ sống ngắn hơn chủ của nó; truyền lambda trực tiếp làm đối số, hoặc copy giá trị ra trước khi bắt"),
-                    );
+                if self.ref_bound.contains(v) {
+                    self.err(ref_in_closure(*span));
                 }
                 if matches!(self.inf.shallow(&self.t.vars[*v].ty), Ty::Fn(..)) {
                     self.err(
@@ -3374,6 +3403,7 @@ impl<'g> Cx<'g> {
                 captures: lc.captures,
                 ret: ret.clone(),
                 inout: inout_lam,
+                is_async,
             },
         );
         if heap {
@@ -3381,6 +3411,35 @@ impl<'g> Cx<'g> {
         } else {
             Ty::Fn(ps, Box::new(ret))
         }
+    }
+
+    fn async_lambda_result(&mut self, e: &Expr, ret: &Ty, params: &[VarId], send: bool) -> Ty {
+        if send {
+            self.err(async_off_thread(e.span));
+        }
+        for &v in params {
+            let (ty, span) = (self.t.vars[v].ty.clone(), self.t.vars[v].span);
+            if matches!(self.inf.shallow(&ty), Ty::Fn(..)) {
+                self.err(
+                    Diag::error(span, "tham số của lambda `async fn` không nhận được `fn` mượn")
+                        .help("closure mượn không sống qua điểm `await`; bắt một closure được giữ lại (`owned fn(..)`)"),
+                );
+            }
+            self.stored_captures.push((ty, span));
+        }
+        let value = self.inf.fresh(VarKind::Any);
+        if !self.inf.unify(ret, &Ty::Task(Box::new(value.clone()))) {
+            let m = format!(
+                "`async fn` trả về `task.Task[..]`, nhưng chỗ này cần hàm trả về `{}`",
+                self.name(ret)
+            );
+            self.err(
+                Diag::error(e.span, m)
+                    .help("bỏ `async`, hoặc truyền cho tham số có kiểu `fn(..) -> task.Task[T]`"),
+            );
+            return Ty::Err;
+        }
+        value
     }
 
     /// `f(a, b)` where `f` is a variable of type `fn(A, B) -> R`.
@@ -3509,7 +3568,11 @@ impl<'g> Cx<'g> {
     /// body and the `task.group` lambdas inside it run on the executor thread; any other lambda could be handed
     /// to `thread.scope`, and the executor is not thread-safe (DESIGN.md "async/await", thread safety).
     fn exec_ok(&self) -> bool {
-        self.g.fns[self.f].decl.is_async && self.lambdas.iter().all(|l| l.async_ok)
+        let inner = self.lambdas.iter().rposition(|l| l.is_async).map(|i| i + 1);
+        (inner.is_some() || self.g.fns[self.f].decl.is_async)
+            && self.lambdas[inner.unwrap_or(0)..]
+                .iter()
+                .all(|l| l.async_ok)
     }
 
     fn starts_task(&mut self, e: &Expr, f: &FnDecl) {
@@ -3534,7 +3597,9 @@ impl<'g> Cx<'g> {
 
     /// Is the code being checked inside an `async fn` body (not in a lambda inside it)?
     fn in_async(&self) -> bool {
-        self.g.fns[self.f].decl.is_async && self.lambdas.is_empty()
+        self.lambdas
+            .last()
+            .map_or(self.g.fns[self.f].decl.is_async, |l| l.is_async)
     }
 
     /// `task.x` with `task` the std module (or its alias).
@@ -3805,6 +3870,9 @@ impl<'g> Cx<'g> {
 
     /// `s.spawn(f)`: S5 (`Send`) and "borrowed variables outlive the scope" checks.
     fn spawn_checks(&mut self, e: &Expr, recv: &Expr, f: &Expr, ret: &Ty) {
+        if matches!(f.kind, ExprKind::Lambda { is_async: true, .. }) {
+            self.err(async_off_thread(f.span));
+        }
         // variables declared in the body that received `s` die before the scope joins
         let mark = self
             .var_of(recv)
@@ -5729,6 +5797,8 @@ impl<'g> Cx<'g> {
                     Diag::error(span, format!("closure được lưu lại không bắt được `{tn}`: handle này chỉ sống trong thân `thread.scope`/`task.group`"))
                         .help("bắt kết quả của `.join()` thay cho handle, hoặc truyền lambda trực tiếp làm đối số"),
                 );
+            } else if holds_ref(g, &t, &mut vec![]) {
+                self.err(ref_in_closure(span));
             }
         }
         for (t, span) in std::mem::take(&mut self.rcs) {

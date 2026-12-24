@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: owned fn(..)
+import std.task
+
+fn hand(f: fn(int) -> int):
+    let g = async fn(x: int): f(x)
+
+fn main():
+    hand(fn(x): x)

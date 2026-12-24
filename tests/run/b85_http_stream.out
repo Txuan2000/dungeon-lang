@@ -1,0 +1,68 @@
+== nối tiếp trên một kết nối
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Transfer-Encoding: chunked
+Connection: keep-alive
+
+9
+data: 0
+
+
+9
+data: 1
+
+
+9
+data: 2
+
+
+0
+
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Content-Length: 8
+Connection: close
+
+sau đó|hết
+== HTTP/1.0
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Connection: close
+
+data: 0
+
+data: 1
+
+data: 2
+
+|hết
+== HEAD
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Transfer-Encoding: chunked
+Connection: close
+
+|hết
+ghi sau khi bỏ: false
+== bỏ dở
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Transfer-Encoding: chunked
+Connection: keep-alive
+
+11
+mới một nửa
+|hết
+== header xấu
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/plain; charset=utf-8
+Content-Length: 26
+Connection: close
+
+500 Internal Server Error
+|hết
+lớn: true
+ghi sau khi bỏ: false
+khách thấy bị cắt: kết nối đã đóng
+ghi muộn: false
+ghi muộn: false

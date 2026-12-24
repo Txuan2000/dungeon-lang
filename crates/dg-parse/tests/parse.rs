@@ -119,7 +119,7 @@ fn example_shapes() {
     let ExprKind::Call { args, .. } = &e.kind else {
         panic!()
     };
-    let ExprKind::Lambda { params, body } = &args[0].value.kind else {
+    let ExprKind::Lambda { params, body, .. } = &args[0].value.kind else {
         panic!()
     };
     assert_eq!(params[0].name, "s");

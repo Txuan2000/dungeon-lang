@@ -42,6 +42,65 @@ struct Response:
     status: int
     headers: list[(str, str)]
     body: list[u8]
+    ## Có thì body được gửi dần bởi hàm này thay cho `body`; xem `http.stream`.
+    stream: Option[fn(Writer) -> task.Task[()]]
+
+## Nơi ghi body của `http.stream`.
+struct Writer:
+    ## @internal
+    io: ws.Wire
+    ## @internal
+    ms: int
+    ## @internal
+    chunked: bool
+    ## @internal
+    open: Rc[bool]
+    ## @internal
+    busy: Rc[bool]
+
+impl Writer:
+    ## Gửi thêm chữ và đợi tới khi hệ điều hành nhận hết, nên khách đọc chậm không làm phình bộ nhớ. `false`: khách đã ngắt, nên dừng lại.
+    fn write(self, s: str) -> task.Task[bool]:
+        return put_part(self, bin.from_text(s))
+
+    ## Như `write`, cho dữ liệu nhị phân.
+    fn write_bytes(self, data: list[u8]) -> task.Task[bool]:
+        return put_part(self, data)
+
+    ## Bỏ dở: ngắt kết nối thay vì kết thúc bình thường, để khách biết body bị thiếu.
+    fn abort(self):
+        self.open.set(false)
+
+## @internal
+async fn put_part(w: Writer, data: list[u8]) -> bool:
+    if w.busy.get():
+        panic("http: hai task cùng ghi một body")
+    if not w.open.get() or data.is_empty():
+        return w.open.get()
+    w.busy.set(true)
+    var out = data
+    if w.chunked:
+        out = bin.from_text(f"{data.len():x}\r\n")
+        out.extend(data)
+        out.extend([13, 10])
+    match await w.io.write(out, w.ms):
+        Ok(_) => pass
+        Err(_) => w.open.set(false)
+    w.busy.set(false)
+    return w.open.get()
+
+## @internal
+async fn send_stream(w: Writer, run: owned fn(Writer) -> task.Task[()]) -> bool:
+    let mine = w
+    await run(mine)
+    while w.busy.get():
+        await task.sleep_ms(1)
+    let ok = w.open.replace(false)
+    if not ok or not w.chunked:
+        return ok
+    match await w.io.write(bin.from_text("0\r\n\r\n"), w.ms):
+        Ok(_) => return true
+        Err(_) => return false
 
 ## Quyết định của middleware chạy trước handler.
 enum Step:
@@ -255,9 +314,13 @@ fn upgrade(r: Request, minor: int, opt: ws.Options) -> Response:
             if not ws.is_allowed(opt, origin, lookup_or(r.headers, "host", "")):
                 return status_page(403)
         None => pass
-    let res = Response(status=101, headers=[("Upgrade", "websocket"), ("Sec-WebSocket-Accept", ws.accept_key(key))], body=[])
+    var res = Response(status=101, headers=[("Upgrade", "websocket"), ("Sec-WebSocket-Accept", ws.accept_key(key))], body=[], stream=None)
     let protocol = ws.pick_protocol(lookup_or(r.headers, "sec-websocket-protocol", ""), opt.protocols)
-    return res if protocol == "" else res.with_header("Sec-WebSocket-Protocol", protocol)
+    if protocol != "":
+        res.headers.push(("Sec-WebSocket-Protocol", protocol))
+    if opt.compress and ws.accept_deflate(lookup_or(r.headers, "sec-websocket-extensions", "")):
+        res.headers.push(("Sec-WebSocket-Extensions", "permessage-deflate; server_no_context_takeover; client_no_context_takeover"))
+    return res
 
 ## @internal
 fn has_token(headers: list[(str, str)], name: str, token: str) -> bool:
@@ -375,11 +438,24 @@ impl Response:
 
 ## Response với kiểu nội dung và dữ liệu tùy ý.
 fn data(status: int, mime: str, body: list[u8]) -> Response:
-    return Response(status=status, headers=[("Content-Type", mime)], body=body)
+    return Response(status=status, headers=[("Content-Type", mime)], body=body, stream=None)
+
+## Response gửi dần: `run` ghi từng phần vào `Writer`, khách nhận được ngay. Dùng cho dữ liệu lớn hoặc sự kiện từ máy chủ (SSE):
+##
+##     app.get("/dem", fn(r): http.stream(200, "text/event-stream", async fn(w):
+##         for i in range(10):
+##             if not await w.write(f"data: {i}\n\n"):
+##                 return
+##             await task.sleep_ms(1000)
+##     ))
+fn stream(status: int, mime: str, run: owned fn(Writer) -> task.Task[()]) -> Response:
+    var r = data(status, mime, [])
+    r.stream = Some(run)
+    return r
 
 ## Response không có body.
 fn empty(status: int) -> Response:
-    return Response(status=status, headers=[], body=[])
+    return Response(status=status, headers=[], body=[], stream=None)
 
 ## Response chữ thuần.
 fn text(status: int, body: str) -> Response:
@@ -819,23 +895,25 @@ fn http_date(unix_ms: int) -> str:
     return f"{names[days % 7]}, {day:02} {months[month - 1]} {year} {rest / 3600:02}:{rest / 60 % 60:02}:{rest % 60:02} GMT"
 
 ## @internal
-fn write_response(r: Response, head_only: bool, keep: bool) -> list[u8]:
-    if r.status < 200 or r.status > 999:
-        return render(status_page(500), head_only, false)
-    return render(r, head_only, keep)
-
-## @internal
-fn render(r: Response, head_only: bool, keep: bool) -> list[u8]:
+fn sound(r: Response, least: int) -> Response:
+    if r.status < least or r.status > 999:
+        return status_page(500)
     for (k, v) in r.headers:
         if not is_token(k) or not is_field_value(v):
-            return render(status_page(500), head_only, false)
+            return status_page(500)
+    return r
+
+## @internal
+fn render(r: Response, head_only: bool, keep: bool, minor: int) -> list[u8]:
     var head = f"HTTP/1.1 {r.status} {reason(r.status)}\r\n"
     for (k, v) in r.headers:
         let low = k.to_lower()
         if low != "content-length" and low != "connection" and low != "transfer-encoding":
             head += f"{k}: {v}\r\n"
     let no_body = r.status == 204 or r.status == 304 or r.status == 101
-    if not no_body:
+    if r.stream.is_some() and not no_body:
+        head += "Transfer-Encoding: chunked\r\n" if minor > 0 else ""
+    elif not no_body:
         head += f"Content-Length: {r.body.len()}\r\n"
     head += f"Date: {http_date(time.unix_ms())}\r\nConnection: "
     if r.status == 101:
@@ -849,7 +927,7 @@ fn render(r: Response, head_only: bool, keep: bool) -> list[u8]:
 
 ## @internal
 async fn refuse(io: ws.Wire, status: int, ms: int):
-    let sent = await io.write(write_response(status_page(status), false, false), ms)
+    let sent = await io.write(render(status_page(status), false, false, 1), ms)
     io.finish()
     await ws.linger(io, 1000)
 
@@ -964,20 +1042,31 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                                 asked.params = params
                                 res = upgrade(req, head.minor, opt_ws)
                                 if res.status == 101:
-                                    res = app.leave(req, res)
-                                    match await io.write(render(res, false, true), opt.write_ms):
+                                    res = sound(app.leave(req, res), 101)
+                                    match await io.write(render(res, false, res.status == 101, 1), opt.write_ms):
                                         Ok(_) => pass
                                         Err(_) => return
+                                    if res.status != 101:
+                                        return
                                     let protocol = field(res, "sec-websocket-protocol")
+                                    let compressed = field(res, "sec-websocket-extensions") != ""
                                     let rest = buf
                                     buf = []
-                                    await converse(live, ws.attach(io, opt_ws, rest, false, protocol), asked, run)
+                                    await converse(live, ws.attach(io, opt_ws, rest, false, protocol, compressed), asked, run)
                                     return
                             None => res = await app.start(req)
                 keep = keep and not live.closing.get()
-                match await io.write(write_response(app.leave(req, res), head.method == "HEAD", keep), opt.write_ms):
+                let out = sound(app.leave(req, res), 200)
+                match await io.write(render(out, head.method == "HEAD", keep, head.minor), opt.write_ms):
                     Ok(_) => bad = 0
                     Err(_) => return
+                match out.stream:
+                    None => pass
+                    Some(run) =>
+                        if head.method != "HEAD" and out.status != 204 and out.status != 304:
+                            let w = Writer(io=io, ms=opt.write_ms, chunked=head.minor > 0, open=rc(true), busy=rc(false))
+                            if not await send_stream(w, run):
+                                return
         if not keep:
             return
 

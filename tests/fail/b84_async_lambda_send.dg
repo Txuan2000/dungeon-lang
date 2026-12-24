@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: executor chỉ chạy trên thread
+import std.task
+
+fn keep(f: owned fn() -> task.Task[()] + Send):
+    pass
+
+fn main():
+    keep(async fn(): print("x"))

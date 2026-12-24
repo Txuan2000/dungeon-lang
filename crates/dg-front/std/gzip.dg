@@ -107,9 +107,9 @@ impl Writer:
             self.out.push(((value.to_int() >> (i * 8)) & 255).to_u8())
 
 ## @internal
-fn slot(data: list[u8], at: int) -> int:
+fn slot(data: list[u8], at: int, mask: int) -> int:
     let three = data[at].to_int() | (data[at + 1].to_int() << 8) | (data[at + 2].to_int() << 16)
-    return ((three * 40503) >> 6) & 32767
+    return ((three * 40503) >> 6) & mask
 
 ## @internal
 fn same(data: list[u8], a: int, b: int) -> int:
@@ -120,26 +120,30 @@ fn same(data: list[u8], a: int, b: int) -> int:
     return n
 
 ## @internal
-fn deflate(w: inout Writer, data: list[u8]):
+fn deflate(w: inout Writer, data: list[u8], final: bool):
+    var size = 256
+    while size < 32768 and size < data.len():
+        size *= 2
+    let mask = size - 1
     var last: list[int] = []
     var before: list[int] = []
-    for _ in range(32768):
+    for _ in range(size):
         last.push(-1)
         before.push(-1)
-    w.bits(3, 3)
+    w.bits(3 if final else 2, 3)
     var at = 0
     while at < data.len():
         var length = 0
         var back = 0
         if at + 3 <= data.len():
-            var seen = last[slot(data, at)]
+            var seen = last[slot(data, at, mask)]
             var tries = 32
             while seen >= 0 and at - seen <= 32768 and tries > 0 and length < 258:
                 let n = same(data, seen, at)
                 if n > length:
                     length = n
                     back = at - seen
-                let older = before[seen % 32768]
+                let older = before[seen & mask]
                 seen = older if older < seen else -1
                 tries -= 1
         var step = 1
@@ -150,11 +154,20 @@ fn deflate(w: inout Writer, data: list[u8]):
             w.symbol(data[at].to_int())
         for i in range(at, at + step):
             if i + 3 <= data.len():
-                let s = slot(data, i)
-                before[i % 32768] = last[s]
+                let s = slot(data, i, mask)
+                before[i & mask] = last[s]
                 last[s] = i
         at += step
     w.symbol(256)
+
+## @internal
+fn pack_message(data: list[u8]) -> list[u8]:
+    var w = Writer(out=[], held=0, count=0)
+    deflate(w, data, false)
+    w.bits(0, 3)
+    if w.count > 0:
+        w.bits(0, 8 - w.count)
+    return w.out
 
 ## @internal
 fn store(w: inout Writer, data: list[u8]):
@@ -175,7 +188,7 @@ fn store(w: inout Writer, data: list[u8]):
 fn pack(data: list[u8]) -> list[u8]:
     let head: list[u8] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
     var w = Writer(out=head, held=0, count=0)
-    deflate(w, data)
+    deflate(w, data, true)
     if w.out.len() > data.len() + 15 + data.len() / 65535 * 5:
         let again: list[u8] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
         w = Writer(out=again, held=0, count=0)
@@ -330,7 +343,7 @@ impl Reader:
         return Err(Broken)
 
     ## @internal
-    fn inflate(inout self, max: int) -> Result[list[u8], Error]:
+    fn inflate(inout self, max: int, many: bool) -> Result[list[u8], Error]:
         var out: list[u8] = []
         while true:
             let last = self.bits(1)?
@@ -343,7 +356,11 @@ impl Reader:
                     let (one, two) = self.tables()?
                     self.block(one, two, out, max)?
                 _ => return Err(Broken)
+            if last == 1 and not many:
+                return Ok(out)
             if last == 1:
+                let rest = self.bits(self.count % 8)?
+            if many and self.pos >= self.data.len() and self.count == 0:
                 return Ok(out)
         return Ok(out)
 
@@ -391,7 +408,7 @@ fn unpack(data: list[u8], max: int) -> Result[list[u8], Error]:
     var out: list[u8] = []
     while true:
         r.head()?
-        let part = r.inflate(max - out.len())?
+        let part = r.inflate(max - out.len(), false)?
         let rest = r.bits(r.count % 8)?
         let crc = r.bits(32)?
         let size = r.bits(32)?
@@ -401,3 +418,10 @@ fn unpack(data: list[u8], max: int) -> Result[list[u8], Error]:
         if r.pos >= r.data.len() and r.count == 0:
             return Ok(out)
     return Ok(out)
+
+## @internal
+fn unpack_message(data: list[u8], max: int) -> Result[list[u8], Error]:
+    var all = data
+    all.extend([0, 0, 255, 255])
+    var r = Reader(data=all, pos=0, held=0, count=0)
+    return r.inflate(max, true)

@@ -1,5 +1,16 @@
 máy chủ: v1
-khách: v1
+khách: v1 false
+dội chào
+0 true
+125 true
+126 true
+65535 true
+65536 true
+200000 true
+đã đóng false
+xong
+máy chủ: v1
+khách: v1 true
 dội chào
 0 true
 125 true

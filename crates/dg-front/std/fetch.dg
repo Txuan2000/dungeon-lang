@@ -163,7 +163,7 @@ fn opened(r: Request, res: http.Response) -> Result[http.Response, Error]:
             for (k, v) in res.headers:
                 if k != "content-encoding" and k != "content-length":
                     headers.push((k, v))
-            return Ok(http.Response(status=res.status, headers=headers, body=body))
+            return Ok(http.Response(status=res.status, headers=headers, body=body, stream=None))
 
 ## @internal
 fn left(at: int) -> int:
@@ -200,7 +200,7 @@ fn parse_status(s: str) -> Option[http.Response]:
         if not http.is_token(name):
             return None
         headers.push((name.to_lower(), lines[i].slice(colon + 1, lines[i].len()).trim()))
-    return Some(http.Response(status=status, headers=headers, body=[]))
+    return Some(http.Response(status=status, headers=headers, body=[], stream=None))
 
 ## Độ dài body: >= 0, -1 = chunked, -2 = tới khi server đóng, -3 = sai chuẩn.
 ## @internal
@@ -417,16 +417,18 @@ fn web_url(url: str) -> str:
         None => return ""
 
 ## @internal
-fn accepted(res: http.Response, key: str, opt: ws.Options) -> Result[str, Error]:
+fn accepted(res: http.Response, key: str, opt: ws.Options) -> Result[(str, bool), Error]:
     if res.status != 101:
         return Err(Protocol(f"không mở được WebSocket: mã trạng thái {res.status}"))
     let protocol = http.lookup_or(res.headers, "sec-websocket-protocol", "")
     let upgraded = http.has_token(res.headers, "upgrade", "websocket") and http.has_token(res.headers, "connection", "upgrade")
     if not upgraded or http.lookup_or(res.headers, "sec-websocket-accept", "") != ws.accept_key(key):
         return Err(Protocol("bắt tay WebSocket"))
-    if http.lookup_or(res.headers, "sec-websocket-extensions", "") != "" or (protocol != "" and not opt.protocols.contains(protocol)):
+    let extensions = http.lookup_or(res.headers, "sec-websocket-extensions", "")
+    let compressed = opt.compress and ws.granted_deflate(extensions)
+    if (extensions != "" and not compressed) or (protocol != "" and not opt.protocols.contains(protocol)):
         return Err(Protocol("server chọn phần mở rộng hoặc subprotocol không được xin"))
-    return Ok(protocol)
+    return Ok((protocol, compressed))
 
 ## @internal
 async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task[()]) -> Result[(), Error]:
@@ -439,6 +441,8 @@ async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task
     asked.headers.extend([("Accept-Encoding", "identity"), ("Upgrade", "websocket"), ("Sec-WebSocket-Key", key), ("Sec-WebSocket-Version", "13")])
     if not opt.protocols.is_empty():
         asked.headers.push(("Sec-WebSocket-Protocol", opt.protocols.join(", ")))
+    if opt.compress:
+        asked.headers.push(("Sec-WebSocket-Extensions", "permessage-deflate; server_no_context_takeover; client_no_context_takeover"))
     let u = parse_url(asked.url)?
     let bytes = write_request(asked, u, "Upgrade")?
     let ca = asked.ca_pem
@@ -447,8 +451,8 @@ async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task
         Err(e) =>
             io.close()
             return Err(e)
-        Ok((protocol, early)) =>
-            let s = ws.attach(io, opt, early, true, protocol)
+        Ok((agreed, early)) =>
+            let s = ws.attach(io, opt, early, true, agreed.0, agreed.1)
             let ending = s
             await run(s)
             await ws.finish(ending)
@@ -456,14 +460,14 @@ async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task
             return Ok(())
 
 ## @internal
-fn start_shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> task.Task[Result[(str, list[u8]), Error]]:
+fn start_shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> task.Task[Result[((str, bool), list[u8]), Error]]:
     return shake(io, bytes, key, opt, at)
 
 ## @internal
-async fn shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> Result[(str, list[u8]), Error]:
+async fn shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> Result[((str, bool), list[u8]), Error]:
     match await io.write(bytes, left(at)):
         Err(e) => return Err(Net(e))
         Ok(_) => pass
     let (res, early) = (await read_head(io, at))?
-    let protocol = accepted(res, key, opt)?
-    return Ok((protocol, early))
+    let agreed = accepted(res, key, opt)?
+    return Ok((agreed, early))

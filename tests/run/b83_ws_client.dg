@@ -17,7 +17,7 @@ async fn echo(s: ws.Socket):
             None => return
 
 async fn talk(s: ws.Socket):
-    print("khách:", s.protocol)
+    print("khách:", s.protocol, s.compressed)
     let hello = s.send(ws.Message.Text("chào"))
     for size in [0, 125, 126, 65535, 65536, 200000]:
         var data: list[u8] = []
@@ -52,6 +52,7 @@ async fn attempt(name: str, url: str, opt: ws.Options):
 async fn main():
     var opt = ws.options()
     opt.protocols = ["v2", "v1"]
+    opt.compress = true
     var app = http.app()
     app.ws("/ws", opt, fn(s, r): echo(s))
     app.get("/thuong", fn(r): http.text(200, "không phải ws"))
@@ -62,6 +63,10 @@ async fn main():
             let running = server.run(app)
             var mine = ws.options()
             mine.protocols = ["v9", "v1"]
+            match await fetch.websocket(fetch.request("GET", f"ws://{addr}/ws"), mine, fn(s): talk(s)):
+                Ok(_) => print("xong")
+                Err(e) => print(e.text())
+            mine.compress = true
             match await fetch.websocket(fetch.request("GET", f"ws://{addr}/ws"), mine, fn(s): talk(s)):
                 Ok(_) => print("xong")
                 Err(e) => print(e.text())

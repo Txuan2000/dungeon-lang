@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: bỏ `async`
+import std.task
+
+fn twice(f: fn(int) -> int) -> int:
+    return f(1)
+
+fn main():
+    print(twice(async fn(x): x + 1))

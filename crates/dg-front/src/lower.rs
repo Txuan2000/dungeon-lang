@@ -290,24 +290,11 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
         lx.pop_frame();
     }
     let mut body = lx.bufs.pop().unwrap();
-    let mut ret_ir = ret_ir;
-    if fd.decl.is_async {
-        // IR contract: first statement marks the function, `ret` is the future
-        let unit = matches!(t.ret, Ty::Unit);
-        body.insert(
-            0,
-            S::Eval(Rvalue::Builtin(
-                ir::Builtin::AsyncFn,
-                vec![Operand::Const(Const::Bool(unit))],
-                ir::Ty::Unit,
-            )),
-        );
-        ret_ir = ir::Ty::Receiver(Box::new(if unit {
-            ir::Ty::Int(ir::IntTy::U8)
-        } else {
-            ret_ir
-        }));
-    }
+    let ret_ir = if fd.decl.is_async {
+        mark_async(&mut body, ret_ir)
+    } else {
+        ret_ir
+    };
     ir::Func {
         name,
         params,
@@ -331,6 +318,9 @@ fn lower_lambda(
     name: String,
     unchecked: bool,
 ) -> ir::Func {
+    if info.is_async {
+        return lower_async_lambda(pb, t, info, body, name, unchecked);
+    }
     let g = pb.g;
     let ret_ir = pb.ir_ty(&info.ret);
     let mut lx = Lx::new(
@@ -378,6 +368,126 @@ fn lower_lambda(
         c_abi: false,
         c_varargs: false,
         captures,
+    }
+}
+
+fn mark_async(body: &mut Vec<S>, ret: ir::Ty) -> ir::Ty {
+    let unit = ret == ir::Ty::Unit;
+    body.insert(
+        0,
+        S::Eval(Rvalue::Builtin(
+            ir::Builtin::AsyncFn,
+            vec![Operand::Const(Const::Bool(unit))],
+            ir::Ty::Unit,
+        )),
+    );
+    ir::Ty::Receiver(Box::new(if unit {
+        ir::Ty::Int(ir::IntTy::U8)
+    } else {
+        ret
+    }))
+}
+
+fn lower_async_lambda(
+    pb: &mut ProgB,
+    t: &Tables,
+    info: &LambdaInfo,
+    body: &Block,
+    name: String,
+    unchecked: bool,
+) -> ir::Func {
+    let g = pb.g;
+    let Ty::Task(value) = &info.ret else {
+        unreachable!("checked: an async lambda returns a task")
+    };
+    let inputs: Vec<VarId> = info
+        .captures
+        .iter()
+        .map(|c| c.0)
+        .chain(info.params.iter().copied())
+        .collect();
+
+    let k = pb.lambdas.len();
+    let fid = pb.funcs.len() + k;
+    pb.lambdas.push(None);
+    let value_ir = pb.ir_ty(value);
+    let mut lx = Lx::new(
+        pb,
+        t,
+        value_ir.clone(),
+        (**value).clone(),
+        name.clone(),
+        unchecked,
+    );
+    let mut params = vec![];
+    let mut owned = vec![];
+    for &v in &inputs {
+        let ty = &t.vars[v].ty;
+        let it = lx.pb.slot_ty(ty);
+        let l = lx.new_local(&t.vars[v].name, it);
+        lx.vars[v] = Some((l, false));
+        params.push(l);
+        if !g.is_copy(ty) {
+            owned.push(l);
+        }
+    }
+    lx.frames.push(Frame { owned, block: true });
+    lx.block(body);
+    lx.pop_frame();
+    let locals = lx.locals;
+    let mut stmts = lx.bufs.pop().unwrap();
+    let ret = mark_async(&mut stmts, value_ir);
+    pb.lambdas[k] = Some(ir::Func {
+        name: name.clone(),
+        params,
+        ret: ret.clone(),
+        locals,
+        body: stmts,
+        extern_c: None,
+        c_abi: false,
+        c_varargs: false,
+        captures: vec![],
+    });
+
+    let mut lx = Lx::new(pb, t, ret.clone(), info.ret.clone(), name.clone(), false);
+    lx.frames.push(Frame {
+        owned: vec![],
+        block: true,
+    });
+    let mut own = vec![];
+    let mut args = vec![];
+    for (i, &v) in inputs.iter().enumerate() {
+        let ty = &t.vars[v].ty;
+        let it = lx.pb.slot_ty(ty);
+        let by_ref = i < info.captures.len() || !g.is_copy(ty);
+        let lt = if by_ref {
+            ir::Ty::Ref(Box::new(it))
+        } else {
+            it
+        };
+        let l = lx.new_local(&t.vars[v].name, lt);
+        own.push(l);
+        let place = if by_ref {
+            Place::Deref(Box::new(local(l)))
+        } else {
+            local(l)
+        };
+        args.push(lx.consume(Val::Place(place), ty));
+    }
+    let task = lx.new_local("task", ret.clone());
+    lx.emit(S::Assign(local(task), Rvalue::Call(fid, args)));
+    lx.emit(S::Return(Some(cp(local(task)))));
+    let params = own.split_off(info.captures.len());
+    ir::Func {
+        name: format!("{name}.start"),
+        params,
+        ret,
+        locals: lx.locals,
+        body: lx.bufs.pop().unwrap(),
+        extern_c: None,
+        c_abi: false,
+        c_varargs: false,
+        captures: own,
     }
 }
 

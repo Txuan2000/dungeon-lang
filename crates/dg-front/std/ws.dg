@@ -9,9 +9,10 @@
 ##     app.ws("/ws", ws.options(), fn(s, r): talk(s))
 ##
 ## Trình duyệt ở trang khác nguồn bị từ chối (403) trừ khi nguồn đó nằm trong `Options.origins`.
-## Chưa có: nén `permessage-deflate`.
+## Nén thông điệp (`permessage-deflate`) tắt sẵn; bật bằng `Options.compress`.
 
 import std.bin
+import std.gzip
 import std.net
 import std.random
 import std.task
@@ -36,6 +37,9 @@ struct Options:
     origins: list[str]
     ## Subprotocol dùng được. Máy chủ chọn cái đầu tiên khách xin mà có ở đây; khách gửi cả danh sách này. Xem `Socket.protocol`.
     protocols: list[str]
+    ## Nén thông điệp từ 256 byte trở lên nếu phía bên kia cũng nhận (mặc định `false`). Tốn CPU cho mỗi người nhận;
+    ## đừng bật khi thông điệp vừa chứa bí mật vừa chép lại dữ liệu người ngoài gửi.
+    compress: bool
 
 ## @internal
 enum Wire:
@@ -50,6 +54,8 @@ struct Inbound:
     text: bool
     open: bool
     masked: bool
+    deflate: bool
+    packed: bool
 
 ## @internal
 enum Event:
@@ -64,6 +70,8 @@ enum Event:
 struct Socket:
     ## Subprotocol hai bên đã chọn; `""` = không có.
     protocol: str
+    ## Thông điệp có được nén không (cả hai bên đã đồng ý).
+    compressed: bool
     ## @internal
     client: bool
     ## @internal
@@ -93,7 +101,7 @@ struct Socket:
 
 ## Giới hạn mặc định.
 fn options() -> Options:
-    return Options(max_message=1048576, max_queue=1048576, ping_ms=30000, write_ms=30000, origins=[], protocols=[])
+    return Options(max_message=1048576, max_queue=1048576, ping_ms=30000, write_ms=30000, origins=[], protocols=[], compress=false)
 
 impl Wire:
     ## @internal
@@ -255,7 +263,8 @@ fn next_event(v: inout Inbound, max: int) -> Event:
     let b1 = v.data[v.pos + 1].to_int()
     let op = b0 & 15
     let fin = b0 >= 128
-    if (b0 & 112) != 0 or (b1 >= 128) != v.masked:
+    let packed = (b0 & 64) != 0
+    if (b0 & 48) != 0 or (packed and (not v.deflate or op == 0 or op > 2)) or (b1 >= 128) != v.masked:
         return Bad(1002)
     var size = b1 & 127
     if op >= 8:
@@ -305,18 +314,61 @@ fn next_event(v: inout Inbound, max: int) -> Event:
             None => return Bad(1007)
     if op != 0:
         v.text = op == 1
+        v.packed = packed
         if fin:
-            return whole(p, v.text)
+            return whole(p, v.text, v.packed, max)
     v.partial.extend(p)
     v.open = not fin
     if not fin:
         return Skip
     let all = v.partial
     v.partial = []
-    return whole(all, v.text)
+    return whole(all, v.text, v.packed, max)
 
 ## @internal
-fn whole(data: owned list[u8], text: bool) -> Event:
+fn deflate_params(offer: str) -> Option[list[(str, str)]]:
+    var params: list[(str, str)] = []
+    let parts = offer.split(";")
+    if parts[0].trim().to_lower() != "permessage-deflate":
+        return None
+    for one in parts.slice(1, parts.len()):
+        let pair = one.split("=")
+        params.push((pair[0].trim().to_lower(), "" if pair.len() < 2 else pair[1].trim().replace("\"", "")))
+    return Some(params)
+
+## @internal
+fn accept_deflate(offered: str) -> bool:
+    for offer in offered.split(","):
+        match deflate_params(offer):
+            None => pass
+            Some(params) =>
+                var ok = true
+                for (name, _) in params:
+                    ok = ok and ["server_no_context_takeover", "client_no_context_takeover", "client_max_window_bits"].contains(name)
+                if ok:
+                    return true
+    return false
+
+## @internal
+fn granted_deflate(answer: str) -> bool:
+    match deflate_params(answer):
+        None => return false
+        Some(params) =>
+            var alone = false
+            for (name, _) in params:
+                if name == "server_no_context_takeover":
+                    alone = true
+                elif name != "client_no_context_takeover" and name != "server_max_window_bits":
+                    return false
+            return alone
+
+## @internal
+fn whole(data: owned list[u8], text: bool, packed: bool, max: int) -> Event:
+    if packed:
+        match gzip.unpack_message(data, max):
+            Ok(plain) => return whole(plain, text, false, max)
+            Err(TooLarge) => return Bad(1009)
+            Err(Broken) => return Bad(1007)
     if not text:
         return Got(Binary(data))
     match bin.to_text(data, 0, data.len()):
@@ -337,9 +389,9 @@ fn empty() -> list[u8]:
     return []
 
 ## @internal
-fn attach(io: Wire, opt: Options, early: list[u8], client: bool, protocol: str) -> Socket:
-    let inbound = Inbound(data=early, pos=0, partial=[], text=false, open=false, masked=not client)
-    return Socket(protocol=protocol, client=client, io=io, opt=opt, inbound=rc(inbound), event=rc(More), output=rc(empty()), queued=rc(0), turns=rc(0), closing=rc(false), ended=rc(false), dead=rc(false), reading=rc(false), writing=rc(false))
+fn attach(io: Wire, opt: Options, early: list[u8], client: bool, protocol: str, compressed: bool) -> Socket:
+    let inbound = Inbound(data=early, pos=0, partial=[], text=false, open=false, masked=not client, deflate=compressed, packed=false)
+    return Socket(protocol=protocol, compressed=compressed, client=client, io=io, opt=opt, inbound=rc(inbound), event=rc(More), output=rc(empty()), queued=rc(0), turns=rc(0), closing=rc(false), ended=rc(false), dead=rc(false), reading=rc(false), writing=rc(false))
 
 ## @internal
 async fn flush(s: Socket):
@@ -430,7 +482,7 @@ async fn finish(s: Socket):
     s.cut()
     while s.writing.get() or s.reading.get():
         await task.sleep_ms(5)
-    s.inbound.set(Inbound(data=[], pos=0, partial=[], text=false, open=false, masked=true))
+    s.inbound.set(Inbound(data=[], pos=0, partial=[], text=false, open=false, masked=true, deflate=false, packed=false))
     s.output.set([])
 
 impl Socket:
@@ -441,8 +493,16 @@ impl Socket:
     ## Xếp `m` vào hàng đợi gửi và trả về ngay, nên gửi cho cả phòng không phải đợi ai. `false`: kết nối đã đóng, hoặc khách đọc quá chậm nên vừa bị ngắt.
     fn send(self, m: Message) -> bool:
         match m:
-            Text(s) => return self.push(1, bin.from_text(s))
-            Binary(b) => return self.push(2, b)
+            Text(s) => return self.push_data(1, bin.from_text(s))
+            Binary(b) => return self.push_data(2, b)
+
+    ## @internal
+    fn push_data(self, op: int, payload: list[u8]) -> bool:
+        if self.compressed and payload.len() >= 256 and self.is_open():
+            let small = gzip.pack_message(payload)
+            if small.len() < payload.len():
+                return self.push(op | 64, small)
+        return self.push(op, payload)
 
     ## Đóng êm: báo cho phía bên kia bằng `code` (1000 = xong, 1001 = máy chủ dừng, 3000–4999 = mã riêng) và lý do dài tối đa 123 byte. `recv` đang đợi sẽ trả `None`.
     fn close(self, code: int, reason: str):
