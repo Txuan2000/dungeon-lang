@@ -177,6 +177,15 @@ fn fuzz_lexer_parser_formatter() {
 }
 
 #[test]
+fn regression_carriage_return_ends_the_indentation() {
+    let src = "fn main():\n    let a = 1\n    \r   print(a)\n";
+    assert_eq!(
+        dng_fmt::format(src).unwrap(),
+        "fn main():\n    let a = 1\n    print(a)\n"
+    );
+}
+
+#[test]
 fn regression_dedent_between_levels_in_lambda_body_is_an_error() {
     let src = "fn main():\n    let t = f(fn(s):\n        let a = 1\n  let b = 2\n        return a\n    )\n";
     assert!(dng_fmt::format(src).is_err());
