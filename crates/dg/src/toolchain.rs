@@ -2043,10 +2043,10 @@ fn leave_ctrl_c_to_child() {
     {
         extern "C" fn handled(_: i32) {}
         extern "C" {
-            fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+            fn signal(sig: i32, handler: usize) -> usize;
         }
         // SAFETY: an empty handler is async-signal-safe; `exec` resets it to the default in the child.
-        unsafe { signal(2, handled) };
+        unsafe { signal(2, handled as extern "C" fn(i32) as usize) };
     }
 }
 
