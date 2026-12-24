@@ -1,0 +1,876 @@
+## HTTP/1.1 server bất đồng bộ (dùng trong `async fn`): định tuyến, JSON, middleware, file tĩnh, TLS.
+##
+##     import std.http
+##
+##     async fn main():
+##         var app = http.app()
+##         app.get("/chao/:ten", fn(r): http.text(200, "Chào " + r.param("ten")))
+##         let e = await http.serve("127.0.0.1:8080", app)
+##         print(e.text())
+##
+## Mỗi kết nối là một task trên cùng một thread. Handler chạy lâu (tính toán, gọi C, đọc file lớn) giữ mọi kết nối khác lại.
+## Dữ liệu dùng chung giữa các request đặt trong `Rc[T]` mà handler bắt. Handler panic thì cả tiến trình dừng.
+## Giới hạn mặc định nằm trong `http.options()`. Chưa có: HTTP/2, WebSocket, nén, `Range`, trả dữ liệu theo dòng.
+
+import std.bin
+import std.fs
+import std.json as j
+import std.net
+import std.task
+import std.time
+
+## Một request đã đọc xong cả body.
+struct Request:
+    ## `GET`, `POST`, ...
+    method: str
+    ## Đường dẫn đã giải mã `%XX`, không gồm query.
+    path: str
+    ## Các đoạn của đường dẫn, mỗi đoạn đã giải mã (đoạn có thể chứa `/` nếu client gửi `%2F`).
+    segments: list[str]
+    query: list[(str, str)]
+    ## Tên header viết thường.
+    headers: list[(str, str)]
+    ## Tham số lấy từ mẫu đường dẫn của route.
+    params: list[(str, str)]
+    body: list[u8]
+
+## Response: mã trạng thái, header và body. `Content-Length`, `Date`, `Connection` do server tự thêm.
+struct Response:
+    status: int
+    headers: list[(str, str)]
+    body: list[u8]
+
+## Quyết định của middleware chạy trước handler.
+enum Step:
+    ## Đi tiếp với request như cũ.
+    Next
+    ## Đi tiếp với request đã sửa.
+    With(Request)
+    ## Dừng, trả luôn response này (các hàm `after` vẫn chạy).
+    Reply(Response)
+
+## @internal
+enum Handler:
+    Plain(fn(Request) -> Response)
+    Later(fn(Request) -> task.Task[Response])
+    Files(str, int)
+
+## @internal
+struct Route:
+    method: str
+    parts: list[str]
+    run: Handler
+
+## Bảng route và middleware.
+struct App:
+    routes: list[Route]
+    befores: list[fn(Request) -> Step]
+    afters: list[fn(Request, Response) -> Response]
+
+## Giới hạn và TLS của server; lấy mặc định bằng `http.options()` rồi sửa field.
+struct Options:
+    ## Dòng request cộng mọi header, tính bằng byte (mặc định 16 KiB); vượt thì trả 431.
+    max_head: int
+    ## Body, tính bằng byte (mặc định 1 MiB); vượt thì trả 413.
+    max_body: int
+    ## Số kết nối đồng thời (mặc định 1024); đủ thì kết nối mới đợi trong hàng đợi của hệ điều hành.
+    max_connections: int
+    ## Thời gian kết nối được để không giữa hai request (mặc định 60 giây).
+    idle_ms: int
+    ## Thời gian để nhận đủ header từ byte đầu tiên, và để bắt tay TLS (mặc định 10 giây).
+    head_ms: int
+    ## Thời gian để nhận đủ body (mặc định 30 giây).
+    body_ms: int
+    ## Thời gian để gửi hết một response (mặc định 30 giây).
+    write_ms: int
+    ## `Some(net.tls_config(..))` để phục vụ HTTPS.
+    tls: Option[net.TlsConfig]
+
+## Server đã mở cổng, chưa nhận kết nối.
+struct Server:
+    listener: net.Listener
+    opt: Options
+
+## @internal
+enum Wire:
+    Tcp(net.Stream)
+    Tls(net.TlsStream)
+
+## @internal
+struct Head:
+    method: str
+    target: str
+    minor: int
+    headers: list[(str, str)]
+
+## @internal
+struct Chunks:
+    pos: int
+    trailer: int
+    ending: bool
+    body: list[u8]
+
+## App rỗng.
+fn app() -> App:
+    return App(routes=[], befores=[], afters=[])
+
+## Giới hạn mặc định, không TLS.
+fn options() -> Options:
+    return Options(max_head=16384, max_body=1048576, max_connections=1024, idle_ms=60000, head_ms=10000, body_ms=30000, write_ms=30000, tls=None)
+
+## @internal
+fn split_path(path: str) -> list[str]:
+    return path.slice(1, path.len()).split("/")
+
+impl App:
+    ## Thêm handler cho `method` và mẫu đường dẫn. Đoạn `:ten` khớp đúng một đoạn, `*ten` ở cuối khớp mọi đoạn còn lại.
+    ## Route thêm trước được xét trước.
+    fn on(inout self, method: str, pattern: str, run: owned fn(Request) -> Response):
+        self.routes.push(route(method, pattern, Plain(run)))
+
+    ## Như `on` với handler bất đồng bộ: `fn(r): ham_async(kho, r)`.
+    fn on_async(inout self, method: str, pattern: str, run: owned fn(Request) -> task.Task[Response]):
+        self.routes.push(route(method, pattern, Later(run)))
+
+    ## `on("GET", ..)`; cũng trả lời `HEAD`.
+    fn get(inout self, pattern: str, run: owned fn(Request) -> Response):
+        self.on("GET", pattern, run)
+
+    ## `on("POST", ..)`.
+    fn post(inout self, pattern: str, run: owned fn(Request) -> Response):
+        self.on("POST", pattern, run)
+
+    ## `on("PUT", ..)`.
+    fn put(inout self, pattern: str, run: owned fn(Request) -> Response):
+        self.on("PUT", pattern, run)
+
+    ## `on("DELETE", ..)`.
+    fn delete(inout self, pattern: str, run: owned fn(Request) -> Response):
+        self.on("DELETE", pattern, run)
+
+    ## Phục vụ các file trong thư mục `dir` dưới `prefix` (ví dụ `"/"`, `"/assets"`); đường dẫn thư mục trả `index.html`.
+    ## `max_age`: số giây trình duyệt được dùng lại mà không hỏi; 0 = luôn hỏi lại bằng `ETag`. File và thư mục có tên bắt đầu
+    ## bằng dấu chấm không được phục vụ. Liên kết tượng trưng trong `dir` được đi theo.
+    fn files(inout self, prefix: str, dir: str, max_age: int):
+        let base = prefix if prefix.ends_with("/") else prefix + "/"
+        self.routes.push(route("GET", base + "*file", Files(dir, max_age)))
+
+    ## Middleware chạy trước handler, theo thứ tự thêm.
+    fn before(inout self, run: owned fn(Request) -> Step):
+        self.befores.push(run)
+
+    ## Middleware chạy sau handler, theo thứ tự ngược lại lúc thêm; nhận cả response lỗi 404/405.
+    fn after(inout self, run: owned fn(Request, Response) -> Response):
+        self.afters.push(run)
+
+    ## @internal
+    fn enter(self, r: Request) -> (Request, Option[Response]):
+        var req = r
+        for hook in self.befores:
+            match hook(req):
+                Next => continue
+                With(q) => req = q
+                Reply(x) => return (req, Some(x))
+        return (req, None)
+
+    ## @internal
+    fn leave(self, r: Request, res: Response) -> Response:
+        var out = res
+        var i = self.afters.len()
+        while i > 0:
+            i -= 1
+            let hook = self.afters[i]
+            out = hook(r, out)
+        return out
+
+    ## @internal
+    fn start(self, r: Request) -> task.Task[Response]:
+        var allowed: list[str] = []
+        for x in self.routes:
+            var params: list[(str, str)] = []
+            if not match_parts(x.parts, r.segments, params):
+                continue
+            if x.method != r.method and not (r.method == "HEAD" and x.method == "GET"):
+                if not allowed.contains(x.method):
+                    allowed.push(x.method)
+                continue
+            var q = r
+            q.params = params
+            match x.run:
+                Plain(f) => return ready(f(q))
+                Later(f) => return f(q)
+                Files(dir, age) => return ready(send_file(dir, r.segments.slice(x.parts.len() - 1, r.segments.len()), r, age))
+        if allowed.is_empty():
+            return ready(status_page(404))
+        if allowed.contains("GET"):
+            allowed.push("HEAD")
+        allowed.push("OPTIONS")
+        let page = empty(204) if r.method == "OPTIONS" else status_page(405)
+        return ready(page.with_header("Allow", allowed.join(", ")))
+
+## @internal
+fn route(method: str, pattern: str, run: Handler) -> Route:
+    if not pattern.starts_with("/"):
+        panic(f"http: mẫu đường dẫn phải bắt đầu bằng `/`: {pattern}")
+    let parts = split_path(pattern)
+    for i in range(parts.len()):
+        if parts[i].starts_with("*") and i + 1 != parts.len():
+            panic(f"http: `*` chỉ được đứng cuối mẫu: {pattern}")
+    return Route(method=method, parts=parts, run=run)
+
+## @internal
+fn match_parts(parts: list[str], segs: list[str], params: inout list[(str, str)]) -> bool:
+    for i in range(parts.len()):
+        let p = parts[i]
+        if p.starts_with("*"):
+            if i >= segs.len():
+                return false
+            params.push((p.slice(1, p.len()), segs.slice(i, segs.len()).join("/")))
+            return true
+        if i >= segs.len():
+            return false
+        if p.starts_with(":"):
+            if segs[i] == "":
+                return false
+            params.push((p.slice(1, p.len()), segs[i]))
+        elif p != segs[i]:
+            return false
+    return parts.len() == segs.len()
+
+## @internal
+async fn ready(r: Response) -> Response:
+    return r
+
+## @internal
+fn find_or(s: str, needle: str, other: int) -> int:
+    match s.find(needle):
+        Some(i) => return i
+        None => return other
+
+## @internal
+fn lookup(pairs: list[(str, str)], name: str) -> Option[str]:
+    for (k, v) in pairs:
+        if k == name:
+            return Some(v)
+    return None
+
+## @internal
+fn lookup_or(pairs: list[(str, str)], name: str, other: str) -> str:
+    match lookup(pairs, name):
+        Some(v) => return v
+        None => return other
+
+impl Request:
+    ## Giá trị đầu tiên của header `name` (không phân biệt hoa thường).
+    fn header(self, name: str) -> Option[str]:
+        return lookup(self.headers, name.to_lower())
+
+    ## Tham số `:name` / `*name` của route; `""` khi mẫu không có tham số đó.
+    fn param(self, name: str) -> str:
+        return lookup_or(self.params, name, "")
+
+    ## Giá trị đầu tiên của `name` trong query.
+    fn query_get(self, name: str) -> Option[str]:
+        return lookup(self.query, name)
+
+    ## Body dạng chữ; `None` khi không phải UTF-8.
+    fn text(self) -> Option[str]:
+        return bin.to_text(self.body, 0, self.body.len())
+
+    ## Body dạng JSON; `Err` kèm lý do.
+    fn json(self) -> Result[j.Value, str]:
+        match self.text():
+            None => return Err("body không phải UTF-8")
+            Some(s) =>
+                match j.parse(s):
+                    Ok(v) => return Ok(v)
+                    Err(e) => return Err(j.describe(e))
+
+impl Response:
+    ## Bản sao có thêm một header.
+    fn with_header(self, name: str, value: str) -> Response:
+        var r = self
+        r.headers.push((name, value))
+        return r
+
+## Response với kiểu nội dung và dữ liệu tùy ý.
+fn data(status: int, mime: str, body: list[u8]) -> Response:
+    return Response(status=status, headers=[("Content-Type", mime)], body=body)
+
+## Response không có body.
+fn empty(status: int) -> Response:
+    return Response(status=status, headers=[], body=[])
+
+## Response chữ thuần.
+fn text(status: int, body: str) -> Response:
+    return data(status, "text/plain; charset=utf-8", bin.from_text(body))
+
+## Response HTML. Chữ lấy từ người dùng phải qua `http.escape_html` trước khi ghép vào.
+fn html(status: int, body: str) -> Response:
+    return data(status, "text/html; charset=utf-8", bin.from_text(body))
+
+## Response JSON.
+fn json(status: int, value: j.Value) -> Response:
+    return data(status, "application/json", bin.from_text(j.to_str(value)))
+
+## Chuyển hướng tới `url` bằng mã 303.
+fn redirect(url: str) -> Response:
+    return empty(303).with_header("Location", url)
+
+## Thay `& < > " '` để ghép chữ vào HTML an toàn.
+fn escape_html(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+
+## @internal
+fn reason(status: int) -> str:
+    match status:
+        200 => return "OK"
+        201 => return "Created"
+        202 => return "Accepted"
+        204 => return "No Content"
+        301 => return "Moved Permanently"
+        302 => return "Found"
+        303 => return "See Other"
+        304 => return "Not Modified"
+        307 => return "Temporary Redirect"
+        308 => return "Permanent Redirect"
+        400 => return "Bad Request"
+        401 => return "Unauthorized"
+        403 => return "Forbidden"
+        404 => return "Not Found"
+        405 => return "Method Not Allowed"
+        408 => return "Request Timeout"
+        409 => return "Conflict"
+        413 => return "Content Too Large"
+        415 => return "Unsupported Media Type"
+        417 => return "Expectation Failed"
+        422 => return "Unprocessable Content"
+        429 => return "Too Many Requests"
+        431 => return "Request Header Fields Too Large"
+        500 => return "Internal Server Error"
+        501 => return "Not Implemented"
+        503 => return "Service Unavailable"
+        505 => return "HTTP Version Not Supported"
+        _ => return "Status"
+
+## @internal
+fn status_page(status: int) -> Response:
+    return text(status, f"{status} {reason(status)}\n")
+
+## @internal
+fn is_token(s: str) -> bool:
+    if s == "":
+        return false
+    for c in s.chars():
+        let ok = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or "!#$%&'*+-.^_`|~".contains(f"{c}")
+        if not ok:
+            return false
+    return true
+
+## @internal
+fn is_field_value(s: str) -> bool:
+    for c in s.chars():
+        let n = c.to_int()
+        if (n < 32 and n != 9) or n == 127:
+            return false
+    return true
+
+## @internal
+fn hex_val(b: int) -> int:
+    if b >= 48 and b <= 57:
+        return b - 48
+    if b >= 65 and b <= 70:
+        return b - 55
+    if b >= 97 and b <= 102:
+        return b - 87
+    return -1
+
+## Giải mã `%XX` (và `+` thành dấu cách khi `plus`); `None` khi mã sai, không phải UTF-8 hoặc có byte 0.
+fn decode_url(s: str, plus: bool) -> Option[str]:
+    if not s.contains("%") and not (plus and s.contains("+")):
+        return Some(s)
+    let src = bin.from_text(s)
+    var out: list[u8] = []
+    var i = 0
+    while i < src.len():
+        let b = src[i].to_int()
+        if b == 37:
+            if i + 2 >= src.len():
+                return None
+            let hi = hex_val(src[i + 1].to_int())
+            let lo = hex_val(src[i + 2].to_int())
+            if hi < 0 or lo < 0 or hi * 16 + lo == 0:
+                return None
+            out.push((hi * 16 + lo).to_u8())
+            i += 3
+        else:
+            out.push(32 if plus and b == 43 else src[i])
+            i += 1
+    return bin.to_text(out, 0, out.len())
+
+## @internal
+fn parse_query(s: str) -> Option[list[(str, str)]]:
+    var out: list[(str, str)] = []
+    if s == "":
+        return Some(out)
+    for part in s.split("&"):
+        if part == "":
+            continue
+        let eq = find_or(part, "=", part.len())
+        let k = decode_url(part.slice(0, eq), true)
+        let v = decode_url(part.slice(eq + 1, part.len()) if eq < part.len() else "", true)
+        match (k, v):
+            (Some(a), Some(b)) => out.push((a, b))
+            _ => return None
+    return Some(out)
+
+## @internal
+fn find_head_end(buf: list[u8], from: int) -> int:
+    var i = from - 3 if from > 3 else 0
+    while i + 3 < buf.len():
+        if buf[i] == 13 and buf[i + 1] == 10 and buf[i + 2] == 13 and buf[i + 3] == 10:
+            return i
+        i += 1
+    return -1
+
+## @internal
+fn parse_head(s: str) -> Result[Head, int]:
+    let lines = s.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 or not is_token(first[0]) or not is_field_value(s.replace("\r\n", "")):
+        return Err(400)
+    if first[2] != "HTTP/1.1" and first[2] != "HTTP/1.0":
+        return Err(505 if first[2].starts_with("HTTP/") else 400)
+    let minor = 1 if first[2] == "HTTP/1.1" else 0
+    if not first[1].starts_with("/"):
+        return Err(400)
+    var headers: list[(str, str)] = []
+    var hosts = 0
+    for i in range(1, lines.len()):
+        let line = lines[i]
+        let colon = find_or(line, ":", 0)
+        let name = line.slice(0, colon)
+        if not is_token(name):
+            return Err(400)
+        let low = name.to_lower()
+        if low == "host":
+            hosts += 1
+        headers.push((low, line.slice(colon + 1, line.len()).trim()))
+    if hosts > 1 or (hosts == 0 and minor == 1):
+        return Err(400)
+    return Ok(Head(method=first[0], target=first[1], minor=minor, headers=headers))
+
+## Độ dài body: >= 0, -1 = chunked, dưới -1 = lỗi (đổi dấu ra mã trạng thái).
+## @internal
+fn body_length(h: Head) -> int:
+    var length = 0
+    var lengths = 0
+    var codings = 0
+    for (k, v) in h.headers:
+        if k == "content-length":
+            lengths += 1
+            if v == "" or v.len() > 15:
+                return -400
+            for c in v.chars():
+                if c < '0' or c > '9':
+                    return -400
+            match v.parse_int():
+                Some(n) => length = n
+                None => return -400
+        elif k == "transfer-encoding":
+            codings += 1
+            if v.to_lower() != "chunked":
+                return -501
+    if codings > 0:
+        return -400 if codings > 1 or lengths > 0 or h.minor == 0 else -1
+    return -400 if lengths > 1 else length
+
+## Đọc tiếp body dạng chunked từ `buf`: 0 = xong, 1 = cần thêm byte, khác = mã lỗi.
+## @internal
+fn read_chunks(buf: list[u8], c: inout Chunks, max_body: int, max_head: int) -> int:
+    while true:
+        var eol = c.pos
+        while eol + 1 < buf.len() and not (buf[eol] == 13 and buf[eol + 1] == 10):
+            eol += 1
+        if eol + 1 >= buf.len():
+            return 431 if buf.len() - c.pos > max_head else 1
+        if c.ending:
+            let size = eol - c.pos
+            c.trailer += size + 2
+            c.pos = eol + 2
+            if size == 0:
+                return 0
+            if c.trailer > max_head:
+                return 431
+            continue
+        var size = 0
+        var i = c.pos
+        while i < eol and hex_val(buf[i].to_int()) >= 0:
+            size = size * 16 + hex_val(buf[i].to_int())
+            if size > max_body:
+                return 413
+            i += 1
+        if i == c.pos or (i < eol and buf[i] != 59):
+            return 400
+        if eol - c.pos > 1024:
+            return 400
+        if size == 0:
+            c.ending = true
+            c.pos = eol + 2
+            continue
+        if c.body.len() + size > max_body:
+            return 413
+        let end = eol + 2 + size
+        if end + 2 > buf.len():
+            return 1
+        if buf[end] != 13 or buf[end + 1] != 10:
+            return 400
+        c.body.extend(buf.slice(eol + 2, end))
+        c.pos = end + 2
+    return 400
+
+## @internal
+fn build_request(h: Head, body: list[u8]) -> Option[Request]:
+    let cut = find_or(h.target, "?", h.target.len())
+    var segs: list[str] = []
+    for raw in split_path(h.target.slice(0, cut)):
+        match decode_url(raw, false):
+            Some(s) => segs.push(s)
+            None => return None
+    let q = h.target.slice(cut + 1, h.target.len()) if cut < h.target.len() else ""
+    match parse_query(q):
+        None => return None
+        Some(query) => return Some(Request(method=h.method, path="/" + segs.join("/"), segments=segs, query=query, headers=h.headers, params=[], body=body))
+
+## Kiểu nội dung theo đuôi file.
+fn mime_type(name: str) -> str:
+    let ext = name.split(".")
+    match ext[ext.len() - 1].to_lower():
+        "html" => return "text/html; charset=utf-8"
+        "htm" => return "text/html; charset=utf-8"
+        "css" => return "text/css; charset=utf-8"
+        "js" => return "text/javascript; charset=utf-8"
+        "mjs" => return "text/javascript; charset=utf-8"
+        "json" => return "application/json"
+        "txt" => return "text/plain; charset=utf-8"
+        "md" => return "text/plain; charset=utf-8"
+        "xml" => return "application/xml"
+        "svg" => return "image/svg+xml"
+        "png" => return "image/png"
+        "jpg" => return "image/jpeg"
+        "jpeg" => return "image/jpeg"
+        "gif" => return "image/gif"
+        "webp" => return "image/webp"
+        "avif" => return "image/avif"
+        "ico" => return "image/x-icon"
+        "woff" => return "font/woff"
+        "woff2" => return "font/woff2"
+        "wasm" => return "application/wasm"
+        "pdf" => return "application/pdf"
+        "mp4" => return "video/mp4"
+        "webm" => return "video/webm"
+        "mp3" => return "audio/mpeg"
+        _ => return "application/octet-stream"
+
+## @internal
+fn is_safe_name(s: str) -> bool:
+    if s == "" or s.starts_with(".") or s.ends_with(".") or s.ends_with(" "):
+        return false
+    for c in s.chars():
+        if c.to_int() < 32 or "/\\:*?\"<>|".contains(f"{c}"):
+            return false
+    let stem = s.split(".")[0].trim().to_upper()
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(stem):
+        return false
+    return not ((stem.starts_with("COM") or stem.starts_with("LPT")) and stem.chars().len() == 4)
+
+## @internal
+fn send_file(dir: str, segs: list[str], r: Request, max_age: int) -> Response:
+    var path = dir
+    for i in range(segs.len()):
+        if segs[i] == "" and i + 1 == segs.len():
+            break
+        if not is_safe_name(segs[i]):
+            return status_page(404)
+        path += "/" + segs[i]
+    if segs[segs.len() - 1] == "":
+        path += "/index.html"
+    elif fs.is_dir(path):
+        return redirect_dir(r)
+    match fs.stat(path):
+        Err(_) => return status_page(404)
+        Ok(st) =>
+            if st.size > 67108864:
+                return status_page(500)
+            let tag = f"\"{st.size}-{st.modified_ms}\""
+            let cache = f"public, max-age={max_age}" if max_age > 0 else "no-cache"
+            let known = lookup_or(r.headers, "if-none-match", "")
+            if known == "*" or known == tag:
+                return empty(304).with_header("ETag", tag).with_header("Cache-Control", cache)
+            match fs.read_bytes(path):
+                Err(_) => return status_page(404)
+                Ok(b) =>
+                    return data(200, mime_type(path), b).with_header("ETag", tag).with_header("Cache-Control", cache).with_header("X-Content-Type-Options", "nosniff")
+
+## @internal
+fn redirect_dir(r: Request) -> Response:
+    var url = ""
+    for s in r.segments:
+        url += "/" + encode_url(s)
+    return empty(308).with_header("Location", url + "/")
+
+## Mã hóa `%XX` mọi byte ngoài chữ cái ASCII, chữ số và `- . _ ~`.
+fn encode_url(s: str) -> str:
+    let hex = "0123456789ABCDEF"
+    var out: list[u8] = []
+    for b in bin.from_text(s):
+        let n = b.to_int()
+        if (n >= 48 and n <= 57) or (n >= 65 and n <= 90) or (n >= 97 and n <= 122) or n == 45 or n == 46 or n == 95 or n == 126:
+            out.push(b)
+        else:
+            out.extend(bin.from_text("%" + hex.slice(n / 16, n / 16 + 1) + hex.slice(n % 16, n % 16 + 1)))
+    match bin.to_text(out, 0, out.len()):
+        Some(t) => return t
+        None => return ""
+
+## Ngày giờ dạng HTTP (`Thu, 24 Dec 2026 12:00:00 GMT`) từ mili giây Unix.
+fn http_date(unix_ms: int) -> str:
+    let secs = unix_ms / 1000
+    let days = secs / 86400
+    let rest = secs % 86400
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z % 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = mp + 3 if mp < 10 else mp - 9
+    let year = yoe + era * 400 + (1 if month <= 2 else 0)
+    let names = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    return f"{names[days % 7]}, {day:02} {months[month - 1]} {year} {rest / 3600:02}:{rest / 60 % 60:02}:{rest % 60:02} GMT"
+
+## @internal
+fn write_response(r: Response, head_only: bool, keep: bool) -> list[u8]:
+    for (k, v) in r.headers:
+        if not is_token(k) or not is_field_value(v):
+            return write_response(status_page(500), head_only, false)
+    if r.status < 200 or r.status > 999:
+        return write_response(status_page(500), head_only, false)
+    var head = f"HTTP/1.1 {r.status} {reason(r.status)}\r\n"
+    for (k, v) in r.headers:
+        let low = k.to_lower()
+        if low != "content-length" and low != "connection" and low != "transfer-encoding":
+            head += f"{k}: {v}\r\n"
+    let no_body = r.status == 204 or r.status == 304
+    if not no_body:
+        head += f"Content-Length: {r.body.len()}\r\n"
+    head += f"Date: {http_date(time.unix_ms())}\r\nConnection: "
+    head += "keep-alive\r\n\r\n" if keep else "close\r\n\r\n"
+    var out = bin.from_text(head)
+    if not no_body and not head_only:
+        out.extend(r.body)
+    return out
+
+impl Wire:
+    ## @internal
+    fn read(self, max: int, ms: int) -> task.Task[Result[list[u8], net.Error]]:
+        match self:
+            Tcp(s) => return s.read_bytes_timeout(max, ms)
+            Tls(s) => return s.read_bytes_timeout(max, ms)
+
+    ## @internal
+    fn write(self, data: list[u8], ms: int) -> task.Task[Result[int, net.Error]]:
+        match self:
+            Tcp(s) => return s.write_bytes_timeout(data, ms)
+            Tls(s) => return s.write_bytes_timeout(data, ms)
+
+    ## @internal
+    fn close(self):
+        match self:
+            Tcp(s) => s.close()
+            Tls(s) => s.close()
+
+## @internal
+async fn refuse(io: Wire, status: int, ms: int):
+    let sent = await io.write(write_response(status_page(status), false, false), ms)
+    let until = time.now_ms() + 1000
+    var left = 64
+    while left > 0:
+        left -= 1
+        match await io.read(65536, until - time.now_ms()):
+            Ok(b) =>
+                if b.is_empty():
+                    break
+            Err(_) => break
+
+## @internal
+fn wants_close(h: Head) -> bool:
+    if h.minor == 0:
+        return true
+    for (k, v) in h.headers:
+        if k == "connection":
+            for t in v.to_lower().split(","):
+                if t.trim() == "close":
+                    return true
+    return false
+
+## @internal
+async fn talk(app: App, opt: Options, io: Wire):
+    var buf: list[u8] = []
+    while true:
+        var until = time.now_ms() + (opt.idle_ms if buf.is_empty() else opt.head_ms)
+        var scanned = 0
+        var end = find_head_end(buf, 0)
+        while end < 0:
+            if buf.len() > opt.max_head:
+                await refuse(io, 431, opt.write_ms)
+                return
+            scanned = buf.len()
+            match await io.read(16384, until - time.now_ms()):
+                Ok(b) =>
+                    if b.is_empty():
+                        return
+                    if buf.is_empty():
+                        until = time.now_ms() + opt.head_ms
+                    buf.extend(b)
+                Err(_) =>
+                    if not buf.is_empty():
+                        await refuse(io, 408, opt.write_ms)
+                    return
+            end = find_head_end(buf, scanned)
+        if end > opt.max_head:
+            await refuse(io, 431, opt.write_ms)
+            return
+        var bad = 0
+        var head = Head(method="", target="", minor=1, headers=[])
+        match bin.to_text(buf, 0, end):
+            None => bad = 400
+            Some(s) =>
+                match parse_head(s):
+                    Ok(h) => head = h
+                    Err(code) => bad = code
+        let length = body_length(head)
+        if bad == 0 and length < -1:
+            bad = -length
+        if bad == 0 and length > opt.max_body:
+            bad = 413
+        if bad != 0:
+            await refuse(io, bad, opt.write_ms)
+            return
+        let start = end + 4
+        match lookup(head.headers, "expect"):
+            None => bad = 0
+            Some(v) =>
+                if v.to_lower() != "100-continue":
+                    bad = 417
+                elif head.minor == 1 and buf.len() == start and length != 0:
+                    let w = await io.write(bin.from_text("HTTP/1.1 100 Continue\r\n\r\n"), opt.write_ms)
+        if bad != 0:
+            await refuse(io, bad, opt.write_ms)
+            return
+        until = time.now_ms() + opt.body_ms
+        var chunks = Chunks(pos=start, trailer=0, ending=false, body=[])
+        while true:
+            if length >= 0:
+                if buf.len() >= start + length:
+                    chunks.body = buf.slice(start, start + length)
+                    chunks.pos = start + length
+                    break
+            else:
+                let state = read_chunks(buf, chunks, opt.max_body, opt.max_head)
+                if state == 0:
+                    break
+                if state != 1:
+                    await refuse(io, state, opt.write_ms)
+                    return
+            match await io.read(65536, until - time.now_ms()):
+                Ok(b) =>
+                    if b.is_empty():
+                        return
+                    buf.extend(b)
+                Err(_) =>
+                    await refuse(io, 408, opt.write_ms)
+                    return
+        buf = buf.slice(chunks.pos, buf.len())
+        let keep = not wants_close(head)
+        match build_request(head, chunks.body):
+            None =>
+                await refuse(io, 400, opt.write_ms)
+                return
+            Some(first) =>
+                let (req, early) = app.enter(first)
+                var res = empty(500)
+                match early:
+                    Some(x) => res = x
+                    None => res = await app.start(req)
+                match await io.write(write_response(app.leave(req, res), head.method == "HEAD", keep), opt.write_ms):
+                    Ok(_) => bad = 0
+                    Err(_) => return
+        if not keep:
+            return
+
+## @internal
+async fn wire(s: net.Stream, opt: Options) -> Option[Wire]:
+    match opt.tls:
+        None => return Some(Tcp(s))
+        Some(cfg) =>
+            match await s.tls_accept_timeout(cfg, opt.head_ms):
+                Ok(t) => return Some(Tls(t))
+                Err(_) => return None
+
+## @internal
+async fn connection(app: App, opt: Options, s: net.Stream, active: Rc[int]):
+    let limits = opt
+    match await wire(s, limits):
+        Some(io) =>
+            let same = io
+            await talk(app, opt, same)
+            io.close()
+        None => active.set(active.get())
+    active.set(active.get() - 1)
+
+## @internal
+async fn accept_loop(l: net.Listener, opt: Options, app: App) -> net.Error:
+    let active = rc(0)
+    while true:
+        while active.get() >= opt.max_connections:
+            await task.sleep_ms(10)
+        match await l.accept():
+            Ok(s) =>
+                active.set(active.get() + 1)
+                let own_app = app
+                let own_opt = opt
+                let own_active = active
+                let running = connection(own_app, own_opt, s, own_active)
+            Err(e) =>
+                match e:
+                    net.Error.Closed => return e
+                    _ => await task.sleep_ms(100)
+    return net.Error.Closed
+
+## Mở cổng tại `addr` (`"127.0.0.1:0"` = hệ điều hành chọn cổng) nhưng chưa nhận kết nối.
+fn bind(addr: str, opt: Options) -> Result[Server, net.Error]:
+    match net.listen(addr):
+        Ok(l) => return Ok(Server(listener=l, opt=opt))
+        Err(e) => return Err(e)
+
+impl Server:
+    ## Địa chỉ đang nghe.
+    fn local_addr(self) -> str:
+        return self.listener.local_addr()
+
+    ## Nhận và trả lời kết nối tới khi `close()`; chỉ trả về khi không nhận được kết nối nữa.
+    fn run(self, app: App) -> task.Task[net.Error]:
+        return accept_loop(self.listener, self.opt, app)
+
+    ## Ngừng nhận kết nối mới; các kết nối đang mở chạy tiếp.
+    fn close(self):
+        self.listener.close()
+
+## Mở cổng tại `addr` với giới hạn mặc định và phục vụ `app`; chỉ trả về khi có lỗi.
+async fn serve(addr: str, app: App) -> net.Error:
+    match bind(addr, options()):
+        Err(e) => return e
+        Ok(s) => return await s.run(app)

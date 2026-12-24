@@ -654,6 +654,30 @@ function x_dng_fs_exists(path) {
 function x_dng_fs_is_dir(path) {
   try { return fsm().statSync(path).isDirectory() ? 1n : 0n; } catch (e) { return 0n; }
 }
+function x_dng_fs_stat(path, size, modified, err) {
+  try {
+    const st = fsm().statSync(path);
+    if (st.isDirectory()) return fs_fail(err, path, { code: "EISDIR" });
+    size.o[size.k] = BigInt(st.size);
+    modified.o[modified.k] = BigInt(Math.floor(st.mtimeMs / 1000)) * 1000n;
+    return 0n;
+  } catch (e) { return fs_fail(err, path, e); }
+}
+function x_dng_fs_read_bytes(path, out, err) {
+  try { out.o[out.k] = Array.from(fsm().readFileSync(path)); } catch (e) { return fs_fail(err, path, e); }
+  return 0n;
+}
+function x_dng_bin_text(buf, from, to, out) {
+  const b = buf;
+  if (from < 0n || to < from || to > BigInt(b.length)) return 0n;
+  try {
+    out.o[out.k] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(b.slice(Number(from), Number(to))));
+    return 1n;
+  } catch (e) { return 0n; }
+}
+function x_dng_bin_set(buf, s) {
+  buf.o[buf.k] = Array.from(Buffer.from(s, "utf8"));
+}
 function x_dng_fs_list_dir(path, out, err) {
   let names;
   try { names = fsm().readdirSync(path); } catch (e) { return fs_fail(err, path, e); }

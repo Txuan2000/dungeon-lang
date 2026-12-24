@@ -2197,6 +2197,67 @@ static int64_t dng_fs_is_dir(dng_str path) {
     dng_free(pc);
     return r;
 }
+typedef struct { uint8_t* data; int64_t len, cap; } dng_u8s;
+static void dng_u8s_set(void* list, const char* b, int64_t n) {
+    dng_u8s* l = (dng_u8s*)list;
+    if (l->cap < n) {
+        l->data = (uint8_t*)dng_realloc_n(l->data, n, 1);
+        l->cap = n;
+    }
+    if (n > 0) memcpy(l->data, b, (size_t)n);
+    l->len = n;
+}
+static int64_t dng_bin_text(const void* list, int64_t a, int64_t b, dng_str* out) {
+    const dng_u8s* l = (const dng_u8s*)list;
+    if (a < 0 || b < a || b > l->len) return 0;
+    if (b > a && !dng_utf8_valid(l->data + a, b - a)) return 0;
+    dng_sb sb = { NULL, 0, 0 };
+    if (b > a) dng_sb_lit(&sb, (const char*)l->data + a, b - a);
+    dng_set_owned(out, &sb);
+    return 1;
+}
+static void dng_bin_set(void* list, dng_str s) { dng_u8s_set(list, s.ptr, s.len); }
+static int64_t dng_fs_stat(dng_str path, int64_t* size, int64_t* modified, dng_str* err) {
+    DNG_PC_OR_FAIL(pc, path, err);
+    dng_stat_t st;
+    errno = 0;
+    int rc = dng_stat(pc, &st);
+    int e = errno;
+    dng_free(pc);
+    if (rc != 0) return dng_fs_fail(path, e ? e : EIO, err);
+    if (DNG_IS_DIR(st.st_mode)) return dng_fs_fail(path, EISDIR, err);
+    *size = (int64_t)st.st_size;
+    *modified = (int64_t)st.st_mtime * 1000;
+    return 0;
+}
+static int64_t dng_fs_read_bytes(dng_str path, void* out, dng_str* err) {
+    DNG_PC_OR_FAIL(pc, path, err);
+    errno = 0;
+#ifdef _WIN32
+    FILE* f = _wfopen(pc, L"rb");
+#else
+    FILE* f = fopen(pc, "rb");
+#endif
+    int e = errno;
+    dng_free(pc);
+    if (!f) return dng_fs_fail(path, e ? e : EIO, err);
+    dng_u8s* l = (dng_u8s*)out;
+    l->len = 0;
+    for (;;) {
+        if (l->cap - l->len < 65536) {
+            int64_t cap = l->cap * 2 < l->len + 65536 ? l->len + 65536 : l->cap * 2;
+            l->data = (uint8_t*)dng_realloc_n(l->data, cap, 1);
+            l->cap = cap;
+        }
+        size_t n = fread(l->data + l->len, 1, (size_t)(l->cap - l->len), f);
+        if (n == 0) break;
+        l->len += (int64_t)n;
+    }
+    bool bad = ferror(f) != 0;
+    e = errno;
+    fclose(f);
+    return bad ? dng_fs_fail(path, e ? e : EIO, err) : 0;
+}
 static int dng_name_cmp(const void* a, const void* b) {
     const dng_str* x = (const dng_str*)a;
     const dng_str* y = (const dng_str*)b;
@@ -3510,16 +3571,6 @@ static int64_t dng_net_read(int64_t fd, int64_t max, dng_str* out, dng_str* msg)
     dng_sb_lit(&sb, buf, k);
     dng_set_owned_str(out, dng_proc_text(&sb)); /* bad UTF-8 -> U+FFFD, like std.process output */
     return 0;
-}
-typedef struct { uint8_t* data; int64_t len, cap; } dng_u8s;
-static void dng_u8s_set(void* list, const char* b, int64_t n) {
-    dng_u8s* l = (dng_u8s*)list;
-    if (l->cap < n) {
-        l->data = (uint8_t*)dng_realloc_n(l->data, n, 1);
-        l->cap = n;
-    }
-    if (n > 0) memcpy(l->data, b, (size_t)n);
-    l->len = n;
 }
 static int64_t dng_net_read_bytes(int64_t fd, int64_t max, void* out, dng_str* msg) {
     char buf[65536];

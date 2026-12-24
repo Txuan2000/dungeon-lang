@@ -79,6 +79,7 @@ const CRYPTO_SRC: &str = include_str!("../std/crypto.dng");
 const JSON_SRC: &str = include_str!("../std/json.dng");
 const MATH_SRC: &str = include_str!("../std/math.dng");
 const NET_SRC: &str = include_str!("../std/net.dng");
+const HTTP_SRC: &str = include_str!("../std/http.dng");
 const BIN_SRC: &str = include_str!("../std/bin.dng");
 
 fn std_src(name: &str) -> Option<&'static str> {
@@ -96,6 +97,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "json" => Some(JSON_SRC),
         "math" => Some(MATH_SRC),
         "net" => Some(NET_SRC),
+        "http" => Some(HTTP_SRC),
         "bin" => Some(BIN_SRC),
         _ => None,
     }
@@ -345,10 +347,8 @@ fn run_pipeline(
         .flat_map(|(_, m, _)| resolve::std_imports(m))
         .collect();
     imported.dedup();
-    if imported.iter().any(|n| n == "net") {
-        imported.push("task".into()); // std/net.dng imports std.task
-    }
-    for name in imported {
+    imported.reverse();
+    while let Some(name) = imported.pop() {
         if mods
             .iter()
             .any(|(n, _, k)| *n == name && *k == resolve::ModKind::Std)
@@ -358,7 +358,10 @@ fn run_pipeline(
         if let Some(src) = std_src(&name) {
             let f = sm.add(format!("<std>/{name}.dng"), src);
             match parse(sm, f, &mut diags) {
-                Some(m) => mods.push((name, m, resolve::ModKind::Std)),
+                Some(m) => {
+                    imported.extend(resolve::std_imports(&m));
+                    mods.push((name, m, resolve::ModKind::Std));
+                }
                 None => return (Err(finish(diags)), hovers, Extra::default()),
             }
         }
