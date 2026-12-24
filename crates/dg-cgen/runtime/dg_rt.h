@@ -1305,7 +1305,7 @@ static void dg_group_install(void) {
     for (int i = 0; i < 3; i++) {
         struct sigaction* old = &dg_group_old[i];
         if (sigaction(sigs[i], NULL, old) != 0) continue;
-        if (!(old->sa_flags & SA_SIGINFO) && (old->sa_handler == SIG_IGN || old->sa_handler == dg_group_quiet)) continue;
+        if (!(old->sa_flags & SA_SIGINFO) && (old->sa_handler == SIG_IGN || (dg_group_quiet && old->sa_handler == dg_group_quiet))) continue;
         struct sigaction a;
         memset(&a, 0, sizeof a);
         a.sa_sigaction = dg_group_signal;
