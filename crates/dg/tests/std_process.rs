@@ -180,3 +180,84 @@ fn main():
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_reaches_a_child_with_a_timeout() {
+    use std::time::{Duration, Instant};
+    let src = r#"
+import std.os
+import std.process
+import std.task
+
+async fn stopped():
+    await os.stop_signal()
+    print("stopping")
+
+fn main_run(mark: str):
+    let script = "trap 'echo x > \"$0.caught\"; exit 3' INT; echo x > \"$0.ready\"; while :; do sleep 0.1; done"
+    match process.run_timeout("sh", ["-c", script, mark], 20000):
+        Ok(o) => print(o.code)
+        Err(_) => print("error")
+
+async fn main():
+    let args = os.args()
+    if args[0] == "graceful":
+        let waiting = stopped()
+        await task.sleep_ms(1)
+        main_run(args[1])
+        await waiting
+    else:
+        main_run(args[1])
+"#;
+    let file = program("ctrlc", src);
+    for backend in backends().into_iter().filter(|b| *b != "js") {
+        let exe = file.with_file_name(format!("ctrlc_{backend}"));
+        let built = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["build", "--backend", backend])
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        for (mode, want) in [("plain", ""), ("graceful", "3\nstopping\n")] {
+            let mark = file.with_file_name(format!("ctrlc_{backend}_{mode}"));
+            let end = |suffix: &str| PathBuf::from(format!("{}.{suffix}", mark.display()));
+            for suffix in ["ready", "caught"] {
+                let _ = std::fs::remove_file(end(suffix));
+            }
+            let wait_for = |path: PathBuf| {
+                let start = Instant::now();
+                while !path.exists() {
+                    assert!(start.elapsed() < Duration::from_secs(15), "{path:?}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+            let child = Command::new(&exe)
+                .arg(mode)
+                .arg(&mark)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            wait_for(end("ready"));
+            let sent = Command::new("kill")
+                .args(["-INT", &child.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(sent.success());
+            wait_for(end("caught"));
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                want,
+                "{backend} {mode}"
+            );
+            assert_eq!(out.status.success(), mode == "graceful", "{backend}");
+        }
+    }
+}

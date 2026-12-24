@@ -1666,8 +1666,127 @@ pub struct ScriptRun {
     pub timed_out: bool,
 }
 
-/// Memory cap for the child: Windows Job Object (per-process commit), Linux `RLIMIT_AS`.
-/// shortcut: other unix (macOS) have no reliable address-space rlimit, so no memory cap there.
+#[cfg(unix)]
+mod script_group {
+    use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+
+    const SIGKILL: i32 = 9;
+    const STOP_SIGNALS: [i32; 3] = [1, 2, 15];
+    const DEFAULT: usize = 0;
+    const IGNORE: usize = 1;
+    const NONE: i32 = 0;
+    const STARTING: i32 = -1;
+    const STOPPED: i32 = -100;
+
+    static GROUP: AtomicI32 = AtomicI32::new(NONE);
+
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+        fn raise(sig: i32) -> i32;
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+
+    extern "C" fn stop(sig: i32) {
+        let group = match GROUP.compare_exchange(STARTING, STOPPED - sig, SeqCst, SeqCst) {
+            Ok(_) => return,
+            Err(group) => group,
+        };
+        // SAFETY: `kill`, `signal` and `raise` are async-signal-safe and touch no memory of ours.
+        unsafe {
+            if group > NONE {
+                kill(-group, SIGKILL);
+            }
+            signal(sig, DEFAULT);
+            raise(sig);
+        }
+    }
+
+    pub struct ScriptGroup {
+        old: [usize; 3],
+        leader: i32,
+    }
+
+    impl ScriptGroup {
+        pub fn starting() -> ScriptGroup {
+            GROUP.store(STARTING, SeqCst);
+            let old = STOP_SIGNALS.map(|sig| {
+                // SAFETY: `stop` is a static function that is safe to run in a signal handler.
+                let old = unsafe { signal(sig, stop as extern "C" fn(i32) as usize) };
+                if old == IGNORE {
+                    // SAFETY: puts back the disposition read just above.
+                    unsafe { signal(sig, IGNORE) };
+                }
+                old
+            });
+            ScriptGroup { old, leader: NONE }
+        }
+
+        pub fn started(&mut self, pid: u32) {
+            self.leader = pid as i32;
+            let was = GROUP.swap(self.leader, SeqCst);
+            if was <= STOPPED {
+                stop(STOPPED - was);
+            }
+        }
+
+        pub fn kill(&self) {
+            if self.leader > NONE {
+                // SAFETY: `kill` touches no memory of ours; the group is the one this script leads.
+                unsafe { kill(-self.leader, SIGKILL) };
+            }
+        }
+    }
+
+    impl Drop for ScriptGroup {
+        fn drop(&mut self) {
+            self.kill();
+            let was = GROUP.swap(NONE, SeqCst);
+            if was <= STOPPED {
+                stop(STOPPED - was);
+            }
+            for (sig, old) in STOP_SIGNALS.into_iter().zip(self.old) {
+                // SAFETY: puts back the handler that was there before the script.
+                unsafe { signal(sig, old) };
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn group_memory(pgid: u32) -> u64 {
+    const PROC_PGRP_ONLY: u32 = 2;
+    #[repr(C)]
+    #[derive(Default)]
+    struct Usage {
+        uuid: [u8; 16],
+        times_and_wakeups: [u64; 5],
+        wired: u64,
+        resident: u64,
+        footprint: u64,
+        start_and_exit: [u64; 2],
+    }
+    extern "C" {
+        fn proc_listpids(kind: u32, info: u32, buffer: *mut i32, bytes: i32) -> i32;
+        fn proc_pid_rusage(pid: i32, flavor: i32, usage: *mut Usage) -> i32;
+    }
+    let mut pids = [0i32; 256];
+    let bytes = std::mem::size_of_val(&pids) as i32;
+    // SAFETY: the kernel writes at most `bytes` bytes into `pids`.
+    let written = unsafe { proc_listpids(PROC_PGRP_ONLY, pgid, pids.as_mut_ptr(), bytes) };
+    let count = (written.max(0) as usize / 4).min(pids.len());
+    let footprint = |pid: &i32| {
+        let mut usage = Usage::default();
+        // SAFETY: `Usage` has the layout of `rusage_info_v0`, which flavor 0 fills.
+        let read = unsafe { proc_pid_rusage(*pid, 0, &mut usage) } == 0;
+        read.then_some(usage.footprint)
+    };
+    pids[..count]
+        .iter()
+        .filter_map(footprint)
+        .max()
+        .unwrap_or(0)
+}
+
 #[cfg(windows)]
 mod memcap {
     use std::ffi::c_void;
@@ -1719,7 +1838,9 @@ mod memcap {
             }
             let job = Job(job);
             let mut e: Extended = std::mem::zeroed();
-            e.basic.flags = 0x100 | 0x2000; // PROCESS_MEMORY | KILL_ON_JOB_CLOSE
+            const PROCESS_MEMORY: u32 = 0x100;
+            const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+            e.basic.flags = KILL_ON_JOB_CLOSE | if mb > 0 { PROCESS_MEMORY } else { 0 };
             e.process_memory = (mb as usize).saturating_mul(1 << 20);
             let size = std::mem::size_of::<Extended>() as u32;
             if SetInformationJobObject(job.0, 9, (&raw mut e).cast(), size) == 0
@@ -1732,9 +1853,22 @@ mod memcap {
     }
 }
 
+fn spawn_built(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    const TRIES: u32 = 50;
+    for _ in 1..TRIES {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+    cmd.spawn()
+}
+
 /// Runs a build script executable (S11) under `limits`: cwd = `cwd`, stdin closed, empty
 /// environment plus only the `granted` variables (`extra` values win over the host's). Past the
-/// timeout the process is killed (`timed_out`).
+/// timeout the process and everything it started are killed (`timed_out`).
 pub fn run_script_limited(
     exe: &Path,
     cwd: &Path,
@@ -1780,27 +1914,34 @@ pub fn run_script_limited(
             });
         }
     }
-    #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
+    #[cfg(not(any(
+        windows,
+        target_os = "macos",
+        all(target_os = "linux", target_pointer_width = "64")
+    )))]
     if limits.memory_mb > 0 {
         eprintln!("cảnh báo: giới hạn bộ nhớ của script chưa hỗ trợ trên hệ này, bỏ qua");
     }
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("không chạy được {}: {e}", exe.display()))?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    let mut group = {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+        script_group::ScriptGroup::starting()
+    };
+    let mut child =
+        spawn_built(&mut cmd).map_err(|e| format!("không chạy được {}: {e}", exe.display()))?;
+    #[cfg(unix)]
+    group.started(child.id());
     #[cfg(windows)]
-    let _job = if limits.memory_mb > 0 {
-        match memcap::apply(&child, limits.memory_mb) {
-            Ok(j) => Some(j),
-            Err(e) => {
-                let _ = child.kill();
-                return Err(e);
-            }
+    let job = match memcap::apply(&child, limits.memory_mb) {
+        Ok(job) => job,
+        Err(e) => {
+            let _ = child.kill();
+            return Err(e);
         }
-    } else {
-        None
     };
     fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
         std::thread::spawn(move || {
@@ -1814,21 +1955,38 @@ pub fn run_script_limited(
     let deadline = (limits.timeout_s > 0)
         .then(|| std::time::Instant::now() + std::time::Duration::from_secs(limits.timeout_s));
     let mut timed_out = false;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut over_memory = false;
     let status = loop {
+        #[cfg(target_os = "macos")]
+        if limits.memory_mb > 0 && group_memory(child.id()) > limits.memory_mb << 20 {
+            over_memory = true;
+            group.kill();
+        }
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(s) => break s,
             None if deadline.is_some_and(|d| std::time::Instant::now() >= d) => {
                 timed_out = true;
+                #[cfg(unix)]
+                group.kill();
                 let _ = child.kill();
                 break child.wait().map_err(|e| e.to_string())?;
             }
             None => std::thread::sleep(std::time::Duration::from_millis(10)),
         }
     };
+    #[cfg(unix)]
+    drop(group);
+    #[cfg(windows)]
+    drop(job);
+    let mut err = err.join().unwrap_or_default();
+    if over_memory {
+        err.push_str("hết bộ nhớ\n");
+    }
     Ok(ScriptRun {
         code: status.code().unwrap_or(1),
         out: out.join().unwrap_or_default(),
-        err: err.join().unwrap_or_default(),
+        err,
         timed_out,
     })
 }

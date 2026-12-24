@@ -481,7 +481,7 @@ có, xem S11 bên dưới). `std/process.dg` + `dg_proc_run` trong `dg_rt.h` (m�
 | Hàm / kiểu | Ghi chú |
 | --- | --- |
 | `process.run(cmd, args: list[str]) -> Result[Output, Error]` | chạy đến khi xong; hai ống stdout/stderr đọc SONG SONG (đầu ra lớn không treo) |
-| `process.run_timeout(cmd, args, timeout_ms)` | quá hạn: giết tiến trình con (chỉ nó, không giết cháu), `Err(TimedOut)`; `timeout_ms <= 0` hết hạn ngay |
+| `process.run_timeout(cmd, args, timeout_ms)` | quá hạn: giết tiến trình con cùng mọi tiến trình nó tạo ra, `Err(TimedOut)`; POSIX: con ở nhóm riêng, Ctrl+C / SIGQUIT / SIGHUP gửi tới chương trình được chuyển tiếp cho nhóm đó (`dg_groups`); `timeout_ms <= 0` hết hạn ngay |
 | `struct Output: code: int, stdout: str, stderr: str` | mã khác 0 vẫn là `Ok` (người gọi kiểm `code`); bị tín hiệu giết (POSIX, JS) → `128 + số tín hiệu`; Windows: mã thoát không dấu (vd 3221225477) |
 | `enum Error: NotFound(str), PermissionDenied(str), TimedOut, Other(str)` | `NotFound(cmd)`; `PermissionDenied("cmd: ...")`; `Other("cmd: lý do tiếng Việt")` |
 | `os.exe_path() -> str` | đường dẫn tuyệt đối của chính chương trình (Windows `GetModuleFileNameW`, Linux `/proc/self/exe`, macOS `_NSGetExecutablePath`; wasi `""`); JS: đường dẫn file `.js` |
@@ -824,8 +824,9 @@ lib_dirs = ["/usr/lib"]      # -L
   như `đọc`/`ghi`). Không qua shell (`posix_spawnp` / `CreateProcessW` với luật trích dẫn MSVCRT như `std.process`;
   `.bat`/`.cmd` bị từ chối trên Windows, PATH không tìm thư mục hiện tại), tiến trình con thừa hưởng cwd và môi
   trường đã bị giới hạn của script (muốn tìm `git` thì phải cấp `env = ["PATH"]`), stdin rỗng, stdout của con đi vào
-  stderr như `print` của script. Con chạy trong thời gian của script nên bị tính vào `timeout`; `shortcut:` hết hạn
-  thì Windows giết cả con (Job Object), POSIX chỉ giết script (con cháu có thể sống lâu hơn). Cài đặt: `script.rs`
+  stderr như `print` của script. Con chạy trong thời gian của script nên bị tính vào `timeout`. Script
+  kết thúc, hết hạn, hoặc `dg` bị dừng (Ctrl+C, SIGTERM, SIGHUP) thì mọi tiến trình script đã tạo đều bị giết: Windows Job Object, POSIX nhóm tiến trình
+  (`toolchain::script_group`); con tự tách nhóm (`setsid`) thì thoát được trên POSIX. Cài đặt: `script.rs`
   (`BUILD_DG`, `BUILD_C`, `generate_with_run`), `cdeps.rs` (`Manifest.runs`); test: `script.rs` `run_tests`,
   `cdeps.rs` `run_grant_tests`, `crates/dg/tests/script_run.rs`.
 - Dep `url` có script ghi vào bản nguồn trong cache dùng chung (key đối tượng gồm hash script). LSP
@@ -855,7 +856,8 @@ lib_dirs = ["/usr/lib"]      # -L
   không bao giờ bị ghi. Giới hạn tiến trình script: `[permissions.x] timeout = <giây>` (mặc định 60) và
   `memory = <MB>` (mặc định 1024); quá giờ thì bị kill ("vượt quá thời gian"), quá bộ nhớ thì lỗi "vượt giới
   hạn bộ nhớ". Windows: Job Object (`PROCESS_MEMORY`, `KILL_ON_JOB_CLOSE`); Linux 64-bit: `RLIMIT_AS`;
-  macOS: chưa có giới hạn bộ nhớ (cảnh báo, chỉ có timeout).
+  macOS: không có `RLIMIT_AS` thật nên `dg` đo `phys_footprint` của từng tiến trình trong nhóm mỗi 10 ms và giết cả nhóm khi vượt
+  (vượt được trong tối đa một nhịp đo).
 
 ## Đợt xử lý giới hạn L2b — trait có tham số kiểu, `+ Send`, in giá trị chứa `fn` (04/12/2026)
 

@@ -280,8 +280,7 @@ const char* dgb_arg(int i) { return i >= 0 && i < dgb_argc() ? ARGS[i] : ""; }
 /* build.run: only a command named in RUN (exact match against the bare name, no paths) starts, with no
    shell. The child inherits cwd and the restricted environment; its stdin is empty and its stdout goes
    to stderr like the script's own prints. Windows: PATH lookup skips the current directory and
-   .bat/.cmd are refused (CreateProcess would start cmd.exe). shortcut: a child still running when the
-   script times out is killed on Windows (job object) but may outlive the script on POSIX. */
+   .bat/.cmd are refused (CreateProcess would start cmd.exe). */
 static char** rargv;
 static int rargc;
 static int rcode;
@@ -947,6 +946,54 @@ mod l2b_tests {
         assert!(!r.timed_out && r.code != 0, "{}{}", r.out, r.err);
         let r = run("hog", hog, lim(0, 0));
         assert_eq!(r.code, 0);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn what_a_script_started_dies_with_it() {
+        let host = host_target().unwrap();
+        let tmp = std::env::temp_dir().join(format!("dg-group-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let src = r##"#include <stdio.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <process.h>
+#define start(self) _spawnl(_P_NOWAIT, self, "child", "child", (char*)0)
+#define nap(ms) Sleep(ms)
+#else
+#include <unistd.h>
+#define start(self) do { if (fork() == 0) { execl(self, self, "child", (char*)0); _exit(1); } } while (0)
+#define nap(ms) usleep((ms) * 1000)
+#endif
+int main(int argc, char** argv) {
+    if (strcmp(argv[argc - 1], "child") == 0) {
+        fclose(fopen("started", "w"));
+        nap(3000);
+        fclose(fopen("survived", "w"));
+        return 0;
+    }
+    start(argv[0]);
+    for (FILE* f = 0; !f; nap(10)) f = fopen("started", "r");
+    if (argc > 1) nap(60000);
+    return 0;
+}
+"##;
+        let out = tmp.join(if host.os == "windows" { "s.exe" } else { "s" });
+        toolchain::compile_c(src, &out, host, false, &CEnv::new(&tmp, &[]), &[]).unwrap();
+        let limits = toolchain::Limits {
+            timeout_s: 2,
+            memory_mb: 0,
+        };
+        for args in [vec!["wait".to_string()], vec![]] {
+            let _ = fs::remove_file(tmp.join("started"));
+            let r = toolchain::run_script_limited(&out, &tmp, &args, &[], &[], limits).unwrap();
+            assert_eq!(r.timed_out, !args.is_empty(), "{}", r.err);
+            assert!(tmp.join("started").exists());
+            std::thread::sleep(std::time::Duration::from_millis(3500));
+            assert!(!tmp.join("survived").exists(), "{args:?}");
+        }
         let _ = fs::remove_dir_all(&tmp);
     }
 }
