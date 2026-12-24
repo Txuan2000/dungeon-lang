@@ -1292,8 +1292,15 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   backend C không loại mã chết, nên phụ thuộc link sẽ đè lên mọi chương trình `std.net` (thêm hai DLL lúc khởi động và
   `-lsecur32 -lcrypt32` ở cả linker riêng lẫn zig). Hệ quả: không đổi gì ở `toolchain.rs`; linker PE riêng đã được thử link
   tĩnh hai thư viện này (zig tạo import lib từ `.def`) và chạy được nếu sau này cần.
-- **POSIX**: Linux glibc và macOS nạp OpenSSL 1.1+/3 của máy bằng `dlopen`; bản Linux musl tĩnh và wasm trả `Err(Tls("TLS chưa hỗ trợ trên
-  nền tảng này ..."))`.
+- **POSIX**: Linux glibc và macOS nạp OpenSSL 1.1+/3 của máy bằng `dlopen`; wasm trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng này"))`.
+- **Linux tĩnh (musl, đích mặc định `linux-*`)**: mbedTLS 3.6 LTS được biên dịch và link vào chương trình, chỉ khi chương trình có gọi TLS. `dg` tải mã nguồn
+  một lần (URL và SHA-256 ghim trong `crates/dg/src/tls_dep.rs`), object nằm trong cache như mọi `[c-deps]`. Vì thư viện nằm trong binary, **vá lỗi bảo mật
+  của mbedTLS cần bản `dg` mới và build lại chương trình**; muốn dùng OpenSSL do hệ điều hành cập nhật thì build `--target linux-x64-gnu`.
+  Kho CA: `SSL_CERT_FILE`, nếu không có thì các đường dẫn quen thuộc trong `/etc` (ảnh container rỗng phải tự có file CA). Đã tắt: DTLS, thương lượng lại,
+  PSK, trao đổi khóa RSA tĩnh.
+  Ngoài `unsafe:` có gây UB được không? Không: phần C (`runtime/dg_mbedtls.c`) sau cùng hợp đồng với OpenSSL, trạng thái mỗi kết nối tra theo fd ở
+  runtime, sau lỗi đầu tiên mọi lời gọi trên kết nối đó chỉ trả lại lỗi. Code Dungeon không thấy con trỏ nào.
+- **Tên máy là địa chỉ IP** được so với địa chỉ ghi trong chứng chỉ (SAN kiểu IP), không so như tên DNS, và không gửi SNI ở OpenSSL.
 - JS: `tls.connect({socket, servername, ca, minVersion: "TLSv1.2"})` của Node bọc socket TCP đã kết nối (cùng hợp đồng 0/10);
   Node tự kiểm chuỗi và tên (`rejectUnauthorized`), lỗi thành `Tls(thông báo của Node)`. Kho tin cậy của `tls_connect` là kho CA
   gói sẵn của Node (không phải kho OS). `read` giữ lại một ký tự dở đến khi đủ byte.
@@ -1304,7 +1311,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   nằm trong kho khóa, nên khóa được nhập với tên ngẫu nhiên và **xóa ngay sau khi lấy credential** (Schannel giữ khóa của nó); tiến
   trình chết đúng giữa hai bước đó có thể để lại một khóa trong hồ sơ người dùng. Windows chỉ gửi chứng chỉ trung gian có sẵn trong
   kho của hệ điều hành; OpenSSL và Node gửi đủ chuỗi trong PEM.
-- Chưa có: chứng chỉ máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi, chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
+- Chưa có: chứng chỉ máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.

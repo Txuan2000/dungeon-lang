@@ -4712,6 +4712,7 @@ static int64_t dg_py_call(dg_str lib, dg_str code, void* request, void* reply, d
 #else
 #ifndef _WIN32
 #include <dlfcn.h>
+#include <arpa/inet.h>
 #endif
 typedef struct {
     int (*is_init)(void); void (*init)(int); void* (*save)(void); int (*enter)(void); void (*leave)(int);
@@ -4875,10 +4876,11 @@ static int dg_tls_send_some(dg_tls* t, const void* p, int n) { return dgm_write(
 static void dg_tls_bye(dg_tls* t) { dgm_close_notify(t->ssl); }
 #else
 #include <dlfcn.h>
+#include <arpa/inet.h>
 typedef struct {
     void* (*client_method)(void); void* (*ctx_new)(void*); void (*ctx_free)(void*); long (*ctx_ctrl)(void*, int, long, void*);
     int (*ctx_default_paths)(void*); void* (*ctx_store)(void*); void* (*ssl_new)(void*); void (*ssl_free)(void*);
-    int (*set_fd)(void*, int); long (*ssl_ctrl)(void*, int, long, void*); int (*set1_host)(void*, const char*);
+    int (*set_fd)(void*, int); long (*ssl_ctrl)(void*, int, long, void*); int (*set1_host)(void*, const char*); void* (*get0_param)(void*); int (*set1_ip)(void*, const char*);
     void (*set_verify)(void*, int, void*); int (*connect)(void*); int (*read)(void*, void*, int); int (*write)(void*, const void*, int);
     int (*shutdown)(void*); int (*get_error)(const void*, int); long (*verify_result)(const void*);
     unsigned long (*err_get)(void); void (*err_str)(unsigned long, char*, size_t); void (*err_clear)(void);
@@ -4908,7 +4910,7 @@ static int dg_tls_load(void) {
     DG_SYM(s, client_method, "TLS_client_method"); DG_SYM(s, ctx_new, "SSL_CTX_new"); DG_SYM(s, ctx_free, "SSL_CTX_free");
     DG_SYM(s, ctx_ctrl, "SSL_CTX_ctrl"); DG_SYM(s, ctx_default_paths, "SSL_CTX_set_default_verify_paths");
     DG_SYM(s, ctx_store, "SSL_CTX_get_cert_store"); DG_SYM(s, ssl_new, "SSL_new"); DG_SYM(s, ssl_free, "SSL_free");
-    DG_SYM(s, set_fd, "SSL_set_fd"); DG_SYM(s, ssl_ctrl, "SSL_ctrl"); DG_SYM(s, set1_host, "SSL_set1_host");
+    DG_SYM(s, set_fd, "SSL_set_fd"); DG_SYM(s, ssl_ctrl, "SSL_ctrl"); DG_SYM(s, set1_host, "SSL_set1_host"); DG_SYM(s, get0_param, "SSL_get0_param"); DG_SYM(c, set1_ip, "X509_VERIFY_PARAM_set1_ip_asc");
     DG_SYM(s, set_verify, "SSL_set_verify"); DG_SYM(s, connect, "SSL_connect"); DG_SYM(s, read, "SSL_read");
     DG_SYM(s, write, "SSL_write"); DG_SYM(s, shutdown, "SSL_shutdown"); DG_SYM(s, get_error, "SSL_get_error");
     DG_SYM(s, verify_result, "SSL_get_verify_result");
@@ -4967,8 +4969,10 @@ static const char* dg_tls_client(dg_tls* t, const char* nm, dg_str ca, int64_t u
     t->ssl = dg_tlsa.ssl_new(t->ctx);
     if (!t->ssl) { return "SSL_new thất bại"; }
     dg_tlsa.set_verify(t->ssl, 1, NULL); /* SSL_VERIFY_PEER */
-    dg_tlsa.set1_host(t->ssl, nm);
-    dg_tlsa.ssl_ctrl(t->ssl, 55, 0, nm); /* SSL_CTRL_SET_TLSEXT_HOSTNAME: SNI */
+    unsigned char ip[16];
+    bool named = inet_pton(AF_INET, nm, ip) != 1 && inet_pton(AF_INET6, nm, ip) != 1;
+    if ((named ? dg_tlsa.set1_host(t->ssl, nm) : dg_tlsa.set1_ip(dg_tlsa.get0_param(t->ssl), nm)) != 1) return "tên máy chủ TLS không hợp lệ";
+    if (named) dg_tlsa.ssl_ctrl(t->ssl, 55, 0, nm); /* SSL_CTRL_SET_TLSEXT_HOSTNAME: SNI */
     if (dg_tlsa.set_fd(t->ssl, (int)t->fd) != 1) { return "SSL_set_fd thất bại"; }
     return NULL;
 }

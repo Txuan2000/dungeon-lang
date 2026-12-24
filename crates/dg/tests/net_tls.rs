@@ -191,7 +191,11 @@ struct Server {
 }
 
 fn start_server(ca: &Ca) -> Server {
-    let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    start_server_for(ca, "localhost")
+}
+
+fn start_server_for(ca: &Ca, name: &str) -> Server {
+    let mut p = CertificateParams::new(vec![name.to_string()]).unwrap();
     p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let key = KeyPair::generate().unwrap();
     let leaf = p.signed_by(&key, &ca.cert, &ca.key).unwrap();
@@ -585,6 +589,31 @@ fn wrong_host_name_is_rejected_and_no_data_is_sent() {
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(srv.app_bytes.load(Ordering::SeqCst), 0, "data was sent");
+}
+
+#[test]
+fn an_ip_address_is_checked_against_the_addresses_in_the_certificate() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dg test CA");
+    for (in_cert, asked, trusted) in [
+        ("127.0.0.1", "127.0.0.1", true),
+        ("127.0.0.1", "127.0.0.2", false),
+        ("localhost", "127.0.0.1", false),
+    ] {
+        let srv = start_server_for(&ca, in_cert);
+        let dir = setup("ip", &ca.cert.pem(), &srv.addr, asked);
+        for (release, backend, js) in configs() {
+            let exe = build(&dir, "one", release, backend, js);
+            let out = run(&dir, &exe, js);
+            assert_eq!(
+                out.starts_with("ok "),
+                trusted,
+                "{in_cert} {asked} {release} {backend:?} js={js}: {out}"
+            );
+        }
+    }
 }
 
 #[test]

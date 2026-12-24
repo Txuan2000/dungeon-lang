@@ -28,6 +28,7 @@
 - File tĩnh của `std.http` trả lời `Range` (một đoạn) và `If-Range`; `If-None-Match` nhận danh sách và thẻ yếu.
 - Lambda bất đồng bộ: `async fn(x): ...`, dùng `await` và `?` trong thân. Kiểu trả về ghi trên lambda (`fn(x) -> str: ..`) nay được kiểm, trước đây bị bỏ qua.
 - Mọi kiểu viết được làm đối số kiểu trong lời gọi, kể cả kiểu hàm: `thread.channel[fn(int) -> int + Send]()`.
+- TLS (`https://`, `wss://`, phía khách và máy chủ) chạy được trong bản Linux tĩnh, là đích Linux mặc định; trước đây trả `Err`. Chứng chỉ ghi địa chỉ IP được kiểm đúng.
 - `std.pool`: nhóm kết nối dùng lại được (SQLite, thư viện C chặn), chạy trên thread nền mà không giữ các task khác; `examples/web_todo` dùng nó.
 - `rx.next()`: như `recv` nhưng trả `None` khi không còn ai gửi. `print` từ nhiều thread không còn trộn dòng.
 - `http.stream(..)`: response gửi dần (dữ liệu lớn, sự kiện từ máy chủ).
