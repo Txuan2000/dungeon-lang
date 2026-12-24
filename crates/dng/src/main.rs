@@ -814,10 +814,17 @@ fn try_clif(
         None => return Ok(false), // e.g. arm64 / wasm / macOS: C only, nothing to report
         Some(ct) => match dng_clif::compile(program, ct) {
             Ok(c) => {
-                let helper = dng_cgen::emit_helper_unit(program, &c.wraps);
+                let units = if toolchain::separate_runtime(target) {
+                    dng_cgen::emit_helper_unit_split(program, &c.wraps)
+                } else {
+                    dng_cgen::HelperUnits {
+                        helper: dng_cgen::emit_helper_unit(program, &c.wraps),
+                        separate_runtime: None,
+                    }
+                };
                 match toolchain::link_clif(
                     &c.object,
-                    &helper,
+                    &units,
                     out,
                     target,
                     env,

@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 mod clif;
+mod rtsplit;
 pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp};
 
 const RUNTIME: &str = include_str!("../runtime/dng_rt.h");
@@ -204,6 +205,29 @@ pub fn emit_c_python(program: &dng_ir::Program, module: &str) -> String {
 /// function bodies; `main` calls `dng_clif_entry` (defined by the Cranelift object).
 pub fn emit_helper_unit(program: &dng_ir::Program, wraps: &[Wrap]) -> String {
     emit(program, "", Some(wraps), true)
+}
+
+pub struct HelperUnits {
+    pub helper: String,
+    pub separate_runtime: Option<String>,
+}
+
+pub fn emit_helper_unit_split(program: &dng_ir::Program, wraps: &[Wrap]) -> HelperUnits {
+    static SPLIT: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    let (declarations, definitions) = SPLIT.get_or_init(|| rtsplit::split(RUNTIME));
+    let unit = emit_helper_unit(program, wraps);
+    let (before, after) = unit
+        .split_once(RUNTIME)
+        .expect("helper unit embeds the runtime");
+    let (features, _) = before
+        .split_once("#if defined(_WIN32)")
+        .expect("helper unit starts with the feature macros, then helper_prelude");
+    HelperUnits {
+        helper: format!("{before}{declarations}{after}"),
+        separate_runtime: Some(format!(
+            "{features}#define DNG_CUSTOM_SJLJ 1\n{definitions}"
+        )),
+    }
 }
 
 /// Helper unit of the LLVM IR release backend (`dng-llvm`): like `emit_helper_unit` but without

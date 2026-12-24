@@ -117,7 +117,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Runtime dựng sẵn | Nhánh `wip/rtlib` (thư viện tĩnh `dng_rt` cho windows-x64) **chưa merge**: fib chậm ~10% so với biên dịch runtime chung đơn vị; mỗi build vẫn biên dịch `dng_rt.h` (có cache helper ở debug) | Sau giai đoạn 6 |
+| Runtime dựng sẵn | Debug windows-x64 (Cranelift): runtime biên dịch một lần thành object riêng trong `~/.dng/cache/clif`; chỉ giảm ~5% thời gian build khi thêm kiểu mới (~440 → ~420 ms), vì riêng khởi động `zig cc` đã ~130 ms. Release vẫn gộp runtime vào LLVM: tách ra làm fib chậm ~10% | Chỉ lợi nhiều khi không còn cần zig cho helper |
 | Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dng`); LLVM chưa có debug info; target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
 | Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn tới giai đoạn 7**: thiết kế lại dict cùng lúc với seed hash ngẫu nhiên, `dng_dremove` O(n) và khóa `str`, đo trên workload server thật; đổi layout đụng front/ir/cgen/jsgen/dng-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
 | Linker PE | Chưa PDB/debug info, DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |

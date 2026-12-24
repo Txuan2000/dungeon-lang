@@ -1316,6 +1316,17 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dng,py}` (100k panic, debug + release, đếm bằng
   `_dng_live_allocs()` do `DNG_ALLOC_CHECK=1 dng build --python` thêm vào module; chỉ để test).
 
+## Runtime tách riêng cho debug windows-x64 (23/12/2026)
+
+- `dng_cgen::emit_helper_unit_split` trả đơn vị helper (chỉ có khai báo runtime + `static inline`) và mã nguồn runtime.
+  `rtsplit` tách cơ học: mỗi mục ở cột 0 bắt đầu bằng `static ` mà không phải `static inline ` thành prototype/`extern` trong
+  helper và mất `static` trong runtime. Header phải giữ cách viết đó: `}` của hàm ở cột 0 hoặc cùng dòng, không để `#if`
+  chia đôi ngoặc trong thân hàm.
+- `link_clif` biên dịch runtime một lần cho mỗi tổ hợp `#define DNG_*` (khóa cache = nội dung + cờ biên dịch), rồi link như
+  một object thường; `-ffunction-sections` để linker PE bỏ phần không dùng.
+- Đo (`33_dungeon_sim`, thêm một struct mới mỗi lần, trung vị 20 lần xen kẽ, máy đang tải): 502 → 474 ms và 442 → 423 ms.
+  Chỉ sửa thân hàm thì không đổi (helper đã có cache). Release và các target khác không dùng đường này.
+
 ## Backend LLVM IR (giai đoạn 6, MVP mục 3, 07/12/2026)
 
 Mục tiêu: build `--release` nhanh bằng LLVM mà không dựng LLVM riêng. Crate `dng-llvm`

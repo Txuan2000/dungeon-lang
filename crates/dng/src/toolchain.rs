@@ -964,9 +964,13 @@ fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) {
     }
 }
 
+pub fn separate_runtime(target: &Target) -> bool {
+    target.os == "windows" && target.arch == "x86_64"
+}
+
 pub fn link_clif(
     user_obj: &[u8],
-    helper_c: &str,
+    units: &dng_cgen::HelperUnits,
     out_exe: &Path,
     target: &Target,
     env: &CEnv,
@@ -974,14 +978,8 @@ pub fn link_clif(
     objects: &[PathBuf],
 ) -> Result<(), String> {
     let zig = ensure_zig()?;
-    let mut h = Sha256::new();
-    h.update(format!("{ZIG_VERSION}\0{}\0", target.triple));
-    h.update(helper_c);
-    hash_c_headers(&mut h, env, headers);
-    let key = hex(&h.finalize())[..32].to_string();
     let dir = dng_home()?.join("cache").join("clif");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
-    let helper_o = dir.join(format!("{key}.o"));
     let run = |mut cmd: Command, what: &str| -> Result<(), String> {
         let out = cmd
             .stdin(Stdio::null())
@@ -998,30 +996,50 @@ pub fn link_clif(
             String::from_utf8_lossy(&out.stderr)
         ))
     };
-    if !helper_o.exists() {
-        // own work dir: two processes rewriting the shared `{key}.c` under a running clang crashed it (SIGBUS)
-        let wd = WorkDir::new(&dir)?;
-        fs::write(wd.dir.join(format!("{key}.c")), helper_c)
-            .map_err(|e| format!("không ghi được {key}.c: {e}"))?;
-        let tmp = format!("{key}.tmp{}.o", uniq());
-        let mut cmd = zig_command(&zig)?;
-        cmd.current_dir(&wd.dir)
-            .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv", "-O0"])
-            .args(["-fno-sanitize=undefined", "-c", "-target", target.triple])
-            .args(hardening(target, false));
-        if !headers.is_empty() {
-            cmd.args(env.include_args());
-        }
-        cmd.args(["-o", &tmp, &format!("{key}.c")]);
-        run(cmd, HELPER_FAILED)?;
-        // A concurrent dng may have produced the same object meanwhile; its content is identical.
-        if let Err(e) = fs::rename(wd.dir.join(&tmp), &helper_o) {
-            let _ = fs::remove_file(wd.dir.join(&tmp));
-            if !helper_o.exists() {
-                return Err(format!("không ghi được {}: {e}", helper_o.display()));
+    let compile =
+        |src: &str, headers: &[String], extra: &[&str]| -> Result<(String, PathBuf), String> {
+            let mut h = Sha256::new();
+            h.update(format!("{ZIG_VERSION}\0{}\0", target.triple));
+            for e in extra {
+                h.update(e);
             }
-        }
+            h.update(src);
+            hash_c_headers(&mut h, env, headers);
+            let key = hex(&h.finalize())[..32].to_string();
+            let obj = dir.join(format!("{key}.o"));
+            if obj.exists() {
+                return Ok((key, obj));
+            }
+            let wd = WorkDir::new(&dir)?;
+            fs::write(wd.dir.join(format!("{key}.c")), src)
+                .map_err(|e| format!("không ghi được {key}.c: {e}"))?;
+            let tmp = format!("{key}.tmp{}.o", uniq());
+            let mut cmd = zig_command(&zig)?;
+            cmd.current_dir(&wd.dir)
+                .args(["cc", "-std=c11", "-fno-strict-aliasing", "-fwrapv", "-O0"])
+                .args(["-fno-sanitize=undefined", "-c", "-target", target.triple])
+                .args(extra)
+                .args(hardening(target, false));
+            if !headers.is_empty() {
+                cmd.args(env.include_args());
+            }
+            cmd.args(["-o", &tmp, &format!("{key}.c")]);
+            run(cmd, HELPER_FAILED)?;
+            if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
+                let _ = fs::remove_file(wd.dir.join(&tmp));
+                if !obj.exists() {
+                    return Err(format!("không ghi được {}: {e}", obj.display()));
+                }
+            }
+            Ok((key, obj))
+        };
+    let helper_c = &units.helper;
+    let (key, helper_o) = compile(helper_c, headers, &[])?;
+    let mut objects = objects.to_vec();
+    if let Some(src) = &units.separate_runtime {
+        objects.push(compile(src, &[], &["-ffunction-sections", "-fdata-sections"])?.1);
     }
+    let objects = &objects[..];
     // No env switch here: builds must not depend on the host environment (N2); a linker error
     // already falls back to the zig link below.
     // System libraries (`libs`) need zig's library search; c-dep objects go through `dng-link`.
