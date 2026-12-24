@@ -77,11 +77,12 @@ fn host(prog: &str, args: &[&str]) -> Option<(Vec<u8>, Option<i32>)> {
     static WSL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if cfg!(windows)
         && !*WSL.get_or_init(|| {
-            Command::new("wsl.exe")
-                .args(["-e", "true"])
-                .stdin(Stdio::null())
-                .output()
-                .is_ok_and(|o| o.status.success())
+            std::env::var_os("DNG_TEST_WSL").is_some()
+                && Command::new("wsl.exe")
+                    .args(["-e", "true"])
+                    .stdin(Stdio::null())
+                    .output()
+                    .is_ok_and(|o| o.status.success())
         })
     {
         return None;

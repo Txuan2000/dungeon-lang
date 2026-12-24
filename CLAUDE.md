@@ -20,8 +20,8 @@
 
 - Tính năng mới đụng tới con trỏ, FFI, thread, bộ nhớ: viết trong đầu bài toán "ngoài `unsafe:` có thể gây UB không?" trước khi code, và
   ghi câu trả lời vào `DESIGN.md`. Phải có test `tests/fail/` chứng minh thao tác nguy hiểm bị chặn ngoài `unsafe:`.
-- Mỗi thay đổi runtime C (`crates/dng-cgen/runtime/dng_rt.h`) phải chạy lại ASan+UBSan+LSan (`scripts/check_asan.sh`; `scripts/check_sanitize.sh` chỉ có UBSan, hoặc vòng lặp trong
-  job `sanitize` của CI) và TSan (`scripts/check_tsan.sh`) nếu có thread.
+- Mỗi thay đổi runtime C (`crates/dng-cgen/runtime/dng_rt.h`) phải qua ASan+UBSan+LSan (`scripts/check_asan.sh`) và TSan
+  (`scripts/check_tsan.sh`) trong job `sanitize` của CI trước khi gộp; tại máy chạy `scripts/check_sanitize.sh` (UBSan).
 - Crate Rust: `#![forbid(unsafe_code)]` trừ `crates/dng/src/toolchain.rs` (cần `unsafe` cho Win32). Không thêm `unsafe` Rust ở nơi khác.
 - Quyết định đã có theo tinh thần này: con trỏ C `ptr[T]` chỉ dereference trong `unsafe:`; `cfn(..)` (con trỏ hàm C) chỉ **gọi** trong
   `unsafe:`; đọc field union trong `unsafe:`; closure thoát ra ngoài chỉ bắt theo giá trị.
@@ -30,12 +30,14 @@
 ## Làm việc trong repo
 
 - Ngôn ngữ trả lời và tài liệu: tiếng Việt. Thông báo lỗi của compiler cũng bằng tiếng Việt.
-- **Công cụ kiểm chứng đầy đủ: `make verify` (`scripts/verify_all.sh`)**: chạy fmt, clippy, test trên máy này và Linux (WSL), QEMU
-  arm64/riscv64, ASan/UBSan, TSan, game raylib, `cargo audit`, rồi in danh sách mọi thứ **chưa kiểm** (stage bị bỏ qua hoặc không chạy được)
+- **Công cụ kiểm chứng đầy đủ: `make verify` (`scripts/verify_all.sh`)**: chạy fmt, clippy, test trên máy này,
+  game raylib, `cargo audit`, rồi in danh sách mọi thứ **chưa kiểm** (stage bị bỏ qua hoặc không chạy được)
   và các giới hạn cố hữu (macOS, phần cứng thật, CI GitHub). Chỉ nói "xong, đã kiểm hết" khi nó exit 0; nếu còn UNCHECKED/NOTRUN thì
   báo đúng danh sách đó cho người dùng, không tóm gọn thành "đã kiểm". `--quick` cho vòng lặp nhanh, `--rounds N` chạy lại stage chưa PASS.
 - Kiểm tra trước khi nói "xong": `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, `bash tests/run_all.sh target/debug/dng`. Linux kiểm trong WSL (`CARGO_TARGET_DIR=$HOME/dngt`).
+  `cargo test --workspace`, `bash tests/run_all.sh target/debug/dng`.
+- **Tại máy chỉ kiểm Windows; Linux chỉ kiểm trên CI GitHub** (test, QEMU, ASan/UBSan/LSan, TSan, fuzz). Không bật WSL khi người dùng
+  chưa yêu cầu (`verify_all.sh --linux`, `DNG_TEST_WSL=1`). Chưa có CI xanh cho đúng commit đó thì nói rõ "Linux chưa kiểm".
 - Sau khi sửa `dng_rt.h` hoặc `crates/dng-front/std/*.dng` phải `cargo build -p dng` trước khi chạy `dng emit-c` (chúng được nhúng).
 - Dọn build: `make clean` (giữ dependency để build lũy tiến, cả Windows lẫn WSL), `make distclean` (xóa hết).
 - Không push, gắn tag hay phát hành khi người dùng chưa yêu cầu. Tài liệu trạng thái: `TIEN-DO.md`, audit: `docs/audit/`,

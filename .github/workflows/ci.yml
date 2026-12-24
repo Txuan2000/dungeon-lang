@@ -1,8 +1,9 @@
 name: CI
 
-# Manual only for now (Actions minutes used up, 2026-12-07): verification runs locally on Windows.
-# To restore automatic runs, put back `push:` and `pull_request:` here.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 # Least privilege: no job writes to the repo (R-15). Actions are pinned by commit SHA; the comment keeps the tag.
@@ -68,7 +69,7 @@ jobs:
           - name: other-crates
             run: cargo test --workspace --exclude dng
           - name: run_all
-            run: cargo build -p dng && bash tests/run_all.sh target/debug/dng
+            run: export DNG_TEST_TIMEOUT=300; cargo build -p dng && bash tests/run_all.sh target/debug/dng
     steps:
       # Defender scans every freshly built test exe; the suite builds hundreds (Windows was ~3x slower).
       - name: Exclude build dirs from Defender
@@ -231,43 +232,5 @@ jobs:
         run: cargo build -p dng
       - name: ThreadSanitizer over the threaded programs
         run: bash scripts/check_tsan.sh target/debug/dng
-      - name: Run every program with sanitizers
-        shell: bash
-        run: |
-          set -uo pipefail
-          dng="$PWD/target/debug/dng"
-          tmp_dir="$RUNNER_TEMP/dng-sanitize"
-          mkdir -p "$tmp_dir"
-          failed=0
-          for file in tests/run/*.dng; do
-            name="${file##*/}"
-            stem="${name%.dng}"
-            cfile="$tmp_dir/$stem.c"
-            executable="$tmp_dir/$stem"
-            actual="$tmp_dir/$stem.stdout"
-            if ! "$dng" emit-c "$file" > "$tmp_dir/$stem.generated.c"; then
-              echo "FAIL emit-c $file"
-              failed=1
-              continue
-            fi
-            printf '#define DNG_ALLOC_CHECK 1\n' > "$cfile"
-            cat "$tmp_dir/$stem.generated.c" >> "$cfile"
-            if ! gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g \
-              "$cfile" -o "$executable" -lm -pthread; then
-              echo "FAIL compile $file"
-              failed=1
-              continue
-            fi
-            if ! ASAN_OPTIONS=detect_leaks=1 "$executable" > "$actual"; then
-              echo "FAIL run $file"
-              failed=1
-              continue
-            fi
-            if ! cmp -s "$actual" "${file%.dng}.out"; then
-              echo "FAIL stdout $file"
-              failed=1
-              continue
-            fi
-            echo "PASS $file"
-          done
-          exit "$failed"
+      - name: AddressSanitizer, UBSan and leak check over every program
+        run: bash scripts/check_asan.sh target/debug/dng
