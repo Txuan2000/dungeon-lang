@@ -11,6 +11,7 @@
 - `Rc.replace(v)`/`Arc.replace(v)`: đặt giá trị mới và lấy giá trị cũ ra mà không copy.
 - `task.blocking(fn(): ...)`: chạy việc nặng trên thread nền, các task khác vẫn chạy (tối đa 64 việc cùng lúc).
 - `os.stop_signal()`: đợi Ctrl+C/SIGTERM để tắt êm; tín hiệu thứ hai giết chương trình. `dg run` không còn thoát trước chương trình con khi nhận Ctrl+C.
+- `process.run_with(cmd, args, options())`: thư mục làm việc, biến môi trường, dữ liệu cho stdin và thời hạn.
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
 
 ### Thay đổi
@@ -26,6 +27,9 @@
 - Hai task cùng `accept` hoặc cùng đợi một chiều của một socket: Linux chạy vòng vô hạn, Windows có thể bỏ sót kết nối.
 - An toàn bộ nhớ: mở/đóng socket từ thread của `std.thread` tranh chấp dữ liệu nội bộ; giờ là panic.
 - `wasm32`: chương trình dùng `async`/`await`, `std.task`, `std.os` không biên dịch được. Giờ chạy đúng trên một thread; `task.blocking` chạy ngay tại chỗ.
+- An toàn: luồng TLS bị cắt trước khi bên kia báo hết dữ liệu giờ là lỗi, không còn đọc như kết thúc bình thường.
+- An toàn: tiến trình con trên Windows chỉ nhận ba handle vào/ra của nó, không thừa kế socket và file khác.
+- `process.run_timeout` hết hạn thì giết cả các tiến trình cháu.
 - `()` trong `list`, `dict`, kênh, `Rc`, struct hay tuple không còn làm trình biên dịch báo lỗi nội bộ.
 - Gợi ý sửa lỗi cho closure sở hữu ghi đúng cú pháp `f: owned fn(..)`.
 

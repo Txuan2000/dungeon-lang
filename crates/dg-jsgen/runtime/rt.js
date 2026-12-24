@@ -781,14 +781,22 @@ function x_dg_os_stop_wait() {
 }
 function x_dg_os_exe_path(out) { out.o[out.k] = process.argv[1] ? require("path").resolve(process.argv[1]) : ""; }
 // std.process: no shell (`shell: false`), stdin empty, output captured; see dg_proc_run in dg_rt.h.
-function x_dg_proc_run(cmd, packed, timeout, code, out, err, msg) {
+function x_dg_proc_run(cmd, packed, timeout, cwd, env, input, code, out, err, msg) {
   const fail = (rc, why) => { msg.o[msg.k] = why === undefined ? cmd : cmd + ": " + why; return rc; };
   if (cmd === "" || cmd.includes("\0")) return fail(4n, "tên lệnh rỗng hoặc không hợp lệ");
   if (process.platform === "win32" && /\.(bat|cmd)$|[. ]$/i.test(cmd)) {
     return fail(4n, "không chạy .bat/.cmd (sẽ qua cmd.exe); gọi trực tiếp chương trình .exe");
   }
-  if (packed !== "" && !packed.endsWith("\0")) return fail(4n, "tham số thiếu NUL kết thúc"); // S1: raw entry point
+  if ((packed !== "" && !packed.endsWith("\0")) || (env !== "" && !env.endsWith("\0"))) return fail(4n, "tham số thiếu NUL kết thúc"); // S1: raw entry point
   let args = packed.split("\0").slice(0, -1);
+  if (cwd !== "" && !require("fs").statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return fail(4n, "thư mục làm việc không tồn tại");
+  if (cwd !== "" && /[\/\\]/.test(cmd)) cmd = require("path").resolve(cmd);
+  const vars = { ...process.env };
+  for (const e of env.split("\0").slice(0, -1)) {
+    const at = e.indexOf("="), name = e.slice(0, at);
+    if (process.platform === "win32") for (const k of Object.keys(vars)) if (k.toLowerCase() === name.toLowerCase()) delete vars[k];
+    vars[name] = e.slice(at + 1);
+  }
   flush();
   // a program running itself (os.exe_path() is the .js file): re-run it with this node
   const self = process.argv[1] && require("path").resolve(process.argv[1]);
@@ -805,10 +813,10 @@ function x_dg_proc_run(cmd, packed, timeout, code, out, err, msg) {
     cmd = hit;
   }
   const r = require("child_process").spawnSync(cmd, args, {
-    shell: false, stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity, windowsHide: true,
+    shell: false, stdio: [input === "" ? "ignore" : "pipe", "pipe", "pipe"], input: input === "" ? undefined : input, cwd: cwd || undefined, env: vars, maxBuffer: Infinity, windowsHide: true,
     killSignal: "SIGKILL", timeout: timeout < 0n ? undefined : Math.max(Number(timeout), 1),
   });
-  if (r.error) {
+  if (r.error && !((r.error.code === "EPIPE" || r.error.code === "EOF") && r.status !== null)) {
     const c = r.error.code;
     if (c === "ETIMEDOUT") return 3n;
     if (c === "ENOENT" || c === "ENOTDIR") return fail(1n);

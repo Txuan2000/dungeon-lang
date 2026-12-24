@@ -1231,13 +1231,14 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - JS: `tls.connect({socket, servername, ca, minVersion: "TLSv1.2"})` của Node bọc socket TCP đã kết nối (cùng hợp đồng 0/10);
   Node tự kiểm chuỗi và tên (`rejectUnauthorized`), lỗi thành `Tls(thông báo của Node)`. Kho tin cậy của `tls_connect` là kho CA
   gói sẵn của Node (không phải kho OS). `read` giữ lại một ký tự dở đến khi đủ byte.
+- **Luồng bị cắt**: bên kia đóng TCP mà chưa gửi close_notify thì `read` trả `Err(Tls(..))` sau khi đã giao hết dữ liệu nhận được, như rustls, để kẻ ở giữa không
+  cắt cụt dữ liệu mà chương trình tưởng là hết. Đích JS không phân biệt được (Node báo như kết thúc bình thường).
 - **TLS phía máy chủ** (24/12/2026): `net.tls_config(cert_pem, key_pem)` rồi `await s.tls_accept(cfg)`; TLS 1.2+, dùng chung máy trạng thái
   với phía khách. Khóa phải là PEM PKCS#8 không mật khẩu; khóa không khớp chứng chỉ là `Err` lúc nạp. Windows: Schannel chỉ dùng được khóa
   nằm trong kho khóa, nên khóa được nhập với tên ngẫu nhiên và **xóa ngay sau khi lấy credential** (Schannel giữ khóa của nó); tiến
   trình chết đúng giữa hai bước đó có thể để lại một khóa trong hồ sơ người dùng. Windows chỉ gửi chứng chỉ trung gian có sẵn trong
   kho của hệ điều hành; OpenSSL và Node gửi đủ chuỗi trong PEM.
-- Chưa có: chứng chỉ máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi, phát hiện cắt cụt khi đối tác đóng TCP
-  không gửi close_notify (đọc là hết luồng bình thường), chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
+- Chưa có: chứng chỉ máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi, chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.

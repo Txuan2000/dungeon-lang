@@ -1,0 +1,54 @@
+import std.fs
+import std.io
+import std.os
+import std.process
+
+fn variable(name: str) -> str:
+    match os.env(name):
+        Some(v) => return f"[{v}]"
+        None => return "-"
+
+fn child(kind: str):
+    if kind == "echo":
+        let data = io.read_all()
+        print("len", data.len(), data.ends_with("cuối"))
+    elif kind == "env":
+        print(variable("DG_TEST_A"), variable("DG_TEST_B"), variable("PATH") != "-")
+    elif kind == "cwd":
+        print(fs.exists("here.txt"))
+    os.exit(0)
+
+fn show(name: str, r: Result[process.Output, process.Error]):
+    match r:
+        Ok(o) => print(name, o.code, o.stdout.trim())
+        Err(process.Error.Other(m)) => print(name, "lỗi khác:", m.split(": ")[1])
+        Err(e) => print(name, "lỗi")
+
+fn main():
+    let args = os.args()
+    if args.len() == 2 and args[0] == "--child":
+        child(args[1])
+    let me = os.exe_path()
+
+    var o = process.options()
+    o.input = "đầu " + "x".repeat(300000) + " cuối"
+    show("stdin", process.run_with(me, ["--child", "echo"], o))
+    show("stdin không đọc", process.run_with(me, ["--child", "env"], o))
+
+    o = process.options()
+    o.env["DG_TEST_A"] = "một hai"
+    o.env["DG_TEST_B"] = ""
+    show("env", process.run_with(me, ["--child", "env"], o))
+    o.env["A=B"] = "x"
+    show("env sai", process.run_with(me, ["--child", "env"], o))
+
+    let dir = f"std_process_options_{os.name()}_{os.args().len()}"
+    fs.create_dir_all(dir)
+    fs.write_text(dir + "/here.txt", "")
+    o = process.options()
+    show("cwd cũ", process.run_with(me, ["--child", "cwd"], o))
+    o.cwd = dir
+    show("cwd mới", process.run_with(me, ["--child", "cwd"], o))
+    fs.remove(dir + "/here.txt")
+    fs.remove(dir)
+    show("cwd mất", process.run_with(me, ["--child", "cwd"], o))

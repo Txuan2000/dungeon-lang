@@ -2940,8 +2940,8 @@ static void dg_os_exe_path(dg_str* out) {
 }
 
 /* std/process.dg `run_raw`. `args` = every argument followed by a NUL byte (so [] and [""] differ).
-   timeout_ms < 0: none. Returns 0 ok (`code`, `out`, `err` set), 1 not found, 2 permission denied,
-   3 timed out (child killed), 4 other; 1/2/4 put a message in `msg`. No shell is involved; stdin is empty.
+   timeout_ms < 0: none. `cwd` "" = this process's; `env` = `NAME=value` entries, each followed by a NUL. Returns 0 ok (`code`, `out`, `err` set), 1 not found, 2 permission denied,
+   3 timed out (child and its descendants killed), 4 other; 1/2/4 put a message in `msg`. No shell is involved.
    Captured output that is not UTF-8 gets U+FFFD for each bad sequence (like Node's Buffer.toString). */
 static dg_str dg_proc_text(dg_sb* raw) {
     const unsigned char* s = raw->mem ? (const unsigned char*)(raw->mem + 2) : (const unsigned char*)"";
@@ -2977,14 +2977,14 @@ static int64_t dg_proc_fail(int64_t rc, dg_str cmd, const char* why, dg_str* msg
     return rc;
 }
 #if defined(__wasi__)
-static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
-    (void)args; (void)timeout_ms; (void)code; (void)out; (void)err;
+static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+    (void)args; (void)timeout_ms; (void)cwd; (void)env; (void)input; (void)code; (void)out; (void)err;
     return dg_proc_fail(4, cmd, "wasi không hỗ trợ chạy tiến trình con", msg);
 }
 #elif defined(_WIN32)
 #ifndef DG_WINDOWS_H
-static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
-    (void)args; (void)timeout_ms; (void)code; (void)out; (void)err; /* dg-cgen defines DG_WINDOWS_H whenever std.process is used */
+static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+    (void)args; (void)timeout_ms; (void)cwd; (void)env; (void)input; (void)code; (void)out; (void)err; /* dg-cgen defines DG_WINDOWS_H whenever std.process is used */
     return dg_proc_fail(4, cmd, "thiếu windows.h", msg);
 }
 #else
@@ -3064,8 +3064,78 @@ static wchar_t* dg_proc_find(const wchar_t* c, size_t cn) {
         d = e + 1;
     }
 }
-static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
-    if (args.len > 0 && args.ptr[args.len - 1] != 0) return dg_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
+static size_t dg_proc_name_len(const wchar_t* e) {
+    size_t n = 1;
+    while (e[n] && e[n] != L'=') n++;
+    return n;
+}
+static int dg_proc_env_cmp(const void* a, const void* b) { return _wcsicmp(*(wchar_t* const*)a, *(wchar_t* const*)b); }
+static wchar_t* dg_proc_env(dg_str env) {
+    wchar_t* mine = GetEnvironmentStringsW();
+    if (!mine) return NULL;
+    size_t cap = 0, n = 0, chars = 1;
+    for (const wchar_t* e = mine; *e; e += wcslen(e) + 1) cap++;
+    for (int64_t i = 0; i < env.len; i++) if (!env.ptr[i]) cap++;
+    wchar_t** all = (wchar_t**)dg_realloc_n(NULL, (int64_t)cap + 1, sizeof *all);
+    for (wchar_t* e = mine; *e; e += wcslen(e) + 1) all[n++] = e;
+    size_t inherited = n, first_new = n;
+    for (int64_t i = 0; i < env.len;) {
+        size_t wn;
+        int64_t len = (int64_t)strlen(env.ptr + i);
+        wchar_t* e = dg_proc_wide(env.ptr + i, len, &wn);
+        i += len + 1;
+        if (!e) { while (n > first_new) dg_free(all[--n]); n = 0; break; }
+        size_t nl = dg_proc_name_len(e);
+        for (size_t k = 0; k < inherited; k++)
+            if (all[k] && dg_proc_name_len(all[k]) == nl && _wcsnicmp(all[k], e, nl) == 0) all[k] = NULL;
+        all[n++] = e;
+    }
+    wchar_t* block = NULL;
+    if (n > 0) {
+        wchar_t** sorted = (wchar_t**)dg_realloc_n(NULL, (int64_t)n, sizeof *sorted);
+        size_t m = 0;
+        for (size_t k = 0; k < n; k++) if (all[k]) { sorted[m++] = all[k]; chars += wcslen(all[k]) + 1; }
+        qsort(sorted, m, sizeof *sorted, dg_proc_env_cmp);
+        block = (wchar_t*)dg_realloc_n(NULL, (int64_t)chars + 1, sizeof *block);
+        size_t at = 0;
+        for (size_t k = 0; k < m; k++) { size_t l = wcslen(sorted[k]) + 1; memcpy(block + at, sorted[k], l * sizeof *block); at += l; }
+        block[at] = 0;
+        block[at + 1] = 0;
+        dg_free(sorted);
+        for (size_t k = first_new; k < n; k++) dg_free(all[k]);
+    }
+    dg_free(all);
+    FreeEnvironmentStringsW(mine);
+    return block;
+}
+static BOOL dg_proc_create(wchar_t* exe, wchar_t* line, wchar_t* env, wchar_t* dir, HANDLE in, HANDLE out, HANDLE err, HANDLE job, PROCESS_INFORMATION* pi) {
+    STARTUPINFOEXW si;
+    memset(&si, 0, sizeof si);
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = in;
+    si.StartupInfo.hStdOutput = out;
+    si.StartupInfo.hStdError = err;
+    HANDLE inherit[3] = { in, out, err };
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 2, 0, &size);
+    LPPROC_THREAD_ATTRIBUTE_LIST list = (LPPROC_THREAD_ATTRIBUTE_LIST)dg_alloc(size);
+    BOOL ok = InitializeProcThreadAttributeList(list, 2, 0, &size);
+    if (ok) {
+        si.lpAttributeList = list;
+        ok = UpdateProcThreadAttribute(list, 0, 0x00020002 /* HANDLE_LIST */, inherit, sizeof inherit, NULL, NULL) &&
+             UpdateProcThreadAttribute(list, 0, 0x0002000D /* JOB_LIST */, &job, sizeof job, NULL, NULL) &&
+             CreateProcessW(exe, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env, dir, &si.StartupInfo, pi);
+        DWORD e = GetLastError();
+        DeleteProcThreadAttributeList(list);
+        SetLastError(e);
+    }
+    dg_free(list);
+    return ok;
+}
+static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+    if ((args.len > 0 && args.ptr[args.len - 1] != 0) || (env.len > 0 && env.ptr[env.len - 1] != 0)) return dg_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
+    if (cwd.len > 0 && memchr(cwd.ptr, 0, (size_t)cwd.len)) return dg_proc_fail(4, cmd, "thư mục làm việc không hợp lệ", msg);
     size_t cn = 0;
     wchar_t* c = (cmd.len > 0 && !memchr(cmd.ptr, 0, (size_t)cmd.len)) ? dg_proc_wide(cmd.ptr, cmd.len, &cn) : NULL;
     if (!c) return dg_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
@@ -3099,33 +3169,47 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
         i = j + 1;
     }
     line[ll] = 0; /* dg_proc_quote reserves room for the terminator via the +4 slack */
+    size_t dn = 0;
+    wchar_t* dir = cwd.len > 0 ? dg_proc_wide(cwd.ptr, cwd.len, &dn) : NULL;
+    unsigned long da = dir ? GetFileAttributesW(dir) : 0;
+    wchar_t* block = env.len > 0 ? dg_proc_env(env) : NULL;
+    if ((cwd.len > 0 && (!dir || da == INVALID_FILE_ATTRIBUTES || !(da & FILE_ATTRIBUTE_DIRECTORY))) || (env.len > 0 && !block)) {
+        const char* why = env.len > 0 && !block ? "biến môi trường không hợp lệ" : "thư mục làm việc không tồn tại";
+        dg_free(line); dg_free(exe); dg_free(dir); dg_free(block);
+        return dg_proc_fail(4, cmd, why, msg);
+    }
     SECURITY_ATTRIBUTES sa;
     memset(&sa, 0, sizeof sa);
     sa.nLength = sizeof sa;
     sa.bInheritHandle = TRUE;
-    HANDLE in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    HANDLE in = NULL, feed = NULL;
     HANDLE rd[2] = { NULL, NULL }, wr[2] = { NULL, NULL };
-    bool ok = in != INVALID_HANDLE_VALUE && CreatePipe(&rd[0], &wr[0], &sa, 0) && CreatePipe(&rd[1], &wr[1], &sa, 0);
+    bool ok;
+    if (input.len > 0) {
+        unsigned long nowait = PIPE_NOWAIT;
+        ok = CreatePipe(&in, &feed, &sa, 65536) && SetHandleInformation(feed, HANDLE_FLAG_INHERIT, 0) && SetNamedPipeHandleState(feed, &nowait, NULL, NULL);
+    } else {
+        in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+        ok = in != INVALID_HANDLE_VALUE;
+    }
+    ok = ok && CreatePipe(&rd[0], &wr[0], &sa, 0) && CreatePipe(&rd[1], &wr[1], &sa, 0);
     if (ok) { SetHandleInformation(rd[0], HANDLE_FLAG_INHERIT, 0); SetHandleInformation(rd[1], HANDLE_FLAG_INHERIT, 0); }
-    STARTUPINFOW si;
+    HANDLE job = ok ? CreateJobObjectW(NULL, NULL) : NULL;
+    ok = ok && job;
     PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
     memset(&pi, 0, sizeof pi);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = in;
-    si.hStdOutput = wr[0];
-    si.hStdError = wr[1];
-    /* shortcut: bInheritHandles also passes any other inheritable handle of this process; use
-       PROC_THREAD_ATTRIBUTE_HANDLE_LIST if another thread starts children concurrently */
-    BOOL created = ok && CreateProcessW(exe, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    BOOL created = ok && dg_proc_create(exe, line, block, dir, in, wr[0], wr[1], job, &pi);
     unsigned long le = GetLastError();
-    HANDLE all[5] = { in, wr[0], wr[1], NULL, NULL };
+    HANDLE all[3] = { in, wr[0], wr[1] };
     for (int i = 0; i < 3; i++) if (all[i] && all[i] != INVALID_HANDLE_VALUE) CloseHandle(all[i]);
     dg_free(line);
     dg_free(exe);
+    dg_free(dir);
+    dg_free(block);
     if (!created) {
         for (int i = 0; i < 2; i++) if (rd[i]) CloseHandle(rd[i]);
+        if (feed) CloseHandle(feed);
+        if (job) CloseHandle(job);
         if (!ok) return dg_proc_fail(4, cmd, "không tạo được pipe", msg);
         if (le == ERROR_FILE_NOT_FOUND || le == ERROR_PATH_NOT_FOUND) return dg_proc_fail(1, cmd, NULL, msg);
         if (le == ERROR_ACCESS_DENIED) return dg_proc_fail(2, cmd, "không có quyền thực thi", msg);
@@ -3138,8 +3222,17 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
     int64_t deadline = timeout_ms >= 0 ? dg_deadline(dg_time_now_ms(), timeout_ms) : 0;
     bool timed = false;
     char chunk[65536];
+    int64_t fed = 0;
     for (;;) {
         bool exited = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0, got = false;
+        if (feed) {
+            unsigned long n = 0;
+            int64_t left = input.len - fed;
+            bool open = left > 0 && WriteFile(feed, input.ptr + fed, (unsigned long)(left < 4096 ? left : 4096), &n, NULL);
+            fed += (int64_t)n;
+            if (n > 0) got = true;
+            if (!open || fed == input.len) { CloseHandle(feed); feed = NULL; }
+        }
         for (int i = 0; i < 2; i++) {
             if (!rd[i]) continue;
             unsigned long avail = 0, n = 0;
@@ -3155,18 +3248,20 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
         if (!got) Sleep(1);
     }
     for (int i = 0; i < 2; i++) if (rd[i]) CloseHandle(rd[i]);
+    if (feed) CloseHandle(feed);
     if (!timed) {
         int64_t left = timeout_ms >= 0 ? deadline - dg_time_now_ms() : -1;
         if (timeout_ms >= 0 && left < 0) left = 0;
         if (WaitForSingleObject(pi.hProcess, left < 0 ? INFINITE : (unsigned long)(left > 0xfffffffeLL ? 0xfffffffeLL : left)) != WAIT_OBJECT_0) timed = true;
     }
     if (timed) {
-        TerminateProcess(pi.hProcess, 1);
+        TerminateJobObject(job, 1);
         WaitForSingleObject(pi.hProcess, INFINITE);
     }
     unsigned long ec = 0;
     GetExitCodeProcess(pi.hProcess, &ec);
     CloseHandle(pi.hProcess);
+    CloseHandle(job);
     if (timed) {
         dg_free(bufs[0].mem);
         dg_free(bufs[1].mem);
@@ -3190,8 +3285,41 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
 extern char** environ;
 #define DG_ENVIRON environ
 #endif
-static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
-    if (args.len > 0 && args.ptr[args.len - 1] != 0) return dg_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
+static char** dg_proc_env(dg_str env) {
+    int64_t n = 0, k = 0;
+    while (DG_ENVIRON && DG_ENVIRON[n]) n++;
+    for (int64_t i = 0; i < env.len; i++) if (!env.ptr[i]) n++;
+    char** all = (char**)dg_realloc_n(NULL, n + 1, sizeof *all);
+    for (char** e = DG_ENVIRON; e && *e; e++) all[k++] = *e;
+    int64_t inherited = k;
+    for (int64_t i = 0; i < env.len; i += (int64_t)strlen(env.ptr + i) + 1) {
+        const char* e = env.ptr + i;
+        size_t nl = strcspn(e, "=") + 1;
+        for (int64_t j = 0; j < inherited; j++)
+            if (strncmp(all[j], e, nl) == 0) { all[j] = all[--inherited]; all[inherited] = all[--k]; j--; }
+        all[k++] = (char*)e;
+    }
+    all[k] = NULL;
+    return all;
+}
+static ssize_t dg_proc_feed(int fd, const char* p, size_t n) {
+    sigset_t pipe_set, old, pending;
+    sigemptyset(&pipe_set);
+    sigaddset(&pipe_set, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_set, &old);
+    ssize_t w = write(fd, p, n);
+    int e = errno;
+    if (w < 0 && e == EPIPE && sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE)) {
+        int got;
+        sigwait(&pipe_set, &got);
+    }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    errno = e;
+    return w;
+}
+static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+    if ((args.len > 0 && args.ptr[args.len - 1] != 0) || (env.len > 0 && env.ptr[env.len - 1] != 0)) return dg_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
+    if (cwd.len > 0 && memchr(cwd.ptr, 0, (size_t)cwd.len)) return dg_proc_fail(4, cmd, "thư mục làm việc không hợp lệ", msg);
     if (cmd.len == 0 || memchr(cmd.ptr, 0, (size_t)cmd.len)) return dg_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
     char* c = (char*)dg_pc_new(cmd);
     int64_t argc = 0;
@@ -3203,25 +3331,60 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
         i += (int64_t)strlen(args.ptr + i) + 1;
     }
     argv[argc + 1] = NULL;
-    int po[2], pe[2];
-    if (pipe(po) != 0) { dg_free(c); dg_free(argv); return dg_proc_fail(4, cmd, "không tạo được pipe", msg); }
-    if (pipe(pe) != 0) {
-        close(po[0]); close(po[1]); dg_free(c); dg_free(argv);
+    char* dir = cwd.len > 0 ? (char*)dg_pc_new(cwd) : NULL;
+    struct stat ds;
+    if (dir && (stat(dir, &ds) != 0 || !S_ISDIR(ds.st_mode))) {
+        dg_free(c); dg_free(argv); dg_free(dir);
+        return dg_proc_fail(4, cmd, "thư mục làm việc không tồn tại", msg);
+    }
+    char* prog = c;
+    if (dir && c[0] != '/' && strchr(c, '/')) {
+        char here[4096];
+        if (getcwd(here, sizeof here)) {
+            size_t hl = strlen(here), cl = strlen(c);
+            prog = (char*)dg_alloc(hl + cl + 2);
+            memcpy(prog, here, hl);
+            prog[hl] = '/';
+            memcpy(prog + hl + 1, c, cl + 1);
+        }
+    }
+    int p6[6] = { -1, -1, -1, -1, -1, -1 };
+    bool piped = pipe(p6) == 0 && pipe(p6 + 2) == 0 && (input.len == 0 || pipe(p6 + 4) == 0);
+    if (!piped) {
+        for (int i = 0; i < 6; i++) if (p6[i] >= 0) close(p6[i]);
+        if (prog != c) dg_free(prog);
+        dg_free(c); dg_free(argv); dg_free(dir);
         return dg_proc_fail(4, cmd, "không tạo được pipe", msg);
     }
-    int all[4] = { po[0], po[1], pe[0], pe[1] };
-    for (int i = 0; i < 4; i++) fcntl(all[i], F_SETFD, FD_CLOEXEC);
+    int *po = p6, *pe = p6 + 2, *pi = p6 + 4;
+    for (int i = 0; i < 6; i++) if (p6[i] >= 0) fcntl(p6[i], F_SETFD, FD_CLOEXEC);
+    if (pi[1] >= 0) fcntl(pi[1], F_SETFL, O_NONBLOCK);
+    char** envp = env.len > 0 ? dg_proc_env(env) : DG_ENVIRON;
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    if (pi[0] >= 0) posix_spawn_file_actions_adddup2(&fa, pi[0], 0);
+    else posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_adddup2(&fa, po[1], 1);
     posix_spawn_file_actions_adddup2(&fa, pe[1], 2);
+    if (dir) posix_spawn_file_actions_addchdir_np(&fa, dir);
+    posix_spawnattr_t at;
+    posix_spawnattr_init(&at);
+    if (timeout_ms >= 0) {
+        posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&at, 0);
+    }
     fflush(stdout);
     pid_t pid = 0;
-    int rc = posix_spawnp(&pid, c, &fa, NULL, argv, DG_ENVIRON);
+    int rc = posix_spawnp(&pid, prog, &fa, &at, argv, envp);
+    posix_spawnattr_destroy(&at);
     posix_spawn_file_actions_destroy(&fa);
     close(po[1]);
     close(pe[1]);
+    if (pi[0] >= 0) close(pi[0]);
+    if (rc != 0 && pi[1] >= 0) close(pi[1]);
+    if (envp != DG_ENVIRON) dg_free(envp);
+    if (prog != c) dg_free(prog);
+    dg_free(dir);
     dg_free(c);
     dg_free(argv);
     if (rc != 0) {
@@ -3232,7 +3395,8 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
         return dg_proc_fail(4, cmd, strerror(rc), msg);
     }
     dg_sb bufs[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
-    int fds[2] = { po[0], pe[0] };
+    int fds[3] = { po[0], pe[0], pi[1] };
+    int64_t fed = 0;
     int64_t deadline = timeout_ms >= 0 ? dg_deadline(dg_time_now_ms(), timeout_ms) : 0;
     bool timed = false;
     char chunk[65536];
@@ -3243,8 +3407,13 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
             if (left <= 0) { timed = true; break; }
             wait = left > 1000000 ? 1000000 : (int)left;
         }
-        struct pollfd p[2] = { { fds[0], POLLIN, 0 }, { fds[1], POLLIN, 0 } };
-        if (poll(p, 2, wait) < 0) { if (errno == EINTR) continue; break; }
+        struct pollfd p[3] = { { fds[0], POLLIN, 0 }, { fds[1], POLLIN, 0 }, { fds[2], POLLOUT, 0 } };
+        if (poll(p, 3, wait) < 0) { if (errno == EINTR) continue; break; }
+        if (fds[2] >= 0 && p[2].revents) {
+            ssize_t n = dg_proc_feed(fds[2], input.ptr + fed, (size_t)(input.len - fed));
+            if (n > 0) fed += n;
+            if (fed == input.len || (n < 0 && errno != EINTR && errno != EAGAIN)) { close(fds[2]); fds[2] = -1; }
+        }
         for (int i = 0; i < 2; i++) {
             if (fds[i] < 0 || !p[i].revents) continue;
             ssize_t n = read(fds[i], chunk, sizeof chunk);
@@ -3252,7 +3421,7 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
             else if (n == 0 || (errno != EINTR && errno != EAGAIN)) { close(fds[i]); fds[i] = -1; }
         }
     }
-    for (int i = 0; i < 2; i++) if (fds[i] >= 0) close(fds[i]);
+    for (int i = 0; i < 3; i++) if (fds[i] >= 0) close(fds[i]);
     int st = 0;
     if (!timed) { /* both pipes closed: the child may still run (it closed its stdout/stderr) */
         for (;;) {
@@ -3267,6 +3436,7 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, int64_t*
         }
     }
     if (timed) {
+        kill(-pid, SIGKILL);
         kill(pid, SIGKILL);
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         dg_free(bufs[0].mem);
@@ -4133,9 +4303,9 @@ static int64_t dg_tls_status(dg_tls* t, int rc, dg_str* msg) {
     int e = dg_tlsa.get_error(t->ssl, rc);
     if (e == 2) return 10;
     if (e == 3) return 11;
-    if (e == 6) return 3; /* ZERO_RETURN: close_notify */
+    if (e == 6) return 13; /* ZERO_RETURN: close_notify */
     unsigned long q = dg_tlsa.err_get();
-    if (e == 5 && q == 0 && rc == 0) return 3; /* SYSCALL, no error queued: the peer closed without close_notify */
+    if ((e == 5 && q == 0 && rc == 0) || (e == 1 && (q & 0xFFF) == 294 /* UNEXPECTED_EOF_WHILE_READING */)) return 3;
     char b[320], d[200];
     d[0] = 0;
     if (q) dg_tlsa.err_str(q, d, sizeof d);
@@ -4254,7 +4424,7 @@ static int64_t dg_tls_handshake(int64_t fd, dg_str* msg) {
     int rc = t->server ? dg_tlsa.accept(t->ssl) : dg_tlsa.connect(t->ssl);
     if (rc == 1) { t->hs = 0; return 0; }
     int64_t r = dg_tls_status(t, rc, msg);
-    return r == 3 ? dg_tls_msg(msg, "bên kia đóng kết nối trong lúc bắt tay TLS") : r;
+    return r == 3 || r == 13 ? dg_tls_msg(msg, "bên kia đóng kết nối trong lúc bắt tay TLS") : r;
 }
 static int64_t dg_tls_take(int64_t fd, int64_t max, dg_str* out, void* bytes, dg_str* msg) {
     dg_tls* t = dg_tls_find(fd);
@@ -4301,8 +4471,8 @@ static int64_t dg_tls_take(int64_t fd, int64_t max, dg_str* out, void* bytes, dg
         int n = dg_tlsa.read(t->ssl, t->pl + t->pl_len, (int)max);
         if (n > 0) { t->pl_len += (size_t)n; continue; }
         int64_t r = dg_tls_status(t, n, msg);
-        if (r == 3) { t->eof = 1; continue; }
-        return r;
+        if (r == 13) { t->eof = 1; continue; }
+        return r == 3 ? dg_tls_msg(msg, "kết nối TLS bị cắt trước khi bên kia báo hết dữ liệu") : r;
     }
 }
 static int64_t dg_tls_put(int64_t fd, const char* data, int64_t len, int64_t off, int64_t* n, dg_str* msg) {
@@ -4844,7 +5014,7 @@ static int64_t dg_tls_take(int64_t fd, int64_t max, dg_str* out, void* bytes, dg
             continue;
         }
         int64_t r = dg_tls_recv(t, msg);
-        if (r == 3) { t->eof = 1; continue; } /* shortcut: a close without close_notify reads as a clean end of stream (truncation is not detected); upgrade when a protocol needs it */
+        if (r == 3) return dg_tls_msg(msg, "kết nối TLS bị cắt trước khi bên kia báo hết dữ liệu");
         if (r) return r;
     }
 }

@@ -1,5 +1,5 @@
 ## Chạy chương trình con và thu mã thoát, stdout, stderr. Không qua shell: `cmd` tìm trong PATH, tham số truyền nguyên văn.
-## stdin của tiến trình con rỗng. Windows: không chạy `.bat` / `.cmd` (sẽ qua `cmd.exe`, shell phân tích tham số) → `Other`.
+## stdin của tiến trình con rỗng, trừ khi dùng `run_with`. Windows: không chạy `.bat` / `.cmd` (sẽ qua `cmd.exe`, shell phân tích tham số) → `Other`.
 ## Đầu ra không phải UTF-8 hợp lệ: mỗi đoạn sai thay bằng U+FFFD.
 
 ## Kết quả một lần chạy: mã thoát (`code`, bị tín hiệu giết trên POSIX → 128 + số tín hiệu), stdout và stderr đã thu. Mã khác 0 vẫn là `Ok`: người gọi tự kiểm `code`.
@@ -16,20 +16,38 @@ enum Error:
     Other(str)
 
 @extern("dg_proc_run")
-fn run_raw(cmd: str, args: str, timeout_ms: int, code: inout int, out: inout str, err: inout str, msg: inout str) -> int   # 0 ok, 1 not found, 2 denied, 3 timeout, 4 other
+fn run_raw(cmd: str, args: str, timeout_ms: int, cwd: str, env: str, input: str, code: inout int, out: inout str, err: inout str, msg: inout str) -> int   # 0 ok, 1 not found, 2 denied, 3 timeout, 4 other
 
-## @internal
-fn go(cmd: str, args: list[str], timeout_ms: int) -> Result[Output, Error]:
+## Tùy chọn của `run_with`: thư mục làm việc (`""` = của chương trình này), biến môi trường thêm hoặc ghi đè, nội dung đưa vào stdin,
+## và thời hạn mili giây (`< 0` = không hạn).
+struct Options:
+    cwd: str
+    env: dict[str, str]
+    input: str
+    timeout_ms: int
+
+## Tùy chọn mặc định: không đổi thư mục hay môi trường, stdin rỗng, không hạn.
+fn options() -> Options:
+    return Options(cwd="", env={}, input="", timeout_ms=-1)
+
+## Như `run`, theo `o`. Quá hạn thì giết tiến trình con cùng các tiến trình nó sinh ra (đích JS chỉ giết tiến trình con).
+fn run_with(cmd: str, args: list[str], o: Options) -> Result[Output, Error]:
     var packed = ""
     for a in args:
         if a.contains("\0"):
             return Err(Other(f"{cmd}: tham số chứa ký tự NUL"))
         packed = packed + a + "\0"
+    var vars = ""
+    for name in o.env:
+        let value = o.env[name]
+        if name == "" or name.contains("=") or name.contains("\0") or value.contains("\0"):
+            return Err(Other(f"{cmd}: biến môi trường không hợp lệ"))
+        vars = vars + name + "=" + value + "\0"
     var code = 0
     var out = ""
     var err = ""
     var msg = ""
-    let r = run_raw(cmd, packed, timeout_ms, code, out, err, msg)
+    let r = run_raw(cmd, packed, o.timeout_ms, o.cwd, vars, o.input, code, out, err, msg)
     if r == 0:
         return Ok(Output(code=code, stdout=out, stderr=err))
     elif r == 1:
@@ -42,11 +60,13 @@ fn go(cmd: str, args: list[str], timeout_ms: int) -> Result[Output, Error]:
 
 ## Chạy `cmd args...` đến khi xong. Hai ống được đọc song song nên đầu ra lớn không gây treo.
 fn run(cmd: str, args: list[str]) -> Result[Output, Error]:
-    return go(cmd, args, -1)
+    return run_with(cmd, args, options())
 
-## Như `run` nhưng quá `timeout_ms` mili giây thì giết tiến trình con và trả `Err(TimedOut)`; `timeout_ms <= 0` hết hạn ngay.
+## Như `run` nhưng quá `timeout_ms` mili giây thì giết tiến trình con cùng các tiến trình nó sinh ra và trả `Err(TimedOut)`; `timeout_ms <= 0` hết hạn ngay.
 fn run_timeout(cmd: str, args: list[str], timeout_ms: int) -> Result[Output, Error]:
-    var t = timeout_ms
-    if t < 0:
-        t = 0
-    return go(cmd, args, t)
+    var o = options()
+    if timeout_ms > 0:
+        o.timeout_ms = timeout_ms
+    else:
+        o.timeout_ms = 0
+    return run_with(cmd, args, o)

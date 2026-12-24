@@ -236,7 +236,7 @@ fn serve(cfg: Arc<rustls::ServerConfig>, tcp: TcpStream, counter: Arc<AtomicUsiz
     line.pop(); // the newline
     let mut reply = b"ECHO:".to_vec();
     reply.extend_from_slice(&line);
-    if tls.write_all(&reply).is_err() {
+    if tls.write_all(&reply).is_err() || line == b"CUT" {
         return;
     }
     tls.conn.send_close_notify();
@@ -359,6 +359,26 @@ fn round_trip_large_payload() {
             out,
             format!("ok {}\n", expect_len()),
             "{release} {backend:?} js={js}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_stream_is_an_error() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dg test CA");
+    let srv = start_server(&ca);
+    let dir = setup("cut", &ca.cert.pem(), &srv.addr, "localhost");
+    let src = format!("{COMMON}{}", ONE.replace("payload()", "\"CUT\""));
+    std::fs::write(dir.join("one.dg"), src).unwrap();
+    for (release, backend, js) in configs().into_iter().filter(|c| !c.2) {
+        let exe = build(&dir, "one", release, backend, js);
+        let out = run(&dir, &exe, js);
+        assert!(
+            out.contains("read err: lỗi TLS: kết nối TLS bị cắt"),
+            "{release} {backend:?}: {out}"
         );
     }
 }

@@ -67,7 +67,7 @@ fn program(name: &str, src: &str) -> PathBuf {
 
 #[test]
 fn shared_programs_match_their_expected_output_on_every_backend() {
-    for name in ["std_process", "std_process_timeout"] {
+    for name in ["std_process", "std_process_timeout", "std_process_options"] {
         let file = root().join(format!("tests/run/{name}.dg"));
         let want = std::fs::read_to_string(file.with_extension("out"))
             .unwrap()
@@ -130,5 +130,53 @@ fn main():
         let (out, err, code) = run(b, &file);
         assert_eq!(code, Some(0), "{b}: {err}");
         assert_eq!(out, want, "{b}");
+    }
+}
+
+#[test]
+fn a_timeout_kills_grandchildren_too() {
+    let src = r#"
+import std.fs
+import std.os
+import std.process
+import std.time
+
+fn main():
+    let args = os.args()
+    let me = os.exe_path()
+    if args.len() == 2 and args[0] == "child":
+        process.run(me, ["grandchild", args[1]])
+        os.exit(0)
+    if args.len() == 2:
+        fs.write_text(args[1] + ".started", "")
+        time.sleep_ms(3000)
+        fs.write_text(args[1] + ".finished", "")
+        os.exit(0)
+    let mark = args[0]
+    let result = process.run_timeout(me, ["child", mark], 1500)
+    time.sleep_ms(3000)
+    match result:
+        Ok(_) => print("finished")
+        Err(_) => print(fs.exists(mark + ".started"), fs.exists(mark + ".finished"))
+"#;
+    let file = program("tree", src);
+    for b in backends().into_iter().filter(|b| *b != "js") {
+        let mark = file.with_file_name(format!("mark_{b}"));
+        for end in ["started", "finished"] {
+            let _ = std::fs::remove_file(format!("{}.{end}", mark.display()));
+        }
+        let o = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["run", "--backend", b])
+            .arg(&file)
+            .arg("--")
+            .arg(&mark)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout).trim(),
+            "true false",
+            "{b}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
     }
 }

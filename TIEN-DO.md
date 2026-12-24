@@ -96,10 +96,9 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | --- | --- | --- |
 | Module Python mới thử trên CPython 3.14, chưa thử bản 3.8–3.13 thật | Chỉ dùng API có trong stable ABI từ 3.2 | 5 |
 | `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
-| `std.process`: trên Windows tiến trình con thừa kế mọi handle thừa kế được (không chỉ hai đầu pipe); timeout chỉ kill tiến trình con, không kill cháu; `build.run` trong script: khi script quá giờ, tiến trình con có thể sống tiếp trên POSIX (Windows đã có Job Object); mã POSIX mới kiểm biên dịch chéo, chưa chạy trên Linux/macOS thật | Ghi `shortcut:` trong code | 5 |
+| `std.process`: khi có thời hạn, trên POSIX tiến trình con ở nhóm riêng nên Ctrl+C ở terminal không tới nó; `build.run` trong script: khi script quá giờ, tiến trình con có thể sống tiếp trên POSIX (Windows đã có Job Object); đã chạy trên Linux qua CI | Ghi `shortcut:` trong code | 5 |
 | Backtrace: chỉ bản debug; thread con chỉ in stack của nó; module Python và script build không có backtrace; callback do C gọi in `gọi từ` không vị trí; sau khi task tiếp tục từ `await` chỉ thấy hàm của task | Vòng 64 khung mỗi thread | 6 |
 | `std.fs`: `remove` chỉ file/thư mục rỗng; `std.fs` trả `Result[bool, …]` vì chưa có Result rỗng | — | 5 |
-| Chưa chạy chương trình stdin/args/fs trên runtime wasi thật | Chỉ kiểm build | 6 |
 | Raylib macOS chưa có bảng (cần Cocoa và SDK macOS, không thử được; zig không kèm header Cocoa) | Linux đã build và chạy thật qua `linux-x64-gnu` + `[host-deps]`, `dg add raylib` có bảng Linux | 6 |
 | Script build: không giới hạn bộ nhớ trên macOS | Thời gian có giới hạn | 6 |
 
