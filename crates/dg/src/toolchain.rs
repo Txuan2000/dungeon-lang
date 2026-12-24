@@ -598,6 +598,9 @@ fn compile_obj(
         target.triple,
     ]);
     cmd.args(hardening(target, false));
+    if crate::cdeps::is_cpp(src) && target.triple.starts_with("wasm32") {
+        cmd.arg("-fno-exceptions");
+    }
     for i in &r.dep.host_include {
         cmd.args(["-idirafter", i]);
     }
