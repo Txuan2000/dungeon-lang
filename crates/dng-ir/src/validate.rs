@@ -1161,6 +1161,10 @@ impl<'a> Cx<'a> {
                 [Ty::Clo(ps, r)] if ps.is_empty() && **r == Ty::Bool => want_ret(Ty::Unit),
                 _ => Err(format!("{what}: expects one `Clo([], bool)`")),
             },
+            JobStart => match got {
+                [Ty::Clo(ps, r)] if ps.is_empty() && **r == Ty::Unit => want_ret(Ty::Unit),
+                _ => Err(format!("{what}: expects one `Clo([], ())`")),
+            },
             TaskWait | RunLoop => match got {
                 [Ty::Ref(r)] if matches!(**r, Ty::Receiver(_)) => want_ret(Ty::Unit),
                 _ => Err(format!("{what}: expects one `&Receiver[T]`")),

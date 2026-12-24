@@ -2729,6 +2729,7 @@ static PyObject* dng_pyout_$K(const $C* v) {
             GroupSpawn => format!("dng_group_add((dng_group*){}, {})", v(self, 0), v(self, 1)),
             Sleep => format!("dng_task_sleep({})", v(self, 0)),
             TaskSpawn => format!("dng_task_spawn({}, dng_poll_c)", v(self, 0)),
+            JobStart => format!("dng_job_start({}, dng_run_job_c)", v(self, 0)),
             TaskWait => format!("dng_task_wait({})", v(self, 0)),
             TaskYield => "dng_task_wake(dng_cur_task)".to_string(),
             Cancelled => "dng_task_cancelled()".to_string(),

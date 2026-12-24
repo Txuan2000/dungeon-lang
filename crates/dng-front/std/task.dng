@@ -1,3 +1,16 @@
 ## async/await có cấu trúc: `task.group`, `task.sleep_ms` và các kiểu `task.Task[T]`, `task.Group`
-## do trình biên dịch biết sẵn (xem DESIGN.md, mục "async/await (5.5)"); module này không khai báo
-## mục nào trong file nguồn.
+## do trình biên dịch biết sẵn (xem DESIGN.md, mục "async/await (5.5)").
+
+import std.thread
+
+when os != "none":
+    ## Chạy `f` (tính toán nặng, hàm C, đọc ghi file, SQLite...) trên một thread nền rồi trả kết quả; các task khác vẫn chạy trong lúc đợi: `let n = await task.blocking(fn(): count(path))`. `f` chỉ bắt được giá trị `Send`; tối đa 64 việc chạy cùng lúc, việc thứ 65 xếp hàng. Panic trong `f` kết thúc chương trình. `main` xong thì chương trình vẫn đợi các việc đang chạy.
+    async fn blocking[T](f: owned fn() -> T + Send) -> T:
+        let (tx, rx) = thread.channel[T]()
+        start_job(fn(): tx.send(f()))
+        return await rx.recv()
+
+when os == "none":
+    ## Đích JavaScript không có thread: `f` chạy ngay tại chỗ, các task khác phải đợi.
+    async fn blocking[T](f: owned fn() -> T + Send) -> T:
+        return f()

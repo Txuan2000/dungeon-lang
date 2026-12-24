@@ -28,6 +28,7 @@ const JS_EXTERNS: &[&str] = &[
     "dng_os_name",
     "dng_os_arch",
     "dng_os_exe_path",
+    "dng_os_stop_wait",
     "dng_proc_run",
     "dng_net_listen",
     "dng_net_local_addr",
@@ -1296,8 +1297,8 @@ impl<'a> Gen<'a> {
                 self.fail(WEAK_JS.into());
                 "null".into()
             }
-            ThreadScope | ScopeSpawn | JoinWait | ChannelNew | ChannelSend | ChannelRecv
-            | ChannelTryRecv => {
+            JobStart | ThreadScope | ScopeSpawn | JoinWait | ChannelNew | ChannelSend
+            | ChannelRecv | ChannelTryRecv => {
                 self.fail(format!(
                     "thread/kênh ({b:?}) không chạy được trên đích JavaScript"
                 ));

@@ -1844,8 +1844,32 @@ pub fn run_test(path: &Path, index: usize) -> Result<(bool, String), String> {
     Ok((out.status.success(), err))
 }
 
+fn leave_ctrl_c_to_child() {
+    #[cfg(windows)]
+    {
+        extern "system" fn handled(event: u32) -> i32 {
+            i32::from(event <= 1)
+        }
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+        }
+        // SAFETY: `handled` is a static function that touches no shared state.
+        unsafe { SetConsoleCtrlHandler(handled, 1) };
+    }
+    #[cfg(unix)]
+    {
+        extern "C" fn handled(_: i32) {}
+        extern "C" {
+            fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+        }
+        // SAFETY: an empty handler is async-signal-safe; `exec` resets it to the default in the child.
+        unsafe { signal(2, handled) };
+    }
+}
+
 /// `dng run --target js`: runs the emitted file with `node` (stdio and env inherited, like `run_exe`).
 pub fn run_node(js: &Path, args: &[String]) -> Result<i32, String> {
+    leave_ctrl_c_to_child();
     let status = Command::new("node")
         .arg(js)
         .args(args)
@@ -1860,6 +1884,7 @@ pub fn run_node(js: &Path, args: &[String]) -> Result<i32, String> {
 /// Runs the user's program with inherited stdio and environment (it is their program, not a
 /// build step, so N2's env_clear does not apply). Returns its exit code.
 pub fn run_exe(path: &Path, args: &[String]) -> Result<i32, String> {
+    leave_ctrl_c_to_child();
     let status = Command::new(path)
         .args(args)
         .status()

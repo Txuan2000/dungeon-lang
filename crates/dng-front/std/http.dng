@@ -16,6 +16,7 @@ import std.bin
 import std.fs
 import std.json as j
 import std.net
+import std.os
 import std.task
 import std.time
 
@@ -90,6 +91,13 @@ struct Options:
 struct Server:
     listener: net.Listener
     opt: Options
+    live: Live
+
+## @internal
+struct Live:
+    open: Rc[int]
+    idle: Rc[int]
+    closing: Rc[bool]
 
 ## @internal
 enum Wire:
@@ -744,10 +752,20 @@ fn wants_close(h: Head) -> bool:
     return false
 
 ## @internal
-async fn talk(app: App, opt: Options, io: Wire):
+async fn talk(app: App, opt: Options, live: Live, io: Wire):
     var buf: list[u8] = []
     while true:
-        var until = time.now_ms() + (opt.idle_ms if buf.is_empty() else opt.head_ms)
+        if buf.is_empty():
+            live.idle.set(live.idle.get() + 1)
+            let first = await io.read(16384, opt.idle_ms)
+            live.idle.set(live.idle.get() - 1)
+            match first:
+                Ok(b) =>
+                    if b.is_empty():
+                        return
+                    buf = b
+                Err(_) => return
+        var until = time.now_ms() + opt.head_ms
         var scanned = 0
         var end = find_head_end(buf, 0)
         while end < 0:
@@ -759,12 +777,9 @@ async fn talk(app: App, opt: Options, io: Wire):
                 Ok(b) =>
                     if b.is_empty():
                         return
-                    if buf.is_empty():
-                        until = time.now_ms() + opt.head_ms
                     buf.extend(b)
                 Err(_) =>
-                    if not buf.is_empty():
-                        await refuse(io, 408, opt.write_ms)
+                    await refuse(io, 408, opt.write_ms)
                     return
             end = find_head_end(buf, scanned)
         if end > opt.max_head:
@@ -824,7 +839,7 @@ async fn talk(app: App, opt: Options, io: Wire):
                     await refuse(io, 408, opt.write_ms)
                     return
         buf = buf.slice(chunks.pos, buf.len())
-        let keep = not wants_close(head)
+        var keep = not wants_close(head)
         match build_request(head, chunks.body):
             None =>
                 await refuse(io, 400, opt.write_ms)
@@ -835,6 +850,7 @@ async fn talk(app: App, opt: Options, io: Wire):
                 match early:
                     Some(x) => res = x
                     None => res = await app.start(req)
+                keep = keep and not live.closing.get()
                 match await io.write(write_response(app.leave(req, res), head.method == "HEAD", keep), opt.write_ms):
                     Ok(_) => bad = 0
                     Err(_) => return
@@ -851,29 +867,29 @@ async fn wire(s: net.Stream, opt: Options) -> Option[Wire]:
                 Err(_) => return None
 
 ## @internal
-async fn connection(app: App, opt: Options, s: net.Stream, active: Rc[int]):
+async fn connection(app: App, opt: Options, s: net.Stream, live: Live):
     let limits = opt
     match await wire(s, limits):
         Some(io) =>
             let same = io
-            await talk(app, opt, same)
+            let shared = live
+            await talk(app, opt, shared, same)
             io.close()
-        None => active.set(active.get())
-    active.set(active.get() - 1)
+        None => pass
+    live.open.set(live.open.get() - 1)
 
 ## @internal
-async fn accept_loop(l: net.Listener, opt: Options, app: App) -> net.Error:
-    let active = rc(0)
+async fn accept_loop(l: net.Listener, opt: Options, live: Live, app: App) -> net.Error:
     while true:
-        while active.get() >= opt.max_connections:
+        while live.open.get() >= opt.max_connections and not live.closing.get():
             await task.sleep_ms(10)
         match await l.accept():
             Ok(s) =>
-                active.set(active.get() + 1)
+                live.open.set(live.open.get() + 1)
                 let own_app = app
                 let own_opt = opt
-                let own_active = active
-                let running = connection(own_app, own_opt, s, own_active)
+                let own_live = live
+                let running = connection(own_app, own_opt, s, own_live)
             Err(e) =>
                 match e:
                     net.Error.Closed => return e
@@ -883,7 +899,7 @@ async fn accept_loop(l: net.Listener, opt: Options, app: App) -> net.Error:
 ## Mở cổng tại `addr` (`"127.0.0.1:0"` = hệ điều hành chọn cổng) nhưng chưa nhận kết nối.
 fn bind(addr: str, opt: Options) -> Result[Server, net.Error]:
     match net.listen(addr):
-        Ok(l) => return Ok(Server(listener=l, opt=opt))
+        Ok(l) => return Ok(Server(listener=l, opt=opt, live=Live(open=rc(0), idle=rc(0), closing=rc(false))))
         Err(e) => return Err(e)
 
 impl Server:
@@ -893,14 +909,31 @@ impl Server:
 
     ## Nhận và trả lời kết nối tới khi `close()`; chỉ trả về khi không nhận được kết nối nữa.
     fn run(self, app: App) -> task.Task[net.Error]:
-        return accept_loop(self.listener, self.opt, app)
+        return accept_loop(self.listener, self.opt, self.live, app)
 
-    ## Ngừng nhận kết nối mới; các kết nối đang mở chạy tiếp.
+    ## Ngừng nhận kết nối mới; request đang xử lý chạy tiếp và kết nối của nó đóng sau khi trả lời.
     fn close(self):
-        self.listener.close()
+        if not self.live.closing.get():
+            self.live.closing.set(true)
+            self.listener.close()
 
-## Mở cổng tại `addr` với giới hạn mặc định và phục vụ `app`; chỉ trả về khi có lỗi.
+    ## Tắt êm: `close()` rồi đợi các request đang xử lý trả lời xong, tối đa `ms` mili giây. Kết nối đang rảnh không được đợi.
+    fn drain(self, ms: int) -> task.Task[()]:
+        self.close()
+        return settle(self.live, ms)
+
+## @internal
+async fn settle(live: Live, ms: int):
+    let until = time.now_ms() + ms
+    while live.open.get() > live.idle.get() and time.now_ms() < until:
+        await task.sleep_ms(10)
+
+## Mở cổng tại `addr` với giới hạn mặc định và phục vụ `app`. Trả về khi không mở được cổng, hoặc khi được yêu cầu dừng (`os.stop_signal()`): lúc đó server tắt êm, đợi request đang xử lý tối đa 10 giây rồi trả `Closed`.
 async fn serve(addr: str, app: App) -> net.Error:
     match bind(addr, options()):
         Err(e) => return e
-        Ok(s) => return await s.run(app)
+        Ok(s) =>
+            let running = s.run(app)
+            await os.stop_signal()
+            await s.drain(10000)
+            return await running

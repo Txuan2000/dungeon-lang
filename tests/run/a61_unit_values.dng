@@ -1,0 +1,36 @@
+import std.thread
+
+struct Box[T]:
+    v: T
+
+fn f(ok: bool) -> Result[(), str]:
+    if ok:
+        return Ok(())
+    return Err("hỏng")
+
+fn wrap[T](f: fn() -> T) -> Box[T]:
+    return Box(v=f())
+
+fn main():
+    for b in [true, false]:
+        match f(b):
+            Ok(_) => print("ok")
+            Err(e) => print(e)
+    let o: Option[()] = Some(())
+    match o:
+        Some(_) => print("some")
+        None => print("none")
+    let xs: list[()] = [(), ()]
+    print(xs.len())
+    for x in xs:
+        print("phần tử")
+    let (a, n) = ((), 1)
+    print(n)
+    let w = wrap(fn(): print("trong hộp"))
+    let (tx, rx) = thread.channel[()]()
+    tx.send(())
+    rx.recv()
+    let c = rc(())
+    c.get()
+    let d = {1: ()}
+    print(d.len())

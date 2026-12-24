@@ -969,7 +969,7 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
                 .unwrap_or_else(|| imp.path.last().cloned().unwrap_or_default());
             let full = imp.path.join(".");
             if imp.path.len() == 2 && imp.path[0] == "std" {
-                if imp.path[1] == "thread" && g.target.arch == "wasm32" {
+                if imp.path[1] == "thread" && g.target.arch == "wasm32" && g.modules[mid].user {
                     diags.push(Diag::error(imp.span, "`std.thread` không có trên wasm32"));
                     poison(g, &local);
                     return;
@@ -1793,7 +1793,7 @@ impl Globals {
         mode: ParamMode,
     ) -> Ty {
         match te {
-            // `owned f: fn(..)` and `inout f: fn(..)` hold an escaping closure
+            // `f: owned fn(..)` and `inout f: fn(..)` hold an escaping closure
             TypeExpr::Fn { c: false, .. } if mode != ParamMode::Borrow => {
                 self.resolve_ty(te, mid, gens, diags)
             }
@@ -1809,7 +1809,7 @@ impl Globals {
                 if *send {
                     diags.push(
                         Diag::error(*span, "`+ Send` không dùng được cho tham số `fn` mượn")
-                            .help("viết `owned f: fn(..) + Send` để nhận closure sở hữu"),
+                            .help("viết `f: owned fn(..) + Send` để nhận closure sở hữu"),
                     );
                 }
                 Ty::Fn(

@@ -1099,6 +1099,7 @@ typedef SRWLOCK dng_mutex;
 typedef CONDITION_VARIABLE dng_cond;
 typedef HANDLE dng_os_thread;
 #define DNG_MUTEX_INIT SRWLOCK_INIT
+#define DNG_COND_INIT CONDITION_VARIABLE_INIT
 static void dng_mutex_init(dng_mutex* m) { InitializeSRWLock(m); }
 static void dng_mutex_destroy(dng_mutex* m) { (void)m; }
 static void dng_lock(dng_mutex* m) { AcquireSRWLockExclusive(m); }
@@ -1108,12 +1109,14 @@ static void dng_cond_init(dng_cond* c) { InitializeConditionVariable(c); }
 static void dng_cond_destroy(dng_cond* c) { (void)c; }
 static void dng_cond_wait(dng_cond* c, dng_mutex* m) { SleepConditionVariableSRW(c, m, INFINITE, 0); }
 static void dng_cond_broadcast(dng_cond* c) { WakeAllConditionVariable(c); }
+static void dng_cond_signal(dng_cond* c) { WakeConditionVariable(c); }
 #else
 #include <pthread.h>
 typedef pthread_mutex_t dng_mutex;
 typedef pthread_cond_t dng_cond;
 typedef pthread_t dng_os_thread;
 #define DNG_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
+#define DNG_COND_INIT PTHREAD_COND_INITIALIZER
 static void dng_mutex_init(dng_mutex* m) { pthread_mutex_init(m, NULL); }
 static void dng_mutex_destroy(dng_mutex* m) { pthread_mutex_destroy(m); }
 static void dng_lock(dng_mutex* m) { pthread_mutex_lock(m); }
@@ -1123,6 +1126,7 @@ static void dng_cond_init(dng_cond* c) { pthread_cond_init(c, NULL); }
 static void dng_cond_destroy(dng_cond* c) { pthread_cond_destroy(c); }
 static void dng_cond_wait(dng_cond* c, dng_mutex* m) { pthread_cond_wait(c, m); }
 static void dng_cond_broadcast(dng_cond* c) { pthread_cond_broadcast(c); }
+static void dng_cond_signal(dng_cond* c) { pthread_cond_signal(c); }
 #endif
 
 /* True on every thread started by `dng_scope_spawn`; false on the thread that runs `main` and the async executor. */
@@ -1252,8 +1256,8 @@ static void dng_chan_send(dng_chan* c, const void* v) {
     void* grp = c->group;
     c->waiter = c->group = c->task = NULL;
     dng_cond_broadcast(&c->c);
-    dng_unlock(&c->m);
     if (wk) dng_wake(wk);
+    dng_unlock(&c->m);
     if (grp) dng_group_done(grp);
 }
 static void dng_chan_take(dng_chan* c, void* out) {
@@ -1297,8 +1301,8 @@ static void dng_drop_tx(dng_chan** p) {
         wk = c->waiter; /* an async waiter retries and reports the closed channel (dng_task_wait) */
         c->waiter = NULL;
     }
-    dng_unlock(&c->m);
     if (wk) dng_wake(wk);
+    dng_unlock(&c->m);
     dng_chan_release(c);
 }
 static void dng_drop_rx(dng_chan** p) {
@@ -1369,15 +1373,6 @@ static int64_t dng_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 #endif
 }
-static void dng_io_wait(int64_t ms) {
-    if (ms <= 0) return;
-#ifdef _WIN32
-    Sleep((DWORD)(ms > 0x7fffffff ? 0x7fffffff : ms));
-#else
-    struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
-    nanosleep(&ts, NULL);
-#endif
-}
 static void dng_task_wake(void* p) {
     dng_task* t = (dng_task*)p;
     if (!t || t->queued) return;
@@ -1386,22 +1381,65 @@ static void dng_task_wake(void* p) {
     if (dng_rq_tail) dng_rq_tail->next = t; else dng_rq_head = t;
     dng_rq_tail = t;
 }
-/* Thread safety of the executor. All executor state (ready queue, timers, groups, `dng_cur_task`, socket
-   waiters) belongs to the thread that runs `main`: only it polls tasks. `std.thread` threads can reach it
-   in exactly one way: `dng_chan_send` / `dng_drop_tx` on a channel an async task waits on (`await rx.recv()`),
-   which would call `dng_task_wake`. From a thread that wake goes to a mutex-protected list instead
-   (`dng_wake`); the executor thread moves it into the ready queue in `dng_run_ready`, i.e. before every
-   deadlock check. A thread cannot be alive while the loop idles: threads belong to a `thread.scope`, whose
-   body is plain code on the executor thread and joins them all before it returns, and the loop only runs from
-   `async fn main`'s suspension points. So nothing ever has to interrupt the loop's blocking wait (no
-   IOCP post / self-pipe), and "nothing runnable" is never decided while a remote waker could still exist.
-   Starting executor work from a thread (an `async fn` call, a sleep) is a runtime panic (`dng_exec_only`). */
-static dng_mutex dng_rmx;
-static bool dng_rinit;
+#define DNG_JOB_THREADS 64
+typedef struct dng_job {
+    dng_clo* clo;
+    void (*run)(dng_clo*);
+    struct dng_job* next;
+} dng_job;
+static dng_mutex dng_rmx = DNG_MUTEX_INIT;
+static dng_cond dng_job_cv = DNG_COND_INIT;
+static dng_cond dng_job_end = DNG_COND_INIT;
 static dng_task* dng_rhead;
+static dng_job *dng_job_head, *dng_job_tail;
+static int64_t dng_jobs, dng_jobs_queued, dng_job_threads, dng_job_idle;
+static bool dng_wk_up;
+#ifdef _WIN32
+static HANDLE dng_wk_event;
+#else
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+static int dng_wk[2] = { -1, -1 };
+#endif
+static void dng_wk_net_init(void);
+static bool dng_wk_net_post(void);
+static void dng_wk_signal(void) {
+#ifdef _WIN32
+    if (!dng_wk_net_post()) SetEvent(dng_wk_event);
+#else
+    int e = errno;
+    ssize_t n = write(dng_wk[1], "", 1);
+    (void)n;
+    errno = e;
+#endif
+}
+static void dng_wk_init(void) {
+    if (dng_wk_up) return;
+#ifdef _WIN32
+    dng_wk_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!dng_wk_event) dng_panic_cstr("không tạo được event cho vòng lặp async");
+#else
+    if (pipe(dng_wk) != 0) dng_panic_cstr("không tạo được pipe cho vòng lặp async");
+    for (int i = 0; i < 2; i++) {
+        fcntl(dng_wk[i], F_SETFD, FD_CLOEXEC);
+        fcntl(dng_wk[i], F_SETFL, O_NONBLOCK);
+    }
+#endif
+    dng_wk_net_init();
+    dng_lock(&dng_rmx);
+    dng_wk_up = true;
+    dng_unlock(&dng_rmx);
+}
+static void dng_wk_drain(void) {
+#ifndef _WIN32
+    char b[64];
+    while (read(dng_wk[0], b, sizeof b) == (ssize_t)sizeof b) {}
+#endif
+}
 static void dng_exec_only(void) {
     if (dng_in_thread) {
-        dng_panic_cstr("không gọi được `async fn` / `task.sleep_ms` từ trong thread: executor chỉ chạy trên thread của `main`");
+        dng_panic_cstr("không gọi được `async fn` / `task.sleep_ms` / socket từ trong thread: executor chỉ chạy trên thread của `main`");
     }
 }
 static void dng_wake(void* p) {
@@ -1410,10 +1448,164 @@ static void dng_wake(void* p) {
     dng_lock(&dng_rmx);
     t->rnext = dng_rhead;
     dng_rhead = t;
+    if (dng_wk_up) dng_wk_signal();
     dng_unlock(&dng_rmx);
 }
+static void dng_job_loop(void) {
+    dng_in_thread = true;
+    dng_lock(&dng_rmx);
+    for (;;) {
+        while (!dng_job_head) {
+            dng_job_idle++;
+            dng_cond_wait(&dng_job_cv, &dng_rmx);
+            dng_job_idle--;
+        }
+        dng_job* j = dng_job_head;
+        dng_job_head = j->next;
+        if (!dng_job_head) dng_job_tail = NULL;
+        dng_jobs_queued--;
+        dng_unlock(&dng_rmx);
+        j->run(j->clo);
+        dng_drop_clo(&j->clo);
+        dng_free(j);
+        dng_lock(&dng_rmx);
+        if (--dng_jobs == 0) {
+            dng_cond_broadcast(&dng_job_end);
+            dng_wk_signal();
+        }
+    }
+}
+#ifdef _WIN32
+static DWORD WINAPI dng_job_main(LPVOID p) { (void)p; dng_stack_guard_thread(); dng_job_loop(); return 0; }
+#else
+static void* dng_job_main(void* p) { (void)p; dng_stack_guard_thread(); dng_job_loop(); return NULL; }
+#endif
+static bool dng_job_thread(void) {
+#ifdef _WIN32
+    HANDLE h = CreateThread(NULL, 0, dng_job_main, NULL, 0, NULL);
+    if (h) CloseHandle(h);
+    return h != NULL;
+#else
+    pthread_attr_t a;
+    pthread_t th;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&a, (size_t)8 << 20);
+    bool ok = pthread_create(&th, &a, dng_job_main, NULL) == 0;
+    pthread_attr_destroy(&a);
+    return ok;
+#endif
+}
+static void dng_job_start(dng_clo* c, void (*run)(dng_clo*)) {
+    dng_exec_only();
+    dng_wk_init();
+    dng_job* j = (dng_job*)dng_alloc(sizeof *j);
+    j->clo = c;
+    j->run = run;
+    j->next = NULL;
+    dng_lock(&dng_rmx);
+    if (dng_job_tail) dng_job_tail->next = j; else dng_job_head = j;
+    dng_job_tail = j;
+    dng_jobs++;
+    dng_jobs_queued++;
+    bool grow = dng_jobs_queued > dng_job_idle && dng_job_threads < DNG_JOB_THREADS;
+    if (grow) dng_job_threads++;
+    dng_cond_signal(&dng_job_cv);
+    dng_unlock(&dng_rmx);
+    if (!grow || dng_job_thread()) return;
+    dng_lock(&dng_rmx);
+    bool none = --dng_job_threads == 0;
+    dng_unlock(&dng_rmx);
+    if (none) dng_panic_cstr("không tạo được thread");
+}
+static void dng_run_job_c(dng_clo* c) { ((void (*)(void**))c->code)(c->env); }
+static int dng_stop_hit;
+static bool dng_stop_on;
+static dng_chan** dng_stop_ws;
+static int64_t dng_nstop, dng_capstop;
+#ifdef _WIN32
+static BOOL WINAPI dng_stop_handler(DWORD ev) {
+    if (__atomic_exchange_n(&dng_stop_hit, 1, __ATOMIC_ACQ_REL)) return FALSE;
+    dng_wk_signal();
+    if (ev != CTRL_C_EVENT && ev != CTRL_BREAK_EVENT) Sleep(INFINITE);
+    return TRUE;
+}
+#else
+static void dng_stop_handler(int sig) {
+    if (__atomic_exchange_n(&dng_stop_hit, 1, __ATOMIC_ACQ_REL)) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    dng_wk_signal();
+}
+#endif
+static void dng_stop_deliver(void) {
+    if (dng_nstop == 0 || !__atomic_load_n(&dng_stop_hit, __ATOMIC_ACQUIRE)) return;
+    while (dng_nstop > 0) {
+        dng_chan* c = dng_stop_ws[--dng_nstop];
+        int64_t z = 0;
+        dng_chan_send(c, &z);
+        dng_drop_tx(&c);
+    }
+}
+static dng_chan* dng_os_stop_wait(void) {
+    dng_exec_only();
+    if (!dng_stop_on) {
+        dng_wk_init();
+        dng_stop_on = true;
+#ifdef _WIN32
+        SetConsoleCtrlHandler(dng_stop_handler, TRUE);
+#else
+        struct sigaction a;
+        memset(&a, 0, sizeof a);
+        a.sa_handler = dng_stop_handler;
+        a.sa_flags = SA_RESTART;
+        sigaction(SIGINT, &a, NULL);
+        sigaction(SIGTERM, &a, NULL);
+#endif
+    }
+    dng_chan* c = dng_chan_new(8, NULL);
+    if (dng_nstop == dng_capstop) {
+        dng_capstop = dng_capstop ? dng_capstop * 2 : 4;
+        dng_stop_ws = (dng_chan**)realloc(dng_stop_ws, (size_t)dng_capstop * sizeof *dng_stop_ws);
+        if (!dng_stop_ws) dng_panic_oom();
+    }
+    dng_stop_ws[dng_nstop++] = c;
+    dng_stop_deliver();
+    return c;
+}
+static int dng_remote_state(void) {
+    dng_lock(&dng_rmx);
+    int r = dng_rhead ? 0 : dng_jobs > 0 || dng_nstop > 0 ? 1 : 2;
+    dng_unlock(&dng_rmx);
+    return r;
+}
+static void dng_loop_end(void) {
+    dng_lock(&dng_rmx);
+    while (dng_jobs > 0) dng_cond_wait(&dng_job_end, &dng_rmx);
+    dng_unlock(&dng_rmx);
+    while (dng_nstop > 0) dng_drop_tx(&dng_stop_ws[--dng_nstop]);
+}
+static void dng_io_wait(int64_t ms) {
+    if (ms == 0) return;
+    if (dng_wk_up) {
+#ifdef _WIN32
+        WaitForSingleObject(dng_wk_event, ms < 0 ? INFINITE : (DWORD)(ms > 0x7ffffff0 ? 0x7ffffff0 : ms));
+#else
+        struct pollfd f = { dng_wk[0], POLLIN, 0 };
+        if (poll(&f, 1, ms < 0 ? -1 : (int)(ms > 0x7fffffff ? 0x7fffffff : ms)) > 0) dng_wk_drain();
+#endif
+        return;
+    }
+#ifdef _WIN32
+    Sleep((DWORD)(ms > 0x7fffffff ? 0x7fffffff : ms));
+#else
+    struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+#endif
+}
 static void dng_remote_drain(void) {
-    if (!dng_rinit) return;
     dng_lock(&dng_rmx);
     dng_task* t = dng_rhead;
     dng_rhead = NULL;
@@ -1461,7 +1653,6 @@ static void dng_task_spawn(dng_clo* c, bool (*poll)(dng_clo*)) {
     dng_task_run(t); /* frees t when it finishes at once */
 }
 static void dng_task_wait(dng_chan* c) {
-    if (!dng_rinit) { dng_mutex_init(&dng_rmx); dng_rinit = true; } /* before any thread can hold a waiter */
     dng_lock(&c->m);
     if (c->len > 0) dng_task_wake(dng_cur_task);
     else if (c->senders == 0) {
@@ -1655,23 +1846,30 @@ static bool dng_chan_has(dng_chan* c) {
    drained after each (like a JS timer callback followed by its microtasks). While a timer's tasks run,
    the clock timers are based on is that timer's deadline, so the order of events does not depend on
    how late the loop woke up. */
+#ifndef DNG_NET
+static void dng_wk_net_init(void) {}
+static bool dng_wk_net_post(void) { return false; }
+#endif
 static void dng_run_loop(dng_chan* rx) {
     for (;;) {
+        dng_stop_deliver();
         dng_run_ready();
-        if (dng_chan_has(rx)) return;
+        if (dng_chan_has(rx)) { dng_loop_end(); return; }
+        int ext = dng_remote_state();
+        if (ext == 0) continue;
 #ifdef DNG_NET
         int64_t nw = dng_nwaiters;
 #else
         int64_t nw = 0;
 #endif
-        if (dng_ntimers == 0 && nw == 0) dng_panic_cstr("bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
+        if (dng_ntimers == 0 && nw == 0 && ext == 2) dng_panic_cstr("bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
         int64_t now = dng_now_ms();
         int64_t wait = dng_ntimers > 0 ? (dng_timers[0].at > now ? dng_timers[0].at - now : 0) : -1;
 #ifdef DNG_NET
-        if (nw > 0) dng_net_poll(wait); /* sockets: poll with the earliest timer as timeout */
+        if (nw > 0 || dng_wk_up) dng_net_poll(wait);
         else
 #endif
-        if (wait > 0) dng_io_wait(wait);
+        dng_io_wait(wait);
         now = dng_now_ms();
         dng_loop_now = now;
         while (dng_ntimers > 0 && dng_timers[0].at <= now) {
@@ -1684,7 +1882,7 @@ static void dng_run_loop(dng_chan* rx) {
             dng_chan_send(t.c, &z);
             dng_drop_tx(&t.c);
             dng_run_ready();
-            if (dng_chan_has(rx)) return;
+            if (dng_chan_has(rx)) { dng_loop_end(); return; }
         }
     }
 }
@@ -3254,6 +3452,8 @@ static int64_t dng_net_resolve(dng_str addr, int64_t* id, dng_str* msg) {
     return rc;
 }
 #ifdef _WIN32
+static void dng_wk_net_init(void) { dng_net_init(); }
+static bool dng_wk_net_post(void) { return PostQueuedCompletionStatus(dng_iocp, 0, 0, NULL) != 0; }
 static void dng_net_poll(int64_t wait_ms) {
     OVERLAPPED_ENTRY e[64];
     ULONG got = 0;
@@ -3261,6 +3461,7 @@ static void dng_net_poll(int64_t wait_ms) {
     if (!GetQueuedCompletionStatusEx(dng_iocp, e, 64, &got, t, FALSE)) return; /* timeout: the loop turns again */
     for (ULONG i = 0; i < got; i++) { /* any event (even error/hangup) lets the task retry its call */
         dng_afd_wait* w = (dng_afd_wait*)e[i].lpOverlapped;
+        if (!w) continue;
         dng_net_ready(&w->c);
         free(w);
         dng_nwaiters--;
@@ -3305,6 +3506,19 @@ static void dng_slot_arm(int fd, dng_slot* sl) { /* (re)arm what is still pendin
     if (epoll_ctl(dng_epfd, EPOLL_CTL_MOD, fd, &e) != 0) epoll_ctl(dng_epfd, EPOLL_CTL_ADD, fd, &e);
     sl->armed = true;
 }
+static bool dng_epoll_up(void) {
+    if (dng_epfd < 0) dng_epfd = epoll_create1(EPOLL_CLOEXEC);
+    return dng_epfd >= 0;
+}
+static void dng_wk_net_init(void) {
+    struct epoll_event e;
+    memset(&e, 0, sizeof e);
+    e.events = EPOLLIN;
+    e.data.fd = -1;
+    if (!dng_epoll_up() || epoll_ctl(dng_epfd, EPOLL_CTL_ADD, dng_wk[0], &e) != 0)
+        dng_panic_cstr("không đăng ký được pipe đánh thức với epoll");
+}
+static bool dng_wk_net_post(void) { return false; }
 static void dng_net_poll(int64_t wait_ms) {
     struct epoll_event evs[256];
     int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
@@ -3312,7 +3526,8 @@ static void dng_net_poll(int64_t wait_ms) {
     if (n <= 0) return; /* timeout, EINTR or error: the loop turns again */
     for (int i = 0; i < n; i++) { /* any event (even error/hangup) lets the task retry its call */
         int fd = evs[i].data.fd;
-        if (fd < 0 || fd >= dng_capslots) continue;
+        if (fd < 0) { dng_wk_drain(); continue; }
+        if (fd >= dng_capslots) continue;
         dng_slot* sl = &dng_slots[fd];
         sl->armed = false;
         uint32_t ev = evs[i].events, bad = EPOLLERR | EPOLLHUP;
@@ -3326,10 +3541,7 @@ static dng_chan* dng_net_arm(int64_t fd, int64_t ev, void** wait) {
     dng_chan* c = dng_chan_new(8, NULL);
     dng_chan* tx = c;
     if (fd < 0 || fd > 0x3fffffff) { dng_net_ready(&tx); return c; }
-    if (dng_epfd < 0) {
-        dng_epfd = epoll_create1(EPOLL_CLOEXEC);
-        if (dng_epfd < 0) { dng_net_ready(&tx); return c; }
-    }
+    if (!dng_epoll_up()) { dng_net_ready(&tx); return c; }
     if (fd >= dng_capslots) {
         int64_t cap = dng_capslots ? dng_capslots : 64;
         while (cap <= fd) cap *= 2;
@@ -3354,9 +3566,11 @@ static void dng_net_expire(dng_timer* t) {
 #else
 static struct pollfd* dng_pfds;
 static int64_t dng_cappfds;
+static void dng_wk_net_init(void) {}
+static bool dng_wk_net_post(void) { return false; }
 static void dng_net_poll(int64_t wait_ms) {
-    if (dng_cappfds < dng_nwaiters) {
-        dng_cappfds = dng_nwaiters * 2;
+    if (dng_cappfds < dng_nwaiters + 1) {
+        dng_cappfds = (dng_nwaiters + 1) * 2;
         dng_pfds = (struct pollfd*)realloc(dng_pfds, (size_t)dng_cappfds * sizeof(struct pollfd)); /* process-lifetime state */
         if (!dng_pfds) dng_panic_oom();
     }
@@ -3366,7 +3580,11 @@ static void dng_net_poll(int64_t wait_ms) {
         dng_pfds[i].revents = 0;
     }
     int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
-    if (poll(dng_pfds, (nfds_t)dng_nwaiters, t) <= 0) return; /* timeout, EINTR or error: the loop turns again */
+    dng_pfds[dng_nwaiters].fd = dng_wk[0];
+    dng_pfds[dng_nwaiters].events = POLLIN;
+    dng_pfds[dng_nwaiters].revents = 0;
+    if (poll(dng_pfds, (nfds_t)dng_nwaiters + 1, t) <= 0) return; /* timeout, EINTR or error: the loop turns again */
+    if (dng_pfds[dng_nwaiters].revents) dng_wk_drain();
     int64_t k = 0; /* wake in registration order; any event (even error/hangup) lets the task retry its call */
     for (int64_t i = 0; i < dng_nwaiters; i++) {
         if (dng_pfds[i].revents) {
@@ -3435,6 +3653,7 @@ static void dng_net_resolve_free(int64_t id) {
     dng_dns_release(d);
 }
 static int64_t dng_net_open(dng_str addr, int type, int64_t* fd, dng_str* msg) {
+    dng_exec_only();
     dng_net_init();
     dng_dns* d;
     int64_t rc = dng_dns_parse(addr, &d, msg);
@@ -3647,6 +3866,7 @@ static void dng_net_finish(int64_t fd) {
     if (fd >= 0) shutdown((dng_sock)fd, 1);
 }
 static void dng_net_close(int64_t fd) {
+    dng_exec_only();
     if (fd < 0) return;
     char part[4];
     dng_part_take(fd, part);
@@ -3838,6 +4058,7 @@ static void** dng_tls_cfgs;
 static int64_t dng_tls_ncfg;
 static int dng_tls_no_password(char* b, int n, int w, void* u) { (void)b; (void)n; (void)w; (void)u; return 0; }
 static int64_t dng_tls_config(dng_str cert, dng_str key, int64_t* id, dng_str* msg) {
+    dng_exec_only();
     if (!dng_tls_load()) return dng_tls_msg(msg, "không nạp được OpenSSL (cần libssl/libcrypto 1.1+; trên Linux musl tĩnh dùng --target linux-x64-gnu)");
     if (cert.len <= 0 || cert.len > 0x7fffffff) return dng_tls_msg(msg, "không đọc được chứng chỉ máy chủ (PEM)");
     if (key.len <= 0 || key.len > 0x7fffffff) return dng_tls_msg(msg, "không đọc được khóa riêng (PEM, không mật khẩu)");
@@ -3974,6 +4195,7 @@ static int64_t dng_tls_flush(int64_t fd, dng_str* msg) {
     return 0; /* OpenSSL keeps no queue of its own beyond the retried SSL_write */
 }
 static void dng_tls_close(int64_t fd) {
+    dng_exec_only();
     dng_tls* t = dng_tls_find(fd);
     if (t) {
         if (!t->hs) { dng_tlsa.err_clear(); dng_tlsa.shutdown(t->ssl); } /* best-effort close_notify, never blocks */
@@ -4328,6 +4550,7 @@ static SECURITY_STATUS dng_tls_cred(bool server, PCCERT_CONTEXT cert, CredHandle
 static CredHandle* dng_tls_cfgs;
 static int64_t dng_tls_ncfg;
 static int64_t dng_tls_config(dng_str cert, dng_str key, int64_t* id, dng_str* msg) {
+    dng_exec_only();
     if (!dng_tls_load()) return dng_tls_msg(msg, "không nạp được secur32/crypt32 (Schannel)");
     HMODULE nc = LoadLibraryExA("ncrypt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!nc) return dng_tls_msg(msg, "không nạp được ncrypt.dll");
@@ -4525,6 +4748,7 @@ static int64_t dng_tls_flush(int64_t fd, dng_str* msg) {
     return dng_tls_flush_out(t, msg);
 }
 static void dng_tls_close(int64_t fd) {
+    dng_exec_only();
     dng_tls* t = dng_tls_find(fd);
     if (t) {
         while (t->out_off < t->out_len) { /* best effort: whatever is still queued goes out first */
