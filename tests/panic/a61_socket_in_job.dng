@@ -1,4 +1,5 @@
 # expect-panic: socket từ trong thread
+# native-only: JS chạy `task.blocking` tại chỗ, không có thread
 import std.net
 import std.task
 
