@@ -195,6 +195,18 @@ fn start_server(ca: &Ca) -> Server {
 }
 
 fn start_server_for(ca: &Ca, name: &str) -> Server {
+    start_server_checking(
+        ca,
+        name,
+        rustls::server::WebPkiClientVerifier::no_client_auth(),
+    )
+}
+
+fn start_server_checking(
+    ca: &Ca,
+    name: &str,
+    clients: Arc<dyn rustls::server::danger::ClientCertVerifier>,
+) -> Server {
     let mut p = CertificateParams::new(vec![name.to_string()]).unwrap();
     p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let key = KeyPair::generate().unwrap();
@@ -204,7 +216,7 @@ fn start_server_for(ca: &Ca, name: &str) -> Server {
     ))
     .with_safe_default_protocol_versions()
     .unwrap()
-    .with_no_client_auth()
+    .with_client_cert_verifier(clients)
     .with_single_cert(
         vec![CertificateDer::from(leaf.der().to_vec())],
         PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
@@ -613,6 +625,163 @@ fn an_ip_address_is_checked_against_the_addresses_in_the_certificate() {
                 "{in_cert} {asked} {release} {backend:?} js={js}: {out}"
             );
         }
+    }
+}
+
+const GREET: &str = r#"
+async fn hello(s: net.TlsStream) -> str:
+    let w = await s.write("chào\n")
+    var got = "từ chối"
+    match await s.read(100):
+        Ok(text) =>
+            if text != "":
+                got = text
+        Err(e) => got = "từ chối"
+    s.close()
+    return got
+
+async fn greet(identity: Option[net.TlsConfig]) -> str:
+    let addr = must(fs.read_text("addr.txt"))
+    let ca = must(fs.read_text("ca.pem"))
+    match identity:
+        None =>
+            match await net.tls_connect_ca(addr, "localhost", ca):
+                Ok(s) => return await hello(s)
+                Err(e) => return "từ chối"
+        Some(id) =>
+            match await net.tls_connect_as(addr, "localhost", ca, id):
+                Ok(s) => return await hello(s)
+                Err(e) => return "từ chối"
+    return "?"
+
+"#;
+
+const AS: &str = r#"
+async fn main():
+    print(await greet(None))
+    for who in ["client", "stranger"]:
+        match net.tls_config(must(fs.read_text(who + ".pem")), must(fs.read_text(who + "_key.pem"))):
+            Err(e) => print(e.text())
+            Ok(id) =>
+                print(await greet(Some(id)))
+                print(await greet(Some(id)))
+"#;
+
+fn write_identity(dir: &Path, who: &str, signer: &Ca, usage: ExtendedKeyUsagePurpose) {
+    let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    p.extended_key_usages = vec![usage];
+    let key = KeyPair::generate().unwrap();
+    let leaf = p.signed_by(&key, &signer.cert, &signer.key).unwrap();
+    std::fs::write(dir.join(format!("{who}.pem")), leaf.pem()).unwrap();
+    std::fs::write(dir.join(format!("{who}_key.pem")), key.serialize_pem()).unwrap();
+}
+
+#[test]
+fn a_client_certificate_is_shown_to_a_server_that_asks() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dg test CA");
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.cert.der().clone()).unwrap();
+    let clients = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        Arc::new(rustls::crypto::ring::default_provider()),
+    )
+    .build()
+    .unwrap();
+    let srv = start_server_checking(&ca, "localhost", clients);
+    let dir = setup("client", &ca.cert.pem(), &srv.addr, "localhost");
+    write_identity(&dir, "client", &ca, ExtendedKeyUsagePurpose::ClientAuth);
+    let other = make_ca("some other CA");
+    write_identity(
+        &dir,
+        "stranger",
+        &other,
+        ExtendedKeyUsagePurpose::ClientAuth,
+    );
+    std::fs::write(dir.join("as.dg"), format!("{COMMON}{GREET}{AS}")).unwrap();
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "as", release, backend, js);
+        assert_eq!(
+            run(&dir, &exe, js),
+            "từ chối\nECHO:chào\nECHO:chào\ntừ chối\ntừ chối\n",
+            "{release} {backend:?} js={js}"
+        );
+    }
+}
+
+const MUTUAL: &str = r#"
+async fn serve(l: net.Listener, cfg: net.TlsConfig, count: int):
+    for i in range(0, count):
+        match await l.accept():
+            Err(e) => print(e.text())
+            Ok(raw) =>
+                match await raw.tls_accept_timeout(cfg, 10000):
+                    Err(e) => print("server: từ chối")
+                    Ok(s) =>
+                        match await s.read(100):
+                            Err(e) => print(e.text())
+                            Ok(line) =>
+                                print("server:", line.trim())
+                                let w = await s.write("ECHO:" + line.trim())
+                        s.close()
+
+async fn main():
+    let cert = must(fs.read_text("server.pem"))
+    let key = must(fs.read_text("server_key.pem"))
+    for bad in ["", "rác"]:
+        match net.tls_config_mutual(cert, key, bad):
+            Ok(c) => print("lẽ ra phải lỗi")
+            Err(e) => print(e.text())
+    match net.tls_config_mutual(cert, key, must(fs.read_text("ca.pem"))):
+        Err(e) => print(e.text())
+        Ok(cfg) =>
+            match net.listen("127.0.0.1:0"):
+                Err(e) => print(e.text())
+                Ok(l) =>
+                    let w = fs.write_text("addr.txt", l.local_addr())
+                    let serving = serve(l, cfg, 5)
+                    print(await greet(None))
+                    for who in ["client", "client", "stranger", "server"]:
+                        match net.tls_config(must(fs.read_text(who + ".pem")), must(fs.read_text(who + "_key.pem"))):
+                            Err(e) => print(e.text())
+                            Ok(id) => print(await greet(Some(id)))
+                    await serving
+"#;
+
+#[test]
+fn a_server_can_insist_on_client_certificates() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dg test CA");
+    let dir = setup("mutual", &ca.cert.pem(), "", "localhost");
+    write_identity(&dir, "server", &ca, ExtendedKeyUsagePurpose::ServerAuth);
+    write_identity(&dir, "client", &ca, ExtendedKeyUsagePurpose::ClientAuth);
+    let other = make_ca("some other CA");
+    write_identity(
+        &dir,
+        "stranger",
+        &other,
+        ExtendedKeyUsagePurpose::ClientAuth,
+    );
+    std::fs::write(dir.join("mutual.dg"), format!("{COMMON}{GREET}{MUTUAL}")).unwrap();
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "mutual", release, backend, js);
+        let out = run(&dir, &exe, js);
+        let mut lines: Vec<&str> = out.lines().collect();
+        lines.sort_unstable();
+        let mut want = [
+            ["ECHO:chào"; 2].as_slice(),
+            &["server: chào"; 2],
+            &["server: từ chối"; 3],
+            &["từ chối"; 3],
+            &["lỗi TLS: không đọc được chứng chỉ CA của máy khách (PEM)"; 2],
+        ]
+        .concat();
+        want.sort_unstable();
+        assert_eq!(lines, want, "{release} {backend:?} js={js}");
     }
 }
 

@@ -95,10 +95,10 @@ fn abort_raw(fd: int)
 fn close_raw(fd: int)
 
 @extern("dg_tls_start")
-fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, msg: inout str) -> int   # 0 ok, 6 TLS error
+fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, identity: int, msg: inout str) -> int   # 0 ok, 6 TLS error
 
 @extern("dg_tls_config")
-fn tls_config_raw(cert: str, key: str, id: inout int, msg: inout str) -> int
+fn tls_config_raw(cert: str, key: str, client_ca: str, id: inout int, msg: inout str) -> int
 
 @extern("dg_tls_accept")
 fn tls_accept_raw(fd: int, config: int, msg: inout str) -> int
@@ -388,16 +388,27 @@ async fn tls_finish(fd: int, at: int) -> Result[TlsStream, Error]:
             return Err(TimedOut)
     return Err(Closed)
 
-## Chứng chỉ và khóa riêng của máy chủ TLS; dùng chung cho mọi kết nối, sống tới hết chương trình.
+## Chứng chỉ và khóa riêng của máy chủ TLS, hoặc của máy khách với `tls_connect_as`; dùng chung cho mọi kết nối, sống tới hết chương trình.
 struct TlsConfig:
     id: int
 
 ## Nạp chuỗi chứng chỉ PEM (chứng chỉ máy chủ đứng đầu) và khóa riêng PEM dạng PKCS#8 (`BEGIN PRIVATE KEY`), không mật khẩu.
 ## Windows chỉ gửi kèm chứng chỉ trung gian khi nó có trong kho chứng chỉ của hệ điều hành.
 fn tls_config(cert_pem: str, key_pem: str) -> Result[TlsConfig, Error]:
+    return tls_config_load(cert_pem, key_pem, "")
+
+## Như `tls_config`, và máy chủ chỉ nhận máy khách trình chứng chỉ do một CA trong chuỗi PEM `client_ca_pem` cấp; thiếu hoặc sai thì
+## bắt tay thất bại, chưa đọc byte dữ liệu nào.
+fn tls_config_mutual(cert_pem: str, key_pem: str, client_ca_pem: str) -> Result[TlsConfig, Error]:
+    if client_ca_pem == "":
+        return Err(Tls("không đọc được chứng chỉ CA của máy khách (PEM)"))
+    return tls_config_load(cert_pem, key_pem, client_ca_pem)
+
+## @internal
+fn tls_config_load(cert_pem: str, key_pem: str, client_ca_pem: str) -> Result[TlsConfig, Error]:
     var id = -1
     var msg = ""
-    let r = tls_config_raw(cert_pem, key_pem, id, msg)
+    let r = tls_config_raw(cert_pem, key_pem, client_ca_pem, id, msg)
     if r != 0:
         return Err(to_error(r, msg))
     return Ok(TlsConfig(id=id))
@@ -412,13 +423,13 @@ async fn tls_accept_fd(fd: int, config: int, at: int) -> Result[TlsStream, Error
     return await tls_finish(fd, at)
 
 ## @internal
-async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int, at: int) -> Result[TlsStream, Error]:
+async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int, identity: int, at: int) -> Result[TlsStream, Error]:
     match await connect_addr(addr, at):
         Err(e) =>
             return Err(e)
         Ok(s) =>
             var msg = ""
-            let r = tls_start_raw(s.fd, server_name, ca_pem, use_ca, msg)
+            let r = tls_start_raw(s.fd, server_name, ca_pem, use_ca, identity, msg)
             if r != 0:
                 tls_close_raw(s.fd)
                 return Err(to_error(r, msg))
@@ -428,15 +439,20 @@ async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int,
 ## Kết nối TCP tới `addr` rồi bắt tay TLS với SNI `server_name`. Chứng chỉ máy chủ phải thuộc chuỗi tin cậy của hệ
 ## điều hành VÀ khớp `server_name`, nếu không trả `Err(Tls(..))` và chưa gửi byte dữ liệu nào.
 fn tls_connect(addr: str, server_name: str) -> task.Task[Result[TlsStream, Error]]:
-    return tls_connect_addr(addr, server_name, "", 0, never())
+    return tls_connect_addr(addr, server_name, "", 0, -1, never())
 
 ## Như `tls_connect` nhưng phân giải tên, kết nối và bắt tay phải xong trong `ms` mili giây.
 fn tls_connect_timeout(addr: str, server_name: str, ms: int) -> task.Task[Result[TlsStream, Error]]:
-    return tls_connect_addr(addr, server_name, "", 0, deadline(ms))
+    return tls_connect_addr(addr, server_name, "", 0, -1, deadline(ms))
 
 ## Như `tls_connect` nhưng chỉ tin các chứng chỉ CA trong chuỗi PEM `ca_pem` (thay cho kho của hệ điều hành); vẫn kiểm tra tên.
 fn tls_connect_ca(addr: str, server_name: str, ca_pem: str) -> task.Task[Result[TlsStream, Error]]:
-    return tls_connect_addr(addr, server_name, ca_pem, 1, never())
+    return tls_connect_addr(addr, server_name, ca_pem, 1, -1, never())
+
+## Như `tls_connect_ca`, và trình `identity` (nạp bằng `tls_config`) khi máy chủ đòi chứng chỉ máy khách. `ca_pem` rỗng thì tin kho của
+## hệ điều hành. Với TLS 1.3, máy chủ từ chối chứng chỉ thì lỗi hiện ở lần đọc đầu tiên, không phải lúc kết nối.
+fn tls_connect_as(addr: str, server_name: str, ca_pem: str, identity: TlsConfig) -> task.Task[Result[TlsStream, Error]]:
+    return tls_connect_addr(addr, server_name, ca_pem, 1 if ca_pem != "" else 0, identity.id, never())
 
 ## @internal
 async fn tls_read_fd(fd: int, max: int, at: int) -> Result[str, Error]:

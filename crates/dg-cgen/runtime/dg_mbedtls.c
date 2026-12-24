@@ -11,7 +11,7 @@
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 
-typedef struct { mbedtls_ssl_config conf; mbedtls_x509_crt cert; mbedtls_pk_context key; } dgm_server_config;
+typedef struct { mbedtls_ssl_config conf; mbedtls_x509_crt cert, clients; mbedtls_pk_context key; } dgm_identity;
 typedef struct { mbedtls_ssl_context ssl; mbedtls_ssl_config conf; mbedtls_x509_crt ca; int fd, failed; } dgm_conn;
 
 static mbedtls_x509_crt dgm_roots;
@@ -121,7 +121,7 @@ static dgm_conn* dgm_new(int fd) {
     return c;
 }
 
-void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, const char** why) {
+void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, void* own, const char** why) {
     *why = "không khởi tạo được bộ mã hóa TLS";
     if (!dgm_ready()) return NULL;
     dgm_conn* c = dgm_new(fd);
@@ -131,19 +131,22 @@ void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, const 
     else if (dgm_defaults(&c->conf, MBEDTLS_SSL_IS_CLIENT)) {
         mbedtls_ssl_conf_authmode(&c->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
         mbedtls_ssl_conf_ca_chain(&c->conf, ca ? &c->ca : &dgm_roots, NULL);
-        if (mbedtls_ssl_set_hostname(&c->ssl, host) == 0 && mbedtls_ssl_setup(&c->ssl, &c->conf) == 0) return c;
+        dgm_identity* mine = (dgm_identity*)own;
+        if (mine && mbedtls_ssl_conf_own_cert(&c->conf, &mine->cert, &mine->key) != 0) *why = "không dùng được chứng chỉ máy khách";
+        else if (mbedtls_ssl_set_hostname(&c->ssl, host) == 0 && mbedtls_ssl_setup(&c->ssl, &c->conf) == 0) return c;
     }
     dgm_free(c);
     return NULL;
 }
 
-void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char** why) {
+void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char* clients, size_t clients_len, const char** why) {
     *why = "không khởi tạo được bộ mã hóa TLS";
     if (!dgm_ready()) return NULL;
-    dgm_server_config* s = (dgm_server_config*)calloc(1, sizeof *s);
+    dgm_identity* s = (dgm_identity*)calloc(1, sizeof *s);
     if (!s) return NULL;
     mbedtls_ssl_config_init(&s->conf);
     mbedtls_x509_crt_init(&s->cert);
+    mbedtls_x509_crt_init(&s->clients);
     mbedtls_pk_init(&s->key);
     char* pem = dgm_text(key, key_len);
     int certs = dgm_parse(&s->cert, cert, cert_len);
@@ -153,9 +156,17 @@ void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_
     if (certs != 1) *why = "không đọc được chứng chỉ máy chủ (PEM)";
     else if (!keyed) *why = "không đọc được khóa riêng (PEM, không mật khẩu)";
     else if (mbedtls_pk_check_pair(&s->cert.pk, &s->key, mbedtls_psa_get_random, MBEDTLS_PSA_RANDOM_STATE) != 0) *why = "khóa riêng không khớp chứng chỉ";
-    else if (dgm_defaults(&s->conf, MBEDTLS_SSL_IS_SERVER) && mbedtls_ssl_conf_own_cert(&s->conf, &s->cert, &s->key) == 0) return s;
+    else if (clients_len && dgm_parse(&s->clients, clients, clients_len) != 1) *why = "không đọc được chứng chỉ CA của máy khách (PEM)";
+    else if (dgm_defaults(&s->conf, MBEDTLS_SSL_IS_SERVER) && mbedtls_ssl_conf_own_cert(&s->conf, &s->cert, &s->key) == 0) {
+        if (clients_len) {
+            mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+            mbedtls_ssl_conf_ca_chain(&s->conf, &s->clients, NULL);
+        }
+        return s;
+    }
     mbedtls_ssl_config_free(&s->conf);
     mbedtls_x509_crt_free(&s->cert);
+    mbedtls_x509_crt_free(&s->clients);
     mbedtls_pk_free(&s->key);
     free(s);
     return NULL;
@@ -163,7 +174,7 @@ void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_
 
 void* dgm_server(void* config, int fd) {
     dgm_conn* c = dgm_new(fd);
-    if (c && mbedtls_ssl_setup(&c->ssl, &((dgm_server_config*)config)->conf) == 0) return c;
+    if (c && mbedtls_ssl_setup(&c->ssl, &((dgm_identity*)config)->conf) == 0) return c;
     if (c) dgm_free(c);
     return NULL;
 }

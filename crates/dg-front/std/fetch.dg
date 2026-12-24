@@ -176,7 +176,7 @@ async fn open(u: Url, ca_pem: str, at: int) -> Result[ws.Wire, Error]:
             Ok(s) => return Ok(ws.Wire.Tcp(s))
             Err(e) => return Err(Net(e))
     let use_ca = 0 if ca_pem == "" else 1
-    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, net.deadline(left(at))):
+    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, -1, net.deadline(left(at))):
         Ok(s) => return Ok(ws.Wire.Tls(s))
         Err(e) => return Err(Net(e))
 

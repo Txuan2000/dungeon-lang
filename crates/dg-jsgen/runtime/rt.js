@@ -1289,7 +1289,7 @@ function tls_fail(e, msg) {
   msg.o[msg.k] = String((e && e.message) || e);
   return 6n;
 }
-function net_tls(fd, msg, make, ready) {
+function net_tls(fd, msg, make, ready, mutual) {
   const o = NET.h.get(Number(fd));
   if (!o || o.kind !== "s" || o.closed) { msg.o[msg.k] = "luồng TLS đã đóng"; return 6n; }
   if (o.tls) { msg.o[msg.k] = "kết nối này đã dùng TLS"; return 6n; }
@@ -1307,23 +1307,31 @@ function net_tls(fd, msg, make, ready) {
   const n = net_stream(t, true);
   n.tls = true;
   t.removeAllListeners("connect"); // only `ready` ends the handshake
-  t.on(ready, () => { n.connecting = false; net_poke(n); });
+  t.on(ready, () => {
+    const bad = mutual && t.ssl.verifyError();
+    if (bad) { n.err = bad; t.destroy(); }
+    n.connecting = false;
+    net_poke(n);
+  });
   NET.h.set(Number(fd), n);
   return 0n;
 }
-function x_dg_tls_start(fd, name, ca, use_ca, msg) {
+function x_dg_tls_start(fd, name, ca, use_ca, own, msg) {
   const opts = { servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
   if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  if (own >= 0n) Object.assign(opts, NET.cfgs[Number(own)].pem);
   return net_tls(fd, msg, (socket) => require("tls").connect({ ...opts, socket }), "secureConnect");
 }
-function x_dg_tls_config(cert, key, id, msg) {
+function x_dg_tls_config(cert, key, clients, id, msg) {
   try {
     const c = require("crypto");
     const x = new c.X509Certificate(cert);
     let k;
     try { k = c.createPrivateKey(key); } catch { msg.o[msg.k] = "không đọc được khóa riêng (PEM, không mật khẩu)"; return 6n; }
     if (!x.checkPrivateKey(k)) { msg.o[msg.k] = "khóa riêng không khớp chứng chỉ"; return 6n; }
-    NET.cfgs.push(require("tls").createSecureContext({ cert, key, minVersion: "TLSv1.2" }));
+    const mutual = clients !== "";
+    if (mutual) try { new c.X509Certificate(clients); } catch { msg.o[msg.k] = "không đọc được chứng chỉ CA của máy khách (PEM)"; return 6n; }
+    NET.cfgs.push({ mutual, pem: { cert, key }, secureContext: require("tls").createSecureContext({ cert, key, minVersion: "TLSv1.2", ...(mutual && { ca: clients, sessionIdContext: "dg" }) }) });
     id.o[id.k] = BigInt(NET.cfgs.length - 1);
     return 0n;
   } catch (e) {
@@ -1332,9 +1340,9 @@ function x_dg_tls_config(cert, key, id, msg) {
   }
 }
 function x_dg_tls_accept(fd, id, msg) {
-  const secureContext = NET.cfgs[Number(id)];
-  if (!secureContext) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
-  return net_tls(fd, msg, (raw) => new (require("tls").TLSSocket)(raw, { isServer: true, secureContext }), "secure");
+  const own = NET.cfgs[Number(id)];
+  if (!own) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
+  return net_tls(fd, msg, (raw) => new (require("tls").TLSSocket)(raw, { isServer: true, secureContext: own.secureContext, requestCert: own.mutual, rejectUnauthorized: own.mutual }), "secure", own.mutual);
 }
 function x_dg_tls_handshake(fd, msg) {
   const o = NET.h.get(Number(fd));

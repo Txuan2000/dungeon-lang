@@ -4,8 +4,8 @@ set -euo pipefail
 [ "$(uname -s)" = Linux ] || { echo "SKIPPED: ASan needs Linux"; exit 0; }
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 dg="$(realpath "$1")"
-programs="${CARGO_TARGET_DIR:-$repo_root/target}/tmp/net_tls_server"
-[ -f "$programs/cert.pem" ] || { echo "run first: cargo test -p dg --test net_tls server_side" >&2; exit 1; }
+built="${CARGO_TARGET_DIR:-$repo_root/target}/tmp"
+[ -f "$built/net_tls_server/cert.pem" ] && [ -f "$built/net_tls_mutual/ca.pem" ] || { echo "run first: cargo test -p dg --test net_tls -- server_side a_server_can" >&2; exit 1; }
 header="$(find "$HOME/.dg/cache/src" -path '*/include/mbedtls/ssl.h' | head -1)"
 library="${header%/include/mbedtls/ssl.h}"
 runtime="$repo_root/crates/dg-cgen/runtime"
@@ -21,7 +21,9 @@ for source in "$library"/library/*.c "$runtime/dg_mbedtls.c"; do
     gcc "${flags[@]}" "${config[@]}" -c "$source" -o "$object" &
 done
 wait
-for program in srv web wss; do
+for path in server/srv server/web server/wss mutual/mutual; do
+    programs="$built/net_tls_$(dirname "$path")"
+    program="$(basename "$path")"
     "$dg" emit-c "$programs/$program.dg" >"$work/$program.c"
     for library_name in mbedtls openssl; do
         exe="$work/$program-$library_name"

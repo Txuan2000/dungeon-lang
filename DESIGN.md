@@ -1313,7 +1313,13 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   nằm trong kho khóa, nên khóa được nhập với tên ngẫu nhiên và **xóa ngay sau khi lấy credential** (Schannel giữ khóa của nó); tiến
   trình chết đúng giữa hai bước đó có thể để lại một khóa trong hồ sơ người dùng. Windows chỉ gửi chứng chỉ trung gian có sẵn trong
   kho của hệ điều hành; OpenSSL và Node gửi đủ chuỗi trong PEM.
-- Chưa có: chứng chỉ máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi.
+- **Chứng chỉ máy khách**: `net.tls_connect_as(addr, name, ca_pem, identity)` dùng lại `TlsConfig` của `tls_config` làm danh tính. OpenSSL chép chứng chỉ, khóa và
+  chuỗi sang `SSL_CTX` của kết nối (tự giữ tham chiếu); mbedTLS trỏ vào cấu hình (sống tới hết chương trình); Schannel giữ thêm một credential chiều đi, lấy
+  cùng lúc với chiều đến trước khi khóa bị xóa khỏi kho. Ngoài `unsafe:` không có đường gây UB: code Dungeon chỉ giữ số thứ tự, runtime kiểm phạm vi.
+- **Máy chủ đòi chứng chỉ máy khách**: `net.tls_config_mutual(cert, key, client_ca_pem)`. Chỉ tin CA được đưa vào (không bao giờ dùng kho hệ điều hành cho máy
+  khách), đòi mục đích `clientAuth`, thiếu hoặc sai thì bắt tay thất bại. CA rỗng hoặc hỏng là `Err`, không lặng lẽ thành máy chủ không kiểm. Schannel để
+  `dg_tls_verify` tự kiểm chuỗi (cùng hàm với máy khách) và tắt việc ánh xạ chứng chỉ sang tài khoản Windows; Node kiểm `verifyError()` ở sự kiện `secure`.
+- Chưa có: đọc tên trong chứng chỉ của máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
