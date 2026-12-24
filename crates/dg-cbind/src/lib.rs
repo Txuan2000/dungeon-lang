@@ -684,10 +684,80 @@ impl Gen<'_> {
         }
         let mut args = Vec::new();
         for (f, t) in &s.fields {
-            args.push(format!("{f}={}", field_literal(t, vals.get(f.as_str())?)?));
+            args.push(format!(
+                "{f}={}",
+                self.field_value(t, vals.get(f.as_str())?)?
+            ));
         }
         Some((name.clone(), format!("{name}({})", args.join(", "))))
     }
+
+    fn field_value(&self, ty: &str, v: &str) -> Option<String> {
+        if !self.structs.iter().any(|s| s.name == ty) {
+            return field_literal(ty, v);
+        }
+        let (zig_ty, body) = v.split_once('{')?;
+        let (name, text) = self.struct_literal(&format!("{zig_ty}, .{{{body}"))?;
+        (name == ty).then_some(text)
+    }
+}
+
+const TYPED: &str = "dg_const_";
+
+pub fn brace_macros(zig: &str, only: Option<&HashSet<String>>) -> Vec<String> {
+    zig.lines()
+        .filter(|l| l.ends_with("unexpected token '{'\");"))
+        .filter_map(|l| {
+            l.strip_prefix("pub const ")?
+                .split_once(" = @compileError(")
+        })
+        .map(|(name, _)| name.to_string())
+        .filter(|name| is_ident(name) && only.is_none_or(|o| o.contains(name)))
+        .collect()
+}
+
+pub fn typed_declaration(name: &str) -> String {
+    format!("static const __typeof__({name}) {TYPED}{name} = {name};\n")
+}
+
+pub fn fill_brace_macros(zig: &str, typed: &str) -> String {
+    let mut values = HashMap::new();
+    for stmt in statements(typed) {
+        if let Some((name, value)) = typed_value(&stmt) {
+            values.insert(name, value);
+        }
+    }
+    let mut out = String::new();
+    for line in zig.lines() {
+        let name = line
+            .strip_prefix("pub const ")
+            .and_then(|l| l.split_once(" = @compileError("))
+            .map(|(name, _)| name);
+        match name.and_then(|n| values.get(n)) {
+            Some(value) => out.push_str(value),
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn typed_value(stmt: &str) -> Option<(String, String)> {
+    let (name, rest) = stmt
+        .strip_prefix("pub const ")?
+        .strip_prefix(TYPED)?
+        .split_once(": @TypeOf")?;
+    let rhs = rest[matching_close(rest)? + 1..].trim().strip_prefix('=')?;
+    let rhs = rhs.trim().trim_end_matches(';').trim();
+    let (ty, body) = rhs
+        .strip_prefix("@as(")?
+        .strip_suffix(')')?
+        .split_once(',')?;
+    let body = &body[body.find('{')?..];
+    Some((
+        name.to_string(),
+        format!("pub const {name} = @import(\"std\").mem.zeroInit({ty}, .{body});"),
+    ))
 }
 
 fn add_idents(set: &mut HashSet<String>, text: &str) {
@@ -768,6 +838,10 @@ fn coerce(ty: &str, lit: String, is_float: bool) -> Option<String> {
 /// Integers come out in decimal.
 fn scalar(s: &str) -> Option<(Option<&str>, String, bool)> {
     let s = s.trim();
+    if let Some(whole) = s.strip_prefix("@floatFromInt(") {
+        let (_, lit, _) = scalar(whole.strip_suffix(')')?)?;
+        return Some((None, format!("{lit}.0"), true));
+    }
     let (neg, s) = match s.strip_prefix('-') {
         Some(r) => ("-", r.trim()),
         None => ("", s),

@@ -1144,8 +1144,9 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `unhandledRejection` (cũng thoát 101).
 - Backtrace trong task: là hàm async đang panic + (khi chạy lần đầu) chuỗi gọi đồng bộ; sau một lần `await` task được
   executor gọi lại, nên thay chuỗi gọi là chuỗi đang đợi nó: `đợi bởi g (file:dòng của await)` (`dg_bt_waiters`, qua kênh kết quả hoặc nhóm).
-  Thread và `task.blocking` nối thêm stack của nơi tạo: `tạo từ f (..)` (chép lúc tạo, chỉ bản debug). JS: hàm async không có frame backtrace (vị trí
-  `tại file:dòng:cột` vẫn có).
+  Thread và `task.blocking` nối thêm stack của nơi tạo: `tạo từ f (..)` (chép lúc tạo, chỉ bản debug). JS in cùng chuỗi:
+  mỗi lời gọi async mang một bản ghi `{tên, dòng await, ai đợi}` (`bt_task`, `bt_wait`, `bt_back`). Callback do C gọi lấy dòng của lời gọi C từ
+  frame đã gọi (`c_call`, `DG_BT_CALLBACK`). Không có gì mới chạm tới bộ nhớ của chương trình: chỉ con trỏ tới chuỗi tĩnh, S1 không đổi.
 
 ### IR (hợp đồng) và `dg_ir::asynclower`
 - Một future là `Receiver[T]` (kết quả `()` đi qua `Receiver[u8]` mang số 0). Hàm async: câu lệnh **đầu tiên** là

@@ -36,6 +36,27 @@ function bt_in(name) {
   BTS[BT_N++ & 63] = btSite;
   btSite = "";
 }
+let btTask = null;
+function bt_task(name, run) {
+  const T = { name, at: "", by: null }, n = BT_N;
+  bt_in(name);
+  const p = run(T);
+  BT_N = n;
+  p.T = T;
+  return p;
+}
+function bt_wait(T, p, loc) {
+  T.at = loc;
+  if (p && p.T) p.T.by = T;
+  return p;
+}
+function bt_back(T, v) {
+  btTask = T;
+  BT_N = 0;
+  btSite = "";
+  bt_in(T.name);
+  return v;
+}
 const bt_loc = (loc) => (loc ? " (" + loc.replace(/:[0-9]+$/, "") + ")" : "");
 // a run of identical frames (recursion) is one line plus a repeat count; only the last 64 frames are kept
 function bt_text(L) {
@@ -54,7 +75,9 @@ function bt_text(L) {
     used += j - k + 1;
     j = k - 1;
   }
-  return d > used ? s + "  … " + (d - used) + " khung nữa\n" : s;
+  if (d > used) s += "  … " + (d - used) + " khung nữa\n";
+  for (let t = btTask && btTask.by; t && lines < 20; t = t.by, lines++) if (t.name) s += "  đợi bởi " + t.name + bt_loc(t.at) + "\n";
+  return s;
 }
 function panic(msg, L = curLoc) {
   flush();
@@ -993,13 +1016,18 @@ function task_sleep(ms) {
 }
 function group_add(g, p) {
   g.ps.push(p);
+  if (p && p.T) p.T.by = g.T;
   return p;
 }
-async function task_group(body) {
-  const g = { ps: [] };
-  const r = body(g);
-  await Promise.all(g.ps);
-  return r;
+function task_group(body) {
+  const g = { ps: [], T: { name: "", at: "", by: null } };
+  const p = (async () => {
+    const r = body(g);
+    await Promise.all(g.ps);
+    return r;
+  })();
+  p.T = g.T;
+  return p;
 }
 
 // ---------------------------------------------------------------- std.net (TCP over Node, 5.5)

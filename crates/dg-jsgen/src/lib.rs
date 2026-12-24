@@ -246,8 +246,6 @@ struct Gen<'a> {
     /// JS expression for the location of the statement being emitted (compile-time `SetLoc` marker): passed as
     /// the last argument of every op that can panic, so nothing is stored at run time.
     loc: String,
-    /// Emitting an `async` function (JS `async function`; no backtrace frames: other tasks run
-    /// between its awaits).
     in_async: bool,
 }
 
@@ -567,15 +565,17 @@ impl<'a> Gen<'a> {
         }
         ps.extend(f.params.iter().map(|l| format!("l{l}")));
         self.in_async = dg_ir::validate::async_out(f).is_some();
-        let _ = writeln!(
-            o,
-            "{}function f{id}({}) {{ // {}",
-            if self.in_async { "async " } else { "" },
-            ps.join(", "),
-            f.name.replace('\n', " ")
-        );
-        if !self.in_async {
-            let _ = writeln!(o, "  bt_in({});", js_str(&f.name));
+        let (list, title) = (ps.join(", "), f.name.replace('\n', " "));
+        let name = js_str(&f.name);
+        if self.in_async {
+            let all = [&["task".to_string()][..], &ps].concat().join(", ");
+            let _ = writeln!(
+                o,
+                "function f{id}({list}) {{ return bt_task({name}, (task) => run{id}({all})); }}"
+            );
+            let _ = writeln!(o, "async function run{id}({all}) {{ // {title}");
+        } else {
+            let _ = writeln!(o, "function f{id}({list}) {{ // {title}\n  bt_in({name});");
         }
         for &l in &f.params {
             if self.boxed.contains(&l) {
@@ -1274,8 +1274,15 @@ impl<'a> Gen<'a> {
                 "null".into()
             }
             AsyncFn => String::new(),
-            Await => format!("(await {})", v(self, 0)),
-            TaskGroup => format!("(await task_group({}))", v(self, 0)),
+            Await => {
+                let loc = self.loc.clone();
+                format!("bt_back(task, await bt_wait(task, {}, {loc}))", v(self, 0))
+            }
+            TaskGroup => {
+                let loc = self.loc.clone();
+                let group = format!("task_group({})", v(self, 0));
+                format!("bt_back(task, await bt_wait(task, {group}, {loc}))")
+            }
             GroupSpawn => format!("group_add({}, {})", v(self, 0), v(self, 1)),
             Sleep => format!("task_sleep({})", v(self, 0)),
             Cancelled => "ABORT".to_string(),

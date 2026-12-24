@@ -28,3 +28,7 @@ fn main():
     print(scaled.y)
     print(vec.VEC2_ZERO)
     print(greeting())
+    let grid = vec.GRID_START
+    print(grid.cells[0][0], grid.cells[1][1], grid.size[2])
+    let box = vec.BOX_START
+    print(box.id, box.corner.x, box.corner.y)

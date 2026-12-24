@@ -180,13 +180,13 @@ fn awaiting_tasks_are_listed_after_a_resume() {
         "bt_await",
         "import std.task\n\nasync fn inner(n: int) -> int:\n    await task.sleep_ms(1)\n    return 10 / n\n\nasync fn middle(n: int) -> int:\n    return await inner(n)\n\nasync fn main():\n    print(await middle(0))\n",
         "panic: chia cho 0\n  tại bt_await.dg:5:12\n  trong inner (bt_await.dg:5)\n  đợi bởi middle (bt_await.dg:8)\n  đợi bởi main (bt_await.dg:11)\n",
-        false,
+        true,
     );
     check(
         "bt_group",
         "import std.task\n\nasync fn child(n: int):\n    await task.sleep_ms(2)\n    print(10 / n)\n\nasync fn run():\n    await task.group(fn(g):\n        g.spawn(child(0))\n    )\n\nasync fn main():\n    await run()\n",
         "panic: chia cho 0\n  tại bt_group.dg:5:11\n  trong child (bt_group.dg:5)\n  đợi bởi run (bt_group.dg:8)\n  đợi bởi main (bt_group.dg:13)\n",
-        false,
+        true,
     );
 }
 
@@ -195,7 +195,27 @@ fn blocking_work_lists_the_task_that_started_it() {
     check(
         "bt_blocking",
         "import std.task\n\nasync fn main():\n    let zero = 0\n    print(await task.blocking(fn(): 10 / zero))\n",
-        "panic: chia cho 0\n  tại bt_blocking.dg:5:37\n  trong main.lambda0 (bt_blocking.dg:5)\n  gọi từ task.blocking[int].lambda0 (<std>/task.dg:10)\n  tạo từ task.blocking[int] (<std>/task.dg:10)\n  gọi từ task.blocking[int]\n  gọi từ main (bt_blocking.dg:5)\n  gọi từ main\n  … lặp lại thêm 1 lần\n",
+        "panic: chia cho 0\n  tại bt_blocking.dg:5:37\n  trong main.lambda0 (bt_blocking.dg:5)\n  gọi từ task.blocking[int].lambda0 (<std>/task.dg:10)\n  tạo từ task.blocking[int] (<std>/task.dg:10)\n  gọi từ main (bt_blocking.dg:5)\n",
+        false,
+    );
+}
+
+#[test]
+fn a_task_that_fails_before_its_first_wait_shows_each_caller_once() {
+    check(
+        "bt_eager",
+        "import std.task\n\nasync fn early(n: int) -> int:\n    let r = 10 / n\n    await task.sleep_ms(1)\n    return r\n\nasync fn outer(n: int) -> int:\n    await task.sleep_ms(1)\n    let t = early(n)\n    return await t\n\nasync fn main():\n    print(await outer(0))\n",
+        "panic: chia cho 0\n  tại bt_eager.dg:4:13\n  trong early (bt_eager.dg:4)\n  gọi từ outer (bt_eager.dg:10)\n  đợi bởi main (bt_eager.dg:14)\n",
+        true,
+    );
+}
+
+#[test]
+fn a_callback_from_c_shows_where_c_was_called() {
+    check(
+        "bt_callback",
+        "import c \"stdlib.h\"\n\nfn compare(a: ptr[u8], b: ptr[u8]) -> i32:\n    panic(\"stop\")\n\n@safe\nfn sort(xs: inout list[i32]):\n    unsafe:\n        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, compare)\n\nfn main():\n    var xs: list[i32] = [2, 1]\n    sort(xs)\n",
+        "unsafe: 1 khối trong bt_callback.dg\npanic: stop\n  tại bt_callback.dg:4:5\n  trong compare (bt_callback.dg:4)\n  gọi từ sort (bt_callback.dg:9)\n  gọi từ main (bt_callback.dg:13)\n",
         false,
     );
 }

@@ -677,8 +677,10 @@ pub fn translate_c(
     env: &CEnv,
     header: Option<&str>,
     content_key: &str,
+    extra: &str,
 ) -> Result<String, String> {
     let mut h = Sha256::new();
+    h.update(extra);
     h.update(format!(
         "{ZIG_VERSION}\0{}\0{}\0",
         target.triple,
@@ -700,8 +702,13 @@ pub fn translate_c(
     if let Ok(s) = fs::read_to_string(&out_file) {
         return Ok(s);
     }
+    let rejected = dir.join("rejected.txt");
+    if let Ok(why) = fs::read_to_string(&rejected) {
+        return Err(why);
+    }
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
-    let wrapper = header.map_or(String::new(), |hd| format!("#include \"{hd}\"\n"));
+    let include = header.map_or(String::new(), |hd| format!("#include \"{hd}\"\n"));
+    let wrapper = include + extra;
     fs::write(dir.join("wrapper.h"), wrapper)
         .map_err(|e| format!("không ghi được wrapper.h: {e}"))?;
     let marker = cache.join(format!("translate-c-{ZIG_VERSION}.ok"));
@@ -730,10 +737,14 @@ pub fn translate_c(
     }
     let out = run.map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
     if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        if !extra.is_empty() && why.contains("wrapper.h:") {
+            let _ = fs::write(&rejected, why.as_bytes());
+        }
         return Err(format!(
             "không dịch được header C `{}`:\n{}",
             header.unwrap_or("<rỗng>"),
-            String::from_utf8_lossy(&out.stderr).trim_end()
+            why.trim_end()
         ));
     }
     let _ = fs::write(&marker, "");

@@ -1286,8 +1286,34 @@ pub fn binding(
         }
         None => (None, None, String::new()),
     };
-    let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key)?;
-    let baseline = toolchain::translate_c(&zig, target, env, None, "")?;
+    let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key, "")?;
+    let mut macros = dg_cbind::brace_macros(&zig_src, only.as_ref());
+    let mut typed = None;
+    while typed.is_none() && !macros.is_empty() {
+        let extra: String = macros
+            .iter()
+            .map(|m| dg_cbind::typed_declaration(m))
+            .collect();
+        match toolchain::translate_c(&zig, target, env, Some(header), &key, &extra) {
+            Ok(text) => typed = Some(text),
+            Err(why) => {
+                let before = macros.len();
+                let mut line = 1;
+                macros.retain(|_| {
+                    line += 1;
+                    !why.contains(&format!("wrapper.h:{line}:"))
+                });
+                if macros.len() == before {
+                    break;
+                }
+            }
+        }
+    }
+    let zig_src = typed.map_or_else(
+        || zig_src.clone(),
+        |t| dg_cbind::fill_brace_macros(&zig_src, &t),
+    );
+    let baseline = toolchain::translate_c(&zig, target, env, None, "", "")?;
     let opts = dg_cbind::Opts {
         header,
         c_long_bits: if matches!(target.os, "windows" | "wasi") {

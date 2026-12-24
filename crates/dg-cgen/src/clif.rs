@@ -577,9 +577,9 @@ static void dg_run_job_x(dg_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }
 static {ret} dg_ccb{fid}({params}) {{ "
                 );
                 if void {
-                    let _ = writeln!(extra, "if (dg_cabi_depth <= 0) {{ {call} return; }} if (dg_cb_pend) return; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; if (setjmp(jb)) {{ dg_cb_jmp = prev; return; }} dg_cb_jmp = &jb; {call} dg_cb_jmp = prev; }}");
+                    let _ = writeln!(extra, "if (dg_cabi_depth <= 0) {{ {call} return; }} if (dg_cb_pend) return; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; if (setjmp(jb)) {{ dg_cb_jmp = prev; return; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {call} dg_cb_jmp = prev; }}");
                 } else {
-                    let _ = writeln!(extra, "{ret} r; memset(&r, 0, sizeof r); if (dg_cabi_depth <= 0) {{ {call} return r; }} if (dg_cb_pend) return r; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; if (setjmp(jb)) {{ dg_cb_jmp = prev; memset(&r, 0, sizeof r); return r; }} dg_cb_jmp = &jb; {call} dg_cb_jmp = prev; return r; }}");
+                    let _ = writeln!(extra, "{ret} r; memset(&r, 0, sizeof r); if (dg_cabi_depth <= 0) {{ {call} return r; }} if (dg_cb_pend) return r; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; if (setjmp(jb)) {{ dg_cb_jmp = prev; memset(&r, 0, sizeof r); return r; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {call} dg_cb_jmp = prev; return r; }}");
                 }
                 format!("*out = (void*)dg_ccb{fid};")
             }

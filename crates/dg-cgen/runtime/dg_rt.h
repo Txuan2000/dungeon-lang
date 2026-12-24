@@ -107,7 +107,7 @@ static _Thread_local const char* dg_cb_loc;
 #ifdef DG_BT
 #define DG_BT_N 64
 #define DG_BT_MAXLINES 20
-typedef struct { const char* fn; const char* site; } dg_bt_ent;
+typedef struct { const char* fn; const char* site; const char* c_call; } dg_bt_ent;
 static _Thread_local dg_bt_ent dg_bt_stk[DG_BT_N];
 static _Thread_local int64_t dg_bt_n;
 static _Thread_local const char* dg_bt_site_v;
@@ -123,6 +123,7 @@ static inline void dg_bt_push(const char* fn) {
     dg_bt_ent* e = &dg_bt_stk[dg_bt_n & (DG_BT_N - 1)];
     e->fn = fn;
     e->site = dg_bt_site_v;
+    e->c_call = NULL;
     dg_bt_site_v = NULL;
     dg_bt_n++;
 }
@@ -131,6 +132,7 @@ static inline void dg_bt_push(const char* fn) {
 #define DG_BT_SITE(L) dg_bt_site_v = (L),
 #define DG_BT_SAVE() int64_t dg_bt_sv = dg_bt_n
 #define DG_BT_RESTORE() (dg_bt_n = dg_bt_sv)
+#define DG_BT_CALLBACK() (dg_bt_site_v = dg_bt_n > 0 ? dg_bt_stk[(dg_bt_n - 1) & (DG_BT_N - 1)].c_call : NULL)
 static void dg_bt_cat(char* b, size_t cap, size_t* n, const char* s, size_t len) {
     if (*n + len >= cap) len = cap - 1 - *n;
     memcpy(b + *n, s, len);
@@ -190,6 +192,7 @@ static void dg_bt_fmt(char* b, size_t cap, const char* L, const char* top) {
 #define DG_BT_SITE(L)
 #define DG_BT_SAVE()
 #define DG_BT_RESTORE() ((void)0)
+#define DG_BT_CALLBACK() ((void)0)
 #endif
 
 #ifdef DG_THREADS
@@ -263,7 +266,13 @@ static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_
     exit(101);
 }
 static _Noreturn DG_COLD void dg_panic_bytes(const char* msg, int64_t len) { dg_panic_at(dg_loc_p, msg, len); }
-static inline void dg_cabi_in(void) { dg_cabi_depth++; }
+static inline void dg_cabi_in(void) {
+    dg_cabi_depth++;
+#ifdef DG_BT
+    if (dg_bt_n > 0) dg_bt_stk[(dg_bt_n - 1) & (DG_BT_N - 1)].c_call = dg_bt_site_v;
+    dg_bt_site_v = NULL;
+#endif
+}
 static DG_COLD void dg_cb_reraise(void) {
     char buf[sizeof dg_cb_msg];
     int64_t n = dg_cb_len;
@@ -2071,7 +2080,23 @@ static void dg_task_spawn(dg_clo* c, bool (*poll)(dg_clo*)) {
     }
     if (dg_loop_now < 0) dg_loop_now = dg_now_ms();
     t->eager = true;
-    if (dg_task_run(t)) return;
+#ifdef DG_BT
+    dg_bt_ent starter = { NULL, NULL, NULL };
+    int64_t depth = dg_bt_n, base = dg_bt_base;
+    if (depth > 0) {
+        starter = DG_BT_E(depth - 1);
+        dg_bt_n = depth - 1;
+        dg_bt_site_v = starter.site;
+        if (!t->parent) dg_bt_base = depth - 1;
+    }
+#endif
+    bool finished = dg_task_run(t);
+#ifdef DG_BT
+    dg_bt_n = depth;
+    dg_bt_base = base;
+    if (depth > 0) DG_BT_E(depth - 1) = starter;
+#endif
+    if (finished) return;
     t->anext = dg_suspended;
     if (dg_suspended) dg_suspended->aprev = t;
     dg_suspended = t;

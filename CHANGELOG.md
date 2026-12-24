@@ -64,6 +64,8 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- Macro C là struct lồng hoặc có field mảng, ví dụ `#define IDENT ((Mat){ {{1,0},{0,1}} })`, nay dùng được như hằng qua `import c`.
+- Backtrace: đích JS in chuỗi `đợi bởi` của hàm async như bản native; callback do C gọi in dòng của lời gọi C; hàm async lỗi trước lần `await` đầu không còn bị in hai lần.
 - **An toàn bộ nhớ**: `for Some(x) in xs` (mẫu có thể không khớp) đọc dữ liệu của variant không tồn tại; giờ là lỗi biên dịch, dùng `match`.
 - Windows: ghi nhiều dữ liệu qua một socket trong lúc task khác đang đợi đọc chính socket đó có thể treo mãi (TCP, TLS, WebSocket).
 - Hai task cùng `accept` hoặc cùng đợi một chiều của một socket: Linux chạy vòng vô hạn, Windows có thể bỏ sót kết nối.

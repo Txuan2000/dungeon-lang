@@ -337,14 +337,14 @@ fn emit_with(mut g: Gen, module: &str, helper: Option<&[Wrap]>) -> String {
 #ifdef DG_NO_CB_CATCH
 {cname}({args}); }}
 #else
-if (dg_cabi_depth <= 0) {{ {cname}({args}); return; }} if (dg_cb_pend) return; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; dg_frame* pb = dg_cb_base; dg_cb_base = dg_fr_top; DG_BT_SAVE(); if (setjmp(jb)) {{ dg_cb_jmp = prev; dg_cb_base = pb; DG_BT_RESTORE(); return; }} dg_cb_jmp = &jb; {cname}({args}); dg_cb_jmp = prev; dg_cb_base = pb; }}
+if (dg_cabi_depth <= 0) {{ {cname}({args}); return; }} if (dg_cb_pend) return; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; dg_frame* pb = dg_cb_base; dg_cb_base = dg_fr_top; DG_BT_SAVE(); if (setjmp(jb)) {{ dg_cb_jmp = prev; dg_cb_base = pb; DG_BT_RESTORE(); return; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {cname}({args}); dg_cb_jmp = prev; dg_cb_base = pb; }}
 #endif")
             } else {
                 format!("
 #ifdef DG_NO_CB_CATCH
 return {cname}({args}); }}
 #else
-{ret} zero; memset(&zero, 0, sizeof zero); if (dg_cabi_depth <= 0) return {cname}({args}); if (dg_cb_pend) return zero; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; dg_frame* pb = dg_cb_base; dg_cb_base = dg_fr_top; DG_BT_SAVE(); if (setjmp(jb)) {{ dg_cb_jmp = prev; dg_cb_base = pb; DG_BT_RESTORE(); return zero; }} dg_cb_jmp = &jb; {ret} r = {cname}({args}); dg_cb_jmp = prev; dg_cb_base = pb; return r; }}
+{ret} zero; memset(&zero, 0, sizeof zero); if (dg_cabi_depth <= 0) return {cname}({args}); if (dg_cb_pend) return zero; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; dg_frame* pb = dg_cb_base; dg_cb_base = dg_fr_top; DG_BT_SAVE(); if (setjmp(jb)) {{ dg_cb_jmp = prev; dg_cb_base = pb; DG_BT_RESTORE(); return zero; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {ret} r = {cname}({args}); dg_cb_jmp = prev; dg_cb_base = pb; return r; }}
 #endif")
             }
         );
@@ -2238,7 +2238,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 // like `c_call`: a panic in a Dungeon callback reached through this pointer is parked by its
                 // wrapper (it returns zero); `dg_cabi_out` re-raises it here instead of losing it
                 let call = format!("(({ret}(*)({}))({c}))({})", ps.join(", "), a.join(", "));
-                let _ = write!(pre, "dg_cabi_in(); ");
+                let _ = write!(pre, "{}dg_cabi_in(); ", self.bt_site());
                 if matches!(*rt, Ty::Unit | Ty::Never) {
                     let _ = write!(pre, "{call}; dg_cabi_out(); ");
                     return "0".into();
@@ -2462,7 +2462,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
             call = format!("(({}){call})", self.cty(&callee.ret));
         }
         // dg_cabi_out re-raises a panic that a C callback hit during the call.
-        let _ = write!(pre, "dg_cabi_in(); ");
+        let _ = write!(pre, "{}dg_cabi_in(); ", self.bt_site());
         if matches!(callee.ret, Ty::Unit | Ty::Never) {
             let _ = write!(pre, "{call}; dg_cabi_out(); {frees}");
             return "0".into();
