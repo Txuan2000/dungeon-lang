@@ -11,6 +11,7 @@
 - `docs/KE-HOACH-LIEN-THONG-RUST-CPP.md` (kế hoạch F13/S9, chưa có code).
 
 ### Sửa
+- An toàn bộ nhớ: closure được lưu lại bắt `thread.JoinHandle` rồi ra khỏi `thread.scope` đọc bộ nhớ đã giải phóng; giờ là lỗi biên dịch.
 - `import c`: nhập hàm `static inline` trong header và macro là biểu thức số nguyên (`|`, `<<`, `~`, ngoặc, macro khác); hằng ngoài phạm vi kiểu, hoặc biểu thức trộn nhiều kiểu số nguyên, bị bỏ qua thay vì làm hỏng build hay nhận giá trị sai.
 - `examples/raylib_game` chạy thật trên Linux (X11); `DNG_DEMO_KEYS` cho kiểm thử phím; `dng add raylib` có bảng Linux.
 - `std.net` TLS client trên Linux glibc và macOS: nạp OpenSSL 1.1+/3 bằng `dlopen` (R-10). Linux musl tĩnh và wasm vẫn trả `Err`; dùng `--target linux-x64-gnu`.

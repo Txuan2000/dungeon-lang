@@ -259,6 +259,7 @@ pub struct Cx<'g> {
     write_target: Option<NodeId>,
     /// lambdas being checked, innermost last
     lambdas: Vec<LamCx>,
+    stored_captures: Vec<(Ty, Span)>,
     /// the next lambda checked is the body of `task.group` (see `LamCx::async_ok`)
     next_lambda_async: bool,
     /// the one expression allowed to name a `fn` value / `thread.Scope` (call argument / `.spawn`)
@@ -354,6 +355,7 @@ fn check_fn_in(
         unsafe_depth: 0,
         write_target: None,
         lambdas: vec![],
+        stored_captures: vec![],
         next_lambda_async: false,
         allow: None,
         sends: vec![],
@@ -3072,6 +3074,8 @@ impl<'g> Cx<'g> {
         if heap {
             // an escaping closure copies its captures: a borrowed `fn` view cannot be copied
             for (v, span) in &lc.captures {
+                self.stored_captures
+                    .push((self.t.vars[*v].ty.clone(), *span));
                 // S1: a `ref struct` or a `-> ref` result is a borrow; the closure may outlive its owner
                 if self.ref_bound.contains(v) || holds_ref(self.g, &self.t.vars[*v].ty, &mut vec![])
                 {
@@ -5301,6 +5305,16 @@ impl<'g> Cx<'g> {
             if !valid_key(&k) && !matches!(k, Ty::Err | Ty::Param(_) | Ty::Var(_) | Ty::Never) {
                 let kn = self.name(&k);
                 self.err(key_error(span, &kn));
+            }
+        }
+        for (t, span) in std::mem::take(&mut self.stored_captures) {
+            let t = self.inf.zonk(&t);
+            if not_send(g, &t, true, &mut vec![]) || holds_group(&t) {
+                let tn = self.name(&t);
+                self.err(
+                    Diag::error(span, format!("closure được lưu lại không bắt được `{tn}`: handle này chỉ sống trong thân `thread.scope`/`task.group`"))
+                        .help("bắt kết quả của `.join()` thay cho handle, hoặc truyền lambda trực tiếp làm đối số"),
+                );
             }
         }
         for (t, span) in std::mem::take(&mut self.prints) {
