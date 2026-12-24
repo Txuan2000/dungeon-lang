@@ -7,7 +7,7 @@ fn io_tag(m: str, p: str) -> str:
     return f"io {good}"
 
 # "ok", "not-found" or "io" (message checks: not-found = the path, io = "path: reason")
-fn tag(r: Result[bool, fs.Error], p: str) -> str:
+fn tag(r: Result[(), fs.Error], p: str) -> str:
     match r:
         Ok(v) => return "ok"
         Err(fs.Error.NotFound(m)) => return f"not-found {m == p}"
@@ -27,7 +27,7 @@ fn rm_tree(p: str):
     if fs.is_dir(p):
         for n in names(p):
             rm_tree(path.join(p, n))
-    fs.remove(p)
+    let _ = fs.remove(p)
 
 fn main():
     let root = f"std_fs_test_thư_mục_{time.unix_ms()}"
@@ -45,7 +45,7 @@ fn main():
     print(tag(fs.append_text(ap, "1"), ap), tag(fs.append_text(ap, "2"), ap), text(ap))
 
     for n in ["b.txt", "a.txt", "Z.txt", "é.txt"]:
-        fs.write_text(path.join(root, n), n)
+        let _ = fs.write_text(path.join(root, n), n)
     print(names(root))
     print(names(deep).len(), tag(fs.write_text(f1, ""), f1))
     let nd = path.join(root, "missing_dir")

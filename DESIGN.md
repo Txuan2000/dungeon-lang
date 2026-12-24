@@ -458,7 +458,7 @@ mượn, `inout str` / `inout list[str]` là ra (list phải rỗng), mã trả 
 | `os.args() -> list[str]` | tham số của chương trình, KHÔNG gồm tên chương trình; `dg run f.dg -- a b` → `["a", "b"]`; Windows: UTF-16 → UTF-8 từ `GetCommandLineW`, Linux: `/proc/self/cmdline` |
 | `os.env(name) -> Option[str]`, `os.name()`, `os.arch()` | `name` ∈ linux/windows/macos/wasi/unknown, `arch` ∈ x86_64/aarch64/riscv64/wasm32/unknown (cùng tập với `when`) |
 | `os.exit(code)` | xả stdout/stderr rồi thoát (C: `exit`; JS: như panic không thông báo, exit code = `code`) |
-| `fs.write_text/append_text(path, s)`, `fs.create_dir_all`, `fs.remove`, `fs.rename` | `Result[bool, fs.Error]` (`Ok(true)`); `remove` = file hoặc thư mục RỖNG; `rename` ghi đè file đích (Windows: xóa đích trước, không nguyên tử) |
+| `fs.write_text/append_text(path, s)`, `fs.create_dir_all`, `fs.remove`, `fs.rename` | `Result[(), fs.Error]`; `remove` = file hoặc thư mục RỖNG; `rename` ghi đè file đích (Windows: xóa đích trước, không nguyên tử) |
 | `fs.list_dir(path) -> Result[list[str], fs.Error]` | tên (không phải đường dẫn) sắp xếp theo byte UTF-8, bỏ `.` và `..` |
 | `fs.exists(path)`, `fs.is_dir(path)` | `bool`, theo symlink, đường dẫn hỏng → `false` |
 | `path.join/parent/file_name/extension/with_extension/is_absolute` | thuần chuỗi, `/` và `\` đều là dấu phân cách; `join` dùng `/` (trừ khi vế trái chỉ có `\`) |
@@ -1197,7 +1197,10 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **UDP**: `net.udp_bind`, `send_to`, `recv_from(max)`; gói dài hơn `max` là `Err`, không cắt âm thầm; gửi tối đa 65507 byte.
 - **S1**: không thao tác mới nào cần `unsafe:`. Số hiệu tra tên và cấu hình TLS là chỉ số bảng có kiểm biên, không phải con trỏ; độ lệch ghi
   được kiểm; `list[u8]` do runtime cấp phát đúng kích thước.
-- Nợ: POSIX ngoài Linux vẫn `poll` (chưa kqueue); socket là số hiệu HĐH trần, dùng sau `close` là lỗi người dùng trên C (số hiệu có thể
+- macOS: kqueue, mỗi chiều đọc/ghi là một bộ lọc `EV_ONESHOT`; dùng chung bảng `dg_slots` với epoll. Đăng ký chờ thất bại thì đánh thức task ngay để lần gọi
+  lại báo lỗi, không treo.
+- Tra cứu tên: tối đa 64 thread (`DG_DNS_THREADS`), yêu cầu sau xếp hàng; yêu cầu đã bị bỏ thì không tra nữa.
+- Nợ: socket là số hiệu HĐH trần, dùng sau `close` là lỗi người dùng trên C (số hiệu có thể
   bị tái dùng; JS báo `Closed`); JS `write` không có backpressure, JS `listen`/UDP chỉ nhận địa chỉ IP và `localhost`; AFD poll
   là giao diện nhân không công bố.
 
@@ -1291,7 +1294,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   chính thread executor giữ đường nhanh (không khóa). `dg_task_wait` đăng ký waiter dưới khóa của kênh; `dg_task_cancel`
   gỡ waiter dưới khóa.
 - **Đánh thức vòng lặp từ bên ngoài**: khi có việc nền hoặc `os.stop_signal()`, `dg_wk_init` tạo đường đánh thức (Windows: gói tin IOCP nếu có
-  socket, không thì một event; POSIX: self-pipe nằm trong epoll/poll). `dg_wake` ghi danh sách và báo hiệu dưới cùng khóa `dg_rmx`, nên không mất
+  socket, không thì một event; POSIX: self-pipe nằm trong epoll/kqueue). `dg_wake` ghi danh sách và báo hiệu dưới cùng khóa `dg_rmx`, nên không mất
   lần đánh thức nào. "Bế tắc" chỉ được kết luận khi không còn việc nền, không ai đợi tín hiệu dừng và danh sách đánh thức từ xa rỗng.
 - **Thứ tự khóa**: khóa kênh rồi tới `dg_rmx`. `dg_wake` chạy khi còn giữ khóa kênh: `dg_task_cancel` gỡ waiter dưới chính khóa đó, nên thread
   không bao giờ xếp hàng một task đã bị giải phóng.

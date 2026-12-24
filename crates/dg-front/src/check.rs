@@ -1258,6 +1258,12 @@ impl<'g> Cx<'g> {
                                     .help("viết `await f(...)` để đợi kết quả, hoặc `g.spawn(f(...))` trong `task.group`"),
                             );
                         }
+                        Ty::Adt(a, _) if a == self.g.result && self.g.modules[self.module].user => {
+                            self.err(
+                                Diag::warning(x.span, "`Result` bị bỏ qua: nếu thao tác lỗi thì chương trình không biết")
+                                    .help("thêm `?`, xử lý bằng `match`, hoặc viết `let _ = ...` khi cố ý bỏ qua"),
+                            );
+                        }
                         _ => {}
                     }
                 }

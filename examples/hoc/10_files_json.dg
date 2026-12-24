@@ -16,7 +16,7 @@ fn main():
         Ok(text) => print(text.lines())
         Err(_) => print("không ghi được file")
     print(fs.exists(file))
-    fs.remove(file)
+    let _ = fs.remove(file)
     print(fs.exists(file))
     match fs.read_text("khong_co_file.txt"):
         Ok(_) => print("?")

@@ -149,29 +149,29 @@ fn is_control(c: char) -> bool:
     return (n < 32 and n != 9) or n == 127
 
 ## @internal
-fn comment(p: inout Parser) -> Result[bool, Error]:
+fn comment(p: inout Parser) -> Result[(), Error]:
     blanks(p)
     if at(p, 0) == '#':
         while not done(p) and p.cs[p.pos] != '\n' and not (p.cs[p.pos] == '\r' and at(p, 1) == '\n'):
             if is_control(p.cs[p.pos]):
                 return Err(fail(p, "ký tự điều khiển trong chú thích"))
             p.pos += 1
-    return Ok(true)
+    return Ok(())
 
 ## @internal
-fn line_end(p: inout Parser) -> Result[bool, Error]:
+fn line_end(p: inout Parser) -> Result[(), Error]:
     comment(p)?
     if done(p) or newline(p):
-        return Ok(true)
+        return Ok(())
     return Err(fail(p, "mong đợi hết dòng"))
 
 ## @internal
-fn gaps(p: inout Parser) -> Result[bool, Error]:
+fn gaps(p: inout Parser) -> Result[(), Error]:
     while true:
         comment(p)?
         if not newline(p):
-            return Ok(true)
-    return Ok(true)
+            return Ok(())
+    return Ok(())
 
 ## @internal
 fn escape(p: inout Parser) -> Result[str, Error]:
@@ -497,7 +497,7 @@ fn value(p: inout Parser, depth: int) -> Result[int, Error]:
     return add(p, Leaf(v), depth)
 
 ## @internal
-fn pair(p: inout Parser, table: int) -> Result[bool, Error]:
+fn pair(p: inout Parser, table: int) -> Result[(), Error]:
     blanks(p)
     let from = p.pos
     let parts = key(p)?
@@ -521,7 +521,7 @@ fn pair(p: inout Parser, table: int) -> Result[bool, Error]:
     blanks(p)
     let id = value(p, p.nodes[t].depth + 1)?
     p.nodes[t].names.insert(last, id)
-    return Ok(true)
+    return Ok(())
 
 ## @internal
 fn header(p: inout Parser) -> Result[int, Error]:

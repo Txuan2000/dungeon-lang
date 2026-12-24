@@ -43,12 +43,12 @@ fn main():
     show("env sai", process.run_with(me, ["--child", "env"], o))
 
     let dir = f"std_process_options_{os.name()}_{os.args().len()}"
-    fs.create_dir_all(dir)
-    fs.write_text(dir + "/here.txt", "")
+    let _ = fs.create_dir_all(dir)
+    let _ = fs.write_text(dir + "/here.txt", "")
     o = process.options()
     show("cwd cũ", process.run_with(me, ["--child", "cwd"], o))
     o.cwd = dir
     show("cwd mới", process.run_with(me, ["--child", "cwd"], o))
-    fs.remove(dir + "/here.txt")
-    fs.remove(dir)
+    let _ = fs.remove(dir + "/here.txt")
+    let _ = fs.remove(dir)
     show("cwd mất", process.run_with(me, ["--child", "cwd"], o))

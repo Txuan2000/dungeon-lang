@@ -131,7 +131,7 @@ fn fs_on_non_ascii_paths() {
 import std.os
 import std.path
 
-fn ok(r: Result[bool, fs.Error]) -> bool:
+fn ok(r: Result[(), fs.Error]) -> bool:
     match r:
         Ok(v) => return true
         Err(e) => return false

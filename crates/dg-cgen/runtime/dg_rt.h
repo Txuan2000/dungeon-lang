@@ -2021,20 +2021,20 @@ static void dg_task_cancel_on_panic(void) {
 }
 #ifdef DG_NET
 static int64_t dg_nwaiters;
-#if defined(__linux__)
-#include <sys/epoll.h>
-typedef struct { dg_chan* r; dg_chan* w; bool armed; } dg_slot;
-static dg_slot* dg_slots;
-static int64_t dg_capslots;
-static int dg_epfd = -1;
-#elif defined(_WIN32)
+#ifndef __wasm__
+#ifdef _WIN32
 typedef struct { dg_chan* r; dg_chan* w; struct dg_afd_wait* poll; } dg_slot;
+#else
+#ifdef __linux__
+#include <sys/epoll.h>
+#else
+#include <sys/event.h>
+#endif
+typedef struct { dg_chan* r; dg_chan* w; } dg_slot;
+static int dg_evfd = -1;
+#endif
 static dg_slot* dg_slots;
 static int64_t dg_capslots;
-#else
-typedef struct { int64_t fd; int ev; dg_chan* c; } dg_waiter; /* ev: 0 = readable, 1 = writable */
-static dg_waiter* dg_waiters;
-static int64_t dg_capwaiters;
 #endif
 static void dg_net_poll(int64_t wait_ms);
 static void dg_net_expire(dg_timer* t);
@@ -2046,7 +2046,7 @@ static void dg_net_ready(dg_chan** c) {
     dg_chan_send(*c, &z);
     dg_drop_tx(c);
 }
-#if defined(__linux__) || defined(_WIN32)
+#ifndef __wasm__
 static void dg_slot_reserve(int64_t at) {
     if (at < dg_capslots) return;
     int64_t cap = dg_capslots ? dg_capslots : 64;
@@ -3878,7 +3878,8 @@ static void dg_net_nodelay(dg_sock s) {
     int one = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one);
 }
-typedef struct {
+typedef struct dg_dns {
+    struct dg_dns* next;
     int64_t refs, done;
     int rc;
     char *host, *port;
@@ -3929,8 +3930,12 @@ static int64_t dg_dns_parse(dg_str addr, dg_dns** out, dg_str* msg) {
     *out = d;
     return 0;
 }
-static void dg_dns_work(dg_dns* d) {
-    d->rc = dg_dns_query(d, SOCK_STREAM, 0);
+#define DG_DNS_THREADS 64
+static dg_mutex dg_dns_mx = DG_MUTEX_INIT;
+static dg_dns *dg_dns_head, *dg_dns_tail;
+static int64_t dg_dns_threads;
+static void dg_dns_answer(dg_dns* d) {
+    if (DG_ATOMIC_ADD(&d->refs, 0) > 1) d->rc = dg_dns_query(d, SOCK_STREAM, 0); /* else the caller gave up while it was queued */
     d->cur = d->res;
 #ifdef _WIN32
     dg_afd_wait* w = d->w;
@@ -3943,18 +3948,55 @@ static void dg_dns_work(dg_dns* d) {
 #endif
     dg_dns_release(d);
 }
+static void dg_dns_loop(void) {
+    for (;;) {
+        dg_lock(&dg_dns_mx);
+        dg_dns* d = dg_dns_head;
+        if (d) dg_dns_head = d->next; else dg_dns_threads--;
+        if (!dg_dns_head) dg_dns_tail = NULL;
+        dg_unlock(&dg_dns_mx);
+        if (!d) return;
+        dg_dns_answer(d);
+    }
+}
 #ifdef _WIN32
-static DWORD WINAPI dg_dns_main(LPVOID p) { dg_dns_work((dg_dns*)p); return 0; }
+static DWORD WINAPI dg_dns_main(LPVOID p) { (void)p; dg_dns_loop(); return 0; }
+static bool dg_dns_thread(void) {
+    HANDLE h = CreateThread(NULL, 0, dg_dns_main, NULL, 0, NULL);
+    if (h) CloseHandle(h);
+    return h != NULL;
+}
 #else
-static void* dg_dns_main(void* p) { dg_dns_work((dg_dns*)p); return NULL; }
+static void* dg_dns_main(void* p) { (void)p; dg_dns_loop(); return NULL; }
+static bool dg_dns_thread(void) {
+    pthread_attr_t a;
+    pthread_t th;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&a, (size_t)1 << 20);
+    bool ok = pthread_create(&th, &a, dg_dns_main, NULL) == 0;
+    pthread_attr_destroy(&a);
+    return ok;
+}
 #endif
+/* Up to DG_DNS_THREADS lookups run at once, the rest queue; false when no thread is there to run this one. */
+static bool dg_dns_queue(dg_dns* d) {
+    dg_lock(&dg_dns_mx);
+    if (dg_dns_threads < DG_DNS_THREADS) {
+        if (dg_dns_thread()) dg_dns_threads++;
+        else if (dg_dns_threads == 0) { dg_unlock(&dg_dns_mx); return false; }
+    }
+    if (dg_dns_tail) dg_dns_tail->next = d; else dg_dns_head = d;
+    dg_dns_tail = d;
+    dg_unlock(&dg_dns_mx);
+    return true;
+}
 static bool dg_dns_start(dg_dns* d) {
     d->refs = 2;
 #ifdef _WIN32
     d->w = (dg_afd_wait*)calloc(1, sizeof *d->w);
     if (!d->w) dg_panic_oom();
-    HANDLE h = CreateThread(NULL, 0, dg_dns_main, d, 0, NULL);
-    if (h) { CloseHandle(h); dg_nwaiters++; return true; }
+    if (dg_dns_queue(d)) { dg_nwaiters++; return true; }
     free(d->w);
     d->w = NULL;
 #else
@@ -3964,16 +4006,10 @@ static bool dg_dns_start(dg_dns* d) {
         fcntl(p[1], F_SETFD, FD_CLOEXEC);
         d->rfd = p[0];
         d->wfd = p[1];
-        pthread_attr_t a;
-        pthread_t th;
-        pthread_attr_init(&a);
-        pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-        pthread_attr_setstacksize(&a, (size_t)1 << 20);
-        bool ok = pthread_create(&th, &a, dg_dns_main, d) == 0;
-        pthread_attr_destroy(&a);
-        if (ok) return true;
+        if (dg_dns_queue(d)) return true;
         close(p[0]);
         close(p[1]);
+        d->rfd = d->wfd = -1;
     }
 #endif
     d->refs = 1;
@@ -4069,51 +4105,88 @@ static void dg_net_expire(dg_timer* t) {
     dg_slot* sl = &dg_slots[t->fd >> 2];
     if (!dg_slot_drop(&sl->r, t->c)) dg_slot_drop(&sl->w, t->c);
 }
-#elif defined(__linux__)
+#else
+static void dg_slot_retry(dg_slot* sl) {
+    dg_slot_wake(&sl->r);
+    dg_slot_wake(&sl->w);
+}
+static int dg_ev_timeout(int64_t ms) { return ms < 0 ? -1 : ms > 0x7fffffff ? 0x7fffffff : (int)ms; }
+#ifdef __linux__
+static bool dg_ev_up(void) {
+    if (dg_evfd < 0) dg_evfd = epoll_create1(EPOLL_CLOEXEC);
+    return dg_evfd >= 0;
+}
 static void dg_slot_arm(int fd, dg_slot* sl) { /* (re)arm what is still pending; ONESHOT disarms the whole fd after a hit */
     struct epoll_event e;
     memset(&e, 0, sizeof e);
     e.events = EPOLLONESHOT | (sl->r ? EPOLLIN : 0) | (sl->w ? EPOLLOUT : 0);
     e.data.fd = fd;
-    if (epoll_ctl(dg_epfd, EPOLL_CTL_MOD, fd, &e) != 0) epoll_ctl(dg_epfd, EPOLL_CTL_ADD, fd, &e);
-    sl->armed = true;
+    if (epoll_ctl(dg_evfd, EPOLL_CTL_MOD, fd, &e) != 0 && epoll_ctl(dg_evfd, EPOLL_CTL_ADD, fd, &e) != 0) dg_slot_retry(sl);
 }
-static bool dg_epoll_up(void) {
-    if (dg_epfd < 0) dg_epfd = epoll_create1(EPOLL_CLOEXEC);
-    return dg_epfd >= 0;
-}
-static void dg_wk_net_init(void) {
+static bool dg_ev_add_wake(void) {
     struct epoll_event e;
     memset(&e, 0, sizeof e);
     e.events = EPOLLIN;
     e.data.fd = -1;
-    if (!dg_epoll_up() || epoll_ctl(dg_epfd, EPOLL_CTL_ADD, dg_wk[0], &e) != 0)
-        dg_panic_cstr("không đăng ký được pipe đánh thức với epoll");
+    return dg_ev_up() && epoll_ctl(dg_evfd, EPOLL_CTL_ADD, dg_wk[0], &e) == 0;
 }
-static bool dg_wk_net_post(void) { return false; }
 static void dg_net_poll(int64_t wait_ms) {
     struct epoll_event evs[256];
-    int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
-    int n = epoll_wait(dg_epfd, evs, 256, t);
+    int n = epoll_wait(dg_evfd, evs, 256, dg_ev_timeout(wait_ms));
     if (n <= 0) return; /* timeout, EINTR or error: the loop turns again */
     for (int i = 0; i < n; i++) { /* any event (even error/hangup) lets the task retry its call */
         int fd = evs[i].data.fd;
         if (fd < 0) { dg_wk_drain(); continue; }
         if (fd >= dg_capslots) continue;
         dg_slot* sl = &dg_slots[fd];
-        sl->armed = false;
         uint32_t ev = evs[i].events, bad = EPOLLERR | EPOLLHUP;
         if (ev & (EPOLLIN | bad)) dg_slot_wake(&sl->r);
         if (ev & (EPOLLOUT | bad)) dg_slot_wake(&sl->w);
         if (sl->r || sl->w) dg_slot_arm(fd, sl);
     }
 }
+#else
+static bool dg_ev_up(void) {
+    if (dg_evfd < 0) {
+        dg_evfd = kqueue();
+        if (dg_evfd >= 0) fcntl(dg_evfd, F_SETFD, FD_CLOEXEC);
+    }
+    return dg_evfd >= 0;
+}
+static bool dg_ev_add(int fd, int filter, int flags) {
+    struct kevent e;
+    EV_SET(&e, (uintptr_t)fd, filter, EV_ADD | flags, 0, 0, NULL);
+    return kevent(dg_evfd, &e, 1, NULL, 0, NULL) == 0;
+}
+static void dg_slot_arm(int fd, dg_slot* sl) {
+    bool ok = (!sl->r || dg_ev_add(fd, EVFILT_READ, EV_ONESHOT)) && (!sl->w || dg_ev_add(fd, EVFILT_WRITE, EV_ONESHOT));
+    if (!ok) dg_slot_retry(sl);
+}
+static bool dg_ev_add_wake(void) { return dg_ev_up() && dg_ev_add(dg_wk[0], EVFILT_READ, 0); }
+static void dg_net_poll(int64_t wait_ms) {
+    struct kevent evs[256];
+    int t = dg_ev_timeout(wait_ms);
+    struct timespec ts = { t / 1000, (long)(t % 1000) * 1000000L };
+    int n = kevent(dg_evfd, NULL, 0, evs, 256, t < 0 ? NULL : &ts);
+    if (n <= 0) return; /* timeout, EINTR or error: the loop turns again */
+    for (int i = 0; i < n; i++) {
+        int fd = (int)evs[i].ident;
+        if (dg_wk_up && fd == dg_wk[0]) { dg_wk_drain(); continue; }
+        if (fd >= dg_capslots) continue;
+        dg_slot* sl = &dg_slots[fd];
+        dg_slot_wake(evs[i].filter == EVFILT_WRITE ? &sl->w : &sl->r);
+    }
+}
+#endif
+static void dg_wk_net_init(void) {
+    if (!dg_ev_add_wake()) dg_panic_cstr("không đăng ký được pipe đánh thức của vòng lặp async");
+}
+static bool dg_wk_net_post(void) { return false; }
 static dg_chan* dg_net_arm(int64_t fd, int64_t ev, void** wait) {
     *wait = NULL;
     dg_chan* c = dg_chan_new(8, NULL);
     dg_chan* tx = c;
-    if (fd < 0 || fd > 0x3fffffff) { dg_net_ready(&tx); return c; }
-    if (!dg_epoll_up()) { dg_net_ready(&tx); return c; }
+    if (fd < 0 || fd > 0x3fffffff || !dg_ev_up()) { dg_net_ready(&tx); return c; }
     dg_slot_reserve(fd);
     dg_slot* sl = &dg_slots[fd];
     dg_slot_add(ev ? &sl->w : &sl->r, tx);
@@ -4123,58 +4196,6 @@ static dg_chan* dg_net_arm(int64_t fd, int64_t ev, void** wait) {
 static void dg_net_expire(dg_timer* t) {
     dg_slot* sl = &dg_slots[t->fd];
     if (!dg_slot_drop(&sl->r, t->c)) dg_slot_drop(&sl->w, t->c);
-}
-#else
-static struct pollfd* dg_pfds;
-static int64_t dg_cappfds;
-static void dg_wk_net_init(void) {}
-static bool dg_wk_net_post(void) { return false; }
-static void dg_net_poll(int64_t wait_ms) {
-    if (dg_cappfds < dg_nwaiters + 1) {
-        dg_cappfds = (dg_nwaiters + 1) * 2;
-        dg_pfds = (struct pollfd*)realloc(dg_pfds, (size_t)dg_cappfds * sizeof(struct pollfd)); /* process-lifetime state */
-        if (!dg_pfds) dg_panic_oom();
-    }
-    for (int64_t i = 0; i < dg_nwaiters; i++) {
-        dg_pfds[i].fd = (dg_sock)dg_waiters[i].fd;
-        dg_pfds[i].events = dg_waiters[i].ev ? POLLOUT : POLLIN;
-        dg_pfds[i].revents = 0;
-    }
-    int t = wait_ms < 0 ? -1 : (wait_ms > 0x7fffffff ? 0x7fffffff : (int)wait_ms);
-    dg_pfds[dg_nwaiters].fd = dg_wk[0];
-    dg_pfds[dg_nwaiters].events = POLLIN;
-    dg_pfds[dg_nwaiters].revents = 0;
-    if (poll(dg_pfds, (nfds_t)dg_nwaiters + 1, t) <= 0) return; /* timeout, EINTR or error: the loop turns again */
-    if (dg_pfds[dg_nwaiters].revents) dg_wk_drain();
-    int64_t k = 0; /* wake in registration order; any event (even error/hangup) lets the task retry its call */
-    for (int64_t i = 0; i < dg_nwaiters; i++) {
-        if (dg_pfds[i].revents) {
-            dg_net_ready(&dg_waiters[i].c);
-        } else dg_waiters[k++] = dg_waiters[i];
-    }
-    dg_nwaiters = k;
-}
-static dg_chan* dg_net_arm(int64_t fd, int64_t ev, void** wait) {
-    *wait = NULL;
-    dg_chan* c = dg_chan_new(8, NULL);
-    dg_chan* tx = c;
-    if (fd < 0) { dg_net_ready(&tx); return c; }
-    if (dg_nwaiters == dg_capwaiters) {
-        dg_capwaiters = dg_capwaiters ? dg_capwaiters * 2 : 64;
-        dg_waiters = (dg_waiter*)realloc(dg_waiters, (size_t)dg_capwaiters * sizeof(dg_waiter)); /* process-lifetime state */
-        if (!dg_waiters) dg_panic_oom();
-    }
-    dg_waiter w = { fd, ev ? 1 : 0, tx };
-    dg_waiters[dg_nwaiters++] = w;
-    return c;
-}
-static void dg_net_expire(dg_timer* t) {
-    int64_t k = 0;
-    for (int64_t i = 0; i < dg_nwaiters; i++) {
-        if (dg_waiters[i].c == t->c) dg_drop_tx(&dg_waiters[i].c);
-        else dg_waiters[k++] = dg_waiters[i];
-    }
-    dg_nwaiters = k;
 }
 #endif
 static int64_t dg_net_deadline(int64_t ms) { return dg_deadline(dg_now_ms(), ms); }
@@ -4442,15 +4463,7 @@ static void dg_net_close(int64_t fd) {
     if (fd < 0) return;
     char part[4];
     dg_part_take(fd, part);
-#if defined(__linux__)
-    if (dg_epfd >= 0 && fd < dg_capslots) { /* tasks waiting on this fd wake up and see the error on retry */
-        dg_slot* sl = &dg_slots[fd];
-        epoll_ctl(dg_epfd, EPOLL_CTL_DEL, (int)fd, NULL);
-        sl->armed = false;
-        dg_slot_wake(&sl->r);
-        dg_slot_wake(&sl->w);
-    }
-#elif defined(_WIN32)
+#ifdef _WIN32
     if ((fd >> 2) < dg_capslots) {
         dg_slot* sl = &dg_slots[fd >> 2];
         if (sl->poll) sl->poll->kind = DG_WAIT_DEAD;
@@ -4459,13 +4472,12 @@ static void dg_net_close(int64_t fd) {
         dg_slot_wake(&sl->w);
     }
 #else
-    int64_t k = 0; /* tasks waiting on this fd wake up and see the error on retry */
-    for (int64_t i = 0; i < dg_nwaiters; i++) {
-        if (dg_waiters[i].fd == fd) {
-            dg_net_ready(&dg_waiters[i].c);
-        } else dg_waiters[k++] = dg_waiters[i];
+    if (dg_evfd >= 0 && fd < dg_capslots) { /* tasks waiting on this fd wake up and see the error on retry */
+#ifdef __linux__
+        epoll_ctl(dg_evfd, EPOLL_CTL_DEL, (int)fd, NULL);
+#endif
+        dg_slot_retry(&dg_slots[fd]);
     }
-    dg_nwaiters = k;
 #endif
     dg_sock_close((dg_sock)fd);
 }

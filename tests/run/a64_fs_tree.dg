@@ -1,7 +1,7 @@
 import std.fs
 import std.time
 
-fn say(name: str, r: Result[bool, fs.Error]):
+fn say(name: str, r: Result[(), fs.Error]):
     match r:
         Ok(_) => print(name, "được")
         Err(fs.Error.NotFound(p)) => print(name, "không thấy")

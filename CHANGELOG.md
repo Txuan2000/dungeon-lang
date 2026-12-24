@@ -23,6 +23,10 @@
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
 
 ### Thay đổi
+- `fs.write_text`, `append_text`, `create_dir_all`, `remove`, `rename` trả `Result[(), fs.Error]` thay cho `Result[bool, ..]`.
+- Bỏ qua một `Result` giờ có cảnh báo; viết `let _ = ...` khi cố ý.
+- macOS: vòng lặp mạng dùng kqueue (trước đây `poll`), chi phí không còn tăng theo số kết nối đang rỗi.
+- Tra cứu tên máy: tối đa 64 thread, phần còn lại xếp hàng.
 - **Đổi tên toàn bộ `dng` thành `dg`**: lệnh `dg`, `dg.toml`, `dg.lock`, thư mục `~/.dg` (có thể xóa `~/.dng` cũ), biến môi trường `DG_*`. Gói npm giữ
   tên `@dungeon2k/dng`. Project cũ cần đổi tên `dng.toml` và `dng.lock`; `dg` báo rõ khi gặp tên cũ. `dng self-update` của bản cũ không lên được bản này:
   cài lại bằng `npm install -g @dungeon2k/dng` hoặc bộ cài.

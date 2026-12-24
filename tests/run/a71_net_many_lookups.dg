@@ -1,0 +1,17 @@
+import std.net
+import std.task
+
+async fn look(i: int) -> str:
+    match await net.connect(f"localhost:{1 + i % 3}"):
+        Ok(_) => return "ok"
+        Err(_) => return "err"
+
+async fn main():
+    var ts: list[task.Task[str]] = []
+    for i in range(100):
+        ts.push(look(i))
+    var answered = 0
+    for t in ts:
+        let _ = await t
+        answered += 1
+    print(answered)
