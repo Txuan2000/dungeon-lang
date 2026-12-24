@@ -148,7 +148,7 @@ fn array_errors() {
         1,
     );
     fails(
-        "fn main():\n    let a: array[int, 2] = [1, 2]\n    let b: array[int, 2] = [1, 2]\n    print(a == b)\n",
+        "fn main():\n    let a: array[int, 2] = [1, 2]\n    let b: array[int, 2] = [1, 2]\n    print(a + b)\n",
         "không dùng được cho kiểu `array[int, 2]`",
         4,
     );

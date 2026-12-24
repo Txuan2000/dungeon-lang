@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 mod borrowck;
 mod check;
+mod compare;
 mod exhaust;
 mod lower;
 mod resolve;

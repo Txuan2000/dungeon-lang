@@ -16,6 +16,10 @@
 - `std.toml` (TOML 1.0) và `std.regex` (thời gian tuyến tính, không bị ReDoS).
 - `crypto.sha256`, `crypto.hmac_sha256`, `crypto.hex`.
 - `fs.write_bytes`, `fs.append_bytes`, `fs.remove_all`, `fs.walk`, `fs.glob`, `fs.is_link`; `path.match_name`.
+- Mẫu nhiều vế `A(x) | B(x) => ...`; variant của enum ở module khác viết trần được trong `match`.
+- Tên hàm và tên variant dùng được như giá trị: `xs.map(double)`, `r.map_err(Bad)`.
+- `==`, `!=` cho `list`, `dict`, tuple, `array`, struct, enum; `<`, `>` và `sort` cho `list`, tuple, `array`.
+- `Option`: `is_some`, `is_none`, `unwrap_or`, `expect`, `map`, `and_then`, `ok_or`. `Result`: `is_ok`, `is_err`, `unwrap_or`, `ok`, `map`, `map_err`.
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
 
 ### Thay đổi
@@ -27,6 +31,7 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- **An toàn bộ nhớ**: `for Some(x) in xs` (mẫu có thể không khớp) đọc dữ liệu của variant không tồn tại; giờ là lỗi biên dịch, dùng `match`.
 - Windows: ghi nhiều dữ liệu qua một socket trong lúc task khác đang đợi đọc chính socket đó có thể treo mãi (TCP, TLS, WebSocket).
 - Hai task cùng `accept` hoặc cùng đợi một chiều của một socket: Linux chạy vòng vô hạn, Windows có thể bỏ sót kết nối.
 - An toàn bộ nhớ: mở/đóng socket từ thread của `std.thread` tranh chấp dữ liệu nội bộ; giờ là panic.

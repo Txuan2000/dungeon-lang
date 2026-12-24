@@ -122,8 +122,8 @@ fn test_mode_errors() {
         3,
     );
     fails(
-        "@test\nfn t():\n    assert_eq([1], [1])\n",
-        "không dùng được cho kiểu `list[int]`",
+        "@test\nfn t():\n    assert_eq([fn(x: int): x], [fn(x: int): x])\n",
+        "không dùng được cho kiểu `list[fn(int) -> int]`",
         3,
     );
     fails("@test\nfn t():\n    assert(1)\n", "kiểu không khớp", 3);

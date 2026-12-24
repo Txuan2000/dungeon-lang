@@ -2,6 +2,7 @@
 //! ownership rules (moves, inout validity, mutability, freezing, exclusivity — see borrowck.rs
 //! for the helpers). Produces side tables keyed by NodeId for `lower.rs`.
 use crate::borrowck::{self, MoveState};
+use crate::compare::comparable;
 use crate::resolve::*;
 use crate::types::*;
 use crate::{HoverInfo, Member, MemberSet};
@@ -114,6 +115,8 @@ pub enum Res {
     Const(ConstId),
     /// argument naming a user fn passed as a C callback (type `Ty::Fn`)
     CFnPtr(FnId),
+    FnValue(FnId, Vec<Ty>),
+    VariantFn(Ty, usize),
 }
 
 #[derive(Clone, Debug)]
@@ -196,6 +199,7 @@ pub enum MutWhy {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PatMode {
     Let(bool),
+    Loop,
     Bind,
 }
 
@@ -265,6 +269,7 @@ pub struct Cx<'g> {
     /// lambdas being checked, innermost last
     lambdas: Vec<LamCx>,
     stored_captures: Vec<(Ty, Span)>,
+    or_vars: Vec<(String, VarId)>,
     /// the next lambda checked is the body of `task.group` (see `LamCx::async_ok`)
     next_lambda_async: bool,
     next_lambda_inout: bool,
@@ -363,6 +368,7 @@ fn check_fn_in(
         write_target: None,
         lambdas: vec![],
         stored_captures: vec![],
+        or_vars: vec![],
         next_lambda_async: false,
         next_lambda_inout: false,
         rcs: vec![],
@@ -912,6 +918,14 @@ impl<'g> Cx<'g> {
         {
             return self.c_callback(e, want);
         }
+        if let Ty::Clo(.., send) = self.inf.shallow(want) {
+            if let Some((ps, r)) = self.named_fn(e, send) {
+                let t = Ty::Clo(ps, r, send);
+                self.spans.insert(e.id, e.span);
+                self.t.expr_ty.insert(e.id, t.clone());
+                return t;
+            }
+        }
         let t = self.expr(e);
         if let (Ty::Clo(_, _, ws), Ty::Clo(ps, r, gs)) =
             (self.inf.shallow(want), self.inf.shallow(&t))
@@ -1168,7 +1182,7 @@ impl<'g> Cx<'g> {
                     }
                 };
                 self.scopes.push(vec![]);
-                self.bind_pat(pat, &elem, PatMode::Bind);
+                self.bind_pat(pat, &elem, PatMode::Loop);
                 self.loop_body(body, root.map(|r| (r, iter.span)));
                 self.scopes.pop();
             }
@@ -1651,8 +1665,24 @@ impl<'g> Cx<'g> {
 
     // ------------------------------------------------------------ patterns
 
-    fn resolve_variant(&mut self, path: &[String], span: Span) -> Option<(AdtId, usize)> {
+    fn variant_of_type(&self, name: &str, ty: &Ty) -> Option<(AdtId, usize)> {
+        let Ty::Adt(a, _) = self.inf.shallow(ty) else {
+            return None;
+        };
+        let k = self.g.adts[a]
+            .variants
+            .iter()
+            .position(|(n, _)| n == name)?;
+        self.g.adts[a].is_enum.then_some((a, k))
+    }
+
+    fn resolve_variant(&mut self, path: &[String], ty: &Ty, span: Span) -> Option<(AdtId, usize)> {
         let g = self.g;
+        if let [name] = path {
+            if let Some(v) = self.variant_of_type(name, ty) {
+                return Some(v);
+            }
+        }
         if path.len() == 1 {
             let vs = g.bare_variants(self.module, &path[0]);
             return match vs.len() {
@@ -1728,16 +1758,25 @@ impl<'g> Cx<'g> {
     fn bind_pat(&mut self, p: &'g Pat, ty: &Ty, mode: PatMode) -> bool {
         self.t.pat_ty.insert(p.id, ty.clone());
         let refutable = |s: &mut Self| {
-            if let PatMode::Let(_) = mode {
-                s.err(
-                    Diag::error(p.span, "mẫu trong `let` phải luôn khớp")
-                        .help("dùng `match` để xử lý từng trường hợp"),
-                );
-            }
+            let place = match mode {
+                PatMode::Let(_) => "let",
+                PatMode::Loop => "for",
+                PatMode::Bind => return,
+            };
+            s.err(
+                Diag::error(p.span, format!("mẫu trong `{place}` phải luôn khớp"))
+                    .help("dùng `match` để xử lý từng trường hợp"),
+            );
         };
         match &p.kind {
             PatKind::Wild => false,
             PatKind::Ident(n) => {
+                let known = self.variant_of_type(n, ty);
+                if let Some(v) = known.filter(|(a, k)| self.g.adts[*a].variants[*k].1.is_empty()) {
+                    refutable(self);
+                    self.variant_pat(p, v, &[], ty);
+                    return false;
+                }
                 let vs = self.g.bare_variants(self.module, n);
                 if vs.len() == 1 && (self.g.adts[vs[0].0].variants[vs[0].1].1.is_empty()) {
                     refutable(self);
@@ -1752,19 +1791,27 @@ impl<'g> Cx<'g> {
                     self.ambiguous(n, &vs, p.span);
                     return false;
                 }
+                if let Some(&(_, v)) = self.or_vars.iter().rev().find(|(m, _)| m == n) {
+                    let want = self.t.vars[v].ty.clone();
+                    self.pat_unify(p, ty, &want);
+                    self.t.pats.insert(p.id, PatRes::Bind(v));
+                    self.note_var(p.span, v);
+                    self.record_hover(p.span, PendingHoverKind::Variable(v));
+                    return !matches!(mode, PatMode::Let(_)) && !self.is_copy(ty);
+                }
                 let (mutable, kind) = match mode {
                     PatMode::Let(m) => (m, VKind::Local),
-                    PatMode::Bind => (false, VKind::Bind),
+                    PatMode::Loop | PatMode::Bind => (false, VKind::Bind),
                 };
                 let v = self.new_var(n, ty.clone(), mutable, kind, p.span);
                 self.scopes.last_mut().unwrap().push((n.clone(), v));
                 self.t.pats.insert(p.id, PatRes::Bind(v));
                 self.record_hover(p.span, PendingHoverKind::Variable(v));
-                mode == PatMode::Bind && !self.is_copy(ty)
+                !matches!(mode, PatMode::Let(_)) && !self.is_copy(ty)
             }
             PatKind::Variant { path, args } => {
                 refutable(self);
-                match self.resolve_variant(path, p.span) {
+                match self.resolve_variant(path, ty, p.span) {
                     Some(v) => self.variant_pat(p, v, args, ty),
                     None => {
                         for a in args {
@@ -1776,7 +1823,7 @@ impl<'g> Cx<'g> {
             }
             PatKind::Path(path) => {
                 refutable(self);
-                if let Some(v) = self.resolve_variant(path, p.span) {
+                if let Some(v) = self.resolve_variant(path, ty, p.span) {
                     self.variant_pat(p, v, &[], ty);
                 }
                 false
@@ -1817,7 +1864,54 @@ impl<'g> Cx<'g> {
                 }
                 nc
             }
+            PatKind::Or(alts) => {
+                refutable(self);
+                self.or_pat(alts, ty, mode)
+            }
         }
+    }
+
+    fn pat_vars(&self, p: &Pat, out: &mut Vec<(String, VarId)>) {
+        match &p.kind {
+            PatKind::Ident(n) => {
+                if let Some(PatRes::Bind(v)) = self.t.pats.get(&p.id) {
+                    out.push((n.clone(), *v));
+                }
+            }
+            PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) => {
+                ps.iter().for_each(|a| self.pat_vars(a, out))
+            }
+            PatKind::Or(ps) => self.pat_vars(&ps[0], out),
+            PatKind::Wild | PatKind::Path(_) | PatKind::Lit(_) => {}
+        }
+    }
+
+    fn or_pat(&mut self, alts: &'g [Pat], ty: &Ty, mode: PatMode) -> bool {
+        let mut noncopy = self.bind_pat(&alts[0], ty, mode);
+        let mut first = vec![];
+        self.pat_vars(&alts[0], &mut first);
+        let outer = std::mem::replace(&mut self.or_vars, first.clone());
+        for alt in &alts[1..] {
+            noncopy |= self.bind_pat(alt, ty, mode);
+            let mut here = vec![];
+            self.pat_vars(alt, &mut here);
+            let missing = |a: &[(String, VarId)], b: &[(String, VarId)]| {
+                a.iter()
+                    .find(|(n, _)| !b.iter().any(|(m, _)| m == n))
+                    .map(|(n, _)| n.clone())
+            };
+            if let Some(n) = missing(&first, &here).or_else(|| missing(&here, &first)) {
+                self.err(
+                    Diag::error(
+                        alt.span,
+                        format!("biến `{n}` không có trong mọi vế của mẫu `|`"),
+                    )
+                    .help("mỗi vế phải đặt cùng các tên biến; dùng `_` cho phần không cần"),
+                );
+            }
+        }
+        self.or_vars = outer;
+        noncopy
     }
 
     fn pat_unify(&mut self, p: &Pat, scrut: &Ty, pat: &Ty) {
@@ -2351,6 +2445,89 @@ impl<'g> Cx<'g> {
         t
     }
 
+    fn named_fn(&mut self, e: &Expr, send: bool) -> Option<(Vec<Ty>, Box<Ty>)> {
+        let name = match &e.kind {
+            ExprKind::Name(n) => n.clone(),
+            ExprKind::Field(b, _) if matches!(b.kind, ExprKind::Name(_)) => borrowck::expr_text(e),
+            _ => return None,
+        };
+        let errors = self.diags.len();
+        let found = self.resolve_path(e);
+        self.diags.truncate(errors);
+        match found {
+            Some(P::Fn(f)) => Some(self.fn_value(e, f, &name, send)),
+            Some(P::Variant(a, k)) if !self.g.adts[a].variants[k].1.is_empty() => {
+                let targs: Vec<Ty> = self.g.adts[a]
+                    .generics
+                    .iter()
+                    .map(|_| self.inf.fresh(VarKind::Any))
+                    .collect();
+                let t = Ty::Adt(a, targs.clone());
+                self.note_variant(e.span, a, k);
+                self.record_hover(
+                    e.span,
+                    PendingHoverKind::Variant {
+                        ty: t.clone(),
+                        idx: k,
+                    },
+                );
+                self.t.res.insert(e.id, Res::VariantFn(t.clone(), k));
+                Some((self.g.variant_tys(a, k, &targs), Box::new(t)))
+            }
+            _ => None,
+        }
+    }
+
+    fn fn_value(&mut self, e: &Expr, f: FnId, name: &str, send: bool) -> (Vec<Ty>, Box<Ty>) {
+        let fd = &self.g.fns[f];
+        let targs: Vec<Ty> = fd
+            .generics
+            .iter()
+            .map(|_| self.inf.fresh(VarKind::Any))
+            .collect();
+        let why = if fd.c_abi {
+            Some("đây là hàm C")
+        } else if fd.is_unsafe {
+            Some("hàm này chỉ gọi được trong `unsafe:`")
+        } else if fd.is_std_private() && self.g.modules[self.module].user {
+            Some("đây là hàm nội bộ của std")
+        } else if fd.decl.ret_ref {
+            Some("hàm này trả về tham chiếu (`-> ref`)")
+        } else if fd.params.iter().any(|p| p.mode == ParamMode::Inout) {
+            Some("hàm này có tham số `inout`")
+        } else if send && fd.decl.is_async {
+            Some("`async fn` không chạy trên thread khác được")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            let ps: Vec<&str> = fd.params.iter().map(|p| p.name.as_str()).collect();
+            let ps = ps.join(", ");
+            self.err(
+                Diag::error(
+                    e.span,
+                    format!("không dùng `{name}` như giá trị được: {why}"),
+                )
+                .help(format!(
+                    "bọc trong lambda nếu phù hợp: `fn({ps}): {name}({ps})`"
+                )),
+            );
+        } else if !fd.generics.is_empty() {
+            self.calls.push((f, targs.clone(), e.span));
+        }
+        self.t.res.insert(e.id, Res::FnValue(f, targs.clone()));
+        self.record_hover(
+            e.span,
+            PendingHoverKind::Function {
+                f,
+                targs: targs.clone(),
+            },
+        );
+        self.g.note_ref(e.span, &fd.name, fd.decl.span, false, None);
+        let ps = fd.params.iter().map(|p| p.ty.subst(&targs)).collect();
+        (ps, Box::new(fd.ret.subst(&targs)))
+    }
+
     fn path_value(&mut self, e: &Expr, p: P, n: &str) -> Ty {
         match p {
             P::Variant(a, k) => self.unit_variant(e, a, k),
@@ -2361,12 +2538,9 @@ impl<'g> Cx<'g> {
                 self.record_hover(e.span, PendingHoverKind::Text(text));
                 cd.ty.clone()
             }
-            P::Fn(_) => {
-                self.err(
-                    unsupported(e.span, "dùng hàm như giá trị", 4)
-                        .help(format!("gọi hàm: `{n}(...)`")),
-                );
-                Ty::Err
+            P::Fn(f) => {
+                let (ps, r) = self.fn_value(e, f, n, false);
+                Ty::Clo(ps, r, false)
             }
             P::Adt(a) => {
                 let ad = &self.g.adts[a];
@@ -2996,6 +3170,13 @@ impl<'g> Cx<'g> {
         if let ExprKind::Lambda { params, body } = &a.kind {
             self.spans.insert(a.id, a.span);
             let t = self.lambda(a, params, body, want, false);
+            self.t.expr_ty.insert(a.id, t.clone());
+            return t;
+        }
+        if let Some((ps, r)) = self.named_fn(a, false) {
+            let t = Ty::Fn(ps, r);
+            self.unify_at(a.span, want, &t);
+            self.spans.insert(a.id, a.span);
             self.t.expr_ty.insert(a.id, t.clone());
             return t;
         }
@@ -5136,11 +5317,12 @@ impl<'g> Cx<'g> {
                 (Ty::Float(_), Need::Signed) => true,
                 (Ty::Int(_), Need::Int) => true,
                 (Ty::Str, Need::NumOrStr | Need::Ord | Need::Eq) => true,
-                (Ty::Char, Need::Ord | Need::Eq) => true,
-                (Ty::Bool, Need::Eq) => true,
-                (Ty::Ptr(_), Need::Eq) => true,
-                (Ty::Param(i), Need::Ord) => self.has_bound(*i, &Bound::Ord),
-                (Ty::Param(i), Need::Eq) => self.has_bound(*i, &Bound::Eq),
+                (t, Need::Ord) => {
+                    comparable(g, t, true, &|i| self.has_bound(i, &Bound::Ord), &mut vec![])
+                }
+                (t, Need::Eq) => {
+                    comparable(g, t, false, &|i| self.has_bound(i, &Bound::Eq), &mut vec![])
+                }
                 _ => false,
             };
             if let (false, Ty::Param(i)) = (ok, &t) {
@@ -5175,7 +5357,11 @@ impl<'g> Cx<'g> {
                     d = Diag::error(span, format!("không suy luận được kiểu cho phép `{op}`"))
                         .help("ghi kiểu cho biến");
                 } else if need == Need::Eq || need == Need::Ord {
-                    d = d.help("`==`/`!=` chỉ cho số, bool, char, str; `<`... cho số, char, str; với enum dùng `match`");
+                    d = d.help(if need == Need::Eq {
+                        "`==`/`!=` cần mọi phần của kiểu so sánh được: không có `fn`, `Rc`, `Task`, `ref struct` hay union C"
+                    } else {
+                        "`<`, `<=`, `>`, `>=` chỉ cho số, char, str, và list/tuple/array của chúng"
+                    });
                 } else if need == Need::Signed {
                     d = d.help("số không dấu không đổi dấu được");
                 }
@@ -5218,10 +5404,11 @@ impl<'g> Cx<'g> {
         for r in self.t.res.values_mut() {
             match r {
                 Res::UnitVariant(t, _) => *t = self.inf.zonk(t),
-                Res::Call(CallRes::Fn { targs, .. }) => {
+                Res::Call(CallRes::Fn { targs, .. }) | Res::FnValue(_, targs) => {
                     *targs = targs.iter().map(|t| self.inf.zonk(t)).collect()
                 }
-                Res::Call(CallRes::Struct { ty, .. } | CallRes::Variant { ty, .. }) => {
+                Res::VariantFn(ty, _)
+                | Res::Call(CallRes::Struct { ty, .. } | CallRes::Variant { ty, .. }) => {
                     *ty = self.inf.zonk(ty)
                 }
                 Res::Call(CallRes::Builtin(BM::Cast(t))) => *t = self.inf.zonk(t),
@@ -5366,12 +5553,13 @@ impl<'g> Cx<'g> {
                     };
                     let sat = match (b, t) {
                         (b, Ty::Param(j)) => self.has_bound(*j, b),
-                        (Bound::Ord, t) => {
-                            matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str)
-                        }
-                        (Bound::Eq, t) => {
-                            matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str | Ty::Bool)
-                        }
+                        (Bound::Ord | Bound::Eq, t) => comparable(
+                            g,
+                            t,
+                            *b == Bound::Ord,
+                            &|i| self.has_bound(i, b),
+                            &mut vec![],
+                        ),
                         (Bound::Trait(..), Ty::Adt(..)) => g.bound_ok(b, t, &[]),
                         (Bound::Trait(..), _) => false,
                     };

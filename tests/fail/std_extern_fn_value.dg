@@ -1,5 +1,5 @@
 # expect-error-line: 6
-# hint: dùng hàm như giá trị chưa hỗ trợ
+# hint: đây là hàm nội bộ của std
 import std.fs
 
 fn main():

@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: mẫu có kiểu
+enum E:
+    A(int)
+    B(str)
+
+fn main():
+    match A(1):
+        A(n) | B(n) => print(n)

@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: cần mọi phần của kiểu so sánh được
+struct Button:
+    label: str
+    press: fn(int) -> int
+
+fn main():
+    let b = Button(label="x", press=fn(n): n)
+    print(b == b)

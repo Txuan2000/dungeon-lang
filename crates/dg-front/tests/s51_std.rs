@@ -67,7 +67,11 @@ fn list_methods_typecheck() {
 fn list_method_misuse_is_rejected() {
     let p = "struct P:\n    a: int\nfn main():\n    var xs = [P(a=1)]\n";
     fails(&format!("{p}    xs.sort()\n"), "Ord");
-    fails(&format!("{p}    print(xs.contains(P(a=1)))\n"), "Eq");
+    ok(&format!("{p}    print(xs.contains(P(a=1)))\n"));
+    fails(
+        "fn main():\n    let f: fn(int) -> int = fn(x): x\n    print([f].contains(f))\n",
+        "Eq",
+    );
     fails(
         "fn main():\n    var xs = [1]\n    xs.sort_by(fn(a: int): a)\n",
         "lambda có 1 tham số",

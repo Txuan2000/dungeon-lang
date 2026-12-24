@@ -17,6 +17,24 @@ enum Ctor {
 enum P {
     Wild,
     C(Ctor, Vec<P>),
+    Or(Vec<P>),
+}
+
+fn expand_or(rows: &[Vec<P>]) -> Vec<Vec<P>> {
+    let mut out = vec![];
+    for r in rows {
+        match &r[0] {
+            P::Or(alts) => {
+                let split: Vec<Vec<P>> = alts
+                    .iter()
+                    .map(|a| std::iter::once(a).chain(&r[1..]).cloned().collect())
+                    .collect();
+                out.extend(expand_or(&split));
+            }
+            _ => out.push(r.clone()),
+        }
+    }
+    out
 }
 
 struct Ex<'a> {
@@ -49,7 +67,7 @@ impl<'a> Ex<'a> {
                 P::C(c2, args) if c2 == c => {
                     Some(args.iter().cloned().chain(r[1..].iter().cloned()).collect())
                 }
-                P::C(..) => None,
+                P::C(..) | P::Or(_) => None,
                 P::Wild => Some(
                     std::iter::repeat_n(P::Wild, arity)
                         .chain(r[1..].iter().cloned())
@@ -63,6 +81,7 @@ impl<'a> Ex<'a> {
         if q.is_empty() {
             return if rows.is_empty() { Some(vec![]) } else { None };
         }
+        let rows = &expand_or(rows)[..];
         let rebuild = |c: Ctor, ar: usize, mut w: Vec<P>| {
             let rest = w.split_off(ar);
             let mut v = vec![P::C(c, w)];
@@ -70,6 +89,10 @@ impl<'a> Ex<'a> {
             v
         };
         match &q[0] {
+            P::Or(alts) => alts.iter().find_map(|a| {
+                let q2: Vec<P> = std::iter::once(a).chain(&q[1..]).cloned().collect();
+                self.useful(rows, &q2, tys)
+            }),
             P::C(c, args) => {
                 let st = self.sub_tys(c, &tys[0]);
                 let ar = args.len();
@@ -132,7 +155,7 @@ impl<'a> Ex<'a> {
     }
     fn show(&self, p: &P, t: &Ty) -> String {
         match p {
-            P::Wild => "_".into(),
+            P::Wild | P::Or(_) => "_".into(),
             P::C(c, args) => {
                 let st = pad(self.sub_tys(c, t), args.len());
                 let inner: Vec<String> =
@@ -192,6 +215,7 @@ fn lower(t: &Tables, p: &Pat) -> P {
             vec![],
         ),
         PatKind::Tuple(ps) => P::C(Ctor::Tuple, ps.iter().map(|a| lower(t, a)).collect()),
+        PatKind::Or(ps) => P::Or(ps.iter().map(|a| lower(t, a)).collect()),
     }
 }
 
@@ -200,7 +224,11 @@ pub fn check_match(g: &Globals, t: &Tables, span: Span, ty: &Ty, pats: &[&Pat]) 
     let tys = [ty.clone()];
     let mut out = vec![];
     let mut rows: Vec<Vec<P>> = vec![];
-    for p in pats {
+    let alternatives = pats.iter().flat_map(|p| match &p.kind {
+        PatKind::Or(alts) => alts.iter().collect(),
+        _ => vec![*p],
+    });
+    for p in alternatives {
         let lp = lower(t, p);
         if ex.useful(&rows, std::slice::from_ref(&lp), &tys).is_none() {
             out.push(

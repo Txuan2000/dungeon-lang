@@ -9,6 +9,7 @@
 //! drops its owned locals in reverse order, early exits drop every frame being left. A moved
 //! value is zeroed, and Drop of a zero value is a no-op, so drops never need move tracking.
 use crate::check::*;
+use crate::compare::{is_primitive, Cmp};
 use crate::resolve::*;
 use crate::types::Ty;
 use dg_ast::{
@@ -17,7 +18,7 @@ use dg_ast::{
 };
 use dg_ir as ir;
 use dg_ir::{Const, FmtPart, LocalId, Operand, Place, Rvalue, Stmt as S};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub struct ProgB<'g> {
     g: &'g Globals,
@@ -26,6 +27,7 @@ pub struct ProgB<'g> {
     pub funcs: HashMap<(FnId, Vec<Ty>), ir::FuncId>,
     /// Lambda bodies, appended after the named functions: FuncId = `funcs.len() + index`.
     pub lambdas: Vec<Option<ir::Func>>,
+    pub compares: HashMap<(Cmp, Ty), ir::FuncId>,
     sm: &'g dg_ast::SourceMap,
 }
 
@@ -41,8 +43,12 @@ impl<'g> ProgB<'g> {
             tmap: HashMap::new(),
             funcs,
             lambdas: vec![],
+            compares: HashMap::new(),
             sm,
         }
+    }
+    pub fn globals(&self) -> &'g Globals {
+        self.g
     }
     /// `file:line:col` of a span start, as the file name was given to the compiler.
     fn loc(&self, span: dg_ast::Span) -> String {
@@ -100,7 +106,7 @@ impl<'g> ProgB<'g> {
             }
         }
     }
-    fn slot_ty(&mut self, t: &Ty) -> ir::Ty {
+    pub fn slot_ty(&mut self, t: &Ty) -> ir::Ty {
         match t {
             Ty::Unit => ir::Ty::Int(ir::IntTy::U8),
             t => self.ir_ty(t),
@@ -217,6 +223,7 @@ struct Lx<'a, 'g> {
     t: &'a Tables,
     locals: Vec<ir::Local>,
     vars: Vec<Option<(LocalId, bool)>>,
+    or_vars: HashSet<VarId>,
     frames: Vec<Frame>,
     bufs: Vec<Vec<S>>,
     loop_depths: Vec<usize>,
@@ -245,24 +252,15 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
     } else {
         ret_ir
     };
-    let mut lx = Lx {
+    let mut lx = Lx::new(
         pb,
-        g,
         t,
-        locals: vec![],
-        vars: vec![None; t.vars.len()],
-        frames: vec![],
-        bufs: vec![vec![]],
-        loop_depths: vec![],
-        ret_ir: ret_ir.clone(),
-        ret_ty: t.ret.clone(),
-        ret_ref,
-        name: name.clone(),
-        nlambda: 0,
-        unchecked: fd.unchecked,
-        cur: None,
-        last_loc: None,
-    };
+        ret_ir.clone(),
+        t.ret.clone(),
+        name.clone(),
+        fd.unchecked,
+    );
+    lx.ret_ref = ret_ref;
     let _ = targs;
     let mut params = vec![];
     let mut owned = vec![];
@@ -335,24 +333,14 @@ fn lower_lambda(
 ) -> ir::Func {
     let g = pb.g;
     let ret_ir = pb.ir_ty(&info.ret);
-    let mut lx = Lx {
+    let mut lx = Lx::new(
         pb,
-        g,
         t,
-        locals: vec![],
-        vars: vec![None; t.vars.len()],
-        frames: vec![],
-        bufs: vec![vec![]],
-        loop_depths: vec![],
-        ret_ir: ret_ir.clone(),
-        ret_ty: info.ret.clone(),
-        ret_ref: false,
-        name: name.clone(),
-        nlambda: 0,
+        ret_ir.clone(),
+        info.ret.clone(),
+        name.clone(),
         unchecked,
-        cur: None,
-        last_loc: None,
-    };
+    );
     let mut captures = vec![];
     for &(v, _) in &info.captures {
         let it = lx.pb.slot_ty(&t.vars[v].ty);
@@ -390,6 +378,74 @@ fn lower_lambda(
         c_abi: false,
         c_varargs: false,
         captures,
+    }
+}
+
+enum Named {
+    Fn(FnId, ir::FuncId),
+    Variant(ir::TypeId, usize),
+}
+
+fn lower_fn_value(
+    pb: &mut ProgB,
+    t: &Tables,
+    named: Named,
+    ps: &[Ty],
+    ret: &Ty,
+    name: String,
+) -> ir::Func {
+    let g = pb.g;
+    let ret_ir = pb.ir_ty(ret);
+    let mut lx = Lx::new(pb, t, ret_ir.clone(), ret.clone(), name.clone(), false);
+    lx.frames.push(Frame {
+        owned: vec![],
+        block: true,
+    });
+    let mut params = vec![];
+    let mut args = vec![];
+    for (i, ty) in ps.iter().enumerate() {
+        let it = lx.pb.slot_ty(ty);
+        let copy = g.is_copy(ty);
+        let lt = if copy { it } else { ir::Ty::Ref(Box::new(it)) };
+        let l = lx.new_local(&format!("p{i}"), lt);
+        params.push(l);
+        let place = if copy {
+            local(l)
+        } else {
+            Place::Deref(Box::new(local(l)))
+        };
+        let how = match named {
+            Named::Fn(f, _) => pass(g, &g.fns[f], g.fns[f].params[i].mode, ty),
+            Named::Variant(..) => Pass::Owned,
+        };
+        args.push(match how {
+            Pass::Ref => cp(local(l)),
+            Pass::ByVal => cp(place),
+            Pass::Owned => lx.consume(Val::Place(place), ty),
+        });
+    }
+    let call = match named {
+        Named::Fn(_, fid) => Rvalue::Call(fid, args),
+        Named::Variant(tid, k) => Rvalue::Variant(tid, k as u32, args),
+    };
+    if ret_ir == ir::Ty::Unit {
+        lx.emit(S::Eval(call));
+        lx.emit(S::Return(None));
+    } else {
+        let r = lx.new_local("ret", ret_ir.clone());
+        lx.emit(S::Assign(local(r), call));
+        lx.emit(S::Return(Some(cp(local(r)))));
+    }
+    ir::Func {
+        name,
+        params,
+        ret: ret_ir,
+        locals: lx.locals,
+        body: lx.bufs.pop().unwrap(),
+        extern_c: None,
+        c_abi: false,
+        c_varargs: false,
+        captures: vec![],
     }
 }
 
@@ -493,6 +549,35 @@ fn bool_c(b: bool) -> Operand {
 }
 
 impl<'a, 'g> Lx<'a, 'g> {
+    fn new(
+        pb: &'a mut ProgB<'g>,
+        t: &'a Tables,
+        ret_ir: ir::Ty,
+        ret_ty: Ty,
+        name: String,
+        unchecked: bool,
+    ) -> Self {
+        Lx {
+            g: pb.g,
+            pb,
+            t,
+            locals: vec![],
+            vars: vec![None; t.vars.len()],
+            or_vars: HashSet::new(),
+            frames: vec![],
+            bufs: vec![vec![]],
+            loop_depths: vec![],
+            ret_ir,
+            ret_ty,
+            ret_ref: false,
+            name,
+            nlambda: 0,
+            unchecked,
+            cur: None,
+            last_loc: None,
+        }
+    }
+
     // ------------------------------------------------------------ plumbing
 
     fn emit(&mut self, s: S) {
@@ -1237,6 +1322,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             PatKind::Wild => true,
             PatKind::Ident(_) => matches!(self.t.pats.get(&p.id), Some(PatRes::Bind(_))),
             PatKind::Tuple(ps) => ps.iter().all(|p| self.irrefutable(p)),
+            PatKind::Or(ps) => ps.iter().any(|p| self.irrefutable(p)),
             _ => false,
         }
     }
@@ -1263,18 +1349,53 @@ impl<'a, 'g> Lx<'a, 'g> {
         match &p.kind {
             PatKind::Ident(n) => {
                 if let Some(PatRes::Bind(v)) = self.t.pats.get(&p.id) {
-                    let ty = self.t.pat_ty[&p.id].clone();
-                    let it = self.pb.slot_ty(&ty);
-                    if self.g.is_copy(&ty) {
-                        let l = self.new_local(n, it);
-                        self.emit(S::Assign(local(l), Rvalue::Use(cp(place))));
-                        self.vars[*v] = Some((l, false));
-                    } else {
-                        let l = self.new_local(n, ir::Ty::Ref(Box::new(it)));
-                        self.emit(S::Assign(local(l), Rvalue::Ref(place)));
-                        self.vars[*v] = Some((l, true));
+                    if !self.or_vars.contains(v) {
+                        self.declare_binding(p, n, *v);
+                    }
+                    let (l, by_ref) = self.vars[*v].expect("declared above");
+                    self.emit(S::Assign(
+                        local(l),
+                        if by_ref {
+                            Rvalue::Ref(place)
+                        } else {
+                            Rvalue::Use(cp(place))
+                        },
+                    ));
+                }
+            }
+            PatKind::Or(alts) => {
+                let mut names = vec![];
+                self.bindings(&alts[0], &mut names);
+                if names.is_empty() {
+                    return;
+                }
+                let outer = self.or_vars.clone();
+                for (p, n, v) in names {
+                    if self.or_vars.insert(v) {
+                        self.declare_binding(p, n, v);
                     }
                 }
+                let mut tail = vec![];
+                for (i, alt) in alts.iter().enumerate().rev() {
+                    let bind = self.sub(|s| s.bind_pat(alt, place.clone()));
+                    if i + 1 == alts.len() {
+                        tail = bind;
+                        continue;
+                    }
+                    let ok = self.new_local("ok", ir::Ty::Bool);
+                    let mut v = vec![S::Assign(local(ok), Rvalue::Use(bool_c(false)))];
+                    v.extend(self.test(&[(alt, place.clone())], ok));
+                    v.push(S::If {
+                        cond: cp(local(ok)),
+                        then: bind,
+                        els: tail,
+                    });
+                    tail = v;
+                }
+                for s in tail {
+                    self.emit(s);
+                }
+                self.or_vars = outer;
             }
             PatKind::Variant { args, .. } => {
                 if let Some(PatRes::Variant(k)) = self.t.pats.get(&p.id) {
@@ -1290,6 +1411,29 @@ impl<'a, 'g> Lx<'a, 'g> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn declare_binding(&mut self, p: &Pat, name: &str, v: VarId) {
+        let ty = &self.t.pat_ty[&p.id];
+        let copy = self.g.is_copy(ty);
+        let it = self.pb.slot_ty(ty);
+        let it = if copy { it } else { ir::Ty::Ref(Box::new(it)) };
+        self.vars[v] = Some((self.new_local(name, it), !copy));
+    }
+
+    fn bindings<'p>(&self, p: &'p Pat, out: &mut Vec<(&'p Pat, &'p str, VarId)>) {
+        match &p.kind {
+            PatKind::Ident(n) => {
+                if let Some(PatRes::Bind(v)) = self.t.pats.get(&p.id) {
+                    out.push((p, n, *v));
+                }
+            }
+            PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) => {
+                ps.iter().for_each(|a| self.bindings(a, out))
+            }
+            PatKind::Or(ps) => self.bindings(&ps[0], out),
+            PatKind::Wild | PatKind::Path(_) | PatKind::Lit(_) => {}
         }
     }
 
@@ -1362,6 +1506,24 @@ impl<'a, 'g> Lx<'a, 'g> {
                     }
                     _ => self.test(rest, ok),
                 }
+            }
+            PatKind::Or(alts) => {
+                let hit = self.new_local("hit", ir::Ty::Bool);
+                let mut v = vec![S::Assign(local(hit), Rvalue::Use(bool_c(false)))];
+                for alt in alts {
+                    let t = self.test(&[(alt, pl.clone())], hit);
+                    v.push(S::If {
+                        cond: cp(local(hit)),
+                        then: vec![],
+                        els: t,
+                    });
+                }
+                v.push(S::If {
+                    cond: cp(local(hit)),
+                    then: self.test(rest, ok),
+                    els: vec![],
+                });
+                v
             }
             PatKind::Tuple(ps) => {
                 let mut sub: Vec<(&Pat, Place)> = ps
@@ -1460,6 +1622,28 @@ impl<'a, 'g> Lx<'a, 'g> {
                     self.emit(S::Assign(local(l), Rvalue::CFnPtr(fid)));
                     Val::Op(cp(local(l)))
                 }
+                Some(r @ (Res::FnValue(..) | Res::VariantFn(..))) => {
+                    let (Ty::Fn(ps, ret) | Ty::Clo(ps, ret, _)) = &ty else {
+                        unreachable!("a function value has a function type")
+                    };
+                    let named = match r {
+                        Res::FnValue(f, targs) => Named::Fn(f, self.pb.funcs[&(f, targs)]),
+                        Res::VariantFn(t, k) => Named::Variant(self.pb.intern(&t), k),
+                        _ => unreachable!(),
+                    };
+                    let name = format!("{}.lambda{}", self.name, self.nlambda);
+                    self.nlambda += 1;
+                    let fid = self.pb.funcs.len() + self.pb.lambdas.len();
+                    let func = lower_fn_value(self.pb, self.t, named, ps, ret, name);
+                    self.pb.lambdas.push(Some(func));
+                    if matches!(ty, Ty::Clo(..)) {
+                        return self.assign_temp(&ty, Rvalue::CloNew(fid, vec![]));
+                    }
+                    let fty = self.pb.ir_ty(&ty);
+                    let l = self.new_local("f", fty);
+                    self.emit(S::Assign(local(l), Rvalue::Closure(fid, vec![])));
+                    Val::Op(cp(local(l)))
+                }
                 Some(Res::UnitVariant(t, k)) => {
                     let tid = self.pb.intern(&t);
                     self.assign_temp(&t, Rvalue::Variant(tid, k as u32, vec![]))
@@ -1535,6 +1719,12 @@ impl<'a, 'g> Lx<'a, 'g> {
             ExprKind::Binary(op, a, b) => {
                 let aty = self.ty(a);
                 let av = self.expr(a);
+                if !is_primitive(&aty) {
+                    let pa = self.place_of(av, &aty);
+                    let bv = self.expr(b);
+                    let pb = self.place_of(bv, &aty);
+                    return self.compare(*op, &aty, pa, pb);
+                }
                 let ao = self.read(av, &aty);
                 let bv = self.expr(b);
                 let bo = self.read(bv, &aty);
@@ -2211,14 +2401,22 @@ impl<'a, 'g> Lx<'a, 'g> {
             CallRes::AssertEq => {
                 let aty = self.ty(&args[0].value);
                 let av = self.expr(&args[0].value);
-                let ao = self.read(av, &aty);
-                let bv = self.expr(&args[1].value);
-                let bo = self.read(bv, &aty);
+                let (ao, bo, same);
+                if is_primitive(&aty) {
+                    ao = self.read(av, &aty);
+                    let bv = self.expr(&args[1].value);
+                    bo = self.read(bv, &aty);
+                    same = Rvalue::Bin(ir::BinOp::Eq, ao.clone(), bo.clone());
+                } else {
+                    let pa = self.place_of(av, &aty);
+                    let bv = self.expr(&args[1].value);
+                    let pb = self.place_of(bv, &aty);
+                    let v = self.compare(BinOp::Eq, &aty, pa.clone(), pb.clone());
+                    same = Rvalue::Use(self.read(v, &Ty::Bool));
+                    (ao, bo) = (cp(pa), cp(pb));
+                }
                 let c = self.new_local("c", ir::Ty::Bool);
-                self.emit(S::Assign(
-                    local(c),
-                    Rvalue::Bin(ir::BinOp::Eq, ao.clone(), bo.clone()),
-                ));
+                self.emit(S::Assign(local(c), same));
                 let it = self.pb.slot_ty(&aty);
                 let els = self.sub(|s| {
                     s.push_frame(false);
@@ -2238,6 +2436,29 @@ impl<'a, 'g> Lx<'a, 'g> {
                 Val::Unit
             }
         }
+    }
+
+    fn compare(&mut self, op: BinOp, ty: &Ty, a: Place, b: Place) -> Val {
+        let (cmp, a, b) = match op {
+            BinOp::Eq | BinOp::Ne => (Cmp::Eq, a, b),
+            BinOp::Lt => (Cmp::Lt, a, b),
+            BinOp::Le => (Cmp::Le, a, b),
+            BinOp::Gt => (Cmp::Lt, b, a),
+            BinOp::Ge => (Cmp::Le, b, a),
+            _ => unreachable!("not a comparison"),
+        };
+        if *ty == Ty::Unit {
+            return Val::Op(bool_c(op == BinOp::Eq));
+        }
+        let ra = self.borrow(Val::Place(a), ty);
+        let rb = self.borrow(Val::Place(b), ty);
+        let f = self.pb.compare_fn(cmp, ty);
+        let v = self.assign_temp(&Ty::Bool, Rvalue::Call(f, vec![ra, rb]));
+        if op != BinOp::Ne {
+            return v;
+        }
+        let o = self.read(v, &Ty::Bool);
+        self.assign_temp(&Ty::Bool, Rvalue::Un(ir::UnOp::Not, o))
     }
 
     /// `panic(<formatted message>)`

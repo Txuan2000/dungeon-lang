@@ -1,0 +1,10 @@
+# expect-error-line: 10
+# hint: đang
+enum E:
+    A(str)
+    B(str)
+
+fn main():
+    var e = A("x")
+    match e:
+        A(s) | B(s) => e = A(s + "y")

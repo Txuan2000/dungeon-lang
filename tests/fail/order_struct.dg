@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: chỉ cho số, char, str
+struct P:
+    n: int
+
+fn main():
+    print(P(n=1) < P(n=2))

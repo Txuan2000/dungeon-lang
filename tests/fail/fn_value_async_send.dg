@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: `async fn` không chạy trên thread khác được
+import std.task
+
+async fn load(n: int) -> int:
+    return n
+
+async fn main():
+    let f: fn(int) -> task.Task[int] + Send = load

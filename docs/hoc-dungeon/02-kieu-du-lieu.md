@@ -108,6 +108,9 @@ Err("không phải số: abc")
 Err("tuổi âm")
 ```
 
+Khi không cần `match`: `opt.unwrap_or(0)`, `opt.is_some()`, `opt.map(f)`, `opt.ok_or(lỗi)?`, `kq.map_err(f)?`. Một nhánh `match` nhận
+được nhiều mẫu: `1 | 2 | 3 => ...`, `Err(Missing(m) | Bad(m)) => ...`.
+
 Chương trình đầy đủ: [`05_option_result.dg`](../../examples/hoc/05_option_result.dg).
 
 Tiếp theo: [Chương 3. Tập hợp và closure](03-tap-hop.md).

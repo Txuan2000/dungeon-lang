@@ -454,6 +454,7 @@ pub enum PatKind {
     Path(Vec<String>),
     Lit(Lit), // 1, -1, "x", 'c', true
     Tuple(Vec<Pat>),
+    Or(Vec<Pat>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

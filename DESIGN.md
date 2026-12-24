@@ -69,12 +69,16 @@ và `if/else` ở cuối. Hàm có `-> T` mà có đường đi không trả v�
 số thực mặc định `float`). Không chuyển kiểu ngầm giữa các kiểu số; dùng `.to_int()`, `.to_u32()`,
 `.to_float()`... Literal nguyên kiểm tra vừa kiểu. Generic: thân hàm được kiểm tra theo từng bản
 đơn hình hóa (kiểu template C++); bound được kiểm tra lúc khởi tạo. Bound có sẵn: `Ord`
-(số, char, str), `Eq` (số, bool, char, str). `==`/`!=` chỉ cho số, bool, char, str; `< <= > >=` cho
-số, char, str. `+` cho số và str (nối chuỗi). `and/or/not` chỉ cho bool.
+(số, char, str và `list`/tuple/`array` của chúng), `Eq` (mọi kiểu so sánh được). `==`/`!=` so sánh theo cấu trúc: số, bool, char,
+str, `ptr`, và `list`, `dict` (không kể thứ tự), tuple, `array`, struct, enum khi mọi phần của nó so sánh được; `fn`, `Rc`, handle,
+`ref struct`, union C thì không. `< <= > >=` cho số, char, str và theo thứ tự từ điển cho `list`/tuple/`array`. `NaN` khác chính nó ở mọi
+độ sâu. Mỗi kiểu ghép sinh một hàm IR `T.==` chỉ nhận hai tham chiếu, không copy (`crates/dg-front/src/compare.rs`). `+` cho số và str (nối chuỗi). `and/or/not` chỉ cho bool.
 
 **Enum & variant.** Variant gọi trần (`Heal(5)`, `Quit`, `None`) nếu tên duy nhất trong phạm vi;
 trùng tên giữa nhiều enum → lỗi, help "ghi rõ `Enum.Variant`". Gọi có tên `Shape.Circle(1.0)` luôn
-được. Struct: `Player(name="Dung", hp=10)` hoặc theo vị trí; phải đủ mọi field, không trùng.
+được. Trong mẫu, variant được tìm theo kiểu của giá trị trước, nên enum của module khác cũng viết trần được (`Str(s) =>` với `toml.Value`).
+Mẫu `A(x) | B(x) => ...` khớp một trong các vế; mọi vế phải đặt cùng tên biến, cùng kiểu; lồng được ở mọi chỗ. Mẫu trong `let` và `for` phải luôn
+khớp. Struct: `Player(name="Dung", hp=10)` hoặc theo vị trí; phải đủ mọi field, không trùng.
 Gọi hàm cũng được dùng đối số có tên.
 
 **`?`.** Trên `Option[T]` trong hàm trả `Option[_]`, trên `Result[T, E]` trong hàm trả `Result[_, E]`
@@ -417,6 +421,9 @@ Gỡ hai giới hạn của phần trên. Các quy tắc "chỉ được gọi h
   (xuyên tuple/enum/list/struct) hay biến `let r = f(x)` với `f -> ref T` — lỗi ``closure được lưu lại không bắt được tham chiếu``.
   Lambda là đối số trực tiếp của tham số `fn` (mượn) bắt được thoải mái. Vì closure lồng và `async fn`/thread đều
   dựa vào cùng điểm kiểm (bắt biến của lambda thoát), một chỗ chặn được cả trả về, lưu field/list/Option, lồng nhau, qua `await`.
+- **Tên hàm và variant làm giá trị:** `xs.map(double)`, `let f = double`, `r.map_err(Bad)`. Nghĩa đúng bằng lambda `fn(x): double(x)`: front-end sinh một
+  hàm bọc, đối số `owned` được copy. **An toàn (S1):** không dùng được hàm `inout`, `-> ref`, hàm C, hàm chỉ gọi được trong `unsafe:`, hàm nội bộ của std;
+  `async fn` không thành `+ Send` (executor chỉ chạy trên thread của `main`).
 - **Gọi:** `f(x)`, `xs[i](x)`, `make()(x)`, `s.cb(x)` (field kiểu `fn`). Gọi không tiêu thụ closure.
 - **So sánh `==`/in `print(f)` / f-string** giá trị `fn` (kể cả trong `list`/tuple/Option) → lỗi.
   (Struct/enum/tuple chứa `fn` cũng bị chặn: xem "Đợt xử lý giới hạn L2b".)

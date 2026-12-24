@@ -1,0 +1,67 @@
+struct Point:
+    x: int
+    y: float
+
+struct Line:
+    name: str
+    points: list[Point]
+    tag: Option[str]
+
+enum Json:
+    Null
+    Num(float)
+    Text(str)
+    Arr(list[Json])
+    Obj(dict[str, Json])
+
+struct Pair[A, B]:
+    a: A
+    b: B
+
+fn line(name: str, n: int) -> Line:
+    var ps: list[Point] = []
+    for i in range(n):
+        ps.push(Point(x=i, y=i.to_float() / 2.0))
+    return Line(name=name, points=ps, tag=Some(name))
+
+fn count[T: Eq](xs: list[T], x: T) -> int:
+    var n = 0
+    for y in xs:
+        if x == y:
+            n += 1
+    return n
+
+fn largest[T: Ord](xs: list[T]) -> T:
+    var best = xs[0]
+    for x in xs:
+        if x > best:
+            best = x
+    return best
+
+fn main():
+    print([1, 2] == [1, 2], [1, 2] == [1, 3], [1, 2] != [1, 2, 3], ["a"] == ["a"])
+    print((1, "x", true) == (1, "x", true), (1, "x") != (1, "y"))
+    print(Some("a") == Some("a"), Some(1) == None, None == Some([1]))
+    let a: array[int, 3] = [1, 2, 3]
+    var b = a
+    print(a == b)
+    b[2] = 9
+    print(a == b, a < b, a >= b)
+    print(line("k", 3) == line("k", 3), line("k", 3) == line("k", 2), line("k", 1) == line("m", 1))
+    let doc = Obj({"a": Arr([Num(1.0), Null]), "b": Text("x")})
+    print(doc == Obj({"b": Text("x"), "a": Arr([Num(1.0), Null])}), doc == Obj({"a": Null, "b": Text("x")}), doc == Null)
+    print({"a": [1], "b": []} == {"b": [], "a": [1]}, {"a": 1} == {"c": 1}, {"a": 1} == {"a": 2})
+    print([1, 2] < [1, 3], [1] < [1, 0], [2] > [1, 9], [1, 2] <= [1, 2], [1, 2] < [1, 2])
+    print((1, "b") < (1, "c"), (2, "a") <= (1, "z"), ("a", 1.5) >= ("a", 1.5))
+    let nan = 0.0 / 0.0
+    print([nan] == [nan], [nan] < [1.0], (nan, 1) <= (nan, 1))
+    var scores = [(3, "an"), (1, "bình"), (3, "ái"), (2, "cúc")]
+    scores.sort()
+    print(scores, largest(scores), scores.index_of((2, "cúc")))
+    print(count([[1], [2], [1]], [1]), [Some(1), None].contains(None), [Point(x=1, y=2.0)].contains(Point(x=1, y=2.0)))
+    print(Pair(a=[1], b="z") == Pair(a=[1], b="z"), Pair(a=(), b=1) == Pair(a=(), b=2))
+    assert_eq(line("q", 2), line("q", 2))
+    assert_eq([1, 2].map(fn(x): x * 2), [2, 4])
+    match doc:
+        Obj(d) => print(d == {"a": Arr([Num(1.0), Null]), "b": Text("x")})
+        _ => print("SAI")

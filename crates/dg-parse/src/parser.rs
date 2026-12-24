@@ -1074,6 +1074,23 @@ impl<'a> Parser<'a> {
 
     fn pat(&mut self) -> P<Pat> {
         let lo = self.lo();
+        let first = self.pat_one()?;
+        if !self.is("|") {
+            return Ok(first);
+        }
+        let mut alts = vec![first];
+        while self.eat("|") {
+            alts.push(self.pat_one()?);
+        }
+        Ok(Pat {
+            id: self.id(),
+            kind: PatKind::Or(alts),
+            span: self.since(lo),
+        })
+    }
+
+    fn pat_one(&mut self) -> P<Pat> {
+        let lo = self.lo();
         let kind = match self.tok().clone() {
             Tok::Ident(s) if s == "_" => {
                 self.bump();

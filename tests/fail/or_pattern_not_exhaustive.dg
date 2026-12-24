@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: thiếu nhánh `C`
+enum E:
+    A(int)
+    B(int)
+    C
+
+fn main():
+    match A(1):
+        A(_) | B(_) => print("x")

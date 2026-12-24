@@ -1,0 +1,75 @@
+import std.toml
+
+enum Shape:
+    Circle(int)
+    Square(int)
+    Rect(int, int)
+    Named(str, int)
+    Alias(int, str)
+    Empty
+
+fn size(s: Shape) -> int:
+    match s:
+        Circle(n) | Square(n) => return n
+        Rect(w, 0) | Rect(0, w) => return -w
+        Rect(w, h) => return w * h
+        Named(_, n) | Alias(n, _) => return n * 100
+        Empty => return 0
+
+fn name(s: Shape) -> str:
+    match s:
+        Named(t, _) | Alias(_, t) => return t.to_upper()
+        Circle(_) | Square(_) | Rect(_, _) | Empty => return "-"
+
+fn day(n: int) -> str:
+    match n:
+        1 | 7 => return "nghỉ"
+        2 | 3 | 4 | 5 | 6 => return "làm"
+        _ => return "?"
+
+fn command(s: str) -> int:
+    match s:
+        "thoát" | "quit" | "q" => return 0
+        "chạy" | "run" => return 1
+        _ => return 2
+
+fn both(p: (Option[str], Option[str])) -> str:
+    match p:
+        (Some(x), None) | (None, Some(x)) => return x
+        (Some("a" | "b"), Some(y)) => return "ab" + y
+        (Some(x), Some(y)) => return x + y
+        (None, None) => return "không có"
+
+fn pair(a: bool, b: bool) -> int:
+    match (a, b):
+        (true, true) | (false, false) => return 1
+        (true, false) | (false, true) => return 0
+
+fn kind(v: toml.Value) -> str:
+    match v:
+        Str(s) => return s
+        Int(_) | Float(_) => return "số"
+        Bool(b) => return f"{b}"
+        Moment(_) | Arr(_) | Table(_) => return "khác"
+
+fn main():
+    for s in [Circle(3), Square(4), Rect(5, 0), Rect(0, 6), Rect(2, 3), Named("an", 7), Alias(8, "bình"), Empty]:
+        print(size(s), name(s))
+    print(day(1), day(6), day(7), day(9))
+    print(command("q"), command("chạy"), command("x"))
+    print(both((Some("x"), None)), both((None, Some("y"))), both((Some("b"), Some("!"))), both((Some("c"), Some("!"))), both((None, None)))
+    print(pair(true, true), pair(false, true))
+    match toml.parse("a = 'chữ'\nb = 1.5\nc = true"):
+        Ok(t) =>
+            for k in ["a", "b", "c"]:
+                match toml.get(t, k):
+                    Some(v) => print(kind(v))
+                    None => print("thiếu")
+        Err(e) => print(e)
+    var total = 0
+    for x in [Some(1), None, Some(5), Some(9)]:
+        match x:
+            Some(1 | 5) => total += 1
+            Some(n) => total += n
+            None => pass
+    print(total)

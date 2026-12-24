@@ -78,7 +78,7 @@ pub struct AdtDef {
     pub c_union: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Bound {
     Ord,
     Eq,
@@ -2040,10 +2040,13 @@ impl Globals {
                     _ => false,
                 })
             }),
-            (Bound::Ord, t) => matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str),
-            (Bound::Eq, t) => {
-                matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str | Ty::Bool)
-            }
+            (Bound::Ord | Bound::Eq, t) => crate::compare::comparable(
+                self,
+                t,
+                *b == Bound::Ord,
+                &|i| self.bound_ok(b, &Ty::Param(i), ctx),
+                &mut vec![],
+            ),
             (Bound::Trait(tr, ta), Ty::Adt(a, aa)) => {
                 self.adts[*a].traits.iter().any(|(tt, xs, pp)| {
                     tt == tr
