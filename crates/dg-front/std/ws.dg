@@ -1,4 +1,4 @@
-## WebSocket phía máy chủ (RFC 6455), mở qua `app.ws(..)` của `std.http`; chạy trên cả TCP và TLS.
+## WebSocket (RFC 6455) trên TCP và TLS: phía máy chủ mở qua `app.ws(..)` của `std.http`, phía khách qua `fetch.websocket(..)`.
 ##
 ##     async fn talk(s: ws.Socket):
 ##         while true:
@@ -9,10 +9,11 @@
 ##     app.ws("/ws", ws.options(), fn(s, r): talk(s))
 ##
 ## Trình duyệt ở trang khác nguồn bị từ chối (403) trừ khi nguồn đó nằm trong `Options.origins`.
-## Chưa có: nén `permessage-deflate`, subprotocol, WebSocket phía khách.
+## Chưa có: nén `permessage-deflate`.
 
 import std.bin
 import std.net
+import std.random
 import std.task
 import std.time
 
@@ -33,6 +34,8 @@ struct Options:
     write_ms: int
     ## Nguồn (`Origin`) được phép ngoài chính máy chủ này, ví dụ `["https://game.vn"]`; `["*"]` nhận mọi nguồn.
     origins: list[str]
+    ## Subprotocol dùng được. Máy chủ chọn cái đầu tiên khách xin mà có ở đây; khách gửi cả danh sách này. Xem `Socket.protocol`.
+    protocols: list[str]
 
 ## @internal
 enum Wire:
@@ -46,6 +49,7 @@ struct Inbound:
     partial: list[u8]
     text: bool
     open: bool
+    masked: bool
 
 ## @internal
 enum Event:
@@ -58,6 +62,10 @@ enum Event:
 
 ## Một kết nối WebSocket. Sao chép giá trị này là thêm một tay cầm tới cùng kết nối, nên giữ được trong danh sách phòng chơi.
 struct Socket:
+    ## Subprotocol hai bên đã chọn; `""` = không có.
+    protocol: str
+    ## @internal
+    client: bool
     ## @internal
     io: Wire
     ## @internal
@@ -85,7 +93,7 @@ struct Socket:
 
 ## Giới hạn mặc định.
 fn options() -> Options:
-    return Options(max_message=1048576, max_queue=1048576, ping_ms=30000, write_ms=30000, origins=[])
+    return Options(max_message=1048576, max_queue=1048576, ping_ms=30000, write_ms=30000, origins=[], protocols=[])
 
 impl Wire:
     ## @internal
@@ -208,18 +216,31 @@ fn is_allowed(opt: Options, origin: str, host: str) -> bool:
         None => return false
 
 ## @internal
-fn put_frame(out: inout list[u8], op: int, payload: list[u8]):
+fn put_frame(out: inout list[u8], op: int, payload: list[u8], key: list[u8]):
     out.push((128 | op).to_u8())
     let n = payload.len()
+    let mask = 0 if key.is_empty() else 128
     if n < 126:
-        out.push(n.to_u8())
+        out.push((mask | n).to_u8())
     elif n < 65536:
-        out.push(126)
+        out.push((mask | 126).to_u8())
         bin.put_u16_be(out, n)
     else:
-        out.push(127)
+        out.push((mask | 127).to_u8())
         bin.put_u64_be(out, n)
-    out.extend(payload)
+    if key.is_empty():
+        out.extend(payload)
+        return
+    out.extend(key)
+    for i in range(n):
+        out.push(payload[i] ^ key[i & 3])
+
+## @internal
+fn pick_protocol(offered: str, known: list[str]) -> str:
+    for one in offered.split(","):
+        if known.contains(one.trim()):
+            return one.trim()
+    return ""
 
 ## @internal
 fn is_close_code(code: int) -> bool:
@@ -234,7 +255,7 @@ fn next_event(v: inout Inbound, max: int) -> Event:
     let b1 = v.data[v.pos + 1].to_int()
     let op = b0 & 15
     let fin = b0 >= 128
-    if (b0 & 112) != 0 or b1 < 128:
+    if (b0 & 112) != 0 or (b1 >= 128) != v.masked:
         return Bad(1002)
     var size = b1 & 127
     if op >= 8:
@@ -257,13 +278,15 @@ fn next_event(v: inout Inbound, max: int) -> Event:
         start += wide
     if op < 8 and size > max - v.partial.len():
         return Bad(1009)
-    if v.data.len() - start - 4 < size:
+    let key_len = 4 if v.masked else 0
+    if v.data.len() - start - key_len < size:
         return More
-    let key = [v.data[start], v.data[start + 1], v.data[start + 2], v.data[start + 3]]
-    start += 4
+    let key = v.data.slice(start, start + key_len)
+    start += key_len
     var p = v.data.slice(start, start + size)
-    for i in range(size):
-        p[i] = p[i] ^ key[i & 3]
+    if v.masked:
+        for i in range(size):
+            p[i] = p[i] ^ key[i & 3]
     v.pos = start + size
     if op == 9:
         return Ping(p)
@@ -314,9 +337,9 @@ fn empty() -> list[u8]:
     return []
 
 ## @internal
-fn attach(io: Wire, opt: Options, early: list[u8]) -> Socket:
-    let inbound = Inbound(data=early, pos=0, partial=[], text=false, open=false)
-    return Socket(io=io, opt=opt, inbound=rc(inbound), event=rc(More), output=rc(empty()), queued=rc(0), turns=rc(0), closing=rc(false), ended=rc(false), dead=rc(false), reading=rc(false), writing=rc(false))
+fn attach(io: Wire, opt: Options, early: list[u8], client: bool, protocol: str) -> Socket:
+    let inbound = Inbound(data=early, pos=0, partial=[], text=false, open=false, masked=not client)
+    return Socket(protocol=protocol, client=client, io=io, opt=opt, inbound=rc(inbound), event=rc(More), output=rc(empty()), queued=rc(0), turns=rc(0), closing=rc(false), ended=rc(false), dead=rc(false), reading=rc(false), writing=rc(false))
 
 ## @internal
 async fn flush(s: Socket):
@@ -407,7 +430,7 @@ async fn finish(s: Socket):
     s.cut()
     while s.writing.get() or s.reading.get():
         await task.sleep_ms(5)
-    s.inbound.set(Inbound(data=[], pos=0, partial=[], text=false, open=false))
+    s.inbound.set(Inbound(data=[], pos=0, partial=[], text=false, open=false, masked=true))
     s.output.set([])
 
 impl Socket:
@@ -450,9 +473,10 @@ impl Socket:
         if waiting > 0 and waiting + payload.len() > self.opt.max_queue:
             self.cut()
             return false
+        let key = random.secure_bytes(4) if self.client else []
         self.output.update(fn(v: inout list[u8]):
             let before = v.len()
-            put_frame(v, op, payload)
+            put_frame(v, op, payload, key)
             let added = v.len() - before
             self.queued.set(self.queued.get() + added)
         )

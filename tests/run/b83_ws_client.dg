@@ -1,0 +1,76 @@
+import std.fetch
+import std.http
+import std.task
+import std.ws
+
+async fn echo(s: ws.Socket):
+    print("máy chủ:", s.protocol)
+    while true:
+        match await s.recv():
+            Some(ws.Message.Text(t)) =>
+                if t == "đóng":
+                    s.close(3001, "tạm biệt")
+                else:
+                    let sent = s.send(ws.Message.Text("dội " + t))
+            Some(m) =>
+                let sent = s.send(m)
+            None => return
+
+async fn talk(s: ws.Socket):
+    print("khách:", s.protocol)
+    let hello = s.send(ws.Message.Text("chào"))
+    for size in [0, 125, 126, 65535, 65536, 200000]:
+        var data: list[u8] = []
+        for i in range(size):
+            data.push((i % 251).to_u8())
+        let same = data
+        let sent = s.send(ws.Message.Binary(data))
+        while true:
+            match await s.recv():
+                None =>
+                    print("mất kết nối")
+                    return
+                Some(ws.Message.Text(t)) => print(t)
+                Some(ws.Message.Binary(b)) =>
+                    print(size, b == same)
+                    break
+    let last = s.send(ws.Message.Text("đóng"))
+    match await s.recv():
+        Some(_) => print("còn thông điệp")
+        None => print("đã đóng", s.is_open())
+
+async fn never(s: ws.Socket):
+    print("không được chạy")
+
+async fn attempt(name: str, url: str, opt: ws.Options):
+    var r = fetch.request("GET", url)
+    r.timeout_ms = 5000
+    match await fetch.websocket(r, opt, fn(s): never(s)):
+        Ok(_) => print(name, "mở được")
+        Err(e) => print(name, e.text().split(": /")[0])
+
+async fn main():
+    var opt = ws.options()
+    opt.protocols = ["v2", "v1"]
+    var app = http.app()
+    app.ws("/ws", opt, fn(s, r): echo(s))
+    app.get("/thuong", fn(r): http.text(200, "không phải ws"))
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            let running = server.run(app)
+            var mine = ws.options()
+            mine.protocols = ["v9", "v1"]
+            match await fetch.websocket(fetch.request("GET", f"ws://{addr}/ws"), mine, fn(s): talk(s)):
+                Ok(_) => print("xong")
+                Err(e) => print(e.text())
+            await attempt("trang thường:", f"ws://{addr}/thuong", ws.options())
+            await attempt("sai giao thức:", "http://game.vn/ws", ws.options())
+            var foreign = fetch.request("GET", f"ws://{addr}/ws")
+            foreign.headers.push(("Origin", "https://la.vn"))
+            match await fetch.websocket(foreign, ws.options(), fn(s): never(s)):
+                Ok(_) => print("mở được")
+                Err(e) => print("nguồn lạ:", e.text())
+            server.close()
+            let stopped = await running

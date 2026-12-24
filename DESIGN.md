@@ -1397,7 +1397,10 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   Hai task cùng `recv` trên một socket thì panic.
 - **SHA-1 (ngoại lệ của S17)**: RFC 6455 bắt buộc SHA-1 cho `Sec-WebSocket-Accept`. Nó chỉ xác nhận máy chủ hiểu giao thức, không bảo vệ dữ liệu nào.
   Bản cài đặt nằm trong `std/ws.dg`, đánh dấu nội bộ, kiểm bằng vector FIPS 180 và RFC 6455 (`tests/run/a62_ws_frames`).
-- **Giới hạn**: chưa có `permessage-deflate`, subprotocol, phía khách.
+- **Phía khách**: `fetch.websocket(r, opt, run)` mở, chạy `run` rồi luôn đóng êm và đóng fd (cùng `finish` với máy chủ), nên không có tay cầm nào phải nhớ đóng.
+  Khách che mọi khung bằng 4 byte từ `random.secure_bytes` và từ chối khung có mặt nạ; bắt tay sai khóa, phần mở rộng hay subprotocol không xin → `Err`.
+- **Subprotocol**: `Options.protocols`; máy chủ chọn cái đầu tiên trong danh sách của khách mà mình có, kết quả ở `Socket.protocol`.
+- **Giới hạn**: chưa có `permessage-deflate`.
 - Test: `tests/run/a62_ws_frames`, `a62_ws_server` (mọi backend), `crates/dg/tests/ws_node.rs` (client WebSocket của Node), `net_tls.rs` (WSS).
 
 ### Đồng hồ của vòng lặp

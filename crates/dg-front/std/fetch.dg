@@ -15,6 +15,7 @@ import std.gzip
 import std.http
 import std.math
 import std.net
+import std.random
 import std.task
 import std.time
 import std.ws
@@ -126,10 +127,10 @@ fn is_managed(name: str) -> bool:
     return low == "host" or low == "content-length" or low == "connection" or low == "transfer-encoding"
 
 ## @internal
-fn write_request(r: Request, u: Url) -> Result[list[u8], Error]:
+fn write_request(r: Request, u: Url, connection: str) -> Result[list[u8], Error]:
     if not http.is_token(r.method):
         return Err(Invalid("phương thức không hợp lệ: " + r.method))
-    var head = f"{r.method} {u.target} HTTP/1.1\r\nHost: {u.authority}\r\nConnection: close\r\n"
+    var head = f"{r.method} {u.target} HTTP/1.1\r\nHost: {u.authority}\r\nConnection: {connection}\r\n"
     for (k, v) in r.headers:
         if not http.is_token(k) or not http.is_field_value(v) or is_managed(k):
             return Err(Invalid("header không hợp lệ: " + k))
@@ -227,11 +228,10 @@ fn length_of(res: http.Response, method: str) -> int:
     return -1 if chunked else length
 
 ## @internal
-async fn receive(io: ws.Wire, r: Request, at: int) -> Result[http.Response, Error]:
+async fn read_head(io: ws.Wire, at: int) -> Result[(http.Response, list[u8]), Error]:
     var buf: list[u8] = []
     var seen = 0
-    var res = http.empty(0)
-    while res.status < 200:
+    while true:
         let end = http.find_head_end(buf, seen)
         if end >= 0:
             match bin.to_text(buf, 0, end):
@@ -239,11 +239,13 @@ async fn receive(io: ws.Wire, r: Request, at: int) -> Result[http.Response, Erro
                 Some(s) =>
                     match parse_status(s):
                         None => return Err(Protocol("phần đầu không đọc được"))
-                        Some(p) => res = p
-            if res.status < 100 or res.status == 101:
-                return Err(Protocol(f"mã trạng thái {res.status}"))
-            buf = buf.slice(end + 4, buf.len())
-            seen = 0
+                        Some(p) =>
+                            buf = buf.slice(end + 4, buf.len())
+                            seen = 0
+                            if p.status < 100:
+                                return Err(Protocol(f"mã trạng thái {p.status}"))
+                            if p.status == 101 or p.status >= 200:
+                                return Ok((p, buf))
             continue
         if buf.len() > 65536:
             return Err(Protocol("header quá dài"))
@@ -254,6 +256,16 @@ async fn receive(io: ws.Wire, r: Request, at: int) -> Result[http.Response, Erro
                 if part.len() == 0:
                     return Err(Net(net.Error.Closed))
                 buf.extend(part)
+    return Err(TooLarge)
+
+## @internal
+async fn receive(io: ws.Wire, r: Request, at: int) -> Result[http.Response, Error]:
+    let same = io
+    let (head, rest) = (await read_head(same, at))?
+    var res = head
+    var buf = rest
+    if res.status == 101:
+        return Err(Protocol(f"mã trạng thái {res.status}"))
     let length = length_of(res, r.method)
     if length == -3:
         return Err(Protocol("độ dài nội dung"))
@@ -292,7 +304,7 @@ fn exchange(r: Request, u: Url, at: int) -> task.Task[Result[http.Response, Erro
 
 ## @internal
 async fn converse(r: Request, u: Url, at: int) -> Result[http.Response, Error]:
-    match write_request(r, u):
+    match write_request(r, u, "close"):
         Err(e) => return Err(e)
         Ok(bytes) =>
             match await open(u, r.ca_pem, at):
@@ -381,3 +393,77 @@ async fn run(r: Request) -> Result[http.Response, Error]:
                             Err(e) => return Err(e)
                             Ok(next) => cur = next
     return Err(TooManyRedirects)
+
+## Mở WebSocket tới `r.url` (`ws://` hay `wss://`), chạy `run` với kết nối đó rồi đóng êm. Lỗi trước khi mở xong là `Err`, sau đó thì
+## `recv` trả `None`. `r` cho header, thời hạn bắt tay và CA; không theo chuyển hướng.
+##
+##     async fn talk(s: ws.Socket):
+##         s.send(ws.Message.Text("chào"))
+##         match await s.recv():
+##             Some(m) => print("có trả lời")
+##             None => print("đã đóng")
+##
+##     await fetch.websocket(fetch.request("GET", "wss://game.vn/ws"), ws.options(), fn(s): talk(s))
+fn websocket(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task[()]) -> task.Task[Result[(), Error]]:
+    return dial(r, opt, run)
+
+## @internal
+fn web_url(url: str) -> str:
+    match url.strip_prefix("wss://"):
+        Some(rest) => return "https://" + rest
+        None => pass
+    match url.strip_prefix("ws://"):
+        Some(rest) => return "http://" + rest
+        None => return ""
+
+## @internal
+fn accepted(res: http.Response, key: str, opt: ws.Options) -> Result[str, Error]:
+    if res.status != 101:
+        return Err(Protocol(f"không mở được WebSocket: mã trạng thái {res.status}"))
+    let protocol = http.lookup_or(res.headers, "sec-websocket-protocol", "")
+    let upgraded = http.has_token(res.headers, "upgrade", "websocket") and http.has_token(res.headers, "connection", "upgrade")
+    if not upgraded or http.lookup_or(res.headers, "sec-websocket-accept", "") != ws.accept_key(key):
+        return Err(Protocol("bắt tay WebSocket"))
+    if http.lookup_or(res.headers, "sec-websocket-extensions", "") != "" or (protocol != "" and not opt.protocols.contains(protocol)):
+        return Err(Protocol("server chọn phần mở rộng hoặc subprotocol không được xin"))
+    return Ok(protocol)
+
+## @internal
+async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task[()]) -> Result[(), Error]:
+    let at = time.now_ms() + math.max(r.timeout_ms, 1)
+    let key = ws.base64(random.secure_bytes(16))
+    var asked = r
+    asked.url = web_url(r.url)
+    if asked.url == "" or asked.method != "GET" or not asked.body.is_empty():
+        return Err(Invalid("WebSocket cần GET tới ws:// hoặc wss://, không có body: " + r.url))
+    asked.headers.extend([("Accept-Encoding", "identity"), ("Upgrade", "websocket"), ("Sec-WebSocket-Key", key), ("Sec-WebSocket-Version", "13")])
+    if not opt.protocols.is_empty():
+        asked.headers.push(("Sec-WebSocket-Protocol", opt.protocols.join(", ")))
+    let u = parse_url(asked.url)?
+    let bytes = write_request(asked, u, "Upgrade")?
+    let ca = asked.ca_pem
+    let io = (await open(u, ca, at))?
+    match await start_shake(io, bytes, key, opt, at):
+        Err(e) =>
+            io.close()
+            return Err(e)
+        Ok((protocol, early)) =>
+            let s = ws.attach(io, opt, early, true, protocol)
+            let ending = s
+            await run(s)
+            await ws.finish(ending)
+            io.close()
+            return Ok(())
+
+## @internal
+fn start_shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> task.Task[Result[(str, list[u8]), Error]]:
+    return shake(io, bytes, key, opt, at)
+
+## @internal
+async fn shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> Result[(str, list[u8]), Error]:
+    match await io.write(bytes, left(at)):
+        Err(e) => return Err(Net(e))
+        Ok(_) => pass
+    let (res, early) = (await read_head(io, at))?
+    let protocol = accepted(res, key, opt)?
+    return Ok((protocol, early))

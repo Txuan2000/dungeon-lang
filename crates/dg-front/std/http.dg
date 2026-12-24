@@ -255,7 +255,9 @@ fn upgrade(r: Request, minor: int, opt: ws.Options) -> Response:
             if not ws.is_allowed(opt, origin, lookup_or(r.headers, "host", "")):
                 return status_page(403)
         None => pass
-    return Response(status=101, headers=[("Upgrade", "websocket"), ("Sec-WebSocket-Accept", ws.accept_key(key))], body=[])
+    let res = Response(status=101, headers=[("Upgrade", "websocket"), ("Sec-WebSocket-Accept", ws.accept_key(key))], body=[])
+    let protocol = ws.pick_protocol(lookup_or(r.headers, "sec-websocket-protocol", ""), opt.protocols)
+    return res if protocol == "" else res.with_header("Sec-WebSocket-Protocol", protocol)
 
 ## @internal
 fn has_token(headers: list[(str, str)], name: str, token: str) -> bool:
@@ -966,9 +968,10 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                                     match await io.write(render(res, false, true), opt.write_ms):
                                         Ok(_) => pass
                                         Err(_) => return
+                                    let protocol = field(res, "sec-websocket-protocol")
                                     let rest = buf
                                     buf = []
-                                    await converse(live, ws.attach(io, opt_ws, rest), asked, run)
+                                    await converse(live, ws.attach(io, opt_ws, rest, false, protocol), asked, run)
                                     return
                             None => res = await app.start(req)
                 keep = keep and not live.closing.get()

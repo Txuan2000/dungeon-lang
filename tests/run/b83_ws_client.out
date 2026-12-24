@@ -1,0 +1,14 @@
+máy chủ: v1
+khách: v1
+dội chào
+0 true
+125 true
+126 true
+65535 true
+65536 true
+200000 true
+đã đóng false
+xong
+trang thường: server trả lời sai chuẩn HTTP: không mở được WebSocket: mã trạng thái 200
+sai giao thức: WebSocket cần GET tới ws:// hoặc wss://, không có body: http://game.vn/ws
+nguồn lạ: server trả lời sai chuẩn HTTP: không mở được WebSocket: mã trạng thái 403
