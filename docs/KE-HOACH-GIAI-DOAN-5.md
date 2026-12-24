@@ -43,7 +43,7 @@ và `tests/run`. Chạy được qua backend C, Cranelift và JS (trừ phần O
 
 ## Bước 5.3 — Phát hành và tài liệu (1 đợt, phần lớn chờ quyết định của người dùng)
 
-- Phát hành npm `@dungeon2k/dg` đầu tiên (cần người dùng duyệt + giữ khóa ký); kiểm `dg self-update` với registry thật.
+- Phát hành npm `@dungeon2k/dng` đầu tiên (cần người dùng duyệt + giữ khóa ký); kiểm `dg self-update` với registry thật.
 - Bộ cài một file theo đặc tả ("tải một file về và đặt vào PATH"): script `install.ps1`/`install.sh` tải binary
   đã ký từ npm và kiểm chữ ký (không cần Node).
 - `dg doc`: sinh trang tham chiếu std từ comment `##` trong `std/*.dg`.

@@ -28,7 +28,7 @@ pub fn bin_name() -> &'static str {
     }
 }
 
-/// npm platform suffix of this host (`@dungeon2k/dg-<plat>`).
+/// npm platform suffix of this host (`@dungeon2k/dng-<plat>`).
 pub fn platform() -> Result<&'static str, String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => Ok("win32-x64"),

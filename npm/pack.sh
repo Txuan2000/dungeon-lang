@@ -13,7 +13,7 @@ for f in dg/package.json dg-win32-x64/package.json dg-linux-x64/package.json; do
   grep -q "\"version\": \"$v\"" "$f" || { echo "$f: version is not $v (Cargo.toml [workspace.package])"; exit 1; }
 done
 for p in win32-x64 linux-x64; do
-  grep -q "\"@dungeon2k/dg-$p\": \"$v\"" dg/package.json || { echo "dg/package.json: optionalDependencies dg-$p not $v"; exit 1; }
+  grep -q "\"@dungeon2k/dng-$p\": \"$v\"" dg/package.json || { echo "dg/package.json: optionalDependencies dng-$p not $v"; exit 1; }
 done
 # Which of our two binaries runs on THIS host signs and verifies both (any host build works).
 case "$(uname -s)" in

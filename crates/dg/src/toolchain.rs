@@ -1963,7 +1963,7 @@ fn self_update_from(
         .build()
         .into();
     let url = format!(
-        "{base}/@dungeon2k/dg-{}/latest",
+        "{base}/@dungeon2k/dng-{}/latest",
         crate::release::platform()?
     );
     let meta: serde_json::Value = serde_json::from_slice(&get_bytes(&agent, &url, 1 << 20)?)

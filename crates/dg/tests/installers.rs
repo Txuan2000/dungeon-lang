@@ -2,7 +2,7 @@
 //! thread of this test; never the real registry). The sh tests use a fake shell-script "binary" (they test the
 //! download / integrity / SHA256SUMS / verify-and-delete plumbing); the ps1 tests (Windows only) use the
 //! freshly built `dg.exe` with a junk signature, i.e. the verify-failure path. The success paths with a
-//! really signed package need DG_TEST_REAL_TARBALLS=<dir with the dungeon2k-dg-*.tgz from npm pack>.
+//! really signed package need DG_TEST_REAL_TARBALLS=<dir with the dungeon2k-dng-*.tgz from npm pack>.
 
 use base64::Engine;
 use sha2::{Digest, Sha256, Sha512};
@@ -70,7 +70,7 @@ fn package(exe: &str, bin: &[u8], sig: &[u8], corrupt_sums: bool) -> Vec<u8> {
     ])
 }
 
-/// Serves `/@dungeon2k/dg-<plat>/<ver>` (metadata JSON) and `/pkg.tgz`; returns the base URL.
+/// Serves `/@dungeon2k/dng-<plat>/<ver>` (metadata JSON) and `/pkg.tgz`; returns the base URL.
 fn registry(tarball: Vec<u8>, integrity: String) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
@@ -85,7 +85,7 @@ fn registry(tarball: Vec<u8>, integrity: String) -> String {
             let path = req.split_whitespace().nth(1).unwrap_or("");
             let (ctype, body): (&str, &[u8]) = if path == "/pkg.tgz" {
                 ("application/octet-stream", &tarball)
-            } else if path.starts_with("/@dungeon2k/dg-") {
+            } else if path.starts_with("/@dungeon2k/dng-") {
                 ("application/json", meta.as_bytes())
             } else {
                 let _ = s.write_all(
@@ -203,7 +203,7 @@ fn sh_verify_failure_deletes_new_binary_and_keeps_old_install() {
 #[cfg(target_os = "linux")]
 #[test]
 fn sh_installs_real_signed_package_when_available() {
-    let Some(pkg) = real_tarball("dg-linux-x64") else {
+    let Some(pkg) = real_tarball("dng-linux-x64") else {
         return;
     };
     let t = Tmp::new("sh-real");
@@ -308,7 +308,7 @@ fn ps1_verify_failure_deletes_new_binary_and_keeps_old_install() {
 #[cfg(windows)]
 #[test]
 fn ps1_installs_real_signed_package_when_available() {
-    let Some(pkg) = real_tarball("dg-win32-x64") else {
+    let Some(pkg) = real_tarball("dng-win32-x64") else {
         return;
     };
     let t = Tmp::new("ps-real");

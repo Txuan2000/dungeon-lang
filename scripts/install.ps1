@@ -1,6 +1,6 @@
 # One-command installer of the `dg` Dungeon toolchain for Windows x64.
 #   irm https://raw.githubusercontent.com/<owner>/dungeon-lang/main/scripts/install.ps1 | iex
-# Downloads @dungeon2k/dg-win32-x64 from the npm registry, checks the registry's dist.integrity (sha512) and the
+# Downloads @dungeon2k/dng-win32-x64 from the npm registry, checks the registry's dist.integrity (sha512) and the
 # package's SHA256SUMS, installs dg.exe + dg.exe.sig into %LOCALAPPDATA%\dg\bin and tells you how to add it to
 # PATH (it never edits PATH, and never deletes directories).
 # Afterwards it runs `dg toolchain verify` on the installed binary and deletes that one binary (+ .sig) on failure.
@@ -51,7 +51,7 @@ if (-not [Environment]::Is64BitOperatingSystem) { Fail 'dg needs 64-bit Windows'
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 if ($arch -ne 'AMD64') { Fail "no prebuilt dg for $arch (supported: win32-x64)" }
 
-$url = "$registry/@dungeon2k/dg-win32-x64/$version"
+$url = "$registry/@dungeon2k/dng-win32-x64/$version"
 try { $meta = Invoke-RestMethod -UseBasicParsing -Uri $url } catch { Fail "registry lookup failed: $url ($($_.Exception.Message))" }
 $tarball = $meta.dist.tarball; $integrity = $meta.dist.integrity
 if (-not $tarball -or -not $integrity) { Fail 'registry answer has no dist.tarball / dist.integrity' }

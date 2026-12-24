@@ -39,7 +39,7 @@ Hệ quả:
 | Phiên bản workspace | `0.1.0-alpha.2` (`Cargo.toml`) | VERIFIED |
 | `npm/dg`, `npm/dg-win32-x64`, `npm/dg-linux-x64` | cùng `0.1.0-alpha.2`; `optionalDependencies` trùng | VERIFIED (`grep`) |
 | `pack.sh` kiểm: version ba gói khớp `Cargo.toml`; từ chối ký nếu `release.rs` vẫn nhúng khóa TEST; ký rồi tự `verify` bằng khóa nhúng; sinh `SHA256SUMS` | Có | CODE_INSPECTED (`npm/pack.sh:5-44`) |
-| npm registry | `@dungeon2k/dg` `latest = 0.1.0-alpha.2` | VERIFIED (`npm view`) |
+| npm registry | `@dungeon2k/dng` `latest = 0.1.0-alpha.2` | VERIFIED (`npm view`) |
 | Git tag | **Không có** tag nào trên remote | VERIFIED (`git ls-remote --tags origin` rỗng) |
 | Tiện ích VS Code | `editors/vscode/package.json` = `0.2.0`; README hướng dẫn cài `dungeon-lang-0.1.0.vsix` | VERIFIED (lệch) |
 | CHANGELOG | Không có | VERIFIED |

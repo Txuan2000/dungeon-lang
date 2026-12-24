@@ -9,7 +9,7 @@ const bin = binPath();
 if (!bin) {
   console.error(SUPPORTED.indexOf(plat) < 0
     ? 'dg: no binary for ' + plat + ' (supported: ' + SUPPORTED.join(', ') + ')'
-    : 'dg: the binary for ' + plat + ' is missing; reinstall @dungeon2k/dg without --no-optional / --omit=optional');
+    : 'dg: the binary for ' + plat + ' is missing; reinstall @dungeon2k/dng without --no-optional / --omit=optional');
   process.exit(1);
 }
 ensureExec(bin);

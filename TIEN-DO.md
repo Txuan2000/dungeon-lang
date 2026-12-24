@@ -192,9 +192,9 @@ sandbox, `[host-deps]`. 4 test cũ kiểm chính các giới hạn vừa gỡ đ
 
 ## Phát hành npm
 
-Cấu hình trong `npm/` (theo mẫu của ngd): gói `@dungeon2k/dg` (lệnh `dg`, chọn binary qua
-`optionalDependencies`, `install.js` tự cài bù khi npm bỏ qua gói nền tảng) + `@dungeon2k/dg-win32-x64` +
-`@dungeon2k/dg-linux-x64` (musl tĩnh, build bằng `.github/workflows/release-build.yml`). Version lấy từ `[workspace.package]` của
+Cấu hình trong `npm/` (theo mẫu của ngd): gói `@dungeon2k/dng` (lệnh `dg`, chọn binary qua
+`optionalDependencies`, `install.js` tự cài bù khi npm bỏ qua gói nền tảng) + `@dungeon2k/dng-win32-x64` +
+`@dungeon2k/dng-linux-x64` (musl tĩnh, build bằng `.github/workflows/release-build.yml`). Version lấy từ `[workspace.package]` của
 `Cargo.toml`; ba `package.json` phải trùng. Phát hành: tạo `npm/.env` từ `npm/.env.example` (NPM_TOKEN),
 push nhánh `release/<version>` để GitHub build và chạy thử bản Linux, rồi `npm/publish.sh` (chạy `pack.sh`: build Windows tại máy, tải bản Linux
 của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm pack --dry-run`).
@@ -206,7 +206,7 @@ từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPD
 
 Chữ ký số + `dg self-update` (S14): mỗi gói nền tảng chứa thêm `dg(.exe).sig` (Ed25519 thô 64 byte trên
 đúng bytes của binary) và `SHA256SUMS`; `pack.sh` ký + verify, bắt buộc env `DG_SIGNING_KEY`. `dg self-update
-[--check]` đọc `https://registry.npmjs.org/@dungeon2k/dg-<plat>/latest`, so version (semver), tải tarball (chỉ
+[--check]` đọc `https://registry.npmjs.org/@dungeon2k/dng-<plat>/latest`, so version (semver), tải tarball (chỉ
 https), kiểm `dist.integrity` (sha512), kiểm chữ ký bằng khóa công khai biên dịch sẵn rồi mới thay binary.
 `PUBLIC_KEY_HEX` trong `crates/dg/src/release.rs` là khóa thật; khóa bí mật ở `%USERPROFILE%\.dng-release-key\`
 (ngoài repo, cần sao lưu ngoại tuyến). Phát hành: `export DG_SIGNING_KEY=<thư mục>/dng-release.key`, chạy

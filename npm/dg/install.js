@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// postinstall of `@dungeon2k/dg`: make sure the native binary is there even when npm skipped the platform
+// postinstall of `@dungeon2k/dng`: make sure the native binary is there even when npm skipped the platform
 // package (npm 6 lockfile written on another OS, --no-optional / --omit=optional). If
-// @dungeon2k/dg-<platform>-<arch> did not install, install it into ./.platform with npm itself (same registry
+// @dungeon2k/dng-<platform>-<arch> did not install, install it into ./.platform with npm itself (same registry
 // config, inherited via npm_config_* env). Same idea as esbuild's install.js. Node 14+, no deps.
 'use strict';
 const fs = require('fs');
@@ -10,7 +10,7 @@ const { spawnSync } = require('child_process');
 
 const SUPPORTED = ['win32-x64', 'linux-x64'];
 const plat = process.platform + '-' + process.arch;
-const pkg = '@dungeon2k/dg-' + plat;
+const pkg = '@dungeon2k/dng-' + plat;
 const exe = process.platform === 'win32' ? 'dg.exe' : 'dg';
 const fallback = path.join(__dirname, '.platform');
 
@@ -58,7 +58,7 @@ function main() {
     'install', '--no-save', '--no-package-lock', '--no-audit', '--no-fund', '--loglevel=error', '--prefix', fallback, spec,
   ]);
   const env = Object.assign({}, process.env);
-  delete env.npm_config_global; // `npm i -g @dungeon2k/dg` must not turn this into a global install
+  delete env.npm_config_global; // `npm i -g @dungeon2k/dng` must not turn this into a global install
   console.error('dg: ' + pkg + ' was not installed by npm (optional dependency skipped), installing ' + spec);
   fs.mkdirSync(fallback, { recursive: true });
   const r = spawnSync(cmd, args, { stdio: 'inherit', env: env });

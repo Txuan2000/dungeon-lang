@@ -31,7 +31,7 @@ Ví dụ này lấy từ `examples/02_fizzbuzz.dg`. Muốn học cả ngôn ng�
 Windows x64 và Linux x64, bản thử nghiệm `0.1.0-alpha.3` trên npm.
 
 ```sh
-npm install -g @dungeon2k/dg      # cần Node 14+
+npm install -g @dungeon2k/dng      # cần Node 14+
 sh scripts/install.sh              # Linux, không cần Node: ~/.local/bin
 powershell -File scripts\install.ps1   # Windows, không cần Node: %LOCALAPPDATA%\dg\bin
 ```

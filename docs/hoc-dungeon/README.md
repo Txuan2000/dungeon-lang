@@ -29,7 +29,7 @@ kiểm SHA-256 (Zig là trình biên dịch C mà `dg` dùng ở phía sau).
 
 Hoặc cài bản dựng sẵn (Windows x64, Linux x64; bản thử nghiệm `0.1.0-alpha.3` trên npm).
 
-- npm: `npm install -g @dungeon2k/dg` (gói `@dungeon2k/dg` kéo theo gói binary đúng nền tảng).
+- npm: `npm install -g @dungeon2k/dng` (gói `@dungeon2k/dng` kéo theo gói binary đúng nền tảng).
 - Bộ cài một lệnh, không cần Node: `sh scripts/install.sh` (Linux) hoặc `powershell -File scripts\install.ps1`
   (Windows). Bộ cài tải gói nền tảng từ npm registry, kiểm `dist.integrity` (sha512) và `SHA256SUMS`, chép `dg`
   cùng file `.sig` vào `~/.local/bin` (Windows: `%LOCALAPPDATA%\dg\bin`), rồi chạy `dg toolchain verify` trên

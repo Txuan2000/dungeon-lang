@@ -1,7 +1,7 @@
 #!/bin/sh
 # One-command installer of the `dg` Dungeon toolchain for Linux x64 (static musl build).
 #   curl -fsSL https://raw.githubusercontent.com/<owner>/dungeon-lang/main/scripts/install.sh | sh
-# Downloads @dungeon2k/dg-linux-x64 from the npm registry, checks the registry's dist.integrity (sha512) and the
+# Downloads @dungeon2k/dng-linux-x64 from the npm registry, checks the registry's dist.integrity (sha512) and the
 # package's SHA256SUMS, installs `dg` + `dg.sig` into ~/.local/bin and tells you how to add it to PATH (it never
 # edits PATH or shell profiles, and never deletes directories).
 # Afterwards it runs `dg toolchain verify` on the installed binary and deletes that one binary (+ .sig) on failure.
@@ -35,7 +35,7 @@ mkdir -p "$dir"
 meta=$(mktemp); tgz=$(mktemp); sums=$(mktemp)
 trap 'rm -f "$meta" "$tgz" "$sums"' EXIT
 
-fetch "$registry/@dungeon2k/dg-$plat/$version" "$meta" || die "registry lookup failed: $registry/@dungeon2k/dg-$plat/$version"
+fetch "$registry/@dungeon2k/dng-$plat/$version" "$meta" || die "registry lookup failed: $registry/@dungeon2k/dng-$plat/$version"
 # the per-version document has exactly one dist.tarball and one dist.integrity
 tarball=$(sed -n 's/.*"tarball" *: *"\([^"]*\)".*/\1/p' "$meta" | head -1)
 integrity=$(sed -n 's/.*"integrity" *: *"\([^"]*\)".*/\1/p' "$meta" | head -1)

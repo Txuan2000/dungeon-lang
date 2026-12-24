@@ -92,7 +92,7 @@ Tóm tắt:
 ## R-08 — P2 — Phát hành thủ công
 
 - Không workflow release; không tag nào trên remote (`git ls-remote --tags origin` rỗng); không `CHANGELOG`/`CONTRIBUTING`/`ROADMAP`; phát hành qua `npm/publish.sh` và khóa ký cục bộ (người dùng báo đã sao lưu ngoại tuyến; NOT_VERIFIED).
-- npm: `@dungeon2k/dg` `latest` = `0.1.0-alpha.2` khớp `Cargo.toml` và `npm/*/package.json` (VERIFIED, `13_ci_release_status.log`).
+- npm: `@dungeon2k/dng` `latest` = `0.1.0-alpha.2` khớp `Cargo.toml` và `npm/*/package.json` (VERIFIED, `13_ci_release_status.log`).
 - **Khắc phục:** gắn tag `v0.1.0-alpha.2` đúng commit đã phát hành, thêm CHANGELOG, tài liệu hóa quy trình phát hành và khôi phục khóa.
 
 ## R-09 — P2 — Không quét lỗ hổng dependency

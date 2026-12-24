@@ -12,7 +12,7 @@ Thu thập ngày 2026-12-15 tại commit `c8826f7`. Trạng thái dựa trên m�
 | `bench/` | `fib`, `dictcount`, `sieve`, `nbody`, `strbuild` bằng Dungeon/C/Rust + `run.sh` |
 | `fuzz/` | `parse`, `parse_indent` (libFuzzer) + corpus |
 | `scripts/` | `check_reproducible.sh`, `check_sanitize.sh`, `check_host_access.sh`, `check_scratch.sh`, `install.sh`, `install.ps1` |
-| `npm/` | Đóng gói `@dungeon2k/dg` (+ `-win32-x64`, `-linux-x64`), `pack.sh`, `publish.sh`, `build-linux.sh`, `third_party.py` |
+| `npm/` | Đóng gói `@dungeon2k/dng` (+ `-win32-x64`, `-linux-x64`), `pack.sh`, `publish.sh`, `build-linux.sh`, `third_party.py` |
 | `editors/` | Tiện ích VS Code (`syntaxes/…`) |
 | `docs/` | Đặc tả, kế hoạch giai đoạn 5–8, review/audit an toàn bộ nhớ, bộ AI-harness, `tasks/p8` (runner Qwen) |
 | `.github/workflows/` | Chỉ `ci.yml` (chạy tay) |
