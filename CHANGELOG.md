@@ -21,6 +21,8 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- Windows: ghi nhiều dữ liệu qua một socket trong lúc task khác đang đợi đọc chính socket đó có thể treo mãi (TCP, TLS, WebSocket).
+- Hai task cùng `accept` hoặc cùng đợi một chiều của một socket: Linux chạy vòng vô hạn, Windows có thể bỏ sót kết nối.
 - An toàn bộ nhớ: mở/đóng socket từ thread của `std.thread` tranh chấp dữ liệu nội bộ; giờ là panic.
 - `()` trong `list`, `dict`, kênh, `Rc`, struct hay tuple không còn làm trình biên dịch báo lỗi nội bộ.
 - Gợi ý sửa lỗi cho closure sở hữu ghi đúng cú pháp `f: owned fn(..)`.
