@@ -157,6 +157,9 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
   `env::var`, truy cập mạng chỉ nằm trong `crates/dng/src/toolchain.rs`; lệnh con chạy `env_clear()`.
 - Debug (`run`, `build`): `-O0`; release: `-O3`. Luôn `-std=c11 -fno-strict-aliasing -fwrapv`.
   Target mặc định = host. `--target` ánh xạ sang triple zig (linux-x64 → x86_64-linux-musl, ...).
+- File thực thi zig cũng có SHA-256 ghim trong `toolchain.rs` (N4), kiểm trước khi dùng. Khớp thì ghi kích thước + mtime
+  vào `.dng-exe-ok` cạnh nó; chỉ băm lại khi hai giá trị đó đổi (băm ~190 MB mất 0,5–0,9 s). Mục đích là phát hiện file
+  hỏng hoặc bị thay sau khi cài; không chống được kẻ có quyền ghi vào `~/.dng` và giả cả dấu đó. `lib/` của zig không được kiểm.
 
 ## Hoàn thiện giai đoạn 1+2 (02/12/2026)
 
