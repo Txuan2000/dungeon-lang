@@ -30,12 +30,12 @@
 ## Làm việc trong repo
 
 - Ngôn ngữ trả lời và tài liệu: tiếng Việt. Thông báo lỗi của compiler cũng bằng tiếng Việt.
-- **Công cụ kiểm chứng đầy đủ: `make verify` (`scripts/verify_all.sh`)**: chạy fmt, clippy, test trên máy này,
-  game raylib, `cargo audit`, rồi in danh sách mọi thứ **chưa kiểm** (stage bị bỏ qua hoặc không chạy được)
-  và các giới hạn cố hữu (macOS, phần cứng thật, CI GitHub). Chỉ nói "xong, đã kiểm hết" khi nó exit 0; nếu còn UNCHECKED/NOTRUN thì
-  báo đúng danh sách đó cho người dùng, không tóm gọn thành "đã kiểm". `--quick` cho vòng lặp nhanh, `--rounds N` chạy lại stage chưa PASS.
-- Kiểm tra trước khi nói "xong": `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, `bash tests/run_all.sh target/debug/dg`.
+- **Tại máy: kiểm nhanh bằng `make verify` (`scripts/verify_all.sh`)**, khoảng một phút: fmt, clippy, `cargo audit` và `tests/run_all.sh` (mọi chương trình
+  test trên debug, release, JS, FFI, panic, lỗi biên dịch), rồi in danh sách mọi thứ **chưa kiểm**. Nó phải exit 0 trước khi push.
+- **Kiểm đầy đủ là việc của CI GitHub**: `cargo test`, Linux, sanitizer, QEMU, fuzz, tái lập. Không chạy cả `cargo test --workspace` tại máy; sửa file test Rust
+  nào hoặc phần nó kiểm thì chạy riêng file đó (`cargo test -p <crate> --test <file>`). `make verify-full` chạy hết tại máy khi người dùng yêu cầu.
+- Chỉ nói "xong, đã kiểm hết" khi `make verify` exit 0 **và** CI xanh cho đúng commit đó; nếu không thì báo đúng phần chưa kiểm.
+- Lỗi mà chỉ test Rust bắt được thì thêm một ca trong `tests/run` (nếu biểu diễn được bằng chương trình Dungeon) để kiểm nhanh cũng bắt được.
 - **Tại máy chỉ kiểm Windows; Linux chỉ kiểm trên CI GitHub** (test, QEMU, ASan/UBSan/LSan, TSan, fuzz). Không bật WSL khi người dùng
   chưa yêu cầu (`verify_all.sh --linux`, `DG_TEST_WSL=1`). Chưa có CI xanh cho đúng commit đó thì nói rõ "Linux chưa kiểm".
 - Sau khi sửa `dg_rt.h` hoặc `crates/dg-front/std/*.dg` phải `cargo build -p dg` trước khi chạy `dg emit-c` (chúng được nhúng).
