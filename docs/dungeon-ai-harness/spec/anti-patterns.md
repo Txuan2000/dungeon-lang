@@ -1,7 +1,7 @@
 # Thói quen sai khi viết Dungeon
 
 Model đã thấy rất nhiều Python và Rust nên hay "trượt" sang hai ngôn ngữ đó.
-Bảng dưới là các lỗi hay gặp nhất. Linter (`tools/dng_lint.py`) bắt được các dòng có dấu ✔.
+Bảng dưới là các lỗi hay gặp nhất. Linter (`tools/dg_lint.py`) bắt được các dòng có dấu ✔.
 
 | Sai (thói quen) | Đúng trong Dungeon | Lint |
 | --- | --- | --- |
@@ -29,4 +29,4 @@ Bảng dưới là các lỗi hay gặp nhất. Linter (`tools/dng_lint.py`) b�
 | dùng biến sau khi truyền vào `owned` | clone trước, hoặc không move | |
 | lưu reference vào struct thường | `ref struct`, index/handle, hoặc `Rc[T]` | |
 | `build.rs` / script tùy ý trong gói | khai báo `[c-deps]` dạng dữ liệu | |
-| tự bịa hàm stdlib | `# TODO(dng-spec): ...` và hỏi người dùng | |
+| tự bịa hàm stdlib | `# TODO(dg-spec): ...` và hỏi người dùng | |

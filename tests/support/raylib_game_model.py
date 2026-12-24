@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Model of `Game.update` in examples/raylib_game/src/main.dg (same rules, f32 steps of 3 px per frame at the fixed
-1/60 s step used when DNG_DEMO_KEYS is set). It produced the expected lines of the 15 scenarios in
-crates/dng/tests/milestones.rs; the real game was then run on windows-x64 and linux-x64-gnu to confirm them.
+1/60 s step used when DG_DEMO_KEYS is set). It produced the expected lines of the 15 scenarios in
+crates/dg/tests/milestones.rs; the real game was then run on windows-x64 and linux-x64-gnu to confirm them.
 Not run by CI. `python3 tests/support/raylib_game_model.py` prints the scenarios the Rust test asserts.
 Where the last hit of "game over" lands differs by a couple of frames between f32 builds (px 84 vs 90), so
 the Rust test checks that scenario by state, not position. If the game rules change, change this model first, then the expected lines."""

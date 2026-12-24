@@ -4,7 +4,7 @@ Nhiều người chơi trong một phòng, server tính 20 lần mỗi giây. Tr
 
 ```bash
 cd examples/game_server
-dng run --release
+dg run --release
 ```
 
 Mở <http://127.0.0.1:8080>. Mỗi phòng 50 người, phòng đầy thì mở phòng mới, tối đa 2000 người. Ctrl+C tắt êm.
@@ -29,7 +29,7 @@ Server chỉ gửi trạng thái tới địa chỉ UDP đã gửi lại đúng 
 ## Đo tải
 
 ```bash
-dng run --release bots.dg -- 1000 60
+dg run --release bots.dg -- 1000 60
 ```
 
 Một nửa bot dùng WebSocket, một nửa dùng UDP. `GET /stats` trả số người, độ trễ nhịp và thời gian tính mỗi nhịp trong 60 giây gần nhất.
@@ -37,5 +37,5 @@ Một nửa bot dùng WebSocket, một nửa dùng UDP. `GET /stats` trả số 
 ## Test
 
 ```bash
-dng test
+dg test
 ```

@@ -1,0 +1,7 @@
+[package]
+name = "dg-link"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "archive", "std"] }

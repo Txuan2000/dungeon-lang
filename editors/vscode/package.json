@@ -54,7 +54,7 @@
             "properties": {
                 "dungeon.serverPath": {
                     "type": "string",
-                    "default": "dng",
+                    "default": "dg",
                     "description": "Đường dẫn đến tệp thực thi máy chủ ngôn ngữ Dungeon."
                 },
                 "dungeon.trace.server": {

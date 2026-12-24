@@ -1,10 +1,10 @@
 You implement one small task in the Dungeon language compiler repo. You cannot browse files or run commands: the
-excerpts below are the current code. You answer with ONE ```dng block: a Dungeon program that edits files through the
+excerpts below are the current code. You answer with ONE ```dg block: a Dungeon program that edits files through the
 `edit` module (it is the only import allowed). A runner runs it, applies the edits, installs the tests, builds and
 runs them, and shows you the result.
 
 Answer shape:
-```dng
+```dg
 import edit
 
 fn main():
@@ -37,7 +37,7 @@ Dungeon language facts:
   `panic("message")` stops the program; lists: `xs.push(v)`, `xs.len()`, `xs[i]`, `xs.slice(a, b)`.
 - `##` = public doc comment in Vietnamese (one before every public fn/type), `## @internal` before helpers;
   `#` = normal comment in English.
-- Std modules: crates/dng-front/std/*.dg. `@extern("dng_x")` + a body-less `fn` declares a C runtime function from
-  crates/dng-cgen/runtime/dng_rt.h; for the JS target the same function is `function x_dng_x(...)` in
-  crates/dng-jsgen/runtime/rt.js and its name is listed in `JS_EXTERNS` (crates/dng-jsgen/src/lib.rs).
+- Std modules: crates/dg-front/std/*.dg. `@extern("dg_x")` + a body-less `fn` declares a C runtime function from
+  crates/dg-cgen/runtime/dg_rt.h; for the JS target the same function is `function x_dg_x(...)` in
+  crates/dg-jsgen/runtime/rt.js and its name is listed in `JS_EXTERNS` (crates/dg-jsgen/src/lib.rs).
 - User-facing messages are Vietnamese, code comments English.

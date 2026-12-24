@@ -1,24 +1,24 @@
 title: std.bin part 1 - write integers into list[u8]
 allowed:
-  crates/dng-front/std/bin.dg
-  crates/dng-front/src/lib.rs
-  crates/dng/src/doc.rs
+  crates/dg-front/std/bin.dg
+  crates/dg-front/src/lib.rs
+  crates/dg/src/doc.rs
 context:
-  crates/dng-front/std/random.dg @ ## Bộ sinh splitmix64 + 12
+  crates/dg-front/std/random.dg @ ## Bộ sinh splitmix64 + 12
 checks:
   build
   run_all b70
 ---
-Create the new std module `std.bin` in crates/dng-front/std/bin.dg (pure Dungeon, no @extern) and register it.
+Create the new std module `std.bin` in crates/dg-front/std/bin.dg (pure Dungeon, no @extern) and register it.
 
 GIVEN EDITS (copy these three calls into your answer unchanged):
 ```
-    edit.insert_after("crates/dng-front/src/lib.rs", r"""const NET_SRC: &str = include_str!("../std/net.dg");""", r"""
+    edit.insert_after("crates/dg-front/src/lib.rs", r"""const NET_SRC: &str = include_str!("../std/net.dg");""", r"""
 const BIN_SRC: &str = include_str!("../std/bin.dg");""")
-    edit.insert_after("crates/dng-front/src/lib.rs", r"""        "net" => Some(NET_SRC),""", r"""
+    edit.insert_after("crates/dg-front/src/lib.rs", r"""        "net" => Some(NET_SRC),""", r"""
         "bin" => Some(BIN_SRC),""")
-    edit.insert_after("crates/dng/src/doc.rs", r"""    ("net", include_str!("../../dng-front/std/net.dg")),""", r"""
-    ("bin", include_str!("../../dng-front/std/bin.dg")),""")
+    edit.insert_after("crates/dg/src/doc.rs", r"""    ("net", include_str!("../../dg-front/std/net.dg")),""", r"""
+    ("bin", include_str!("../../dg-front/std/bin.dg")),""")
 ```
 
 GIVEN CODE: bin.dg must start exactly with this (module comment, then the three helpers), then your public functions:

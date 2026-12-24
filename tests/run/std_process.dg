@@ -87,7 +87,7 @@ fn main():
             print("big: error")
 
     # a program that does not exist
-    match process.run("dng-no-such-program-for-tests", ["a"]):
+    match process.run("dg-no-such-program-for-tests", ["a"]):
         Ok(o) =>
             print("missing: ran?")
         Err(e) =>

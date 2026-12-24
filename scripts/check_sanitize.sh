@@ -2,27 +2,27 @@
 # UBSan (with diagnostics, no trap) over the generated C of tests/run, tests/panic, tests/stdin and tests/audit, built by the
 # pinned zig (`zig cc`), like the CI `sanitize` job does with gcc on Linux. ASan is NOT available on
 # x86_64-windows-gnu (zig ships no asan runtime, WinLibs gcc ships no libasan): leaks / double frees are covered by
-# DNG_ALLOC_CHECK, which every program is built with. usage: check_sanitize.sh <dng-binary> [name-filter]
-# env: DNG_ZIG = path of zig (default ~/.dng/toolchain/zig-0.17.1/zig[.exe]), DNG_SAN_TARGET (default x86_64-windows-gnu
+# DG_ALLOC_CHECK, which every program is built with. usage: check_sanitize.sh <dg-binary> [name-filter]
+# env: DG_ZIG = path of zig (default ~/.dg/toolchain/zig-0.17.1/zig[.exe]), DG_SAN_TARGET (default x86_64-windows-gnu
 # on Windows, native otherwise).
 
 set -u
 
 if [ "$#" -lt 1 ]; then
-    echo "usage: $0 <dng-binary> [name-filter]" >&2
+    echo "usage: $0 <dg-binary> [name-filter]" >&2
     exit 2
 fi
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-dng="$1"
+dg="$1"
 filter="${2:-}"
-if [ -x "${dng}.exe" ]; then dng="${dng}.exe"; elif [ -x "$dng" ]; then :; else echo "binary not found: $dng" >&2; exit 2; fi
-case "$dng" in /*) ;; *) dng="$PWD/$dng" ;; esac
+if [ -x "${dg}.exe" ]; then dg="${dg}.exe"; elif [ -x "$dg" ]; then :; else echo "binary not found: $dg" >&2; exit 2; fi
+case "$dg" in /*) ;; *) dg="$PWD/$dg" ;; esac
 
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) win=1; exe=.exe; target_default="x86_64-windows-gnu"; zig_default="$HOME/.dng/toolchain/zig-0.17.1/zig.exe" ;;
-    *) win=0; exe=""; target_default=""; zig_default="$HOME/.dng/toolchain/zig-0.17.1/zig" ;; esac
-zig="${DNG_ZIG:-$zig_default}"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) win=1; exe=.exe; target_default="x86_64-windows-gnu"; zig_default="$HOME/.dg/toolchain/zig-0.17.1/zig.exe" ;;
+    *) win=0; exe=""; target_default=""; zig_default="$HOME/.dg/toolchain/zig-0.17.1/zig" ;; esac
+zig="${DG_ZIG:-$zig_default}"
 [ -x "$zig" ] || { echo "zig not found: $zig" >&2; exit 2; }
-target="${DNG_SAN_TARGET:-$target_default}"
+target="${DG_SAN_TARGET:-$target_default}"
 libs=""
 [ "$win" = 1 ] && libs="-lws2_32"
 
@@ -39,8 +39,8 @@ passed=0
 build() {
     local file="$1" stem
     stem="$(basename "${file%.dg}")"
-    if ! "$dng" emit-c "$file" > "$work/gen.c" 2> "$work/log"; then tail -n 5 "$work/log"; return 1; fi
-    { printf '#define DNG_ALLOC_CHECK 1\n'; cat "$work/gen.c"; } > "$work/main.c"
+    if ! "$dg" emit-c "$file" > "$work/gen.c" 2> "$work/log"; then tail -n 5 "$work/log"; return 1; fi
+    { printf '#define DG_ALLOC_CHECK 1\n'; cat "$work/gen.c"; } > "$work/main.c"
     rm -f "$work/prog"*
     # shellcheck disable=SC2086
     if ! "$zig" cc ${target:+-target "$target"} -std=c11 -fno-strict-aliasing -g -O0 \
@@ -76,7 +76,7 @@ for file in tests/run/*.dg tests/panic/*.dg tests/stdin/*.dg tests/audit/*.dg; d
         tr -d '\r' < "${file%.dg}.out" > "$work/exp"
         if [ "$status" -eq 0 ] && cmp -s "$work/out.n" "$work/exp"; then ok=1; else ok=0; fi ;;
     esac
-    if [ "$ok" = 0 ] && [ -n "${DNG_SAN_DEBUG:-}" ]; then diff "$work/out.n" "$work/exp" | head -n 8; fi
+    if [ "$ok" = 0 ] && [ -n "${DG_SAN_DEBUG:-}" ]; then diff "$work/out.n" "$work/exp" | head -n 8; fi
     if [ "$ok" = 1 ]; then passed=$((passed + 1)); echo "PASS $file"; else
         failed=$((failed + 1)); echo "FAIL run $file (exit $status)"; head -n 6 "$work/err.n"
     fi

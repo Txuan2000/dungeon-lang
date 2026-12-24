@@ -46,12 +46,12 @@ jobs:
         with:
           path: |
             ~/.cargo
-            ~/.dng/toolchain
-          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+            ~/.dg/toolchain
+          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
       - run: cargo build --workspace
       - run: cargo test --workspace
       - shell: bash
-        run: bash tests/run_all.sh target/debug/dng
+        run: bash tests/run_all.sh target/debug/dg
 
   # Windows is ~3x slower per test, so its suite runs as parallel parts. Each part is a catch-all for its
   # group (new test files land in a part automatically); together they cover the whole workspace.
@@ -62,21 +62,21 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - name: dng-unit
-            run: cargo test -p dng --bin dng
-          - name: dng-integration
-            run: cargo test -p dng --test '*'
+          - name: dg-unit
+            run: cargo test -p dg --bin dg
+          - name: dg-integration
+            run: cargo test -p dg --test '*'
           - name: other-crates
-            run: cargo test --workspace --exclude dng
+            run: cargo test --workspace --exclude dg
           - name: run_all
-            run: export DNG_TEST_TIMEOUT=300; cargo build -p dng && bash tests/run_all.sh target/debug/dng
+            run: export DG_TEST_TIMEOUT=300; cargo build -p dg && bash tests/run_all.sh target/debug/dg
     steps:
       # Defender scans every freshly built test exe; the suite builds hundreds (Windows was ~3x slower).
       - name: Exclude build dirs from Defender
         if: runner.os == 'Windows'
         continue-on-error: true
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.dng", "$env:LOCALAPPDATA\zig", $env:RUNNER_TEMP, $env:TEMP
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.dg", "$env:LOCALAPPDATA\zig", $env:RUNNER_TEMP, $env:TEMP
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -86,8 +86,8 @@ jobs:
         with:
           path: |
             ~/.cargo
-            ~/.dng/toolchain
-          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+            ~/.dg/toolchain
+          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
       - shell: bash
         run: ${{ matrix.part.run }}
 
@@ -101,8 +101,8 @@ jobs:
         with:
           path: |
             ~/.cargo
-            ~/.dng/toolchain
-          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+            ~/.dg/toolchain
+          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
       - run: cargo build --workspace
       - name: Install QEMU
         run: |
@@ -113,21 +113,21 @@ jobs:
         run: |
           set -e
           mkdir -p build
-          dng=target/debug/dng
-          "$dng" targets
+          dg=target/debug/dg
+          "$dg" targets
           while read -r target _; do
-            "$dng" build --release --target "$target" -o "build/$target/01_arithmetic" tests/run/01_arithmetic.dg
-          done < <("$dng" targets)
+            "$dg" build --release --target "$target" -o "build/$target/01_arithmetic" tests/run/01_arithmetic.dg
+          done < <("$dg" targets)
       - name: Run Linux ARM64 under QEMU
         run: qemu-aarch64 ./build/linux-arm64/01_arithmetic > linux-arm64.stdout
       - name: Compare Linux ARM64 stdout
         run: cmp linux-arm64.stdout tests/run/01_arithmetic.out
       - name: Whole tests/run suite under QEMU (arm64, riscv64)
         run: |
-          bash scripts/check_qemu.sh linux-arm64 target/debug/dng
-          bash scripts/check_qemu.sh linux-riscv64 target/debug/dng
+          bash scripts/check_qemu.sh linux-arm64 target/debug/dg
+          bash scripts/check_qemu.sh linux-riscv64 target/debug/dg
 
-  # Spec §13 phase 4: the static musl dng alone in an empty FROM scratch image (no CA bundle, no /tmp, no
+  # Spec §13 phase 4: the static musl dg alone in an empty FROM scratch image (no CA bundle, no /tmp, no
   # /etc) builds for linux-x64 and linux-arm64, downloading the pinned zig itself. Verified locally in WSL.
   scratch:
     needs: test-linux
@@ -149,13 +149,13 @@ jobs:
         with:
           path: |
             ~/.cargo
-            ~/.dng/toolchain
-          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+            ~/.dg/toolchain
+          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
       - run: cargo build --workspace
       - shell: bash
         env:
-          DNG_REPRO_OUT: repro-hashes-${{ runner.os }}.txt
-        run: bash scripts/check_reproducible.sh target/debug/dng
+          DG_REPRO_OUT: repro-hashes-${{ runner.os }}.txt
+        run: bash scripts/check_reproducible.sh target/debug/dg
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: repro-hashes-${{ runner.os }}
@@ -171,13 +171,13 @@ jobs:
         with:
           path: |
             ~/.cargo
-            ~/.dng/toolchain
-          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
+            ~/.dg/toolchain
+          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
       - run: cargo build --workspace
       - shell: bash
         env:
-          DNG_REPRO_OUT: repro-hashes-${{ runner.os }}.txt
-        run: bash scripts/check_reproducible.sh target/debug/dng
+          DG_REPRO_OUT: repro-hashes-${{ runner.os }}.txt
+        run: bash scripts/check_reproducible.sh target/debug/dg
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: repro-hashes-${{ runner.os }}
@@ -226,13 +226,13 @@ jobs:
         with:
           path: |
             ~/.cargo
-            ~/.dng/toolchain
-          key: ${{ runner.os }}-dng-${{ hashFiles('crates/dng/src/toolchain.rs') }}
-      - name: Build dng
-        run: cargo build -p dng
+            ~/.dg/toolchain
+          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - name: Build dg
+        run: cargo build -p dg
       - name: ThreadSanitizer over the threaded programs
-        run: bash scripts/check_tsan.sh target/debug/dng
+        run: bash scripts/check_tsan.sh target/debug/dg
       - name: AddressSanitizer, UBSan and leak check over every program
-        run: bash scripts/check_asan.sh target/debug/dng
+        run: bash scripts/check_asan.sh target/debug/dg
       - name: Fuzz the stdlib with UBSan and the allocation check
-        run: FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dng
+        run: FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dg

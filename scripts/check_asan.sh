@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# ASan + UBSan + LSan (gcc) over every tests/run program, like the CI `sanitize` job, with DNG_ALLOC_CHECK on.
-# Linux only (gcc with libasan). usage: check_asan.sh <dng-binary> [name-filter]
+# ASan + UBSan + LSan (gcc) over every tests/run program, like the CI `sanitize` job, with DG_ALLOC_CHECK on.
+# Linux only (gcc with libasan). usage: check_asan.sh <dg-binary> [name-filter]
 set -u
-[ "$#" -ge 1 ] || { echo "usage: $0 <dng-binary> [name-filter]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "usage: $0 <dg-binary> [name-filter]" >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo "SKIPPED: ASan needs Linux"; exit 0; }
 command -v gcc >/dev/null || { echo "SKIPPED: gcc not found"; exit 0; }
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-dng="$1"; filter="${2:-}"
-case "$dng" in /*) ;; *) dng="$PWD/$dng" ;; esac
+dg="$1"; filter="${2:-}"
+case "$dg" in /*) ;; *) dg="$PWD/$dg" ;; esac
 work="$(mktemp -d)"
 case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
 trap 'rm -rf "$work"' EXIT
@@ -16,8 +16,8 @@ n=0; fail=0
 for f in tests/run/*.dg; do
     [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
     inp=/dev/null; [ -f "${f%.dg}.in" ] && inp="${f%.dg}.in"
-    "$dng" emit-c "$f" >"$work/g.c" 2>/dev/null || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
-    { printf '#define DNG_ALLOC_CHECK 1\n'; cat "$work/g.c"; } >"$work/m.c"
+    "$dg" emit-c "$f" >"$work/g.c" 2>/dev/null || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
+    { printf '#define DG_ALLOC_CHECK 1\n'; cat "$work/g.c"; } >"$work/m.c"
     gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
         || { echo "FAIL compile $f"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
     ASAN_OPTIONS=detect_leaks=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" <"$inp"

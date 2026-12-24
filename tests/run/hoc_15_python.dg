@@ -1,4 +1,4 @@
-# Xuất hàm sang Python: lưu thành fast_sum.dg rồi chạy dng build --python fast_sum.dg
+# Xuất hàm sang Python: lưu thành fast_sum.dg rồi chạy dg build --python fast_sum.dg
 @export_python
 fn fast_sum(xs: list[float]) -> float:
     var total = 0.0

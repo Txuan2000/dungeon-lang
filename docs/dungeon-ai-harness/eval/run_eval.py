@@ -16,9 +16,9 @@ Tùy chọn khác:
     --no-context     không nạp spec vào system prompt (đo mức nền của model)
     --only CATEGORY  chỉ chạy một nhóm (write, ownership, fix, translate, ...)
     --verbose        in chi tiết lý do trượt
-    --dng PATH       kiểm tra thêm code bằng PATH check (timeout 30 giây)
+    --dg PATH       kiểm tra thêm code bằng PATH check (timeout 30 giây)
 
-Biến môi trường DNG_EVAL_API_KEY dùng làm Bearer token nếu endpoint cần.
+Biến môi trường DG_EVAL_API_KEY dùng làm Bearer token nếu endpoint cần.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-from dng_lint import lint_source  # noqa: E402
+from dg_lint import lint_source  # noqa: E402
 
 CONTEXT_FILES = ["AGENTS.md", "spec/language-reference.md", "spec/anti-patterns.md"]
 CONTEXT_EXAMPLES = ["03_struct_enum_match.dg", "04_ownership.dg", "05_result_option.dg"]
@@ -43,8 +43,8 @@ _FENCE = re.compile(r"```([\w+-]*)[^\n]*\n(.*?)```", re.S)
 
 
 def build_system_prompt(with_context: bool) -> str:
-    base = ("Bạn là trợ lý lập trình cho ngôn ngữ Dungeon (dng). "
-            "Trả lời bằng tiếng Việt; code đặt trong khối ```dng.")
+    base = ("Bạn là trợ lý lập trình cho ngôn ngữ Dungeon (dg). "
+            "Trả lời bằng tiếng Việt; code đặt trong khối ```dg.")
     if not with_context:
         return base
     parts = [base]
@@ -52,7 +52,7 @@ def build_system_prompt(with_context: bool) -> str:
         parts.append(f"\n\n===== {rel} =====\n" + (ROOT / rel).read_text(encoding="utf-8"))
     for name in CONTEXT_EXAMPLES:
         src = (ROOT / "examples" / name).read_text(encoding="utf-8")
-        parts.append(f"\n\n===== examples/{name} =====\n```dng\n{src}```")
+        parts.append(f"\n\n===== examples/{name} =====\n```dg\n{src}```")
     return "".join(parts)
 
 
@@ -65,7 +65,7 @@ def call_model(endpoint: str, model: str, system: str, prompt: str, timeout: int
     }).encode()
     req = urllib.request.Request(endpoint.rstrip("/") + "/chat/completions", data=body,
                                  headers={"Content-Type": "application/json"})
-    key = os.environ.get("DNG_EVAL_API_KEY")
+    key = os.environ.get("DG_EVAL_API_KEY")
     if key:
         req.add_header("Authorization", f"Bearer {key}")
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -75,27 +75,27 @@ def call_model(endpoint: str, model: str, system: str, prompt: str, timeout: int
 
 def extract_code(text: str) -> str:
     blocks = _FENCE.findall(text)
-    dng = [b for lang, b in blocks if lang.lower() in ("dng", "dungeon")]
-    if dng:
-        return "\n".join(dng)
+    dg = [b for lang, b in blocks if lang.lower() in ("dg", "dungeon")]
+    if dg:
+        return "\n".join(dg)
     other = [b for lang, b in blocks if lang.lower() not in ("toml", "bash", "sh", "text")]
     return "\n".join(other)
 
 
 def extract_code_blocks(text: str) -> list[str]:
     blocks = _FENCE.findall(text)
-    dng = [body for lang, body in blocks if lang.lower() in ("dng", "dungeon")]
-    if dng:
-        return dng
+    dg = [body for lang, body in blocks if lang.lower() in ("dg", "dungeon")]
+    if dg:
+        return dg
     return [body for lang, body in blocks if lang.lower() not in ("toml", "bash", "sh", "text")]
 
 
-def check_with_dng(blocks: list[str], executable: str) -> list[str]:
+def check_with_dg(blocks: list[str], executable: str) -> list[str]:
     reasons: list[str] = []
     with tempfile.TemporaryDirectory() as temp_dir:
         for i, block in enumerate(blocks):
             source = Path(temp_dir) / f"block-{i + 1}.dg"
-            # câu trả lời thường chỉ là một hàm; dng check đòi có điểm vào `main`
+            # câu trả lời thường chỉ là một hàm; dg check đòi có điểm vào `main`
             if not re.search(r"^\s*fn\s+main\s*\(", block, re.M):
                 block = block.rstrip("\n") + "\n\nfn main():\n    panic(\"eval\")\n"
             source.write_text(block, encoding="utf-8")
@@ -110,20 +110,20 @@ def check_with_dng(blocks: list[str], executable: str) -> list[str]:
                     check=False,
                 )
             except subprocess.TimeoutExpired:
-                reasons.append("dng check: timeout sau 30 giây")
+                reasons.append("dg check: timeout sau 30 giây")
                 continue
             except OSError as e:
-                reasons.append(f"dng check: {e}")
+                reasons.append(f"dg check: {e}")
                 continue
             if result.returncode != 0:
                 output = result.stderr + "\n" + result.stdout
                 lines = [line.strip() for line in output.splitlines() if line.strip()]
                 error = next((line for line in lines if line.startswith("lỗi:")), None)
-                reasons.append(f"dng check: {error or (lines[0] if lines else 'lệnh thất bại')}")
+                reasons.append(f"dg check: {error or (lines[0] if lines else 'lệnh thất bại')}")
     return reasons
 
 
-def score(task: dict, response: str, dng: str | None = None) -> tuple[bool, list[str]]:
+def score(task: dict, response: str, dg: str | None = None) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     code = extract_code(response)
     for rx in task.get("must_match", []):
@@ -140,8 +140,8 @@ def score(task: dict, response: str, dng: str | None = None) -> tuple[bool, list
             for d in lint_source(code):
                 if d.level == "error":
                     reasons.append(f"lint dòng {d.line} {d.code}: {d.msg}")
-            if dng is not None:
-                reasons.extend(check_with_dng(extract_code_blocks(response), dng))
+            if dg is not None:
+                reasons.extend(check_with_dg(extract_code_blocks(response), dg))
     return not reasons, reasons
 
 
@@ -151,7 +151,7 @@ def main() -> int:
     ap.add_argument("--endpoint")
     ap.add_argument("--model", default="local")
     ap.add_argument("--responses", help="file jsonl {id, response} để chấm lại")
-    ap.add_argument("--dng", metavar="PATH", help="compiler dng để kiểm tra thêm bằng `dng check`")
+    ap.add_argument("--dg", metavar="PATH", help="compiler dg để kiểm tra thêm bằng `dg check`")
     ap.add_argument("--save", help="lưu câu trả lời ra file jsonl")
     ap.add_argument("--no-context", action="store_true")
     ap.add_argument("--only")
@@ -191,7 +191,7 @@ def main() -> int:
             if save_f:
                 save_f.write(json.dumps({"id": t["id"], "response": resp}, ensure_ascii=False) + "\n")
                 save_f.flush()
-        ok, reasons = score(t, resp, args.dng)
+        ok, reasons = score(t, resp, args.dg)
         results.append((t, ok, reasons))
         mark = "PASS" if ok else "FAIL"
         print(f"{mark}  {t['id']:<22} {t['category']}")

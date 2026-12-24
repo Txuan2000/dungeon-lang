@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# N5: each bench/<name>.dg with its plain-C twin <name>.c (pinned `zig cc -O3` via `dng toolchain cc`) and its
+# N5: each bench/<name>.dg with its plain-C twin <name>.c (pinned `zig cc -O3` via `dg toolchain cc`) and its
 # idiomatic safe-Rust twin <name>.rs (`rustc -C opt-level=3`, plus a variant with -C overflow-checks=on, the fair
 # comparison since Dungeon release always checks overflow, spec S3). All --release. Runs are interleaved
-# (dng, c, rust, rust+ov, dng, ...) and the min wall time of $RUNS is kept. Outputs must match.
-# usage: [BACKEND=c|llvm] [RUNS=n] bench/run.sh [path/to/dng]   (BACKEND picks `--backend` of the Dungeon build)
+# (dg, c, rust, rust+ov, dg, ...) and the min wall time of $RUNS is kept. Outputs must match.
+# usage: [BACKEND=c|llvm] [RUNS=n] bench/run.sh [path/to/dg]   (BACKEND picks `--backend` of the Dungeon build)
 # columns: bench dungeon_ms c_ms ratio output | rust_ms rust_ratio rustov_ms rustov_ratio   (ratios = dungeon / other)
 cd "$(dirname "$0")/.." || exit 1
-dng="${1:-target/debug/dng}"
-[ -x "$dng" ] || dng="$dng.exe"
+dg="${1:-target/debug/dg}"
+[ -x "$dg" ] || dg="$dg.exe"
 RUNS="${RUNS:-3}"
 bk=; [ -n "$BACKEND" ] && bk="--backend $BACKEND"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ext=.exe ;; *) ext= ;; esac
@@ -25,15 +25,15 @@ printf '%-10s %10s %10s %8s  %-9s %8s %8s %8s %8s\n' bench dungeon_ms c_ms ratio
 for src in bench/*.dg; do
     name=$(basename "$src" .dg)
     b=build/bench/$name
-    "$dng" build "$src" --release $bk -o "${b}_dng$ext" >/dev/null 2>&1 || { echo "$name: dungeon build failed"; continue; }
-    "$dng" toolchain cc "bench/$name.c" --release -o "${b}_c$ext" >/dev/null 2>&1 || { echo "$name: C build failed"; continue; }
+    "$dg" build "$src" --release $bk -o "${b}_dg$ext" >/dev/null 2>&1 || { echo "$name: dungeon build failed"; continue; }
+    "$dg" toolchain cc "bench/$name.c" --release -o "${b}_c$ext" >/dev/null 2>&1 || { echo "$name: C build failed"; continue; }
     rs=1
     [ -f "bench/$name.rs" ] || rs=0
     if [ $rs = 1 ]; then
         rustc -C opt-level=3 "bench/$name.rs" -o "${b}_rs$ext" >/dev/null 2>&1 || { echo "$name: rust build failed"; rs=0; }
         rustc -C opt-level=3 -C overflow-checks=on "bench/$name.rs" -o "${b}_rsov$ext" >/dev/null 2>&1 || rs=0
     fi
-    names="dng c"; [ $rs = 1 ] && names="dng c rs rsov"
+    names="dg c"; [ $rs = 1 ] && names="dg c rs rsov"
     for n in $names; do eval "min_$n="; done
     for _ in $(seq "$RUNS"); do
         for n in $names; do
@@ -48,9 +48,9 @@ for src in bench/*.dg; do
         cmp -s "$b.dg.cmp" "$b.$n.cmp" || same=DIFFERENT
     done
     if [ $rs = 1 ]; then
-        printf '%-10s %10s %10s %8s  %-9s %8s %8s %8s %8s\n' "$name" "$min_dng" "$min_c" "$(ratio "$min_dng" "$min_c")" "$same" \
-            "$min_rs" "$(ratio "$min_dng" "$min_rs")" "$min_rsov" "$(ratio "$min_dng" "$min_rsov")"
+        printf '%-10s %10s %10s %8s  %-9s %8s %8s %8s %8s\n' "$name" "$min_dg" "$min_c" "$(ratio "$min_dg" "$min_c")" "$same" \
+            "$min_rs" "$(ratio "$min_dg" "$min_rs")" "$min_rsov" "$(ratio "$min_dg" "$min_rsov")"
     else
-        printf '%-10s %10s %10s %8s  %-9s\n' "$name" "$min_dng" "$min_c" "$(ratio "$min_dng" "$min_c")" "$same"
+        printf '%-10s %10s %10s %8s  %-9s\n' "$name" "$min_dg" "$min_c" "$(ratio "$min_dg" "$min_c")" "$same"
     fi
 done

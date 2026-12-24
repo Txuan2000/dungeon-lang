@@ -1,6 +1,0 @@
-[package]
-name = "dng-ir"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]

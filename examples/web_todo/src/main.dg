@@ -62,8 +62,8 @@ async fn dau_vao_sai():
         ("PUT", "/api/todos/abc", "{\"done\":true}", "404"),
         ("PATCH", "/api/todos", "", "405"),
         ("GET", "/khong-co", "", "404"),
-        ("GET", "/../dng.toml", "", "404"),
-        ("GET", "/%2e%2e%2fdng.toml", "", "404"),
+        ("GET", "/../dg.toml", "", "404"),
+        ("GET", "/%2e%2e%2fdg.toml", "", "404"),
     ]:
         let mine = app
         let m = method

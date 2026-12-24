@@ -26,7 +26,7 @@ từ checkout sạch.
 
 ## Nền tảng sẵn có
 
-`std.async`, `std.net` TCP, `std.json`, `dng add sqlite`, backend JavaScript và `wasm32`. Trước khi chốt chia việc,
+`std.async`, `std.net` TCP, `std.json`, `dg add sqlite`, backend JavaScript và `wasm32`. Trước khi chốt chia việc,
 cần rà API hiện có để tái sử dụng HTTP/TLS, đóng gói ứng dụng và pool SQLite nếu đã có.
 
 ## Ngoài MVP

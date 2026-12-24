@@ -18,8 +18,8 @@ Dungeon Lang chạy tốt và được kiểm chứng đầy đủ **trên Windo
 
 | Vấn đề | Mức | Nơi |
 |---|---|---|
-| Rò rỉ 64 KiB mỗi thread; ASan Linux hỏng 126/126 | P1 | `dng_rt.h:297-304` (R-01) |
-| Tràn ngăn xếp thread chính trên Linux: SIGSEGV 139 thay vì panic + 101 | P1 | `dng_rt.h:249-326` (R-02) |
+| Rò rỉ 64 KiB mỗi thread; ASan Linux hỏng 126/126 | P1 | `dg_rt.h:297-304` (R-01) |
+| Tràn ngăn xếp thread chính trên Linux: SIGSEGV 139 thay vì panic + 101 | P1 | `dg_rt.h:249-326` (R-02) |
 | `cargo test --workspace` không biên dịch trên Linux | P1 | `pkg.rs:415` (R-03) |
 | CI chỉ chạy tay; lần cuối trên `main` có job hỏng | P1 | `ci.yml` (R-04) |
 | `std.net` Linux: chi phí tăng theo socket rảnh (172 ms → 1093 ms) | P2 | R-05 |
@@ -47,7 +47,7 @@ Dungeon Lang chạy tốt và được kiểm chứng đầy đủ **trên Windo
 
 ## Giới hạn của đợt audit này
 
-NOT_VERIFIED: macOS, Linux arm64 chạy thật, Windows arm64, wasi runtime thật, CPython 3.8–3.13, GUI raylib; `dng add/update/self-update` trên mạng thật; dependency vulnerability (không có `cargo-audit`); fuzz, TSan, Miri; hành vi trên Linux gốc ngoài WSL2 (đặc biệt R-02). Lần chạy CI thật trên GitHub chưa thực hiện. Hai lỗi Linux (`R-02` nguyên nhân, `R-01` mức độ rò thực tế) mới ở mức giả thuyết/suy luận về nguyên nhân gốc.
+NOT_VERIFIED: macOS, Linux arm64 chạy thật, Windows arm64, wasi runtime thật, CPython 3.8–3.13, GUI raylib; `dg add/update/self-update` trên mạng thật; dependency vulnerability (không có `cargo-audit`); fuzz, TSan, Miri; hành vi trên Linux gốc ngoài WSL2 (đặc biệt R-02). Lần chạy CI thật trên GitHub chưa thực hiện. Hai lỗi Linux (`R-02` nguyên nhân, `R-01` mức độ rò thực tế) mới ở mức giả thuyết/suy luận về nguyên nhân gốc.
 
 ## Đủ điều kiện bắt đầu sửa chưa?
 

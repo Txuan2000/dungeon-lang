@@ -1,40 +1,40 @@
 #!/usr/bin/env bash
-# Runs every test program; cases run in parallel (DNG_TEST_JOBS, default: CPU count; 1 = sequential).
+# Runs every test program; cases run in parallel (DG_TEST_JOBS, default: CPU count; 1 = sequential).
 # Each case writes its own log; logs are printed in the original order, so the output is deterministic.
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-dng="${1:-$repo_root/target/debug/dng}"
+dg="${1:-$repo_root/target/debug/dg}"
 filter="${2:-}"
 
-if command -v "$dng" >/dev/null; then
-    dng="$(command -v "$dng")"
-elif [ -x "${dng}.exe" ]; then
-    dng="${dng}.exe"
-elif [ -x "$dng" ]; then
+if command -v "$dg" >/dev/null; then
+    dg="$(command -v "$dg")"
+elif [ -x "${dg}.exe" ]; then
+    dg="${dg}.exe"
+elif [ -x "$dg" ]; then
     :
-elif [ -x "${dng%.exe}.exe" ]; then
-    dng="${dng%.exe}.exe"
+elif [ -x "${dg%.exe}.exe" ]; then
+    dg="${dg%.exe}.exe"
 else
-    echo "FAIL: binary not found: $dng"
+    echo "FAIL: binary not found: $dg"
     exit 1
 fi
 
-case "$dng" in
+case "$dg" in
     /*) ;;
-    *) dng="$PWD/$dng" ;;
+    *) dg="$PWD/$dg" ;;
 esac
 
 cd "$repo_root" || exit 1
 
-jobs_max="${DNG_TEST_JOBS:-$(nproc 2>/dev/null || echo 4)}"
-# hang guard per dng invocation (not a correctness check); parallel runs share the CPU, so it is roomier
-time_limit="${DNG_TEST_TIMEOUT:-60}"
+jobs_max="${DG_TEST_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+# hang guard per dg invocation (not a correctness check); parallel runs share the CPU, so it is roomier
+time_limit="${DG_TEST_TIMEOUT:-60}"
 
-run_dng() {
+run_dg() {
     if command -v timeout >/dev/null; then
-        timeout "$time_limit" "$dng" "$@"
+        timeout "$time_limit" "$dg" "$@"
     else
-        "$dng" "$@"
+        "$dg" "$@"
     fi
 }
 
@@ -51,11 +51,11 @@ seq_no=0
 
 # Warm-up, serial and without the per-case time limit: on a fresh machine the first build downloads zig and
 # builds its libc/compiler_rt caches; inside the parallel 60-second cases that timed out (Windows CI).
-"$dng" build tests/run/01_arithmetic.dg -o "$work/warm-dbg$exe" >/dev/null 2>&1
-"$dng" build --release tests/run/01_arithmetic.dg -o "$work/warm-rel$exe" >/dev/null 2>&1
+"$dg" build tests/run/01_arithmetic.dg -o "$work/warm-dbg$exe" >/dev/null 2>&1
+"$dg" build --release tests/run/01_arithmetic.dg -o "$work/warm-rel$exe" >/dev/null 2>&1
 # first `import c` prepares translate-c (~1 min); first c-dep project builds its objects
-"$dng" build tests/run/43_c_stdlib.dg -o "$work/warm-c$exe" >/dev/null 2>&1
-(cd tests/ffi/01_counter && "$dng" build >/dev/null 2>&1)
+"$dg" build tests/run/43_c_stdlib.dg -o "$work/warm-c$exe" >/dev/null 2>&1
+(cd tests/ffi/01_counter && "$dg" build >/dev/null 2>&1)
 
 # pass/fail/warn print the case's verdict line and record it in the case's status file ($ST)
 pass() { echo "PASS $*"; echo P >>"$ST"; }
@@ -75,7 +75,7 @@ spawn() {
 
 t_run() {
     local file="$1" out="${1%.dg}.out"
-    run_dng run "$file" >"$CASE.o" 2>"$CASE.e"
+    run_dg run "$file" >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.actual"
     tr -d '\r' <"$out" >"$CASE.expected" # a CRLF checkout of the .out file must not fail the test
@@ -90,7 +90,7 @@ t_run() {
 
 t_ffi() {
     local project="$1"
-    (cd "$project" && run_dng run) >"$CASE.o" 2>"$CASE.e"
+    (cd "$project" && run_dg run) >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.actual"
     tr -d '\r' <"$project/expected.out" >"$CASE.expected"
@@ -106,7 +106,7 @@ t_ffi() {
 t_panic() {
     local file="$1" expected
     expected="$(sed -n '1s/^# expect-panic: //p' "$file")"
-    run_dng run "$file" >"$CASE.o" 2>"$CASE.e"
+    run_dg run "$file" >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.e" >"$CASE.err"
     if [ "$status" -eq 101 ] && grep -Fq "$expected" "$CASE.err"; then
@@ -121,7 +121,7 @@ t_fail() {
     local file="$1" expected_line hint
     expected_line="$(sed -n '1s/^# expect-error-line: //p' "$file")"
     hint="$(sed -n '2s/^# hint: //p' "$file")"
-    run_dng check "$file" >"$CASE.o" 2>&1
+    run_dg check "$file" >"$CASE.o" 2>&1
     local status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.out"
     local location="--> $file:$expected_line:"
@@ -137,7 +137,7 @@ t_fail() {
 
 t_test_cmd() {
     local file="$1" wanted_status=1
-    run_dng test "$file" >"$CASE.o" 2>&1
+    run_dg test "$file" >"$CASE.o" 2>&1
     local status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.out"
     tr -d '\r' <"${file%.dg}.expected" >"$CASE.expected"
@@ -153,11 +153,11 @@ t_test_cmd() {
 t_fmt() {
     local file="$1" tmp="$CASE.dg" expected="${1%.in.dg}.out.dg" check_status=1
     cp "$file" "$tmp"
-    run_dng fmt "$tmp" >"$CASE.o" 2>&1
+    run_dg fmt "$tmp" >"$CASE.o" 2>&1
     local status=$?
     tr -d '\r' <"$tmp" >"$CASE.actual"
     if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$expected"; then
-        run_dng fmt --check "$expected" >"$CASE.o" 2>&1
+        run_dg fmt --check "$expected" >"$CASE.o" 2>&1
         check_status=$?
     fi
     if [ "$status" -eq 0 ] && [ "$check_status" -eq 0 ] && cmp -s "$CASE.actual" "$expected"; then
@@ -173,7 +173,7 @@ t_python() {
     pyext="$("$pybin" -c "import sys; print('pyd' if sys.platform=='win32' else 'so')")"
     mkdir -p "$CASE.py"
     tr -d '\r' <tests/python/expected.out >"$CASE.expected"
-    if run_dng build --python tests/python/fast_sum.dg -o "$CASE.py/fast_sum.$pyext" >"$CASE.o" 2>&1 \
+    if run_dg build --python tests/python/fast_sum.dg -o "$CASE.py/fast_sum.$pyext" >"$CASE.o" 2>&1 \
         && "$pybin" tests/python/check.py "$CASE.py" >"$CASE.o" 2>&1 \
         && tr -d '\r' <"$CASE.o" | cmp -s - "$CASE.expected"; then
         pass "tests/python"
@@ -191,7 +191,7 @@ t_python_leak() {
         mkdir -p "$CASE.$mode"
         local flag=""
         [ "$mode" = release ] && flag="--release"
-        if run_dng build --python --alloc-check $flag tests/python/leak.dg -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
+        if run_dg build --python --alloc-check $flag tests/python/leak.dg -o "$CASE.$mode/leak.$pyext" >"$CASE.o" 2>&1 \
             && "$pybin" tests/python/leak_check.py "$CASE.$mode" >"$CASE.o" 2>&1 \
             && tr -d '\r' <"$CASE.o" | cmp -s - tests/python/leak_expected.out; then
             pass "tests/python/leak ($mode)"
@@ -205,7 +205,7 @@ t_python_leak() {
 # --target js: every tests/run program that needs neither C nor threads must match its .out under node.
 t_js() {
     local file="$1"
-    run_dng run --target js "$file" 2>"$CASE.e" | tr -d '\r' >"$CASE.actual"
+    run_dg run --target js "$file" 2>"$CASE.e" | tr -d '\r' >"$CASE.actual"
     if grep -q "không chạy được trên đích JavaScript" "$CASE.e"; then
         echo "SKIP js $file (FFI)"
         return
@@ -219,16 +219,16 @@ t_js() {
     fi
 }
 
-# --release (dng-opt) must print exactly what the debug build prints.
+# --release (dg-opt) must print exactly what the debug build prints.
 t_release() {
     local file="$1"
     : >"$CASE.dbg"
     : >"$CASE.rel"
-    # both sides run the built program (not `dng run`, whose own stderr notes are not program output)
-    if run_dng build "$file" -o "$CASE-dbg$exe" >/dev/null 2>&1; then
+    # both sides run the built program (not `dg run`, whose own stderr notes are not program output)
+    if run_dg build "$file" -o "$CASE-dbg$exe" >/dev/null 2>&1; then
         "$CASE-dbg$exe" 2>&1 | tr -d '\r' >"$CASE.dbg"
     fi
-    if run_dng build "$file" --release -o "$CASE-rel$exe" >/dev/null 2>&1; then
+    if run_dg build "$file" --release -o "$CASE-rel$exe" >/dev/null 2>&1; then
         "$CASE-rel$exe" 2>&1 | tr -d '\r' >"$CASE.rel"
     fi
     if cmp -s "$CASE.dbg" "$CASE.rel"; then
@@ -247,9 +247,9 @@ t_stdin() {
     tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
     : >"$CASE.actual"
     case "$mode" in
-        c) run_dng run "$file" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
-        js) run_dng run --target js "$file" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
-        release) run_dng build "$file" --release -o "$CASE-p$exe" >/dev/null 2>&1 \
+        c) run_dg run "$file" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
+        js) run_dg run --target js "$file" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
+        release) run_dg build "$file" --release -o "$CASE-p$exe" >/dev/null 2>&1 \
             && "$CASE-p$exe" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
     esac
     if cmp -s "$CASE.actual" "$CASE.expected"; then

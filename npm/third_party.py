@@ -1,12 +1,12 @@
-"""Write THIRD-PARTY-LICENSES.txt for the dng binary: every crate linked into it (normal deps of
-package `dng` for the given target), with its license expression and the license/notice files
+"""Write THIRD-PARTY-LICENSES.txt for the dg binary: every crate linked into it (normal deps of
+package `dg` for the given target), with its license expression and the license/notice files
 the crate ships. Usage: python third_party.py <out_file> [target]  (run from anywhere; uses ../Cargo.toml;
-target defaults to x86_64-pc-windows-gnu, use x86_64-unknown-linux-musl for dng-linux-x64)."""
+target defaults to x86_64-pc-windows-gnu, use x86_64-unknown-linux-musl for dg-linux-x64)."""
 import json, os, re, subprocess, sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TARGET = sys.argv[2] if len(sys.argv) > 2 else "x86_64-pc-windows-gnu"
-EXE = "dng.exe" if "windows" in TARGET else "dng"
+EXE = "dg.exe" if "windows" in TARGET else "dg"
 _BSD_HEAD = """Redistribution and use in source and binary forms, with or without modification, are permitted
 provided that the following conditions are met:
 
@@ -46,7 +46,7 @@ by_key = {(p["name"], p["version"]): p for p in meta["packages"]}
 workspace = {p["name"] for p in meta["packages"] if p["id"] in meta["workspace_members"]}
 
 linked = set()
-for line in cargo("tree", "-p", "dng", "-e", "normal", "--target", TARGET, "--prefix", "none", "--format", "{p}").splitlines():
+for line in cargo("tree", "-p", "dg", "-e", "normal", "--target", TARGET, "--prefix", "none", "--format", "{p}").splitlines():
     m = re.match(r"^(\S+) v(\S+)", line.strip())
     if m and m.group(1) not in workspace:
         linked.add((m.group(1), m.group(2)))
@@ -55,9 +55,9 @@ crates = sorted((by_key[k] for k in linked), key=lambda p: (p["name"].lower(), p
 missing = []
 out = [f"Third-party software in {EXE}", "=" * (23 + len(EXE)), "",
        f"{EXE} statically links the following {len(crates)} Rust crates. Each is listed with its declared",
-       "license and the license/notice files it ships. dng itself is MIT licensed (see LICENSE).",
+       "license and the license/notice files it ships. dg itself is MIT licensed (see LICENSE).",
        "Where a crate is offered under a choice of licenses (e.g. \"MIT OR Apache-2.0\",",
-       "\"Apache-2.0 OR GPL-2.0-only\"), dng uses it under the MIT or Apache-2.0 option.", ""]
+       "\"Apache-2.0 OR GPL-2.0-only\"), dg uses it under the MIT or Apache-2.0 option.", ""]
 for p in crates:
     out.append(f"  {p['name']} {p['version']}  ({p.get('license') or 'see license file'})")
 out.append("")

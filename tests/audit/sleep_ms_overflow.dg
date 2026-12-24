@@ -1,7 +1,7 @@
 import std.os
 import std.task
 
-# AUDIT A2: dng_task_sleep computed `now + ms` in int64: sleep_ms(INT64_MAX) wrapped to a past deadline and
+# AUDIT A2: dg_task_sleep computed `now + ms` in int64: sleep_ms(INT64_MAX) wrapped to a past deadline and
 # returned at once. Expected: the sleeper never wakes; the 50 ms task exits the process first.
 async fn sleeper() -> int:
     await task.sleep_ms(9223372036854775807)

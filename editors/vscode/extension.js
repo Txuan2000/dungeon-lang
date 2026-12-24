@@ -16,7 +16,7 @@ let fileWatcher;
 function getServerPath() {
     const configuredPath = vscode.workspace
         .getConfiguration("dungeon")
-        .get("serverPath", "dng");
+        .get("serverPath", "dg");
 
     if (
         !path.isAbsolute(configuredPath) &&

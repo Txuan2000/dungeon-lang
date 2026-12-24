@@ -1,5 +1,5 @@
 fn main():
-    let text = "  dng cat  "
+    let text = "  dg cat  "
     let trimmed = text.trim()
     let words = trimmed.split(" ")
     let lines = "a\nb".lines()
@@ -11,6 +11,6 @@ fn main():
     print(lines.len())
     print(chars)
     print(trimmed.contains("cat"))
-    print(trimmed.starts_with("dng"))
+    print(trimmed.starts_with("dg"))
     print(trimmed.ends_with("cat"))
     print("42".parse_int())

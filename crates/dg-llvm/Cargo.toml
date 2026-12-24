@@ -1,0 +1,9 @@
+[package]
+name = "dg-llvm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dg-ir = { path = "../dg-ir" }
+dg-cgen = { path = "../dg-cgen" }
+dg-clif = { path = "../dg-clif" }

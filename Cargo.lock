@@ -412,6 +412,132 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "dg"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "base64 0.22.1",
+ "dg-ast",
+ "dg-cbind",
+ "dg-cgen",
+ "dg-clif",
+ "dg-fmt",
+ "dg-front",
+ "dg-ir",
+ "dg-jsgen",
+ "dg-link",
+ "dg-llvm",
+ "dg-opt",
+ "dg-parse",
+ "ed25519-dalek",
+ "flate2",
+ "lsp-server",
+ "lsp-types",
+ "lzma-rs",
+ "rand_core",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "sha2 0.11.3",
+ "tar",
+ "toml",
+ "ureq",
+ "zip",
+]
+
+[[package]]
+name = "dg-ast"
+version = "0.1.0-alpha.3"
+
+[[package]]
+name = "dg-cbind"
+version = "0.1.0-alpha.3"
+
+[[package]]
+name = "dg-cgen"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "dg-ast",
+ "dg-front",
+ "dg-ir",
+]
+
+[[package]]
+name = "dg-clif"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-module",
+ "cranelift-object",
+ "dg-cgen",
+ "dg-ir",
+ "target-lexicon",
+]
+
+[[package]]
+name = "dg-fmt"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "dg-ast",
+ "dg-parse",
+]
+
+[[package]]
+name = "dg-front"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "dg-ast",
+ "dg-ir",
+ "dg-parse",
+]
+
+[[package]]
+name = "dg-ir"
+version = "0.1.0-alpha.3"
+
+[[package]]
+name = "dg-jsgen"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "dg-ast",
+ "dg-front",
+ "dg-ir",
+]
+
+[[package]]
+name = "dg-link"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "object",
+]
+
+[[package]]
+name = "dg-llvm"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "dg-cgen",
+ "dg-clif",
+ "dg-ir",
+]
+
+[[package]]
+name = "dg-opt"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "dg-ast",
+ "dg-cgen",
+ "dg-front",
+ "dg-ir",
+]
+
+[[package]]
+name = "dg-parse"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "dg-ast",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -430,132 +556,6 @@ dependencies = [
  "block-buffer 0.12.1",
  "const-oid 0.10.3",
  "crypto-common 0.2.2",
-]
-
-[[package]]
-name = "dng"
-version = "0.1.0-alpha.3"
-dependencies = [
- "base64 0.22.1",
- "dng-ast",
- "dng-cbind",
- "dng-cgen",
- "dng-clif",
- "dng-fmt",
- "dng-front",
- "dng-ir",
- "dng-jsgen",
- "dng-link",
- "dng-llvm",
- "dng-opt",
- "dng-parse",
- "ed25519-dalek",
- "flate2",
- "lsp-server",
- "lsp-types",
- "lzma-rs",
- "rand_core",
- "rcgen",
- "rustls",
- "serde_json",
- "sha2 0.11.3",
- "tar",
- "toml",
- "ureq",
- "zip",
-]
-
-[[package]]
-name = "dng-ast"
-version = "0.1.0-alpha.3"
-
-[[package]]
-name = "dng-cbind"
-version = "0.1.0-alpha.3"
-
-[[package]]
-name = "dng-cgen"
-version = "0.1.0-alpha.3"
-dependencies = [
- "dng-ast",
- "dng-front",
- "dng-ir",
-]
-
-[[package]]
-name = "dng-clif"
-version = "0.1.0-alpha.3"
-dependencies = [
- "cranelift-codegen",
- "cranelift-frontend",
- "cranelift-module",
- "cranelift-object",
- "dng-cgen",
- "dng-ir",
- "target-lexicon",
-]
-
-[[package]]
-name = "dng-fmt"
-version = "0.1.0-alpha.3"
-dependencies = [
- "dng-ast",
- "dng-parse",
-]
-
-[[package]]
-name = "dng-front"
-version = "0.1.0-alpha.3"
-dependencies = [
- "dng-ast",
- "dng-ir",
- "dng-parse",
-]
-
-[[package]]
-name = "dng-ir"
-version = "0.1.0-alpha.3"
-
-[[package]]
-name = "dng-jsgen"
-version = "0.1.0-alpha.3"
-dependencies = [
- "dng-ast",
- "dng-front",
- "dng-ir",
-]
-
-[[package]]
-name = "dng-link"
-version = "0.1.0-alpha.3"
-dependencies = [
- "object",
-]
-
-[[package]]
-name = "dng-llvm"
-version = "0.1.0-alpha.3"
-dependencies = [
- "dng-cgen",
- "dng-clif",
- "dng-ir",
-]
-
-[[package]]
-name = "dng-opt"
-version = "0.1.0-alpha.3"
-dependencies = [
- "dng-ast",
- "dng-cgen",
- "dng-front",
- "dng-ir",
-]
-
-[[package]]
-name = "dng-parse"
-version = "0.1.0-alpha.3"
-dependencies = [
- "dng-ast",
 ]
 
 [[package]]

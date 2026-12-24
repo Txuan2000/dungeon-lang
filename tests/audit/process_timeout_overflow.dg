@@ -1,7 +1,7 @@
 import std.os
 import std.process
 
-# AUDIT A3: dng_proc_run computed `now + timeout_ms` in int64: a huge timeout wrapped to a past deadline and the
+# AUDIT A3: dg_proc_run computed `now + timeout_ms` in int64: a huge timeout wrapped to a past deadline and the
 # child was reported as TimedOut at once. Expected: the quick child finishes normally.
 fn main():
     let args = os.args()

@@ -24,7 +24,7 @@ struct Game:
     monsters: list[Monster]
     game_over: bool
     won: bool
-    script: list[char]  # DNG_DEMO_KEYS: một ký tự mỗi khung hình (L R U D, r = phím R, . = không bấm), dt cố định 1/60
+    script: list[char]  # DG_DEMO_KEYS: một ký tự mỗi khung hình (L R U D, r = phím R, . = không bấm), dt cố định 1/60
     frame: int
 
 @safe
@@ -130,7 +130,7 @@ impl Game:
             Monster(x=480.0, y=260.0, w=38.0, h=38.0, speed=95.0, direction=-1),
             Monster(x=650.0, y=190.0, w=32.0, h=32.0, speed=65.0, direction=1)
         ]
-    # phím đang giữ: bàn phím thật, hoặc kịch bản DNG_DEMO_KEYS khi có
+    # phím đang giữ: bàn phím thật, hoặc kịch bản DG_DEMO_KEYS khi có
     fn held(self, key: i32) -> bool:
         if self.script.len() == 0:
             return key_down(key)
@@ -236,18 +236,18 @@ impl Game:
         draw_text(f"HP: {self.hp}", 20, 50, 24, rl.RAYWHITE)
         end_drawing()
 
-# DNG_DEMO_FRAMES=N: thoát sau N khung hình (dùng cho kiểm thử tự động); không đặt thì chơi bình thường.
+# DG_DEMO_FRAMES=N: thoát sau N khung hình (dùng cho kiểm thử tự động); không đặt thì chơi bình thường.
 fn demo_frames() -> int:
-    match os.env("DNG_DEMO_FRAMES"):
+    match os.env("DG_DEMO_FRAMES"):
         Some(v) =>
             match v.parse_int():
                 Some(n) => return n
                 None => return -1
         None => return -1
 
-# DNG_DEMO_KEYS=LLUD..: kịch bản phím cho kiểm thử; game chạy hết kịch bản rồi in kết quả và thoát.
+# DG_DEMO_KEYS=LLUD..: kịch bản phím cho kiểm thử; game chạy hết kịch bản rồi in kết quả và thoát.
 fn demo_keys() -> list[char]:
-    match os.env("DNG_DEMO_KEYS"):
+    match os.env("DG_DEMO_KEYS"):
         Some(v) => return v.chars()
         None => return []
 

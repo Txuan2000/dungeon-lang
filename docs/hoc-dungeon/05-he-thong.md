@@ -4,10 +4,10 @@
 
 `std.fs`, `std.path`, `std.os`, `std.json` đều nạp bằng `import std.<tên>`. Thao tác có thể lỗi trả
 `Result[_, fs.Error]` nên kết hợp tự nhiên với `?`. `os.args()` là tham số chương trình (không gồm tên chương
-trình): `dng run f.dg -- a b` cho `["a", "b"]`. `json.parse` trả `Result[json.Value, json.Error]`; số trong JSON
+trình): `dg run f.dg -- a b` cho `["a", "b"]`. `json.parse` trả `Result[json.Value, json.Error]`; số trong JSON
 luôn là `float`.
 
-```dng
+```dg
 import std.fs
 import std.json
 import std.os
@@ -19,7 +19,7 @@ fn save_and_load(file: str) -> Result[str, fs.Error]:
     return fs.read_text(file)
 ```
 
-```dng
+```dg
 fn main():
     print(os.args().len())
     let file = "hoc_demo.tmp"
@@ -36,7 +36,7 @@ fn main():
     print(path.join("a", "b.tar.gz"), path.file_name("a/b.tar.gz"), path.extension("a/b.tar.gz"))
 ```
 
-```dng
+```dg
     match json.parse("{\"ten\": \"Lan\", \"tuoi\": 20, \"tags\": [1, true, null]}"):
         Err(e) => print(json.describe(e))
         Ok(v) =>
@@ -72,7 +72,7 @@ Chương trình đầy đủ: [`10_files_json.dg`](../../examples/hoc/10_files_j
 
 `io.read_line()` trả `Option[str]` (`None` ở cuối input); `io.read_all()` đọc phần còn lại.
 
-```dng
+```dg
 import std.io
 
 fn main():
@@ -91,7 +91,7 @@ fn main():
 Với input `10`, `20`, `abc`, `  5  ` (mỗi giá trị một dòng):
 
 ```sh
-dng run examples/hoc/11_stdin_sum.dg < examples/hoc/11_stdin_sum.in
+dg run examples/hoc/11_stdin_sum.dg < examples/hoc/11_stdin_sum.in
 ```
 
 ```text
@@ -106,7 +106,7 @@ trị đi, `recv` đợi, `try_recv` trả `Option`. Dữ liệu chuyển giữa
 `ptr[T]`, `ref struct`, kiểu `fn`...), và biến mà thread mượn chỉ được đọc nên không có data race.
 `std.thread` không có trên `wasm32` và chưa có trên đích `js`.
 
-```dng
+```dg
 import std.thread
 
 fn sum(xs: list[int]) -> int:

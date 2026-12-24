@@ -1,4 +1,4 @@
-# Dungeon (dng)
+# Dungeon (dg)
 
 - `Dungeon-dac-ta-va-yeu-cau.md` — đặc tả và yêu cầu ngôn ngữ (bao gồm yêu cầu bảo mật, các quyết định đã chốt)
 - `AI-Harness.md` — tóm tắt bộ harness giúp AI hiểu Dungeon

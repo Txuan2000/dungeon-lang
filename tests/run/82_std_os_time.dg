@@ -6,7 +6,7 @@ fn main():
     let n = os.name()
     let a = os.arch()
     print(n == "linux" or n == "windows" or n == "macos" or n == "wasi", a == "x86_64" or a == "aarch64" or a == "riscv64" or a == "wasm32")
-    match os.env("DNG_SURELY_NOT_SET_9F3A"):
+    match os.env("DG_SURELY_NOT_SET_9F3A"):
         Some(v) => print("set")
         None => print("unset")
     match os.env(""):

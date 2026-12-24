@@ -1,12 +1,12 @@
 # AI Harness cho Dungeon
 
 Bộ harness giúp AI (Claude Code, agent chạy llama.cpp) hiểu, viết và tự kiểm tra code Dungeon
-bằng compiler `dng`. Bản file đầy đủ nằm trong thư mục `dungeon-ai-harness/`; file này là
+bằng compiler `dg`. Bản file đầy đủ nằm trong thư mục `dungeon-ai-harness/`; file này là
 bản tóm tắt để tra cứu.
 
 ## 1. Cách dùng
 
-Nạp `AGENTS.md` và `spec/` vào context của AI, rồi bắt AI chạy `dng check` trên mọi code nó viết ra.
+Nạp `AGENTS.md` và `spec/` vào context của AI, rồi bắt AI chạy `dg check` trên mọi code nó viết ra.
 
 ```
 dungeon-ai-harness/
@@ -15,8 +15,8 @@ dungeon-ai-harness/
 │   ├── language-reference.md   # cú pháp + ngữ nghĩa — nguồn chân lý
 │   ├── anti-patterns.md        # thói quen Python/Rust bị cấm
 │   └── grammar.ebnf            # ngữ pháp bản nháp
-├── examples/                   # 10 file .dg mẫu + dng.toml
-├── tools/dng_lint.py           # linter, không cần thư viện ngoài
+├── examples/                   # 10 file .dg mẫu + dg.toml
+├── tools/dg_lint.py           # linter, không cần thư viện ngoài
 ├── eval/
 │   ├── tasks.jsonl             # 17 bài đánh giá
 │   └── run_eval.py             # chấm điểm model
@@ -26,14 +26,14 @@ dungeon-ai-harness/
 | Môi trường | Cách nạp |
 | --- | --- |
 | Claude Code | Chép `AGENTS.md`, `spec/`, `examples/`, `tools/` vào gốc repo; thêm vào `CLAUDE.md` dòng "Đọc AGENTS.md trước khi đụng vào file .dg" |
-| Skill của Claude | `skill/SKILL.md` → `.claude/skills/dungeon-lang/SKILL.md`; `spec/` + `examples/` vào `references/`; `dng_lint.py` vào `scripts/` |
-| Agent local (llama.cpp) | System prompt = `AGENTS.md` + `language-reference.md` + `anti-patterns.md` + 3 ví dụ (khoảng 12 nghìn ký tự); cho agent tool chạy `dng check file.dg`, hoặc `python3 tools/dng_lint.py --stdin` nếu binary chưa có |
+| Skill của Claude | `skill/SKILL.md` → `.claude/skills/dungeon-lang/SKILL.md`; `spec/` + `examples/` vào `references/`; `dg_lint.py` vào `scripts/` |
+| Agent local (llama.cpp) | System prompt = `AGENTS.md` + `language-reference.md` + `anti-patterns.md` + 3 ví dụ (khoảng 12 nghìn ký tự); cho agent tool chạy `dg check file.dg`, hoặc `python3 tools/dg_lint.py --stdin` nếu binary chưa có |
 
-Tự kiểm tra bằng `dng check file.dg`: đây là kiểm tra có thẩm quyền về kiểu, ownership
-và exhaustiveness; sửa mọi dòng `lỗi:`. Dùng `dng run file.dg` để biên dịch và chạy.
-`python3 tools/dng_lint.py file.dg` chỉ là phương án dự phòng khi binary chưa có.
+Tự kiểm tra bằng `dg check file.dg`: đây là kiểm tra có thẩm quyền về kiểu, ownership
+và exhaustiveness; sửa mọi dòng `lỗi:`. Dùng `dg run file.dg` để biên dịch và chạy.
+`python3 tools/dg_lint.py file.dg` chỉ là phương án dự phòng khi binary chưa có.
 
-Lambda/closure, `thread`, `dng test` và `dng fmt` đã được hỗ trợ. Closure chỉ được truyền
+Lambda/closure, `thread`, `dg test` và `dg fmt` đã được hỗ trợ. Closure chỉ được truyền
 trực tiếp làm đối số cho tham số kiểu `fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`,
 `import rust`/`import py` (giai đoạn 6), `@export_python`, trait có tham số kiểu,
 và lưu closure.
@@ -48,17 +48,17 @@ Khi đặc tả thay đổi, sửa theo thứ tự: `language-reference.md` → 
 AI phải coi Dungeon là ngôn ngữ chưa từng thấy, và chỉ dùng cú pháp có trong `spec/`.
 
 1. Đọc theo thứ tự: `language-reference.md` → `anti-patterns.md` → `examples/` → `grammar.ebnf`.
-2. Không tự bịa từ khóa, hàm stdlib hay thuộc tính. Thiếu thì ghi `# TODO(dng-spec): ...` và báo người dùng.
+2. Không tự bịa từ khóa, hàm stdlib hay thuộc tính. Thiếu thì ghi `# TODO(dg-spec): ...` và báo người dùng.
 3. Mục ghi **(đề xuất)** trong spec được dùng, nhưng phải nhắc là chưa chốt.
 4. Thụt lề 4 dấu cách, không tab, không `{}`, không `;`.
 5. `fn` có kiểu cho mọi tham số, có `-> T` khi trả về giá trị.
 6. Không `&`, `&mut`, `'a`: dùng mặc định / `inout` / `owned`.
 7. Không `null`, không exception: dùng `Option`, `Result`, `?`.
 8. Code không an toàn chỉ nằm trong `unsafe:`; hàm FFI mặc định là unsafe.
-9. Code block trong câu trả lời gắn nhãn ```` ```dng ````.
-10. Chạy `dng check` và sửa mọi dòng `lỗi:` trước khi trả kết quả; nếu binary chưa có,
-    dùng `dng_lint.py` làm kiểm tra dự phòng.
-11. Viết hàm `@test` và chạy `dng test`; chạy `dng fmt` trước khi hoàn tất.
+9. Code block trong câu trả lời gắn nhãn ```` ```dg ````.
+10. Chạy `dg check` và sửa mọi dòng `lỗi:` trước khi trả kết quả; nếu binary chưa có,
+    dùng `dg_lint.py` làm kiểm tra dự phòng.
+11. Viết hàm `@test` và chạy `dg test`; chạy `dg fmt` trước khi hoàn tất.
 12. Closure không thoát: chỉ truyền trực tiếp cho tham số kiểu `fn`, không lưu lại.
 13. Chỉ chia sẻ dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.
 
@@ -66,7 +66,7 @@ Các mục ghi **(đề xuất)** trong spec của harness, chưa có trong tài
 
 ## 3. Thói quen sai
 
-Model đã thấy rất nhiều Python và Rust nên hay viết trượt sang hai ngôn ngữ đó. Cột Lint là mã lỗi `dng_lint` bắt được; ô trống nghĩa là linter chưa bắt được, nên cần chạy `dng check`.
+Model đã thấy rất nhiều Python và Rust nên hay viết trượt sang hai ngôn ngữ đó. Cột Lint là mã lỗi `dg_lint` bắt được; ô trống nghĩa là linter chưa bắt được, nên cần chạy `dg check`.
 
 | Sai (thói quen) | Đúng trong Dungeon | Lint |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ Model đã thấy rất nhiều Python và Rust nên hay viết trượt sang ha
 | truyền `let` vào tham số `inout` | khai báo bằng `var` | |
 | dùng biến sau khi truyền vào `owned` | clone trước, hoặc không move | |
 | lưu reference vào struct thường | `ref struct`, index/handle, hoặc `Rc[T]` | |
-| tự bịa hàm stdlib | `# TODO(dng-spec): ...` và hỏi người dùng | |
+| tự bịa hàm stdlib | `# TODO(dg-spec): ...` và hỏi người dùng | |
 
 ## 4. Ví dụ chuẩn
 
@@ -111,13 +111,13 @@ Mười file mẫu trong `examples/` đều qua linter. AI dùng chúng để b�
 | `09_ffi_c.dg` | `import c`, `@safe`, `unsafe:` |
 | `10_when_target.dg` | `when os == ...`, `@export_python`, `wrapping_mul` |
 
-## 5. Linter `dng_lint`
+## 5. Linter `dg_lint`
 
-`tools/dng_lint.py` kiểm tra cú pháp ở mức bề mặt, chỉ dùng thư viện chuẩn của Python, thoát với mã 1 nếu có `error`. Nó bỏ qua nội dung chuỗi và chú thích, và không kiểm tra thụt lề của các dòng nằm trong ngoặc (lambda nhiều dòng, đối số xuống dòng).
+`tools/dg_lint.py` kiểm tra cú pháp ở mức bề mặt, chỉ dùng thư viện chuẩn của Python, thoát với mã 1 nếu có `error`. Nó bỏ qua nội dung chuỗi và chú thích, và không kiểm tra thụt lề của các dòng nằm trong ngoặc (lambda nhiều dòng, đối số xuống dòng).
 
 ```bash
-python3 tools/dng_lint.py file.dg other.dg
-python3 tools/dng_lint.py --stdin < file.dg
+python3 tools/dg_lint.py file.dg other.dg
+python3 tools/dg_lint.py --stdin < file.dg
 ```
 
 | Mã | Kiểm tra |
@@ -132,11 +132,11 @@ python3 tools/dng_lint.py --stdin < file.dg
 | E301 | Nhánh `match` không có `=>` |
 | W001 | Có `;` cuối dòng (cảnh báo) |
 
-Giới hạn: linter không kiểm tra kiểu, ownership hay tên hàm có tồn tại không; dùng `dng check` để compiler xác thực các lỗi này.
+Giới hạn: linter không kiểm tra kiểu, ownership hay tên hàm có tồn tại không; dùng `dg check` để compiler xác thực các lỗi này.
 
 ## 6. Bộ eval
 
-17 bài trong `eval/tasks.jsonl` đo xem model có viết Dungeon đúng không. Một bài đạt khi câu trả lời khớp mọi mẫu `must_match`, code không chứa mẫu `must_not_match`, và (nếu `lint: true`) code qua `dng_lint` không có lỗi. Thêm `--dng PATH` để chạy `PATH check` trên từng khối code Dungeon.
+17 bài trong `eval/tasks.jsonl` đo xem model có viết Dungeon đúng không. Một bài đạt khi câu trả lời khớp mọi mẫu `must_match`, code không chứa mẫu `must_not_match`, và (nếu `lint: true`) code qua `dg_lint` không có lỗi. Thêm `--dg PATH` để chạy `PATH check` trên từng khối code Dungeon.
 
 | Nhóm | Số bài | Kiểm tra |
 | --- | --- | --- |
@@ -147,7 +147,7 @@ Giới hạn: linter không kiểm tra kiểu, ownership hay tên hàm có tồn
 | translate | 2 | Dịch từ Python; dịch hàm Rust có lifetime (phải nói rõ phương án thay thế) |
 | fix | 2 | Sửa code bị viết kiểu Rust và kiểu Python |
 | explain | 2 | Giải thích ownership; không bịa ra cú pháp macro |
-| project | 1 | Viết `dng.toml` có `[c-deps]`, không dùng `build.rs` |
+| project | 1 | Viết `dg.toml` có `[c-deps]`, không dùng `build.rs` |
 
 ```bash
 # gọi model qua API tương thích OpenAI (llama-server, Ollama, vLLM...)
@@ -160,7 +160,7 @@ python3 eval/run_eval.py --endpoint http://localhost:8080/v1 --no-context
 python3 eval/run_eval.py --responses eval/out.jsonl
 
 # kiểm tra thêm bằng compiler thật
-python3 eval/run_eval.py --responses eval/out.jsonl --dng /path/to/dng
+python3 eval/run_eval.py --responses eval/out.jsonl --dg /path/to/dg
 ```
 
-Kết quả in theo từng bài (PASS/FAIL kèm lý do), theo nhóm, và tổng phần trăm. Nếu endpoint cần xác thực, đặt token vào biến môi trường `DNG_EVAL_API_KEY`.
+Kết quả in theo từng bài (PASS/FAIL kèm lý do), theo nhóm, và tổng phần trăm. Nếu endpoint cần xác thực, đặt token vào biến môi trường `DG_EVAL_API_KEY`.

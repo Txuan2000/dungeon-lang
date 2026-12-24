@@ -46,10 +46,10 @@ done
 [ "$on_linux" = 0 ] || linux=1
 have_wsl=0
 if [ "$linux" = 1 ] && [ "$on_linux" = 0 ] && [ "$list" = 0 ]; then
-    export DNG_TEST_WSL=1
+    export DG_TEST_WSL=1
     if command -v wsl.exe >/dev/null 2>&1 && wsl.exe -d "$WSL_DISTRO" -- true >/dev/null 2>&1; then have_wsl=1; fi
 else
-    unset DNG_TEST_WSL
+    unset DG_TEST_WSL
 fi
 
 # ---- stage table: name | where (host = máy này, linux = Linux: native hoặc WSL) | quick? | command
@@ -58,20 +58,20 @@ add() { names+=("$1"); where+=("$2"); isq+=("$3"); cmds+=("$4"); }
 
 add fmt          host  1 'cargo fmt --all --check'
 add clippy       host  1 'cargo clippy --workspace --all-targets -- -D warnings'
-add build        host  1 'cargo build -p dng'
+add build        host  1 'cargo build -p dg'
 add cargo-test   host  1 'cargo test --workspace --no-fail-fast -- --nocapture'
-add run-all      host  1 'bash tests/run_all.sh target/debug/dng'
-add gui          host  0 'DNG_TEST_GUI=1 cargo test -p dng --test milestones -- --nocapture'
+add run-all      host  1 'bash tests/run_all.sh target/debug/dg'
+add gui          host  0 'DG_TEST_GUI=1 cargo test -p dg --test milestones -- --nocapture'
 add audit        host  0 'cargo audit'
-add fuzz         host  0 'DNG_FUZZ_ITERS=200000 cargo test --release -p dng-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dng'
-add l-build      linux 0 'cargo build -p dng'
+add fuzz         host  0 'DG_FUZZ_ITERS=200000 cargo test --release -p dg-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dg'
+add l-build      linux 0 'cargo build -p dg'
 add l-cargo-test linux 0 'cargo test --workspace --no-fail-fast -- --nocapture'
-add l-run-all    linux 0 'bash tests/run_all.sh "$DNG"'
-add l-gui        linux 0 'DNG_TEST_GUI=1 cargo test -p dng --test milestones -- --nocapture'
-add qemu-arm64   linux 0 'bash scripts/check_qemu.sh linux-arm64 "$DNG"'
-add qemu-riscv64 linux 0 'bash scripts/check_qemu.sh linux-riscv64 "$DNG"'
-add tsan         linux 0 'bash scripts/check_tsan.sh "$DNG"'
-add asan         linux 0 'bash scripts/check_asan.sh "$DNG"'
+add l-run-all    linux 0 'bash tests/run_all.sh "$DG"'
+add l-gui        linux 0 'DG_TEST_GUI=1 cargo test -p dg --test milestones -- --nocapture'
+add qemu-arm64   linux 0 'bash scripts/check_qemu.sh linux-arm64 "$DG"'
+add qemu-riscv64 linux 0 'bash scripts/check_qemu.sh linux-riscv64 "$DG"'
+add tsan         linux 0 'bash scripts/check_tsan.sh "$DG"'
+add asan         linux 0 'bash scripts/check_asan.sh "$DG"'
 
 # giới hạn cố hữu: không thể kiểm trên máy này; luôn được in ra, không bị che
 inherent=(
@@ -101,11 +101,11 @@ wanted() { # name quick where
 # chạy một lệnh Linux: native nếu máy là Linux, qua WSL nếu có
 run_linux() {
     if [ "$on_linux" = 1 ]; then
-        DNG="$repo_root/target/debug/dng" bash -c "$1"
+        DG="$repo_root/target/debug/dg" bash -c "$1"
     else
         # a script file avoids quoting/path-conversion surprises between Git Bash and wsl.exe
         local sh="$out/linux_cmd.sh" wsh
-        printf '%s\n' '. "$HOME/.cargo/env" 2>/dev/null' 'export CARGO_TARGET_DIR="$HOME/dngt"' 'export DNG="$HOME/dngt/debug/dng"' "$1" >"$sh"
+        printf '%s\n' '. "$HOME/.cargo/env" 2>/dev/null' 'export CARGO_TARGET_DIR="$HOME/dgt"' 'export DG="$HOME/dgt/debug/dg"' "$1" >"$sh"
         wsh="$(wsl.exe -d "$WSL_DISTRO" wslpath -a "$(cygpath -m "$sh")" | tr -d '\r')"
         MSYS_NO_PATHCONV=1 wsl.exe -d "$WSL_DISTRO" --cd "$(pwd -W)" -- bash "$wsh"
     fi
@@ -151,7 +151,7 @@ allow=(
     '^(l-)?cargo-test$|^skipped .*JavaScript|đích JS không hỗ trợ FFI C (theo thiết kế)|'
     '^(l-)?cargo-test$|^skipped .*không nạp được header C|đích wasm/JS không đọc header C (theo thiết kế)|'
     '^(l-)?cargo-test$|^[a-z/]+: [0-9]+ passed, [0-9]+ skipped|dòng tổng hợp của các dòng skipped riêng lẻ ở trên|'
-    '^(l-)?cargo-test$|DNG_TEST_REAL_TARBALLS not set|cài gói ký thật qua mạng: nằm trong giới hạn cố hữu|'
+    '^(l-)?cargo-test$|DG_TEST_REAL_TARBALLS not set|cài gói ký thật qua mạng: nằm trong giới hạn cố hữu|'
     '^cargo-test$|WSL|chạy binary Linux: CI GitHub kiểm|linux_on_ci'
     '^cargo-test$|no readelf|đọc ELF bằng readelf của Linux: CI GitHub kiểm|linux_on_ci'
     '^l-|PE tests need a Windows host|test PE chỉ dành cho Windows; đã chạy ở stage host|'
@@ -160,8 +160,8 @@ allow=(
     '^l-|needs windows-x64 host|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|windows(-x64)? \+ zig toolchain needed|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|node|nhánh JS cần node: stage host đã chạy nó|host_has_node'
-    '^cargo-test$|DNG_TEST_GUI=1|test mở cửa sổ: stage gui đã chạy nó|gui_ran_host'
-    '^l-cargo-test$|DNG_TEST_GUI=1|test mở cửa sổ: stage l-gui đã chạy nó|gui_ran_linux'
+    '^cargo-test$|DG_TEST_GUI=1|test mở cửa sổ: stage gui đã chạy nó|gui_ran_host'
+    '^l-cargo-test$|DG_TEST_GUI=1|test mở cửa sổ: stage l-gui đã chạy nó|gui_ran_linux'
 )
 # in ra các dòng bỏ qua KHÔNG được phép của stage $1
 open_skips() {
@@ -188,7 +188,7 @@ prev=""
 while :; do
     echo "== vòng $round/$rounds: ${#pending[@]} stage =="
     for i in "${pending[@]}"; do
-        # build phải xong trước các stage dùng target/debug/dng (đã đứng trước trong bảng); nếu build hỏng thì bỏ phần phụ thuộc
+        # build phải xong trước các stage dùng target/debug/dg (đã đứng trước trong bảng); nếu build hỏng thì bỏ phần phụ thuộc
         if [ "${names[$i]}" != build ] && [ "${status[build]:-PASS}" = FAIL ] && [ "${where[$i]}" = host ] && [[ "${names[$i]}" =~ ^(run-all|gui)$ ]]; then
             status[${names[$i]}]=NOTRUN; note[${names[$i]}]="build hỏng"; continue
         fi

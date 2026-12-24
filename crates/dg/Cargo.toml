@@ -1,0 +1,36 @@
+[package]
+name = "dg"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dg-ast = { path = "../dg-ast" }
+dg-parse = { path = "../dg-parse" }
+dg-ir = { path = "../dg-ir" }
+dg-front = { path = "../dg-front" }
+dg-cgen = { path = "../dg-cgen" }
+dg-clif = { path = "../dg-clif" }
+dg-llvm = { path = "../dg-llvm" }
+dg-link = { path = "../dg-link" }
+dg-cbind = { path = "../dg-cbind" }
+dg-fmt = { path = "../dg-fmt" }
+dg-jsgen = { path = "../dg-jsgen" }
+dg-opt = { path = "../dg-opt" }
+lsp-server = "0.7"
+lsp-types = "0.97"
+serde_json = "1"
+ureq = "3.5.2"
+sha2 = "0.11.3"
+tar = "0.4.46"
+flate2 = "1.1.11"
+toml = "1.2.1"
+lzma-rs = "0.3.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+base64 = "0.22"
+
+[dev-dependencies]
+# local TLS server of tests/net_tls.rs (ring: no C toolchain needed); not part of the shipped binary
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }

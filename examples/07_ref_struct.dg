@@ -14,7 +14,7 @@ fn next_word(lx: inout Lexer) -> Option[str]:
     return Some(lx.src.slice(start, lx.pos))  # trả về view vào src, không copy
 
 fn main():
-    let text = "fn main dng"
+    let text = "fn main dg"
     var lx = Lexer(src=text, pos=0)
     while true:
         match next_word(lx):
