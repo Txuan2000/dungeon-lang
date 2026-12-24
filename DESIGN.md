@@ -353,6 +353,11 @@ sources = ["mylib.c"]
   object theo hash(zig version, target, release, hash mã nguồn, defines, include, tên file); biên dịch
   song song (`std::thread::scope`). Link: `main.c` + mọi object + `-l<libs>`, kèm `-I` các include để
   `#include "raylib.h"` trong main.c tìm thấy.
+- **Nguồn C++** (`.cpp`, `.cc`, `.cxx` trong `sources`): biên dịch bằng `zig c++`, tự link libc++ của zig, luôn dùng đường link của zig. Dungeon chỉ thấy
+  header C, nên người dùng viết lớp bọc `extern "C"` (mẫu: `tests/ffi/05_cpp`). Ngoài `unsafe:` có thể gây UB không? Không: mọi hàm bọc vẫn là hàm C nên chỉ gọi
+  được trong `unsafe:`. Ngoại lệ C++ không được đi qua ranh giới C: khai báo hàm bọc `noexcept` và bắt ngoại lệ bên trong; sót ngoại lệ thì `noexcept` làm
+  chương trình dừng ngay thay vì đi xuyên qua khung hàm Dungeon. `dg` không tự kiểm việc này. Struct bọc `ptr[..]` chép được như mọi giá trị, nên bản chép sau khi
+  giải phóng là con trỏ treo: hàm `@safe` bọc nó chịu trách nhiệm.
 - Chế độ một file (`dg run x.dg` không có dg.toml): không có c-dep, include = thư mục của file.
 - `dg bindgen <header> [--target X]` (lệnh ẩn, gỡ lỗi): in mã binding và danh sách bị bỏ qua.
 - Callback `CHeaders` trong `main.rs`/`lsp.rs`: translate-c (cache theo hash header + cờ + target) → dg-cbind.

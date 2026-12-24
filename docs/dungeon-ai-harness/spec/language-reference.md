@@ -362,7 +362,7 @@ Gói không được chạy code tùy ý lúc build (không có `build.rs`).
 
 Mỗi mục `[c-deps.<name>]` mô tả một dependency C: `url` lấy mã nguồn nén qua HTTPS,
 `sha256` kiểm tra nội dung nếu được khai báo, `path` dùng mã nguồn cục bộ thay cho
-`url`. `include` là thư mục header tương đối, `sources` là file C cần biên dịch,
+`url`. `include` là thư mục header tương đối, `sources` là file C hoặc C++ cần biên dịch,
 `defines` là macro dạng `NAME` hoặc `NAME=VALUE`, `libs` là tên thư viện nối link.
 Trong `[c-deps.<name>]`, có thể dùng `git = "https://github.com/o/r"` cùng `tag = "x"`
 thay cho `url`; chỉ hỗ trợ GitHub (`github.com`).

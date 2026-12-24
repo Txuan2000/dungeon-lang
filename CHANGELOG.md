@@ -5,6 +5,7 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `[c-deps]` nhận nguồn C++ (`.cpp`, `.cc`, `.cxx`) qua lớp bọc `extern "C"`; libc++ được link sẵn.
 - `std.ws`: WebSocket phía máy chủ (RFC 6455) qua `app.ws(..)`, trên TCP và TLS, có kiểm tra `Origin` và giới hạn mặc định.
 - Mẫu `examples/game_server`: nhiều phòng, 20 nhịp mỗi giây, trình duyệt qua WebSocket và client qua UDP; `bots.dg` để đo tải.
 - `Rc.replace(v)`/`Arc.replace(v)`: đặt giá trị mới và lấy giá trị cũ ra mà không copy.

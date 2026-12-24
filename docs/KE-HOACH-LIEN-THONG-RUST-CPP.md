@@ -1,6 +1,6 @@
 # Kế hoạch liên thông Rust / C++ (F13, S9)
 
-Soạn 16/12/2026. Chưa có code. Yêu cầu trong đặc tả: F13 "Gọi thư viện Rust (cbindgen), Python, C++ tập con", S7 (hàm
+Soạn 16/12/2026. Mục 1 (C++) đã có (25/12/2026, `tests/ffi/05_cpp`); các mục khác chưa có code. Yêu cầu trong đặc tả: F13 "Gọi thư viện Rust (cbindgen), Python, C++ tập con", S7 (hàm
 nhập từ ngoài mặc định `unsafe`), §10 (mọi thứ quy về C ABI). F13 bị dời từ giai đoạn 6 (xem `TIEN-DO.md`). Python
 (Dungeon xuất module) đã xong; phần còn lại ở đây là **Dungeon gọi Rust**, **Dungeon gọi C++**, **Dungeon gọi Python**.
 
@@ -21,7 +21,7 @@ nhập từ ngoài mặc định `unsafe`), §10 (mọi thứ quy về C ABI). F
 
 | # | Hạng mục | MVP | Dời (nợ) |
 | --- | --- | --- | --- |
-| 1 | C++ qua wrapper `extern "C"` | `[c-deps]` cho phép nguồn `.cpp` (zig c++ biên dịch, libc++ của zig); người dùng viết header C bọc; `import c` đọc header đó. Ví dụ `examples/cpp_wrap/` | Tự sinh wrapper từ header C++ (template, lớp, ngoại lệ) |
+| 1 | C++ qua wrapper `extern "C"` | `[c-deps]` cho phép nguồn `.cpp` (zig c++ biên dịch, libc++ của zig); người dùng viết header C bọc; `import c` đọc header đó. Ví dụ `tests/ffi/05_cpp` | Tự sinh wrapper từ header C++ (template, lớp, ngoại lệ) |
 | 2 | Rust qua `cbindgen` | Mục `[rust-deps]` (`path`/`git`+`tag`): `dg` chạy `cargo build --release --target <triple>` rồi `cbindgen` ra header, link `.a`/`.lib` vào build; đường zig/clif/llvm đều dùng chung. Khóa hash của `Cargo.lock` + nguồn vào `dg.lock` | Rust không có cargo trên máy: tải toolchain ghim hash; `cdylib` |
 | 3 | Ranh giới panic/ngoại lệ | Rust: bắt buộc `panic = "abort"` hoặc wrapper `catch_unwind` (kiểm khi đọc `Cargo.toml`, báo lỗi rõ). C++: wrapper không để ngoại lệ thoát qua C ABI (tài liệu + kiểm bằng lint đơn giản) | Chuyển panic Rust thành `Result` tự động |
 | 4 | Cảnh báo `[host-deps]` (S9) | Project dùng `[rust-deps]`/C++ khác target host bị chặn bằng thông báo tường minh, trừ khi nguồn build được cho target đó | Cross-compile Rust tự động bằng `cargo zigbuild` |

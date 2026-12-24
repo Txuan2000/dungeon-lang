@@ -1001,6 +1001,10 @@ pub struct CEnv {
     pub host_include: Vec<PathBuf>,
 }
 
+pub fn is_cpp(source: &str) -> bool {
+    [".cpp", ".cc", ".cxx"].iter().any(|e| source.ends_with(e))
+}
+
 impl CEnv {
     /// `base`: dir of the main file (single-file mode) or the project root.
     pub fn new(base: &Path, deps: &[Resolved]) -> CEnv {
@@ -1016,6 +1020,9 @@ impl CEnv {
                 .extend(r.dep.include.iter().map(|i| r.root.join(i)));
             env.defines.extend(r.dep.defines.iter().cloned());
             env.libs.extend(r.dep.libs.iter().cloned());
+        }
+        if deps.iter().any(|r| r.dep.sources.iter().any(|s| is_cpp(s))) {
+            env.libs.push("c++".to_string());
         }
         env
     }

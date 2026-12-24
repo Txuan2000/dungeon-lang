@@ -551,7 +551,7 @@ pub fn build_objects(
         objs.push(obj);
     }
     if !todo.is_empty() {
-        eprintln!("đang biên dịch {} file C của c-deps...", todo.len());
+        eprintln!("đang biên dịch {} file C/C++ của c-deps...", todo.len());
     }
     let next = AtomicUsize::new(0);
     let errors = Mutex::new(vec![]);
@@ -586,7 +586,11 @@ fn compile_obj(
     let mut cmd = zig_command(zig)?;
     // cwd-relative names (N3). Third-party C often has benign UB that zig cc's debug UBSan traps on.
     cmd.current_dir(&r.root).args([
-        "cc",
+        if crate::cdeps::is_cpp(src) {
+            "c++"
+        } else {
+            "cc"
+        },
         "-c",
         if release { "-O2" } else { "-O0" },
         "-fno-sanitize=undefined",
