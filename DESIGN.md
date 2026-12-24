@@ -1162,10 +1162,22 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (và `localhost`). Cuối `main` (cả khi panic) `net_shutdown()` đóng mọi socket còn mở để Node thoát.
 - Tests: `tests/run/a56_net_{echo,errors,concurrent}`, `tests/panic/a56_net_conn_panic`, `tests/fail/a56_net_*`,
   `tests/run/a56_net_refused` (cổng loopback đóng -> `ConnectionRefused`), `crates/dng/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp; và đo chi phí: 3000 vòng echo với 10 vs 2000 socket rảnh phải xấp xỉ nhau, ~150 ms mỗi bên trên Windows).
-- Nợ: không epoll/kqueue (POSIX: mỗi vòng `poll` quét mọi waiter, O(n); Windows đã O(sự kiện) bằng IOCP); DNS đồng bộ (chặn) trong C; không UDP; TLS chỉ phía khách (mục dưới); không
-  timeout cho từng thao tác (dùng `task.sleep_ms` + nhóm); không `read_bytes`; socket là số hiệu HĐH trần — dùng sau
-  `close` là lỗi người dùng trên C (số hiệu có thể bị tái dùng; JS báo `Closed`); `connect` chỉ thử địa chỉ đầu tiên khi
-  đã bắt đầu kết nối; JS `write` không có backpressure; Windows: AFD poll là giao diện nhân không công bố (libuv/mio dùng); nếu gắn socket vào IOCP thất bại thì waiter treo (chưa kiểm).
+- **Thời hạn từng thao tác** (24/12/2026): `connect_timeout`, `accept_timeout`, `read_timeout`, `write_timeout` (và bản `_bytes`, `tls_*`)
+  tính một mốc tuyệt đối (`dng_net_deadline`) rồi truyền vào `dng_net_wait(fd, ev, at)`. Kênh đợi mang chỉ số của nó trong heap timer
+  (`dng_chan.timer`), nên socket sẵn sàng trước hạn thì timer bị gỡ ngay O(log n): server nhiều kết nối không tích timer chết. Hết hạn thì
+  waiter bị gỡ (Windows `CancelIoEx`, gói hoàn tất đến sau được bỏ qua) và future trả 1 -> `Err(TimedOut)`; socket vẫn mở.
+- **Phân giải tên ở nền**: địa chỉ số xử lý tại chỗ; tên máy chạy `getaddrinfo` trong một thread tách rời, báo về bằng gói IOCP
+  (Windows) hoặc đóng đầu ghi của pipe (POSIX), nên thread đó không chạm trạng thái executor. Bản ghi tra cứu đếm tham chiếu
+  nguyên tử (thread + vòng lặp), hết hạn thì vòng lặp bỏ phần của mình. `connect` thử lần lượt mọi địa chỉ. Mỗi tên đang tra
+  là một thread, chưa có trần. `listen`/`udp_bind` vẫn phân giải đồng bộ.
+- **Byte thô**: `read_bytes`/`write_bytes` trên `list[u8]`. `read` (chữ) giữ lại tối đa 3 byte của ký tự dở tới lượt đọc sau, kể cả khi
+  mới chỉ có phần đầu của ký tự đó; `U+FFFD` chỉ còn cho byte sai thật hoặc khi hết luồng.
+- **UDP**: `net.udp_bind`, `send_to`, `recv_from(max)`; gói dài hơn `max` là `Err`, không cắt âm thầm; gửi tối đa 65507 byte.
+- **S1**: không thao tác mới nào cần `unsafe:`. Số hiệu tra tên và cấu hình TLS là chỉ số bảng có kiểm biên, không phải con trỏ; độ lệch ghi
+  được kiểm; `list[u8]` do runtime cấp phát đúng kích thước.
+- Nợ: POSIX ngoài Linux vẫn `poll` (chưa kqueue); socket là số hiệu HĐH trần, dùng sau `close` là lỗi người dùng trên C (số hiệu có thể
+  bị tái dùng; JS báo `Closed`); JS `write` không có backpressure, JS `listen`/UDP chỉ nhận địa chỉ IP và `localhost`; AFD poll
+  là giao diện nhân không công bố.
 
 ### TLS (std.net)
 - API: `await net.tls_connect(addr, server_name) -> Result[net.TlsStream, net.Error]` và `await net.tls_connect_ca(addr, server_name, ca_pem)`.
@@ -1199,15 +1211,18 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   backend C không loại mã chết, nên phụ thuộc link sẽ đè lên mọi chương trình `std.net` (thêm hai DLL lúc khởi động và
   `-lsecur32 -lcrypt32` ở cả linker riêng lẫn zig). Hệ quả: không đổi gì ở `toolchain.rs`; linker PE riêng đã được thử link
   tĩnh hai thư viện này (zig tạo import lib từ `.def`) và chạy được nếu sau này cần.
-- **POSIX (Linux/macOS, backend C) và wasm: chưa hỗ trợ**: các hàm biên dịch được và trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng
-  này"))` (không có thư viện TLS trong toolchain; nợ ghi trong TIEN-DO.md, hướng đi: nhúng một bản TLS client nhỏ hoặc nạp
-  `libssl`/Security.framework).
+- **POSIX**: Linux glibc và macOS nạp OpenSSL 1.1+/3 của máy bằng `dlopen`; bản Linux musl tĩnh và wasm trả `Err(Tls("TLS chưa hỗ trợ trên
+  nền tảng này ..."))`.
 - JS: `tls.connect({socket, servername, ca, minVersion: "TLSv1.2"})` của Node bọc socket TCP đã kết nối (cùng hợp đồng 0/10);
   Node tự kiểm chuỗi và tên (`rejectUnauthorized`), lỗi thành `Tls(thông báo của Node)`. Kho tin cậy của `tls_connect` là kho CA
   gói sẵn của Node (không phải kho OS). `read` giữ lại một ký tự dở đến khi đủ byte.
-- Chưa có: TLS phía máy chủ, chứng chỉ máy khách (máy chủ đòi thì bắt tay tiếp tục không có chứng chỉ), ALPN (không HTTP/2), tái dùng
-  phiên, kiểm tra thu hồi, timeout bắt tay, phát hiện cắt cụt khi đối tác đóng TCP không gửi close_notify (đọc là hết luồng bình thường),
-  chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
+- **TLS phía máy chủ** (24/12/2026): `net.tls_config(cert_pem, key_pem)` rồi `await s.tls_accept(cfg)`; TLS 1.2+, dùng chung máy trạng thái
+  với phía khách. Khóa phải là PEM PKCS#8 không mật khẩu; khóa không khớp chứng chỉ là `Err` lúc nạp. Windows: Schannel chỉ dùng được khóa
+  nằm trong kho khóa, nên khóa được nhập với tên ngẫu nhiên và **xóa ngay sau khi lấy credential** (Schannel giữ khóa của nó); tiến
+  trình chết đúng giữa hai bước đó có thể để lại một khóa trong hồ sơ người dùng. Windows chỉ gửi chứng chỉ trung gian có sẵn trong
+  kho của hệ điều hành; OpenSSL và Node gửi đủ chuỗi trong PEM.
+- Chưa có: chứng chỉ máy khách, ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi, phát hiện cắt cụt khi đối tác đóng TCP
+  không gửi close_notify (đọc là hết luồng bình thường), chứng chỉ theo địa chỉ IP (chưa kiểm chứng; dùng tên DNS).
 - Tests: `crates/dng/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dng`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DNG_TEST_LIVE_TLS=1`.
