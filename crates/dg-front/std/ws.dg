@@ -425,7 +425,13 @@ async fn receive(s: Socket, until: int) -> Option[Message]:
 ## @internal
 async fn receive_next(s: Socket, until: int) -> Option[Message]:
     var quiet = false
+    var limit = until
     while not s.dead.get():
+        if limit < 0 and s.closing.get():
+            limit = time.now_ms() + (s.opt.ping_ms if s.opt.ping_ms < 5000 else 5000)
+        if limit >= 0 and time.now_ms() >= limit:
+            s.cut()
+            return None
         s.inbound.update(fn(v: inout Inbound): s.event.set(next_event(v, s.opt.max_message)))
         match s.event.replace(More):
             Got(m) =>
@@ -444,7 +450,7 @@ async fn receive_next(s: Socket, until: int) -> Option[Message]:
                 s.turns.set(s.turns.get() + 1)
                 if s.turns.get() % 16 == 0:
                     await task.sleep_ms(0)
-                let wait = s.opt.ping_ms if until < 0 else until - time.now_ms()
+                let wait = s.opt.ping_ms if limit < 0 else limit - time.now_ms()
                 match await s.io.read(65536, wait):
                     Ok(b) =>
                         if b.is_empty():
@@ -454,7 +460,7 @@ async fn receive_next(s: Socket, until: int) -> Option[Message]:
                     Err(e) =>
                         match e:
                             net.Error.TimedOut =>
-                                if quiet or until >= 0:
+                                if quiet or limit >= 0:
                                     s.cut()
                                 else:
                                     quiet = s.push(9, [])

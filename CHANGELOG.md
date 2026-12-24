@@ -64,6 +64,9 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- `std.fetch`: máy chủ trả dòng trạng thái có ký tự ngoài ASCII không còn làm chương trình panic; `Location: /login?next=https://…` được hiểu là đường dẫn, không phải URL; cổng trên 65535 bị từ chối.
+- `std.ws`: sau khi gửi lệnh đóng, phía bên kia im lặng hoặc gửi dữ liệu liên tục không giữ được kết nối quá 5 giây (trước đây là vô hạn). `std.http`: `body_ms` là giới hạn cứng.
+- Fuzz thêm bộ `parsers`: HTTP, URL, WebSocket, TOML, JSON, regex, gzip, chứng chỉ, đường dẫn.
 - TLS trên Windows: máy chủ (và máy khách trình chứng chỉ) gửi đủ chứng chỉ trung gian trong `cert_pem`, trước đây chỉ gửi khi máy đã cài sẵn.
 - `std.net` (Windows, Linux, macOS): dùng hoặc đóng lại một socket đã `close` trả `Err(Closed)`; trước đây có thể ghi vào, hoặc ngắt, kết nối của người khác khi hệ điều hành cấp lại cùng số hiệu.
 - Macro C là struct lồng hoặc có field mảng, ví dụ `#define IDENT ((Mat){ {{1,0},{0,1}} })`, nay dùng được như hằng qua `import c`.

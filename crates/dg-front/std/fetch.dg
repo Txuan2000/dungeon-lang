@@ -113,10 +113,7 @@ fn parse_url(url: str) -> Result[Url, Error]:
         after = authority.slice(colon, authority.len())
     if after.len() > 1:
         port = after.slice(1, after.len())
-        for c in port.chars():
-            if c < '0' or c > '9':
-                return Err(bad)
-        if port.len() > 5:
+        if http.digits(port).unwrap_or(65536) > 65535:
             return Err(bad)
     if host == "" or authority.contains("@"):
         return Err(bad)
@@ -189,16 +186,13 @@ async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], at: int) -> 
 ## @internal
 fn parse_status(s: str) -> Option[http.Response]:
     let lines = s.split("\r\n")
-    let first = lines[0]
-    if first.len() < 12 or not (first.starts_with("HTTP/1.1 ") or first.starts_with("HTTP/1.0 ")):
-        return None
-    if first.len() > 12 and first.slice(12, 13) != " ":
+    let first = lines[0].split(" ")
+    if first.len() < 2 or (first[0] != "HTTP/1.1" and first[0] != "HTTP/1.0") or first[1].len() != 3:
         return None
     var status = 0
-    for c in first.slice(9, 12).chars():
-        if c < '0' or c > '9':
-            return None
-        status = status * 10 + c.to_int() - 48
+    match http.digits(first[1]):
+        Some(n) => status = n
+        None => return None
     var headers: list[(str, str)] = []
     for i in range(1, lines.len()):
         let colon = http.find_or(lines[i], ":", 0)
@@ -327,7 +321,8 @@ async fn converse(r: Request, u: Url, at: int) -> Result[http.Response, Error]:
 fn resolve(u: Url, location: str) -> str:
     let scheme = "https" if u.tls else "http"
     let path = u.target.slice(0, http.find_or(u.target, "?", u.target.len()))
-    if location.contains("://"):
+    let named = location.slice(0, http.find_or(location, "://", 0))
+    if named != "" and not ["/", "?", "#"].any(fn(c): named.contains(c)):
         return location
     if location.starts_with("//"):
         return scheme + ":" + location

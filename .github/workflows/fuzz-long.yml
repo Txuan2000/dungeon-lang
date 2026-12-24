@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        driver: [bin_coll, json, str]
+        driver: [bin_coll, json, parsers, str]
     runs-on: ubuntu-latest
     timeout-minutes: 200
     steps:

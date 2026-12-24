@@ -1020,6 +1020,9 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                 if chunks.pos > 0:
                     buf = buf.slice(chunks.pos, buf.len())
                     chunks.pos = 0
+            if time.now_ms() >= until:
+                await refuse(io, 408, opt.write_ms)
+                return
             match await io.read(65536, until - time.now_ms()):
                 Ok(b) =>
                     if b.is_empty():
