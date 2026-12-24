@@ -9,11 +9,12 @@
 ## UDP: `net.udp_bind(addr)` rồi `u.send_to(addr, data)`, `u.recv_from(max)`.
 ## Không dùng một socket sau `close`.
 ##
-## TLS (chỉ phía khách): `net.tls_connect(addr, server_name)` và `net.tls_connect_ca(addr, server_name, ca_pem)` mở kết
+## TLS phía máy chủ: `net.tls_config(cert_pem, key_pem)` rồi `s.tls_accept(cfg)` trên kết nối vừa nhận.
+## TLS phía khách: `net.tls_connect(addr, server_name)` và `net.tls_connect_ca(addr, server_name, ca_pem)` mở kết
 ## nối TCP rồi bắt tay TLS 1.2+ (SNI = `server_name`); chứng chỉ máy chủ phải được tin cậy VÀ khớp tên `server_name`.
 ## `tls_connect` tin kho chứng chỉ của hệ điều hành; `tls_connect_ca` chỉ tin các CA trong chuỗi PEM `ca_pem`.
-## Không có chế độ bỏ qua kiểm tra chứng chỉ. Windows dùng Schannel, JS dùng `tls` của Node; nền tảng POSIX (C) chưa
-## hỗ trợ: trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng này"))`. Không kiểm tra thu hồi chứng chỉ (xem DESIGN.md, "TLS (std.net)").
+## Không có chế độ bỏ qua kiểm tra chứng chỉ. Windows dùng Schannel, Linux glibc và macOS dùng OpenSSL của máy, JS dùng `tls`
+## của Node; bản Linux musl tĩnh trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng này"))`. Không kiểm tra thu hồi chứng chỉ (xem DESIGN.md, "TLS (std.net)").
 
 import std.task
 
@@ -88,6 +89,18 @@ fn close_raw(fd: int)
 
 @extern("dng_tls_start")
 fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, msg: inout str) -> int   # 0 ok, 6 TLS error
+
+@extern("dng_tls_config")
+fn tls_config_raw(cert: str, key: str, id: inout int, msg: inout str) -> int
+
+@extern("dng_tls_accept")
+fn tls_accept_raw(fd: int, config: int, msg: inout str) -> int
+
+@extern("dng_tls_read_bytes")
+fn tls_read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) -> int
+
+@extern("dng_tls_write_bytes")
+fn tls_write_bytes_raw(fd: int, data: inout list[u8], off: int, n: inout int, msg: inout str) -> int
 
 @extern("dng_tls_handshake")
 fn tls_handshake_raw(fd: int, msg: inout str) -> int   # 0 done, 10 wants read, 11 wants write
@@ -345,7 +358,7 @@ impl Udp:
     fn close(self):
         close_raw(self.fd)
 
-## Một kết nối TLS (phía khách) đã bắt tay xong và xác thực chứng chỉ máy chủ.
+## Một kết nối TLS đã bắt tay xong. Phía khách: chứng chỉ máy chủ đã được xác thực.
 struct TlsStream:
     fd: int
 
@@ -354,24 +367,55 @@ async fn tls_wait(fd: int, r: int, at: int) -> int:
     return await wait_raw(fd, r - 10, at)   # 10 = wants read -> ev 0, 11 = wants write -> ev 1
 
 ## @internal
+async fn tls_finish(fd: int, at: int) -> Result[TlsStream, Error]:
+    while true:
+        var msg = ""
+        let r = tls_handshake_raw(fd, msg)
+        if r == 0:
+            return Ok(TlsStream(fd=fd))
+        if r != 10 and r != 11:
+            tls_close_raw(fd)
+            return Err(to_error(r, msg))
+        if await tls_wait(fd, r, at) != 0:
+            tls_close_raw(fd)
+            return Err(TimedOut)
+    return Err(Closed)
+
+## Chứng chỉ và khóa riêng của máy chủ TLS; dùng chung cho mọi kết nối, sống tới hết chương trình.
+struct TlsConfig:
+    id: int
+
+## Nạp chuỗi chứng chỉ PEM (chứng chỉ máy chủ đứng đầu) và khóa riêng PEM dạng PKCS#8 (`BEGIN PRIVATE KEY`), không mật khẩu.
+## Windows chỉ gửi kèm chứng chỉ trung gian khi nó có trong kho chứng chỉ của hệ điều hành.
+fn tls_config(cert_pem: str, key_pem: str) -> Result[TlsConfig, Error]:
+    var id = -1
+    var msg = ""
+    let r = tls_config_raw(cert_pem, key_pem, id, msg)
+    if r != 0:
+        return Err(to_error(r, msg))
+    return Ok(TlsConfig(id=id))
+
+## @internal
+async fn tls_accept_fd(fd: int, config: int, at: int) -> Result[TlsStream, Error]:
+    var msg = ""
+    let r = tls_accept_raw(fd, config, msg)
+    if r != 0:
+        close_raw(fd)
+        return Err(to_error(r, msg))
+    return await tls_finish(fd, at)
+
+## @internal
 async fn tls_connect_addr(addr: str, server_name: str, ca_pem: str, use_ca: int, at: int) -> Result[TlsStream, Error]:
     match await connect_addr(addr, at):
         Err(e) =>
             return Err(e)
         Ok(s) =>
             var msg = ""
-            var r = tls_start_raw(s.fd, server_name, ca_pem, use_ca, msg)
-            while r == 0:
-                r = tls_handshake_raw(s.fd, msg)
-                if r == 0:
-                    return Ok(TlsStream(fd=s.fd))
-                if r == 10 or r == 11:
-                    if await tls_wait(s.fd, r, at) != 0:
-                        tls_close_raw(s.fd)
-                        return Err(TimedOut)
-                    r = 0
-            tls_close_raw(s.fd)
-            return Err(to_error(r, msg))
+            let r = tls_start_raw(s.fd, server_name, ca_pem, use_ca, msg)
+            if r != 0:
+                tls_close_raw(s.fd)
+                return Err(to_error(r, msg))
+            return await tls_finish(s.fd, at)
     return Err(Closed)
 
 ## Kết nối TCP tới `addr` rồi bắt tay TLS với SNI `server_name`. Chứng chỉ máy chủ phải thuộc chuỗi tin cậy của hệ
@@ -402,6 +446,51 @@ async fn tls_read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
     return Err(Closed)
 
 ## @internal
+async fn tls_read_bytes_fd(fd: int, max: int, at: int) -> Result[list[u8], Error]:
+    while true:
+        var out: list[u8] = []
+        var msg = ""
+        let r = tls_read_bytes_raw(fd, max, out, msg)
+        if r == 0:
+            return Ok(out)
+        if r != 10 and r != 11:
+            return Err(to_error(r, msg))
+        if await tls_wait(fd, r, at) != 0:
+            return Err(TimedOut)
+    return Err(Closed)
+
+## @internal
+async fn tls_flush_fd(fd: int, total: int, at: int) -> Result[int, Error]:
+    while true:
+        var msg = ""
+        let r = tls_flush_raw(fd, msg)
+        if r == 0:
+            break
+        if r != 11:
+            return Err(to_error(r, msg))
+        if await tls_wait(fd, r, at) != 0:
+            return Err(TimedOut)
+    return Ok(total)
+
+## @internal
+async fn tls_write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Error]:
+    var buf = data
+    var off = 0
+    let total = buf.len()
+    while off < total:
+        var n = 0
+        var msg = ""
+        let r = tls_write_bytes_raw(fd, buf, off, n, msg)
+        if r == 0:
+            off += n
+        elif r == 10 or r == 11:
+            if await tls_wait(fd, r, at) != 0:
+                return Err(TimedOut)
+        else:
+            return Err(to_error(r, msg))
+    return await tls_flush_fd(fd, total, at)
+
+## @internal
 async fn tls_write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
     var off = 0
     let total = data.len()
@@ -416,16 +505,7 @@ async fn tls_write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
                 return Err(TimedOut)
         else:
             return Err(to_error(r, msg))
-    while true:
-        var msg = ""
-        let r = tls_flush_raw(fd, msg)
-        if r == 0:
-            break
-        if r != 11:
-            return Err(to_error(r, msg))
-        if await tls_wait(fd, r, at) != 0:
-            return Err(TimedOut)
-    return Ok(total)
+    return await tls_flush_fd(fd, total, at)
 
 impl Listener:
     ## Địa chỉ đang nghe (có cổng thật khi mở bằng cổng 0).
@@ -447,6 +527,14 @@ impl Listener:
         close_raw(self.fd)
 
 impl Stream:
+    ## Phía máy chủ: bắt tay TLS trên kết nối vừa `accept`. Từ đây chỉ dùng `TlsStream` trả về; bắt tay hỏng thì kết nối đã bị đóng.
+    fn tls_accept(self, config: TlsConfig) -> task.Task[Result[TlsStream, Error]]:
+        return tls_accept_fd(self.fd, config.id, never())
+
+    ## Như `tls_accept` nhưng bắt tay phải xong trong `ms` mili giây.
+    fn tls_accept_timeout(self, config: TlsConfig, ms: int) -> task.Task[Result[TlsStream, Error]]:
+        return tls_accept_fd(self.fd, config.id, deadline(ms))
+
     ## Đọc tối đa `max` byte thô; list rỗng = bên kia đã đóng (EOF).
     fn read_bytes(self, max: int) -> task.Task[Result[list[u8], Error]]:
         return read_bytes_fd(self.fd, max, never())
@@ -484,6 +572,22 @@ impl Stream:
         close_raw(self.fd)
 
 impl TlsStream:
+    ## Đọc tối đa `max` byte thô đã giải mã; list rỗng = bên kia đã đóng (EOF).
+    fn read_bytes(self, max: int) -> task.Task[Result[list[u8], Error]]:
+        return tls_read_bytes_fd(self.fd, max, never())
+
+    ## Như `read_bytes` nhưng đợi tối đa `ms` mili giây.
+    fn read_bytes_timeout(self, max: int, ms: int) -> task.Task[Result[list[u8], Error]]:
+        return tls_read_bytes_fd(self.fd, max, deadline(ms))
+
+    ## Mã hóa và gửi hết `data`; trả số byte đã ghi.
+    fn write_bytes(self, data: list[u8]) -> task.Task[Result[int, Error]]:
+        return tls_write_bytes_fd(self.fd, data, never())
+
+    ## Như `write_bytes` nhưng phải gửi hết trong `ms` mili giây; khi `TimedOut` thì một phần có thể đã được gửi.
+    fn write_bytes_timeout(self, data: list[u8], ms: int) -> task.Task[Result[int, Error]]:
+        return tls_write_bytes_fd(self.fd, data, deadline(ms))
+
     ## Đọc tối đa `max` byte đã giải mã; `""` = bên kia đã đóng (EOF). Như `Stream.read`.
     fn read(self, max: int) -> task.Task[Result[str, Error]]:
         return tls_read_fd(self.fd, max, never())

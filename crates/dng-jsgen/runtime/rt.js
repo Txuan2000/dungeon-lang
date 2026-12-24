@@ -805,7 +805,7 @@ async function task_group(body) {
 // returns 10 ("not ready") and the Dungeon loop awaits `x_dng_net_wait`, a Promise resolved on the next
 // state change of the socket. Node sockets are event driven, so each one buffers its received bytes here.
 // A listener is a raw `tcp_wrap` handle: it is the only way to bind synchronously (`net.listen` returns at once).
-const NET = { next: 1, h: new Map(), names: new Map(), TCP: null };
+const NET = { next: 1, h: new Map(), names: new Map(), cfgs: [], TCP: null };
 function net_code(e) {
   const c = e && e.code;
   if (c === "ECONNREFUSED") return 1n;
@@ -1079,30 +1079,52 @@ function tls_fail(e, msg) {
   msg.o[msg.k] = String((e && e.message) || e);
   return 6n;
 }
-function x_dng_tls_start(fd, name, ca, use_ca, msg) {
+function net_tls(fd, msg, make, ready) {
   const o = NET.h.get(Number(fd));
   if (!o || o.kind !== "s" || o.closed) { msg.o[msg.k] = "luồng TLS đã đóng"; return 6n; }
-  const opts = { socket: o.sock, servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
-  if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  if (o.tls) { msg.o[msg.k] = "kết nối này đã dùng TLS"; return 6n; }
   const raw = o.sock;
-  raw.removeAllListeners("data");
-  raw.removeAllListeners("end");
-  raw.removeAllListeners("close");
-  raw.removeAllListeners("error");
-  raw.removeAllListeners("connect");
+  for (const e of ["data", "end", "close", "error", "connect"]) raw.removeAllListeners(e);
+  raw.pause();
+  if (o.size > 0) raw.unshift(Buffer.concat(o.bufs));
   let t;
   try {
-    t = require("tls").connect(opts);
+    t = make(raw);
   } catch (e) {
     msg.o[msg.k] = String((e && e.message) || e);
     return 6n;
   }
   const n = net_stream(t, true);
   n.tls = true;
-  t.removeAllListeners("connect"); // only `secureConnect` ends the handshake
-  t.on("secureConnect", () => { n.connecting = false; net_poke(n); });
+  t.removeAllListeners("connect"); // only `ready` ends the handshake
+  t.on(ready, () => { n.connecting = false; net_poke(n); });
   NET.h.set(Number(fd), n);
   return 0n;
+}
+function x_dng_tls_start(fd, name, ca, use_ca, msg) {
+  const opts = { servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
+  if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  return net_tls(fd, msg, (socket) => require("tls").connect({ ...opts, socket }), "secureConnect");
+}
+function x_dng_tls_config(cert, key, id, msg) {
+  try {
+    const c = require("crypto");
+    const x = new c.X509Certificate(cert);
+    let k;
+    try { k = c.createPrivateKey(key); } catch { msg.o[msg.k] = "không đọc được khóa riêng (PEM, không mật khẩu)"; return 6n; }
+    if (!x.checkPrivateKey(k)) { msg.o[msg.k] = "khóa riêng không khớp chứng chỉ"; return 6n; }
+    NET.cfgs.push(require("tls").createSecureContext({ cert, key, minVersion: "TLSv1.2" }));
+    id.o[id.k] = BigInt(NET.cfgs.length - 1);
+    return 0n;
+  } catch (e) {
+    msg.o[msg.k] = "không đọc được chứng chỉ máy chủ (PEM)";
+    return 6n;
+  }
+}
+function x_dng_tls_accept(fd, id, msg) {
+  const secureContext = NET.cfgs[Number(id)];
+  if (!secureContext) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
+  return net_tls(fd, msg, (raw) => new (require("tls").TLSSocket)(raw, { isServer: true, secureContext }), "secure");
 }
 function x_dng_tls_handshake(fd, msg) {
   const o = NET.h.get(Number(fd));
@@ -1113,6 +1135,12 @@ function x_dng_tls_handshake(fd, msg) {
 }
 function x_dng_tls_read(fd, max, out, msg) {
   return x_dng_net_read(fd, max, out, msg);
+}
+function x_dng_tls_read_bytes(fd, max, out, msg) {
+  return x_dng_net_read_bytes(fd, max, out, msg);
+}
+function x_dng_tls_write_bytes(fd, data, off, n, msg) {
+  return x_dng_net_write_bytes(fd, data, off, n, msg);
 }
 function x_dng_tls_write(fd, data, off, n, msg) {
   return x_dng_net_write(fd, data, off, n, msg);
