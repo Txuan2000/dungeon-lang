@@ -1652,10 +1652,22 @@ fn needs_libdl(target: &Target, c_src: &str) -> bool {
 /// variant) out of zig's cache: `zig cc -v` of a trivial object prints the exact `lld-link`
 /// inputs. Files are stored as `NN-<name>` in link order; the user objects go after the leading
 /// run of objects (crt2.exe.o...), exactly where lld had the program's own object.
+fn files_to_link(lld_link: &str) -> Vec<&str> {
+    let words = lld_link.split_whitespace().skip(1);
+    words
+        .map(|word| word.trim_matches('"'))
+        .filter(|word| !word.starts_with('-'))
+        .filter(|word| {
+            let extension = Path::new(word).extension().and_then(|e| e.to_str());
+            matches!(extension, Some("o" | "obj" | "a" | "lib"))
+        })
+        .collect()
+}
+
 fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
     let clif = cache_root()?.join("clif");
     let dir = clif.join(format!(
-        "crtw-{ZIG_VERSION}-{triple}-{}",
+        "win-{ZIG_VERSION}-{triple}-{}",
         if net { "net" } else { "plain" }
     ));
     if dir.join("done").exists() {
@@ -1692,15 +1704,9 @@ fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
             .find(|l| l.starts_with("lld-link"))
             .ok_or("không thấy dòng lld-link")?;
         let mut n = 0;
-        for t in line.split_whitespace().skip(1) {
-            let p = tmp.join(t.trim_matches('"'));
-            if t.starts_with('-')
-                || t.starts_with('/')
-                || !p.is_file()
-                || !["o", "obj", "a", "lib"]
-                    .iter()
-                    .any(|x| p.extension().is_some_and(|e| e == *x))
-            {
+        for p in files_to_link(line) {
+            let p = tmp.join(p);
+            if !p.is_file() {
                 continue;
             }
             let name = p.file_name().map(|s| s.to_string_lossy().to_string());
@@ -1713,10 +1719,12 @@ fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
             };
             n += 1;
             if stored != name {
-                fs::copy(&p, tmp.join(&stored)).map_err(|e| format!("không chép {t}: {e}"))?;
+                fs::copy(&p, tmp.join(&stored))
+                    .map_err(|e| format!("không chép {}: {e}", p.display()))?;
             }
         }
-        if n == 0 {
+        let only_our_own_object = n < 2;
+        if only_our_own_object {
             return Err("lld-link không có input".into());
         }
         let _ = fs::remove_file(tmp.join("t.c"));
@@ -2636,6 +2644,25 @@ mod tests {
     }
 
     /// S16: the linked executables carry the hardening bits. Needs the pinned zig (skipped if absent).
+    #[test]
+    fn libraries_of_a_windows_link_are_found_on_every_host() {
+        let on_linux = "lld-link -OUT:t.exe t.o /home/me/.cache/o/1/crt2.obj -DEBUG /home/me/.cache/o/2/libmingw32.lib";
+        assert_eq!(
+            files_to_link(on_linux),
+            [
+                "t.o",
+                "/home/me/.cache/o/1/crt2.obj",
+                "/home/me/.cache/o/2/libmingw32.lib"
+            ]
+        );
+        let on_windows =
+            r#"lld-link -OUT:t.exe t.o "C:\zig\o\1\crt2.obj" -PDB:t.pdb C:\zig\o\2\zigc.lib"#;
+        assert_eq!(
+            files_to_link(on_windows),
+            ["t.o", r"C:\zig\o\1\crt2.obj", r"C:\zig\o\2\zigc.lib"]
+        );
+    }
+
     #[test]
     fn hardening_in_headers() {
         if find_zig(false).is_err() {

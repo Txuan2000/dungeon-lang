@@ -1702,7 +1702,7 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
 - **Link debug bằng linker riêng** (`toolchain::own_link_pe`): `link_clif` trên windows-x64 link object người dùng +
   helper đã cache + các mảnh mingw CRT bằng `dg_link::link_pe_x86_64`. Các input CRT (crt2.obj, libmingw32/zigc/
   compiler_rt, các `api-ms-win-crt-*.lib`, kernel32...) học một lần từ `zig cc -v` (dòng `lld-link`) rồi chép vào
-  `~/.dg/cache/clif/crtw-<zig>-{plain,net}/` (biến thể `net` thêm `-lws2_32`). Lỗi linker (input không hỗ trợ,
+  `~/.dg/cache/clif/win-<zig>-<triple>-{plain,net}/` (biến thể `net` thêm `-lws2_32`). Lỗi linker (input không hỗ trợ,
   `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
   zig để link` và link bằng zig. Kiểm tra: `tests/clif_diff.rs`, `tests/llvm_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
@@ -1713,7 +1713,7 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
   tối ưu chung (wrapper vẫn inline như LTO, phần còn lại của helper bị globaldce) và ra MỘT object COFF native, cache
   theo nội dung + tên helper trong `~/.dg/cache/llvm/`. Vì `-mlink-builtin-bitcode` bỏ cái không ai tham chiếu,
   `main` nằm trong module người dùng (forwarder gọi `dg_helper_main` của helper release; bản debug/clif vẫn là `main`).
-  Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
+  Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `win-<zig>-<triple>-{plain,net}`), nên zig chỉ còn là
   trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
   từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker → in
   `ghi chú: linker riêng không link được (...), dùng zig để link` và link đúng object đó bằng zig. Target khác cũng gộp như vậy
