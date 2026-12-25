@@ -1247,11 +1247,6 @@ pub fn link_clif(
     Ok(())
 }
 
-/// LLVM IR release backend (`--backend llvm`): the user module is textual LLVM IR compiled by the
-/// pinned zig's LLVM (`zig cc -c -O3 -flto`), the helper unit (runtime + wrappers) is compiled by zig
-/// the same way; both bitcode objects are cached by content in `~/.dg/cache/llvm/` and linked by zig
-/// (no `-flto` on the link line: that makes zig build its libc with LTO, which fails; lld does the
-/// whole-program optimization on the bitcode objects anyway).
 #[allow(clippy::too_many_arguments)]
 pub fn link_llvm(
     user_ll: &str,
@@ -1370,13 +1365,10 @@ pub fn link_llvm(
     if debuggable {
         return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
     }
-    // shortcut: `[c-deps]` objects and `env.libs` need zig's link, no own-linker path yet; upgrade
-    // when dg-link reads import libs / those objects.
-    let own_linkable = objects.is_empty() && env.libs.is_empty();
-    if target.os == "windows" && target.arch == "x86_64" && own_linkable {
+    if target.name == "windows-x64" && env.libs.is_empty() {
         let linked = fs::read(&program)
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
-            .and_then(|data| own_link_pe(&zig, None, &data, &[], net, out_exe));
+            .and_then(|data| own_link_pe(&zig, None, &data, objects, net, out_exe));
         match linked {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),

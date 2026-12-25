@@ -1700,7 +1700,7 @@ lẫn arm64. `linux-riscv64`, `wasm32` và `--backend c` giữ đường C.
   `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
   zig để link` và link bằng zig. Kiểm tra: `tests/clif_diff.rs`, `tests/llvm_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
-- **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `[c-deps]` objects, không `libs`): helper C vẫn
+- **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `libs`): helper C vẫn
   biên dịch ra bitcode (cache theo nội dung); module `.ll` của người dùng biên dịch lại với
   `-Xclang -mlink-builtin-bitcode -Xclang <helper bitcode>` (không `-flto`, có `-ffunction-sections -fdata-sections`)
   nên cả hai thành MỘT module: clang chỉ kéo vào và internalize phần helper mà module người dùng dùng tới, rồi `-O3`
@@ -1709,9 +1709,10 @@ lẫn arm64. `linux-riscv64`, `wasm32` và `--backend c` giữ đường C.
   `main` nằm trong module người dùng (forwarder gọi `dg_helper_main` của helper release; bản debug/clif vẫn là `main`).
   Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
   trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
-  từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
+  từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker → in
   `ghi chú: linker riêng không link được (...), dùng zig để link` và link đúng object đó bằng zig. Target khác cũng gộp như vậy
-  và link bằng zig, với cùng cờ bảo vệ của đường C (PIE, RELRO, stack protector).
+  và link bằng zig, với cùng cờ bảo vệ của đường C (PIE, RELRO, stack protector). Thử linker ELF riêng cho release linux-x64: nhanh hơn
+  ~90 ms nhưng file chạy từ 24 KB thành 1,7 MB, vì linker đó chưa bỏ section không dùng và thông tin debug của musl.
 - **Debug info** (`-g --release`, `dg_llvm::compile_for_debugger`, `dg-llvm/src/debug.rs`): không có `-g` thì IR không đổi một
   byte. Có `-g`: mỗi hàm có dòng nguồn một `DISubprogram`, mỗi lệnh một `DILocation` lấy từ `SetLoc` gần nhất (biểu thức từ
   file khác dùng `DILexicalBlockFile`), mỗi local một bản ghi biến; kiểu dùng `Layouts` chung nên offset
