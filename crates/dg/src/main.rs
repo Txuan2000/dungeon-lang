@@ -915,7 +915,7 @@ fn try_clif(
     alloc_check: bool,
 ) -> Result<bool, String> {
     let reason = match clif_target(target) {
-        None => return Ok(false), // e.g. arm64 / wasm / macOS: C only, nothing to report
+        None => return Ok(false),
         Some(ct) => match dg_clif::compile(program, ct) {
             Ok(c) => {
                 let mut units = if toolchain::separate_runtime(target) {

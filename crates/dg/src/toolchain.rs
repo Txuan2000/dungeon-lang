@@ -1736,10 +1736,6 @@ fn needs_libdl(target: &Target, c_src: &str) -> bool {
     target.os == "linux" && target.triple.contains("gnu") && loads.iter().any(|d| c_src.contains(d))
 }
 
-/// mingw CRT pieces for x86_64-windows-gnu, copied once per zig version (and per `-lws2_32`
-/// variant) out of zig's cache: `zig cc -v` of a trivial object prints the exact `lld-link`
-/// inputs. Files are stored as `NN-<name>` in link order; the user objects go after the leading
-/// run of objects (crt2.exe.o...), exactly where lld had the program's own object.
 struct WindowsImage<'a> {
     net: bool,
     python_module: Option<&'a str>,
