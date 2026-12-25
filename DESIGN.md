@@ -1436,7 +1436,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   giải nén vượt `max_head` trả 431 mà không giữ dữ liệu (bom HPACK); body đang đợi của mọi stream tối đa 4 lần `max_body`; khách không đọc
   thì stream bị huỷ sau `write_ms`; hàng đợi gửi quá 1 MiB thì ngừng đọc.
 - **Header lạ:** tên viết hoa, `Connection`, ký tự điều khiển hoặc byte không phải UTF-8 chỉ làm hỏng request đó, không ngắt kết nối.
-- **Giới hạn / nợ:** không server push, bỏ qua độ ưu tiên; response không nén header bằng bảng động hay Huffman; `Writer.write` đợi cửa sổ của khách bằng vòng hỏi 1 ms.
+- **Giới hạn / nợ:** không server push, bỏ qua độ ưu tiên; response không nén header bằng bảng động hay Huffman.
 
 ### `fetch.client()`: giữ kết nối, HTTP/2 phía khách (25/12/2026)
 
