@@ -1206,7 +1206,15 @@ pub fn link_clif(
     }
     if target.os == "windows" && target.arch == "x86_64" && env.libs.is_empty() {
         let net = helper_c.contains("#define DG_NET 1"); // std.net: WinSock
-        match own_link_pe(&zig, Some(&helper_o), user_obj, objects, net, out_exe) {
+        match own_link_pe(
+            &zig,
+            target.triple,
+            Some(&helper_o),
+            user_obj,
+            objects,
+            net,
+            out_exe,
+        ) {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
         }
@@ -1372,13 +1380,15 @@ pub fn link_llvm(
     if debuggable && target.os == "windows" {
         return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
     }
-    let own_linkable =
-        matches!(target.name, "windows-x64" | "linux-x64" | "linux-arm64") && env.libs.is_empty();
+    let own_linkable = matches!(
+        target.name,
+        "windows-x64" | "windows-arm64" | "linux-x64" | "linux-arm64"
+    ) && env.libs.is_empty();
     if own_linkable && !debuggable {
         let linked = fs::read(&program)
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
             .and_then(|data| match target.os {
-                "windows" => own_link_pe(&zig, None, &data, objects, net, out_exe),
+                "windows" => own_link_pe(&zig, target.triple, None, &data, objects, net, out_exe),
                 _ => own_link(&zig, target.triple, None, &data, objects, out_exe),
             });
         match linked {
@@ -1642,10 +1652,10 @@ fn needs_libdl(target: &Target, c_src: &str) -> bool {
 /// variant) out of zig's cache: `zig cc -v` of a trivial object prints the exact `lld-link`
 /// inputs. Files are stored as `NN-<name>` in link order; the user objects go after the leading
 /// run of objects (crt2.exe.o...), exactly where lld had the program's own object.
-fn win_crt_dir(zig: &Path, net: bool) -> Result<PathBuf, String> {
+fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
     let clif = cache_root()?.join("clif");
     let dir = clif.join(format!(
-        "crtw-{ZIG_VERSION}-{}",
+        "crtw-{ZIG_VERSION}-{triple}-{}",
         if net { "net" } else { "plain" }
     ));
     if dir.join("done").exists() {
@@ -1658,7 +1668,7 @@ fn win_crt_dir(zig: &Path, net: bool) -> Result<PathBuf, String> {
         let run = |args: &[&str]| -> Result<String, String> {
             let out = zig_command(zig)?
                 .current_dir(&tmp)
-                .args(["cc", "-target", "x86_64-windows-gnu", "-Wl,-Brepro"])
+                .args(["cc", "-target", triple, "-Wl,-Brepro"])
                 .args(args)
                 .stdin(Stdio::null())
                 .output()
@@ -1732,13 +1742,14 @@ fn win_crt_dir(zig: &Path, net: bool) -> Result<PathBuf, String> {
 /// Links user object + helper object + mingw CRT with `dg-link` into a PE `out_exe`.
 fn own_link_pe(
     zig: &Path,
+    triple: &str,
     helper_o: Option<&Path>,
     user_obj: &[u8],
     objects: &[PathBuf],
     net: bool,
     out_exe: &Path,
 ) -> Result<(), String> {
-    let dir = win_crt_dir(zig, net)?;
+    let dir = win_crt_dir(zig, triple, net)?;
     let rd = |p: &Path, name: &str| {
         fs::read(p)
             .map(|data| dg_link::Input {
@@ -1781,7 +1792,7 @@ fn own_link_pe(
     for p in rest {
         inputs.push(rd(&p, &fname(&p))?);
     }
-    let exe = dg_link::link_pe_x86_64(&inputs, "mainCRTStartup", &[])?;
+    let exe = dg_link::link_pe(&inputs, "mainCRTStartup", &[])?;
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;

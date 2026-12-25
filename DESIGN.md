@@ -737,9 +737,9 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
 
 ## Linker PE/COFF (giai đoạn 6, MVP, crate `dg-link`, `src/pe.rs`)
 
-`link_pe_x86_64(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String>`: linker Windows x64
-tự viết, thuần (bytes vào, bytes ra), cùng đầu vào cho cùng byte. Chưa nối vào `toolchain.rs` (việc của bước tích hợp);
-mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay về zig.
+`link_pe(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String>`: linker Windows x64 và arm64
+tự viết, thuần (bytes vào, bytes ra), cùng đầu vào cho cùng byte. Kiến trúc lấy từ object đầu tiên, lẫn hai kiến trúc thì `Err`;
+mọi thứ chưa hỗ trợ trả `Err` rõ ràng để `toolchain.rs` quay về zig.
 
 - **Đầu vào:** object COFF x64 (`.obj`/`.o`), archive (`.a`/`.lib`, quét tìm tham chiếu chưa định nghĩa theo thứ tự
   dòng lệnh; chỉ mục ký hiệu dựng lại bằng cách đọc bảng ký hiệu từng member nên không cần member `/`, kể cả weak external
@@ -755,6 +755,12 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay v�
   BeginAddress sau khi vá (bộ unwinder tìm nhị phân); `.xdata` giữ nguyên → SEH, handler tràn ngăn xếp, unwind đúng.
   TLS: directory (data dir 9) lấy từ `_tls_used` của mingw `tlssup`; callback `.CRT$XL*`. `__CTOR_LIST__`/`__DTOR_LIST__` là
   bảng rỗng `{0, 0}` (chương trình dùng `.ctors` thì `Err`), `__ImageBase`/`__image_base__` do linker định nghĩa.
+- **arm64:** relocation dữ liệu quy về loại x64 tương ứng ngay khi đọc object; relocation trong lệnh (BRANCH26/19/14, PAGEBASE_REL21, REL21,
+  PAGEOFFSET_12A/12L, SECREL_*) dùng chung phần vá trường lệnh với ELF (`aarch64.rs`), cộng offset đã có sẵn trong lệnh; giá trị không vừa
+  thì `Err`, không cắt bớt. Thunk là `adrp; ldr; br` (16 byte), entry `.pdata` 8 byte. Đã đối chiếu 2.292 lệnh của một chương trình C
+  (thread, TLS, printf, số thực) với bản lld trên cùng đầu vào: cùng đích, cùng danh sách hàm nhập.
+- **Căn lề TLS:** ghi mức căn lề lớn nhất của các section `.tls` vào `Characteristics` của thư mục TLS như lld; thiếu nó, biến
+  `_Alignas(64) _Thread_local` của thư viện C có thể nằm lệch.
 - **Header:** ảnh nền 0x140000000, DllCharacteristics = `HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE`
   (0x8160), `LARGE_ADDRESS_AWARE`, subsystem console, stack 16 MB reserve (như `-STACK:16777216` của zig: đệ quy vô hạn thành
   panic chứ không crash). TimeDateStamp = FNV-1a của ảnh (kiểu `/Brepro`). Không có DOS stub; PE header ở 0x40.
@@ -1730,8 +1736,9 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
   field đúng với mã. Enum là struct gồm `tag` và các field `<Biến thể>_<n>`. Biến tạm của front mang tên `$t` khi có `-g` để
   bỏ qua. Stub closure và `dg_clif_entry` cũng có `DISubprogram`, helper biên dịch với `-g`, vì hàm được inline vào nơi không
   có `DISubprogram` sẽ mất dòng. Vẫn `-O3` và vẫn gộp helper bằng `-mlink-builtin-bitcode`; chỉ khác bước link: zig/lld link
-  để có `.pdb` (linker riêng chưa viết PDB). Linux dùng cùng metadata nhưng ghi DWARF 4 ngay trong file chạy (zig link, vì linker riêng bỏ `.debug_*` ở bản release). `-g` không
-  kèm `--release`, `--backend c`, macOS và Windows arm64 vẫn qua C với `#line`.
+  để có `.pdb` (linker riêng chưa viết PDB). Linux dùng cùng metadata nhưng ghi DWARF 4 ngay trong file chạy (zig link, vì linker riêng bỏ `.debug_*` ở bản release). macOS cũng DWARF, nhưng theo cách của Mach-O:
+  file chạy chỉ trỏ tới file `.o` trong cache của `dg`, nên xoá cache thì mất debug info. `-g` không
+  kèm `--release` và `--backend c` vẫn qua C với `#line`.
   Tránh hiện giá trị sai: CodeView của LLVM ghi `S_CONSTANT` cho cả biến khi một phần của nó từng là hằng (số 0 lúc
   khởi tạo, số 0 sau khi move). Nên vô hướng Copy dùng `#dbg_declare` kèm `#dbg_value(poison)` ngay sau số 0 khởi tạo; các kiểu
   còn lại dùng `#dbg_value(.., DW_OP_deref)` trên địa chỉ: còn trong bộ nhớ thì hiện đúng, bị SROA tách thì mất hẳn.

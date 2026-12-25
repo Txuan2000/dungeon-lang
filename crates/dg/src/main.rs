@@ -1021,11 +1021,7 @@ fn try_llvm(
     o: &Opts,
     debug_root: Option<&str>,
 ) -> Result<bool, String> {
-    let llvm_target = llvm_target(target).filter(|_| {
-        let debug_info_works = target.name == "windows-x64" || target.os == "linux";
-        debug_root.is_none() || debug_info_works
-    });
-    let reason = if let Some(llvm_target) = llvm_target {
+    let reason = if let Some(llvm_target) = llvm_target(target) {
         let compiled = match debug_root {
             Some(root) => dg_llvm::compile_for_debugger(program, llvm_target, root),
             None => dg_llvm::compile(program, llvm_target),
