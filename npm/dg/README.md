@@ -28,7 +28,7 @@ Ví dụ này lấy từ `examples/02_fizzbuzz.dg`. Muốn học cả ngôn ng�
 
 ## Cài bản dựng sẵn
 
-Windows x64 và Linux x64, bản thử nghiệm `0.1.0-alpha.3` trên npm.
+Windows x64 và Linux x64, bản `0.1.1` trên npm.
 
 ```sh
 npm install -g @dungeon2k/dng      # cần Node 14+
@@ -60,6 +60,7 @@ Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.1
 | `dg run --target js [file.dg]` | Sinh JavaScript rồi chạy bằng `node` | Có |
 | `dg build [file.dg] [--release] [--target X] [-o out]` | Biên dịch executable (hoặc `--python` cho `.pyd`/`.so`); `--release` dùng `-O3` | Có |
 | `dg check [file.dg] [--target X]` | Chỉ kiểm tra lỗi; không cần tải Zig | Có |
+| `dg build -g [file.dg]` | Bản có thông tin gỡ lỗi: breakpoint theo dòng `.dg`, ngăn xếp, biến (gdb, lldb, Visual Studio) | Có |
 | `dg emit-c [file.dg] [--release] [--target X]` | In mã C11 sinh ra | Có |
 | `dg new <tên>` | Tạo project với `dg.toml` và `src/main.dg` | Có |
 | `dg targets` | Liệt kê 11 target cross-compile | Có |
@@ -101,7 +102,7 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 - `crates/dg-parse/`: lexer thụt lề INDENT/DEDENT và parser.
 - `crates/dg-front/`: resolve tên, kiểu, ownership, hạ xuống IR và thư viện std nhúng.
 - `crates/dg-cgen/`: sinh C11 và runtime C nhúng.
-- `crates/dg-clif/`: backend debug Cranelift (mặc định cho `windows-x64`, `linux-x64`).
+- `crates/dg-clif/`: backend debug Cranelift (mặc định cho `windows-x64`, `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`).
 - `crates/dg-llvm/`: backend LLVM IR cho `--release` (`windows-x64`).
 - `crates/dg-link/`: linker ELF (`linux-x64`) và PE/COFF (`windows-x64`) tự viết.
 - `crates/dg-opt/`: pass tối ưu IR (`--release`).
