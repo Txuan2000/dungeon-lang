@@ -1,0 +1,3 @@
+fn main():
+    let shared = arc(1)
+    print(shared.get())

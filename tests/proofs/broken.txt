@@ -13,7 +13,7 @@ proof_encode_decode	s/if \(c < 0x800\) \{/if (c < 0x801) {/
 proof_div_i64	s/if \(S && a == \(T\)\(MIN\) && b == \(T\)-1\) dg_panic_overflow\(L\);//
 proof_shared_arc_upgrade_race_u3	s/if \(n == 0\) return false;//
 proof_shared_rc_any_order_u5	s/\(atomic \? DG_ATOMIC_ADD\(&c->weaks, -1\) : --c->weaks\) != 0/0/
-proof_shared_nested_owners_u5	s/if \(dg_rc_draining\) return;//
+proof_shared_nested_owners_u5	s/^        dg_rc_release_weak\(c, c->atomic\);$//
 proof_shared_chan_fifo_u5	s/\(c->head \+ i\) % c->cap\) \* c->elsz, c->elsz\);/i % c->cap) * c->elsz, c->elsz);/
 proof_shared_chan_ends_any_order_u9	s/if \(c\) \{ dg_lock\(&c->m\); c->senders\+\+;/if (c) { dg_lock(\&c->m);/
 proof_timer_add_u8	s/^    t\.c->timer = i \+ 1;/    t.c->timer = i;/
