@@ -1,7 +1,7 @@
 {
   "name": "@dungeon2k/dng-win32-x64",
   "publishConfig": { "access": "public" },
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.1",
   "description": "dg binary for Windows x64 (installed automatically by the @dungeon2k/dng package)",
   "license": "MIT",
   "author": "Dungeon2k",

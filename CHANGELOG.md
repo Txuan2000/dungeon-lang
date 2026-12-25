@@ -4,6 +4,10 @@
 
 ## [Chưa phát hành]
 
+## [0.1.1] — 2026-12-26
+
+Bản đầu tiên không còn nhãn alpha. Nên nâng cấp từ `0.1.0-alpha.3`: bản đó có hai lỗi đọc bộ nhớ đã giải phóng (xem mục Sửa).
+
 ### Thêm
 - `dg build -g --release` trên Windows, Linux và macOS dùng backend LLVM: debugger thấy đúng tên hàm, biến, field như trong file `.dg`.
 - `fetch.client()`: giữ kết nối giữa các request, dùng HTTP/2 khi server hỗ trợ; `max_connections` giới hạn số kết nối HTTP/1.1 tới một server (mặc định 64).
