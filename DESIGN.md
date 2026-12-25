@@ -48,11 +48,13 @@ temporary) — lỗi: "`x` khai báo bằng `let`, không truyền vào `inout` 
 Gán `self.x = ...` trong `fn f(self)` → lỗi, help "dùng `inout self`".
 
 **Độc quyền (S1).** Trong một lời gọi (receiver tính là đối số 0): nếu đối số i có thao tác `inout`
-lên gốc R (chính nó là inout, hoặc trong biểu thức con có lời gọi inout lên R), thì không đối số
+lên gốc R hoặc move R (chính nó, hoặc trong biểu thức con), thì không đối số
 j≠i nào được là place mượn non-Copy có gốc R hoặc cũng inout R. Đối số Copy được tính ra giá trị
 trước nên không xung đột (`xs.push(xs.len())` hợp lệ).
+Cùng luật cho mọi biểu thức giữ kết quả `-> ref` trong lúc tính phần còn lại: vế trái của phép hai ngôi, phần đứng trước `[i]`,
+closure được gọi (`first(xs) + wipe(xs)` là lỗi). Place thường (`xs[0] + wipe(xs)`) được đọc lại sau, có kiểm biên, nên không cần.
 **Đóng băng.** Trong thân `for x in <place gốc R>`, R bị đóng băng: mọi gán/`inout`/method
-`inout self` lên R là lỗi. Trong nhánh `match <place gốc R>` có binding non-Copy, R bị đóng băng. Kết quả của lời gọi `-> ref` (kể cả lồng nhau hay dạng method) là mượn gốc của đối số nguồn: dùng nó làm đối số mượn cạnh một `inout` cùng gốc (`g(first(v), v)`, `v.push_from(v.first())`) là lỗi như `g(v[0], v)`.
+`inout self` lên R là lỗi. Trong nhánh `match <place gốc R>` có binding non-Copy, R bị đóng băng. `for`/`match` trên kết quả `-> ref` (kể cả `f(x).field`, `f(x)[i]`) đóng băng gốc của `x`. Kết quả của lời gọi `-> ref` (kể cả lồng nhau hay dạng method) là mượn gốc của đối số nguồn: dùng nó làm đối số mượn cạnh một `inout` cùng gốc (`g(first(v), v)`, `v.push_from(v.first())`) là lỗi như `g(v[0], v)`.
 
 **ref struct.** Không được là kiểu field của struct/enum thường, không là phần tử `list`, không là
 đối số generic. (Không cần phân tích lifetime vì runtime str là view có refcount.)

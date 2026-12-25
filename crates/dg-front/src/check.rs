@@ -1208,7 +1208,7 @@ impl<'g> Cx<'g> {
                     }
                     _ => {
                         let it = self.expr(iter);
-                        root = self.place_root(iter);
+                        root = self.ref_root(iter);
                         match self.inf.shallow(&it) {
                             Ty::List(e) | Ty::Array(e, _) => *e,
                             Ty::Dict(k, _) => *k,
@@ -1246,7 +1246,7 @@ impl<'g> Cx<'g> {
             }
             StmtKind::Match { scrut, arms } => {
                 let st = self.expr(scrut);
-                let root = self.place_root(scrut);
+                let root = self.ref_root(scrut);
                 let entry = self.state();
                 let mut outs = vec![];
                 for arm in arms {
@@ -1388,11 +1388,34 @@ impl<'g> Cx<'g> {
         roots
     }
 
-    /// Root variable a place or a (nested) `-> ref` call result borrows from.
     fn ref_root(&self, e: &Expr) -> Option<VarId> {
-        match self.ref_call_src(e) {
-            Some(s) => self.ref_root(s),
-            None => self.place_root(e),
+        self.ref_result_root(e).or_else(|| self.place_root(e))
+    }
+
+    fn ref_result_root(&self, e: &Expr) -> Option<VarId> {
+        match &e.kind {
+            ExprKind::Field(b, _) if matches!(self.t.res.get(&e.id), Some(Res::Field(_))) => {
+                self.ref_result_root(b)
+            }
+            ExprKind::Index(b, _) if !self.is_dict_index(e) => self.ref_result_root(b),
+            _ => self.ref_call_src(e).and_then(|s| self.ref_root(s)),
+        }
+    }
+
+    fn ref_result_outlives(&mut self, held: &Expr, later: &Expr) {
+        let Some(root) = self.ref_result_root(held) else {
+            return;
+        };
+        if borrowck::nested_changes(self, later).contains(&root) {
+            let n = self.t.vars[root].name.clone();
+            self.err(
+                Diag::error(
+                    later.span,
+                    format!("`{n}` đang được mượn sửa (`inout`) hoặc bị move trong khi biểu thức còn giữ tham chiếu vào nó"),
+                )
+                .note(held.span, "tham chiếu lấy ở đây")
+                .help(format!("tách thành hai câu lệnh")),
+            );
         }
     }
 
@@ -2179,7 +2202,7 @@ impl<'g> Cx<'g> {
             ExprKind::Call { callee, args } => self.call(e, callee, args),
             ExprKind::Index(a, i) => {
                 let ta = self.expr(a);
-                match self.inf.shallow(&ta) {
+                let t = match self.inf.shallow(&ta) {
                     Ty::List(el) => {
                         self.index_arg(i);
                         *el
@@ -2207,7 +2230,9 @@ impl<'g> Cx<'g> {
                         self.err(Diag::error(e.span, m));
                         Ty::Err
                     }
-                }
+                };
+                self.ref_result_outlives(a, i);
+                t
             }
             ExprKind::Try(x) => self.try_expr(e, x),
             ExprKind::Unary(UnOp::Neg, x) => {
@@ -2379,6 +2404,10 @@ impl<'g> Cx<'g> {
         }
         let ta = self.expr(a);
         let tb = self.expr(b);
+        if !crate::compare::is_primitive(&self.inf.shallow(&ta)) || self.inf.shallow(&ta) == Ty::Str
+        {
+            self.ref_result_outlives(a, b);
+        }
         if !self.inf.unify(&ta, &tb) {
             let m = format!(
                 "phép `{sym}` cần hai vế cùng kiểu, nhận `{}` và `{}`",
@@ -3539,7 +3568,7 @@ impl<'g> Cx<'g> {
     fn call_clo_expr(&mut self, e: &'g Expr, callee: &'g Expr, args: &'g [Arg]) -> Ty {
         let ct = self.expr(callee);
         match self.inf.shallow(&ct) {
-            Ty::Clo(ps, r, _) => self.call_clo_typed(e, &ps, *r, args),
+            Ty::Clo(ps, r, _) => self.call_clo_typed(e, &ps, *r, callee, args),
             Ty::CFn(ps, r) => self.call_cfn(e, &ps, *r, args),
             Ty::Err => {
                 for a in args {
@@ -3595,7 +3624,14 @@ impl<'g> Cx<'g> {
     }
 
     /// Arguments of a call through an already checked callee expression (`CallRes::CallExpr`).
-    fn call_clo_typed(&mut self, e: &'g Expr, ps: &[Ty], ret: Ty, args: &'g [Arg]) -> Ty {
+    fn call_clo_typed(
+        &mut self,
+        e: &'g Expr,
+        ps: &[Ty],
+        ret: Ty,
+        callee: &'g Expr,
+        args: &'g [Arg],
+    ) -> Ty {
         if args.len() != ps.len() {
             self.err(Diag::error(
                 e.span,
@@ -3612,6 +3648,9 @@ impl<'g> Cx<'g> {
                 None => self.expr(&a.value),
             };
             excl.push((&a.value, ParamMode::Borrow, t));
+        }
+        for a in args {
+            self.ref_result_outlives(callee, &a.value);
         }
         self.exclusivity(&excl);
         self.t.res.insert(e.id, Res::Call(CallRes::CallExpr));
@@ -4839,7 +4878,7 @@ impl<'g> Cx<'g> {
         let info: Vec<(Vec<VarId>, Vec<VarId>)> = args
             .iter()
             .map(|(a, mode, t)| {
-                let mut inout = borrowck::nested_inout(self, a);
+                let mut inout = borrowck::nested_changes(self, a);
                 if *mode == ParamMode::Inout {
                     inout.extend(self.place_root(a));
                 }
@@ -4864,8 +4903,8 @@ impl<'g> Cx<'g> {
                     if clash {
                         let n = self.t.vars[*r].name.clone();
                         self.err(
-                            Diag::error(args[j].0.span, format!("`{n}` đang được mượn sửa (`inout`) ở một đối số khác của cùng lời gọi"))
-                                .note(args[i].0.span, "mượn sửa ở đây")
+                            Diag::error(args[j].0.span, format!("`{n}` đang được mượn sửa (`inout`) hoặc bị move ở một đối số khác của cùng lời gọi"))
+                                .note(args[i].0.span, "sửa hoặc move ở đây")
                                 .help(format!("tách thành hai câu lệnh, hoặc truyền bản sao (`let {n}2 = {n}`)")),
                         );
                     }
@@ -5112,7 +5151,7 @@ impl<'g> Cx<'g> {
                     self.t
                         .expr_ty
                         .insert(callee.id, Ty::Clo(ps.clone(), r.clone(), s));
-                    return self.call_clo_typed(e, &ps, *r, args);
+                    return self.call_clo_typed(e, &ps, *r, callee, args);
                 }
                 if let Ty::CFn(ps, r) = ad.fields[i].1.subst(targs) {
                     self.t.res.insert(callee.id, Res::Field(i));

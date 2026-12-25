@@ -519,3 +519,14 @@ fn an_array_is_as_long_as_its_type_says() {
         assert_checks(&with_array(body), 1, 0);
     }
 }
+
+#[test]
+fn a_change_to_any_list_forgets_lengths_read_through_a_returned_reference() {
+    let function = |change: &str| {
+        format!(
+            "fn same(xs: list[int]) -> ref list[int]:\n    return xs\n\nfn f(xs: list[int], ys: list[int], i: int) -> int:\n    var zs = ys\n    let r = same(xs)\n    if i >= 0 and i < r.len():\n        {change}\n        return r[i]\n    return zs.len()\n\nfn main():\n    print(f([1, 2], [3], 1))\n"
+        )
+    };
+    assert_eq!(checks(&function("pass")), (0, 1));
+    assert_eq!(checks(&function("zs.pop()")), (1, 0));
+}

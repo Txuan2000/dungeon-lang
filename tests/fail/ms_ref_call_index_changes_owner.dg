@@ -1,0 +1,12 @@
+# expect-error-line: 12
+# hint: đang được mượn sửa
+fn first(xs: list[list[int]]) -> ref list[int]:
+    return xs[0]
+
+fn shrink(xs: inout list[list[int]]) -> int:
+    xs = []
+    return 0
+
+fn main():
+    var rows = [[1, 2, 3], [4]]
+    print(first(rows)[shrink(rows)])

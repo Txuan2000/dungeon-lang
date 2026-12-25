@@ -94,7 +94,7 @@ chia sẻ chỉ qua giá trị/channel), mọi truy cập ngoài biên là panic
 - Deadlock, rò rỉ (refcount vòng tròn không xảy ra vì không có chia sẻ quan sát được), và `rx.recv()`
   chờ vĩnh viễn không nằm trong phạm vi bảo đảm (Rust cũng không bảo đảm).
 
-## 4. Các lỗ đã biết (đã sửa hết 7/7)
+## 4. Các lỗ đã biết (đã sửa hết 9/9)
 
 Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương ứng trong bộ test chính:
 
@@ -120,6 +120,14 @@ Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương 
    `ms_thread_spawn_view`, `ms_thread_stored_closure_view` (thread: `ref struct` không `Send`, closure lưu lại bị chặn bởi quy tắc trên).
    An toàn, ghim bằng `run/ms_ref_copies_safe`: bản sao của kết quả `-> ref` (`let w = r`, `var`, field struct, kết quả hàm, payload Option, tham số `async fn` kiểu `str`, closure `spawn` trong `thread.scope`) là `str` có refcount nên sở hữu dữ liệu.
    `ref struct` có field `ref` không vào được Option/tuple/list/struct/generic nên không có đường `match` nào bắt ra view.
+8. **[ĐÃ SỬA]** `for`/`match` trên kết quả `-> ref` (`match first(rows): r => rows.remove(0)`), và các biểu thức giữ kết quả `-> ref` trong lúc
+   phần còn lại sửa gốc (`first(xs) + wipe(xs)`, `first(rows)[shrink(rows)]`, `fs_ref(fs)(drop_all(fs))`, `f(node(ts).name, wipe(ts))`):
+   `dg check` chấp nhận, chạy đọc bộ nhớ đã giải phóng (**use-after-free**). Nguyên nhân: gốc của phép mượn chỉ được tìm qua place, không đi xuyên
+   `f(x).field`/`f(x)[i]`, và phép hai ngôi, chỉ số, lời gọi closure không qua luật độc quyền. Nay một hàm (`ref_root`) tìm gốc cho mọi trường hợp.
+   Test: `fail/ms_match_on_ref_call_then_mutate`, `ms_for_over_ref_call_then_mutate`, `ms_match_on_element_of_ref_call`,
+   `ms_ref_call_operand_next_to_inout`, `ms_ref_call_index_changes_owner`, `ms_ref_closure_call_changes_owner`; dạng hợp lệ: `run/ms_ref_call_places`.
+9. **[ĐÃ SỬA]** Move gốc cạnh một phép mượn vào nó: `pair(xs[0], eat(xs))` với `eat(xs: owned ..)`. Luật độc quyền chỉ tính `inout`, nên `eat` giải phóng
+   chuỗi mà đối số đầu còn trỏ tới. Nay move cũng là thay đổi. Test: `fail/ms_borrow_arg_next_to_move`, `ms_ref_call_operand_next_to_move`.
 
 Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
 vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.

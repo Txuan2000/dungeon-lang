@@ -1,0 +1,11 @@
+# expect-error-line: 11
+# hint: đang được mượn sửa
+fn name(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn eat(xs: owned list[str]) -> str:
+    return "b"
+
+fn main():
+    var xs = ["abcdefghijklmnopqrstuvwxyz"]
+    print(name(xs) + eat(xs))

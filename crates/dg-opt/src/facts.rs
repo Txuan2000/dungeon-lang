@@ -230,6 +230,7 @@ struct Shape<'a> {
     alias_of: Vec<Option<LocalId>>,
     list: Vec<bool>,
     list_param: Vec<bool>,
+    is_param: Vec<bool>,
     enum_value: Vec<bool>,
 }
 
@@ -289,6 +290,7 @@ impl<'a> Shape<'a> {
             alias_of: aliases.owner,
             list,
             list_param,
+            is_param: (0..n).map(|x| f.params.contains(&x)).collect(),
             enum_value: f
                 .locals
                 .iter()
@@ -529,6 +531,13 @@ impl Pass<'_> {
         st.lens.retain(|x, _| !shape.list_param[*x]);
     }
 
+    fn forget_paths_through_returned_refs(&self, st: &mut State) {
+        let may_point_at_a_local =
+            |path: &Path| path.1.first() == Some(&Step::Deref) && !self.shape.is_param[path.0];
+        st.path_lens.retain(|path, _| !may_point_at_a_local(path));
+        st.points_to.retain(|_, path| !may_point_at_a_local(path));
+    }
+
     fn forget_borrowed_variants(&self, st: &mut State) {
         let shape = &self.shape;
         st.variants.retain(|x, _| !shape.borrowed[*x]);
@@ -580,6 +589,7 @@ impl Pass<'_> {
                     Some(list) => {
                         st.lens.remove(&list);
                         st.forget_paths_from(list);
+                        self.forget_paths_through_returned_refs(st);
                     }
                     None => {
                         self.forget_params(st);

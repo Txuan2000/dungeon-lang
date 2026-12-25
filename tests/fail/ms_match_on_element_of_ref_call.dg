@@ -1,0 +1,11 @@
+# expect-error-line: 10
+# hint: đóng băng
+fn grid(xs: list[list[list[int]]]) -> ref list[list[int]]:
+    return xs[0]
+
+fn main():
+    var cube = [[[1, 2, 3]]]
+    match grid(cube)[0]:
+        r =>
+            cube.clear()
+            print(r[2])

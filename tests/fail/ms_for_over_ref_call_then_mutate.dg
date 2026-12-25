@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: đóng băng
+fn first(xs: list[list[int]]) -> ref list[int]:
+    return xs[0]
+
+fn main():
+    var rows = [[1, 2, 3], [4]]
+    for x in first(rows):
+        rows = [[7]]
+        print(x)

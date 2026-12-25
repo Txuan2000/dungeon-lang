@@ -1,5 +1,5 @@
 //! Ownership helpers used by the checker (check.rs drives the flow analysis in evaluation
-//! order): move state with branch merging, nested `inout` roots for the exclusivity rule (S1).
+//! order): move state with branch merging, roots changed by nested calls for the exclusivity rule (S1).
 use crate::check::{CallRes, Cx, Res, VarId, BM};
 use dg_ast::{Arm, Block, Expr, ExprKind, FPart, ParamMode, Pat, PatKind, Span, Stmt, StmtKind};
 use dg_ir::Builtin;
@@ -63,14 +63,16 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
     }
 }
 
-/// Roots of every `inout` operation performed while evaluating `e` (including `e` itself).
-pub fn nested_inout(cx: &Cx, e: &Expr) -> Vec<VarId> {
+pub fn nested_changes(cx: &Cx, e: &Expr) -> Vec<VarId> {
     let mut out = vec![];
     go(cx, e, &mut out);
     out
 }
 
 fn go(cx: &Cx, e: &Expr, out: &mut Vec<VarId>) {
+    if cx.t.moves.contains(&e.id) {
+        out.extend(cx.var_of(e));
+    }
     if let (ExprKind::Call { callee, args }, Some(Res::Call(r))) = (&e.kind, cx.t.res.get(&e.id)) {
         let recv = match &callee.kind {
             ExprKind::Field(b, _) => Some(&**b),

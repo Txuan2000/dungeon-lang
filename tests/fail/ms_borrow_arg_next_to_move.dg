@@ -1,0 +1,11 @@
+# expect-error-line: 11
+# hint: đang được mượn sửa
+fn eat(xs: owned list[str]) -> str:
+    return "b"
+
+fn pair(a: str, b: str) -> str:
+    return a + b
+
+fn main():
+    var xs = ["abcdefghijklmnopqrstuvwxyz"]
+    print(pair(xs[0], eat(xs)))
