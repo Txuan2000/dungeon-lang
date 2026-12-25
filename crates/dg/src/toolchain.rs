@@ -1216,8 +1216,10 @@ pub fn link_clif(
             Some(&helper_o),
             user_obj,
             objects,
-            net,
-            None,
+            WindowsImage {
+                net,
+                python_module: None,
+            },
             out_exe,
         ) {
             Ok(()) => return Ok(()),
@@ -1413,8 +1415,11 @@ pub fn link_llvm_python(
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
             .and_then(|user| {
                 let zig = ensure_zig()?;
-                let module = Some(module);
-                own_link_pe(&zig, target.triple, None, &user, objects, net, module, out)
+                let image = WindowsImage {
+                    net,
+                    python_module: Some(module),
+                };
+                own_link_pe(&zig, target.triple, None, &user, objects, image, out)
             });
         match linked {
             Ok(()) => return Ok(()),
@@ -1462,8 +1467,10 @@ pub fn link_llvm(
                     None,
                     &data,
                     objects,
-                    net,
-                    None,
+                    WindowsImage {
+                        net,
+                        python_module: None,
+                    },
                     out_exe,
                 ),
                 _ => own_link(&zig, target.triple, None, &data, objects, out_exe),
@@ -1729,6 +1736,11 @@ fn needs_libdl(target: &Target, c_src: &str) -> bool {
 /// variant) out of zig's cache: `zig cc -v` of a trivial object prints the exact `lld-link`
 /// inputs. Files are stored as `NN-<name>` in link order; the user objects go after the leading
 /// run of objects (crt2.exe.o...), exactly where lld had the program's own object.
+struct WindowsImage<'a> {
+    net: bool,
+    python_module: Option<&'a str>,
+}
+
 fn files_to_link(lld_link: &str) -> Vec<&str> {
     let words = lld_link.split_whitespace().skip(1);
     words
@@ -1741,7 +1753,8 @@ fn files_to_link(lld_link: &str) -> Vec<&str> {
         .collect()
 }
 
-fn win_crt_dir(zig: &Path, triple: &str, net: bool, dll: bool) -> Result<PathBuf, String> {
+fn win_crt_dir(zig: &Path, triple: &str, image: &WindowsImage) -> Result<PathBuf, String> {
+    let (net, dll) = (image.net, image.python_module.is_some());
     let clif = cache_root()?.join("clif");
     let dir = clif.join(format!(
         "win-{ZIG_VERSION}-{triple}-{}{}",
@@ -1835,11 +1848,10 @@ fn own_link_pe(
     helper_o: Option<&Path>,
     user_obj: &[u8],
     objects: &[PathBuf],
-    net: bool,
-    python_module: Option<&str>,
+    image: WindowsImage,
     out_exe: &Path,
 ) -> Result<(), String> {
-    let dir = win_crt_dir(zig, triple, net, python_module.is_some())?;
+    let dir = win_crt_dir(zig, triple, &image)?;
     let rd = |p: &Path, name: &str| {
         fs::read(p)
             .map(|data| dg_link::Input {
@@ -1882,7 +1894,7 @@ fn own_link_pe(
     for p in rest {
         inputs.push(rd(&p, &fname(&p))?);
     }
-    let exe = match python_module {
+    let exe = match image.python_module {
         None => dg_link::link_pe(&inputs, "mainCRTStartup", &[])?,
         Some(module) => {
             let interpreter = dg_link::ImportLib {
