@@ -1620,6 +1620,23 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dg,py}` (100k panic, debug + release, đếm bằng
   `_dg_live_allocs()` do `DG_ALLOC_CHECK=1 dg build --python` thêm vào module; chỉ để test).
 
+### Khung dọn trong mã Cranelift và LLVM (25/12/2026)
+
+- Tập hàm, tập local và quy tắc "tạm đã chuyển đi thì zero trước khi dùng" lấy từ một nơi: `dg_cgen::cleanup_frames` và
+  `dg_cgen::consumed_temps`, dùng chung cho C, Cranelift và LLVM, nên ba backend không thể lệch nhau về ai drop giá trị nào.
+- Ở đầu hàm (sau khi mọi slot đã zero hoặc nhận đối số), mã sinh ra ghi vào stack một mảng cặp `{hàm drop, địa chỉ slot}` kết thúc bằng
+  null và một `dg_frame` 24 byte, rồi gọi `dg_w_fr_enter(frame, cặp)`; `dg_w_fr_leave(frame)` đứng trước mọi `return`. Hàm drop là
+  wrapper `WrapOp::Drop` có sẵn. Địa chỉ slot thoát ra runtime nên LLVM không được bỏ lệnh ghi zero trước một lời gọi có thể panic.
+- Một câu lệnh đọc trọn một tạm: chép sang slot mới không đăng ký, zero slot cũ, rồi mới tính. Từ đó callee là nơi duy nhất drop.
+- `panic(msg)` không chuyển `msg` đi: thông điệp được chép trước khi unwind, nên khung của hàm vẫn drop nó.
+- `dg-opt` giữ các `Drop` nằm sau một panic khi chương trình có callback C hoặc export Python: chúng không chạy, nhưng cho biết local nào
+  là chủ sở hữu. Bỏ chúng thì khung dọn thiếu slot và rò.
+- Module Python debug trên windows-x64: đơn vị C là helper + glue (`emit_helper_unit_python`), mỗi export có một vỏ C tĩnh mang tên hàm cũ,
+  đổi struct theo giá trị sang quy ước con trỏ của `dg-clif` (cùng `clif_target` với callback). `--release` và Linux vẫn qua C.
+- **Ngoài `unsafe:` có thể gây UB không?** Không có đường mới từ mã Dungeon: chỉ callback C (gọi trong `unsafe:`) và export mới tới được
+  unwind. Drop hai lần bị chặn bằng quy tắc zero ở trên; bản cố ý bỏ lệnh zero làm `callback_ownership` hỏng ở mọi chế độ có giá trị chuyển đi.
+- Kiểm: `crates/dg/tests/callback_ownership.rs` (`--alloc-check`: số cấp phát còn sống sau panic trong callback, C = Cranelift, LLVM cùng số).
+
 ## Runtime tách riêng cho debug windows-x64 (23/12/2026)
 
 - `dg_cgen::emit_helper_unit_split` trả đơn vị helper (chỉ có khai báo runtime + `static inline`) và mã nguồn runtime.
@@ -1649,8 +1666,8 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   field/variant theo offset, chỉ số list/mảng có kiểm tra biên, gọi hàm, closure (stub `void(env, ret, argv)`).
   Hàm người dùng là `internal` nên LLVM inline được; thuộc tính `sspstrong` thay cho `-fstack-protector-strong`
   mà đường C nhận từ cờ hardening.
-- **Phạm vi / quay về C**: kiểm tra tập con dùng chung với Cranelift (`dg_clif::supported`: chế độ python,
-  struct C opaque theo giá trị, hàm C variadic nhận closure, callback C giữ giá trị sở hữu) + chế độ test.
+- **Phạm vi / quay về C**: kiểm tra tập con dùng chung với Cranelift (`dg_clif::supported`:
+  struct C opaque theo giá trị, hàm C variadic nhận closure) + chế độ test + chế độ python.
   Quay về C in một dòng `ghi chú: backend llvm chưa hỗ trợ (lý do), dùng backend C`.
 - **Tự làm thêm cho tốc độ**: `ListLen`/`StrLen` (đọc `len`), nhánh nhanh của `ListPush` (`len < cap`; tăng
   dung lượng vẫn qua wrapper), `FloatSqrt/Abs`, `IntAbs`, `CharIsDigit`, `PtrIsNull`; metadata `!tbaa` cho

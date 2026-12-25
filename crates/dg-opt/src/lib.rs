@@ -43,6 +43,7 @@ pub fn optimize(p: &mut Program) {
 
 pub fn optimize_stats(p: &mut Program) -> Stats {
     let never: Vec<bool> = p.funcs.iter().map(|f| f.ret == Ty::Never).collect();
+    let panics_can_be_caught = !p.exports.is_empty() || makes_c_callbacks(p);
     let mut st = Stats::default();
     for f in p.funcs.iter_mut().filter(|f| f.extern_c.is_none()) {
         for _ in 0..16 {
@@ -56,7 +57,7 @@ pub fn optimize_stats(p: &mut Program) -> Stats {
             let n0 = count(&f.body);
             branch_fold(&mut f.body);
             let n1 = count(&f.body);
-            dead_code(&mut f.body, &never);
+            dead_code(&mut f.body, &never, panics_can_be_caught);
             let n2 = count(&f.body);
             unused_assigns(f);
             let n3 = count(&f.body);
@@ -470,10 +471,29 @@ fn diverges(s: &Stmt, never: &[bool]) -> bool {
     }
 }
 
-fn dead_code(body: &mut Vec<Stmt>, never: &[bool]) {
+fn makes_c_callbacks(p: &mut Program) -> bool {
+    let mut found = false;
+    for f in &mut p.funcs {
+        each_block(&mut f.body, &mut |b| {
+            found |= b.iter().any(|s| {
+                matches!(
+                    s,
+                    Stmt::Assign(_, Rvalue::CFnPtr(_)) | Stmt::Eval(Rvalue::CFnPtr(_))
+                )
+            });
+        });
+    }
+    found
+}
+
+fn dead_code(body: &mut Vec<Stmt>, never: &[bool], drops_mark_owners_for_unwinding: bool) {
     each_block(body, &mut |b| {
         if let Some(i) = b.iter().position(|s| diverges(s, never)) {
-            b.truncate(i + 1);
+            let dead = b.split_off(i + 1);
+            let may_unwind = matches!(b[i], Stmt::Eval(_) | Stmt::Assign(..));
+            if drops_mark_owners_for_unwinding && may_unwind {
+                b.extend(dead.into_iter().filter(|s| matches!(s, Stmt::Drop(_))));
+            }
         }
     });
 }

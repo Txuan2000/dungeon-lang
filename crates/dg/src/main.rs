@@ -171,7 +171,8 @@ struct Opts {
     deny_unsafe: bool,
     python: bool,
     debugger: bool,
-    /// hidden test flag `--alloc-check` (with `--python`): the module exports `_dg_live_allocs()`
+    /// hidden test flag `--alloc-check`: the module exports `_dg_live_allocs()` (with `--python`), a
+    /// program reports live allocations after a panic caught in a C callback and at exit
     alloc_check: bool,
     /// `--backend clif` given: say why when the Cranelift backend cannot be used. Without it,
     /// debug builds try it anyway (the default) and fall back to C on unsupported programs.
@@ -795,13 +796,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     } else {
         dg_cgen::emit_c_debug(&fe.program) // shadow stack for the panic backtrace
     };
-    // Test hook: `dg build --python --alloc-check` adds `_dg_live_allocs()` to the module (a flag, not an env
-    // var: builds must not depend on the host environment, N2).
-    let c = if o.python && o.alloc_check {
-        format!("#define DG_ALLOC_CHECK 1\n{c}")
-    } else {
-        c
-    };
+    let c = count_allocs(o.alloc_check, c);
     if cmd == "emit-c" {
         use std::io::Write;
         // `| head` closes the pipe early: that is the reader's choice, not an error (print! would panic)
@@ -822,7 +817,20 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     let mut objects = toolchain::build_objects(&deps, target, o.release)?;
     objects.extend(tls_dep::objects(&fe.program, target)?);
     if o.python {
-        toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
+        if o.release
+            || o.c_only
+            || !try_clif_python(
+                &fe.program,
+                &module,
+                target,
+                &env,
+                &objects,
+                &out,
+                o.alloc_check,
+            )?
+        {
+            toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
+        }
     } else if o.release
         && !o.c_only
         && !o.clif
@@ -832,14 +840,17 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             &env,
             &objects,
             &out,
-            o.llvm,
+            &o,
             debug_root.as_deref(),
         )?
     {
         // built by the LLVM IR backend (the default for windows-x64 release builds)
     } else if o.debugger {
         toolchain::compile_c_for_debugger(&c, &out, target, o.release, &env, &objects)?;
-    } else if !o.release && !o.c_only && try_clif(&fe.program, target, &env, &objects, &out)? {
+    } else if !o.release
+        && !o.c_only
+        && try_clif(&fe.program, target, &env, &objects, &out, o.alloc_check)?
+    {
         // built by the Cranelift backend (the default for debug builds)
     } else {
         toolchain::compile_c(&c, &out, target, o.release, &env, &objects)?;
@@ -854,6 +865,14 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     Ok(ExitCode::from(
         if code < 0 { 101 } else { code.min(255) } as u8
     ))
+}
+
+fn count_allocs(alloc_check: bool, c: String) -> String {
+    if alloc_check {
+        format!("#define DG_ALLOC_CHECK 1\n#define DG_ALLOC_REPORT 1\n{c}")
+    } else {
+        c
+    }
 }
 
 fn source_root(input: &Input) -> Result<String, String> {
@@ -886,6 +905,7 @@ fn try_clif(
     env: &CEnv,
     objects: &[PathBuf],
     out: &Path,
+    alloc_check: bool,
 ) -> Result<bool, String> {
     let ct = match target.name {
         "windows-x64" => Some(dg_clif::Target::WindowsX64),
@@ -896,7 +916,7 @@ fn try_clif(
         None => return Ok(false), // e.g. arm64 / wasm / macOS: C only, nothing to report
         Some(ct) => match dg_clif::compile(program, ct) {
             Ok(c) => {
-                let units = if toolchain::separate_runtime(target) {
+                let mut units = if toolchain::separate_runtime(target) {
                     dg_cgen::emit_helper_unit_split(program, &c.wraps)
                 } else {
                     dg_cgen::HelperUnits {
@@ -904,6 +924,10 @@ fn try_clif(
                         separate_runtime: None,
                     }
                 };
+                units.helper = count_allocs(alloc_check, units.helper);
+                units.separate_runtime = units
+                    .separate_runtime
+                    .map(|unit| count_allocs(alloc_check, unit));
                 match toolchain::link_clif(
                     &c.object,
                     &units,
@@ -932,6 +956,36 @@ fn try_clif(
     Ok(false)
 }
 
+fn try_clif_python(
+    program: &dg_ir::Program,
+    module: &str,
+    target: &Target,
+    env: &CEnv,
+    objects: &[PathBuf],
+    out: &Path,
+    alloc_check: bool,
+) -> Result<bool, String> {
+    if target.name != "windows-x64" {
+        return Ok(false);
+    }
+    let reason = match dg_clif::compile(program, dg_clif::Target::WindowsX64) {
+        Err(reason) => reason.trim_start_matches("chưa hỗ trợ: ").to_string(),
+        Ok(unit) => {
+            let glue = dg_cgen::emit_helper_unit_python(program, &unit.wraps, module);
+            let glue = count_allocs(alloc_check, glue);
+            let mut objects = objects.to_vec();
+            objects.push(toolchain::cache_clif_object(&unit.object)?);
+            match toolchain::compile_python(&glue, out, target, false, env, &objects) {
+                Ok(()) => return Ok(true),
+                Err(_) if !program.c_headers.is_empty() => "layout/biên dịch header C".to_string(),
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    eprintln!("ghi chú: backend clif chưa hỗ trợ ({reason}), dùng backend C");
+    Ok(false)
+}
+
 /// Release builds (default on windows-x64; `--backend llvm` elsewhere reports a note): true if the LLVM IR backend built the program; false (after one
 /// note line) = use the C path.
 fn try_llvm(
@@ -940,11 +994,11 @@ fn try_llvm(
     env: &CEnv,
     objects: &[PathBuf],
     out: &Path,
-    explicit: bool,
+    o: &Opts,
     debug_root: Option<&str>,
 ) -> Result<bool, String> {
     let reason = if target.name != "windows-x64" {
-        if !explicit {
+        if !o.llvm {
             return Ok(false); // default release on other targets: C, nothing to report
         }
         format!("target {}", target.name)
@@ -956,6 +1010,7 @@ fn try_llvm(
         match compiled {
             Ok(c) => {
                 let helper = dg_cgen::emit_helper_unit_release(program, &c.wraps);
+                let helper = count_allocs(o.alloc_check, helper);
                 match toolchain::link_llvm(
                     &c.ir,
                     &helper,
@@ -1032,7 +1087,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     let mut objects = toolchain::build_objects(&deps, target, false)?;
     objects.extend(tls_dep::objects(&fe.program, target)?);
     // Debug build: the Cranelift backend unless it cannot take the program.
-    if c_only || !try_clif(&fe.program, target, &env, &objects, &out)? {
+    if c_only || !try_clif(&fe.program, target, &env, &objects, &out, false)? {
         toolchain::compile_c(&c, &out, target, false, &env, &objects)?;
     }
     let out = exec_path(&orig, &out)?;

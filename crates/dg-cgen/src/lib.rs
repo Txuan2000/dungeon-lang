@@ -22,7 +22,7 @@ use std::fmt::Write;
 
 mod clif;
 mod rtsplit;
-pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp};
+pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp, FRAME_SIZE};
 
 const RUNTIME: &str = include_str!("../runtime/dg_rt.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
@@ -238,6 +238,10 @@ pub fn emit_helper_unit(program: &dg_ir::Program, wraps: &[Wrap]) -> String {
     emit(program, "", Some(wraps), true)
 }
 
+pub fn emit_helper_unit_python(program: &dg_ir::Program, wraps: &[Wrap], module: &str) -> String {
+    emit(program, module, Some(wraps), true)
+}
+
 pub struct HelperUnits {
     pub helper: String,
     pub separate_runtime: Option<String>,
@@ -297,7 +301,9 @@ fn emit_with(mut g: Gen, module: &str, helper: Option<&[Wrap]>) -> String {
     }
     if let Some(ws) = helper {
         bodies = g.wrappers(ws);
+        bodies.push_str(&g.export_shells());
         // the Cranelift code calls these (it has no access to the runtime's TLS)
+        bodies.push_str(clif::CLEANUP_FRAME_FUNCS);
         if bt {
             bodies.push_str("void dg_bt_enter(const char* f) { DG_BT_ENTER(f); }\nvoid dg_bt_leave(void) { DG_BT_LEAVE(); }\nvoid dg_bt_site(const char* l) { dg_bt_site_v = l; }\n");
         }
@@ -407,7 +413,7 @@ return {cname}({args}); }}
     if g.threads || g.arcs || os_random {
         out.push_str("#define DG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
     }
-    if !program.exports.is_empty() && helper.is_none() {
+    if !program.exports.is_empty() {
         out.push_str("#define DG_PYEXT 1\n");
     }
     if g.threads {
@@ -504,10 +510,10 @@ return {cname}({args}); }}
     out.push_str(&helpers);
     out.push_str("\n/* functions */\n");
     out.push_str(&bodies);
-    if helper.is_some() {
-        out.push_str(&g.helper_main());
-    } else if !program.exports.is_empty() {
+    if !program.exports.is_empty() {
         out.push_str(&glue);
+    } else if helper.is_some() {
+        out.push_str(&g.helper_main());
     } else if program.tests.is_empty() {
         let _ = write!(
             out,
@@ -545,6 +551,38 @@ fn rv_ops(rv: &Rvalue) -> Vec<&Operand> {
         Dict(_, _, kv) => kv.iter().flat_map(|(k, v)| [k, v]).collect(),
         Ref(_) | Clone(_) | CFnPtr(_) | Tag(_) | Format(_) | Zero(_) => vec![],
     }
+}
+
+pub fn consumed_temps(rv: &Rvalue, temps: &HashSet<LocalId>) -> Vec<LocalId> {
+    let mut out = vec![];
+    let frame_still_drops_message = matches!(rv, Rvalue::Builtin(Builtin::Panic, ..));
+    if frame_still_drops_message {
+        return out;
+    }
+    for op in rv_ops(rv) {
+        if let Operand::Copy(Place::Local(l)) = op {
+            if temps.contains(l) && !out.contains(l) {
+                out.push(*l);
+            }
+        }
+    }
+    out
+}
+
+pub struct CleanupFrame {
+    pub slots: Vec<LocalId>,
+    pub temps: HashSet<LocalId>,
+}
+
+pub fn cleanup_frames(p: &Program) -> HashMap<FuncId, CleanupFrame> {
+    let mut g = Gen::new(p, false);
+    std::mem::take(&mut g.reg)
+        .into_iter()
+        .filter_map(|id| {
+            let (slots, temps) = g.reg_slots(&p.funcs[id]);
+            (!slots.is_empty()).then_some((id, CleanupFrame { slots, temps }))
+        })
+        .collect()
 }
 
 fn stmt_ops(s: &Stmt) -> Vec<&Operand> {
@@ -1678,7 +1716,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         let miss = "khóa không tồn tại: ";
         let _ = writeln!(
             o,
-            "static {vc} dg_dat_{k}(const {c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_at(L, (const char*)(sb.mem + 2), sb.len); }} return {}; }}",
+            "static {vc} dg_dat_{k}(const {c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_sb(L, &sb); }} return {}; }}",
             c_lit(miss),
             miss.len(),
             self.fmt_stmt(&kt, "key", "&sb"),
@@ -1686,7 +1724,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static {vc}* dg_dref_{k}({c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_at(L, (const char*)(sb.mem + 2), sb.len); }} return &d->vals[i]; }}",
+            "static {vc}* dg_dref_{k}({c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_sb(L, &sb); }} return &d->vals[i]; }}",
             c_lit(miss),
             miss.len(),
             self.fmt_stmt(&kt, "key", "&sb")
@@ -2044,17 +2082,12 @@ static PyObject* dg_pyout_$K(const $C* v) {
         if !self.cur_reg {
             return mv;
         }
-        for op in rv_ops(rv) {
-            let Operand::Copy(Place::Local(t)) = op else {
-                continue;
-            };
-            if self.cons.contains(t) && !self.sub.contains_key(t) {
-                let ty = f.locals[*t].ty.clone();
-                let (c, z, n) = (self.cty(&ty), self.zero(&ty), self.fresh());
-                let name = Self::local_name(f, *t);
-                let _ = write!(mv, "{c} {n} = {name}; {name} = {z}; ");
-                self.sub.insert(*t, n);
-            }
+        for t in consumed_temps(rv, &self.cons) {
+            let ty = f.locals[t].ty.clone();
+            let (c, z, n) = (self.cty(&ty), self.zero(&ty), self.fresh());
+            let name = Self::local_name(f, t);
+            let _ = write!(mv, "{c} {n} = {name}; {name} = {z}; ");
+            self.sub.insert(t, n);
         }
         mv
     }
