@@ -1,3 +1,5 @@
+import std.thread
+
 struct Player:
     name: str
     tags: list[str]
@@ -15,3 +17,37 @@ fn crash(s: str, xs: list[str], d: dict[str, list[int]], t: (int, str), o: Optio
     for x in xs:
         acc.push(x + s)
     return deep(s + t.1, 3, n) + acc.len() + d.len() + p.tags.len()
+
+fn total(xs: list[str]) -> int:
+    var n = 0
+    for x in xs:
+        n += x.len()
+    return n
+
+@export_python
+fn crash_in_scope(s: str, n: int) -> int:
+    var xs: list[str] = []
+    for i in range(200):
+        xs.push(s + "!")
+    let seen = arc(0)
+    return thread.scope(fn(scope):
+        let a = scope.spawn(fn(): total(xs))
+        let b = scope.spawn(fn(): xs.slice(0, 100))
+        seen.update(fn(v: inout int):
+            v = 10 / n
+        )
+        return a.join() + b.join().len() + seen.get()
+    )
+
+@export_python
+fn give_to_busy_cell(s: str, shared: bool) -> int:
+    let near = rc([s + "a"])
+    let far = arc([s + "b"])
+    if shared:
+        far.update(fn(v: inout list[str]):
+            far.set([s + "c"])
+        )
+    near.update(fn(v: inout list[str]):
+        let old = near.replace([s + "d"])
+    )
+    return 0

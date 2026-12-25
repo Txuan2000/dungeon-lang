@@ -1,0 +1,31 @@
+# expect-panic: chia cho 0
+import c "stdlib.h"
+import std.thread
+
+fn total(xs: list[str]) -> int:
+    var n = 0
+    for r in range(300):
+        for x in xs:
+            n += x.len()
+    return n
+
+fn compare(a: ptr[u8], b: ptr[u8]) -> i32:
+    var xs: list[str] = []
+    for i in range(1000):
+        xs.push(f"phần tử {i}")
+    let zero = xs.len() - 1000
+    return thread.scope(fn(s):
+        let left = s.spawn(fn(): total(xs))
+        let right = s.spawn(fn(): xs.slice(0, 500))
+        let q = 10 / zero
+        return (left.join() + right.join().len() + q).to_i32()
+    )
+
+@safe
+fn sort(xs: inout list[i32]):
+    unsafe:
+        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, compare)
+
+fn main():
+    var xs: list[i32] = [5, 3]
+    sort(xs)

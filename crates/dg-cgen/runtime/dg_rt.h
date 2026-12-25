@@ -1487,7 +1487,12 @@ typedef struct dg_thread {
     char* origin;
     struct dg_thread* next;
 } dg_thread;
-typedef struct dg_scope { dg_thread* threads; } dg_scope;
+typedef struct dg_scope {
+    dg_thread* threads;
+#ifndef DG_NO_CB_CATCH
+    dg_frame fr;
+#endif
+} dg_scope;
 
 #ifdef DG_BT
 static char* dg_bt_snapshot(const char* L) {
@@ -1536,10 +1541,11 @@ static void dg_os_join(dg_thread* t) { pthread_join(t->os, NULL); }
 #endif
 
 static void dg_run_unit(dg_thread* t) { ((void (*)(void**))t->f.code)(t->f.env); }
-static dg_thread* dg_scope_spawn(dg_scope* s, dg_fn f, size_t ressz, void (*run)(dg_thread*), void (*drop)(void*)) {
+static dg_thread* dg_scope_start(dg_scope* s, dg_fn f, dg_clo* clo, size_t ressz, void (*run)(dg_thread*), void (*drop)(void*)) {
     dg_thread* t = (dg_thread*)dg_alloc(sizeof *t);
     memset(t, 0, sizeof *t);
     t->f = f;
+    t->clo = clo;
     t->f.env = NULL;
     if (f.envn > 0) {
         t->f.env = (void**)dg_realloc_n(NULL, f.envn, sizeof(void*));
@@ -1554,20 +1560,24 @@ static dg_thread* dg_scope_spawn(dg_scope* s, dg_fn f, size_t ressz, void (*run)
 #endif
     t->next = s->threads;
     s->threads = t;
-    if (!dg_os_start(t)) dg_panic_cstr("không tạo được thread");
+    if (!dg_os_start(t)) {
+        t->joined = true;
+        dg_panic_cstr("không tạo được thread");
+    }
     return t;
+}
+static dg_thread* dg_scope_spawn(dg_scope* s, dg_fn f, size_t ressz, void (*run)(dg_thread*), void (*drop)(void*)) {
+    return dg_scope_start(s, f, NULL, ressz, run, drop);
 }
 static dg_thread* dg_scope_spawn_clo(dg_scope* s, dg_clo* c, size_t ressz, void (*run)(dg_thread*), void (*drop)(void*)) {
     dg_fn f = { c->code, c->env, c->envn };
-    dg_thread* t = dg_scope_spawn(s, f, ressz, run, drop);
-    t->clo = c; /* only read by the scope owner, after the join */
-    return t;
+    return dg_scope_start(s, f, c, ressz, run, drop);
 }
 static void* dg_thread_join(dg_thread* t) {
     if (!t->joined) { dg_os_join(t); t->joined = true; }
     return t->res;
 }
-static void dg_scope_end(dg_scope* s) {
+static void dg_scope_join(dg_scope* s) {
     for (dg_thread* t = s->threads; t; t = t->next) dg_thread_join(t);
     while (s->threads) {
         dg_thread* t = s->threads;
@@ -1579,6 +1589,22 @@ static void dg_scope_end(dg_scope* s) {
         dg_free(t->origin);
         dg_free(t);
     }
+}
+#ifndef DG_NO_CB_CATCH
+static void dg_scope_abandon(void** s) { dg_scope_join((dg_scope*)s); }
+#endif
+static void dg_scope_begin(dg_scope* s) {
+    s->threads = NULL;
+#ifndef DG_NO_CB_CATCH
+    s->fr = (dg_frame){ dg_fr_top, dg_scope_abandon, (void**)s };
+    dg_fr_top = &s->fr;
+#endif
+}
+static void dg_scope_end(dg_scope* s) {
+#ifndef DG_NO_CB_CATCH
+    dg_fr_top = s->fr.prev;
+#endif
+    dg_scope_join(s);
 }
 static void dg_fmt_jh(dg_sb* sb, dg_thread* const* v) { (void)v; dg_sb_lit(sb, "thread.JoinHandle", 17); }
 
@@ -2611,6 +2637,10 @@ static void dg_rc_enter(dg_rc* c, bool atomic) {
         dg_panic_cstr("Arc đang được cập nhật");
     if (dg_rc_held == 0) dg_lock(&c->m);
     else if (!dg_trylock(&c->m)) dg_rc_lock_nested(c);
+    if (c->busy) {
+        dg_unlock(&c->m);
+        dg_panic_cstr("Arc bị bỏ dở: một lần `update` trước đó đã panic giữa chừng");
+    }
     dg_rc_held++;
     __atomic_store_n(&c->owner, (void*)&dg_rc_held, __ATOMIC_RELEASE);
 #endif
@@ -2628,6 +2658,49 @@ static void dg_rc_leave(dg_rc* c, bool atomic) {
 #endif
     c->busy = 0;
 }
+#ifndef DG_NO_CB_CATCH
+static void dg_rc_drop_refused(void** cell_and_value) {
+    dg_rc* c = (dg_rc*)cell_and_value[0];
+    if (c->drop) c->drop(cell_and_value[1]);
+}
+static void dg_rc_enter_giving(dg_rc* c, bool atomic, void* value) {
+    void* cell_and_value[2] = { c, value };
+    dg_frame fr = { dg_fr_top, dg_rc_drop_refused, cell_and_value };
+    dg_fr_top = &fr;
+    dg_rc_enter(c, atomic);
+    dg_fr_top = fr.prev;
+}
+#else
+static void dg_rc_enter_giving(dg_rc* c, bool atomic, void* value) { (void)value; dg_rc_enter(c, atomic); }
+#endif
+#if defined(DG_THREADS) && !defined(DG_NO_CB_CATCH)
+typedef struct { dg_frame fr; dg_rc* cell; } dg_rc_open;
+static _Thread_local dg_rc_open dg_rc_outermost;
+static void dg_rc_open_free(dg_rc_open* o) { if (o != &dg_rc_outermost) dg_free(o); }
+static void dg_rc_abandon(void** slot) {
+    dg_rc_open* o = (dg_rc_open*)slot;
+    dg_rc* c = o->cell;
+    dg_rc_open_free(o);
+    c->busy = 1;
+    dg_rc_leave(c, true);
+}
+static void dg_arc_begin(dg_rc* c) {
+    dg_rc_enter(c, true);
+    dg_rc_open* o = dg_rc_held == 1 ? &dg_rc_outermost : (dg_rc_open*)dg_alloc(sizeof *o);
+    o->cell = c;
+    o->fr = (dg_frame){ dg_fr_top, dg_rc_abandon, (void**)o };
+    dg_fr_top = &o->fr;
+}
+static void dg_arc_end(dg_rc* c) {
+    dg_rc_open* o = (dg_rc_open*)dg_fr_top->slots;
+    dg_fr_top = o->fr.prev;
+    dg_rc_open_free(o);
+    dg_rc_leave(c, true);
+}
+#else
+static void dg_arc_begin(dg_rc* c) { dg_rc_enter(c, true); }
+static void dg_arc_end(dg_rc* c) { dg_rc_leave(c, true); }
+#endif
 static inline void dg_rc_release_weak(dg_rc* c, bool atomic) {
     if ((atomic ? DG_ATOMIC_ADD(&c->weaks, -1) : --c->weaks) != 0) return;
 #ifdef DG_THREADS

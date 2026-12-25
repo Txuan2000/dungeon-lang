@@ -13,4 +13,19 @@ for i in range(100_000):
         assert str(e).startswith("panic: chia cho 0\n  tại "), e
     else:
         raise AssertionError("no panic")
+for i in range(2_000):
+    try:
+        m.crash_in_scope("s" * 40, 0)
+    except RuntimeError as e:
+        assert str(e).startswith("panic: chia cho 0\n  tại "), e
+    else:
+        raise AssertionError("no panic")
+for i in range(2_000):
+    try:
+        m.give_to_busy_cell("s" * 40, i % 2 == 0)
+    except RuntimeError as e:
+        assert "đang được cập nhật" in str(e), e
+    else:
+        raise AssertionError("no panic")
+assert m.crash_in_scope("s" * 40, 5) == 41 * 200 + 100 + 2
 print("growth", m._dg_live_allocs() - base)

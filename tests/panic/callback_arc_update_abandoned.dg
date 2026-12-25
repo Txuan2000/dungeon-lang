@@ -1,0 +1,31 @@
+# expect-panic: Arc bị bỏ dở: một lần `update` trước đó đã panic giữa chừng
+import c "stdlib.h"
+import std.thread
+
+fn wait_for_panic(cell: Arc[int]) -> int:
+    var n = 0
+    while true:
+        n = cell.get()
+    return n
+
+fn compare(a: ptr[u8], b: ptr[u8]) -> i32:
+    let cell = arc(0)
+    let outer = arc(1)
+    return thread.scope(fn(s):
+        s.spawn(fn(): wait_for_panic(cell))
+        outer.update(fn(o: inout int):
+            cell.update(fn(v: inout int):
+                v = 10 / v
+            )
+        )
+        return 0.to_i32()
+    )
+
+@safe
+fn sort(xs: inout list[i32]):
+    unsafe:
+        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, compare)
+
+fn main():
+    var xs: list[i32] = [5, 3]
+    sort(xs)

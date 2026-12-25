@@ -680,7 +680,7 @@ static void dg_cdrop_{fid}(dg_clo* c) {{ struct dg_cenv_{fid}* e = (struct dg_ce
                 } else {
                     (format!("{rc} r; "), "&r", "*out = r;".to_string())
                 };
-                format!("dg_scope s = {{0}}; dg_scope* sp = &s; void* argv[1] = {{ &sp }}; {decl}((void (*)(void**, void*, void**))l0_a{acc}code)(l0_a{acc}env, {retp}, argv); dg_scope_end(&s); {store}")
+                format!("dg_scope s; dg_scope_begin(&s); dg_scope* sp = &s; void* argv[1] = {{ &sp }}; {decl}((void (*)(void**, void*, void**))l0_a{acc}code)(l0_a{acc}env, {retp}, argv); dg_scope_end(&s); {store}")
             }
             WrapOp::TaskSpawn => "dg_loc_p = L; dg_task_spawn(l0_a, dg_poll_x);".to_string(),
             WrapOp::JobStart => "dg_loc_p = L; dg_job_start(l0_a, dg_run_job_x);".to_string(),

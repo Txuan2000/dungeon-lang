@@ -1655,6 +1655,12 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   đổi struct theo giá trị sang quy ước con trỏ của `dg-clif` (cùng `clif_target` với callback). `--release` và Linux vẫn qua C.
 - **Ngoài `unsafe:` có thể gây UB không?** Không có đường mới từ mã Dungeon: chỉ callback C (gọi trong `unsafe:`) và export mới tới được
   unwind. Drop hai lần bị chặn bằng quy tắc zero ở trên; bản cố ý bỏ lệnh zero làm `callback_ownership` hỏng ở mọi chế độ có giá trị chuyển đi.
+- **Trạng thái không phải local (25/12/2026).** Chỉ hai builtin giữ trạng thái trong lúc chạy mã người dùng, và cả hai tự đặt một `dg_frame`:
+  `thread.scope` (`dg_scope_begin`; bị bỏ dở thì đợi mọi thread rồi mới tới khung của hàm bao ngoài, nơi biến chúng mượn bị giải phóng) và
+  `Arc.update` (`dg_arc_begin`, chỉ sinh khi chương trình có callback C hoặc export; bị bỏ dở thì nhả khóa và đặt `busy`, lần dùng sau panic, như
+  mutex bị "poison" của Rust, vì giá trị có thể đang sửa dở). Khung của `update` ngoài cùng nằm trong thread-local, `update` lồng nhau mới cấp phát.
+  `Rc.update` bị bỏ dở giữ nguyên `busy`. Hệ quả: thread con chờ một tin mà thân scope chưa kịp gửi thì lời gọi treo, như `std::thread::scope` của Rust;
+  thread con đụng `Arc` bị bỏ dở thì panic trên thread đó, tức là kết thúc tiến trình.
 - Kiểm: `crates/dg/tests/callback_ownership.rs` (`--alloc-check`: số cấp phát còn sống sau panic trong callback, C = Cranelift, LLVM cùng số).
 
 ## Runtime tách riêng cho debug windows-x64 (23/12/2026)

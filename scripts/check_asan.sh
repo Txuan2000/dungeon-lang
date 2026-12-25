@@ -31,6 +31,18 @@ for f in tests/run/*.dg; do
     fi
     n=$((n + 1))
 done
+for f in tests/panic/*callback*.dg; do
+    [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
+    "$dg" emit-c "$f" >"$work/m.c" 2>/dev/null || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
+    gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
+        || { echo "FAIL compile $f"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
+    ASAN_OPTIONS=detect_leaks=0 timeout 120 "$work/p" >"$work/o" 2>"$work/e" </dev/null
+    rc=$?
+    if [ "$rc" != 101 ] || grep -qE 'Sanitizer|runtime error' "$work/e"; then
+        echo "FAIL exit $rc $f"; head -30 "$work/e"; fail=$((fail + 1))
+    fi
+    n=$((n + 1))
+done
 py=crates/dg/tests/fixtures/python
 if ! (cd "$py" && "$dg" emit-c) >"$work/g.c" 2>"$work/e"; then
     echo "FAIL emit $py"; tail -3 "$work/e"; fail=$((fail + 1))
