@@ -58,6 +58,8 @@ fn a_debugger_sees_dungeon_lines_and_variables() {
     }
 }
 
+const LINES_WITH_CODE_ON_EVERY_CPU: [u32; 5] = [11, 17, 18, 21, 23];
+
 const OPTIMIZED_SRC: &str = "struct Shape:
     width: int
     names: list[str]
@@ -158,7 +160,7 @@ fn an_optimized_program_keeps_lines_names_and_types() {
         .take_while(|l| l.is_empty() || l.starts_with(' '))
         .collect();
     let table = table.join("\n");
-    for line in [11, 12, 17, 18, 21, 23] {
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
         assert!(table.contains(&format!(" {line} 0000")), "{line}: {table}");
     }
 }
@@ -186,14 +188,14 @@ fn an_optimized_macos_program_keeps_lines_names_and_types() {
 
     let mut lldb = Command::new("lldb");
     lldb.args(["--batch", "--no-lldbinit"]);
-    for line in [11, 12, 17, 18, 21, 23] {
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
         let lookup = format!("image lookup --file steps.dg --line {line}");
         lldb.args(["-o", &lookup]);
     }
     let said = lldb.args(["-o", "image lookup --type Shape"]).arg(&exe);
     let said = said.stdin(std::process::Stdio::null()).output().unwrap();
     let said = String::from_utf8_lossy(&said.stdout);
-    for line in [11, 12, 17, 18, 21, 23] {
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
         assert!(
             said.contains(&format!("found in steps.dg:{line}")),
             "{line}: {said}"
@@ -228,7 +230,7 @@ fn an_optimized_linux_program_keeps_lines_names_and_types() {
     assert!(build.status.success(), "{errors}");
     assert!(!errors.contains("ghi chú"), "{errors}");
 
-    for line in [11, 12, 17, 18, 21, 23] {
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
         let said = gdb(&exe, &[&format!("info line steps.dg:{line}")]);
         assert!(said.contains("starts at address"), "{line}: {said}");
     }
