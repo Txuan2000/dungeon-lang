@@ -1827,11 +1827,17 @@ lấy giao (cận dưới lấy số nhỏ hơn); nhánh kết thúc bằng `ret
 - **List được theo dõi**: list local mà mọi bí danh `Ref(xs)` chỉ là đối số đầu của builtin, hoặc đối số của một `Call` mà kiểu của mọi đối
   số và kết quả không chứa được tham chiếu (bí danh hết hạn khi lời gọi trả về); và tham số `&list`. Builtin không nằm trong danh
   sách chỉ đọc, `Call` nhận `xs`, gán, move, `Drop`, `Await` và các điểm treo đều xóa độ dài. Với tham số `&list`, mọi lời gọi đều xóa.
+- **List ở sau field hay trong list khác** (`self.items[i]`, `g[i][j]`): độ dài gắn với một **đường dẫn** gồm biến gốc và các bước giải tham
+  chiếu, field, payload, phần tử `At(giá trị chỉ số)`. Dùng giá trị chứ không dùng tên biến, nên `g[i]` trước và sau `i += 1` là hai đường dẫn khác
+  nhau. `r = &g.items` chỉ ghi nhớ `r` trỏ tới đường dẫn nào. Luật xoá cố ý thô: ghi một giá trị không thể chứa list (số, `bool`,
+  `char`, `str`) thì giữ; còn lại, mọi `Call`, builtin lạ, ghi hay move một giá trị có thể chứa list đều xoá **tất cả** đường dẫn. Ngoại lệ: builtin
+  trên list local có bí danh theo dõi được chỉ xoá đường dẫn từ list đó. Biến bị closure bắt và biến tham chiếu từng bị `&r` không làm gốc.
+  Kiểm bằng chương trình ngẫu nhiên với một bản compiler tạm vẫn chạy mọi kiểm biên đã bỏ và báo nếu có cái nào sai.
 - **Vế trái** `xs[i] = f(..)`: không bỏ kiểm tra và không học gì khi vế phải có thể đổi list.
 - **Chi phí**: mỗi bảng tối đa 256 mục, quá thì quên hết, nên thời gian gần tuyến tính (có test với 2.000 và 16.000 câu lệnh).
 - **Ngoài `unsafe:` có thể gây UB không?** Không có thao tác mới cho người dùng; rủi ro duy nhất là chứng minh sai. Mỗi cách làm mất hiệu lực có
   test đếm `Index`/`IndexU` (`tests/facts.rs`, `tests/passes.rs`) và chương trình phải panic (`tests/panic/o1_*`).
-- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, list trong field (`self.items[i]`), list lồng (`g[i][j]` ở mức trong), `array`,
+- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, `array`,
   vòng đếm lùi, `match` trên giá trị sau tham chiếu.
 
 ## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)

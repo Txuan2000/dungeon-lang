@@ -46,6 +46,8 @@ struct State {
     vals: BTreeMap<LocalId, Val>,
     conds: BTreeMap<LocalId, Meaning>,
     lens: BTreeMap<LocalId, Val>,
+    path_lens: BTreeMap<Path, Val>,
+    points_to: BTreeMap<LocalId, Path>,
     differences_below: BTreeSet<(Base, Base, i128)>,
     lows: BTreeMap<usize, i128>,
     sums: BTreeMap<usize, (usize, i128)>,
@@ -54,12 +56,24 @@ struct State {
 
 type Base = Option<usize>;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Step {
+    Deref,
+    Field(usize),
+    Payload(usize, usize),
+    At(Val),
+}
+
+type Path = (LocalId, Vec<Step>);
+
 impl State {
     fn limit_size(&mut self) {
         let largest = [
             self.vals.len(),
             self.conds.len(),
             self.lens.len(),
+            self.path_lens.len(),
+            self.points_to.len(),
             self.differences_below.len(),
             self.lows.len(),
             self.sums.len(),
@@ -172,22 +186,40 @@ impl State {
         self.conds.remove(&x);
         self.lens.remove(&x);
         self.variants.remove(&x);
+        self.points_to.remove(&x);
+        self.forget_paths_from(x);
+    }
+
+    fn forget_paths_from(&mut self, x: LocalId) {
+        self.path_lens.retain(|path, _| path.0 != x);
+        self.points_to.retain(|_, path| path.0 != x);
+    }
+
+    fn forget_paths(&mut self) {
+        self.path_lens.clear();
+        self.points_to.clear();
     }
 }
 
-struct Shape {
+fn cannot_hold_a_list(t: &Ty) -> bool {
+    matches!(t, Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Str)
+}
+
+struct Shape<'a> {
+    types: &'a [TypeDef],
+    local_types: Vec<Ty>,
+    path_root: Vec<bool>,
     plain: Vec<bool>,
     integer: Vec<bool>,
     borrowed: Vec<bool>,
     alias_of: Vec<Option<LocalId>>,
     list: Vec<bool>,
     list_param: Vec<bool>,
-    scalar_elements: Vec<bool>,
     enum_value: Vec<bool>,
 }
 
-impl Shape {
-    fn new(f: &mut Func) -> Shape {
+impl<'a> Shape<'a> {
+    fn new(f: &mut Func, types: &'a [TypeDef]) -> Shape<'a> {
         let uses = usage(f);
         let plain = fuse::plain_locals(f);
         let n = f.locals.len();
@@ -216,16 +248,22 @@ impl Shape {
                     && !borrowed[x]
             })
             .collect();
-        let scalar_elements = f
-            .locals
-            .iter()
-            .map(|l| match &l.ty {
-                Ty::List(e) => e.is_copy(),
-                Ty::Ref(t) => matches!(&**t, Ty::List(e) if e.is_copy()),
-                _ => false,
-            })
-            .collect();
+        let mut path_root = vec![true; n];
+        for x in &f.captures {
+            path_root[*x] = false;
+        }
+        fuse::each_stmt(&f.body, &mut |s| {
+            if let Stmt::Assign(_, Rvalue::Ref(Place::Local(x)))
+            | Stmt::Eval(Rvalue::Ref(Place::Local(x))) = s
+            {
+                let can_be_redirected = matches!(f.locals[*x].ty, Ty::Ref(_));
+                path_root[*x] &= !can_be_redirected;
+            }
+        });
         Shape {
+            types,
+            local_types: f.locals.iter().map(|l| l.ty.clone()).collect(),
+            path_root,
             plain,
             integer: f
                 .locals
@@ -236,13 +274,45 @@ impl Shape {
             alias_of: aliases.owner,
             list,
             list_param,
-            scalar_elements,
             enum_value: f
                 .locals
                 .iter()
                 .map(|l| matches!(l.ty, Ty::Adt(_)))
                 .collect(),
         }
+    }
+
+    fn type_of(&self, p: &Place) -> Option<&Ty> {
+        Some(match p {
+            Place::Local(x) => &self.local_types[*x],
+            Place::Deref(q) => match self.type_of(q)? {
+                Ty::Ref(t) => t,
+                _ => return None,
+            },
+            Place::Field(q, i) => match self.definition(q)? {
+                TypeDefKind::Struct { fields, .. } => &fields.get(*i)?.1,
+                _ => return None,
+            },
+            Place::VariantField(q, variant, i) => match self.definition(q)? {
+                TypeDefKind::Enum { variants } => variants.get(*variant)?.1.get(*i)?,
+                _ => return None,
+            },
+            Place::Index(q, _) | Place::IndexU(q, _) => match self.type_of(q)? {
+                Ty::List(t) | Ty::Array(t, _) => t,
+                _ => return None,
+            },
+        })
+    }
+
+    fn definition(&self, p: &Place) -> Option<&TypeDefKind> {
+        match self.type_of(p)? {
+            Ty::Adt(t) => Some(&self.types.get(*t)?.kind),
+            _ => None,
+        }
+    }
+
+    fn leaves_every_list_alone(&self, written: &Place) -> bool {
+        self.type_of(written).is_some_and(cannot_hold_a_list)
     }
 
     fn list_place(&self, p: &Place) -> Option<LocalId> {
@@ -313,7 +383,7 @@ fn changes_only_its_target(rv: &Rvalue) -> bool {
 }
 
 struct Pass<'a> {
-    shape: Shape,
+    shape: Shape<'a>,
     never: &'a [bool],
     next: usize,
     folded_stmts: usize,
@@ -343,6 +413,79 @@ impl Pass<'_> {
         }
     }
 
+    fn path(&mut self, p: &Place, st: &mut State) -> Option<Path> {
+        match p {
+            Place::Local(x) => self.shape.path_root[*x].then(|| (*x, vec![])),
+            Place::Deref(q) => {
+                let Place::Local(x) = **q else {
+                    return None;
+                };
+                let is_reference = matches!(self.shape.local_types[x], Ty::Ref(_));
+                if !is_reference || !self.shape.path_root[x] {
+                    return None;
+                }
+                let target = st.points_to.get(&x).cloned();
+                Some(target.unwrap_or_else(|| (x, vec![Step::Deref])))
+            }
+            Place::Field(q, i) => self.path_step(q, Step::Field(*i), st),
+            Place::VariantField(q, variant, i) => {
+                self.path_step(q, Step::Payload(*variant, *i), st)
+            }
+            Place::Index(q, i) | Place::IndexU(q, i) => {
+                if !matches!(self.shape.type_of(q)?, Ty::List(_)) {
+                    return None;
+                }
+                let at = self.value(i, st)?;
+                self.path_step(q, Step::At(at), st)
+            }
+        }
+    }
+
+    fn path_step(&mut self, p: &Place, step: Step, st: &mut State) -> Option<Path> {
+        let (root, mut steps) = self.path(p, st)?;
+        steps.push(step);
+        Some((root, steps))
+    }
+
+    fn path_to_list(&mut self, p: &Place, st: &mut State) -> Option<Path> {
+        if !matches!(self.shape.type_of(p)?, Ty::List(_)) {
+            return None;
+        }
+        self.path(p, st)
+    }
+
+    fn length_at(&mut self, list: &Place, st: &mut State) -> Option<Val> {
+        if let Some(x) = self.shape.list_place(list) {
+            return Some(self.length(x, st));
+        }
+        let path = self.path_to_list(list, st)?;
+        if let Some(v) = st.path_lens.get(&path) {
+            return Some(*v);
+        }
+        let v = self.fresh();
+        st.assume_low(v, 0);
+        st.path_lens.insert(path, v);
+        Some(v)
+    }
+
+    fn known_length_at(&mut self, list: &Place, st: &mut State) -> Option<Val> {
+        if let Some(x) = self.shape.list_place(list) {
+            return st.lens.get(&x).copied();
+        }
+        let path = self.path_to_list(list, st)?;
+        st.path_lens.get(&path).copied()
+    }
+
+    fn measured_length(&mut self, o: &Operand, st: &mut State) -> Option<Val> {
+        if let Some(list) = self.shape.measured_list(o) {
+            return Some(self.length(list, st));
+        }
+        let Operand::Copy(reference @ Place::Local(_)) = o else {
+            return None;
+        };
+        self.length_at(&Place::Deref(Box::new(reference.clone())), st)
+    }
+
     fn length(&mut self, list: LocalId, st: &mut State) -> Val {
         if let Some(v) = st.lens.get(&list) {
             return *v;
@@ -366,12 +509,28 @@ impl Pass<'_> {
     fn forget_moved_lists(&self, s: &mut Stmt, st: &mut State) {
         let shape = &self.shape;
         walk_head(s, &mut |n| {
-            if let Node::Op(Operand::Copy(Place::Local(x))) = n {
+            let Node::Op(Operand::Copy(p)) = n else {
+                return;
+            };
+            if let Place::Local(x) = p {
                 if shape.list[*x] {
                     st.lens.remove(x);
                 }
             }
+            let copied = shape
+                .type_of(p)
+                .is_some_and(|t| t.is_copy() || cannot_hold_a_list(t));
+            if !copied {
+                self.forget_paths_through(p, st);
+            }
         });
+    }
+
+    fn forget_paths_through(&self, changed: &Place, st: &mut State) {
+        match changed {
+            Place::Local(x) if !self.shape.borrowed[*x] => st.forget_paths_from(*x),
+            _ => st.forget_paths(),
+        }
     }
 
     fn forget_effects_of_rvalue(&self, rv: &Rvalue, st: &mut State) {
@@ -392,8 +551,12 @@ impl Pass<'_> {
                 match own {
                     Some(list) => {
                         st.lens.remove(&list);
+                        st.forget_paths_from(list);
                     }
-                    None => self.forget_params(st),
+                    None => {
+                        self.forget_params(st);
+                        st.forget_paths();
+                    }
                 }
             }
             Rvalue::Ref(p) => {
@@ -411,13 +574,18 @@ impl Pass<'_> {
                 }
                 self.forget_borrowed_variants(st);
                 self.forget_params(st);
+                st.forget_paths();
             }
             _ => {}
         }
     }
 
     fn forget_effects_of_dest(&self, d: &Place, st: &mut State) {
+        let leaves_lists_alone = self.shape.leaves_every_list_alone(d);
         if let Place::Local(x) = d {
+            if !leaves_lists_alone {
+                self.forget_paths_through(d, st);
+            }
             st.forget_local(*x);
             return;
         }
@@ -427,14 +595,9 @@ impl Pass<'_> {
         if self.shape.list_place(d).is_some() {
             st.lens.remove(&x);
         }
-        let stores_scalar_element = match d {
-            Place::Index(list, _) | Place::IndexU(list, _) => {
-                self.shape.list_place(list).is_some() && self.shape.scalar_elements[x]
-            }
-            _ => false,
-        };
-        if !stores_scalar_element {
+        if !leaves_lists_alone {
             self.forget_params(st);
+            st.forget_paths();
         }
     }
 
@@ -555,6 +718,8 @@ impl Pass<'_> {
         }
         out.conds = same_entries(&a.conds, &b.conds);
         out.lens = same_entries(&a.lens, &b.lens);
+        out.path_lens = same_entries(&a.path_lens, &b.path_lens);
+        out.points_to = same_entries(&a.points_to, &b.points_to);
         out.variants = same_entries(&a.variants, &b.variants);
         Some(out)
     }
@@ -563,10 +728,7 @@ impl Pass<'_> {
         let Place::Index(list, index) = p else {
             return;
         };
-        let Some(x) = self.shape.list_place(list) else {
-            return;
-        };
-        let (Some(i), Some(len)) = (self.value(index, st), st.lens.get(&x).copied()) else {
+        let (Some(i), Some(len)) = (self.value(index, st), self.known_length_at(list, st)) else {
             return;
         };
         if st.is_nonneg(i) && st.is_less(i, len) {
@@ -590,13 +752,12 @@ impl Pass<'_> {
                     let (Place::Index(list, index) | Place::IndexU(list, index)) = q else {
                         return;
                     };
-                    let Some(x) = self.shape.list_place(list) else {
-                        return;
-                    };
                     let Some(i) = self.value(index, st) else {
                         return;
                     };
-                    let len = self.length(x, st);
+                    let Some(len) = self.length_at(list, st) else {
+                        return;
+                    };
                     st.assume_low(i, 0);
                     st.assume_less(i, len);
                 });
@@ -622,10 +783,9 @@ impl Pass<'_> {
             Rvalue::Variant(_, tag, _) => learned.variant = Some(*tag),
             Rvalue::List(_, items) => learned.len = Some(Val::Int(items.len() as i128)),
             Rvalue::Builtin(Builtin::ListLen, args, _) => {
-                if let Some(list) = self.shape.measured_list(&args[0]) {
-                    learned.val = Some(self.length(list, st));
-                }
+                learned.val = self.measured_length(&args[0], st);
             }
+            Rvalue::Ref(p) => learned.target = self.target_of(x, p, st),
             Rvalue::Bin(op, a, b) => {
                 if let (Some(a), Some(b)) = (self.value(a, st), self.value(b, st)) {
                     match op {
@@ -687,23 +847,34 @@ impl Pass<'_> {
     }
 
     fn name_values_read(&mut self, b: &mut [Stmt], st: &mut State) {
+        let before_the_branch = st.points_to.clone();
         for s in b {
-            let Stmt::Assign(Place::Local(_), rv) = s else {
+            let Stmt::Assign(Place::Local(x), rv) = s else {
                 continue;
             };
+            st.points_to.remove(x);
+            if let Rvalue::Ref(p) = rv {
+                if let Some(path) = self.target_of(*x, p, st) {
+                    st.points_to.insert(*x, path);
+                }
+            }
             walk_rv(rv, &mut |n| {
                 if let Node::Op(o) = n {
                     self.value(o, st);
                 }
             });
-            let measured = match rv {
-                Rvalue::Builtin(Builtin::ListLen, args, _) => self.shape.measured_list(&args[0]),
-                _ => None,
-            };
-            if let Some(list) = measured {
-                self.length(list, st);
+            if let Rvalue::Builtin(Builtin::ListLen, args, _) = rv {
+                self.measured_length(&args[0], st);
             }
         }
+        st.points_to = before_the_branch;
+    }
+
+    fn target_of(&mut self, reference: LocalId, p: &Place, st: &mut State) -> Option<Path> {
+        if !self.shape.path_root[reference] {
+            return None;
+        }
+        self.path(p, st).filter(|path| path.0 != reference)
     }
 
     fn straight(&mut self, s: &mut Stmt, st: &mut State) {
@@ -821,6 +992,7 @@ struct Learned {
     cond: Option<Meaning>,
     len: Option<Val>,
     variant: Option<u32>,
+    target: Option<Path>,
 }
 
 impl Learned {
@@ -836,6 +1008,9 @@ impl Learned {
         }
         if let Some(tag) = self.variant {
             st.variants.insert(x, tag);
+        }
+        if let Some(path) = self.target {
+            st.points_to.insert(x, path);
         }
     }
 }
@@ -853,13 +1028,13 @@ fn combine(first: Option<Meaning>, second: Option<Meaning>, lazy_and: bool) -> M
     both
 }
 
-fn same_entries<T: Clone + PartialEq>(
-    a: &BTreeMap<LocalId, T>,
-    b: &BTreeMap<LocalId, T>,
-) -> BTreeMap<LocalId, T> {
+fn same_entries<K: Clone + Ord, T: Clone + PartialEq>(
+    a: &BTreeMap<K, T>,
+    b: &BTreeMap<K, T>,
+) -> BTreeMap<K, T> {
     a.iter()
         .filter(|(x, v)| b.get(x) == Some(v))
-        .map(|(x, v)| (*x, v.clone()))
+        .map(|(x, v)| (x.clone(), v.clone()))
         .collect()
 }
 
@@ -942,8 +1117,8 @@ fn walk_head(s: &mut Stmt, f: &mut dyn FnMut(Node)) {
     }
 }
 
-pub(crate) fn run(f: &mut Func, never: &[bool], st: &mut Stats) -> bool {
-    let shape = Shape::new(f);
+pub(crate) fn run(f: &mut Func, types: &[TypeDef], never: &[bool], st: &mut Stats) -> bool {
+    let shape = Shape::new(f, types);
     let mut pass = Pass {
         shape,
         never,

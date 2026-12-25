@@ -1,0 +1,12 @@
+# expect-panic: chỉ số ngoài phạm vi
+struct Grid:
+    rows: list[list[int]]
+
+fn sum(g: Grid, i: int, k: int) -> int:
+    var s = 0
+    for j in range(g.rows[i].len()):
+        s += g.rows[k][j]
+    return s
+
+fn main():
+    print(sum(Grid(rows=[[1, 2, 3], [4]]), 0, 1))

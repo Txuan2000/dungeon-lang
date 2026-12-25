@@ -1,0 +1,10 @@
+# expect-panic: chỉ số ngoài phạm vi
+fn main():
+    var rows = [[1, 2, 3], [4]]
+    var s = 0
+    for i in range(rows.len()):
+        for j in range(rows[i].len()):
+            if j == 1:
+                rows.insert(0, [9])
+            s += rows[i][j]
+    print(s)

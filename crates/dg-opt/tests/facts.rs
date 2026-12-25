@@ -384,3 +384,88 @@ fn match_on_a_known_variant_is_folded() {
         1
     );
 }
+
+fn checks_on_a_shelf(body: &str) -> (usize, usize) {
+    let body: String = body.lines().map(|l| format!("    {l}\n")).collect();
+    checks(&format!(
+        "struct Shelf:\n    items: list[int]\n    rows: list[list[int]]\n    n: int\n    name: str\n\nfn empty() -> Shelf:\n    return Shelf(items=[], rows=[], n=0, name=\"\")\n\nfn cut(b: inout Shelf):\n    b.items.pop()\n\nfn grow(xs: inout list[int]):\n    xs.pop()\n\nfn number() -> int:\n    return 1\n\nfn f(b: inout Shelf, other: inout Shelf, i: int, j: int) -> int:\n    var s = 0\n{body}    return s\n\nfn main():\n    print(1)\n"
+    ))
+}
+
+#[test]
+fn a_list_inside_a_struct_is_measured_like_any_other() {
+    for body in [
+        "for k in range(b.items.len()):\n    s += b.items[k]",
+        "for k in range(b.items.len()):\n    b.items[k] = s",
+        "for k in range(b.items.len()):\n    b.n = k\n    b.name = \"x\"\n    s += b.items[k]",
+        "if i >= 0 and i < b.items.len():\n    s += b.items[i]",
+    ] {
+        assert_eq!(checks_on_a_shelf(body), (0, 1), "{body}");
+    }
+    let nested = "for k in range(b.rows.len()):\n    for m in range(b.rows[k].len()):\n        s += b.rows[k][m]";
+    assert_eq!(checks_on_a_shelf(nested), (0, 3));
+    assert_eq!(
+        checks_on_a_shelf("s += b.rows[i][j]\ns += b.rows[i][j]"),
+        (1, 2)
+    );
+    assert_eq!(
+        checks_on_a_shelf(
+            "s += b.items[i]\ns += other.items[i]\ns += b.rows[i][j]\ns += b.rows[j][i]"
+        ),
+        (4, 0),
+        "different lists have different lengths"
+    );
+}
+
+#[test]
+fn a_list_inside_a_struct_that_may_have_changed_stays_checked() {
+    for change in [
+        "b.items.pop()",
+        "b.items.push(1)",
+        "b.items.clear()",
+        "b.items = [1]",
+        "b.items = other.items",
+        "b = empty()",
+        "b = other",
+        "cut(b)",
+        "cut(other)",
+        "grow(b.items)",
+        "s += number()",
+        "other = empty()",
+        "other.items.pop()",
+    ] {
+        let twice = format!("s += b.items[i]\n{change}\ns += b.items[i]");
+        assert_eq!(checks_on_a_shelf(&twice), (2, 0), "{change}");
+        let on_one_path = format!("s += b.items[i]\nif s > 2:\n    {change}\ns += b.items[i]");
+        assert_eq!(checks_on_a_shelf(&on_one_path), (2, 0), "{change}");
+        let in_a_loop =
+            format!("s += b.items[i]\nfor k in range(2):\n    s += b.items[i]\n    {change}");
+        assert_eq!(checks_on_a_shelf(&in_a_loop), (2, 0), "{change}");
+    }
+}
+
+#[test]
+fn an_inner_list_that_may_have_moved_stays_checked() {
+    for change in [
+        "b.rows.remove(0)",
+        "b.rows.insert(0, [1])",
+        "b.rows[0] = []",
+        "b.rows[i].pop()",
+        "b.rows = [[1]]",
+        "other.rows[j] = [1]",
+    ] {
+        let body = format!("if i >= 0 and i < b.rows.len() and j >= 0 and j < b.rows[i].len():\n    {change}\n    s += b.rows[i][j]");
+        let (_, unchecked) = checks_on_a_shelf(&body);
+        let only_the_guards_own_accesses = 1;
+        let row_count_survives = usize::from(change.contains("rows[i].pop"));
+        assert!(
+            unchecked <= only_the_guards_own_accesses + row_count_survives,
+            "{change}: {unchecked}"
+        );
+    }
+    assert_checks(
+        "var g = [[1, 2], [3]]\nif i < 2 and i >= 0 and s < g[i].len() and s >= 0:\n    g = [[], []]\n    s += g[i][s]",
+        1,
+        2,
+    );
+}
