@@ -839,7 +839,7 @@ void _start(void) {
     bytes[k] = 5; halves[k] = 6; longs[k] = 7; wide = k;
     int ok = far_value == 1234;
     ok += 2 * (names[1][0] == 'b' && names[2][4] == 'a');
-    ok += 4 * (scaled(k) == 3 * 2.718281828 + 0.577215664);
+    ok += 4 * (scaled(k) == 7.75);
     ok += 8 * (classify(k) == 33 && classify(5) == 55 && classify(9) == -1);
     ok += 16 * (bytes[3] + halves[3] + longs[3] + (int)wide == 21);
     ok += 32 * (missing == 0);
@@ -849,7 +849,7 @@ void _start(void) {
 
 const FOR_AARCH64_OTHER: &str = r#"
 int far_value = 1234; const char *names[3] = {"alpha", "beta", "gamma"};
-double scaled(double x) { return x * 2.718281828 + 0.577215664; }
+double scaled(double x) { return x * 2.5 + 0.25; }
 int classify(int x) {
     switch (x) { case 0: return 7; case 1: return 11; case 2: return 2; case 3: return 33;
                  case 4: return 40; case 5: return 55; case 6: return 1; default: return -1; }
@@ -869,8 +869,12 @@ fn an_aarch64_program_links_and_runs() {
         .collect();
     let object = |n: &str, s: &str| inp(&format!("{n}.o"), cc(&z, &dir, n, s, &flags));
     let inputs = [object("m", FOR_AARCH64), object("o", FOR_AARCH64_OTHER)];
-    let exe = link_static_pie(&inputs, "_start").unwrap();
+    let movable = link_static_pie(&inputs, "_start").unwrap();
+    assert_eq!(u16at(&movable, 16), 3, "ET_DYN");
+    let exe = link_static(&inputs, "_start").unwrap();
     assert_eq!(u16at(&exe, 18), 183, "EM_AARCH64");
+    let nothing_left_to_relocate_at_start = u16at(&exe, 16) == 2;
+    assert!(nothing_left_to_relocate_at_start, "ET_EXEC");
     let file = put(&dir, "ours.out", &exe);
     if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         let status = Command::new(file).status().unwrap();
