@@ -193,6 +193,7 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
+**Đã publish `0.1.1` lên npm (26/12/2026)**, commit `6052c48`: trên Windows, cài từ npm, `install.ps1`, `install.sh` và `dg self-update` (từ một bản `dg` build từ mã nguồn trước đó) đều chạy đúng; bản Linux được GitHub chạy thử trước khi đóng gói, gói npm Linux chưa cài thử.
 **Đã publish `0.1.0-alpha.3` lên npm (24/12/2026)**, commit `8599f46`: cài thử từ npm trên Windows chạy đúng (debug + release); gói Linux chưa cài thử.
 **Đã publish `0.1.0-alpha.2` lên npm (07/12/2026)** (giai đoạn 5 + MVP giai đoạn 6, commit `c899f2c`): cài thử từ npm trên Windows chạy đúng (debug + release LLVM, chữ ký hợp lệ); gói Linux chỉ thử `--version` + hello trong WSL. Gói nền tảng (~6 MB) mất ~5 phút mới hiện trên registry sau gói chính.
 
