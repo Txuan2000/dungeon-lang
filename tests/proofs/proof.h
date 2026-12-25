@@ -5,7 +5,11 @@
 #define ASSUME(c) __CPROVER_assume(c)
 #define PROVE(c, what) __CPROVER_assert(c, what)
 
-_Noreturn void abort(void) { ASSUME(0); while (1) {} }
+#ifndef PANIC_IS_FINE
+#define PANIC_IS_FINE 1
+#endif
+
+_Noreturn void abort(void) { PROVE(PANIC_IS_FINE, "no panic"); ASSUME(0); while (1) {} }
 _Noreturn void exit(int code) { (void)code; abort(); }
 _Noreturn static void dg_panic_at(const char* at, const char* text, int64_t n) { (void)at; (void)text; (void)n; abort(); }
 _Noreturn static void dg_panic_cstr_at(const char* at, const char* text) { (void)at; (void)text; abort(); }

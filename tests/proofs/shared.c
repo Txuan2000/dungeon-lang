@@ -1,3 +1,4 @@
+#define PANIC_IS_FINE 0
 static void peer_may_run(void);
 #define __atomic_add_fetch(...) (peer_may_run(), __atomic_add_fetch(__VA_ARGS__))
 #define __atomic_compare_exchange_n(...) (peer_may_run(), __atomic_compare_exchange_n(__VA_ARGS__))

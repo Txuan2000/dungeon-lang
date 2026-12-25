@@ -1,3 +1,4 @@
+#define PANIC_IS_FINE 0
 #define DG_ALLOC_CHECK 1
 #include "proof.h"
 #include "locks.h"
@@ -16,7 +17,7 @@ int nanosleep(const struct timespec* wait, struct timespec* left) {
     return 0;
 }
 int fprintf(FILE* to, const char* format, ...) { (void)to; (void)format; return 0; }
-static void another_thread_acts(void) { ASSUME(0); }
+static void another_thread_acts(void) { PROVE(0, "nobody waits for a thread"); }
 
 enum { TIMERS = 6 };
 static dg_chan timed[TIMERS];

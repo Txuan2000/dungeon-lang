@@ -1794,7 +1794,7 @@ thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không c
 `scripts/check_proofs.sh <dg>` (job CI `proofs`) dùng CBMC 6.11.0 trên đúng `dg_rt.h` và đúng mã C mà `dg emit-c` sinh từ
 `tests/proofs/containers.dg`. Mỗi hàm `proof_*` nhận dữ liệu **bất kỳ** trong giới hạn; CBMC duyệt mọi trường hợp và báo lỗi nếu có đọc/ghi
 ngoài biên, dùng sau khi giải phóng, giải phóng hai lần, rò bộ nhớ, tràn số có dấu, dịch bit sai, chia cho 0, hoặc sai điều `PROVE`.
-Panic được coi là đường dừng hợp lệ.
+Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks.c` và `net.c`: ở đó mọi panic (kể cả "bế tắc") là lỗi.
 
 | Phần | Giới hạn của chứng minh |
 |---|---|
@@ -1827,11 +1827,11 @@ Phần của hệ điều hành được thay thế, và điều mỗi phần th
 | Hàm | Giả định |
 |---|---|
 | `pthread_mutex_*` | một thread; **đòi** không khoá hai lần, chỉ mở khoá đang giữ, không huỷ khoá đang giữ |
-| `pthread_cond_wait` | thread kia gửi một giá trị hoặc bỏ `Sender` cuối; trong chứng minh task và mạng thì không bao giờ được đánh thức |
+| `pthread_cond_wait` | thread kia gửi một giá trị hoặc bỏ `Sender` cuối; trong chứng minh task và mạng thì **đòi** không ai phải chờ thread |
 | `clock_gettime`, `nanosleep` | đồng hồ chỉ tăng, ngủ đúng bằng thời gian yêu cầu |
 | `send` | gửi từ 0 tới đủ số byte, hoặc báo chưa sẵn sàng; **đòi** vùng nhớ đọc được |
 | `epoll_ctl`, `close` | thành công hoặc thất bại tuỳ ý; đếm số lần đóng |
-| `malloc` | luôn thành công (hết bộ nhớ là panic, một đường dừng hợp lệ, nên không xét) |
+| `malloc` | luôn thành công (hết bộ nhớ là panic, nên không xét) |
 | `strlen`, `memchr`, `fprintf` | bản tương đương ngắn cho CBMC; `fprintf` không in |
 
 Hàm hệ điều hành nào không có trong bảng mà đường chạy chạm tới thì CBMC báo lỗi (`no body for callee`).

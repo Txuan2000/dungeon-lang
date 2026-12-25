@@ -1,3 +1,4 @@
+#define PANIC_IS_FINE 0
 #define DG_ALLOC_CHECK 1
 #include "proof.h"
 #include "locks.h"
@@ -5,7 +6,7 @@
 static int closed;
 int close(int fd) { (void)fd; closed++; return 0; }
 int epoll_ctl(int set, int op, int fd, struct epoll_event* e) { (void)set; (void)op; (void)fd; (void)e; return any_bool() ? 0 : -1; }
-static void another_thread_acts(void) { ASSUME(0); }
+static void another_thread_acts(void) { PROVE(0, "nobody waits for a thread"); }
 
 size_t strlen(const char* text) { return __CPROVER_OBJECT_SIZE(text) - 1; }
 void* memchr(const void* bytes, int wanted, size_t n) {
