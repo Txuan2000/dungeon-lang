@@ -9,6 +9,7 @@ _Noreturn void abort(void) { ASSUME(0); while (1) {} }
 _Noreturn void exit(int code) { (void)code; abort(); }
 _Noreturn static void dg_panic_at(const char* at, const char* text, int64_t n) { (void)at; (void)text; (void)n; abort(); }
 _Noreturn static void dg_panic_cstr_at(const char* at, const char* text) { (void)at; (void)text; abort(); }
+_Noreturn static void dg_panic_cstr(const char* text) { (void)text; abort(); }
 _Noreturn static void dg_panic_index(int64_t i, int64_t n, const char* at) { (void)i; (void)n; (void)at; abort(); }
 _Noreturn static void dg_panic_boundary(int64_t i, const char* at) { (void)i; (void)at; abort(); }
 
