@@ -121,7 +121,7 @@ enum V {
 #[derive(Clone, Copy, Debug)]
 pub struct Target {
     pub triple: &'static str,
-    pub callers_widen_small_integers: bool,
+    pub callers_widen_integers_below: u32,
     pub debug_format: DebugFormat,
 }
 
@@ -241,14 +241,18 @@ impl Cg<'_> {
     }
 
     fn widening(&self, fid: FuncId, t: &Ty) -> &'static str {
-        if !self.cbs[fid] || !self.target.callers_widen_small_integers {
-            return "";
-        }
-        match t {
-            Ty::Bool => " zeroext",
-            Ty::Int(k) if k.bits() < 32 && k.signed() => " signext",
-            Ty::Int(k) if k.bits() < 32 => " zeroext",
-            _ => "",
+        let (bits, signed) = match t {
+            Ty::Bool => (8, false),
+            Ty::Char => (32, false),
+            Ty::Int(k) => (k.bits(), k.signed()),
+            _ => return "",
+        };
+        if !self.cbs[fid] || bits >= self.target.callers_widen_integers_below {
+            ""
+        } else if signed || bits == 32 {
+            " signext"
+        } else {
+            " zeroext"
         }
     }
 

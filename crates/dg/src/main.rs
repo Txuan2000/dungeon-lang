@@ -987,20 +987,21 @@ fn try_clif_python(
 }
 
 fn llvm_target(target: &Target) -> Option<dg_llvm::Target> {
-    let (triple, callers_widen_small_integers) = match target.name {
-        "windows-x64" => ("x86_64-unknown-windows-gnu", false),
-        "windows-arm64" => ("aarch64-unknown-windows-gnu", false),
-        "linux-x64" => ("x86_64-unknown-linux-musl", true),
-        "linux-x64-gnu" => ("x86_64-unknown-linux-gnu", true),
-        "linux-arm64" => ("aarch64-unknown-linux-musl", false),
-        "linux-arm64-gnu" => ("aarch64-unknown-linux-gnu", false),
-        "macos-x64" => ("x86_64-apple-macosx", true),
-        "macos-arm64" => ("arm64-apple-macosx", true),
+    let (triple, callers_widen_integers_below) = match target.name {
+        "windows-x64" => ("x86_64-unknown-windows-gnu", 0),
+        "windows-arm64" => ("aarch64-unknown-windows-gnu", 0),
+        "linux-x64" => ("x86_64-unknown-linux-musl", 32),
+        "linux-x64-gnu" => ("x86_64-unknown-linux-gnu", 32),
+        "linux-arm64" => ("aarch64-unknown-linux-musl", 0),
+        "linux-arm64-gnu" => ("aarch64-unknown-linux-gnu", 0),
+        "linux-riscv64" => ("riscv64-unknown-linux-musl", 64),
+        "macos-x64" => ("x86_64-apple-macosx", 32),
+        "macos-arm64" => ("arm64-apple-macosx", 32),
         _ => return None,
     };
     Some(dg_llvm::Target {
         triple,
-        callers_widen_small_integers,
+        callers_widen_integers_below,
         debug_format: if target.os == "windows" {
             dg_llvm::DebugFormat::CodeView
         } else {

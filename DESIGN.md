@@ -1652,7 +1652,7 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 
 Mục tiêu: build `--release` nhanh bằng LLVM mà không dựng LLVM riêng. Crate `dg-llvm`
 (`compile(&Program, Target) -> Compiled { ir, wraps }`), mặc định của `--release` trên Windows, Linux và macOS, cả x64
-lẫn arm64. `linux-riscv64`, `wasm32` và `--backend c` giữ đường C.
+lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đường C.
 
 - **Cùng khuôn với Cranelift**: lấy IR đã tối ưu + hạ async, sinh LLVM IR dạng chữ cho *thân hàm người dùng*;
   mọi thứ phức tạp (chuỗi, list, dict, kênh, async runtime, closure drop/clone, format, panic) ở *đơn vị
@@ -1676,8 +1676,8 @@ lẫn arm64. `linux-riscv64`, `wasm32` và `--backend c` giữ đường C.
 - **Toolchain** (`toolchain::link_llvm`): helper biên dịch ra bitcode (`-emit-llvm`; `-flto` không dùng được cho macOS), rồi gộp
   vào module của người dùng trước khi tối ưu (xem "Link release" bên dưới), nên wrapper được inline như một translation unit của
   đường C. Không gộp thì dictcount chậm hơn C ~30% (mỗi wrapper là một lời gọi, struct list thoát địa chỉ nên không vào thanh ghi).
-- **Số nguyên hẹp qua callback C** (`Target::callers_widen_small_integers`): System V x64 và macOS đòi bên gọi mở rộng `bool`,
-  8 và 16 bit lên 32 bit; Windows và AAPCS64 thì không. Chỉ hàm được truyền cho C mang `signext`/`zeroext`, vì mọi wrapper khác nhận
+- **Số nguyên hẹp qua callback C** (`Target::callers_widen_integers_below`): System V x64 và macOS đòi bên gọi mở rộng `bool`,
+  8 và 16 bit lên 32 bit; Windows và AAPCS64 thì không; RISC-V đòi mở rộng mọi số dưới 64 bit, và số 32 bit luôn mở rộng theo dấu kể cả `u32`. Chỉ hàm được truyền cho C mang `signext`/`zeroext`, vì mọi wrapper khác nhận
   giá trị qua con trỏ. Ghi sai thuộc tính này là đọc bit rác, nên `tests/ffi/04_cases` gọi một callback `i8/u16/bool` từ giá trị rộng
   hơn, ở cả debug và release trên mọi máy CI.
 - **Kiểm tra**: `crates/dg/tests/llvm_diff.rs` chạy `tests/run` + `tests/panic` bằng `--release --backend c`
