@@ -335,18 +335,18 @@ fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Resu
 
 /// `~/.dg/cache/src/<sha256>`: extracted c-dep sources (may not exist yet).
 pub fn src_cache_dir(sha256: &str) -> Result<PathBuf, String> {
-    Ok(dg_home()?.join("cache").join("src").join(sha256))
+    Ok(cache_root()?.join("src").join(sha256))
 }
 
 /// `~/.dg/cache/pkg/<sha256>`: extracted Dungeon package (may not exist yet).
 pub fn pkg_cache_dir(sha256: &str) -> Result<PathBuf, String> {
-    Ok(dg_home()?.join("cache").join("pkg").join(sha256))
+    Ok(cache_root()?.join("pkg").join(sha256))
 }
 
 /// Downloads a c-dep archive, checks it against `expected` BEFORE extracting (S10), and
 /// extracts it (single top-level dir stripped). Returns (source dir, actual sha256).
 pub fn fetch_source(url: &str, expected: Option<&str>) -> Result<(PathBuf, String), String> {
-    let root = dg_home()?.join("cache").join("src");
+    let root = cache_root()?.join("src");
     fetch_archive(&root, url, expected, true, None)
 }
 
@@ -359,9 +359,7 @@ pub fn keep_files(name: &str, files: &[(&str, &str)]) -> Result<(PathBuf, String
         h.update([0]);
     }
     let id = hex(&h.finalize());
-    let dir = dg_home()?
-        .join("cache")
-        .join(format!("{name}-{}", &id[..16]));
+    let dir = cache_root()?.join(format!("{name}-{}", &id[..16]));
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
     for (file, text) in files {
         let path = dir.join(file);
@@ -375,7 +373,7 @@ pub fn keep_files(name: &str, files: &[(&str, &str)]) -> Result<(PathBuf, String
 /// Same for a Dungeon package, into `~/.dg/cache/pkg/<sha256>`; the tree is sealed (hash marker +
 /// read-only) before it appears in the cache.
 pub fn fetch_package(url: &str, expected: Option<&str>) -> Result<(PathBuf, String), String> {
-    let root = dg_home()?.join("cache").join("pkg");
+    let root = cache_root()?.join("pkg");
     fetch_archive(
         &root,
         url,
@@ -417,7 +415,13 @@ pub fn http_get_text(url: &str) -> Result<Option<String>, String> {
 
 /// `~/.dg/cache/<sub>` (registry advisories for `dg audit --offline`); not created here.
 pub fn cache_dir(sub: &str) -> Result<PathBuf, String> {
-    Ok(dg_home()?.join("cache").join(sub))
+    Ok(cache_root()?.join(sub))
+}
+
+pub fn cache_root() -> Result<PathBuf, String> {
+    let root = dg_home()?.join("cache");
+    crate::cache::hold(&root);
+    Ok(root)
 }
 
 type Seal = fn(&Path) -> Result<(), String>;
@@ -608,7 +612,7 @@ pub fn build_objects(
 }
 
 pub fn object_dir() -> Result<PathBuf, String> {
-    let dir = dg_home()?.join("cache").join("obj");
+    let dir = cache_root()?.join("obj");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -696,7 +700,7 @@ pub fn translate_c(
     }
     h.update(content_key);
     let key = hex(&h.finalize());
-    let cache = dg_home()?.join("cache");
+    let cache = cache_root()?;
     let dir = cache.join("cbind").join(&key[..32]);
     let out_file = dir.join("out.zig");
     if let Ok(s) = fs::read_to_string(&out_file) {
@@ -752,7 +756,7 @@ pub fn translate_c(
 }
 
 fn zig_command(zig: &Path) -> Result<Command, String> {
-    let cache = dg_home()?.join("cache").join("zig");
+    let cache = cache_root()?.join("zig");
     let tmp = cache.join("tmp");
     fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
     let mut cmd = Command::new(zig);
@@ -872,7 +876,7 @@ fn link_c(
     }
     h.update(c_src);
     let key = hex(&h.finalize());
-    let cache_dir = dg_home()?.join("cache").join("build").join(&key[..32]);
+    let cache_dir = cache_root()?.join("build").join(&key[..32]);
     fs::create_dir_all(&cache_dir)
         .map_err(|e| format!("không tạo được {}: {e}", cache_dir.display()))?;
     // The first build of this input works in the cache dir (zig's cache stays warm); a concurrent build of the
@@ -1107,7 +1111,7 @@ pub fn link_clif(
     objects: &[PathBuf],
 ) -> Result<(), String> {
     let zig = ensure_zig()?;
-    let dir = dg_home()?.join("cache").join("clif");
+    let dir = cache_root()?.join("clif");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
     let run = |mut cmd: Command, what: &str| -> Result<(), String> {
         let out = cmd
@@ -1199,10 +1203,7 @@ pub fn link_clif(
         h.update([1]);
     }
     let lk = hex(&h.finalize())[..32].to_string();
-    let ldir = dg_home()?
-        .join("cache")
-        .join("build")
-        .join(format!("clif-{lk}"));
+    let ldir = cache_root()?.join("build").join(format!("clif-{lk}"));
     fs::create_dir_all(&ldir).map_err(|e| format!("không tạo được {}: {e}", ldir.display()))?;
     let wd = WorkDir::new(&ldir)?;
     fs::write(wd.dir.join("user.o"), user_obj)
@@ -1248,7 +1249,7 @@ pub fn link_llvm(
     objects: &[PathBuf],
 ) -> Result<(), String> {
     let zig = ensure_zig()?;
-    let dir = dg_home()?.join("cache").join("llvm");
+    let dir = cache_root()?.join("llvm");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
     let run = |mut cmd: Command, what: &str| -> Result<(), String> {
         let out = cmd
@@ -1447,7 +1448,7 @@ impl Drop for WorkDir {
 /// libzigc.a / libcompiler_rt.a it links.
 fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
     const FILES: [&str; 4] = ["rcrt1.o", "libc.a", "libzigc.a", "libcompiler_rt.a"];
-    let clif = dg_home()?.join("cache").join("clif");
+    let clif = cache_root()?.join("clif");
     let dir = clif.join(format!("libc-pie-{ZIG_VERSION}-x86_64-linux-musl"));
     if FILES.iter().all(|f| dir.join(f).exists()) {
         return Ok(dir);
@@ -1563,7 +1564,7 @@ fn needs_libdl(target: &Target, c_src: &str) -> bool {
 /// inputs. Files are stored as `NN-<name>` in link order; the user objects go after the leading
 /// run of objects (crt2.exe.o...), exactly where lld had the program's own object.
 fn win_crt_dir(zig: &Path, net: bool) -> Result<PathBuf, String> {
-    let clif = dg_home()?.join("cache").join("clif");
+    let clif = cache_root()?.join("clif");
     let dir = clif.join(format!(
         "crtw-{ZIG_VERSION}-{}",
         if net { "net" } else { "plain" }
@@ -1745,7 +1746,7 @@ fn hardening(target: &Target, link: bool) -> &'static [&'static str] {
 
 /// Scratch dir of a build script (its generated sources and executable), keyed by `key`.
 pub fn script_dir(key: &str) -> Result<PathBuf, String> {
-    let dir = dg_home()?.join("cache").join("script").join(&key[..32]);
+    let dir = cache_root()?.join("script").join(&key[..32]);
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
     Ok(dir)
 }

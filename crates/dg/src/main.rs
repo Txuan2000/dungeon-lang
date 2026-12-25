@@ -3,6 +3,7 @@
 #![deny(unsafe_code)] // only `toolchain.rs` (Win32 job objects / handles) may opt out
 
 mod add;
+mod cache;
 mod cdeps;
 mod doc;
 mod lsp;
@@ -513,7 +514,10 @@ fn main() -> ExitCode {
         .stack_size(COMPILER_STACK)
         .spawn(run_command);
     match worker.map(|w| w.join()) {
-        Ok(Ok(code)) => code,
+        Ok(Ok(code)) => {
+            cache::tidy_after_use();
+            code
+        }
         Ok(Err(panic)) => std::panic::resume_unwind(panic),
         Err(e) => fail(format!("không tạo được luồng biên dịch: {e}")),
     }
@@ -771,6 +775,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             eprintln!("đã build: {}", out.display());
             return Ok(ExitCode::SUCCESS);
         }
+        cache::release();
         let code = toolchain::run_node(&exec_path(&orig, &out)?, &o.rest)?;
         return Ok(ExitCode::from(
             if code < 0 { 101 } else { code.min(255) } as u8
@@ -834,6 +839,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         eprintln!("đã build: {}", out.display());
         return Ok(ExitCode::SUCCESS);
     }
+    cache::release();
     let code = toolchain::run_exe(&exec_path(&orig, &out)?, &o.rest)?;
     // a native crash (negative NTSTATUS / signal) must never look like success
     Ok(ExitCode::from(
