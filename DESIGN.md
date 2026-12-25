@@ -1624,7 +1624,7 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   compiler_rt, các `api-ms-win-crt-*.lib`, kernel32...) học một lần từ `zig cc -v` (dòng `lld-link`) rồi chép vào
   `~/.dg/cache/clif/crtw-<zig>-{plain,net}/` (biến thể `net` thêm `-lws2_32`). Lỗi linker (input không hỗ trợ,
   `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
-  zig để link` và link bằng zig. Kiểm tra: `tests/pe_link_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
+  zig để link` và link bằng zig. Kiểm tra: `tests/clif_diff.rs`, `tests/llvm_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
 - **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `[c-deps]` objects, không `libs`): helper C vẫn
   biên dịch ra bitcode (`-flto`, cache theo nội dung); module `.ll` của người dùng biên dịch lại với
@@ -1635,7 +1635,7 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   `main` nằm trong module người dùng (forwarder gọi `dg_helper_main` của helper release; bản debug/clif vẫn là `main`).
   Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
   trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
-  từng byte giữa hai thư mục làm việc (`pe_link_diff.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
+  từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
   `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
 - **Gom section không dùng** (`dg-link`, `gc_sections`, như `--gc-sections` của lld; áp dụng cho cả link debug):
   đánh dấu từ entry, `_tls_used`, mọi `.CRT$*`/`.tls*`; section COMDAT liên kết và `.pdata$f` của đúng một hàm sống/chết

@@ -31,27 +31,31 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - run: cargo install cargo-audit --locked
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+      - run: test -x ~/.cargo/bin/cargo-audit || cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit
 
-  # Split by OS so the Linux-only jobs below start when the (faster) Linux tests pass, without
-  # waiting for the Windows job.
   test-linux:
+    name: test-linux (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [crates, dg, compilers]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - run: bash scripts/ci_test.sh ${{ matrix.part }}
+
+  run-all-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo
-            ~/.dg/toolchain
-          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
-      - run: cargo build --workspace
-      - run: cargo test --workspace
-      - shell: bash
-        run: DG_TEST_WASM=1 bash tests/run_all.sh target/debug/dg
+      - uses: ./.github/actions/setup
+      - run: DG_TEST_WASM=1 bash scripts/ci_test.sh run-all
       - name: Raylib game in a virtual display
         shell: bash
         run: |
@@ -61,50 +65,32 @@ jobs:
           DG_TEST_GUI=1 xvfb-run -a -s '-screen 0 1280x720x24' cargo test -p dg --test milestones -- --nocapture | tee gui.log
           ! grep -q '^SKIP raylib' gui.log
 
-  # Windows is ~3x slower per test, so its suite runs as parallel parts. Each part is a catch-all for its
-  # group (new test files land in a part automatically); together they cover the whole workspace.
   test-windows:
-    name: test-windows (${{ matrix.part.name }})
+    name: test-windows (${{ matrix.part }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        part:
-          - name: dg-unit
-            run: cargo test -p dg --bin dg
-          - name: dg-integration
-            run: cargo build -p dg && (cd examples/raylib_game && ../../target/debug/dg build) && cargo test -p dg --test '*'
-          - name: other-crates
-            run: cargo test --workspace --exclude dg
-          - name: run_all
-            run: export DG_TEST_TIMEOUT=300; cargo build -p dg && bash tests/run_all.sh target/debug/dg
+        part: [crates, dg, compilers, run-all]
     steps:
-      # Defender scans every freshly built test exe; the suite builds hundreds (Windows was ~3x slower).
       - name: Exclude build dirs from Defender
-        if: runner.os == 'Windows'
         continue-on-error: true
         shell: pwsh
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.dg", "$env:LOCALAPPDATA\zig", $env:RUNNER_TEMP, $env:TEMP
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ matrix.part.name }}
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo
-            ~/.dg/toolchain
-          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - uses: ./.github/actions/setup
+      - name: Raylib game
+        if: matrix.part == 'dg'
+        shell: bash
+        run: cargo build -p dg && cd examples/raylib_game && ../../target/debug/dg build
       - shell: bash
-        run: ${{ matrix.part.run }}
+        run: bash scripts/ci_test.sh ${{ matrix.part }}
 
   python:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: ./.github/actions/setup
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: |
@@ -131,17 +117,10 @@ jobs:
           DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps
 
   cross:
-    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo
-            ~/.dg/toolchain
-          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - uses: ./.github/actions/setup
       - run: cargo build --workspace
       - name: Install QEMU
         run: |
@@ -169,7 +148,6 @@ jobs:
   # Spec §13 phase 4: the static musl dg alone in an empty FROM scratch image (no CA bundle, no /tmp, no
   # /etc) builds for linux-x64 and linux-arm64, downloading the pinned zig itself. Verified locally in WSL.
   scratch:
-    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -179,17 +157,10 @@ jobs:
       - run: bash scripts/check_scratch.sh
 
   repro-linux:
-    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo
-            ~/.dg/toolchain
-          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - uses: ./.github/actions/setup
       - run: cargo build --workspace
       - shell: bash
         env:
@@ -201,17 +172,10 @@ jobs:
           path: repro-hashes-${{ runner.os }}.txt
 
   repro-windows:
-    needs: test-windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo
-            ~/.dg/toolchain
-          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - uses: ./.github/actions/setup
       - run: cargo build --workspace
       - shell: bash
         env:
@@ -241,7 +205,6 @@ jobs:
 
   # S19: fuzz the lexer and parser (libFuzzer needs nightly; Linux only).
   fuzz:
-    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -256,17 +219,10 @@ jobs:
           done
 
   sanitize:
-    needs: test-linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo
-            ~/.dg/toolchain
-          key: ${{ runner.os }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - uses: ./.github/actions/setup
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"

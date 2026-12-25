@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   native:
-    name: ${{ matrix.host.name }} (${{ matrix.part.name }})
+    name: ${{ matrix.host.name }} (${{ matrix.part }})
     runs-on: ${{ matrix.host.runner }}
     timeout-minutes: 90
     strategy:
@@ -26,29 +26,20 @@ jobs:
           - { name: macos-x64, runner: macos-15-intel }
           - { name: linux-arm64, runner: ubuntu-24.04-arm }
           - { name: windows-arm64, runner: windows-11-arm }
-        part:
-          - { name: cargo-test, run: cargo test --workspace --no-fail-fast }
-          - { name: run_all, run: "export DG_TEST_TIMEOUT=300; cargo build -p dg && bash tests/run_all.sh target/debug/dg" }
+        part: [crates, dg, compilers, run-all]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ matrix.host.name }}-${{ matrix.part.name }}
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: ~/.dg/toolchain
-          key: ${{ matrix.host.name }}-dg-${{ hashFiles('crates/dg/src/toolchain.rs') }}
+      - uses: ./.github/actions/setup
       - name: raylib against the Cocoa SDK
-        if: runner.os == 'macOS' && matrix.part.name == 'cargo-test'
+        if: runner.os == 'macOS' && matrix.part == 'dg'
         run: |
           cargo build -p dg
           (cd examples/raylib_game && ../../target/debug/dg build)
       - name: Rust targets for `import rust`
-        if: matrix.host.name == 'windows-arm64' && matrix.part.name == 'cargo-test'
+        if: matrix.host.name == 'windows-arm64' && matrix.part == 'dg'
         shell: bash
         run: |
           rustup target add aarch64-pc-windows-gnullvm wasm32-wasip1
           echo DG_TEST_RUST=1 >> "$GITHUB_ENV"
       - shell: bash
-        run: ${{ matrix.part.run }}
+        run: bash scripts/ci_test.sh ${{ matrix.part }}
