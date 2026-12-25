@@ -61,6 +61,7 @@
 ### Thay đổi
 - Bỏ thêm kiểm biên thừa: `xs[i - 1]`, `xs[i + 1]`, `xs[xs.len() - 1]` khi phép so sánh trước đó đã chứng minh chỉ số hợp lệ.
 - `--release` trên Linux, macOS và Windows arm64 dùng backend LLVM như Windows x64; `--backend c` giữ đường cũ.
+- Module Python `--release` trên Windows nhỏ đi khoảng một nửa và không còn cần zig khi link.
 - Bản debug trên Linux arm64 và macOS dùng backend Cranelift như Windows x64 và Linux x64: sửa thân hàm không phải biên dịch lại phần runtime.
 - Bỏ kiểm biên thừa cả với list nằm trong field (`self.items[i]`), list lồng (`g[i][j]`), `array`, và vòng lặp đếm lùi.
 - Cache của `dg` tự dọn: bỏ bản build quá 14 ngày hoặc phần vượt giới hạn, tối đa mỗi ngày một lần; thư viện và gói đã tải được giữ.

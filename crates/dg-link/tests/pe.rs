@@ -207,6 +207,7 @@ void mainCRTStartup(void) {
 
 fn kernel32() -> ImportLib {
     ImportLib {
+        data: vec![],
         dll: "kernel32.dll".into(),
         symbols: ["GetStdHandle", "WriteFile", "ExitProcess", "Sleep"]
             .map(String::from)
@@ -470,4 +471,125 @@ fn unresolved_symbol_is_a_clear_error() {
     )
     .unwrap_err();
     assert!(e.contains("COFF object"), "{e}");
+}
+
+const LIBRARY: &str = r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
+extern __declspec(dllimport) int host_number;
+__declspec(dllimport) int host_adds(int a, int b);
+static _Thread_local int calls = 5;
+static int constructed;
+static const char *names[] = { "zero", "one", "two" };
+static void at_exit(void) { }
+BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID p) {
+    if (why == DLL_PROCESS_ATTACH) { constructed = 40; atexit(at_exit); }
+    return TRUE;
+}
+const char *name_of(int i) { calls++; return names[i]; }
+int answer(void) { return constructed + host_adds(calls, host_number); }
+"#;
+
+const LIBRARY_HOST: &str = r#"
+#include <stdio.h>
+#include <windows.h>
+__declspec(dllexport) int host_number = 100;
+__declspec(dllexport) int host_adds(int a, int b) { return a + b; }
+typedef const char *(*Name)(int);
+typedef int (*Answer)(void);
+static Answer answer;
+static DWORD WINAPI other_thread(LPVOID p) { return (DWORD)answer(); }
+int main(int argc, char **argv) {
+    for (int round = 0; round < 3; round++) {
+        HMODULE m = LoadLibraryA(argv[1]);
+        if (!m) { printf("load failed %lu\n", GetLastError()); return 1; }
+        Name name_of = (Name)(void *)GetProcAddress(m, "name_of");
+        answer = (Answer)(void *)GetProcAddress(m, "answer");
+        if (!name_of || !answer || GetProcAddress(m, "DllMain")) { printf("exports\n"); return 2; }
+        printf("%s %s %d", name_of(0), name_of(2), answer());
+        HANDLE t = CreateThread(0, 0, other_thread, 0, 0, 0);
+        DWORD in_thread = 0;
+        WaitForSingleObject(t, INFINITE);
+        GetExitCodeThread(t, &in_thread);
+        printf(" %lu %d\n", in_thread, FreeLibrary(m) != 0);
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_dll_loads_exports_and_imports_from_its_host() {
+    let Some(zig) = zig() else { return };
+    for (triple, machine) in [
+        ("x86_64-windows-gnu", 0x8664),
+        ("aarch64-windows-gnu", 0xAA64),
+    ] {
+        let dir = tmp(&format!("dll-{machine:x}"));
+        std::fs::write(dir.join("host.c"), LIBRARY_HOST).unwrap();
+        std::fs::write(dir.join("empty.c"), "").unwrap();
+        std::fs::write(dir.join("library.c"), LIBRARY).unwrap();
+        let build = |args: &[&str]| {
+            let built = zig_cmd(&zig)
+                .current_dir(&*dir)
+                .args(["cc", "-O1", "-target", triple, "-fno-sanitize=undefined"])
+                .args(args)
+                .status();
+            assert!(built.unwrap().success(), "{args:?}");
+        };
+        build(&["host.c", "-o", "host.exe"]);
+        build(&["-c", "library.c", "-o", "library.obj"]);
+        let (_, mut inputs) = zig_build(
+            &zig,
+            triple,
+            &dir,
+            &dir.join("empty.c"),
+            &["-shared", "-Wl,-Brepro"],
+        );
+        inputs.push(file_input(&dir.join("library.obj")));
+        let host = ImportLib {
+            dll: "host.exe".into(),
+            symbols: vec!["host_adds".into()],
+            data: vec!["host_number".into()],
+        };
+        let library = |exports| dg_link::Dll {
+            name: "library.dll",
+            exports,
+        };
+        let hosts = [host];
+        let link =
+            |exports| dg_link::link_dll(&inputs, "DllMainCRTStartup", &hosts, library(exports));
+        let dll = link(&["name_of", "answer"]).unwrap();
+        check_flags(&dll, machine);
+        check_relocs(&dll);
+        assert!(dll == link(&["answer", "name_of"]).unwrap(), "same bytes");
+        let missing = link(&["answer", "no_such_function"]).unwrap_err();
+        assert!(missing.contains("no_such_function (export)"), "{missing}");
+        let own = dir.join("library.dll");
+        std::fs::write(&own, &dll).unwrap();
+        if machine == 0x8664 || cfg!(target_arch = "aarch64") {
+            let ran = Command::new(dir.join("host.exe"))
+                .arg(&own)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout).replace('\r', "");
+            assert_eq!(said, "zero two 147 145 1\n".repeat(3));
+            assert!(ran.status.success());
+        }
+    }
+}
+
+#[test]
+fn data_of_a_dll_is_never_mistaken_for_a_function() {
+    let Some(zig) = zig() else { return };
+    let dir = tmp("dlldata");
+    let source = "extern int host_number; int mainCRTStartup(void) { return host_number; }";
+    let obj = compile_obj(&zig, &dir, "data", source, &["-mcmodel=small"]);
+    let host = ImportLib {
+        dll: "host.exe".into(),
+        symbols: vec![],
+        data: vec!["host_number".into()],
+    };
+    let refused = link_pe(&[obj], "mainCRTStartup", &[host]).unwrap_err();
+    assert!(refused.contains("host_number"), "{refused}");
 }

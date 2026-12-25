@@ -1068,11 +1068,13 @@ fn try_llvm(
                     headers: &program.c_headers,
                     kind,
                 };
-                let link = match output {
-                    Native::Python(_) => toolchain::link_llvm_python,
-                    _ => toolchain::link_llvm,
+                let linked = match output {
+                    Native::Python(module) => {
+                        toolchain::link_llvm_python(&unit, module, out, target, env, objects)
+                    }
+                    _ => toolchain::link_llvm(&unit, out, target, env, objects),
                 };
-                match link(&unit, out, target, env, objects) {
+                match linked {
                     Ok(()) => return Ok(true),
                     Err(e)
                         if !program.c_headers.is_empty()

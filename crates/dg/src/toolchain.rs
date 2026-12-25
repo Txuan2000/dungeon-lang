@@ -1217,6 +1217,7 @@ pub fn link_clif(
             user_obj,
             objects,
             net,
+            None,
             out_exe,
         ) {
             Ok(()) => return Ok(()),
@@ -1399,13 +1400,29 @@ fn llvm_object(unit: &LlvmUnit, target: &Target, env: &CEnv) -> Result<PathBuf, 
 
 pub fn link_llvm_python(
     unit: &LlvmUnit,
+    module: &str,
     out: &Path,
     target: &Target,
     env: &CEnv,
     objects: &[PathBuf],
 ) -> Result<(), String> {
+    let program = llvm_object(unit, target, env)?;
+    if target.os == "windows" && env.libs.is_empty() {
+        let net = unit.helper_c.contains("#define DG_NET 1");
+        let linked = fs::read(&program)
+            .map_err(|e| format!("không đọc được {}: {e}", program.display()))
+            .and_then(|user| {
+                let zig = ensure_zig()?;
+                let module = Some(module);
+                own_link_pe(&zig, target.triple, None, &user, objects, net, module, out)
+            });
+        match linked {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
+        }
+    }
     let mut objects = objects.to_vec();
-    objects.push(llvm_object(unit, target, env)?);
+    objects.push(program);
     let features: String = unit
         .helper_c
         .lines()
@@ -1439,7 +1456,16 @@ pub fn link_llvm(
         let linked = fs::read(&program)
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
             .and_then(|data| match target.os {
-                "windows" => own_link_pe(&zig, target.triple, None, &data, objects, net, out_exe),
+                "windows" => own_link_pe(
+                    &zig,
+                    target.triple,
+                    None,
+                    &data,
+                    objects,
+                    net,
+                    None,
+                    out_exe,
+                ),
                 _ => own_link(&zig, target.triple, None, &data, objects, out_exe),
             });
         match linked {
@@ -1715,10 +1741,11 @@ fn files_to_link(lld_link: &str) -> Vec<&str> {
         .collect()
 }
 
-fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
+fn win_crt_dir(zig: &Path, triple: &str, net: bool, dll: bool) -> Result<PathBuf, String> {
     let clif = cache_root()?.join("clif");
     let dir = clif.join(format!(
-        "win-{ZIG_VERSION}-{triple}-{}",
+        "win-{ZIG_VERSION}-{triple}-{}{}",
+        if dll { "dll-" } else { "" },
         if net { "net" } else { "plain" }
     ));
     if dir.join("done").exists() {
@@ -1748,6 +1775,9 @@ fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
         let mut args = vec!["-v", "-o", "t.exe", "t.o"];
         if net {
             args.push("-lws2_32");
+        }
+        if dll {
+            args.push("-shared");
         }
         let text = run(&args)?;
         let line = text
@@ -1806,9 +1836,10 @@ fn own_link_pe(
     user_obj: &[u8],
     objects: &[PathBuf],
     net: bool,
+    python_module: Option<&str>,
     out_exe: &Path,
 ) -> Result<(), String> {
-    let dir = win_crt_dir(zig, triple, net)?;
+    let dir = win_crt_dir(zig, triple, net, python_module.is_some())?;
     let rd = |p: &Path, name: &str| {
         fs::read(p)
             .map(|data| dg_link::Input {
@@ -1851,7 +1882,21 @@ fn own_link_pe(
     for p in rest {
         inputs.push(rd(&p, &fname(&p))?);
     }
-    let exe = dg_link::link_pe(&inputs, "mainCRTStartup", &[])?;
+    let exe = match python_module {
+        None => dg_link::link_pe(&inputs, "mainCRTStartup", &[])?,
+        Some(module) => {
+            let interpreter = dg_link::ImportLib {
+                dll: "python3.dll".into(),
+                symbols: dg_cgen::PY_FUNCS.iter().map(|s| s.to_string()).collect(),
+                data: dg_cgen::PY_DATA.iter().map(|s| s.to_string()).collect(),
+            };
+            let dll = dg_link::Dll {
+                name: &format!("{module}.pyd"),
+                exports: &[&format!("PyInit_{module}")],
+            };
+            dg_link::link_dll(&inputs, "DllMainCRTStartup", &[interpreter], dll)?
+        }
+    };
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;

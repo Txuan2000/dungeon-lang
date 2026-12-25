@@ -765,10 +765,15 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để `toolchain.rs` quay v�
   (thread, TLS, printf, số thực) với bản lld trên cùng đầu vào: cùng đích, cùng danh sách hàm nhập.
 - **Căn lề TLS:** ghi mức căn lề lớn nhất của các section `.tls` vào `Characteristics` của thư mục TLS như lld; thiếu nó, biến
   `_Alignas(64) _Thread_local` của thư viện C có thể nằm lệch.
+- **DLL** (`link_dll`): bảng export nằm cuối `.rdata`, tên xếp theo byte vì trình nạp tìm nhị phân; mọi hàm export là gốc của GC section; ảnh nền
+  0x180000000, cờ `IMAGE_FILE_DLL`, điểm vào `DllMainCRTStartup` với CRT học từ `zig cc -shared -v`. Dùng cho module Python `--release` trên
+  Windows: `python3.dll` được mô tả bằng `ImportLib` nên không cần `zig dlltool`, và chỉ `PyInit_<module>` ra ngoài.
+- **Dữ liệu nhập từ DLL** (`ImportLib::data`, import lib loại DATA) chỉ có tên `__imp_x`. Gọi thẳng `x` là lỗi link, vì nếu tạo thunk như với hàm
+  thì chương trình sẽ đọc mã máy như dữ liệu.
 - **Header:** ảnh nền 0x140000000, DllCharacteristics = `HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE`
   (0x8160), `LARGE_ADDRESS_AWARE`, subsystem console, stack 16 MB reserve (như `-STACK:16777216` của zig: đệ quy vô hạn thành
   panic chứ không crash). TimeDateStamp = FNV-1a của ảnh (kiểu `/Brepro`). Không có DOS stub; PE header ở 0x40.
-- **Không làm (MVP):** GC section (`/OPT:REF`; lld cũng tắt khi `-DEBUG`), debug info/PDB, DLL, `.edata`, cookie GS riêng (dùng
+- **Không làm (MVP):** debug info/PDB, cookie GS riêng (dùng
   `__stack_chk_*` của thư viện), pseudo-reloc auto-import của mingw cho dữ liệu DLL không `dllimport`.
 - **Kiểm tra** (`crates/dg-link/tests/pe.rs`, cần zig đã cài; bỏ qua có thông báo nếu không): đầu vào của các test CRT lấy đúng từ
   dòng `lld-link` mà `zig cc -v` in ra, link bằng linker này rồi chạy EXE và so stdout/stderr/mã thoát với EXE do lld link:

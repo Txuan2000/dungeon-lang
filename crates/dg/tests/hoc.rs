@@ -218,7 +218,13 @@ fn python_release_goes_through_llvm_and_exports_only_its_entry() {
     std::fs::create_dir_all(&dir).unwrap();
     let source = root().join("tests/python/fast_sum.dg");
     std::fs::copy(source, dir.join("fast_sum.dg")).unwrap();
-    for target in ["windows-x64", "linux-x64", "linux-arm64", "macos-arm64"] {
+    for target in [
+        "windows-x64",
+        "windows-arm64",
+        "linux-x64",
+        "linux-arm64",
+        "macos-arm64",
+    ] {
         let build = Command::new(env!("CARGO_BIN_EXE_dg"))
             .current_dir(&dir)
             .args(["build", "--python", "--release", "--backend", "llvm"])

@@ -11,9 +11,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 pub struct ImportLib {
     pub dll: String,
     pub symbols: Vec<String>,
+    pub data: Vec<String>,
 }
 
-const IMAGE_BASE: u64 = 0x1_4000_0000;
+pub struct Dll<'a> {
+    pub name: &'a str,
+    pub exports: &'a [&'a str],
+}
+
+const EXE_IMAGE_BASE: u64 = 0x1_4000_0000;
+const DLL_IMAGE_BASE: u64 = 0x1_8000_0000;
+const IS_DLL: u16 = 0x2000;
+const EXPORT_DIRECTORY_SIZE: u32 = 40;
 const SEC_ALIGN: u32 = 0x1000;
 const FILE_ALIGN: u32 = 0x200;
 const STACK_RESERVE: u64 = 16 << 20; // like zig's -STACK:16777216 (deep recursion -> panic, not crash)
@@ -284,6 +293,7 @@ struct Imp {
     sym: String,  // linker symbol (`__imp_<sym>` and the thunk `<sym>`)
     hint: u16,
     ord: Option<u16>,
+    is_data: bool,
 }
 
 enum Member {
@@ -315,6 +325,7 @@ fn parse_short_import(d: &[u8]) -> Result<Imp, String> {
         sym,
         hint: if by_ord { 0 } else { ord },
         ord: by_ord.then_some(ord),
+        is_data: flags & 3 == 1,
     })
 }
 
@@ -387,6 +398,7 @@ impl L {
         let ai = self.archs.len();
         for (mi, m) in mem.iter().enumerate() {
             let names: Vec<String> = match m {
+                Member::Imp(i) if i.is_data => vec![format!("__imp_{}", i.sym)],
                 Member::Imp(i) => vec![i.sym.clone(), format!("__imp_{}", i.sym)],
                 Member::Obj(_, d) => read_syms(d)?
                     .into_iter()
@@ -633,28 +645,116 @@ struct Out {
 /// symbols, in order) plus the synthesized `libs` into a console EXE whose entry point is
 /// the symbol `entry` (e.g. `mainCRTStartup`).
 pub fn link_pe(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String> {
+    link(inputs, entry, libs, None)
+}
+
+pub fn link_dll(
+    inputs: &[Input],
+    entry: &str,
+    libs: &[ImportLib],
+    dll: Dll,
+) -> Result<Vec<u8>, String> {
+    link(inputs, entry, libs, Some(dll))
+}
+
+fn link(
+    inputs: &[Input],
+    entry: &str,
+    libs: &[ImportLib],
+    dll: Option<Dll>,
+) -> Result<Vec<u8>, String> {
     let mut l = L::default();
     l.needed.push_back(entry.to_string());
+    let mut exports = dll.as_ref().map_or(vec![], |d| d.exports.to_vec());
+    exports.sort_unstable();
+    exports.dedup();
+    l.needed.extend(exports.iter().map(|e| e.to_string()));
     for i in inputs {
         l.add_input(i)?;
     }
     let synth: Vec<Member> = libs
         .iter()
         .flat_map(|lib| {
-            lib.symbols.iter().map(|s| {
+            let functions = lib.symbols.iter().map(|s| (s, false));
+            let all = functions.chain(lib.data.iter().map(|s| (s, true)));
+            all.map(|(s, is_data)| {
                 Member::Imp(Imp {
                     dll: lib.dll.clone(),
                     name: s.clone(),
                     sym: s.clone(),
                     hint: 0,
                     ord: None,
+                    is_data,
                 })
             })
         })
         .collect();
     l.add_archive(synth)?;
     l.pull()?;
-    finish(l, entry)
+    finish(l, entry, dll.map(|d| (d.name, exports)))
+}
+
+struct ExportTable {
+    functions: u32,
+    names: u32,
+    ordinals: u32,
+    dll_name: u32,
+    symbol_names: Vec<u32>,
+    size: u32,
+}
+
+impl ExportTable {
+    fn layout(dll_name: &str, exports: &[&str]) -> ExportTable {
+        let count = exports.len() as u32;
+        let functions = EXPORT_DIRECTORY_SIZE;
+        let names = functions + 4 * count;
+        let ordinals = names + 4 * count;
+        let dll_name_at = ordinals + 2 * count;
+        let mut end = dll_name_at + dll_name.len() as u32 + 1;
+        let mut symbol_names = vec![];
+        for e in exports {
+            symbol_names.push(end);
+            end += e.len() as u32 + 1;
+        }
+        ExportTable {
+            functions,
+            names,
+            ordinals,
+            dll_name: dll_name_at,
+            symbol_names,
+            size: end,
+        }
+    }
+
+    fn bytes(&self, at: u32, dll_name: &str, exports: &[&str], addresses: &[u32]) -> Vec<u8> {
+        let mut out = vec![];
+        let count = exports.len() as u32;
+        let first_ordinal = 1;
+        for v in [
+            0,
+            0,
+            0,
+            at + self.dll_name,
+            first_ordinal,
+            count,
+            count,
+            at + self.functions,
+            at + self.names,
+            at + self.ordinals,
+        ] {
+            put32(&mut out, v);
+        }
+        addresses.iter().for_each(|a| put32(&mut out, *a));
+        self.symbol_names
+            .iter()
+            .for_each(|n| put32(&mut out, at + n));
+        (0..count).for_each(|i| put16(&mut out, i as u16));
+        for name in std::iter::once(&dll_name).chain(exports) {
+            out.extend_from_slice(name.as_bytes());
+            out.push(0);
+        }
+        out
+    }
 }
 
 /// Drops sections nothing reaches (like lld's `--gc-sections`). Roots: the entry point, `_tls_used`,
@@ -664,7 +764,7 @@ pub fn link_pe(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<
 /// Imports only dead code used are dropped too.
 /// shortcut: granularity is the section, so an object built without `-ffunction-sections` is kept whole;
 /// upgrade by splitting `.pdata` entries per function.
-fn gc_sections(l: &mut L, entry: &Target, tls: &Option<Target>) {
+fn gc_sections(l: &mut L, roots: &[Target]) {
     let mut live: Vec<Vec<bool>> = l.objs.iter().map(|o| vec![false; o.secs.len()]).collect();
     let mut work: Vec<(usize, usize)> = vec![];
     // `.pdata` section -> the one function it unwinds (a section naming several functions, like an
@@ -696,7 +796,7 @@ fn gc_sections(l: &mut L, entry: &Target, tls: &Option<Target>) {
             work.push((o, s));
         }
     };
-    for t in std::iter::once(entry).chain(tls.as_ref()) {
+    for t in roots {
         if let Target::Sec(o, s, _) = t {
             mark(&mut live, &mut work, *o, *s);
         }
@@ -761,7 +861,12 @@ fn gc_sections(l: &mut L, entry: &Target, tls: &Option<Target>) {
     }
 }
 
-fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
+fn finish(mut l: L, entry: &str, dll: Option<(&str, Vec<&str>)>) -> Result<Vec<u8>, String> {
+    let image_base = if dll.is_some() {
+        DLL_IMAGE_BASE
+    } else {
+        EXE_IMAGE_BASE
+    };
     let machine = l.objs.first().map_or(X64, |o| o.machine);
     let (thunk_size, pdata_size) = if machine == ARM64 { (16, 8) } else { (8, 12) };
     // Associative COMDATs follow their parent.
@@ -805,6 +910,15 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         }
     };
     let tls_t = l.lookup("_tls_used", 0)?;
+    let mut exported = vec![];
+    for name in dll.iter().flat_map(|(_, exports)| exports) {
+        match l.lookup(name, 0)? {
+            Some(t) => exported.push(t),
+            None => {
+                l.unresolved.insert(format!("{name} (export)"));
+            }
+        }
+    }
     if !l.unresolved.is_empty() {
         let v: Vec<_> = l.unresolved.iter().take(30).cloned().collect();
         return Err(format!(
@@ -814,7 +928,15 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         ));
     }
 
-    gc_sections(&mut l, &entry_t, &tls_t);
+    let roots: Vec<Target> = std::iter::once(&entry_t)
+        .chain(&tls_t)
+        .chain(&exported)
+        .cloned()
+        .collect();
+    gc_sections(&mut l, &roots);
+    let export_table = dll
+        .as_ref()
+        .map(|(name, exports)| ExportTable::layout(name, exports));
     let mut sites = 0usize;
     for (oi, o) in l.objs.iter().enumerate() {
         for (si, s) in o.secs.iter().enumerate() {
@@ -859,6 +981,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         .flatten()
         .any(|t| matches!(t, Target::List(_)));
     let mut list_base = 0;
+    let mut export_base = 0;
     let mut data_init = 0;
     for g in [
         Grp::Text,
@@ -892,6 +1015,10 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         if g == Grp::Rdata && list_used {
             list_base = align(off, 16);
             off = list_base + 32;
+        }
+        if let (Grp::Rdata, Some(table)) = (g, &export_table) {
+            export_base = align(off, 4);
+            off = export_base + table.size as u64;
         }
         if g == Grp::Text {
             off = align(off, 8) + thunk_size * nthunks as u64; // thunks: FF 25 rel32 + padding
@@ -1118,7 +1245,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
                 }
                 match ty {
                     1 => {
-                        let v = if abs { sv } else { IMAGE_BASE as i64 + sv } + ex;
+                        let v = if abs { sv } else { image_base as i64 + sv } + ex;
                         buf[at..at + 8].copy_from_slice(&v.to_le_bytes());
                         if !abs {
                             base_sites.push(p as u32);
@@ -1188,6 +1315,18 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         let mut e: Vec<&[u8]> = raw.chunks(pdata_size).collect();
         e.sort_by_key(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
         *raw = e.concat();
+    }
+    let mut export_directory = (0, 0);
+    if let (Some((name, exports)), Some(table)) = (&dll, &export_table) {
+        let holder = out_of(Grp::Rdata).ok_or("no .rdata")?;
+        let at = outs[holder].rva + export_base as u32;
+        let addresses = exported
+            .iter()
+            .map(|t| Ok(addr(t)?.0 as u32))
+            .collect::<Result<Vec<u32>, String>>()?;
+        let bytes = table.bytes(at, name, exports, &addresses);
+        outs[holder].raw[export_base as usize..][..bytes.len()].copy_from_slice(&bytes);
+        export_directory = (at, table.size);
     }
     // .idata contents.
     let mut idata = vec![];
@@ -1294,7 +1433,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
     put32(&mut h, 0);
     put32(&mut h, 0);
     put16(&mut h, 240);
-    put16(&mut h, 0x0022); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+    put16(&mut h, 0x0022 | if dll.is_some() { IS_DLL } else { 0 });
     put16(&mut h, 0x20B);
     h.extend_from_slice(&[14, 0]);
     put32(&mut h, sz(Grp::Text) as u32);
@@ -1319,7 +1458,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
     put32(&mut h, 0);
     put32(&mut h, entry_rva);
     put32(&mut h, outs.first().map(|o| o.rva).unwrap_or(0));
-    put64(&mut h, IMAGE_BASE);
+    put64(&mut h, image_base);
     put32(&mut h, SEC_ALIGN);
     put32(&mut h, FILE_ALIGN);
     for v in [6u16, 0, 0, 0, 6, 0] {
@@ -1338,6 +1477,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
     put32(&mut h, 0);
     put32(&mut h, 16);
     let mut dirs = [(0u32, 0u32); 16];
+    dirs[0] = export_directory;
     if has_idata {
         dirs[1] = (idata_rva, desc_sz as u32);
         let first = iat_start.values().min().copied().unwrap_or(0);
