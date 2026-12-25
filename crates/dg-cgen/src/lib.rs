@@ -263,6 +263,14 @@ pub fn emit_helper_unit_split(program: &dg_ir::Program, wraps: &[Wrap]) -> Helpe
     }
 }
 
+pub fn emit_helper_unit_python_release(
+    program: &dg_ir::Program,
+    wraps: &[Wrap],
+    module: &str,
+) -> String {
+    emit(program, module, Some(wraps), false)
+}
+
 /// Helper unit of the LLVM IR release backend (`dg-llvm`): like `emit_helper_unit` but without
 /// the debug backtrace (the release C build has none, so panics print the same text).
 pub fn emit_helper_unit_release(program: &dg_ir::Program, wraps: &[Wrap]) -> String {
@@ -311,7 +319,12 @@ fn emit_with(mut g: Gen, module: &str, helper: Option<&[Wrap]>) -> String {
     let glue = if program.exports.is_empty() {
         String::new()
     } else {
-        g.py_glue(module)
+        let init = if helper.is_some() && !bt {
+            "PyObject* dg_helper_pyinit".to_string()
+        } else {
+            format!("DG_PYEXPORT PyObject* PyInit_{module}")
+        };
+        g.py_glue(module, &init)
     };
     // Trampolines: a capture-less function called as a closure gets the env param it ignores.
     // C callbacks: a static C-ABI wrapper per `CFnPtr` target (same params as the IR fn).
@@ -854,7 +867,7 @@ impl<'a> Gen<'a> {
     /// `PyInit_` does not touch the console code page (only an executable's `main` does).
     /// shortcut: list/dict items are borrowed while converted, so a `__index__` that mutates the same
     /// container can dangle; fix by Py_IncRef around the conversion.
-    fn py_glue(&mut self, module: &str) -> String {
+    fn py_glue(&mut self, module: &str, init: &str) -> String {
         let p = self.p;
         let mut o = String::from(PY_DECLS);
         let mut done = HashSet::new();
@@ -934,7 +947,7 @@ static PyObject* dg_py_btn(PyObject* self, PyObject* args) { (void)self; (void)a
         );
         let _ = write!(
             o,
-            "static PyMethodDef dg_py_methods[] = {{\n{table}    {{NULL, NULL, 0, NULL}}\n}};\nstatic PyModuleDef dg_py_module = {{ {{ {{1, NULL}}, NULL, 0, NULL }}, \"{module}\", NULL, -1, dg_py_methods, NULL, NULL, NULL, NULL }};\nDG_PYEXPORT PyObject* PyInit_{module}(void) {{\n    return PyModule_Create2(&dg_py_module, 1013);\n}}\n"
+            "static PyMethodDef dg_py_methods[] = {{\n{table}    {{NULL, NULL, 0, NULL}}\n}};\nstatic PyModuleDef dg_py_module = {{ {{ {{1, NULL}}, NULL, 0, NULL }}, \"{module}\", NULL, -1, dg_py_methods, NULL, NULL, NULL, NULL }};\n{init}(void) {{\n    return PyModule_Create2(&dg_py_module, 1013);\n}}\n"
         );
         o
     }

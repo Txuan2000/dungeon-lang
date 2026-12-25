@@ -145,7 +145,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Backend clif: module Python debug đi Cranelift trên windows-x64, còn `--release` và Linux vẫn qua C; callback C sở hữu giá trị heap chạy trên cả Cranelift và LLVM (khung dọn chung với backend C); c-dep có `libs` dùng zig link | 98/98 chương trình test đi clif | 5 |
+| Backend clif: module Python `--release` đi LLVM ở mọi hệ, bản debug đi Cranelift trên windows-x64 và qua C ở Linux, macOS; callback C sở hữu giá trị heap chạy trên cả Cranelift và LLVM (khung dọn chung với backend C); c-dep có `libs` dùng zig link | 98/98 chương trình test đi clif | 5 |
 | Linker tự viết (static-PIE, linux-x64 và linux-arm64): chưa có IFUNC, link động, TLS descriptor trên x64, bảng nhảy cho lời gọi xa hơn 128 MB trên arm64; không gộp CIE, không tail-merge chuỗi; `.symtab` thiếu symbol do linker tạo; bỏ section debug nén; PIE báo lỗi với `R_X86_64_32` tới symbol cần dời hoặc `R_X86_64_64` trong section chỉ đọc | Gặp trường hợp chưa hỗ trợ → lùi về zig | 6 |
 
 ## Đợt 1 (04/12/2026) — đã xong

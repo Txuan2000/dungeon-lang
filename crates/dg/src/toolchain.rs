@@ -849,10 +849,19 @@ fn python3_def() -> String {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Output {
+pub enum Output {
     Program,
     DebuggableProgram,
     PythonModule,
+}
+
+fn triple_for(kind: Output, target: &Target) -> String {
+    let must_load_into_a_glibc_interpreter = kind == Output::PythonModule && target.os == "linux";
+    if must_load_into_a_glibc_interpreter {
+        format!("{}-linux-gnu", target.arch)
+    } else {
+        target.triple.to_string()
+    }
 }
 
 fn link_c(
@@ -867,13 +876,8 @@ fn link_c(
     let python = kind == Output::PythonModule;
     let debuggable = kind == Output::DebuggableProgram;
     let zig = ensure_zig()?;
-    // A CPython extension must load into a normal (glibc) interpreter, not carry its own static musl.
-    let glibc = format!("{}-linux-gnu", target.arch);
-    let triple = if python && target.os == "linux" {
-        glibc.as_str()
-    } else {
-        target.triple
-    };
+    let triple = triple_for(kind, target);
+    let triple = triple.as_str();
     let mut h = Sha256::new();
     h.update(format!("{ZIG_VERSION}\0{triple}\0{release}\0{python}\0"));
     if debuggable {
@@ -1262,36 +1266,44 @@ pub fn link_clif(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn link_llvm(
-    user_ll: &str,
-    helper_c: &str,
-    out_exe: &Path,
-    target: &Target,
-    env: &CEnv,
-    headers: &[String],
-    objects: &[PathBuf],
-    debuggable: bool,
-) -> Result<(), String> {
-    let zig = ensure_zig()?;
+fn run_for_llvm(mut cmd: Command, what: &str, triple: &str) -> Result<(), String> {
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("không chạy được zig: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{what} thất bại ({triple}); đây là lỗi nội bộ của backend llvm.\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    ))
+}
+
+fn llvm_dir() -> Result<PathBuf, String> {
     let dir = cache_root()?.join("llvm");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
-    let run = |mut cmd: Command, what: &str| -> Result<(), String> {
-        let out = cmd
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        Err(format!(
-            "{what} thất bại ({}); đây là lỗi nội bộ của backend llvm.
-{}{}",
-            target.triple,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        ))
-    };
+    Ok(dir)
+}
+
+pub struct LlvmUnit<'a> {
+    pub user_ll: &'a str,
+    pub helper_c: &'a str,
+    pub headers: &'a [String],
+    pub kind: Output,
+}
+
+fn llvm_object(unit: &LlvmUnit, target: &Target, env: &CEnv) -> Result<PathBuf, String> {
+    let LlvmUnit {
+        user_ll,
+        helper_c,
+        headers,
+        kind,
+    } = *unit;
+    let zig = ensure_zig()?;
+    let dir = llvm_dir()?;
+    let triple = triple_for(kind, target);
     // One cached object per distinct source: `src` is compiled in a private work dir.
     let compile = |src: &str,
                    ext: &str,
@@ -1301,8 +1313,7 @@ pub fn link_llvm(
      -> Result<PathBuf, String> {
         let mut h = inputs.clone();
         h.update(format!(
-            "llvm-bitcode\0{ZIG_VERSION}\0{}\0{ext}\0{bitcode}\0",
-            target.triple
+            "llvm-bitcode\0{ZIG_VERSION}\0{triple}\0{ext}\0{bitcode}\0"
         ));
         h.update(src);
         let key = hex(&h.finalize())[..32].to_string();
@@ -1316,12 +1327,12 @@ pub fn link_llvm(
         let tmp = format!("{key}.tmp{}.o", uniq());
         let mut cmd = zig_command(&zig)?;
         cmd.current_dir(&wd.dir)
-            .args(["cc", "-O3", "-c", "-target", target.triple]);
+            .args(["cc", "-O3", "-c", "-target", &triple]);
         if bitcode {
             cmd.arg("-emit-llvm");
         }
         cmd.args(extra).args(["-o", &tmp, &name]);
-        run(cmd, HELPER_FAILED)?;
+        run_for_llvm(cmd, HELPER_FAILED, &triple)?;
         if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
             let _ = fs::remove_file(wd.dir.join(&tmp));
             if !obj.exists() {
@@ -1338,14 +1349,23 @@ pub fn link_llvm(
         "-fwrapv",
         "-fno-sanitize=undefined",
     ];
-    cflags.extend(hardening(target, false));
+    let position = match (target.os, kind) {
+        ("windows", _) => None,
+        (_, Output::PythonModule) => Some("-fPIC"),
+        ("linux", _) => Some("-fPIE"),
+        _ => None,
+    };
+    let hardening = hardening(target, false).iter().filter(|f| **f != "-fPIE");
+    cflags.extend(hardening);
+    cflags.extend(position);
     let inc = if headers.is_empty() {
         vec![]
     } else {
         env.include_args()
     };
     cflags.extend(inc.iter().map(String::as_str));
-    if debuggable {
+    hin.update(position.unwrap_or_default());
+    if kind == Output::DebuggableProgram {
         hin.update("-g");
         cflags.push("-g");
     }
@@ -1355,6 +1375,7 @@ pub fn link_llvm(
     let abs = helper_o.to_string_lossy().to_string(); // under dg_home(): absolute
     let mut mh = Sha256::new();
     mh.update("sections-gc"); // flags below are not part of the key
+    mh.update(position.unwrap_or_default());
     mh.update(
         helper_o
             .file_name()
@@ -1371,11 +1392,41 @@ pub fn link_llvm(
         "-Xclang",
         &abs,
     ];
-    if target.os == "linux" {
-        ir_flags.push("-fPIE");
-    }
-    let program = compile(user_ll, "ll", &ir_flags, &mh, false)
-        .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))?;
+    ir_flags.extend(position);
+    compile(user_ll, "ll", &ir_flags, &mh, false)
+        .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))
+}
+
+pub fn link_llvm_python(
+    unit: &LlvmUnit,
+    out: &Path,
+    target: &Target,
+    env: &CEnv,
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    let mut objects = objects.to_vec();
+    objects.push(llvm_object(unit, target, env)?);
+    let features: String = unit
+        .helper_c
+        .lines()
+        .filter(|l| l.starts_with("#define DG_") && l.ends_with(" 1"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    compile_python(&features, out, target, true, env, &objects)
+}
+
+pub fn link_llvm(
+    unit: &LlvmUnit,
+    out_exe: &Path,
+    target: &Target,
+    env: &CEnv,
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    let program = llvm_object(unit, target, env)?;
+    let debuggable = unit.kind == Output::DebuggableProgram;
+    let helper_c = unit.helper_c;
+    let zig = ensure_zig()?;
+    let dir = llvm_dir()?;
     let net = helper_c.contains("#define DG_NET 1"); // std.net: WinSock
     if debuggable && target.os == "windows" {
         return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
@@ -1422,7 +1473,7 @@ pub fn link_llvm(
         if needs_libdl(target, helper_c) {
             cmd.arg("-ldl"); // std.net TLS loads libssl at run time
         }
-        run(cmd, "link")?;
+        run_for_llvm(cmd, "link", target.triple)?;
         if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
