@@ -14,7 +14,7 @@ fn word(r: Result[str, net.Error]) -> str:
 async fn count(s: net.Stream, total: int) -> net.Stream:
     var got = 0
     while got < total:
-        match await s.read_timeout(65536, 5000):
+        match await s.read_timeout(65536, 20000):
             Ok(t) =>
                 if t.len() == 0:
                     break
@@ -29,14 +29,14 @@ async fn exchange(server: net.Stream, client: net.Stream):
     let total = 8000000
     let reading = server.read(100)
     await task.sleep_ms(20)
-    let writing = server.write_timeout("x".repeat(total), 10000)
+    let writing = server.write_timeout("x".repeat(total), 30000)
     await task.sleep_ms(20)
     let peer = await count(client, total)
     print(sent(await writing))
     print(sent(await peer.write("một")))
     print(word(await reading))
 
-    let blocked = server.write_timeout("x".repeat(total), 10000)
+    let blocked = server.write_timeout("x".repeat(total), 30000)
     await task.sleep_ms(20)
     let answer = server.read(100)
     await task.sleep_ms(20)

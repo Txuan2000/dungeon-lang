@@ -1,0 +1,7 @@
+# expect-panic: chỉ số ngoài phạm vi
+fn main():
+    let a: array[int, 4] = [1, 2, 3, 4]
+    var s = 0
+    for i in range(4):
+        s += a[i + 1]
+    print(s)

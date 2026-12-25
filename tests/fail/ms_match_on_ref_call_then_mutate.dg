@@ -1,0 +1,11 @@
+# expect-error-line: 10
+# hint: đóng băng
+fn first(xs: list[list[int]]) -> ref list[int]:
+    return xs[0]
+
+fn main():
+    var rows = [[1, 2, 3], [4]]
+    match first(rows):
+        r =>
+            rows.remove(0)
+            print(r[2])

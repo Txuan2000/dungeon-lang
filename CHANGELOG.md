@@ -61,6 +61,9 @@
 ### Thay đổi
 - Bỏ thêm kiểm biên thừa: `xs[i - 1]`, `xs[i + 1]`, `xs[xs.len() - 1]` khi phép so sánh trước đó đã chứng minh chỉ số hợp lệ.
 - `--release` trên Linux, macOS và Windows arm64 dùng backend LLVM như Windows x64; `--backend c` giữ đường cũ.
+- Module Python `--release` trên Windows nhỏ đi khoảng một nửa và không còn cần zig khi link.
+- Bản debug trên Linux arm64, macOS, các đích glibc và module Python debug dùng backend Cranelift như Windows x64 và Linux x64: sửa thân hàm không phải biên dịch lại phần runtime.
+- Bỏ kiểm biên thừa cả với list nằm trong field (`self.items[i]`), list lồng (`g[i][j]`), `array`, và vòng lặp đếm lùi.
 - Cache của `dg` tự dọn: bỏ bản build quá 14 ngày hoặc phần vượt giới hạn, tối đa mỗi ngày một lần; thư viện và gói đã tải được giữ.
 - `fs.write_text`, `append_text`, `create_dir_all`, `remove`, `rename` trả `Result[(), fs.Error]` thay cho `Result[bool, ..]`.
 - Bỏ qua một `Result` giờ có cảnh báo; viết `let _ = ...` khi cố ý.
@@ -74,6 +77,7 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- **An toàn bộ nhớ:** code an toàn có thể đọc bộ nhớ đã giải phóng khi sửa hoặc move biến gốc trong lúc còn giữ tham chiếu vào nó: `for`/`match` trên kết quả `-> ref`, `first(xs) + wipe(xs)`, `first(rows)[shrink(rows)]`, `f(xs[0], eat(xs))`. Nay là lỗi biên dịch. Bản 0.1.0-alpha.3 có lỗi này.
 - Module Python: panic vì chỉ số ngoài phạm vi, thiếu khóa dict hoặc `panic(..)` có chuỗi tự ghép không còn rò bộ nhớ của thông điệp sau mỗi lần Python bắt `RuntimeError`.
 - `std.http`: gửi body từng phần qua HTTP/2 không còn chờ tối thiểu 1 ms mỗi lần ghi (2000 mẩu: 2000 ms → 45 ms).
 - `net.connect` và `std.fetch`: tên có nhiều địa chỉ mà địa chỉ đầu không trả lời thì không còn đợi hết giờ (`localhost` trên Windows trước đây mất 2 giây mỗi kết nối).

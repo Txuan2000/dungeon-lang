@@ -344,8 +344,8 @@ fn linux_features_under_wsl() {
 
 #[test]
 #[cfg_attr(
-    not(all(target_arch = "x86_64", any(windows, target_os = "linux"))),
-    ignore = "Cranelift chỉ có trên windows-x64 và linux-x64"
+    all(windows, target_arch = "aarch64"),
+    ignore = "windows-arm64 chưa có Cranelift"
 )]
 fn owning_callback_matches_c() {
     if !zig_installed() {

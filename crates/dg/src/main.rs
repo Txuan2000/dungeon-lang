@@ -914,13 +914,8 @@ fn try_clif(
     out: &Path,
     alloc_check: bool,
 ) -> Result<bool, String> {
-    let ct = match target.name {
-        "windows-x64" => Some(dg_clif::Target::WindowsX64),
-        "linux-x64" => Some(dg_clif::Target::LinuxX64),
-        _ => None,
-    };
-    let reason = match ct {
-        None => return Ok(false), // e.g. arm64 / wasm / macOS: C only, nothing to report
+    let reason = match clif_target(target) {
+        None => return Ok(false),
         Some(ct) => match dg_clif::compile(program, ct) {
             Ok(c) => {
                 let mut units = if toolchain::separate_runtime(target) {
@@ -963,6 +958,17 @@ fn try_clif(
     Ok(false)
 }
 
+fn clif_target(target: &Target) -> Option<dg_clif::Target> {
+    Some(match target.name {
+        "windows-x64" => dg_clif::Target::WindowsX64,
+        "linux-x64" | "linux-x64-gnu" => dg_clif::Target::LinuxX64,
+        "linux-arm64" | "linux-arm64-gnu" => dg_clif::Target::LinuxArm64,
+        "macos-x64" => dg_clif::Target::MacosX64,
+        "macos-arm64" => dg_clif::Target::MacosArm64,
+        _ => return None,
+    })
+}
+
 fn try_clif_python(
     program: &dg_ir::Program,
     module: &str,
@@ -972,10 +978,10 @@ fn try_clif_python(
     out: &Path,
     alloc_check: bool,
 ) -> Result<bool, String> {
-    if target.name != "windows-x64" {
+    let Some(clif) = clif_target(target) else {
         return Ok(false);
-    }
-    let reason = match dg_clif::compile(program, dg_clif::Target::WindowsX64) {
+    };
+    let reason = match dg_clif::compile(program, clif) {
         Err(reason) => reason.trim_start_matches("chưa hỗ trợ: ").to_string(),
         Ok(unit) => {
             let glue = dg_cgen::emit_helper_unit_python(program, &unit.wraps, module);
@@ -1065,11 +1071,13 @@ fn try_llvm(
                     headers: &program.c_headers,
                     kind,
                 };
-                let link = match output {
-                    Native::Python(_) => toolchain::link_llvm_python,
-                    _ => toolchain::link_llvm,
+                let linked = match output {
+                    Native::Python(module) => {
+                        toolchain::link_llvm_python(&unit, module, out, target, env, objects)
+                    }
+                    _ => toolchain::link_llvm(&unit, out, target, env, objects),
                 };
-                match link(&unit, out, target, env, objects) {
+                match linked {
                     Ok(()) => return Ok(true),
                     Err(e)
                         if !program.c_headers.is_empty()

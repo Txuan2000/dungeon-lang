@@ -48,11 +48,13 @@ temporary) — lỗi: "`x` khai báo bằng `let`, không truyền vào `inout` 
 Gán `self.x = ...` trong `fn f(self)` → lỗi, help "dùng `inout self`".
 
 **Độc quyền (S1).** Trong một lời gọi (receiver tính là đối số 0): nếu đối số i có thao tác `inout`
-lên gốc R (chính nó là inout, hoặc trong biểu thức con có lời gọi inout lên R), thì không đối số
+lên gốc R hoặc move R (chính nó, hoặc trong biểu thức con), thì không đối số
 j≠i nào được là place mượn non-Copy có gốc R hoặc cũng inout R. Đối số Copy được tính ra giá trị
 trước nên không xung đột (`xs.push(xs.len())` hợp lệ).
+Cùng luật cho mọi biểu thức giữ kết quả `-> ref` trong lúc tính phần còn lại: vế trái của phép hai ngôi, phần đứng trước `[i]`,
+closure được gọi (`first(xs) + wipe(xs)` là lỗi). Place thường (`xs[0] + wipe(xs)`) được đọc lại sau, có kiểm biên, nên không cần.
 **Đóng băng.** Trong thân `for x in <place gốc R>`, R bị đóng băng: mọi gán/`inout`/method
-`inout self` lên R là lỗi. Trong nhánh `match <place gốc R>` có binding non-Copy, R bị đóng băng. Kết quả của lời gọi `-> ref` (kể cả lồng nhau hay dạng method) là mượn gốc của đối số nguồn: dùng nó làm đối số mượn cạnh một `inout` cùng gốc (`g(first(v), v)`, `v.push_from(v.first())`) là lỗi như `g(v[0], v)`.
+`inout self` lên R là lỗi. Trong nhánh `match <place gốc R>` có binding non-Copy, R bị đóng băng. `for`/`match` trên kết quả `-> ref` (kể cả `f(x).field`, `f(x)[i]`) đóng băng gốc của `x`. Kết quả của lời gọi `-> ref` (kể cả lồng nhau hay dạng method) là mượn gốc của đối số nguồn: dùng nó làm đối số mượn cạnh một `inout` cùng gốc (`g(first(v), v)`, `v.push_from(v.first())`) là lỗi như `g(v[0], v)`.
 
 **ref struct.** Không được là kiểu field của struct/enum thường, không là phần tử `list`, không là
 đối số generic. (Không cần phân tích lifetime vì runtime str là view có refcount.)
@@ -732,6 +734,11 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
   quay về đường C như cũ, in một dòng ghi chú. Đường mặc định chưa đổi cho tới khi khác biệt bằng 0.
 - Kiểm tra: chạy cả `tests/run` + `tests/panic` bằng cả hai đường, so stdout/stderr/mã thoát từng byte.
 
+**Mở rộng (25/12/2026):** Cranelift cũng là mặc định cho bản debug linux-arm64 (link bằng `dg-link`), macos-x64 và macos-arm64 (link bằng zig).
+Giá trị trả về hẹp hơn 32 bit được mở rộng theo dấu, vì clang trên macOS và System V x64 tin rằng hàm được gọi đã làm việc đó. Các đích glibc và module
+Python debug cũng đi Cranelift (link bằng zig); hàm nội bộ đặt ẩn nên module chỉ export `PyInit_<module>`. Còn qua C: windows-arm64
+(cranelift-object 0.138 chưa ghi được relocation arm64 cho COFF) và linux-riscv64.
+
 **Bước B (xong 04/12/2026, crate `dg-link`; giới hạn xem TIEN-DO.md):** linker ELF tĩnh tự viết cho linux-x64 (object Cranelift + object helper + musl libc.a
 + crt do zig dựng sẵn một lần, cache), thay bước link của zig; khi đó mới bật mặc định cho debug linux.
 
@@ -761,10 +768,15 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để `toolchain.rs` quay v�
   (thread, TLS, printf, số thực) với bản lld trên cùng đầu vào: cùng đích, cùng danh sách hàm nhập.
 - **Căn lề TLS:** ghi mức căn lề lớn nhất của các section `.tls` vào `Characteristics` của thư mục TLS như lld; thiếu nó, biến
   `_Alignas(64) _Thread_local` của thư viện C có thể nằm lệch.
+- **DLL** (`link_dll`): bảng export nằm cuối `.rdata`, tên xếp theo byte vì trình nạp tìm nhị phân; mọi hàm export là gốc của GC section; ảnh nền
+  0x180000000, cờ `IMAGE_FILE_DLL`, điểm vào `DllMainCRTStartup` với CRT học từ `zig cc -shared -v`. Dùng cho module Python `--release` trên
+  Windows: `python3.dll` được mô tả bằng `ImportLib` nên không cần `zig dlltool`, và chỉ `PyInit_<module>` ra ngoài.
+- **Dữ liệu nhập từ DLL** (`ImportLib::data`, import lib loại DATA) chỉ có tên `__imp_x`. Gọi thẳng `x` là lỗi link, vì nếu tạo thunk như với hàm
+  thì chương trình sẽ đọc mã máy như dữ liệu.
 - **Header:** ảnh nền 0x140000000, DllCharacteristics = `HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE`
   (0x8160), `LARGE_ADDRESS_AWARE`, subsystem console, stack 16 MB reserve (như `-STACK:16777216` của zig: đệ quy vô hạn thành
   panic chứ không crash). TimeDateStamp = FNV-1a của ảnh (kiểu `/Brepro`). Không có DOS stub; PE header ở 0x40.
-- **Không làm (MVP):** GC section (`/OPT:REF`; lld cũng tắt khi `-DEBUG`), debug info/PDB, DLL, `.edata`, cookie GS riêng (dùng
+- **Không làm (MVP):** debug info/PDB, cookie GS riêng (dùng
   `__stack_chk_*` của thư viện), pseudo-reloc auto-import của mingw cho dữ liệu DLL không `dllimport`.
 - **Kiểm tra** (`crates/dg-link/tests/pe.rs`, cần zig đã cài; bỏ qua có thông báo nếu không): đầu vào của các test CRT lấy đúng từ
   dòng `lld-link` mà `zig cc -v` in ra, link bằng linker này rồi chạy EXE và so stdout/stderr/mã thoát với EXE do lld link:
@@ -1829,12 +1841,21 @@ lấy giao (cận dưới lấy số nhỏ hơn); nhánh kết thúc bằng `ret
 - **List được theo dõi**: list local mà mọi bí danh `Ref(xs)` chỉ là đối số đầu của builtin, hoặc đối số của một `Call` mà kiểu của mọi đối
   số và kết quả không chứa được tham chiếu (bí danh hết hạn khi lời gọi trả về); và tham số `&list`. Builtin không nằm trong danh
   sách chỉ đọc, `Call` nhận `xs`, gán, move, `Drop`, `Await` và các điểm treo đều xóa độ dài. Với tham số `&list`, mọi lời gọi đều xóa.
+- **List ở sau field hay trong list khác** (`self.items[i]`, `g[i][j]`): độ dài gắn với một **đường dẫn** gồm biến gốc và các bước giải tham
+  chiếu, field, payload, phần tử `At(giá trị chỉ số)`. Dùng giá trị chứ không dùng tên biến, nên `g[i]` trước và sau `i += 1` là hai đường dẫn khác
+  nhau. `r = &g.items` chỉ ghi nhớ `r` trỏ tới đường dẫn nào. Luật xoá cố ý thô: ghi một giá trị không thể chứa list (số, `bool`,
+  `char`, `str`) thì giữ; còn lại, mọi `Call`, builtin lạ, ghi hay move một giá trị có thể chứa list đều xoá **tất cả** đường dẫn. Ngoại lệ: builtin
+  trên list local có bí danh theo dõi được chỉ xoá đường dẫn từ list đó. Biến bị closure bắt và biến tham chiếu từng bị `&r` không làm gốc.
+  Kiểm bằng chương trình ngẫu nhiên với một bản compiler tạm vẫn chạy mọi kiểm biên đã bỏ và báo nếu có cái nào sai: 500 chương trình, 108.000
+  lần chạy, 0 sai; bản cố tình quên xoá sau lời gọi hàm thì bị phát hiện.
+- **`array[T, N]`**: độ dài là hằng `N` lấy từ kiểu, nên không có gì để xoá.
+- **Vòng lặp đếm lùi**: biến mà mọi phép gán trong thân vòng lặp là `x = x - hằng không âm` thì ở đầu vòng luôn không lớn hơn giá trị lúc vào, nên
+  giữ mọi cận trên đã biết. Cận dưới vẫn phải do điều kiện lặp chứng minh.
 - **Vế trái** `xs[i] = f(..)`: không bỏ kiểm tra và không học gì khi vế phải có thể đổi list.
 - **Chi phí**: mỗi bảng tối đa 256 mục, quá thì quên hết, nên thời gian gần tuyến tính (có test với 2.000 và 16.000 câu lệnh).
 - **Ngoài `unsafe:` có thể gây UB không?** Không có thao tác mới cho người dùng; rủi ro duy nhất là chứng minh sai. Mỗi cách làm mất hiệu lực có
   test đếm `Index`/`IndexU` (`tests/facts.rs`, `tests/passes.rs`) và chương trình phải panic (`tests/panic/o1_*`).
-- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, list trong field (`self.items[i]`), list lồng (`g[i][j]` ở mức trong), `array`,
-  vòng đếm lùi, `match` trên giá trị sau tham chiếu.
+- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, `match` trên giá trị sau tham chiếu.
 
 ## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)
 

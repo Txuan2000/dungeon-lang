@@ -969,10 +969,11 @@ fn link_c(
                     }
                 }
                 "macos" => {
-                    cmd.args(["-fPIC", "-Wl,-undefined,dynamic_lookup"]);
+                    cmd.args(["-fPIC", "-fvisibility=hidden"]);
+                    cmd.arg("-Wl,-undefined,dynamic_lookup");
                 }
                 _ => {
-                    cmd.arg("-fPIC");
+                    cmd.args(["-fPIC", "-fvisibility=hidden"]);
                 }
             }
         }
@@ -1193,7 +1194,7 @@ pub fn link_clif(
     // No env switch here: builds must not depend on the host environment (N2); a linker error
     // already falls back to the zig link below.
     // System libraries (`libs`) need zig's library search; c-dep objects go through `dg-link`.
-    if target.os == "linux" && target.arch == "x86_64" && env.libs.is_empty() {
+    if matches!(target.name, "linux-x64" | "linux-arm64") && env.libs.is_empty() {
         // The helper object is the same -fPIE one the zig link uses (only PC32/PLT32/GOTPCREL
         // relocations, which dg-link supports), so the cache is shared.
         match own_link(
@@ -1216,7 +1217,10 @@ pub fn link_clif(
             Some(&helper_o),
             user_obj,
             objects,
-            net,
+            WindowsImage {
+                net,
+                python_module: None,
+            },
             out_exe,
         ) {
             Ok(()) => return Ok(()),
@@ -1245,6 +1249,9 @@ pub fn link_clif(
         .args(["cc", "-O0", "-s", "-target", target.triple]);
     if target.os == "windows" {
         cmd.arg("-Wl,-Brepro");
+    }
+    if target.triple.contains("-linux-gnu") {
+        cmd.arg("-pthread");
     }
     cmd.args(hardening(target, true))
         .args(["-o", "out.bin", "user.o"])
@@ -1399,13 +1406,32 @@ fn llvm_object(unit: &LlvmUnit, target: &Target, env: &CEnv) -> Result<PathBuf, 
 
 pub fn link_llvm_python(
     unit: &LlvmUnit,
+    module: &str,
     out: &Path,
     target: &Target,
     env: &CEnv,
     objects: &[PathBuf],
 ) -> Result<(), String> {
+    let program = llvm_object(unit, target, env)?;
+    if target.os == "windows" && env.libs.is_empty() {
+        let net = unit.helper_c.contains("#define DG_NET 1");
+        let linked = fs::read(&program)
+            .map_err(|e| format!("không đọc được {}: {e}", program.display()))
+            .and_then(|user| {
+                let zig = ensure_zig()?;
+                let image = WindowsImage {
+                    net,
+                    python_module: Some(module),
+                };
+                own_link_pe(&zig, target.triple, None, &user, objects, image, out)
+            });
+        match linked {
+            Ok(()) => return Ok(()),
+            Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
+        }
+    }
     let mut objects = objects.to_vec();
-    objects.push(llvm_object(unit, target, env)?);
+    objects.push(program);
     let features: String = unit
         .helper_c
         .lines()
@@ -1439,7 +1465,18 @@ pub fn link_llvm(
         let linked = fs::read(&program)
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
             .and_then(|data| match target.os {
-                "windows" => own_link_pe(&zig, target.triple, None, &data, objects, net, out_exe),
+                "windows" => own_link_pe(
+                    &zig,
+                    target.triple,
+                    None,
+                    &data,
+                    objects,
+                    WindowsImage {
+                        net,
+                        python_module: None,
+                    },
+                    out_exe,
+                ),
                 _ => own_link(&zig, target.triple, None, &data, objects, out_exe),
             });
         match linked {
@@ -1699,10 +1736,11 @@ fn needs_libdl(target: &Target, c_src: &str) -> bool {
     target.os == "linux" && target.triple.contains("gnu") && loads.iter().any(|d| c_src.contains(d))
 }
 
-/// mingw CRT pieces for x86_64-windows-gnu, copied once per zig version (and per `-lws2_32`
-/// variant) out of zig's cache: `zig cc -v` of a trivial object prints the exact `lld-link`
-/// inputs. Files are stored as `NN-<name>` in link order; the user objects go after the leading
-/// run of objects (crt2.exe.o...), exactly where lld had the program's own object.
+struct WindowsImage<'a> {
+    net: bool,
+    python_module: Option<&'a str>,
+}
+
 fn files_to_link(lld_link: &str) -> Vec<&str> {
     let words = lld_link.split_whitespace().skip(1);
     words
@@ -1715,10 +1753,12 @@ fn files_to_link(lld_link: &str) -> Vec<&str> {
         .collect()
 }
 
-fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
+fn win_crt_dir(zig: &Path, triple: &str, image: &WindowsImage) -> Result<PathBuf, String> {
+    let (net, dll) = (image.net, image.python_module.is_some());
     let clif = cache_root()?.join("clif");
     let dir = clif.join(format!(
-        "win-{ZIG_VERSION}-{triple}-{}",
+        "win-{ZIG_VERSION}-{triple}-{}{}",
+        if dll { "dll-" } else { "" },
         if net { "net" } else { "plain" }
     ));
     if dir.join("done").exists() {
@@ -1748,6 +1788,9 @@ fn win_crt_dir(zig: &Path, triple: &str, net: bool) -> Result<PathBuf, String> {
         let mut args = vec!["-v", "-o", "t.exe", "t.o"];
         if net {
             args.push("-lws2_32");
+        }
+        if dll {
+            args.push("-shared");
         }
         let text = run(&args)?;
         let line = text
@@ -1805,10 +1848,10 @@ fn own_link_pe(
     helper_o: Option<&Path>,
     user_obj: &[u8],
     objects: &[PathBuf],
-    net: bool,
+    image: WindowsImage,
     out_exe: &Path,
 ) -> Result<(), String> {
-    let dir = win_crt_dir(zig, triple, net)?;
+    let dir = win_crt_dir(zig, triple, &image)?;
     let rd = |p: &Path, name: &str| {
         fs::read(p)
             .map(|data| dg_link::Input {
@@ -1851,7 +1894,21 @@ fn own_link_pe(
     for p in rest {
         inputs.push(rd(&p, &fname(&p))?);
     }
-    let exe = dg_link::link_pe(&inputs, "mainCRTStartup", &[])?;
+    let exe = match image.python_module {
+        None => dg_link::link_pe(&inputs, "mainCRTStartup", &[])?,
+        Some(module) => {
+            let interpreter = dg_link::ImportLib {
+                dll: "python3.dll".into(),
+                symbols: dg_cgen::PY_FUNCS.iter().map(|s| s.to_string()).collect(),
+                data: dg_cgen::PY_DATA.iter().map(|s| s.to_string()).collect(),
+            };
+            let dll = dg_link::Dll {
+                name: &format!("{module}.pyd"),
+                exports: &[&format!("PyInit_{module}")],
+            };
+            dg_link::link_dll(&inputs, "DllMainCRTStartup", &[interpreter], dll)?
+        }
+    };
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;

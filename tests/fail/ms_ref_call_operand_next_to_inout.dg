@@ -1,0 +1,12 @@
+# expect-error-line: 12
+# hint: đang được mượn sửa
+fn name(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn wipe(xs: inout list[str]) -> str:
+    xs = []
+    return "b"
+
+fn main():
+    var xs = ["abcdefghijklmnopqrstuvwxyz"]
+    print(name(xs) + wipe(xs))

@@ -1,0 +1,13 @@
+# expect-panic: chỉ số ngoài phạm vi
+struct Bag:
+    items: list[int]
+
+fn last(b: inout Bag, i: int) -> int:
+    if i >= 0 and i < b.items.len():
+        b = Bag(items=[])
+        return b.items[i]
+    return 0
+
+fn main():
+    var b = Bag(items=[1, 2, 3])
+    print(last(b, 2))

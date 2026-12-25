@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod aarch64;
 mod pe;
-pub use pe::{link_pe, ImportLib};
+pub use pe::{link_dll, link_pe, Dll, ImportLib};
 
 pub struct Input {
     pub name: String,

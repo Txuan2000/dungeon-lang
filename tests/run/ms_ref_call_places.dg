@@ -1,0 +1,47 @@
+struct Node:
+    name: str
+    tags: list[str]
+
+fn word(k: int) -> str:
+    return f"a string long enough to live on the heap {k}"
+
+fn first(ts: list[Node]) -> ref Node:
+    return ts[0]
+
+fn name(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn count(xs: inout list[int]) -> int:
+    xs.pop()
+    return xs.len()
+
+fn head(xs: list[int]) -> ref int:
+    return xs[0]
+
+fn pair(a: str, b: str) -> str:
+    return a + "|" + b
+
+fn main():
+    var ts = [Node(name=word(1), tags=[word(2), word(3)])]
+    for t in first(ts).tags:
+        print(t)
+    match first(ts).tags:
+        tags => print(tags.len(), tags[1])
+    match first(ts):
+        t =>
+            if t.tags.len() > 1:
+                print(pair(t.name, t.tags[1]))
+    ts[0].tags.push(word(4))
+    print(first(ts).name + name(first(ts).tags), first(ts).tags[2])
+    let tag = name(first(ts).tags)
+    print(tag)
+    ts.clear()
+    print(ts.len())
+
+    var xs = [5, 6, 7]
+    print(head(xs) + count(xs))
+    print(head(xs) * 100 + count(xs))
+    for x in xs:
+        print(x)
+    xs.push(1)
+    print(xs)

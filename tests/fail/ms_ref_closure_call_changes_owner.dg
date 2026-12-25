@@ -1,0 +1,13 @@
+# expect-error-line: 13
+# hint: đang được mượn sửa
+fn closure(fs: list[fn(int) -> str]) -> ref fn(int) -> str:
+    return fs[0]
+
+fn drop_all(fs: inout list[fn(int) -> str]) -> int:
+    fs = []
+    return 0
+
+fn main():
+    let word = "abcdefghijklmnopqrstuvwxyz"
+    var fs: list[fn(int) -> str] = [fn(n: int) -> str: word]
+    print(closure(fs)(drop_all(fs)))

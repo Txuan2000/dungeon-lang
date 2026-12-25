@@ -1,0 +1,18 @@
+# expect-panic: chỉ số ngoài phạm vi
+struct Bag:
+    items: list[int]
+
+fn cut(b: inout Bag):
+    b.items.pop()
+
+fn total(b: inout Bag) -> int:
+    var s = 0
+    for i in range(b.items.len()):
+        if i == 1:
+            cut(b)
+        s += b.items[i]
+    return s
+
+fn main():
+    var b = Bag(items=[1, 2, 3])
+    print(total(b))
