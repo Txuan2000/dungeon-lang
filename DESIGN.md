@@ -719,6 +719,10 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
   tràn → gọi helper panic, gọi hàm).
 - Layout struct/enum/list… tính trong Rust theo đúng quy tắc C của target; đơn vị helper chứa
   `_Static_assert(offsetof/sizeof == …)` sinh từ layout Rust nên lệch là lỗi biên dịch, không chạy sai.
+- **Cache tự dọn** (`crates/dg/src/cache.rs`): cuối một lệnh có dùng cache, tối đa mỗi ngày một lần, bỏ bản dựng lại được (`build`, `llvm`, `clif`, `obj`,
+  `cbind`, `script`) tạo đã quá 14 ngày, rồi bỏ từ cũ nhất tới khi còn dưới 3 GiB; `zig` vượt 2 GiB thì bỏ cả. Không đụng nguồn và gói đã tải (`src`,
+  `pkg`, `advisories`) hay bộ công cụ. Mỗi tiến trình `dg` giữ khoá chia sẻ `in-use.lock` khi dùng cache; chỉ dọn khi lấy được khoá riêng, nên không
+  xoá thứ tiến trình khác đang đọc. Hệ thống file không hỗ trợ khoá thì không dọn.
 - Object helper được cache theo hash nội dung C của nó (`~/.dg/cache/clif/<hash>.o`): sửa thân hàm không
   đổi tập kiểu → không gọi zig để biên dịch, chỉ còn bước link (vẫn bằng zig ở bước A).
 - Chương trình dùng gì chưa hỗ trợ (bắt đầu: struct C từ header, thread, closure nếu khó) → `Err` và CLI

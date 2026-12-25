@@ -51,6 +51,7 @@ pub fn run() -> ServerResult<()> {
             }
             Message::Response(_) => {}
         }
+        crate::cache::release();
     }
     drop(connection);
     io_threads.join()?;

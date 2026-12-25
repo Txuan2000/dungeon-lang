@@ -52,6 +52,7 @@
 - Gói Dungeon có thể kèm mã nguồn C (`[c-deps]`) và script build, kể cả gói từ git/registry và gói gián tiếp; script vẫn cần `[permissions.<gói>]` ở project gốc.
 
 ### Thay đổi
+- Cache của `dg` tự dọn: bỏ bản build quá 14 ngày hoặc phần vượt giới hạn, tối đa mỗi ngày một lần; thư viện và gói đã tải được giữ.
 - `fs.write_text`, `append_text`, `create_dir_all`, `remove`, `rename` trả `Result[(), fs.Error]` thay cho `Result[bool, ..]`.
 - Bỏ qua một `Result` giờ có cảnh báo; viết `let _ = ...` khi cố ý.
 - macOS: vòng lặp mạng dùng kqueue (trước đây `poll`), chi phí không còn tăng theo số kết nối đang rỗi.
