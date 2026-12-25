@@ -66,7 +66,7 @@ fn llvm_release_for_unix_is_reproducible() {
     }
     let src = root().join("bench/dictcount.dg");
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rel-unix");
-    for target in ["linux-x64", "macos-arm64"] {
+    for target in ["linux-x64", "linux-arm64", "macos-arm64"] {
         let build = |dir: &str| {
             let cwd = tmp.join(dir);
             std::fs::create_dir_all(&cwd).unwrap();

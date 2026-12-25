@@ -118,7 +118,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
 | Runtime dựng sẵn | Debug windows-x64 (Cranelift): runtime biên dịch một lần thành object riêng trong `~/.dg/cache/clif`; chỉ giảm ~5% thời gian build khi thêm kiểu mới (~440 → ~420 ms), vì riêng khởi động `zig cc` đã ~130 ms. Release vẫn gộp runtime vào LLVM: tách ra làm fib chậm ~10% | Chỉ lợi nhiều khi không còn cần zig cho helper |
-| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); `-g --release` có debug info qua LLVM (PDB do zig link), `-g` không kèm `--release` vẫn qua C `-O0`; `-g --release` trên Linux cũng qua LLVM (DWARF), trên macOS và Windows arm64 qua C; release linux-x64 cũng link không cần zig, Linux arm64/macOS/Windows arm64 qua LLVM nhưng link bằng zig; `linux-riscv64` và `wasm32` vẫn release qua C; `libs` lùi về zig link | Sau giai đoạn 6 |
+| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); `-g --release` có debug info qua LLVM (PDB do zig link), `-g` không kèm `--release` vẫn qua C `-O0`; `-g --release` trên Linux cũng qua LLVM (DWARF), trên macOS và Windows arm64 qua C; release linux-x64 và linux-arm64 cũng link không cần zig, macOS và Windows arm64 qua LLVM nhưng link bằng zig; `linux-riscv64` và `wasm32` vẫn release qua C; `libs` lùi về zig link | Sau giai đoạn 6 |
 | Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dg-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
 | Linker PE | Chưa PDB (`dg build -g` lấy PDB qua zig, cả backend C lẫn LLVM), DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 
@@ -146,7 +146,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | Backend clif: module Python debug đi Cranelift trên windows-x64, còn `--release` và Linux vẫn qua C; callback C sở hữu giá trị heap chạy trên cả Cranelift và LLVM (khung dọn chung với backend C); c-dep có `libs` dùng zig link | 98/98 chương trình test đi clif | 5 |
-| Linker tự viết (static-PIE, linux-x64): chưa có IFUNC, link động, TLS descriptor; không gộp CIE, không tail-merge chuỗi; `SHF_MERGE` chỉ entsize 1; `.symtab` thiếu symbol do linker tạo; bỏ section debug nén; PIE báo lỗi với `R_X86_64_32` tới symbol cần dời hoặc `R_X86_64_64` trong section chỉ đọc | Gặp trường hợp chưa hỗ trợ → lùi về zig | 6 |
+| Linker tự viết (static-PIE, linux-x64 và linux-arm64): chưa có IFUNC, link động, TLS descriptor trên x64, bảng nhảy cho lời gọi xa hơn 128 MB trên arm64; không gộp CIE, không tail-merge chuỗi; `.symtab` thiếu symbol do linker tạo; bỏ section debug nén; PIE báo lỗi với `R_X86_64_32` tới symbol cần dời hoặc `R_X86_64_64` trong section chỉ đọc | Gặp trường hợp chưa hỗ trợ → lùi về zig | 6 |
 
 ## Đợt 1 (04/12/2026) — đã xong
 

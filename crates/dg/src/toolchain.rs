@@ -1192,7 +1192,14 @@ pub fn link_clif(
     if target.os == "linux" && target.arch == "x86_64" && env.libs.is_empty() {
         // The helper object is the same -fPIE one the zig link uses (only PC32/PLT32/GOTPCREL
         // relocations, which dg-link supports), so the cache is shared.
-        match own_link(&zig, Some(&helper_o), user_obj, objects, out_exe) {
+        match own_link(
+            &zig,
+            target.triple,
+            Some(&helper_o),
+            user_obj,
+            objects,
+            out_exe,
+        ) {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
         }
@@ -1365,13 +1372,14 @@ pub fn link_llvm(
     if debuggable && target.os == "windows" {
         return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
     }
-    let own_linkable = matches!(target.name, "windows-x64" | "linux-x64") && env.libs.is_empty();
+    let own_linkable =
+        matches!(target.name, "windows-x64" | "linux-x64" | "linux-arm64") && env.libs.is_empty();
     if own_linkable && !debuggable {
         let linked = fs::read(&program)
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
             .and_then(|data| match target.os {
                 "windows" => own_link_pe(&zig, None, &data, objects, net, out_exe),
-                _ => own_link(&zig, None, &data, objects, out_exe),
+                _ => own_link(&zig, target.triple, None, &data, objects, out_exe),
             });
         match linked {
             Ok(()) => return Ok(()),
@@ -1506,13 +1514,13 @@ impl Drop for WorkDir {
     }
 }
 
-/// musl's static libc pieces for x86_64-linux, copied once per zig version out of zig's own cache:
+/// musl's static libc pieces for a Linux target, copied once per zig version out of zig's own cache:
 /// `zig build-exe --verbose-link` of a trivial program prints the exact crt1.o / libc.a /
 /// libzigc.a / libcompiler_rt.a it links.
-fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
+fn libc_dir(zig: &Path, triple: &str) -> Result<PathBuf, String> {
     const FILES: [&str; 4] = ["rcrt1.o", "libc.a", "libzigc.a", "libcompiler_rt.a"];
     let clif = cache_root()?.join("clif");
-    let dir = clif.join(format!("libc-pie-{ZIG_VERSION}-x86_64-linux-musl"));
+    let dir = clif.join(format!("libc-pie-{ZIG_VERSION}-{triple}"));
     if FILES.iter().all(|f| dir.join(f).exists()) {
         return Ok(dir);
     }
@@ -1526,7 +1534,7 @@ fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
             "t.c",
             "-lc",
             "-target",
-            "x86_64-linux-musl",
+            triple,
             "-static",
             "-fPIE",
         ])
@@ -1574,12 +1582,13 @@ fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
 /// Links user object + helper object + musl with `dg-link` into `out_exe` (static-PIE ET_DYN).
 fn own_link(
     zig: &Path,
+    triple: &str,
     helper_o: Option<&Path>,
     user_obj: &[u8],
     objects: &[PathBuf],
     out_exe: &Path,
 ) -> Result<(), String> {
-    let dir = libc_dir(zig)?;
+    let dir = libc_dir(zig, triple)?;
     let rd = |p: &Path, name: &str| {
         fs::read(p)
             .map(|data| dg_link::Input {
@@ -1606,9 +1615,9 @@ fn own_link(
     }
     let release = helper_o.is_none();
     let exe = if release {
-        dg_link::link_stripped_static_pie_x86_64(&inputs, "_start")?
+        dg_link::link_stripped_static_pie(&inputs, "_start")?
     } else {
-        dg_link::link_static_pie_x86_64(&inputs, "_start")?
+        dg_link::link_static_pie(&inputs, "_start")?
     };
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)

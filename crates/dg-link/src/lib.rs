@@ -1,5 +1,5 @@
-//! Tiny static linker: x86-64 ELF relocatable objects + `ar` archives -> static `ET_EXEC` or
-//! static-PIE (`ET_DYN` + `R_X86_64_RELATIVE` + `PT_DYNAMIC`), both with `PT_GNU_RELRO`, a
+//! Tiny static linker: x86-64 or AArch64 ELF relocatable objects + `ar` archives -> static `ET_EXEC` or
+//! static-PIE (`ET_DYN` + `RELATIVE` relocations + `PT_DYNAMIC`), both with `PT_GNU_RELRO`, a
 //! non-exec stack, `.eh_frame`/`.eh_frame_hdr`, a section header table and `.symtab`.
 //! Pure: bytes in, bytes out. See DESIGN.md "bước B" and TIEN-DO.md for the limitation list.
 #![forbid(unsafe_code)]
@@ -13,6 +13,7 @@ use object::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod aarch64;
 mod pe;
 pub use pe::{link_pe_x86_64, ImportLib};
 
@@ -23,7 +24,8 @@ pub struct Input {
 
 type Obj<'a> = ElfFile64<'a>;
 const LE: Endianness = Endianness::Little;
-const PAGE: u64 = 0x1000;
+const DEFAULT_THREAD_STACK: u64 = 16 << 20;
+const CACHE_LINE: u64 = 64;
 const NONE: u64 = u64::MAX;
 /// Names the linker itself defines (only when no object does).
 const LD_NAMES: [&str; 17] = [
@@ -131,13 +133,89 @@ struct G {
     common: Option<(u64, u64)>, // (size, align)
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Machine {
+    X86_64,
+    Aarch64,
+}
+
+impl Machine {
+    fn of(f: &Obj) -> Option<Machine> {
+        match f.elf_header().e_machine.get(LE) {
+            EM_X86_64 => Some(Machine::X86_64),
+            EM_AARCH64 => Some(Machine::Aarch64),
+            _ => None,
+        }
+    }
+
+    fn number(self) -> u64 {
+        match self {
+            Machine::X86_64 => EM_X86_64.0 as u64,
+            Machine::Aarch64 => EM_AARCH64.0 as u64,
+        }
+    }
+
+    fn largest_page(self) -> u64 {
+        match self {
+            Machine::X86_64 => 0x1000,
+            Machine::Aarch64 => 0x10000,
+        }
+    }
+
+    fn relative_relocation(self) -> u64 {
+        match self {
+            Machine::X86_64 => R_X86_64_RELATIVE.0 as u64,
+            Machine::Aarch64 => R_AARCH64_RELATIVE.0 as u64,
+        }
+    }
+
+    fn thread_pointer(self, tls_start: u64, tls_size: u64, tls_align: u64) -> u64 {
+        match self {
+            Machine::X86_64 => tls_start + align(tls_size, tls_align),
+            Machine::Aarch64 => tls_start - align(2 * 8, tls_align),
+        }
+    }
+}
+
 fn parse<'a>(data: &'a [u8], what: &str) -> Result<Obj<'a>, String> {
     let f = Obj::parse(data).map_err(|e| format!("{what}: {e}"))?;
-    let h = f.elf_header();
-    if h.e_machine.get(LE) != EM_X86_64 || h.e_type.get(LE) != ET_REL {
-        return Err(format!("{what}: not an x86-64 relocatable object"));
+    if Machine::of(&f).is_none() || f.elf_header().e_type.get(LE) != ET_REL {
+        return Err(format!(
+            "{what}: not an x86-64 or AArch64 relocatable object"
+        ));
     }
     Ok(f)
+}
+
+struct Segments {
+    page: u64,
+    starts_after_a_jump: Vec<u64>,
+}
+
+impl Segments {
+    fn next(&mut self, cur: u64) -> u64 {
+        if cur.is_multiple_of(self.page) {
+            return cur;
+        }
+        self.starts_after_a_jump.push(cur + self.page);
+        cur + self.page
+    }
+
+    fn file_offset(&self, at: u64) -> u64 {
+        let jumps = self.starts_after_a_jump.iter().filter(|s| **s <= at);
+        at - jumps.count() as u64 * self.page
+    }
+
+    fn file_bytes(&self, image: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(image.len());
+        let mut from = 0;
+        for start in &self.starts_after_a_jump {
+            out.extend_from_slice(&image[from..(start - self.page) as usize]);
+            from = *start as usize;
+        }
+        out.extend_from_slice(&image[from..]);
+        out
+    }
 }
 
 fn align(v: u64, a: u64) -> u64 {
@@ -150,6 +228,7 @@ fn lossy(b: &[u8]) -> String {
 }
 
 struct Linker<'a> {
+    machine: Option<Machine>,
     objs: Vec<Obj<'a>>,
     names: Vec<String>,
     globals: BTreeMap<String, G>,
@@ -158,6 +237,14 @@ struct Linker<'a> {
 
 impl<'a> Linker<'a> {
     fn add(&mut self, f: Obj<'a>, name: String) -> Result<(), String> {
+        let machine = Machine::of(&f);
+        if self
+            .machine
+            .get_or_insert(machine.unwrap_or(Machine::X86_64))
+            != &machine.unwrap_or(Machine::X86_64)
+        {
+            return Err(format!("{name}: objects for different processors"));
+        }
         let o = self.objs.len();
         for s in f.symbols() {
             let n = s.name().map_err(|e| format!("{name}: {e}"))?;
@@ -284,8 +371,8 @@ impl<'a> Arch<'a> {
 }
 
 type SecList = Vec<(usize, usize)>;
-/// Merged strings: (bytes, dedup map, align).
-type StrGroup = (Vec<u8>, HashMap<Vec<u8>, u64>, u64);
+/// Merged strings or constants: (bytes, offset of each distinct piece, align).
+type StrGroup = (Vec<u8>, BTreeMap<Vec<u8>, u64>, u64);
 
 /// Input section whose bytes are re-packed into an output chunk: (input offset, length, output
 /// offset relative to the chunk; None = dropped).
@@ -384,20 +471,29 @@ fn can_relax(d: &[u8], off: u64) -> bool {
     }
 }
 
-/// Links `inputs` (objects and archives, in command-line order) into a static ELF64 x86-64
+/// Links `inputs` (objects and archives, in command-line order) into a static ELF64
 /// `ET_EXEC` whose entry point is the symbol `entry`. Same inputs give the same bytes.
-pub fn link_static_x86_64(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
+pub fn link_static(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
     link(inputs, entry, false, Keep::Everything)
 }
 
-/// Same, but a static-PIE (`ET_DYN`, self-relocating via `R_X86_64_RELATIVE`, ASLR-able). The
+/// Same, but a static-PIE (`ET_DYN`, self-relocating, ASLR-able). The
 /// inputs must be position independent (`-fPIE`, and a PIE musl with `rcrt1.o` as start file).
-pub fn link_static_pie_x86_64(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
+pub fn link_static_pie(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
     link(inputs, entry, true, Keep::Everything)
 }
 
-pub fn link_stripped_static_pie_x86_64(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
+pub fn link_stripped_static_pie(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
     link(inputs, entry, true, Keep::OnlyWhatRuns)
+}
+
+fn holds_thread_offset(r_type: RelocationType) -> bool {
+    matches!(
+        r_type,
+        R_X86_64_GOTTPOFF
+            | R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+            | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -519,9 +615,108 @@ fn unreachable_sections(
         .collect()
 }
 
+fn bytes_after_the_field(r_type: RelocationType) -> i128 {
+    match r_type {
+        R_X86_64_PC32 | R_X86_64_PLT32 => 4,
+        _ => 0,
+    }
+}
+
+fn is_merged_data(h: &object::elf::SectionHeader64<Endianness>) -> bool {
+    let fl = h.sh_flags(LE).0;
+    fl & SHF_MERGE.0 != 0
+        && fl & (SHF_WRITE.0 | SHF_TLS.0) == 0
+        && fl & SHF_ALLOC.0 != 0
+        && h.sh_type(LE) != SHT_NOBITS
+}
+
+type SectionId = (usize, usize);
+
+fn references_into_merged_data(
+    objs: &[Obj],
+    globals: &BTreeMap<String, G>,
+    dropped: &[HashSet<usize>],
+) -> (HashMap<SectionId, BTreeSet<u64>>, HashSet<SectionId>) {
+    let mut offsets: HashMap<SectionId, BTreeSet<u64>> = HashMap::new();
+    let mut shifted_constants = HashSet::new();
+    for (o, f) in objs.iter().enumerate() {
+        for s in f.sections() {
+            let is_loaded = s.elf_section_header().sh_flags(LE).0 & SHF_ALLOC.0 != 0;
+            if !is_loaded || dropped[o].contains(&s.index().0) {
+                continue;
+            }
+            for (_, r) in s.relocations() {
+                let Some(to) = target_section(objs, globals, o, r.target()) else {
+                    continue;
+                };
+                let Ok(section) = objs[to.0].section_by_index(SectionIndex(to.1)) else {
+                    continue;
+                };
+                if !is_merged_data(section.elf_section_header()) {
+                    continue;
+                }
+                let RelocationFlags::Elf { r_type } = r.flags() else {
+                    continue;
+                };
+                let after = bytes_after_the_field(r_type);
+                let named = match r.target() {
+                    RelocationTarget::Symbol(i) => objs[o]
+                        .symbol_by_index(i)
+                        .ok()
+                        .filter(|x| x.elf_symbol().st_type() != STT_SECTION),
+                    _ => None,
+                };
+                let offset = match named {
+                    Some(x) if x.is_local() => x.address(),
+                    Some(x) => x
+                        .name()
+                        .ok()
+                        .and_then(|n| globals.get(n))
+                        .and_then(|g| objs[g.obj].symbol_by_index(g.idx).ok())
+                        .map_or(0, |x| x.address()),
+                    None => {
+                        if after != 0 {
+                            shifted_constants.insert(to);
+                        }
+                        (r.addend() as i128 + after) as u64
+                    }
+                };
+                offsets.entry(to).or_default().insert(offset);
+            }
+        }
+    }
+    (offsets, shifted_constants)
+}
+
+fn piece_ends(
+    s: &object::read::elf::ElfSection64<Endianness>,
+    shifted_constants: &HashSet<SectionId>,
+    o: usize,
+) -> Option<Vec<usize>> {
+    let h = s.elf_section_header();
+    let d = s.data().ok()?;
+    if !is_merged_data(h) {
+        return None;
+    }
+    let entry = h.sh_entsize(LE) as usize;
+    if h.sh_flags(LE).0 & SHF_STRINGS.0 != 0 {
+        let mut ends: Vec<usize> = (0..d.len()).filter(|i| d[*i] == 0).map(|i| i + 1).collect();
+        if ends.last() != Some(&d.len()) && !d.is_empty() {
+            ends.push(d.len());
+        }
+        return (entry == 1).then_some(ends);
+    }
+    let splits_evenly = matches!(entry, 4 | 8 | 16 | 32)
+        && s.align() <= entry as u64
+        && d.len().is_multiple_of(entry);
+    (splits_evenly && !shifted_constants.contains(&(o, s.index().0)))
+        .then(|| (entry..=d.len()).step_by(entry).collect())
+}
+
 fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>, String> {
     let base: u64 = if pie { 0 } else { 0x40_0000 };
     let mut lk = Linker {
+        machine: None,
         objs: vec![],
         names: vec![],
         globals: BTreeMap::new(),
@@ -564,11 +759,13 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
         }
     }
     let Linker {
+        machine,
         objs,
         names,
         globals,
         ..
     } = lk;
+    let machine = machine.ok_or("nothing to link")?;
 
     // COMDAT groups: first copy of each signature wins.
     let mut seen = HashSet::new();
@@ -588,6 +785,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
         }
     }
     let sec_of = |o: usize, i: usize| objs[o].section_by_index(SectionIndex(i)).unwrap();
+    let (used_offsets, shifted_constants) = references_into_merged_data(&objs, &globals, &dropped);
     // Kept sections: class per (obj, section index), and per class in input order.
     let mut class: Vec<Vec<Option<Class>>> = vec![];
     let mut by: BTreeMap<Class, SecList> = BTreeMap::new();
@@ -634,32 +832,24 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
                 v[si] = Some(Class::Ro);
                 continue;
             }
-            if fl & SHF_MERGE.0 != 0
-                && fl & SHF_STRINGS.0 != 0
-                && h.sh_entsize(LE) == 1
-                && fl & (SHF_WRITE.0 | SHF_TLS.0) == 0
-                && ty != SHT_NOBITS
-            {
+            if let Some(ends) = piece_ends(&s, &shifted_constants, o) {
                 let al = s.align();
                 let g = *str_key.entry((fl, al)).or_insert_with(|| {
-                    strs.push((vec![], HashMap::new(), al));
+                    strs.push((vec![], BTreeMap::new(), al));
                     strs.len() - 1
                 });
                 let d = data()?;
-                let (buf, map, _) = &mut strs[g];
+                let used = used_offsets.get(&(o, si));
                 let mut pieces = vec![];
                 let mut at = 0;
-                while at < d.len() {
-                    let end = d[at..]
-                        .iter()
-                        .position(|&b| b == 0)
-                        .map_or(d.len(), |p| at + p + 1);
-                    let st = &d[at..end];
-                    let out = *map.entry(st.to_vec()).or_insert_with(|| {
-                        buf.extend_from_slice(st);
-                        (buf.len() - st.len()) as u64
-                    });
-                    pieces.push((at as u64, st.len() as u64, Some(out)));
+                for end in ends {
+                    let reach = if end == d.len() { u64::MAX } else { end as u64 };
+                    let is_used = keep == Keep::Everything
+                        || used.is_some_and(|u| u.range(at as u64..reach).next().is_some());
+                    if is_used {
+                        strs[g].1.insert(d[at..end].to_vec(), 0);
+                    }
+                    pieces.push((at as u64, (end - at) as u64, is_used.then_some(0)));
                     at = end;
                 }
                 remap.insert(
@@ -678,6 +868,26 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
             }
         }
         class.push(v);
+    }
+    for (buf, offsets, al) in &mut strs {
+        for (piece, at) in offsets {
+            buf.resize(align(buf.len() as u64, *al) as usize, 0);
+            *at = buf.len() as u64;
+            buf.extend_from_slice(piece);
+        }
+    }
+    for (&(o, si), r) in &mut remap {
+        let d = sec_of(o, si)
+            .data()
+            .map_err(|e| format!("{}: {e}", names[o]))?;
+        for (at, len, out) in &mut r.pieces {
+            if out.is_some() {
+                *out = strs[r.anchor - 1]
+                    .1
+                    .get(&d[*at as usize..(*at + *len) as usize])
+                    .copied();
+            }
+        }
     }
     for c in [Class::Init, Class::Fini] {
         if let Some(l) = by.get_mut(&c) {
@@ -802,13 +1012,13 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
                 continue;
             };
             let RelocationTarget::Symbol(s) = r.target() else {
-                if pie && r_type == R_X86_64_64 {
+                if pie && matches!(r_type, R_X86_64_64 | R_AARCH64_ABS64) {
                     nrel += 1;
                 }
                 continue;
             };
             match r_type {
-                R_X86_64_64 if pie => nrel += !abs_sym(o, s)? as u64,
+                R_X86_64_64 | R_AARCH64_ABS64 if pie => nrel += !abs_sym(o, s)? as u64,
                 R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX
                     if !abs_sym(o, s)? && can_relax(d, off) =>
                 {
@@ -817,8 +1027,12 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
                 R_X86_64_GOTPCREL
                 | R_X86_64_GOTTPOFF
                 | R_X86_64_GOTPCRELX
-                | R_X86_64_REX_GOTPCRELX => {
-                    let k = (key(o, s)?, r_type == R_X86_64_GOTTPOFF);
+                | R_X86_64_REX_GOTPCRELX
+                | R_AARCH64_ADR_GOT_PAGE
+                | R_AARCH64_LD64_GOT_LO12_NC
+                | R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+                | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
+                    let k = (key(o, s)?, holds_thread_offset(r_type));
                     if !got_idx.contains_key(&k) {
                         got_idx.insert(k.clone(), got.len());
                         got.push((o, s, k.1));
@@ -833,14 +1047,21 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     }
     let nslots = got.len().max(1) as u64; // keeps the RW segment non-empty
 
-    // Layout. File offset = vaddr - base everywhere; segments start on page boundaries.
     let has_tls = by.contains_key(&Class::Tdata) || by.contains_key(&Class::Tbss);
-    // PHDR, 3 x LOAD, GNU_STACK, GNU_RELRO, [TLS], [DYNAMIC], [GNU_EH_FRAME]
-    let phnum = 6 + has_tls as u64 + pie as u64 + has_eh as u64;
+    // PHDR, 4 x LOAD, GNU_STACK, GNU_RELRO, [TLS], [DYNAMIC], [GNU_EH_FRAME]
+    let phnum = 7 + has_tls as u64 + pie as u64 + has_eh as u64;
     let mut sec_addr: Vec<Vec<u64>> = class.iter().map(|v| vec![NONE; v.len()]).collect();
     let mut cur = 64 + 56 * phnum;
     let mut region: BTreeMap<Class, (u64, u64)> = BTreeMap::new();
-    let mut tls_align = 1;
+    let tls_align = [Class::Tdata, Class::Tbss]
+        .into_iter()
+        .flat_map(&list)
+        .map(|(o, i)| sec_of(o, i).align())
+        .fold(1, u64::max);
+    let mut segments = Segments {
+        page: machine.largest_page(),
+        starts_after_a_jump: vec![],
+    };
     let mut put = |cur: &mut u64, c: Class, sec_addr: &mut Vec<Vec<u64>>| -> (u64, u64) {
         let start = *cur;
         let mut first = None;
@@ -850,9 +1071,6 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
             first.get_or_insert(*cur);
             sec_addr[o][i] = base + *cur;
             *cur += s.size();
-            if c == Class::Tdata {
-                tls_align = tls_align.max(s.align());
-            }
         }
         let r = (first.unwrap_or(start), *cur);
         region.insert(c, r);
@@ -880,11 +1098,11 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
         cur += buf.len() as u64;
     }
     let ro_end = cur;
-    cur = align(cur, PAGE);
+    cur = segments.next(align(cur, CACHE_LINE));
     let text_start = cur;
     put(&mut cur, Class::Text, &mut sec_addr);
     let text_end = cur;
-    cur = align(cur, PAGE);
+    cur = segments.next(align(cur, CACHE_LINE.max(tls_align)));
     let rw_start = cur;
     for c in [
         Class::Tdata,
@@ -904,8 +1122,10 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     cur = align(cur, 8);
     let got_off = cur;
     cur += nslots * 8;
-    let relro_end = align(cur, PAGE);
-    cur = relro_end;
+    let relro_file_end = cur;
+    let relro_end = align(cur, segments.page);
+    cur = segments.next(align(cur, CACHE_LINE));
+    let data_start = cur;
     put(&mut cur, Class::Data, &mut sec_addr);
     let rw_file_end = cur;
     put(&mut cur, Class::Bss, &mut sec_addr);
@@ -927,7 +1147,6 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     }; // offset inside the TLS block
     for (o, i) in list(Class::Tbss) {
         let s = sec_of(o, i);
-        tls_align = tls_align.max(s.align());
         tcur = align(tcur, s.align());
         sec_addr[o][i] = tls_start + tcur;
         tcur += s.size();
@@ -938,8 +1157,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     } else {
         0
     };
-    // x86-64 variant II: the thread pointer sits at the end of the aligned TLS block.
-    let tp_base = tls_start + align(tls_memsz, tls_align);
+    let tp_base = machine.thread_pointer(tls_start, tls_memsz, tls_align);
     // Remapped input sections point at their chunk; `.debug_*` at their offset in the merged section.
     for (k, r) in &remap {
         sec_addr[k.0][k.1] = anchor_addr[r.anchor];
@@ -1077,11 +1295,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
             if skip.contains(&(o, i, off)) {
                 continue; // the __tls_get_addr call of a relaxed TLS sequence
             }
-            let bias = if matches!(r_type, R_X86_64_PC32 | R_X86_64_PLT32) {
-                4
-            } else {
-                0
-            };
+            let bias = bytes_after_the_field(r_type);
             let mut a = r.addend() as i128;
             let mut abs = false;
             let (s, sym) = match r.target() {
@@ -1090,7 +1304,8 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
                     let sy = objs[o].symbol_by_index(x).map_err(|e| e.to_string())?;
                     match sy.section() {
                         SymbolSection::Section(k)
-                            if sy.is_local() && remap.contains_key(&(o, k.0)) =>
+                            if sy.elf_symbol().st_type() == STT_SECTION
+                                && remap.contains_key(&(o, k.0)) =>
                         {
                             let t =
                                 taddr(&sec_addr, o, k.0, (sy.address() as i128 + a + bias) as u64)
@@ -1116,13 +1331,30 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
             let slot = || -> Result<i128, String> {
                 let k = (
                     key(o, sym.ok_or("GOT reloc without symbol")?)?,
-                    r_type == R_X86_64_GOTTPOFF,
+                    holds_thread_offset(r_type),
                 );
                 Ok((got_addr + 8 * got_idx[&k] as u64) as i128)
             };
             let mut at = (p_addr - base) as usize;
             let g = got_addr as i128;
-            if pie && !abs && matches!(r_type, R_X86_64_32 | R_X86_64_32S) {
+            if let Some(field) = aarch64::Field::of(r_type) {
+                let target = match field.points_at() {
+                    aarch64::PointsAt::Symbol if abs && s == 0 && field.is_branch() => p + 4,
+                    aarch64::PointsAt::Symbol => s + a,
+                    aarch64::PointsAt::GotSlot => slot()?,
+                    aarch64::PointsAt::ThreadOffset => s + a - tp_base as i128,
+                };
+                let old = u32::from_le_bytes(img[at..at + 4].try_into().unwrap());
+                let new = field.patched(old, target, p).ok_or_else(|| {
+                    format!(
+                        "{}: relocation type {r_type} overflows (value {target:#x})",
+                        names[o]
+                    )
+                })?;
+                img[at..at + 4].copy_from_slice(&new.to_le_bytes());
+                continue;
+            }
+            if pie && !abs && matches!(r_type, R_X86_64_32 | R_X86_64_32S | R_AARCH64_ABS32) {
                 return Err(format!(
                     "{}: relocation type {r_type} against a relocatable symbol cannot be used in a static PIE (compile with -fPIE)",
                     names[o]
@@ -1131,11 +1363,11 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
             // (value, width in bytes, signed?)
             let (v, w, signed): (i128, usize, bool) = match r_type {
                 R_X86_64_NONE => continue,
-                R_X86_64_64 => {
+                R_X86_64_64 | R_AARCH64_ABS64 => {
                     if pie && !abs {
                         if !writable {
                             return Err(format!(
-                                "{}: R_X86_64_64 in a read-only section cannot be used in a static PIE (compile with -fPIE)",
+                                "{}: a 64-bit address in a read-only section cannot be used in a static PIE (compile with -fPIE)",
                                 names[o]
                             ));
                         }
@@ -1143,10 +1375,12 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
                     }
                     (s + a, 8, false)
                 }
-                R_X86_64_PC32 | R_X86_64_PLT32 => (s + a - p, 4, true),
-                R_X86_64_32 => (s + a, 4, false),
+                R_X86_64_PC32 | R_X86_64_PLT32 | R_AARCH64_PREL32 | R_AARCH64_PLT32 => {
+                    (s + a - p, 4, true)
+                }
+                R_X86_64_32 | R_AARCH64_ABS32 => (s + a, 4, false),
                 R_X86_64_32S => (s + a, 4, true),
-                R_X86_64_PC64 => (s + a - p, 8, true),
+                R_X86_64_PC64 | R_AARCH64_PREL64 => (s + a - p, 8, true),
                 R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX if relaxed.contains(&(o, i, off)) => {
                     let mut extra = 0;
                     match (img[at - 2], img[at - 1]) {
@@ -1240,8 +1474,8 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
             };
             let (w, v) = match r_type {
                 R_X86_64_NONE => continue,
-                R_X86_64_64 => (8, t.map_or(0, |t| t + a)),
-                R_X86_64_32 | R_X86_64_32S => (4, t.map_or(0, |t| t + a)),
+                R_X86_64_64 | R_AARCH64_ABS64 => (8, t.map_or(0, |t| t + a)),
+                R_X86_64_32 | R_X86_64_32S | R_AARCH64_ABS32 => (4, t.map_or(0, |t| t + a)),
                 _ => continue, // e.g. DTPOFF64: left as is
             };
             dbg_relocs.push((g, base_off + off, w, v));
@@ -1304,7 +1538,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
         for (n, (at, add)) in dynrel.iter().enumerate() {
             let p = rela_off as usize + 24 * n;
             img[p..p + 8].copy_from_slice(&at.to_le_bytes());
-            img[p + 8..p + 16].copy_from_slice(&(R_X86_64_RELATIVE.0 as u64).to_le_bytes());
+            img[p + 8..p + 16].copy_from_slice(&machine.relative_relocation().to_le_bytes());
             img[p + 16..p + 24].copy_from_slice(&add.to_le_bytes());
         }
         let mut p = dyn_off as usize;
@@ -1339,7 +1573,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
                 ty,
                 fl,
                 addr: base + a,
-                off: a,
+                off: segments.file_offset(a),
                 size: b - a,
                 al,
                 es,
@@ -1547,7 +1781,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     let first_global = loc.len() as u32 + 1;
 
     // Non-loaded tail of the file.
-    let mut out = img;
+    let mut out = segments.file_bytes(&img);
     for (name, buf) in &dbg {
         shs.push(Sh {
             name: name.clone(),
@@ -1625,7 +1859,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     let mut h = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (v, w) in [
         (if pie { 3u64 } else { 2 }, 2), // ET_DYN / ET_EXEC
-        (62, 2),                         // EM_X86_64
+        (machine.number(), 2),
         (1, 4),
         (e, 8),
         (64, 8), // e_phoff
@@ -1643,21 +1877,37 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     let mut ph = |ty: ProgramType, fl: ProgramFlags, off: u64, fsz: u64, msz: u64, al: u64| {
         h.extend_from_slice(&ty.0.to_le_bytes());
         h.extend_from_slice(&fl.0.to_le_bytes());
-        for v in [off, base + off, base + off, fsz, msz, al] {
+        for v in [
+            segments.file_offset(off),
+            base + off,
+            base + off,
+            fsz,
+            msz,
+            al,
+        ] {
             h.extend_from_slice(&v.to_le_bytes());
         }
     };
     ph(PT_PHDR, PF_R, 64, 56 * phnum, 56 * phnum, 8);
-    ph(PT_LOAD, PF_R, 0, ro_end, ro_end, PAGE);
+    let page = segments.page;
+    ph(PT_LOAD, PF_R, 0, ro_end, ro_end, page);
     let tsz = text_end - text_start;
-    ph(PT_LOAD, PF_R | PF_X, text_start, tsz, tsz, PAGE);
+    ph(PT_LOAD, PF_R | PF_X, text_start, tsz, tsz, page);
     ph(
         PT_LOAD,
         PF_R | PF_W,
         rw_start,
-        rw_file_end - rw_start,
-        bss_end - rw_start,
-        PAGE,
+        relro_file_end - rw_start,
+        relro_end - rw_start,
+        page,
+    );
+    ph(
+        PT_LOAD,
+        PF_R | PF_W,
+        data_start,
+        rw_file_end - data_start,
+        bss_end - data_start,
+        page,
     );
     if pie {
         ph(PT_DYNAMIC, PF_R | PF_W, dyn_off, 16 * 7, 16 * 7, 8);
@@ -1668,7 +1918,7 @@ fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>,
     if has_eh {
         ph(PT_GNU_EH_FRAME, PF_R, hdr_off, hdr_size, hdr_size, 4);
     }
-    ph(PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, 16);
+    ph(PT_GNU_STACK, PF_R | PF_W, 0, 0, DEFAULT_THREAD_STACK, 16);
     ph(
         PT_GNU_RELRO,
         PF_R,

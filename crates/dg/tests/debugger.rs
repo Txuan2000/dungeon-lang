@@ -48,13 +48,10 @@ fn a_debugger_sees_dungeon_lines_and_variables() {
         assert!(contains(&symbols, "l5_total"));
     }
     if cfg!(target_os = "linux") && gdb_installed() {
-        let gdb = Command::new("gdb")
-            .args(["-batch", "-nx", "-ex", "break area.dg:3", "-ex", "run"])
-            .args(["-ex", "info locals", "-ex", "backtrace"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&gdb.stdout);
+        let said = gdb(
+            &exe,
+            &["break area.dg:3", "run", "info locals", "backtrace"],
+        );
         assert!(said.contains("l5_total = 12"), "{said}");
         assert!(said.contains("area.dg:3"), "{said}");
         assert!(said.contains("area.dg:6"), "{said}");
@@ -167,11 +164,10 @@ fn an_optimized_program_keeps_lines_names_and_types() {
 }
 
 fn gdb(exe: &Path, commands: &[&str]) -> String {
+    let script = exe.with_extension("gdb");
+    std::fs::write(&script, commands.join("\n")).unwrap();
     let mut gdb = Command::new("gdb");
-    gdb.args(["-batch", "-nx"]);
-    for command in commands {
-        gdb.args(["-ex", command]);
-    }
+    gdb.args(["-batch", "-nx", "-x"]).arg(&script);
     let said = gdb.arg(exe).output().unwrap();
     String::from_utf8_lossy(&said.stdout).into_owned()
 }

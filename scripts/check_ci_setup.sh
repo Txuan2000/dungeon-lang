@@ -31,3 +31,9 @@ if [ -n "$guessing" ]; then
     exit 1
 fi
 echo "network tests wait for events, not for time"
+
+if grep -rnF '"-ex"' crates/dg/tests; then
+    echo "FAIL pass gdb its commands with -x FILE: the gdb wrapper on GitHub's Windows machines splits -ex at spaces"
+    exit 1
+fi
+echo "gdb commands go through a file"

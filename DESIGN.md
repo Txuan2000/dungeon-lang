@@ -1712,10 +1712,18 @@ lẫn arm64. `linux-riscv64`, `wasm32` và `--backend c` giữ đường C.
   từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker → in
   `ghi chú: linker riêng không link được (...), dùng zig để link` và link đúng object đó bằng zig. Target khác cũng gộp như vậy
   và link bằng zig, với cùng cờ bảo vệ của đường C (PIE, RELRO, stack protector). 
-- **Link release linux-x64 bằng linker riêng** (`dg_link::link_stripped_static_pie_x86_64`): giữ section nào đi tới được qua relocation từ
+- **Link release linux-x64 và linux-arm64 bằng linker riêng** (`dg_link::link_stripped_static_pie`): giữ section nào đi tới được qua relocation từ
   `_start`, từ `.init`/`.fini`/`init_array`/`fini_array`/`preinit_array` và từ section có `SHF_GNU_RETAIN`; nhóm COMDAT sống chết cùng nhau. Bảng
   unwind không giữ hàm sống, nhưng dữ liệu nó trỏ tới (LSDA, personality của C++) thì được giữ. Bỏ luôn symbol và `.debug_*`. Đo trên
-  `dictcount`: file chạy 30 KB (zig 24 KB, chưa bỏ section là 1,7 MB), build lại 116 ms so với 255 ms.
+  `dictcount`: file chạy 25 KB (zig 24 KB, chưa bỏ section là 1,7 MB), build lại 116 ms so với 255 ms.
+  - **Hằng và chuỗi gộp được** (`SHF_MERGE`) cắt thành từng mảnh: chỉ giữ mảnh có relocation trỏ tới, xếp theo nội dung và căn mỗi mảnh theo
+    section. Giữ cả section thì file phụ thuộc máy build: thứ tự hằng số trong `libzigc.a` khác nhau giữa Windows và Linux (job
+    `repro-compare` bắt được). Relocation qua symbol có tên lấy mảnh tại symbol rồi mới cộng addend, vì lệnh có hằng tức thời đi sau mang addend
+    `-5`. Section hằng bị trỏ tới bằng symbol của section kèm relocation tính từ PC thì để nguyên, vì không suy ra được mảnh.
+  - **Segment nối liền trong file**: địa chỉ nhảy một trang, còn file không chèn byte 0 (như lld), nên trang 64 KB của arm64 không làm
+    phình file. `PT_GNU_STACK` ghi 16 MB như zig: musl lấy số này làm cỡ ngăn xếp cho thread do thư viện C tự tạo.
+  - **AArch64** (`aarch64.rs`): TLS descriptor đổi thẳng thành offset cố định. Giá trị không vừa trường lệnh, object lẫn hai kiến trúc hay relocation
+    lạ đều là lỗi, rồi lùi về zig. Đã đối chiếu 96.591 lệnh của một chương trình (musl, thread, TLS, số thực) với bản lld: cùng đích.
 - **Debug info** (`-g --release`, `dg_llvm::compile_for_debugger`, `dg-llvm/src/debug.rs`): không có `-g` thì IR không đổi một
   byte. Có `-g`: mỗi hàm có dòng nguồn một `DISubprogram`, mỗi lệnh một `DILocation` lấy từ `SetLoc` gần nhất (biểu thức từ
   file khác dùng `DILexicalBlockFile`), mỗi local một bản ghi biến; kiểu dùng `Layouts` chung nên offset
