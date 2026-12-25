@@ -2,7 +2,7 @@
 //! strings, init/fini ordering, archive index, GOT relaxation. Needs the pinned zig (skipped when
 //! absent); programs run under WSL on a Windows host (skipped when WSL is not usable).
 
-use dg_link::{link_static_pie_x86_64, link_static_x86_64, Input};
+use dg_link::{link_static_pie_x86_64, link_static_x86_64, link_stripped_static_pie_x86_64, Input};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -461,6 +461,51 @@ fn symbols_unwind_tables_and_debug_info() {
             let t = String::from_utf8_lossy(&o.0).to_string();
             assert!(t.contains("#0") && t.contains("main"), "{t}");
         }
+    }
+}
+
+const WITH_UNUSED_PARTS: &str = r#"
+#include <stdio.h>
+__attribute__((used, retain)) static const char kept[] = "kept without a reference";
+extern int unused_and_undefined(void);
+const char unused_text[] = "text of an unused function";
+int unused(void) { puts(unused_text); return unused_and_undefined(); }
+static int on_exit_seen;
+__attribute__((destructor)) static void at_end(void) { printf("destructor %d\n", on_exit_seen); }
+static int twice(int x) { return x * 2; }
+int (*table[])(int) = {twice};
+int main(void) { on_exit_seen = table[0](21); puts("main"); return 4; }
+"#;
+
+#[test]
+fn stripped_pie_drops_what_nothing_reaches() {
+    let Some((z, case)) = zig().zip(musl_pie().as_ref()) else {
+        eprintln!("SKIPPED: zig toolchain needed");
+        return;
+    };
+    let dir = tmp("stripped-pie");
+    let l = libc(&z, true).unwrap();
+    let flags = ["-O1", "-fPIE", "-ffunction-sections", "-fdata-sections"];
+    let user = cc(&z, &dir, "parts", WITH_UNUSED_PARTS, &flags);
+    let small = link_stripped_static_pie_x86_64(&libc_inputs(l, true, user), "_start").unwrap();
+    let has = |text: &str| small.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(has("kept without a reference"));
+    assert!(!has("text of an unused function"));
+    let names: Vec<String> = sections(&small).into_iter().map(|s| s.0).collect();
+    assert!(!names.iter().any(|n| n.starts_with(".debug_")), "{names:?}");
+    assert!(small.len() < 40_000, "{} bytes", small.len());
+    if let Some((out, code)) = run(&dir, "small", &small) {
+        assert_eq!(String::from_utf8_lossy(&out), "main\ndestructor 42\n");
+        assert_eq!(code, Some(4));
+    }
+
+    let user = cc(&z, &dir, "whole", PROG, &flags);
+    let whole = link_stripped_static_pie_x86_64(&libc_inputs(l, true, user), "_start").unwrap();
+    assert!(whole.len() * 4 < case.ours.len());
+    if let Some((ours, code)) = run(&dir, "whole", &whole) {
+        let (zig, zig_code) = run(&case.dir, "zig-again", &case.zig).unwrap();
+        assert_eq!(without_aslr(&ours), without_aslr(&zig));
+        assert_eq!(code, zig_code);
     }
 }
 

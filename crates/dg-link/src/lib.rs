@@ -387,16 +387,139 @@ fn can_relax(d: &[u8], off: u64) -> bool {
 /// Links `inputs` (objects and archives, in command-line order) into a static ELF64 x86-64
 /// `ET_EXEC` whose entry point is the symbol `entry`. Same inputs give the same bytes.
 pub fn link_static_x86_64(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
-    link(inputs, entry, false)
+    link(inputs, entry, false, Keep::Everything)
 }
 
 /// Same, but a static-PIE (`ET_DYN`, self-relocating via `R_X86_64_RELATIVE`, ASLR-able). The
 /// inputs must be position independent (`-fPIE`, and a PIE musl with `rcrt1.o` as start file).
 pub fn link_static_pie_x86_64(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
-    link(inputs, entry, true)
+    link(inputs, entry, true, Keep::Everything)
 }
 
-fn link(inputs: &[Input], entry: &str, pie: bool) -> Result<Vec<u8>, String> {
+pub fn link_stripped_static_pie_x86_64(inputs: &[Input], entry: &str) -> Result<Vec<u8>, String> {
+    link(inputs, entry, true, Keep::OnlyWhatRuns)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Keep {
+    Everything,
+    OnlyWhatRuns,
+}
+
+fn target_section(
+    objs: &[Obj],
+    globals: &BTreeMap<String, G>,
+    o: usize,
+    target: RelocationTarget,
+) -> Option<(usize, usize)> {
+    let i = match target {
+        RelocationTarget::Section(k) => return Some((o, k.0)),
+        RelocationTarget::Symbol(i) => i,
+        _ => return None,
+    };
+    let s = objs[o].symbol_by_index(i).ok()?;
+    let (o, s) = if s.is_local() {
+        (o, s)
+    } else {
+        let g = globals.get(s.name().ok()?)?;
+        (g.obj, objs[g.obj].symbol_by_index(g.idx).ok()?)
+    };
+    match s.section() {
+        SymbolSection::Section(k) => Some((o, k.0)),
+        _ => None,
+    }
+}
+
+fn unreachable_sections(
+    objs: &[Obj],
+    globals: &BTreeMap<String, G>,
+    dropped: &[HashSet<usize>],
+    entry: &str,
+) -> Vec<HashSet<usize>> {
+    let mut groups: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut work: Vec<(usize, usize)> = vec![];
+    if let Some(g) = globals.get(entry) {
+        if let Ok(SymbolSection::Section(k)) =
+            objs[g.obj].symbol_by_index(g.idx).map(|s| s.section())
+        {
+            work.push((g.obj, k.0));
+        }
+    }
+    let is_unwind_table = |name: &str| name == ".eh_frame";
+    for (o, f) in objs.iter().enumerate() {
+        for c in f.comdats() {
+            let members: Vec<usize> = c.sections().map(|s| s.0).collect();
+            for m in &members {
+                groups.insert((o, *m), members.clone());
+            }
+        }
+        for s in f.sections() {
+            let h = s.elf_section_header();
+            let (ty, fl) = (h.sh_type(LE), h.sh_flags(LE).0);
+            let name = s.name().unwrap_or("");
+            if fl & SHF_ALLOC.0 == 0 {
+                continue;
+            }
+            let runs_without_a_reference = matches!(
+                classify(name, ty, fl),
+                Some(Class::PreInit | Class::Init | Class::Fini)
+            ) || matches!(name, ".init" | ".fini")
+                || fl & SHF_GNU_RETAIN.0 != 0;
+            if runs_without_a_reference {
+                work.push((o, s.index().0));
+            }
+            if !is_unwind_table(name) {
+                continue;
+            }
+            for (_, r) in s.relocations() {
+                let Some((to, ti)) = target_section(objs, globals, o, r.target()) else {
+                    continue;
+                };
+                let is_code = objs[to]
+                    .section_by_index(SectionIndex(ti))
+                    .is_ok_and(|t| t.elf_section_header().sh_flags(LE).0 & SHF_EXECINSTR.0 != 0);
+                let through_a_global = matches!(r.target(), RelocationTarget::Symbol(i)
+                    if objs[o].symbol_by_index(i).is_ok_and(|x| !x.is_local()));
+                if !is_code || through_a_global {
+                    work.push((to, ti));
+                }
+            }
+        }
+    }
+    let mut live: Vec<HashSet<usize>> = vec![HashSet::new(); objs.len()];
+    while let Some((o, i)) = work.pop() {
+        if dropped[o].contains(&i) || !live[o].insert(i) {
+            continue;
+        }
+        if let Some(members) = groups.get(&(o, i)) {
+            work.extend(members.iter().map(|m| (o, *m)));
+        }
+        let Ok(sec) = objs[o].section_by_index(SectionIndex(i)) else {
+            continue;
+        };
+        if is_unwind_table(sec.name().unwrap_or("")) {
+            continue;
+        }
+        for (_, r) in sec.relocations() {
+            work.extend(target_section(objs, globals, o, r.target()));
+        }
+    }
+    objs.iter()
+        .zip(live)
+        .map(|(f, live)| {
+            f.sections()
+                .filter(|s| {
+                    s.elf_section_header().sh_flags(LE).0 & SHF_ALLOC.0 != 0
+                        && !is_unwind_table(s.name().unwrap_or(""))
+                        && !live.contains(&s.index().0)
+                })
+                .map(|s| s.index().0)
+                .collect()
+        })
+        .collect()
+}
+
+fn link(inputs: &[Input], entry: &str, pie: bool, keep: Keep) -> Result<Vec<u8>, String> {
     let base: u64 = if pie { 0 } else { 0x40_0000 };
     let mut lk = Linker {
         objs: vec![],
@@ -458,6 +581,12 @@ fn link(inputs: &[Input], entry: &str, pie: bool) -> Result<Vec<u8>, String> {
             }
         }
     }
+    if keep == Keep::OnlyWhatRuns {
+        let unreachable = unreachable_sections(&objs, &globals, &dropped, entry);
+        for (dropped, unreachable) in dropped.iter_mut().zip(unreachable) {
+            dropped.extend(unreachable);
+        }
+    }
     let sec_of = |o: usize, i: usize| objs[o].section_by_index(SectionIndex(i)).unwrap();
     // Kept sections: class per (obj, section index), and per class in input order.
     let mut class: Vec<Vec<Option<Class>>> = vec![];
@@ -484,7 +613,11 @@ fn link(inputs: &[Input], entry: &str, pie: bool) -> Result<Vec<u8>, String> {
             let data = || s.data().map_err(|e| format!("{}: {e}", names[o]));
             if fl & SHF_ALLOC.0 == 0 {
                 // shortcut: compressed (SHF_COMPRESSED) debug sections are dropped, not relocated
-                if nm.starts_with(".debug_") && fl & SHF_COMPRESSED.0 == 0 && ty == SHT_PROGBITS {
+                if keep == Keep::Everything
+                    && nm.starts_with(".debug_")
+                    && fl & SHF_COMPRESSED.0 == 0
+                    && ty == SHT_PROGBITS
+                {
                     let g = *dbg_idx.entry(nm.to_string()).or_insert_with(|| {
                         dbg.push((nm.to_string(), vec![]));
                         dbg.len() - 1
@@ -1394,6 +1527,10 @@ fn link(inputs: &[Input], entry: &str, pie: bool) -> Result<Vec<u8>, String> {
                 glob.push(x);
             }
         }
+    }
+    if keep == Keep::OnlyWhatRuns {
+        loc.clear();
+        glob.clear();
     }
     let mut strtab = vec![0u8];
     let mut symtab = vec![0u8; 24];

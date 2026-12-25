@@ -1192,7 +1192,7 @@ pub fn link_clif(
     if target.os == "linux" && target.arch == "x86_64" && env.libs.is_empty() {
         // The helper object is the same -fPIE one the zig link uses (only PC32/PLT32/GOTPCREL
         // relocations, which dg-link supports), so the cache is shared.
-        match own_link(&zig, &helper_o, user_obj, objects, out_exe) {
+        match own_link(&zig, Some(&helper_o), user_obj, objects, out_exe) {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
         }
@@ -1365,10 +1365,13 @@ pub fn link_llvm(
     if debuggable {
         return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
     }
-    if target.name == "windows-x64" && env.libs.is_empty() {
+    if matches!(target.name, "windows-x64" | "linux-x64") && env.libs.is_empty() {
         let linked = fs::read(&program)
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
-            .and_then(|data| own_link_pe(&zig, None, &data, objects, net, out_exe));
+            .and_then(|data| match target.os {
+                "windows" => own_link_pe(&zig, None, &data, objects, net, out_exe),
+                _ => own_link(&zig, None, &data, objects, out_exe),
+            });
         match linked {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
@@ -1569,7 +1572,7 @@ fn libc_dir(zig: &Path) -> Result<PathBuf, String> {
 /// Links user object + helper object + musl with `dg-link` into `out_exe` (static-PIE ET_DYN).
 fn own_link(
     zig: &Path,
-    helper_o: &Path,
+    helper_o: Option<&Path>,
     user_obj: &[u8],
     objects: &[PathBuf],
     out_exe: &Path,
@@ -1589,15 +1592,22 @@ fn own_link(
             name: "user.o".into(),
             data: user_obj.to_vec(),
         },
-        rd(helper_o, "helper.o")?,
     ];
+    if let Some(helper) = helper_o {
+        inputs.push(rd(helper, "helper.o")?);
+    }
     for (i, o) in objects.iter().enumerate() {
         inputs.push(rd(o, &format!("cdep{i}.o"))?);
     }
     for f in ["libc.a", "libzigc.a", "libcompiler_rt.a"] {
         inputs.push(rd(&dir.join(f), f)?);
     }
-    let exe = dg_link::link_static_pie_x86_64(&inputs, "_start")?;
+    let release = helper_o.is_none();
+    let exe = if release {
+        dg_link::link_stripped_static_pie_x86_64(&inputs, "_start")?
+    } else {
+        dg_link::link_static_pie_x86_64(&inputs, "_start")?
+    };
     if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
