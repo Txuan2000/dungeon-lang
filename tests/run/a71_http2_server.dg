@@ -1,0 +1,134 @@
+import std.bin
+import std.h2
+import std.http
+import std.net
+import std.task
+
+fn ask(id: int, method: str, path: str, body: list[u8]) -> list[u8]:
+    let known = h2.known_fields()
+    var block: list[u8] = []
+    for (k, v) in [(":method", method), (":scheme", "http"), (":path", path), (":authority", "x")]:
+        h2.put_field(block, known, k, v)
+    var out: list[u8] = []
+    h2.put_frame(out, 1, 4 if body.len() > 0 else 5, id, block.len())
+    out.extend(block)
+    if body.len() > 0:
+        h2.put_frame(out, 0, 1, id, body.len())
+        out.extend(body)
+    return out
+
+fn show(b: list[u8], table: inout h2.Table) -> str:
+    var out = ""
+    var at = 0
+    while b.len() - at >= 9:
+        let size = h2.word(b, at) >> 8
+        let kind = b[at + 3].to_int()
+        let id = h2.word(b, at + 5)
+        let part = b.slice(at + 9, at + 9 + size)
+        if kind == 1:
+            out += f"[{id} mở"
+            match h2.decode(table, part, 10000):
+                None => out += " hỏng"
+                Some(block) =>
+                    for (k, v) in block.fields:
+                        if k != "date":
+                            out += f" {k}={v}"
+            out += "]"
+        elif kind == 0:
+            out += f"[{id} {bin.to_text(part, 0, size).unwrap_or("?")}]"
+        elif kind == 3:
+            out += f"[{id} huỷ {h2.word(part, 0)}]"
+        elif kind == 7:
+            out += f"[dừng {h2.word(part, 0)} {h2.word(part, 4)}]"
+        if (kind == 0 or kind == 1) and b[at + 4].to_int() & 1 == 1:
+            out += f"[{id} hết]"
+        at += 9 + size
+    return out
+
+async fn collect(s: net.Stream, ends: int) -> list[u8]:
+    var got: list[u8] = []
+    while true:
+        var seen = 0
+        var at = 0
+        while got.len() - at >= 9:
+            let kind = got[at + 3].to_int()
+            if kind == 7 or kind == 3 or ((kind == 0 or kind == 1) and got[at + 4].to_int() & 1 == 1):
+                seen += 1
+            at += 9 + (h2.word(got, at) >> 8)
+        if seen >= ends and at == got.len():
+            return got
+        match await s.read_bytes_timeout(65536, 5000):
+            Err(e) =>
+                print(e.text())
+                return got
+            Ok(b) =>
+                if b.is_empty():
+                    return got
+                got.extend(b)
+    return got
+
+async fn talk(s: net.Stream, data: list[u8], ends: int, table: Rc[h2.Table]):
+    let w = await s.write_bytes(data)
+    let got = await collect(s, ends)
+    table.update(fn(t: inout h2.Table): print(show(got, t)))
+
+async fn wait(ms: int, r: http.Request) -> http.Response:
+    await task.sleep_ms(ms)
+    return http.text(200, r.path)
+
+async fn lines(w: http.Writer):
+    for i in range(3):
+        if not await w.write(f"{i};"):
+            return
+
+async fn cut(w: http.Writer):
+    let ok = await w.write("nửa")
+    w.abort()
+
+async fn client(addr: str, server: http.Server):
+    match await net.connect(addr):
+        Err(e) => print(e.text())
+        Ok(s) =>
+            let table = rc(h2.table())
+            var first = bin.from_text(h2.PREFACE)
+            h2.put_frame(first, 4, 0, 0, 0)
+            first.extend(ask(1, "GET", "/chao/b%C3%A9?x=1", []))
+            var both = ask(3, "GET", "/cham", [])
+            both.extend(ask(5, "GET", "/nhanh", []))
+            let steps = [
+                (first, 1),
+                (both, 2),
+                (ask(7, "POST", "/len", bin.from_text("12345")), 1),
+                (ask(9, "HEAD", "/nhanh", []), 1),
+                (ask(11, "GET", "/dong", []), 1),
+                (ask(13, "GET", "/dut", []), 1),
+                (ask(15, "GET", "/khong", []), 1),
+                (ask(17, "GET", "/%ff", []), 1),
+            ]
+            for (data, ends) in steps:
+                let same = table
+                await talk(s, data, ends, same)
+            let last = await s.write_bytes(ask(19, "GET", "/cham", []))
+            await task.sleep_ms(10)
+            let own = s
+            let rest = talk(own, [], 2, table)
+            await server.drain(5000)
+            await rest
+            s.close()
+
+async fn main():
+    var app = http.app()
+    app.get("/chao/:ten", fn(r): http.text(200, f"chào {r.param("ten")} {r.query_get("x").unwrap_or("")}"))
+    app.on_async("GET", "/cham", fn(r): wait(60, r))
+    app.on_async("GET", "/nhanh", fn(r): wait(1, r))
+    app.post("/len", fn(r): http.text(200, f"{r.body.len()}").with_header("X-Dai", "có"))
+    app.get("/dong", fn(r): http.stream(200, "text/plain", lines))
+    app.get("/dut", fn(r): http.stream(200, "text/plain", cut))
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            let same = server
+            let running = server.run(app)
+            await client(addr, same)
+            print((await running).text())

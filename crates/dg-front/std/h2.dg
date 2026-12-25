@@ -1,0 +1,919 @@
+## Lõi HTTP/2 phía máy chủ (RFC 9113, RFC 7541), không đụng tới socket: `std.http` đưa byte nhận được vào `feed` và gửi đi những gì `take` trả về.
+## @internal
+
+import std.bin
+import std.math
+
+## @internal
+const CODE_BITS: array[int, 257] = [
+    13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+    6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10,
+    13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
+    15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5, 6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28,
+    20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23, 24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24,
+    22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23, 21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
+    26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25, 19, 21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27,
+    20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23, 26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
+    30]
+
+## @internal
+const KNOWN: str = ":authority|\n:method|GET\n:method|POST\n:path|/\n:path|/index.html\n:scheme|http\n:scheme|https\n:status|200\n:status|204\n:status|206\n:status|304\n:status|400\n:status|404\n:status|500\naccept-charset|\naccept-encoding|gzip, deflate\naccept-language|\naccept-ranges|\naccept|\naccess-control-allow-origin|\nage|\nallow|\nauthorization|\ncache-control|\ncontent-disposition|\ncontent-encoding|\ncontent-language|\ncontent-length|\ncontent-location|\ncontent-range|\ncontent-type|\ncookie|\ndate|\netag|\nexpect|\nexpires|\nfrom|\nhost|\nif-match|\nif-modified-since|\nif-none-match|\nif-range|\nif-unmodified-since|\nlast-modified|\nlink|\nlocation|\nmax-forwards|\nproxy-authenticate|\nproxy-authorization|\nrange|\nreferer|\nrefresh|\nretry-after|\nserver|\nset-cookie|\nstrict-transport-security|\ntransfer-encoding|\nuser-agent|\nvary|\nvia|\nwww-authenticate|"
+
+## @internal
+const PREFACE: str = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+## @internal
+const MAX_FRAME: int = 16384
+
+## @internal
+const MAX_STREAMS: int = 100
+
+## @internal
+const MAX_WINDOW: int = 2147483647
+
+## @internal
+const STREAM_WINDOW: int = 262144
+
+## @internal
+const CONN_WINDOW: int = 1048576
+
+## @internal
+const MAX_STRIKES: int = 1000
+
+## @internal
+const PROTOCOL_ERROR: int = 1
+
+## @internal
+const FLOW_CONTROL_ERROR: int = 3
+
+## @internal
+const STREAM_CLOSED: int = 5
+
+## @internal
+const FRAME_SIZE_ERROR: int = 6
+
+## @internal
+const REFUSED_STREAM: int = 7
+
+## @internal
+const CANCEL: int = 8
+
+## @internal
+const COMPRESSION_ERROR: int = 9
+
+## @internal
+const ENHANCE_YOUR_CALM: int = 11
+
+## @internal
+struct Huffman:
+    first: list[int]
+    count: list[int]
+    start: list[int]
+    symbols: list[int]
+
+## @internal
+struct Table:
+    codes: Huffman
+    known: list[(str, str)]
+    entries: list[(str, str)]
+    size: int
+    max: int
+
+## @internal
+struct Block:
+    fields: list[(str, str)]
+    over: bool
+
+## @internal
+struct Limits:
+    max_head: int
+    max_body: int
+    head_ms: int
+    body_ms: int
+    write_ms: int
+
+## @internal
+struct Stream:
+    id: int
+    fields: list[(str, str)]
+    body: list[u8]
+    expected: int
+    received: bool
+    running: bool
+    answered: bool
+    credit: int
+    window: int
+    pending: list[u8]
+    sent: int
+    ending: bool
+    until: int
+
+## @internal
+struct Conn:
+    limits: Limits
+    table: Table
+    streams: list[Stream]
+    input: list[u8]
+    output: list[u8]
+    greeted: bool
+    settled: bool
+    last: int
+    block: list[u8]
+    block_id: int
+    block_ends: bool
+    block_until: int
+    credit: int
+    window: int
+    peer_window: int
+    orphans: int
+    strikes: int
+    leaving: bool
+    failed: bool
+
+## @internal
+enum Event:
+    Ready(int, list[(str, str)], list[u8])
+    Refuse(int, int)
+
+## @internal
+fn huffman() -> Huffman:
+    var first: list[int] = [0]
+    var count: list[int] = [0]
+    var start: list[int] = [0]
+    var symbols: list[int] = []
+    var code = 0
+    for bits in range(1, 31):
+        code = code * 2
+        first.push(code)
+        start.push(symbols.len())
+        for s in range(257):
+            if CODE_BITS[s] == bits:
+                symbols.push(s)
+        count.push(symbols.len() - start[bits])
+        code += count[bits]
+    return Huffman(first=first, count=count, start=start, symbols=symbols)
+
+## @internal
+fn unpack(h: Huffman, b: list[u8], from: int, to: int) -> Option[list[u8]]:
+    var out: list[u8] = []
+    var code = 0
+    var bits = 0
+    for i in range(from, to):
+        let byte = b[i].to_int()
+        for k in range(8):
+            code = code * 2 + ((byte >> (7 - k)) & 1)
+            bits += 1
+            if bits > 30:
+                return None
+            let at = code - h.first[bits]
+            if at >= 0 and at < h.count[bits]:
+                let symbol = h.symbols[h.start[bits] + at]
+                if symbol == 256:
+                    return None
+                out.push(symbol.to_u8())
+                code = 0
+                bits = 0
+    if bits > 7 or code != (1 << bits) - 1:
+        return None
+    return Some(out)
+
+## @internal
+fn known_fields() -> list[(str, str)]:
+    var out: list[(str, str)] = []
+    for line in KNOWN.split("\n"):
+        let parts = line.split("|")
+        out.push((parts[0], parts[1]))
+    return out
+
+## @internal
+fn table() -> Table:
+    return Table(codes=huffman(), known=known_fields(), entries=[], size=0, max=4096)
+
+## @internal
+fn read_int(b: list[u8], pos: inout int, bits: int) -> int:
+    if pos >= b.len():
+        return -1
+    let mask = (1 << bits) - 1
+    var v = b[pos].to_int() & mask
+    pos += 1
+    if v < mask:
+        return v
+    for i in range(4):
+        if pos >= b.len():
+            return -1
+        let byte = b[pos].to_int()
+        pos += 1
+        v += (byte & 127) << (7 * i)
+        if byte < 128:
+            return v
+    return -1
+
+## Byte không phải UTF-8 thành chuỗi cùng độ dài mà `check_fields` từ chối: chỉ request đó hỏng, bảng nén của kết nối vẫn khớp với khách.
+## @internal
+fn text_or_bad(b: list[u8], from: int, to: int) -> str:
+    match bin.to_text(b, from, to):
+        Some(s) => return s
+        None =>
+            var bad = ""
+            for _ in range(to - from):
+                bad += "\u{1}"
+            return bad
+
+## @internal
+fn read_str(codes: Huffman, b: list[u8], pos: inout int) -> Option[str]:
+    let packed = pos < b.len() and b[pos] >= 128
+    let n = read_int(b, pos, 7)
+    if n < 0 or n > b.len() - pos:
+        return None
+    let from = pos
+    pos += n
+    if not packed:
+        return Some(text_or_bad(b, from, pos))
+    match unpack(codes, b, from, pos):
+        None => return None
+        Some(raw) => return Some(text_or_bad(raw, 0, raw.len()))
+
+## @internal
+fn shrink(t: inout Table, room: int):
+    while not t.entries.is_empty() and t.size > room:
+        let (k, v) = t.entries.remove(0)
+        t.size -= k.len() + v.len() + 32
+
+## @internal
+fn entry(t: Table, index: int) -> Option[(str, str)]:
+    if index < 1 or index > 61 + t.entries.len():
+        return None
+    if index <= 61:
+        return Some(t.known[index - 1])
+    return Some(t.entries[t.entries.len() - (index - 61)])
+
+## @internal
+fn decode(t: inout Table, b: list[u8], limit: int) -> Option[Block]:
+    var out = Block(fields=[], over=false)
+    var room = limit
+    var pos = 0
+    while pos < b.len():
+        let first = b[pos].to_int()
+        if first >= 32 and first < 64:
+            let max = read_int(b, pos, 5)
+            if max < 0 or max > 4096 or not out.fields.is_empty():
+                return None
+            t.max = max
+            shrink(t, max)
+            continue
+        var name = ""
+        var value = ""
+        if first >= 128:
+            match entry(t, read_int(b, pos, 7)):
+                None => return None
+                Some((k, v)) =>
+                    name = k
+                    value = v
+        else:
+            let keep = first >= 64
+            let index = read_int(b, pos, 6 if keep else 4)
+            if index == 0:
+                match read_str(t.codes, b, pos):
+                    None => return None
+                    Some(k) => name = k
+            else:
+                match entry(t, index):
+                    None => return None
+                    Some((k, _)) => name = k
+            match read_str(t.codes, b, pos):
+                None => return None
+                Some(v) => value = v
+            if keep:
+                let size = name.len() + value.len() + 32
+                shrink(t, t.max - size)
+                if size <= t.max:
+                    t.entries.push((name, value))
+                    t.size += size
+        room -= name.len() + value.len() + 32
+        if room < 0:
+            out.over = true
+        else:
+            out.fields.push((name, value))
+    return Some(out)
+
+## @internal
+fn put_int(out: inout list[u8], top: int, bits: int, v: int):
+    let mask = (1 << bits) - 1
+    if v < mask:
+        out.push((top | v).to_u8())
+        return
+    out.push((top | mask).to_u8())
+    var rest = v - mask
+    while rest >= 128:
+        out.push((rest & 127 | 128).to_u8())
+        rest = rest >> 7
+    out.push(rest.to_u8())
+
+## @internal
+fn put_field(out: inout list[u8], known: list[(str, str)], name: str, value: str):
+    var index = 0
+    for i in range(known.len()):
+        let (k, v) = known[i]
+        if k == name:
+            if v == value and value != "":
+                put_int(out, 128, 7, i + 1)
+                return
+            if index == 0:
+                index = i + 1
+    put_int(out, 0, 4, index)
+    if index == 0:
+        put_int(out, 0, 7, name.len())
+        out.extend(bin.from_text(name))
+    put_int(out, 0, 7, value.len())
+    out.extend(bin.from_text(value))
+
+## @internal
+fn put_frame(out: inout list[u8], kind: int, flags: int, id: int, size: int):
+    out.push((size >> 16).to_u8())
+    bin.put_u16_be(out, size & 65535)
+    out.push(kind.to_u8())
+    out.push(flags.to_u8())
+    bin.put_u32_be(out, id)
+
+## @internal
+fn put_word(out: inout list[u8], kind: int, id: int, value: int):
+    put_frame(out, kind, 0, id, 4)
+    bin.put_u32_be(out, value)
+
+## @internal
+fn word(b: list[u8], at: int) -> int:
+    return b[at].to_int() << 24 | b[at + 1].to_int() << 16 | b[at + 2].to_int() << 8 | b[at + 3].to_int()
+
+## @internal
+fn open(limits: Limits) -> Conn:
+    var out: list[u8] = []
+    put_frame(out, 4, 0, 0, 18)
+    for (key, value) in [(3, MAX_STREAMS), (4, STREAM_WINDOW), (6, limits.max_head)]:
+        bin.put_u16_be(out, key)
+        bin.put_u32_be(out, value)
+    put_word(out, 8, 0, CONN_WINDOW - 65535)
+    return Conn(limits=limits, table=table(), streams=[], input=[], output=out, greeted=false, settled=false, last=0, block=[], block_id=0, block_ends=false, block_until=0, credit=CONN_WINDOW, window=65535, peer_window=65535, orphans=0, strikes=0, leaving=false, failed=false)
+
+## @internal
+fn fail(c: inout Conn, code: int):
+    if c.failed:
+        return
+    c.failed = true
+    put_frame(c.output, 7, 0, 0, 8)
+    bin.put_u32_be(c.output, c.last)
+    bin.put_u32_be(c.output, code)
+
+## Báo khách không mở thêm stream; các stream đang chạy được trả lời xong.
+## @internal
+fn leave(c: inout Conn):
+    if c.leaving or c.failed:
+        return
+    c.leaving = true
+    put_frame(c.output, 7, 0, 0, 8)
+    bin.put_u32_be(c.output, c.last)
+    bin.put_u32_be(c.output, 0)
+
+## @internal
+fn strike(c: inout Conn):
+    c.strikes += 1
+    if c.strikes > MAX_STRIKES:
+        fail(c, ENHANCE_YOUR_CALM)
+
+## @internal
+fn find(c: Conn, id: int) -> int:
+    for i in range(c.streams.len()):
+        if c.streams[i].id == id:
+            return i
+    return -1
+
+## @internal
+fn drop_stream(c: inout Conn, id: int):
+    let i = find(c, id)
+    if i >= 0:
+        let gone = c.streams.remove(i)
+        if gone.running:
+            c.orphans += 1
+
+## @internal
+fn reset(c: inout Conn, id: int, code: int):
+    put_word(c.output, 3, id, code)
+    drop_stream(c, id)
+
+## Handler của stream `id` đã xong: trả lại chỗ nó giữ.
+## @internal
+fn done(c: inout Conn, id: int):
+    c.strikes = 0
+    let i = find(c, id)
+    if i >= 0:
+        c.streams[i].running = false
+        close_if_sent(c, id)
+    else:
+        c.orphans -= 1
+
+## Stream còn sống hay handler còn chạy.
+## @internal
+fn is_busy(c: Conn) -> bool:
+    return c.orphans > 0 or c.streams.len() > 0
+
+## @internal
+fn is_open(c: Conn, id: int) -> bool:
+    return not c.failed and find(c, id) >= 0
+
+## @internal
+fn left(s: Stream) -> int:
+    return s.pending.len() - s.sent
+
+## Số byte của stream `id` còn đợi khách mở cửa sổ; 0 khi stream đã đóng.
+## @internal
+fn waiting(c: Conn, id: int) -> int:
+    if not is_open(c, id):
+        return 0
+    return left(c.streams[find(c, id)])
+
+## @internal
+fn respond(c: inout Conn, id: int, status: int, fields: list[(str, str)], ends: bool):
+    if not is_open(c, id):
+        return
+    var b: list[u8] = []
+    put_field(b, c.table.known, ":status", f"{status}")
+    for (k, v) in fields:
+        put_field(b, c.table.known, k, v)
+    var at = 0
+    var kind = 1
+    while true:
+        let n = math.min(b.len() - at, MAX_FRAME)
+        let last = at + n == b.len()
+        put_frame(c.output, kind, (4 if last else 0) | (1 if ends and kind == 1 else 0), id, n)
+        c.output.extend(b.slice(at, at + n))
+        at += n
+        kind = 9
+        if last:
+            break
+    let i = find(c, id)
+    c.streams[i].answered = true
+    if ends:
+        c.streams[i].ending = true
+        c.streams[i].fields = []
+    close_if_sent(c, id)
+
+## @internal
+fn send(c: inout Conn, id: int, data: list[u8], ends: bool, now: int):
+    if not is_open(c, id):
+        return
+    let i = find(c, id)
+    if c.streams[i].sent == c.streams[i].pending.len():
+        c.streams[i].pending = data
+        c.streams[i].sent = 0
+        c.streams[i].until = now + c.limits.write_ms
+    else:
+        c.streams[i].pending.extend(data)
+    if ends:
+        c.streams[i].ending = true
+        if c.streams[i].sent == c.streams[i].pending.len():
+            put_frame(c.output, 0, 1, id, 0)
+            close_if_sent(c, id)
+
+## @internal
+fn close_if_sent(c: inout Conn, id: int):
+    let i = find(c, id)
+    if i < 0 or not c.streams[i].ending or left(c.streams[i]) > 0:
+        return
+    if not c.streams[i].received:
+        put_word(c.output, 3, id, 0)
+        drop_stream(c, id)
+    elif not c.streams[i].running:
+        drop_stream(c, id)
+
+## @internal
+fn pump(c: inout Conn, now: int):
+    var moved = true
+    while moved and c.output.len() < CONN_WINDOW:
+        moved = false
+        var i = c.streams.len()
+        while i > 0:
+            i -= 1
+            let rest = left(c.streams[i])
+            let n = math.min(math.min(rest, MAX_FRAME), math.min(c.window, c.streams[i].window))
+            if n <= 0:
+                continue
+            let id = c.streams[i].id
+            let at = c.streams[i].sent
+            put_frame(c.output, 0, 1 if c.streams[i].ending and n == rest else 0, id, n)
+            c.output.extend(c.streams[i].pending.slice(at, at + n))
+            c.streams[i].sent = at + n
+            c.streams[i].window -= n
+            c.streams[i].until = now + c.limits.write_ms
+            c.window -= n
+            moved = true
+            if n == rest:
+                c.streams[i].pending = []
+                c.streams[i].sent = 0
+                close_if_sent(c, id)
+
+## Các byte cần gửi ngay.
+## @internal
+fn take(c: inout Conn, now: int) -> list[u8]:
+    if not c.failed:
+        pump(c, now)
+    let out = c.output
+    c.output = []
+    return out
+
+## @internal
+fn is_lower_token(s: str) -> bool:
+    for ch in s.chars():
+        if not ((ch >= 'a' and ch <= 'z') or (ch >= '0' and ch <= '9') or "!#$%&'*+-.^_`|~".contains(f"{ch}")):
+            return false
+    return s != ""
+
+## @internal
+fn is_clean(s: str) -> bool:
+    for ch in s.chars():
+        if ch < ' ' and ch != '\t' or ch == '\u{7F}':
+            return false
+    return s == s.trim()
+
+## Đổi khối header thành `[(":method", ..), (":path", ..), ("host", ..), ...]`; `None` khi khách gửi sai luật.
+## @internal
+fn check_fields(raw: list[(str, str)]) -> Option[list[(str, str)]]:
+    var method = ""
+    var path = ""
+    var scheme = ""
+    var authority = ""
+    var host = ""
+    var cookie = ""
+    var rest: list[(str, str)] = []
+    for (k, v) in raw:
+        if not is_clean(v):
+            return None
+        if k.starts_with(":"):
+            if not rest.is_empty() or host != "" or cookie != "" or v == "":
+                return None
+            if k == ":method" and method == "" and is_lower_token(v.to_lower()):
+                method = v
+            elif k == ":path" and path == "" and v.starts_with("/") and not v.contains(" "):
+                path = v
+            elif k == ":scheme" and scheme == "":
+                scheme = v
+            elif k == ":authority" and authority == "":
+                authority = v
+            else:
+                return None
+            continue
+        if not is_lower_token(k):
+            return None
+        match k:
+            "connection" | "keep-alive" | "proxy-connection" | "transfer-encoding" | "upgrade" => return None
+            "te" =>
+                if v != "trailers":
+                    return None
+                rest.push((k, v))
+            "host" =>
+                if host != "" or v == "":
+                    return None
+                host = v
+            "cookie" => cookie = v if cookie == "" else cookie + "; " + v
+            _ => rest.push((k, v))
+    if method == "" or path == "" or scheme == "" or (authority != "" and host != "" and authority != host):
+        return None
+    var out = [(":method", method), (":path", path)]
+    let name = authority if authority != "" else host
+    if name != "":
+        out.push(("host", name))
+    if cookie != "":
+        out.push(("cookie", cookie))
+    out.extend(rest)
+    return Some(out)
+
+## @internal
+fn body_size(fields: list[(str, str)]) -> int:
+    var size = -1
+    for (k, v) in fields:
+        if k == "content-length":
+            if v.len() > 15 or not is_digits(v):
+                return -2
+            let n = v.parse_int().unwrap_or(-2)
+            if n < 0 or (size >= 0 and n != size):
+                return -2
+            size = n
+    return size
+
+## @internal
+fn is_digits(s: str) -> bool:
+    for ch in s.chars():
+        if ch < '0' or ch > '9':
+            return false
+    return s != ""
+
+## @internal
+fn finish(c: inout Conn, events: inout list[Event], id: int):
+    let i = find(c, id)
+    c.streams[i].received = true
+    c.streams[i].until = 0
+    if c.streams[i].running:
+        return
+    if c.streams[i].answered:
+        close_if_sent(c, id)
+        return
+    let size = c.streams[i].body.len()
+    if c.streams[i].expected >= 0 and c.streams[i].expected != size:
+        reset(c, id, PROTOCOL_ERROR)
+        return
+    c.streams[i].running = true
+    let fields = c.streams[i].fields
+    c.streams[i].fields = []
+    let body = c.streams[i].body
+    c.streams[i].body = []
+    events.push(Event.Ready(id, fields, body))
+
+## @internal
+fn refuse(c: inout Conn, events: inout list[Event], id: int, status: int):
+    let i = find(c, id)
+    c.streams[i].running = true
+    c.streams[i].fields = []
+    c.streams[i].body = []
+    c.streams[i].expected = -1
+    events.push(Event.Refuse(id, status))
+
+## @internal
+fn end_block(c: inout Conn, events: inout list[Event], now: int):
+    let id = c.block_id
+    let ends = c.block_ends
+    let raw = c.block
+    c.block_id = 0
+    c.block = []
+    match decode(c.table, raw, c.limits.max_head):
+        None => fail(c, COMPRESSION_ERROR)
+        Some(b) =>
+            let old = find(c, id)
+            if old >= 0:
+                let late = c.streams[old].received
+                if late or not ends:
+                    reset(c, id, STREAM_CLOSED if late else PROTOCOL_ERROR)
+                else:
+                    finish(c, events, id)
+                return
+            if id <= c.last:
+                strike(c)
+                return
+            c.last = id
+            if c.leaving or c.streams.len() + c.orphans >= MAX_STREAMS:
+                put_word(c.output, 3, id, REFUSED_STREAM)
+                strike(c)
+                return
+            var fields: list[(str, str)] = []
+            if not b.over:
+                match check_fields(b.fields):
+                    None =>
+                        put_word(c.output, 3, id, PROTOCOL_ERROR)
+                        strike(c)
+                        return
+                    Some(good) => fields = good
+            let expected = body_size(fields)
+            if expected == -2:
+                put_word(c.output, 3, id, PROTOCOL_ERROR)
+                strike(c)
+                return
+            c.streams.push(Stream(id=id, fields=fields, body=[], expected=expected, received=false, running=false, answered=false, credit=STREAM_WINDOW, window=c.peer_window, pending=[], sent=0, ending=false, until=now + c.limits.body_ms))
+            if b.over or expected > c.limits.max_body:
+                refuse(c, events, id, 431 if b.over else 413)
+            if ends:
+                finish(c, events, id)
+
+## @internal
+fn buffered(c: Conn) -> int:
+    var n = 0
+    for i in range(c.streams.len()):
+        n += c.streams[i].body.len()
+    return n
+
+## @internal
+fn on_data(c: inout Conn, events: inout list[Event], id: int, flags: int, p: list[u8], from: int, to: int, size: int):
+    c.credit -= size
+    if id > c.last or id % 2 == 0:
+        fail(c, PROTOCOL_ERROR)
+        return
+    if c.credit < 0:
+        fail(c, FLOW_CONTROL_ERROR)
+        return
+    if c.credit < CONN_WINDOW / 2:
+        put_word(c.output, 8, 0, CONN_WINDOW - c.credit)
+        c.credit = CONN_WINDOW
+    let ends = flags & 1 == 1
+    if from == to and not ends:
+        strike(c)
+    let i = find(c, id)
+    if i < 0:
+        return
+    if c.streams[i].received:
+        reset(c, id, STREAM_CLOSED)
+        return
+    c.streams[i].credit -= size
+    if c.streams[i].credit < 0:
+        reset(c, id, FLOW_CONTROL_ERROR)
+        return
+    if not c.streams[i].running:
+        if c.streams[i].body.len() + to - from > c.limits.max_body:
+            refuse(c, events, id, 413)
+        elif buffered(c) + to - from > c.limits.max_body * 4:
+            reset(c, id, REFUSED_STREAM)
+            strike(c)
+            return
+        else:
+            c.streams[i].body.extend(p.slice(from, to))
+    if ends:
+        finish(c, events, id)
+    elif c.streams[i].credit < STREAM_WINDOW / 2:
+        put_word(c.output, 8, id, STREAM_WINDOW - c.streams[i].credit)
+        c.streams[i].credit = STREAM_WINDOW
+
+## @internal
+fn on_settings(c: inout Conn, flags: int, p: list[u8]):
+    if flags & 1 == 1:
+        if not p.is_empty():
+            fail(c, FRAME_SIZE_ERROR)
+        return
+    if p.len() % 6 != 0:
+        fail(c, FRAME_SIZE_ERROR)
+        return
+    strike(c)
+    var at = 0
+    while at < p.len():
+        let key = p[at].to_int() << 8 | p[at + 1].to_int()
+        let value = word(p, at + 2)
+        at += 6
+        if (key == 2 and value > 1) or (key == 5 and (value < MAX_FRAME or value > 16777215)):
+            fail(c, PROTOCOL_ERROR)
+            return
+        if key == 4:
+            if value > MAX_WINDOW:
+                fail(c, FLOW_CONTROL_ERROR)
+                return
+            let change = value - c.peer_window
+            c.peer_window = value
+            for i in range(c.streams.len()):
+                c.streams[i].window += change
+                if c.streams[i].window > MAX_WINDOW:
+                    fail(c, FLOW_CONTROL_ERROR)
+                    return
+    put_frame(c.output, 4, 1, 0, 0)
+
+## @internal
+fn on_window(c: inout Conn, id: int, p: list[u8]):
+    if p.len() != 4:
+        fail(c, FRAME_SIZE_ERROR)
+        return
+    let more = word(p, 0) & MAX_WINDOW
+    if id == 0:
+        c.window += more
+        if more == 0:
+            fail(c, PROTOCOL_ERROR)
+        elif c.window > MAX_WINDOW:
+            fail(c, FLOW_CONTROL_ERROR)
+        return
+    if id > c.last or id % 2 == 0:
+        fail(c, PROTOCOL_ERROR)
+        return
+    let i = find(c, id)
+    if i < 0:
+        return
+    c.streams[i].window += more
+    if more == 0:
+        reset(c, id, PROTOCOL_ERROR)
+    elif c.streams[i].window > MAX_WINDOW:
+        reset(c, id, FLOW_CONTROL_ERROR)
+
+## @internal
+fn on_frame(c: inout Conn, events: inout list[Event], kind: int, flags: int, id: int, p: list[u8], now: int):
+    if (c.block_id != 0 or kind == 9) and (kind != 9 or id != c.block_id or c.block_id == 0):
+        fail(c, PROTOCOL_ERROR)
+        return
+    if not c.settled:
+        c.settled = true
+        if kind != 4 or flags & 1 == 1:
+            fail(c, PROTOCOL_ERROR)
+            return
+    if (id == 0) != (kind == 4 or kind == 6 or kind == 7) and kind != 8 and kind < 10:
+        fail(c, PROTOCOL_ERROR)
+        return
+    var from = 0
+    var to = p.len()
+    if (kind == 0 or kind == 1) and flags & 8 == 8:
+        if p.is_empty() or p[0].to_int() >= p.len():
+            fail(c, PROTOCOL_ERROR)
+            return
+        from = 1
+        to -= p[0].to_int()
+    if kind == 0:
+        on_data(c, events, id, flags, p, from, to, p.len())
+    elif kind == 1:
+        if flags & 32 == 32:
+            from += 5
+        if from > to or id % 2 == 0:
+            fail(c, PROTOCOL_ERROR)
+            return
+        c.block_id = id
+        c.block_ends = flags & 1 == 1
+        c.block_until = now + c.limits.head_ms
+        c.block = p.slice(from, to)
+        if flags & 4 == 4:
+            end_block(c, events, now)
+    elif kind == 9:
+        strike(c)
+        if c.block.len() + p.len() > c.limits.max_head:
+            fail(c, ENHANCE_YOUR_CALM)
+            return
+        c.block.extend(p)
+        if flags & 4 == 4:
+            end_block(c, events, now)
+    elif kind == 2:
+        strike(c)
+        if p.len() != 5:
+            fail(c, FRAME_SIZE_ERROR)
+    elif kind == 3:
+        strike(c)
+        if p.len() != 4:
+            fail(c, FRAME_SIZE_ERROR)
+        elif id > c.last or id % 2 == 0:
+            fail(c, PROTOCOL_ERROR)
+        else:
+            drop_stream(c, id)
+    elif kind == 4:
+        on_settings(c, flags, p)
+    elif kind == 5:
+        fail(c, PROTOCOL_ERROR)
+    elif kind == 6:
+        if p.len() != 8:
+            fail(c, FRAME_SIZE_ERROR)
+        elif flags & 1 == 0:
+            strike(c)
+            put_frame(c.output, 6, 1, 0, 8)
+            c.output.extend(p)
+    elif kind == 7:
+        if p.len() < 8:
+            fail(c, FRAME_SIZE_ERROR)
+        else:
+            leave(c)
+    elif kind == 8:
+        on_window(c, id, p)
+
+## Đưa byte vừa nhận vào; trả các request đã đủ.
+## @internal
+fn feed(c: inout Conn, data: list[u8], now: int) -> list[Event]:
+    var events: list[Event] = []
+    if c.failed:
+        return events
+    c.input.extend(data)
+    var at = 0
+    if not c.greeted:
+        if c.input.len() < PREFACE.len():
+            return events
+        c.greeted = true
+        at = PREFACE.len()
+        if bin.to_text(c.input, 0, at).unwrap_or("") != PREFACE:
+            fail(c, PROTOCOL_ERROR)
+    while not c.failed and c.input.len() - at >= 9:
+        let size = word(c.input, at) >> 8
+        if size > MAX_FRAME:
+            fail(c, FRAME_SIZE_ERROR)
+            break
+        if c.input.len() - at < 9 + size:
+            break
+        let kind = c.input[at + 3].to_int()
+        let flags = c.input[at + 4].to_int()
+        let id = word(c.input, at + 5) & MAX_WINDOW
+        on_frame(c, events, kind, flags, id, c.input.slice(at + 9, at + 9 + size), now)
+        at += 9 + size
+    c.input = [] if c.failed else c.input.slice(at, c.input.len())
+    return events
+
+## Xử lý các hạn đã qua: request gửi quá chậm nhận 408, khách không nhận dữ liệu thì stream bị huỷ.
+## @internal
+fn expire(c: inout Conn, now: int) -> list[Event]:
+    var events: list[Event] = []
+    if c.block_id != 0 and now >= c.block_until:
+        fail(c, ENHANCE_YOUR_CALM)
+    var i = c.streams.len()
+    while i > 0:
+        i -= 1
+        let until = c.streams[i].until
+        if until == 0 or now < until:
+            continue
+        c.streams[i].until = 0
+        let id = c.streams[i].id
+        if left(c.streams[i]) > 0:
+            reset(c, id, CANCEL)
+        elif not c.streams[i].received and not c.streams[i].running and not c.streams[i].answered:
+            refuse(c, events, id, 408)
+    return events
+
+## Hạn gần nhất cần gọi `expire`; `other` khi không có hạn nào sớm hơn.
+## @internal
+fn next_deadline(c: Conn, other: int) -> int:
+    var at = other
+    if c.block_id != 0:
+        at = math.min(at, c.block_until)
+    for i in range(c.streams.len()):
+        if c.streams[i].until > 0:
+            at = math.min(at, c.streams[i].until)
+    return at
