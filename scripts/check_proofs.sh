@@ -11,10 +11,10 @@ zig="$(ls "$HOME"/.dg/toolchain/zig-*/zig "$HOME"/.dg/toolchain/zig-*/zig.exe 2>
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-for program in containers tasks; do
+for program in containers shared tasks; do
     "$dg" emit-c "$root/tests/proofs/$program.dg" > "$work/program-$program.c" || exit 1
 done
-program_of() { case "$1" in shared | tasks | net) echo program-tasks ;; *) echo program-containers ;; esac }
+program_of() { case "$1" in shared) echo program-shared ;; tasks | net) echo program-tasks ;; *) echo program-containers ;; esac }
 
 flags=(--arch x86_64 --os linux --drop-unused-functions --sat-solver cadical --slice-formula
     --bounds-check --pointer-check --pointer-overflow-check --pointer-primitive-check
