@@ -297,7 +297,7 @@ static DG_COLD void dg_cb_reraise(void) {
     int64_t n = dg_cb_len;
     memcpy(buf, dg_cb_msg, (size_t)n);
     dg_cb_pend = 0;
-#ifdef DG_ALLOC_CHECK
+#ifdef DG_ALLOC_REPORT
     fprintf(stderr, "dg: live allocations after callback panic: %lld\n", (long long)dg_live_allocs);
 #endif
 #ifdef DG_BT

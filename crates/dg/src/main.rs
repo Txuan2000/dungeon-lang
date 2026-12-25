@@ -860,7 +860,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
 
 fn count_allocs(alloc_check: bool, c: String) -> String {
     if alloc_check {
-        format!("#define DG_ALLOC_CHECK 1\n{c}")
+        format!("#define DG_ALLOC_CHECK 1\n#define DG_ALLOC_REPORT 1\n{c}")
     } else {
         c
     }
