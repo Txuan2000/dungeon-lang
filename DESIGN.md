@@ -1792,14 +1792,18 @@ xoá sạch hiểu biết, nên một "sự kiện" chỉ dùng được khi m�
 
 Module `crates/dg-opt/src/facts.rs`: một lượt đi xuôi theo cấu trúc (`If`, `Loop`, `Switch`), mang theo một `State`. Mỗi local số
 nguyên ánh xạ tới một **giá trị bất biến** (số hiệu mới sau mỗi lần ghi), mỗi list ánh xạ tới giá trị độ dài hiện tại. Sự kiện
-`a < b` và `a >= 0` nói về giá trị, không nói về biến, nên ghi `i` hay đổi `xs` chỉ cần xóa ánh xạ. Hai nhánh gặp nhau thì
-lấy giao; nhánh kết thúc bằng `return`/`break`/`continue`/panic không tham gia.
+nói về giá trị, không nói về biến, nên ghi `i` hay đổi `xs` chỉ cần xóa ánh xạ. Hai nhánh gặp nhau thì
+lấy giao (cận dưới lấy số nhỏ hơn); nhánh kết thúc bằng `return`/`break`/`continue`/panic không tham gia.
 
 - **`Switch`.** Biết variant của local enum sau `x = Variant(..)`, trong `case k`, sau copy/clone, và sau hai nhánh cùng variant.
   Local từng bị `Ref` hoặc bị closure bắt: mọi lời gọi, builtin lạ, ghi qua place đều xóa. Ghi, `Drop`, `Ref` của chính nó luôn xóa.
 - **Kiểm biên.** `xs[i]` thành `IndexU` chỉ khi có cả `i >= 0` và `i < len(xs)`. Nguồn: lần truy cập trước cùng chỉ số, phép so sánh ở
-  nhánh bao ngoài (kể cả `and`/`or`/`not`), hằng so với độ dài đã thử, độ dài của list literal. Trong vòng lặp, `i >= 0` được giữ
-  khi mọi phép ghi `i` trong thân là hằng >= 0 hoặc `+`, `*` **có kiểm tràn** trên toán hạng cũng >= 0; `WrapAdd` (`@unchecked`) không tính.
+  nhánh bao ngoài (kể cả `and`/`or`/`not`), hằng so với độ dài đã thử, độ dài của list literal. Trong vòng lặp, cận dưới của `i` được giữ
+  khi mọi phép ghi `i` trong thân là hằng không nhỏ hơn cận đó, hoặc `+`, `*` **có kiểm tràn** trên toán hạng đủ lớn; không giữ được thì
+  thử lại với cận 0. `WrapAdd`, `WrapSub` (`@unchecked`) không tính.
+- **Chỉ số lệch một hằng** (`xs[i - 1]`, `xs[i + 1]`, `xs[xs.len() - 1]`). Có ba loại sự kiện: `a - b < k`, `a >= k`, và `n = a + k` cho kết quả
+  của `+`, `-` có kiểm tràn với hằng. Phép tính đã qua kiểm tràn nên đẳng thức đúng trên số nguyên toán học, và so sánh `a + 1 < len` chứng minh
+  được `xs[a + 1]`. Cận dưới bị chặn ở ±2^65 để chính compiler không tràn `i128`.
 - **List được theo dõi**: list local mà mọi bí danh `Ref(xs)` chỉ là đối số đầu của builtin, hoặc đối số của một `Call` mà kiểu của mọi đối
   số và kết quả không chứa được tham chiếu (bí danh hết hạn khi lời gọi trả về); và tham số `&list`. Builtin không nằm trong danh
   sách chỉ đọc, `Call` nhận `xs`, gán, move, `Drop`, `Await` và các điểm treo đều xóa độ dài. Với tham số `&list`, mọi lời gọi đều xóa.
@@ -1807,7 +1811,7 @@ lấy giao; nhánh kết thúc bằng `return`/`break`/`continue`/panic không t
 - **Chi phí**: mỗi bảng tối đa 256 mục, quá thì quên hết, nên thời gian gần tuyến tính (có test với 2.000 và 16.000 câu lệnh).
 - **Ngoài `unsafe:` có thể gây UB không?** Không có thao tác mới cho người dùng; rủi ro duy nhất là chứng minh sai. Mỗi cách làm mất hiệu lực có
   test đếm `Index`/`IndexU` (`tests/facts.rs`, `tests/passes.rs`) và chương trình phải panic (`tests/panic/o1_*`).
-- **Chưa làm** (luôn giữ kiểm tra): `xs[i - 1]`, `xs[i + 1]`, list trong field (`self.items[i]`), list lồng (`g[i][j]` ở mức trong), `array`,
+- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, list trong field (`self.items[i]`), list lồng (`g[i][j]` ở mức trong), `array`,
   vòng đếm lùi, `match` trên giá trị sau tham chiếu.
 
 ## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)

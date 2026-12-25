@@ -74,7 +74,7 @@ fn index_check_kept_when_list_mutated_or_index_shifted_or_end_unrelated() {
     kept("    for i in range(xs.len()):\n        s += xs[i + 1]");
     // the range is not tied to the list's length
     kept("    for i in range(4):\n        s += xs[i]");
-    let other = "    let ys = [1]\n    for i in range(ys.len()):\n        s += xs[i]";
+    let other = "    let ys = [1, 2, 3, 4]\n    for i in range(ys.len()):\n        s += xs[i]";
     kept(other);
     // the list is reassigned in the body
     kept("    for i in range(xs.len()):\n        xs = [1]\n        s += xs[i]");
