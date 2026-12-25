@@ -2552,12 +2552,12 @@ static PyObject* dg_pyout_$K(const $C* v) {
         // dg_cabi_out re-raises a panic that a C callback hit during the call.
         let _ = write!(pre, "{}dg_cabi_in(); ", self.bt_site());
         if matches!(callee.ret, Ty::Unit | Ty::Never) {
-            let _ = write!(pre, "{call}; dg_cabi_out(); {frees}");
+            let _ = write!(pre, "{call}; {frees}dg_cabi_out(); ");
             return "0".into();
         }
         let r = self.fresh();
         let rc = self.cty(&callee.ret);
-        let _ = write!(pre, "{rc} {r} = {call}; dg_cabi_out(); {frees}");
+        let _ = write!(pre, "{rc} {r} = {call}; {frees}dg_cabi_out(); ");
         r
     }
 
@@ -2739,7 +2739,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let s = self.fresh();
                 let site = self.bt_site();
                 let call = format!("({site}(({fp})({c}){acc}code)(({c}){acc}env, &{s}))");
-                let _ = write!(pre, "dg_scope {s} = {{0}}; ");
+                let _ = write!(pre, "dg_scope {s}; dg_scope_begin(&{s}); ");
                 if matches!(*r, Ty::Unit | Ty::Never) {
                     let _ = write!(pre, "{call}; dg_scope_end(&{s}); ");
                     return "0".into();
@@ -2799,6 +2799,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let Ty::Rc(t, a) = ct else {
                     panic!("dg-cgen: {b:?} on {ct:?}")
                 };
+                let unwinds = a && !self.reg.is_empty();
                 let (a, tc) = (a as u8, self.cty(&t));
                 let val = format!("(*({tc}*)dg_rc_val({c}))");
                 let loc = self.loc.clone();
@@ -2828,11 +2829,21 @@ static PyObject* dg_pyout_$K(const $C* v) {
                         }
                     }
                     RcBegin => {
-                        let _ = write!(pre, "dg_loc_p = {loc}; dg_rc_enter({c}, {a}); ");
+                        let enter = if unwinds {
+                            format!("dg_arc_begin({c})")
+                        } else {
+                            format!("dg_rc_enter({c}, {a})")
+                        };
+                        let _ = write!(pre, "dg_loc_p = {loc}; {enter}; ");
                         format!("(&{val})")
                     }
                     _ => {
-                        let _ = write!(pre, "dg_rc_leave({c}, {a}); ");
+                        let leave = if unwinds {
+                            format!("dg_arc_end({c})")
+                        } else {
+                            format!("dg_rc_leave({c}, {a})")
+                        };
+                        let _ = write!(pre, "{leave}; ");
                         "0".into()
                     }
                 }

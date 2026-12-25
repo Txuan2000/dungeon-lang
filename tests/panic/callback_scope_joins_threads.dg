@@ -1,0 +1,30 @@
+# expect-panic: thread con đọc xong, sai 0
+import c "stdlib.h"
+import std.thread
+
+fn count_wrong(xs: list[int]) -> int:
+    var wrong = 0
+    for r in range(3000):
+        for i in range(xs.len()):
+            if xs[i] != 7:
+                wrong += 1
+    return wrong
+
+fn compare(a: ptr[u8], b: ptr[u8]) -> i32:
+    var xs: list[int] = []
+    for i in range(1000):
+        xs.push(7)
+    let zero = xs.len() - 1000
+    return thread.scope(fn(s):
+        s.spawn(fn(): panic(f"thread con đọc xong, sai {count_wrong(xs)}"))
+        return (10 / zero).to_i32()
+    )
+
+@safe
+fn sort(xs: inout list[i32]):
+    unsafe:
+        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, compare)
+
+fn main():
+    var xs: list[i32] = [5, 3]
+    sort(xs)

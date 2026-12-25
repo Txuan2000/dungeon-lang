@@ -1466,6 +1466,30 @@ fn c_fn(sym: &str, params: &[Ty], ret: Ty) -> Func {
     f.c_abi = true;
     f
 }
+#[test]
+fn text_copied_for_a_c_call_is_freed_before_a_callback_panic_is_raised_again() {
+    let mut m = F::default();
+    let (s, n) = (m.var("s", Ty::Str), m.var("n", U64));
+    let main = m.done(
+        "main",
+        Ty::Unit,
+        vec![
+            set(l(s), Rvalue::Format(vec![lit("ab")])),
+            set(l(n), call(1, vec![cp(s)])),
+            Stmt::Drop(l(s)),
+            Stmt::Return(None),
+        ],
+    );
+    let mut p = prog(vec![], vec![main, c_fn("strlen", &[Ty::Str], U64)]);
+    p.c_headers = vec!["string.h".into()];
+    let c = dg_cgen::emit_c(&p);
+    let after_call = &c[c.find("= strlen(").expect("the call")..];
+    let (freed, raised) = (
+        after_call.find("dg_free(").unwrap(),
+        after_call.find("dg_cabi_out()").unwrap(),
+    );
+    assert!(freed < raised, "{}", &after_call[..200]);
+}
 fn c_struct(c: &str, fields: &[(&str, Ty)]) -> TypeDef {
     TypeDef {
         c_name: Some(c.into()),

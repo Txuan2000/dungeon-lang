@@ -94,7 +94,7 @@ chia sẻ chỉ qua giá trị/channel), mọi truy cập ngoài biên là panic
 - Deadlock, rò rỉ (refcount vòng tròn không xảy ra vì không có chia sẻ quan sát được), và `rx.recv()`
   chờ vĩnh viễn không nằm trong phạm vi bảo đảm (Rust cũng không bảo đảm).
 
-## 4. Các lỗ đã biết (đã sửa hết 9/9)
+## 4. Các lỗ đã biết (đã sửa hết 10/10)
 
 Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương ứng trong bộ test chính:
 
@@ -128,6 +128,11 @@ Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương 
    `ms_ref_call_operand_next_to_inout`, `ms_ref_call_index_changes_owner`, `ms_ref_closure_call_changes_owner`; dạng hợp lệ: `run/ms_ref_call_places`.
 9. **[ĐÃ SỬA]** Move gốc cạnh một phép mượn vào nó: `pair(xs[0], eat(xs))` với `eat(xs: owned ..)`. Luật độc quyền chỉ tính `inout`, nên `eat` giải phóng
    chuỗi mà đối số đầu còn trỏ tới. Nay move cũng là thay đổi. Test: `fail/ms_borrow_arg_next_to_move`, `ms_ref_call_operand_next_to_move`.
+10. **[ĐÃ SỬA]** Panic trong thân `thread.scope` khi có nơi bắt nó (export Python, callback C): đường panic giải phóng biến của hàm rồi nhảy qua
+   bước đợi thread, trong khi thread con còn đọc các biến đó (**use-after-free**, sập ở cả debug lẫn release). `Arc.update` bị bỏ dở cũng không nhả khóa.
+   Nay scope và `Arc` đang mở nằm trong chồng khung dọn: thread chạy xong rồi biến mới bị giải phóng, khóa được nhả và ô bị đánh dấu bỏ dở
+   (dùng lại thì panic). Chương trình không có callback C hay export Python không bị ảnh hưởng: panic luôn kết thúc tiến trình.
+   Test: `panic/callback_scope_joins_threads`, `panic/callback_scope_unwinds` (ASan), `panic/callback_arc_update_abandoned`, `python/leak`.
 
 Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
 vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.

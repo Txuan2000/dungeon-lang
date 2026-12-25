@@ -15,7 +15,7 @@ case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work
 trap 'rm -rf "$work"' EXIT
 cd "$repo_root" || exit 1
 pass=0; fail=0
-for f in $(grep -lE '^import std\.(thread|task|net)' tests/run/*.dg); do
+for f in $(grep -lE '^import std\.(thread|task|net)' tests/run/*.dg tests/panic/*callback*.dg); do
     [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
     [ -f "${f%.dg}.in" ] && continue
     "$dg" emit-c "$f" > "$work/main.c" 2> "$work/log" || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
