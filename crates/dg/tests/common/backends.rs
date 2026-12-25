@@ -85,6 +85,18 @@ fn run_all_twice(reference: &[&str], tested: &[&str]) -> Vec<(PathBuf, Run, Run)
     done
 }
 
+fn first_difference(a: &[u8], b: &[u8]) -> String {
+    let (a, b) = (String::from_utf8_lossy(a), String::from_utf8_lossy(b));
+    let (mut a, mut b) = (a.lines(), b.lines());
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return "stdout giống nhau theo từng dòng".into(),
+            (x, y) if x != y => return format!("stdout: {x:?}\n    vs: {y:?}"),
+            _ => {}
+        }
+    }
+}
+
 pub fn assert_same_output(reference: &[&str], tested: &[&str]) {
     prepare_translate_c(reference);
     let runs = run_all_twice(reference, tested);
@@ -94,10 +106,11 @@ pub fn assert_same_output(reference: &[&str], tested: &[&str]) {
         .filter(|(_, a, b)| a.out != b.out || a.err != b.err || a.code != b.code)
         .map(|(f, a, b)| {
             format!(
-                "{}: exit {:?} vs {:?}\n--- {reference:?} stderr\n{}\n--- {tested:?} stderr\n{}",
+                "{}: exit {:?} vs {:?}\n{}\n--- {reference:?} stderr\n{}\n--- {tested:?} stderr\n{}",
                 f.display(),
                 a.code,
                 b.code,
+                first_difference(&a.out, &b.out),
                 a.err,
                 b.err
             )

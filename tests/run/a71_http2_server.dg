@@ -19,6 +19,7 @@ fn ask(id: int, method: str, path: str, body: list[u8]) -> list[u8]:
 
 fn show(b: list[u8], table: inout h2.Table) -> str:
     var out = ""
+    var goodbye = ""
     var at = 0
     while b.len() - at >= 9:
         let size = h2.word(b, at) >> 8
@@ -39,11 +40,11 @@ fn show(b: list[u8], table: inout h2.Table) -> str:
         elif kind == 3:
             out += f"[{id} huỷ {h2.word(part, 0)}]"
         elif kind == 7:
-            out += f"[dừng {h2.word(part, 0)} {h2.word(part, 4)}]"
+            goodbye += f"[dừng {h2.word(part, 0)} {h2.word(part, 4)}]"
         if (kind == 0 or kind == 1) and b[at + 4].to_int() & 1 == 1:
             out += f"[{id} hết]"
         at += 9 + size
-    return out
+    return out + goodbye
 
 async fn collect(s: net.Stream, ends: int) -> list[u8]:
     var got: list[u8] = []
@@ -72,8 +73,15 @@ async fn talk(s: net.Stream, data: list[u8], ends: int, table: Rc[h2.Table]):
     let got = await collect(s, ends)
     table.update(fn(t: inout h2.Table): print(show(got, t)))
 
-async fn wait(ms: int, r: http.Request) -> http.Response:
-    await task.sleep_ms(ms)
+struct Gate:
+    waiting: Rc[int]
+    opened: Rc[int]
+
+async fn wait(gate: Gate, r: http.Request) -> http.Response:
+    let turn = gate.waiting.get() + 1
+    gate.waiting.set(turn)
+    while gate.opened.get() < turn:
+        await task.sleep_ms(1)
     return http.text(200, r.path)
 
 async fn lines(w: http.Writer):
@@ -85,7 +93,7 @@ async fn cut(w: http.Writer):
     let ok = await w.write("nửa")
     w.abort()
 
-async fn client(addr: str, server: http.Server):
+async fn client(addr: str, server: http.Server, gate: Gate):
     match await net.connect(addr):
         Err(e) => print(e.text())
         Ok(s) =>
@@ -95,9 +103,12 @@ async fn client(addr: str, server: http.Server):
             first.extend(ask(1, "GET", "/chao/b%C3%A9?x=1", []))
             var both = ask(3, "GET", "/cham", [])
             both.extend(ask(5, "GET", "/nhanh", []))
+            for data in [first, both]:
+                let same = table
+                await talk(s, data, 1, same)
+            gate.opened.set(1)
             let steps = [
-                (first, 1),
-                (both, 2),
+                ([], 1),
                 (ask(7, "POST", "/len", bin.from_text("12345")), 1),
                 (ask(9, "HEAD", "/nhanh", []), 1),
                 (ask(11, "GET", "/dong", []), 1),
@@ -109,18 +120,21 @@ async fn client(addr: str, server: http.Server):
                 let same = table
                 await talk(s, data, ends, same)
             let last = await s.write_bytes(ask(19, "GET", "/cham", []))
-            await task.sleep_ms(10)
-            let own = s
-            let rest = talk(own, [], 2, table)
-            await server.drain(5000)
-            await rest
+            while gate.waiting.get() < 2:
+                await task.sleep_ms(1)
+            let closing = server.drain(5000)
+            gate.opened.set(2)
+            await talk(s, [], 2, table)
+            await closing
             s.close()
 
 async fn main():
     var app = http.app()
+    let gate = Gate(waiting=rc(0), opened=rc(0))
+    let shared = gate
     app.get("/chao/:ten", fn(r): http.text(200, f"chào {r.param("ten")} {r.query_get("x").unwrap_or("")}"))
-    app.on_async("GET", "/cham", fn(r): wait(60, r))
-    app.on_async("GET", "/nhanh", fn(r): wait(1, r))
+    app.on_async("GET", "/cham", fn(r): wait(shared, r))
+    app.get("/nhanh", fn(r): http.text(200, r.path))
     app.post("/len", fn(r): http.text(200, f"{r.body.len()}").with_header("X-Dai", "có"))
     app.get("/dong", fn(r): http.stream(200, "text/plain", lines))
     app.get("/dut", fn(r): http.stream(200, "text/plain", cut))
@@ -130,5 +144,5 @@ async fn main():
             let addr = server.local_addr()
             let same = server
             let running = server.run(app)
-            await client(addr, same)
+            await client(addr, same, gate)
             print((await running).text())

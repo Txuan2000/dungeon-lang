@@ -1,5 +1,6 @@
 [1 mở :status=200 content-type=text/plain; charset=utf-8 content-length=11][1 chào bé 1][1 hết]
-[5 mở :status=200 content-type=text/plain; charset=utf-8 content-length=6][5 /nhanh][5 hết][3 mở :status=200 content-type=text/plain; charset=utf-8 content-length=5][3 /cham][3 hết]
+[5 mở :status=200 content-type=text/plain; charset=utf-8 content-length=6][5 /nhanh][5 hết]
+[3 mở :status=200 content-type=text/plain; charset=utf-8 content-length=5][3 /cham][3 hết]
 [7 mở :status=200 content-type=text/plain; charset=utf-8 x-dai=có content-length=1][7 5][7 hết]
 [9 mở :status=200 content-type=text/plain; charset=utf-8 content-length=6][9 hết]
 [11 mở :status=200 content-type=text/plain][11 0;][11 1;][11 2;][11 ][11 hết]
@@ -8,5 +9,5 @@
 ][15 hết]
 [17 mở :status=400 content-type=text/plain; charset=utf-8 content-length=16][17 400 Bad Request
 ][17 hết]
-[19 mở :status=200 content-type=text/plain; charset=utf-8 content-length=5][dừng 19 0][19 /cham][19 hết]
+[19 mở :status=200 content-type=text/plain; charset=utf-8 content-length=5][19 /cham][19 hết][dừng 19 0]
 kết nối đã đóng
