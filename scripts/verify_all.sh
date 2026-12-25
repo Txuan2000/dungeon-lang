@@ -89,6 +89,7 @@ inherent=(
     "WebAssembly: CI GitHub kiểm (\`DG_TEST_WASM=1 bash tests/run_all.sh\` để chạy tại máy)"
     "linux-riscv64 chạy dưới QEMU; cửa sổ raylib trên macOS: máy Mac của GitHub không có GPU, CI chỉ kiểm build và vẽ vào ảnh"
     "Linux (test, QEMU, ASan, TSan): CI GitHub kiểm; chạy tại máy bằng \`--linux\`"
+    "chứng minh runtime C bằng CBMC (\`scripts/check_proofs.sh\`): job CI \`proofs\`; máy này cần cài CBMC mới chạy được"
     "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"
 )

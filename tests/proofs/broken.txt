@@ -1,0 +1,13 @@
+proof_list_index_u5	s/if \(i < 0 \|\| i >= n\) dg_panic_index/if (i < 0 || i > n) dg_panic_index/
+proof_list_remove_u10	s/\(l->len - i - 1\) \* sizeof\(dg_str\)/(l->len - i) * sizeof(dg_str)/
+proof_list_push_u4	s/if \(l->len == l->cap\) (l->data = \(dg_str\*\)dg_grow)/if (l->len > l->cap) \1/
+proof_list_clone_u4	s/r\.data\[i\] = dg_clone_str\(&\(v->data\[i\]\)\)/r.data[i] = v->data[i]/
+proof_dict_put_take_u10	s/if \(\(\(h - home\) & m\) >= \(\(h - hole\) & m\)\)/if (0)/
+proof_dict_grows_u10	s/if \(d->len \* 2 <= d->icap\)/if (d->len <= d->icap)/
+proof_rc_weak_never_dangles_u3	s/if \(c->atomic\) DG_ATOMIC_ADD\(&c->weaks, 1\); else c->weaks\+\+;/;/
+proof_rc_last_owner_frees_u3	s/if \(c\) c->refs\+\+; return c;/return c;/
+proof_concat_shared_u4	s/__atomic_load_n\(a\.rc, __ATOMIC_ACQUIRE\) == 1/1/
+proof_slice_u6	s/if \(!dg_is_boundary\(s, b\)\) dg_panic_boundary\(b, L\);//
+proof_builder_any_size	s/if \(extra > \(INT64_MAX >> 1\) - sb->len\) dg_panic_oom\(\);//
+proof_encode_decode	s/if \(c < 0x800\) \{/if (c < 0x801) {/
+proof_div_i64	s/if \(S && a == \(T\)\(MIN\) && b == \(T\)-1\) dg_panic_overflow\(L\);//
