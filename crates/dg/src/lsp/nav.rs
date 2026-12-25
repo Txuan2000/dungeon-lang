@@ -28,6 +28,7 @@ const BUILTINS: &[&str] = &[
     "panic",
     "range",
     "null_ptr",
+    "null_cfn",
     "assert",
     "assert_eq",
     "self",

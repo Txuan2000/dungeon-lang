@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: `null_cfn()` là con trỏ hàm C, ở đây cần `int`
+fn main():
+    let x: int = null_cfn()
+    print(x)

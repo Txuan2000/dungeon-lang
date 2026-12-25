@@ -40,6 +40,8 @@ async fn serve(s: net.Stream, log: Log):
             break
         let words = request.split(" ")
         log.seen.update(fn(all: inout list[str]): all.push(words[0] + " " + words[1]))
+        if words[1] == "/silent":
+            continue
         if words[1] == "/drop":
             break
         let w = await s.write(reply(words[1]))
@@ -109,6 +111,21 @@ async fn main():
             let there = base
             print(await burst(again, there))
             print("mở thêm:", opened, log.accepted.get() - before - opened)
+            var few = fetch.client()
+            few.max_connections = 3
+            let narrow = few
+            let where = base
+            let start = log.accepted.get()
+            print(await burst(narrow, where))
+            print("tối đa 3 kết nối, đã mở:", log.accepted.get() - start)
+            var hurried = fetch.request("GET", base + "/silent")
+            hurried.timeout_ms = 300
+            few.max_connections = 1
+            let stuck = few
+            let slow = few.send(hurried)
+            let waiting = few.send(hurried)
+            print(show(await slow), show(await waiting), show(await stuck.get(base + "/sau")))
+            few.close()
             c.close()
             print(show(await c.get(base + "/z")))
             print(show(await fetch.get(base + "/one")))

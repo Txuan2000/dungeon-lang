@@ -1287,7 +1287,7 @@ impl Fx<'_, '_> {
                 };
                 ins(self, r)
             }
-            Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Ptr(_) => {
+            Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Ptr(_) | Ty::CFn(..) => {
                 let signed = matches!(&t, Ty::Int(k) if k.signed());
                 let cc = match (op, signed) {
                     (BinOp::Eq, _) => Some(IntCC::Equal),

@@ -1060,7 +1060,7 @@ impl<'a> Cx<'a> {
             WrapAdd | WrapSub | WrapMul | BitAnd | BitOr | BitXor | Shl | Shr => is_int(&x),
             Eq | Ne | Lt | Le | Gt | Ge => {
                 matches!(x, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Str)
-                    || (matches!(x, Ty::Ptr(_)) && matches!(op, Eq | Ne))
+                    || (matches!(x, Ty::Ptr(_) | Ty::CFn(..)) && matches!(op, Eq | Ne))
             }
         };
         if !ok {

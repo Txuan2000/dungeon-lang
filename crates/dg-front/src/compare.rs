@@ -13,7 +13,7 @@ pub fn comparable(
     let mut each = |t: &Ty| comparable(g, t, ordered, param, seen);
     match t {
         Ty::Err | Ty::Never | Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str => true,
-        Ty::Bool | Ty::Unit | Ty::Ptr(_) => !ordered,
+        Ty::Bool | Ty::Unit | Ty::Ptr(_) | Ty::CFn(..) => !ordered,
         Ty::Param(i) => param(*i),
         Ty::List(e) | Ty::Array(e, _) => each(e),
         Ty::Tuple(ts) => ts.iter().all(each),
@@ -39,7 +39,13 @@ pub fn comparable(
 pub fn is_primitive(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str | Ty::Bool | Ty::Ptr(_)
+        Ty::Int(_)
+            | Ty::Float(_)
+            | Ty::Char
+            | Ty::Str
+            | Ty::Bool
+            | Ty::Ptr(_)
+            | Ty::CFn(..)
     )
 }
 

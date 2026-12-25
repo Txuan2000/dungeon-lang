@@ -452,6 +452,9 @@ struct Spot:
     plain: Rc[bool]
     opening: Rc[bool]
     key: int
+    ## Số kết nối HTTP/1.1 đang mở hoặc đang chạy request, và các request đang đợi tới lượt.
+    busy: Rc[int]
+    queue: Rc[list[int]]
 
 ## Giữ kết nối tới các server đã gọi để request sau không phải kết nối và bắt tay TLS lại. Server `https` hỗ trợ HTTP/2 thì các request cùng lúc
 ## đi chung một kết nối, còn lại dùng HTTP/1.1. Sao chép giá trị này là thêm một tay cầm tới cùng các kết nối.
@@ -464,6 +467,8 @@ struct Spot:
 ## Kết nối chỉ dùng chung giữa các request có cùng CA và cùng chứng chỉ máy khách. Kết nối cũ hỏng giữa chừng thì request gửi lại được (GET, HEAD, PUT,
 ## DELETE, OPTIONS, TRACE) tự gửi lại một lần trên kết nối mới; POST và PATCH chỉ gửi lại khi server báo chưa xử lý.
 struct Client:
+    ## Số request HTTP/1.1 chạy cùng lúc tới một server (mặc định 64); nhiều hơn thì đợi tới lượt, tính vào `timeout_ms`.
+    max_connections: int
     ## @internal
     spots: Rc[list[Spot]]
     ## @internal
@@ -471,7 +476,7 @@ struct Client:
 
 ## Client giữ kết nối; xem `Client`.
 fn client() -> Client:
-    return Client(spots=rc([]), closed=rc(false))
+    return Client(max_connections=64, spots=rc([]), closed=rc(false))
 
 impl Client:
     ## `GET url`.
@@ -490,6 +495,8 @@ impl Client:
                 one.io.close()
             for link in spot.links.replace([]):
                 link.stop()
+            while not spot.queue.get().is_empty():
+                spot.call_next()
 
     ## @internal
     fn spot(self, r: Request, u: Url) -> Spot:
@@ -503,14 +510,28 @@ impl Client:
             if s.name == name:
                 return s
             s.sweep()
-            if s.opening.get() or not s.links.get().is_empty() or not s.idle.get().is_empty():
+            if s.opening.get() or s.busy.get() > 0 or not s.links.get().is_empty() or not s.idle.get().is_empty():
                 kept.push(s)
-        let fresh = Spot(name=name, links=rc([]), idle=rc([]), plain=rc(not u.tls), opening=rc(false), key=net.park_key_raw())
+        let fresh = Spot(name=name, links=rc([]), idle=rc([]), plain=rc(not u.tls), opening=rc(false), key=net.park_key_raw(), busy=rc(0), queue=rc([]))
         kept.push(fresh)
         self.spots.set(kept)
         return fresh
 
 impl Spot:
+    ## @internal
+    fn release(self):
+        self.busy.set(self.busy.get() - 1)
+        self.call_next()
+
+    ## @internal
+    fn call_next(self):
+        let next = rc(0)
+        self.queue.update(fn(all: inout list[int]):
+            if not all.is_empty():
+                next.set(all.remove(0))
+        )
+        net.unpark_raw(next.get())
+
     ## @internal
     fn keep(self, io: ws.Wire):
         self.idle.update(fn(all: inout list[Idle]): all.push(Idle(io=io, since=time.now_ms())))
@@ -677,12 +698,21 @@ async fn pick(c: Client, spot: Spot, u: Url, r: Request, max_age: int, at: int) 
             if await net.park_raw(spot.key, at) != 0:
                 return Err(Net(net.Error.TimedOut))
             continue
+        if spot.busy.get() >= math.max(c.max_connections, 1):
+            let turn = net.park_key_raw()
+            spot.queue.update(fn(all: inout list[int]): all.push(turn))
+            if await net.park_raw(turn, at) != 0:
+                spot.queue.set(spot.queue.get().filter(fn(k): k != turn))
+                return Err(Net(net.Error.TimedOut))
+            continue
+        spot.busy.set(spot.busy.get() + 1)
         if max_age > 0:
             let here = spot
             match await take_idle(here, max_age):
                 Some(io) => return Ok(Path.Alone(io, true))
                 None => pass
             if spot.opening.get() and not spot.plain.get():
+                spot.release()
                 continue
         spot.opening.set(true)
         let made = await open(u, r.ca_pem, r.identity, 1, at)
@@ -691,6 +721,9 @@ async fn pick(c: Client, spot: Spot, u: Url, r: Request, max_age: int, at: int) 
         let here = spot
         let done = await connected(own, here, made)
         net.unpark_raw(spot.key)
+        match done:
+            Ok(Alone(_, _)) => pass
+            _ => spot.release()
         return done
     return Err(Net(net.Error.Closed))
 
@@ -718,6 +751,7 @@ async fn carry(c: Client, r: Request, u: Url, at: int) -> Result[http.Response, 
     for attempt in range(2):
         let own = c
         let spot = c.spot(r, u)
+        let place = spot
         let to = u
         let asked = Request(method=r.method, url="", headers=[], body=[], timeout_ms=0, max_body=0, max_redirects=0, ca_pem=r.ca_pem, identity=r.identity)
         match (await pick(own, spot, to, asked, max_age, at))?:
@@ -738,12 +772,14 @@ async fn carry(c: Client, r: Request, u: Url, at: int) -> Result[http.Response, 
                 match await receive(same, r.method, r.max_body, at):
                     Ok((res, lasts)) =>
                         if lasts and sent.is_ok() and not c.closed.get():
-                            c.spot(r, u).keep(io)
+                            place.keep(io)
                         else:
                             io.close()
+                        place.release()
                         return Ok(res)
                     Err(e) =>
                         io.close()
+                        place.release()
                         if not is_lost(e) or not reused or not repeats:
                             return Err(e)
         max_age = 0

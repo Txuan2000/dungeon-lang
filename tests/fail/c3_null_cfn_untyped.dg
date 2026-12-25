@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: không suy luận được kiểu
+fn main():
+    let f = null_cfn()
+    print(1)

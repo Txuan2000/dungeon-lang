@@ -136,6 +136,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 | `x.abs()`, `f.sqrt()` | số | IntAbs / FloatAbs / FloatSqrt |
 | `c.is_digit() c.is_alpha() c.is_space() c.to_int()` | char | Char* / Cast |
 | `null_ptr()`, `null_ptr[T]()` | → `ptr[T]` (giai đoạn 3) | `Rvalue::Zero(Ptr)` |
+| `null_cfn()` | → `cfn(..)`, chữ ký suy từ ngữ cảnh; chỉ gọi được trong `unsafe:` như mọi `cfn` | `Rvalue::Zero(CFn)` |
 | `p.is_null()`; unsafe: `p.read() p.write(v) p.offset(n: int) p.to_str()` (`to_str` chỉ `ptr[u8]`) | `ptr[T]` | Builtin Ptr* |
 | `xs.as_ptr()` (unsafe) | `list[T]`, T số/bool/`ptr`/struct C | Builtin ListAsPtr |
 | `s.replace(old, new) s.to_upper() s.to_lower() s.find(x) -> Option[int] s.repeat(n) s.split_whitespace() s.parse_float() -> Option[float] s.pad_left(width, fill: char) s.pad_right(width, fill: char)`, `xs.join(sep)` (`list[str]`) | str / list[str] | viết bằng Dungeon trong `std/prelude.dg` (`__str_<m>`, `__list_<m>`; `check.rs` `method_call` gọi chúng khi không có builtin cùng tên) + `@extern dg_sx_find/dg_str_case/dg_str_parse_float`. `find` trả chỉ số byte (`""` → `Some(0)`); `replace` với `old == ""` trả nguyên chuỗi; `to_upper/to_lower`, `is_alpha` theo bảng Unicode 17 đầy đủ, ánh xạ 1-1 (không có `ß`→`SS`); bảng trong `dg_rt.h` và `rt.js` sinh bằng `scripts/gen_unicode.py <thư mục UCD>`; `parse_float` chỉ nhận dạng thập phân (`1`, `-2.5`, `.5`, `1e3`), không khoảng trắng/`inf`/hex; `pad_*` đếm theo ký tự Unicode, không cắt |
