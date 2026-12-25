@@ -5594,7 +5594,7 @@ static int64_t dg_tls_hs(dg_tls* t, dg_str* msg) {
             if (r == 3) return dg_tls_msg(msg, "bên kia đóng kết nối trong lúc bắt tay TLS");
             if (r) return r;
         }
-        static const struct { ULONG size, kind; USHORT len; UCHAR names[12]; } web = { 18, 2, 12, "\x02h2\x08http/1.1" };
+        static const struct { ULONG size, kind; USHORT len; UCHAR names[12]; } web = { 18, 2, 12, { 2, 'h', '2', 8, 'h', 't', 't', 'p', '/', '1', '.', '1' } };
         SecBuffer ib[3] = { { (ULONG)t->in_len, SECBUFFER_TOKEN, t->in }, { 0, SECBUFFER_EMPTY, NULL }, { 22, SECBUFFER_APPLICATION_PROTOCOLS, (void*)&web } };
         SecBufferDesc id = { SECBUFFER_VERSION, t->web && !t->has_ctx ? 3 : 2, ib };
         SecBuffer ob[3] = { { 0, SECBUFFER_TOKEN, NULL }, { 0, SECBUFFER_ALERT, NULL }, { 0, SECBUFFER_EMPTY, NULL } };
