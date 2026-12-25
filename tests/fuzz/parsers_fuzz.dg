@@ -80,7 +80,7 @@ fn web(rng: inout random.Rng) -> int:
     let head = mutate(rng, "HTTP/1.1 200 OK\r\nContent-Length: 12\r\nLocation: /a\r\nTransfer-Encoding: chunked")
     match fetch.parse_status(head):
         None => pass
-        Some(res) => seen += fetch.length_of(res, "GET")
+        Some((res, _)) => seen += fetch.length_of(res, "GET")
     match http.parse_head(mutate(rng, "GET /a%20b/c?x=1&y=%C3%A9 HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nRange: bytes=0-4\r\nCookie: a=b")):
         Err(code) => seen += code
         Ok(h) =>
