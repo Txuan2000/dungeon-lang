@@ -266,7 +266,6 @@ fn const_struct_literal_with_array_fields() {
     assert!(!src.contains("TOO_MANY"));
 }
 
-/// Integer macro expressions: evaluated, range-checked against the type they get, and never a panic.
 #[test]
 fn macro_expressions() {
     let zig = "\
@@ -308,12 +307,15 @@ pub const DEEP = (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((
         "const UHALF: u32 = 2147483647\n",
         "const REM: i32 = 3\n",
         "const BIG: i32 = 2147483647\n",
+        "const B: u32 = 1024\n",
+        "const ASPECT: f32 = 1.7777778\n",
+        "const BOOLSUM: i32 = 2\n",
     ] {
         assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
     }
     for gone in [
         "WIDE", "DIV0", "SHL", "UNKNOWN", "LOOP1", "LOOP2", "TRAIL", "MIXED", "NOCOMMA", "WRAP",
-        "DEEP", "B", "ASPECT", "NARROW", "BOOLSUM",
+        "DEEP", "NARROW",
     ] {
         assert!(!b.dg_src.contains(&format!("const {gone}:")), "{gone}");
         assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");
@@ -321,6 +323,61 @@ pub const DEEP = (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((
 }
 
 /// A function pointer in a struct field or as a result becomes `cfn(..)`; as a parameter it stays a callback `fn(..)`.
+#[test]
+fn macros_with_floats_comparisons_and_choices() {
+    let zig = "\
+pub const VER = @as(c_int, 3);
+pub const PI = @as(f64, 3.14159);
+pub const F1 = @as(f64, 1.5) * @as(c_int, 2);
+pub const F2 = __helpers.div(@as(f32, 3.0), @as(c_int, 2));
+pub const F3 = -F1 + @as(c_int, 1);
+pub const F5 = __helpers.cast(f32, @as(c_int, 1) << @as(c_int, 3));
+pub const TWOPI = @as(c_int, 2) * PI;
+pub const C1 = VER >= @as(c_int, 3);
+pub const C2 = (VER > @as(c_int, 2)) and (VER < @as(c_int, 3));
+pub const C3 = !(VER != 0);
+pub const C4 = if (__helpers.cast(bool, VER > @as(c_int, 2))) @as(c_int, 10) else @as(c_int, 20);
+pub const C5 = if (__helpers.cast(bool, VER > @as(c_int, 5))) @as(f64, 1.5) else @as(c_int, 2);
+pub const C6 = (VER == @as(c_int, 4)) or (PI > @as(c_int, 3));
+pub const C7 = @intFromBool(VER > @as(c_int, 2)) + @as(c_int, 1);
+pub const C12 = __helpers.cast(c_int, PI);
+pub const EXP = @as(f64, 1e-3) * @as(c_int, 2);
+pub const FDIV0 = __helpers.div(@as(f64, 1.0), @as(c_int, 0));
+pub const SIGNS = -@as(c_int, 1) < @as(c_uint, 1);
+pub const MIXSIGN = if (__helpers.cast(bool, VER)) @as(c_uint, 1) else -@as(c_int, 1);
+pub const TOOBIG = __helpers.cast(c_int, @as(f64, 1e10));
+pub const FMOD = @as(f64, 1.5) % @as(c_int, 1);
+pub const FBITS = @as(f64, 1.5) | @as(c_int, 1);
+pub const NOELSE = if (VER) @as(c_int, 1);
+pub const NEGSHIFT = -@as(c_int, 8) >> @as(c_int, 1);
+";
+    let b = gen(zig, "m.h");
+    for want in [
+        "const F1: float = 3.0\n",
+        "const F2: f32 = 1.5\n",
+        "const F3: float = -2.0\n",
+        "const F5: f32 = 8.0\n",
+        "const TWOPI: float = 6.28318\n",
+        "const C1: i32 = 1\n",
+        "const C2: i32 = 0\n",
+        "const C3: i32 = 0\n",
+        "const C4: i32 = 10\n",
+        "const C5: float = 2.0\n",
+        "const C6: i32 = 1\n",
+        "const C7: i32 = 2\n",
+        "const C12: i32 = 3\n",
+        "const EXP: float = 0.002\n",
+    ] {
+        assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
+    }
+    for gone in [
+        "FDIV0", "SIGNS", "MIXSIGN", "TOOBIG", "FMOD", "FBITS", "NOELSE", "NEGSHIFT",
+    ] {
+        assert!(!b.dg_src.contains(&format!("const {gone}:")), "{gone}");
+        assert_eq!(reason(&b, gone), "hằng/macro không dịch được", "{gone}");
+    }
+}
+
 #[test]
 fn function_pointer_fields_and_results() {
     let zig = "\
