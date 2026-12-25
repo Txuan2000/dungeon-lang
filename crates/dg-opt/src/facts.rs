@@ -148,6 +148,21 @@ impl State {
         self.assume_difference_below(a, b, 1);
     }
 
+    fn assume_no_more_than(&mut self, now: Val, before: Val) {
+        let (base, offset) = self.split(before);
+        let limits_before: Vec<(Base, Base, i128)> = self
+            .differences_below
+            .iter()
+            .filter(|(a, ..)| base.is_some() && *a == base)
+            .copied()
+            .collect();
+        for (_, b, limit) in limits_before {
+            let limited_by = b.map_or(Val::Int(0), Val::Num);
+            self.assume_difference_below(now, limited_by, limit + offset);
+        }
+        self.assume_at_most(now, before);
+    }
+
     fn assume(&mut self, c: Cond) {
         let Cond { op, a, b } = c;
         match op {
@@ -311,6 +326,13 @@ impl<'a> Shape<'a> {
         }
     }
 
+    fn array_length(&self, p: &Place) -> Option<Val> {
+        match self.type_of(p)? {
+            Ty::Array(_, n) => Some(Val::Int(*n as i128)),
+            _ => None,
+        }
+    }
+
     fn leaves_every_list_alone(&self, written: &Place) -> bool {
         self.type_of(written).is_some_and(cannot_hold_a_list)
     }
@@ -455,6 +477,9 @@ impl Pass<'_> {
     }
 
     fn length_at(&mut self, list: &Place, st: &mut State) -> Option<Val> {
+        if let Some(n) = self.shape.array_length(list) {
+            return Some(n);
+        }
         if let Some(x) = self.shape.list_place(list) {
             return Some(self.length(x, st));
         }
@@ -469,6 +494,9 @@ impl Pass<'_> {
     }
 
     fn known_length_at(&mut self, list: &Place, st: &mut State) -> Option<Val> {
+        if let Some(n) = self.shape.array_length(list) {
+            return Some(n);
+        }
         if let Some(x) = self.shape.list_place(list) {
             return st.lens.get(&x).copied();
         }
@@ -666,8 +694,21 @@ impl Pass<'_> {
         BTreeMap::new()
     }
 
+    fn only_lowered_by_loop(&self, body: &[Stmt], entry: &State) -> BTreeSet<LocalId> {
+        let mut lowered: BTreeSet<LocalId> = entry.vals.keys().copied().collect();
+        fuse::each_stmt(body, &mut |s| {
+            if let Stmt::Assign(Place::Local(x), rv) = s {
+                if !lowers(*x, rv) {
+                    lowered.remove(x);
+                }
+            }
+        });
+        lowered
+    }
+
     fn loop_head(&mut self, body: &mut [Stmt], entry: &State) -> State {
         let invariant = self.lows_kept_by_loop(body, entry);
+        let lowered = self.only_lowered_by_loop(body, entry);
         let mut head = entry.clone();
         self.forget_effects_of_block(body, &mut head);
         for (x, low) in invariant {
@@ -676,6 +717,19 @@ impl Pass<'_> {
                 unknown.insert(v);
                 head.assume_low(v, low);
             }
+        }
+        for x in lowered {
+            let at_entry = entry.vals[&x];
+            let now = match head.vals.get(&x) {
+                Some(v) if *v == at_entry => continue,
+                Some(v) => *v,
+                None => {
+                    let v = self.fresh();
+                    head.vals.insert(x, v);
+                    v
+                }
+            };
+            head.assume_no_more_than(now, at_entry);
         }
         head
     }
@@ -1049,6 +1103,18 @@ fn negated(c: Cond) -> Cond {
         op => op,
     };
     Cond { op, ..c }
+}
+
+fn lowers(x: LocalId, rv: &Rvalue) -> bool {
+    match rv {
+        Rvalue::Use(Operand::Copy(Place::Local(y))) => *y == x,
+        Rvalue::Bin(
+            BinOp::Sub,
+            Operand::Copy(Place::Local(y)),
+            Operand::Const(Const::Int(k, _)),
+        ) => *y == x && *k >= 0,
+        _ => false,
+    }
 }
 
 fn stays_at_least(low: i128, rv: &Rvalue, lows: &BTreeMap<LocalId, i128>) -> bool {

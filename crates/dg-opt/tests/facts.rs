@@ -469,3 +469,53 @@ fn an_inner_list_that_may_have_moved_stays_checked() {
         2,
     );
 }
+
+#[test]
+fn a_loop_that_only_counts_down_stays_below_the_length() {
+    for body in [
+        "var k = xs.len() - 1\nwhile k >= 0:\n    s += xs[k]\n    k -= 1",
+        "var k = xs.len() - 1\nwhile k > 0:\n    s += xs[k]\n    k -= 2",
+        "if i < xs.len():\n    while i >= 0:\n        s += xs[i]\n        i -= 1",
+        "if i + 1 < xs.len():\n    while i >= 0:\n        s += xs[i + 1]\n        i -= 1",
+    ] {
+        assert_checks(body, 0, 1);
+    }
+}
+
+#[test]
+fn a_loop_that_may_count_past_either_end_stays_checked() {
+    for body in [
+        "var k = xs.len()\nwhile k >= 0:\n    s += xs[k]\n    k -= 1",
+        "var k = xs.len() - 1\nwhile s < 9:\n    s += xs[k]\n    k -= 1",
+        "var k = xs.len() - 1\nwhile k >= -1:\n    s += xs[k]\n    k -= 1",
+        "var k = xs.len() - 1\nwhile k >= 0:\n    s += xs[k]\n    k -= s",
+        "var k = xs.len() - 1\nwhile k >= 0:\n    s += xs[k]\n    k -= -1",
+        "var k = xs.len() - 1\nwhile k >= 0:\n    s += xs[k]\n    if s > 2:\n        k += 2\n    k -= 1",
+        "var k = xs.len() - 1\nwhile k >= 0:\n    s += xs[k]\n    xs.pop()\n    k -= 1",
+        "if i < xs.len():\n    while i >= 0:\n        s += xs[i + 1]\n        i -= 1",
+    ] {
+        assert_checks(body, 1, 0);
+    }
+}
+
+#[test]
+fn an_array_is_as_long_as_its_type_says() {
+    let with_array = |body: &str| format!("var a: array[int, 4] = [1, 2, 3, 4]\n{body}");
+    for body in [
+        "for k in range(4):\n    a[k] = s",
+        "for k in range(3):\n    s += a[k + 1]",
+        "s += a[3]",
+        "if i >= 0 and i < 4:\n    grow(xs)\n    s += a[i]",
+    ] {
+        assert_checks(&with_array(body), 0, 1);
+    }
+    for body in [
+        "s += a[i]",
+        "for k in range(5):\n    s += a[k]",
+        "for k in range(4):\n    s += a[k + 1]",
+        "if i < 4:\n    s += a[i]",
+        "for k in range(xs.len()):\n    s += a[k]",
+    ] {
+        assert_checks(&with_array(body), 1, 0);
+    }
+}
