@@ -2,7 +2,7 @@
 //! strings, init/fini ordering, archive index, GOT relaxation. Needs the pinned zig (skipped when
 //! absent); programs run under WSL on a Windows host (skipped when WSL is not usable).
 
-use dg_link::{link_static_pie_x86_64, link_static_x86_64, Input};
+use dg_link::{link_static, link_static_pie, link_stripped_static_pie, Input};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -268,10 +268,10 @@ fn musl_pie() -> &'static Option<Case> {
         let dir = tmp("musl-pie");
         let user = cc(&z, &dir, "user", PROG, &["-O1", "-fPIE", "-g"]);
         let ins = libc_inputs(l, true, user.clone());
-        let ours = link_static_pie_x86_64(&ins, "_start").unwrap();
+        let ours = link_static_pie(&ins, "_start").unwrap();
         assert_eq!(
             ours,
-            link_static_pie_x86_64(&ins, "_start").unwrap(),
+            link_static_pie(&ins, "_start").unwrap(),
             "PIE deterministic"
         );
         let zo = dir.join("zig.out");
@@ -464,6 +464,51 @@ fn symbols_unwind_tables_and_debug_info() {
     }
 }
 
+const WITH_UNUSED_PARTS: &str = r#"
+#include <stdio.h>
+__attribute__((used, retain)) static const char kept[] = "kept without a reference";
+extern int unused_and_undefined(void);
+const char unused_text[] = "text of an unused function";
+int unused(void) { puts(unused_text); return unused_and_undefined(); }
+static int on_exit_seen;
+__attribute__((destructor)) static void at_end(void) { printf("destructor %d\n", on_exit_seen); }
+static int twice(int x) { return x * 2; }
+int (*table[])(int) = {twice};
+int main(void) { on_exit_seen = table[0](21); puts("main"); return 4; }
+"#;
+
+#[test]
+fn stripped_pie_drops_what_nothing_reaches() {
+    let Some((z, case)) = zig().zip(musl_pie().as_ref()) else {
+        eprintln!("SKIPPED: zig toolchain needed");
+        return;
+    };
+    let dir = tmp("stripped-pie");
+    let l = libc(&z, true).unwrap();
+    let flags = ["-O1", "-fPIE", "-ffunction-sections", "-fdata-sections"];
+    let user = cc(&z, &dir, "parts", WITH_UNUSED_PARTS, &flags);
+    let small = link_stripped_static_pie(&libc_inputs(l, true, user), "_start").unwrap();
+    let has = |text: &str| small.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(has("kept without a reference"));
+    assert!(!has("text of an unused function"));
+    let names: Vec<String> = sections(&small).into_iter().map(|s| s.0).collect();
+    assert!(!names.iter().any(|n| n.starts_with(".debug_")), "{names:?}");
+    assert!(small.len() < 40_000, "{} bytes", small.len());
+    if let Some((out, code)) = run(&dir, "small", &small) {
+        assert_eq!(String::from_utf8_lossy(&out), "main\ndestructor 42\n");
+        assert_eq!(code, Some(4));
+    }
+
+    let user = cc(&z, &dir, "whole", PROG, &flags);
+    let whole = link_stripped_static_pie(&libc_inputs(l, true, user), "_start").unwrap();
+    assert!(whole.len() * 4 < case.ours.len());
+    if let Some((ours, code)) = run(&dir, "whole", &whole) {
+        let (zig, zig_code) = run(&case.dir, "zig-again", &case.zig).unwrap();
+        assert_eq!(without_aslr(&ours), without_aslr(&zig));
+        assert_eq!(code, zig_code);
+    }
+}
+
 #[test]
 fn et_exec_has_relro_symbols_and_runs_like_zig() {
     let Some(z) = zig() else {
@@ -475,8 +520,8 @@ fn et_exec_has_relro_symbols_and_runs_like_zig() {
     let dir = tmp("musl-exec");
     let user = cc(&z, &dir, "user", PROG, &["-O1", "-fno-pic"]);
     let ins = libc_inputs(l, false, user);
-    let e = link_static_x86_64(&ins, "_start").unwrap();
-    assert_eq!(e, link_static_x86_64(&ins, "_start").unwrap());
+    let e = link_static(&ins, "_start").unwrap();
+    assert_eq!(e, link_static(&ins, "_start").unwrap());
     assert_eq!(u16at(&e, 16), 2, "ET_EXEC fallback");
     let ph = phdrs(&e);
     assert!(ph.iter().any(|p| p.0 == 0x6474e552), "PT_GNU_RELRO");
@@ -558,7 +603,7 @@ void _start(void) {{
                 .collect::<Vec<_>>(),
         ),
     )];
-    let e = link_static_x86_64(&ins, "_start").unwrap();
+    let e = link_static(&ins, "_start").unwrap();
     if let Some((_, c)) = run(&dir, "o.out", &e) {
         assert_eq!(
             c,
@@ -600,9 +645,9 @@ void _start(void) {{
             inp("b.o", cc(&z, &dir, "b", &b, &fl)),
         ];
         let e = if pie {
-            link_static_pie_x86_64(&ins, "_start")
+            link_static_pie(&ins, "_start")
         } else {
-            link_static_x86_64(&ins, "_start")
+            link_static(&ins, "_start")
         }
         .unwrap();
         let n = e
@@ -686,7 +731,7 @@ void _start(void) {{ sys(60, needed() + 10 * (&weakdef == 0)); }}
         inp("main.o", cc(&z, &dir, "m", &main, &fl)),
         inp("lib.a", lib),
     ];
-    let e = link_static_x86_64(&ins, "_start").unwrap();
+    let e = link_static(&ins, "_start").unwrap();
     if let Some((_, c)) = run(&dir, "a.out", &e) {
         assert_eq!(
             c,
@@ -718,14 +763,14 @@ void _start(void) {{
     let other = "int ext_val = 20; int ext_fn(int x) { return x + 100; }\n";
     let obj = |n: &str, s: &str| inp(&format!("{n}.o"), cc(&z, &dir, n, s, &fl));
     let ins = [obj("m", &main), obj("o", other)];
-    let e = link_static_pie_x86_64(&ins, "_start").unwrap();
+    let e = link_static_pie(&ins, "_start").unwrap();
     // only the two absolute (weak undefined) references keep GOT slots
     let got = sections(&e).into_iter().find(|s| s.0 == ".got").unwrap();
     assert_eq!(got.2, 16, ".got holds just the 2 weak-undefined slots");
     // the same program without the weak references has nothing left in the GOT
     let main2 = main.replace("r += (&missing == 0) + 2 * (missing_fn == 0);", "");
     let ins2 = [obj("m2", &main2), obj("o", other)];
-    let e2 = link_static_pie_x86_64(&ins2, "_start").unwrap();
+    let e2 = link_static_pie(&ins2, "_start").unwrap();
     assert_eq!(
         sections(&e2).iter().find(|s| s.0 == ".got").unwrap().2,
         8,
@@ -737,4 +782,107 @@ void _start(void) {{
     if let Some((_, c)) = run(&dir, "r2.out", &e2) {
         assert_eq!(c, Some(121));
     }
+}
+
+const MERGED_DATA_X86_64: &str = r#"
+__asm__(
+    ".section .rodata.cst16,\"aM\",@progbits,16\n .p2align 4\n"
+    ".Lunused: .ascii \"NEVER-REFERENCED\"\n"
+    ".Lbefore: .long 11, 12, 13, 14\n"
+    ".Lpicked: .long 21, 22, 23, 24\n"
+    ".section .rodata.str1.16,\"aMS\",@progbits,1\n .p2align 4\n"
+    ".Lshort: .asciz \"abc\"\n .p2align 4\n"
+    ".Llong: .asciz \"needs an aligned address\"\n .p2align 4\n"
+    ".Lidle: .asciz \"text nobody reads\"\n"
+    ".text\n .globl picked\npicked:\n"
+    " pshufd $0xff, .Lpicked(%rip), %xmm0\n movd %xmm0, %eax\n"
+    " pshufd $0, .Lbefore(%rip), %xmm0\n movd %xmm0, %ecx\n add %ecx, %eax\n ret\n"
+    " .globl first_bytes\nfirst_bytes:\n"
+    " movaps .Llong(%rip), %xmm0\n movd %xmm0, %eax\n and $0xff, %eax\n"
+    " movzbl .Lshort(%rip), %ecx\n add %ecx, %eax\n ret\n");
+int picked(void); int first_bytes(void);
+__attribute__((force_align_arg_pointer)) void _start(void) {
+    sys(60, (picked() == 24 + 11) + 2 * (first_bytes() == 'n' + 'a'));
+}
+"#;
+
+#[test]
+fn merged_data_is_split_by_piece_and_stays_aligned() {
+    let Some(z) = zig() else {
+        return eprintln!("skip: no zig");
+    };
+    let dir = tmp("pieces");
+    let flags: Vec<&str> = ["-fPIE"].iter().chain(&FREE).copied().collect();
+    let source = format!("{START}{MERGED_DATA_X86_64}");
+    let object = inp("o.o", cc(&z, &dir, "o", &source, &flags));
+    let exe = link_stripped_static_pie(&[object], "_start").unwrap();
+    let find = |text: &str| exe.windows(text.len()).position(|w| w == text.as_bytes());
+    assert_eq!(find("NEVER-REFERENCED"), None);
+    assert_eq!(find("text nobody reads"), None);
+    assert_eq!(find("needs an aligned address").map(|at| at % 16), Some(0));
+    if let Some((_, code)) = run(&dir, "pieces.out", &exe) {
+        assert_eq!(code, Some(3));
+    }
+}
+
+const FOR_AARCH64: &str = r#"
+static long sys(long n, long a) {
+    register long x8 __asm__("x8") = n; register long x0 __asm__("x0") = a;
+    __asm__ volatile("svc 0" : "+r"(x0) : "r"(x8) : "memory"); return x0;
+}
+extern int far_value; extern const char *names[3]; double scaled(double); int classify(int);
+extern int missing(void) __attribute__((weak));
+static unsigned char bytes[64]; static unsigned short halves[32]; static long longs[8];
+static __int128 wide __attribute__((aligned(16)));
+void _start(void) {
+    volatile int k = 3;
+    bytes[k] = 5; halves[k] = 6; longs[k] = 7; wide = k;
+    int ok = far_value == 1234;
+    ok += 2 * (names[1][0] == 'b' && names[2][4] == 'a');
+    ok += 4 * (scaled(k) == 7.75);
+    ok += 8 * (classify(k) == 33 && classify(5) == 55 && classify(9) == -1);
+    ok += 16 * (bytes[3] + halves[3] + longs[3] + (int)wide == 21);
+    ok += 32 * (missing == 0);
+    sys(93, ok);
+}
+"#;
+
+const FOR_AARCH64_OTHER: &str = r#"
+int far_value = 1234; const char *names[3] = {"alpha", "beta", "gamma"};
+double scaled(double x) { return x * 2.5 + 0.25; }
+int classify(int x) {
+    switch (x) { case 0: return 7; case 1: return 11; case 2: return 2; case 3: return 33;
+                 case 4: return 40; case 5: return 55; case 6: return 1; default: return -1; }
+}
+"#;
+
+#[test]
+fn an_aarch64_program_links_and_runs() {
+    let Some(z) = zig() else {
+        return eprintln!("skip: no zig");
+    };
+    let dir = tmp("aarch64");
+    let flags: Vec<&str> = ["-target", "aarch64-linux-musl", "-fPIE"]
+        .iter()
+        .chain(&FREE)
+        .copied()
+        .collect();
+    let object = |n: &str, s: &str| inp(&format!("{n}.o"), cc(&z, &dir, n, s, &flags));
+    let inputs = [object("m", FOR_AARCH64), object("o", FOR_AARCH64_OTHER)];
+    let movable = link_static_pie(&inputs, "_start").unwrap();
+    assert_eq!(u16at(&movable, 16), 3, "ET_DYN");
+    let exe = link_static(&inputs, "_start").unwrap();
+    assert_eq!(u16at(&exe, 18), 183, "EM_AARCH64");
+    let nothing_left_to_relocate_at_start = u16at(&exe, 16) == 2;
+    assert!(nothing_left_to_relocate_at_start, "ET_EXEC");
+    let file = put(&dir, "ours.out", &exe);
+    if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        let status = Command::new(file).status().unwrap();
+        assert_eq!(status.code(), Some(63));
+    }
+
+    let for_x86 = cc(&z, &dir, "x", "int x;", &FREE);
+    let mixed = [object("m", FOR_AARCH64), inp("x.o", for_x86)];
+    let refused = link_static_pie(&mixed, "_start").unwrap_err();
+    assert!(refused.contains("different processors"), "{refused}");
 }

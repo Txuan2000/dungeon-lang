@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const FACT_LIMIT: usize = 256;
 const INVARIANT_ROUNDS: usize = 8;
 const CONDITION_LIMIT: usize = 16;
+const BEYOND_ANY_INTEGER: i128 = 1 << 65;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Val {
@@ -45,10 +46,13 @@ struct State {
     vals: BTreeMap<LocalId, Val>,
     conds: BTreeMap<LocalId, Meaning>,
     lens: BTreeMap<LocalId, Val>,
-    less: BTreeSet<(Val, Val)>,
-    nonneg: BTreeSet<usize>,
+    differences_below: BTreeSet<(Base, Base, i128)>,
+    lows: BTreeMap<usize, i128>,
+    sums: BTreeMap<usize, (usize, i128)>,
     variants: BTreeMap<LocalId, u32>,
 }
+
+type Base = Option<usize>;
 
 impl State {
     fn limit_size(&mut self) {
@@ -56,8 +60,9 @@ impl State {
             self.vals.len(),
             self.conds.len(),
             self.lens.len(),
-            self.less.len(),
-            self.nonneg.len(),
+            self.differences_below.len(),
+            self.lows.len(),
+            self.sums.len(),
             self.variants.len(),
         ];
         if largest.iter().any(|n| *n > FACT_LIMIT) {
@@ -65,33 +70,68 @@ impl State {
         }
     }
 
-    fn is_nonneg(&self, v: Val) -> bool {
+    fn split(&self, v: Val) -> (Base, i128) {
         match v {
-            Val::Int(k) => k >= 0,
-            Val::Num(n) => self.nonneg.contains(&n),
+            Val::Int(k) => (None, k),
+            Val::Num(n) => match self.sums.get(&n) {
+                Some((base, offset)) => (Some(*base), *offset),
+                None => (Some(n), 0),
+            },
         }
     }
 
-    fn set_nonneg(&mut self, v: Val) {
+    fn sum(&self, base: usize, offset: i128) -> Option<Val> {
+        if offset == 0 {
+            return Some(Val::Num(base));
+        }
+        self.sums
+            .iter()
+            .find(|(_, sum)| **sum == (base, offset))
+            .map(|(n, _)| Val::Num(*n))
+    }
+
+    fn low(&self, v: Val) -> Option<i128> {
+        let Val::Num(n) = v else {
+            return self.split(v).1.into();
+        };
+        let own = self.lows.get(&n).copied();
+        let through_base = self
+            .sums
+            .get(&n)
+            .and_then(|(base, offset)| Some(self.lows.get(base)? + offset));
+        own.max(through_base)
+    }
+
+    fn is_nonneg(&self, v: Val) -> bool {
+        self.low(v).is_some_and(|low| low >= 0)
+    }
+
+    fn assume_low(&mut self, v: Val, low: i128) {
+        if low < -BEYOND_ANY_INTEGER {
+            return;
+        }
         if let Val::Num(n) = v {
-            self.nonneg.insert(n);
+            let low = low.min(BEYOND_ANY_INTEGER);
+            let known = self.lows.entry(n).or_insert(low);
+            *known = low.max(*known);
+        }
+    }
+
+    fn assume_difference_below(&mut self, a: Val, b: Val, limit: i128) {
+        let ((base_a, offset_a), (base_b, offset_b)) = (self.split(a), self.split(b));
+        self.differences_below
+            .insert((base_a, base_b, limit + offset_b - offset_a));
+        if let Some(low) = self.low(a) {
+            self.assume_low(b, low - limit + 1);
         }
     }
 
     fn assume_less(&mut self, a: Val, b: Val) {
-        self.less.insert((a, b));
-        if self.is_nonneg(a) || matches!(a, Val::Int(-1)) {
-            self.set_nonneg(b);
-        }
+        self.assume_difference_below(a, b, 0);
     }
 
     fn assume_at_most(&mut self, a: Val, b: Val) {
-        match (a, b) {
-            (Val::Int(k), b) => self.assume_less(Val::Int(k - 1), b),
-            (a, Val::Int(k)) => self.assume_less(a, Val::Int(k + 1)),
-            (a, b) if self.is_nonneg(a) => self.set_nonneg(b),
-            _ => {}
-        }
+        self.assume_difference_below(a, b, 1);
     }
 
     fn assume(&mut self, c: Cond) {
@@ -113,19 +153,18 @@ impl State {
     }
 
     fn is_less(&self, a: Val, b: Val) -> bool {
-        if self.less.contains(&(a, b)) {
-            return true;
+        let ((base_a, offset_a), (base_b, offset_b)) = (self.split(a), self.split(b));
+        if base_a == base_b {
+            return offset_a < offset_b;
         }
-        let Val::Int(k) = a else {
-            return false;
-        };
-        if let Val::Int(m) = b {
-            return k < m;
-        }
-        self.less
-            .iter()
-            .any(|(x, y)| *y == b && matches!(x, Val::Int(j) if *j >= k))
-            || (k == 0 && self.less.iter().any(|(x, y)| *y == b && self.is_nonneg(*x)))
+        let above_a = |low_b: Option<i128>| base_a.is_none() && low_b > Some(offset_a);
+        above_a(self.low(b))
+            || self.differences_below.iter().any(|(x, y, limit)| {
+                let low_x = x.map_or(Some(0), |x| self.low(Val::Num(x)));
+                *y == base_b
+                    && ((*x == base_a && *limit <= offset_b - offset_a)
+                        || above_a(low_x.map(|low| low - limit + 1 + offset_b)))
+            })
     }
 
     fn forget_local(&mut self, x: LocalId) {
@@ -309,7 +348,7 @@ impl Pass<'_> {
             return *v;
         }
         let v = self.fresh();
-        st.set_nonneg(v);
+        st.assume_low(v, 0);
         st.lens.insert(list, v);
         v
     }
@@ -432,39 +471,47 @@ impl Pass<'_> {
         }
     }
 
-    fn never_negative_in_loop(&self, body: &[Stmt], entry: &State) -> BTreeSet<LocalId> {
-        let mut candidates: BTreeSet<LocalId> = entry
+    fn lows_kept_by_loop(&self, body: &[Stmt], entry: &State) -> BTreeMap<LocalId, i128> {
+        let mut lows: BTreeMap<LocalId, i128> = entry
             .vals
             .iter()
-            .filter(|(_, v)| entry.is_nonneg(**v))
-            .map(|(x, _)| *x)
+            .filter_map(|(x, v)| Some((*x, entry.low(*v)?)))
             .collect();
         for _ in 0..INVARIANT_ROUNDS {
             let mut broken = BTreeSet::new();
             fuse::each_stmt(body, &mut |s| {
                 if let Stmt::Assign(Place::Local(x), rv) = s {
-                    if candidates.contains(x) && !stays_nonneg(rv, &candidates) {
+                    if lows
+                        .get(x)
+                        .is_some_and(|low| !stays_at_least(*low, rv, &lows))
+                    {
                         broken.insert(*x);
                     }
                 }
             });
             if broken.is_empty() {
-                return candidates;
+                return lows;
             }
-            candidates.retain(|x| !broken.contains(x));
+            for x in broken {
+                if lows[&x] > 0 {
+                    lows.insert(x, 0);
+                } else {
+                    lows.remove(&x);
+                }
+            }
         }
-        BTreeSet::new()
+        BTreeMap::new()
     }
 
     fn loop_head(&mut self, body: &mut [Stmt], entry: &State) -> State {
-        let invariant = self.never_negative_in_loop(body, entry);
+        let invariant = self.lows_kept_by_loop(body, entry);
         let mut head = entry.clone();
         self.forget_effects_of_block(body, &mut head);
-        for x in invariant {
-            if let std::collections::btree_map::Entry::Vacant(e) = head.vals.entry(x) {
-                self.next += 1;
-                e.insert(Val::Num(self.next));
-                head.nonneg.insert(self.next);
+        for (x, low) in invariant {
+            if let std::collections::btree_map::Entry::Vacant(unknown) = head.vals.entry(x) {
+                let v = self.fresh();
+                unknown.insert(v);
+                head.assume_low(v, low);
             }
         }
         head
@@ -476,8 +523,22 @@ impl Pass<'_> {
             (a, b) => return a.or(b),
         };
         let mut out = State {
-            less: a.less.intersection(&b.less).copied().collect(),
-            nonneg: a.nonneg.intersection(&b.nonneg).copied().collect(),
+            differences_below: a
+                .differences_below
+                .intersection(&b.differences_below)
+                .copied()
+                .collect(),
+            lows: a
+                .lows
+                .iter()
+                .filter_map(|(n, low)| Some((*n, *low.min(b.lows.get(n)?))))
+                .collect(),
+            sums: a
+                .sums
+                .iter()
+                .chain(&b.sums)
+                .map(|(n, sum)| (*n, *sum))
+                .collect(),
             ..State::default()
         };
         for (x, v) in &a.vals {
@@ -486,9 +547,9 @@ impl Pass<'_> {
             };
             if v == w {
                 out.vals.insert(*x, *v);
-            } else if a.is_nonneg(*v) && b.is_nonneg(*w) {
+            } else if let (Some(low_a), Some(low_b)) = (a.low(*v), b.low(*w)) {
                 let merged = self.fresh();
-                out.set_nonneg(merged);
+                out.assume_low(merged, low_a.min(low_b));
                 out.vals.insert(*x, merged);
             }
         }
@@ -536,7 +597,7 @@ impl Pass<'_> {
                         return;
                     };
                     let len = self.length(x, st);
-                    st.set_nonneg(i);
+                    st.assume_low(i, 0);
                     st.assume_less(i, len);
                 });
             }
@@ -568,10 +629,16 @@ impl Pass<'_> {
             Rvalue::Bin(op, a, b) => {
                 if let (Some(a), Some(b)) = (self.value(a, st), self.value(b, st)) {
                     match op {
-                        BinOp::Add | BinOp::Mul => {
+                        BinOp::Add => learned.val = self.added(a, b, st),
+                        BinOp::Sub => {
+                            if let Val::Int(k) = b {
+                                learned.val = self.added(a, Val::Int(-k), st);
+                            }
+                        }
+                        BinOp::Mul => {
                             if st.is_nonneg(a) && st.is_nonneg(b) {
                                 let v = self.fresh();
-                                st.set_nonneg(v);
+                                st.assume_low(v, 0);
                                 learned.val = Some(v);
                             }
                         }
@@ -601,6 +668,22 @@ impl Pass<'_> {
             learned.len = None;
         }
         learned
+    }
+
+    fn added(&mut self, a: Val, b: Val, st: &mut State) -> Option<Val> {
+        let ((base_a, offset_a), (base_b, offset_b)) = (st.split(a), st.split(b));
+        let offset = offset_a + offset_b;
+        let Some(base) = base_a.xor(base_b) else {
+            let low = st.low(a)? + st.low(b)?;
+            let v = self.fresh();
+            st.assume_low(v, low);
+            return Some(v);
+        };
+        Some(st.sum(base, offset).unwrap_or_else(|| {
+            self.next += 1;
+            st.sums.insert(self.next, (base, offset));
+            Val::Num(self.next)
+        }))
     }
 
     fn name_values_read(&mut self, b: &mut [Stmt], st: &mut State) {
@@ -793,17 +876,22 @@ fn negated(c: Cond) -> Cond {
     Cond { op, ..c }
 }
 
-fn stays_nonneg(rv: &Rvalue, nonneg: &BTreeSet<LocalId>) -> bool {
-    let ok = |o: &Operand| match o {
-        Operand::Const(Const::Int(k, _)) => *k >= 0,
-        Operand::Copy(Place::Local(x)) => nonneg.contains(x),
-        _ => false,
+fn stays_at_least(low: i128, rv: &Rvalue, lows: &BTreeMap<LocalId, i128>) -> bool {
+    let low_of = |o: &Operand| match o {
+        Operand::Const(Const::Int(k, _)) => Some(*k),
+        Operand::Copy(Place::Local(x)) => lows.get(x).copied(),
+        _ => None,
     };
-    match rv {
-        Rvalue::Use(o) => ok(o),
-        Rvalue::Bin(BinOp::Add | BinOp::Mul, a, b) => ok(a) && ok(b),
-        _ => false,
-    }
+    let result = match rv {
+        Rvalue::Use(o) => low_of(o),
+        Rvalue::Bin(BinOp::Add, a, b) => low_of(a).zip(low_of(b)).map(|(a, b)| a + b),
+        Rvalue::Bin(BinOp::Mul, a, b) => low_of(a)
+            .zip(low_of(b))
+            .filter(|(a, b)| *a >= 0 && *b >= 0)
+            .map(|_| 0),
+        _ => None,
+    };
+    result >= Some(low)
 }
 
 fn each_projection(p: &mut Place, f: &mut dyn FnMut(&mut Place)) {

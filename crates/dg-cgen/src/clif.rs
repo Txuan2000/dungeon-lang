@@ -413,7 +413,10 @@ impl Gen<'_> {
     /// frames (STATUS_BAD_FUNCTION_TABLE); a plain save/restore of the callee-saved registers
     /// (Win64 ABI) does not.
     pub(super) fn helper_prelude(&self) -> &'static str {
-        r#"#if defined(_WIN32) && defined(__x86_64__)
+        r#"#if defined(_WIN32) && defined(__aarch64__)
+#define __USE_MINGW_SETJMP_NON_SEH 1
+#endif
+#if defined(_WIN32) && defined(__x86_64__)
 #define DG_CUSTOM_SJLJ 1
 __asm__(
 ".text\n"

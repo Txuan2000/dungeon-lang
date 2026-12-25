@@ -737,9 +737,9 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
 
 ## Linker PE/COFF (giai đoạn 6, MVP, crate `dg-link`, `src/pe.rs`)
 
-`link_pe_x86_64(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String>`: linker Windows x64
-tự viết, thuần (bytes vào, bytes ra), cùng đầu vào cho cùng byte. Chưa nối vào `toolchain.rs` (việc của bước tích hợp);
-mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay về zig.
+`link_pe(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String>`: linker Windows x64 và arm64
+tự viết, thuần (bytes vào, bytes ra), cùng đầu vào cho cùng byte. Kiến trúc lấy từ object đầu tiên, lẫn hai kiến trúc thì `Err`;
+mọi thứ chưa hỗ trợ trả `Err` rõ ràng để `toolchain.rs` quay về zig.
 
 - **Đầu vào:** object COFF x64 (`.obj`/`.o`), archive (`.a`/`.lib`, quét tìm tham chiếu chưa định nghĩa theo thứ tự
   dòng lệnh; chỉ mục ký hiệu dựng lại bằng cách đọc bảng ký hiệu từng member nên không cần member `/`, kể cả weak external
@@ -755,6 +755,12 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để người gọi quay v�
   BeginAddress sau khi vá (bộ unwinder tìm nhị phân); `.xdata` giữ nguyên → SEH, handler tràn ngăn xếp, unwind đúng.
   TLS: directory (data dir 9) lấy từ `_tls_used` của mingw `tlssup`; callback `.CRT$XL*`. `__CTOR_LIST__`/`__DTOR_LIST__` là
   bảng rỗng `{0, 0}` (chương trình dùng `.ctors` thì `Err`), `__ImageBase`/`__image_base__` do linker định nghĩa.
+- **arm64:** relocation dữ liệu quy về loại x64 tương ứng ngay khi đọc object; relocation trong lệnh (BRANCH26/19/14, PAGEBASE_REL21, REL21,
+  PAGEOFFSET_12A/12L, SECREL_*) dùng chung phần vá trường lệnh với ELF (`aarch64.rs`), cộng offset đã có sẵn trong lệnh; giá trị không vừa
+  thì `Err`, không cắt bớt. Thunk là `adrp; ldr; br` (16 byte), entry `.pdata` 8 byte. Đã đối chiếu 2.292 lệnh của một chương trình C
+  (thread, TLS, printf, số thực) với bản lld trên cùng đầu vào: cùng đích, cùng danh sách hàm nhập.
+- **Căn lề TLS:** ghi mức căn lề lớn nhất của các section `.tls` vào `Characteristics` của thư mục TLS như lld; thiếu nó, biến
+  `_Alignas(64) _Thread_local` của thư viện C có thể nằm lệch.
 - **Header:** ảnh nền 0x140000000, DllCharacteristics = `HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT | TERMINAL_SERVER_AWARE`
   (0x8160), `LARGE_ADDRESS_AWARE`, subsystem console, stack 16 MB reserve (như `-STACK:16777216` của zig: đệ quy vô hạn thành
   panic chứ không crash). TimeDateStamp = FNV-1a của ảnh (kiểu `/Brepro`). Không có DOS stub; PE header ở 0x40.
@@ -1606,6 +1612,8 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 
 ## Module Python: panic không rò (06/12/2026)
 
+- Trên Windows, `longjmp` của CRT tháo từng khung bằng bảng unwind, mà hàm sinh qua Cranelift và LLVM không có bảng đó. x64 dùng cặp
+  `dg_sj_set`/`dg_sj_long` riêng, arm64 dùng `__mingw_setjmp`/`__mingw_longjmp`: chỉ lưu và khôi phục thanh ghi.
 - Panic trong `@export_python` (cùng thread) → `RuntimeError("panic: <msg>")` bằng `setjmp`/`longjmp`
   (`dg_py_jmp`). `longjmp` không chạy drop nên mỗi hàm tới được từ một export (hoặc từ callback C, `dg_cb_jmp`) —
   `cleanup_funcs` trong `dg-cgen` — đăng ký một `dg_frame` (`DG_FR_ENTER` .. `DG_FR_LEAVE`) chứa con trỏ tới các
@@ -1651,8 +1659,8 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 ## Backend LLVM IR (giai đoạn 6, MVP mục 3, 07/12/2026)
 
 Mục tiêu: build `--release` nhanh bằng LLVM mà không dựng LLVM riêng. Crate `dg-llvm`
-(`compile(&Program) -> Compiled { ir, wraps }`), cờ ẩn `dg build|run --release --backend llvm`, chỉ
-target windows-x64 (target khác và `--backend c` giữ đường C; mặc định release chưa đổi).
+(`compile(&Program, Target) -> Compiled { ir, wraps }`), mặc định của `--release` trên Windows, Linux và macOS, cả x64
+lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đường C.
 
 - **Cùng khuôn với Cranelift**: lấy IR đã tối ưu + hạ async, sinh LLVM IR dạng chữ cho *thân hàm người dùng*;
   mọi thứ phức tạp (chuỗi, list, dict, kênh, async runtime, closure drop/clone, format, panic) ở *đơn vị
@@ -1673,49 +1681,71 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   dung lượng vẫn qua wrapper), `FloatSqrt/Abs`, `IntAbs`, `CharIsDigit`, `PtrIsNull`; metadata `!tbaa` cho
   vô hướng theo kiểu LLVM và cho header list/str (`len`/`data`) để LLVM đưa chúng ra khỏi vòng lặp (tắt khi
   chương trình có union C, vì union đọc một vùng nhớ bằng nhiều kiểu).
-- **Toolchain** (`toolchain::link_llvm`): `zig cc -O3 -flto -c x.ll` (zig nhận `.ll`) và helper `zig cc -O3 -flto -c`
-  ra object bitcode, cache theo nội dung trong `~/.dg/cache/llvm/`; zig link *không* kèm `-flto` (kèm thì zig
-  dựng libc bằng LTO và lỗi `undefined symbol fdiml`), lld tự chạy LTO trên các object bitcode nên wrapper của
-  helper được inline vào mã người dùng như một translation unit của đường C. Không LTO thì dictcount chậm hơn C
-  ~30% (mỗi wrapper là một lời gọi không inline, struct list thoát địa chỉ nên không vào thanh ghi).
+- **Toolchain** (`toolchain::link_llvm`): helper biên dịch ra bitcode (`-emit-llvm`; `-flto` không dùng được cho macOS), rồi gộp
+  vào module của người dùng trước khi tối ưu (xem "Link release" bên dưới), nên wrapper được inline như một translation unit của
+  đường C. Không gộp thì dictcount chậm hơn C ~30% (mỗi wrapper là một lời gọi, struct list thoát địa chỉ nên không vào thanh ghi).
+- **Số nguyên hẹp qua callback C** (`Target::callers_widen_integers_below`): System V x64 và macOS đòi bên gọi mở rộng `bool`,
+  8 và 16 bit lên 32 bit; Windows và AAPCS64 thì không; RISC-V đòi mở rộng mọi số dưới 64 bit, và số 32 bit luôn mở rộng theo dấu kể cả `u32`. Chỉ hàm được truyền cho C mang `signext`/`zeroext`, vì mọi wrapper khác nhận
+  giá trị qua con trỏ. Ghi sai thuộc tính này là đọc bit rác, nên `tests/ffi/04_cases` gọi một callback `i8/u16/bool` từ giá trị rộng
+  hơn, ở cả debug và release trên mọi máy CI.
 - **Kiểm tra**: `crates/dg/tests/llvm_diff.rs` chạy `tests/run` + `tests/panic` bằng `--release --backend c`
   và `--release --backend llvm`, so stdout/stderr/mã thoát từng byte; ngưỡng `MAX_FALLBACKS`. Đo tốc độ:
   `BACKEND=llvm bash bench/run.sh` (so với `BACKEND=c`).
-- **Giới hạn**: chỉ windows-x64; thời gian link dài hơn đường C một chút (LTO toàn chương trình); object
+- **Giới hạn**: object
   helper là bitcode nên thư viện runtime dựng sẵn (nếu có) cũng phải có bản bitcode để inline; mỗi biểu thức tạm
   có một `alloca` riêng nên khung stack của hàm lớn có thể to hơn bản C.
 
 ### Ráp đợt 2 (07/12/2026): mặc định trên windows-x64
 - **Release mặc định = LLVM** (`dg build|run --release` không có `--backend`): `try_llvm` chạy khi không `--backend c`/`clif`
-  và không `--python`; ngoài tập con (hoặc `dg emit-c`) in một dòng ghi chú rồi dùng C. Target khác windows-x64:
-  vẫn C, không ghi chú (chỉ `--backend llvm` tường minh mới báo). `import c`/`[c-deps]` vẫn đi đường LLVM (helper
+  và không `--python`; ngoài tập con (hoặc `dg emit-c`) in một dòng ghi chú rồi dùng C. Target mà `llvm_target` không
+  biết ABI: vẫn C, không ghi chú (chỉ `--backend llvm` tường minh mới báo). `import c`/`[c-deps]` vẫn đi đường LLVM (helper
   `#include` header, object c-dep đưa vào lệnh link zig); header lệch layout → lùi về C như clif. `dg test` luôn là
   build debug (không có `--release`).
 - **Link debug bằng linker riêng** (`toolchain::own_link_pe`): `link_clif` trên windows-x64 link object người dùng +
   helper đã cache + các mảnh mingw CRT bằng `dg_link::link_pe_x86_64`. Các input CRT (crt2.obj, libmingw32/zigc/
   compiler_rt, các `api-ms-win-crt-*.lib`, kernel32...) học một lần từ `zig cc -v` (dòng `lld-link`) rồi chép vào
-  `~/.dg/cache/clif/crtw-<zig>-{plain,net}/` (biến thể `net` thêm `-lws2_32`). Lỗi linker (input không hỗ trợ,
+  `~/.dg/cache/clif/win-<zig>-<triple>-{plain,net}/` (biến thể `net` thêm `-lws2_32`). Lỗi linker (input không hỗ trợ,
   `[c-deps]` cần import lib dạng dài, thư viện hệ thống `libs`) → in `ghi chú: linker riêng không link được (...), dùng
   zig để link` và link bằng zig. Kiểm tra: `tests/clif_diff.rs`, `tests/llvm_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
-- **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `[c-deps]` objects, không `libs`): helper C vẫn
-  biên dịch ra bitcode (`-flto`, cache theo nội dung); module `.ll` của người dùng biên dịch lại với
+- **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `libs`): helper C vẫn
+  biên dịch ra bitcode (cache theo nội dung); module `.ll` của người dùng biên dịch lại với
   `-Xclang -mlink-builtin-bitcode -Xclang <helper bitcode>` (không `-flto`, có `-ffunction-sections -fdata-sections`)
   nên cả hai thành MỘT module: clang chỉ kéo vào và internalize phần helper mà module người dùng dùng tới, rồi `-O3`
   tối ưu chung (wrapper vẫn inline như LTO, phần còn lại của helper bị globaldce) và ra MỘT object COFF native, cache
   theo nội dung + tên helper trong `~/.dg/cache/llvm/`. Vì `-mlink-builtin-bitcode` bỏ cái không ai tham chiếu,
   `main` nằm trong module người dùng (forwarder gọi `dg_helper_main` của helper release; bản debug/clif vẫn là `main`).
-  Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
+  Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `win-<zig>-<triple>-{plain,net}`), nên zig chỉ còn là
   trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
-  từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
-  `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+  từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker → in
+  `ghi chú: linker riêng không link được (...), dùng zig để link` và link đúng object đó bằng zig. Target khác cũng gộp như vậy
+  và link bằng zig, với cùng cờ bảo vệ của đường C (PIE, RELRO, stack protector). 
+- **Link release linux-x64 và linux-arm64 bằng linker riêng** (`dg_link::link_stripped_static_pie`): giữ section nào đi tới được qua relocation từ
+  `_start`, từ `.init`/`.fini`/`init_array`/`fini_array`/`preinit_array` và từ section có `SHF_GNU_RETAIN`; nhóm COMDAT sống chết cùng nhau. Bảng
+  unwind không giữ hàm sống, nhưng dữ liệu nó trỏ tới (LSDA, personality của C++) thì được giữ. Bỏ luôn symbol và `.debug_*`. Đo trên
+  `dictcount`: file chạy 25 KB (zig 24 KB, chưa bỏ section là 1,7 MB), build lại 116 ms so với 255 ms.
+  - **Hằng và chuỗi gộp được** (`SHF_MERGE`) cắt thành từng mảnh: chỉ giữ mảnh có relocation trỏ tới, xếp theo nội dung và căn mỗi mảnh theo
+    section. Giữ cả section thì file phụ thuộc máy build: thứ tự hằng số trong `libzigc.a` khác nhau giữa Windows và Linux (job
+    `repro-compare` bắt được). Relocation qua symbol có tên lấy mảnh tại symbol rồi mới cộng addend, vì lệnh có hằng tức thời đi sau mang addend
+    `-5`. Section hằng bị trỏ tới bằng symbol của section kèm relocation tính từ PC thì để nguyên, vì không suy ra được mảnh.
+  - **Segment nối liền trong file**: địa chỉ nhảy một trang, còn file không chèn byte 0 (như lld), nên trang 64 KB của arm64 không làm
+    phình file. `PT_GNU_STACK` ghi 16 MB như zig: musl lấy số này làm cỡ ngăn xếp cho thread do thư viện C tự tạo.
+  - **AArch64** (`aarch64.rs`): TLS descriptor đổi thẳng thành offset cố định. Giá trị không vừa trường lệnh, object lẫn hai kiến trúc hay relocation
+    lạ đều là lỗi, rồi lùi về zig. Đã đối chiếu 96.591 lệnh của một chương trình (musl, thread, TLS, số thực) với bản lld: cùng đích.
+- **Module Python** (`dg build --python --release`): cùng đường LLVM. Phần dán CPython nằm trong helper bitcode, module IR chỉ xuất
+  `PyInit_<tên>`; mọi hàm khác là `internal` hoặc `hidden`, nên hai module nạp chung một tiến trình (kể cả với `RTLD_GLOBAL`) không
+  thể gọi nhầm hàm của nhau. Panic vẫn thành `RuntimeError` qua khung dọn chung với callback C. zig link vì linker riêng chưa làm
+  thư viện động. Ngoài `unsafe:` có thể gây UB không? Không: chỉ đổi backend, phần dán và luật sở hữu giữ nguyên
+  (`tests/python/leak*`, chạy cả debug lẫn release).
 - **Debug info** (`-g --release`, `dg_llvm::compile_for_debugger`, `dg-llvm/src/debug.rs`): không có `-g` thì IR không đổi một
   byte. Có `-g`: mỗi hàm có dòng nguồn một `DISubprogram`, mỗi lệnh một `DILocation` lấy từ `SetLoc` gần nhất (biểu thức từ
   file khác dùng `DILexicalBlockFile`), mỗi local một bản ghi biến; kiểu dùng `Layouts` chung nên offset
   field đúng với mã. Enum là struct gồm `tag` và các field `<Biến thể>_<n>`. Biến tạm của front mang tên `$t` khi có `-g` để
   bỏ qua. Stub closure và `dg_clif_entry` cũng có `DISubprogram`, helper biên dịch với `-g`, vì hàm được inline vào nơi không
   có `DISubprogram` sẽ mất dòng. Vẫn `-O3` và vẫn gộp helper bằng `-mlink-builtin-bitcode`; chỉ khác bước link: zig/lld link
-  để có `.pdb` (linker riêng chưa viết PDB). `-g` không kèm `--release`, `--backend c` và target khác vẫn qua C với `#line`.
+  để có `.pdb` (linker riêng chưa viết PDB). Linux dùng cùng metadata nhưng ghi DWARF 4 ngay trong file chạy (zig link, vì linker riêng bỏ `.debug_*` ở bản release). macOS cũng DWARF, nhưng theo cách của Mach-O:
+  file chạy chỉ trỏ tới file `.o` trong cache của `dg`, nên xoá cache thì mất debug info. `-g` không
+  kèm `--release` và `--backend c` vẫn qua C với `#line`.
   Tránh hiện giá trị sai: CodeView của LLVM ghi `S_CONSTANT` cho cả biến khi một phần của nó từng là hằng (số 0 lúc
   khởi tạo, số 0 sau khi move). Nên vô hướng Copy dùng `#dbg_declare` kèm `#dbg_value(poison)` ngay sau số 0 khởi tạo; các kiểu
   còn lại dùng `#dbg_value(.., DW_OP_deref)` trên địa chỉ: còn trong bộ nhớ thì hiện đúng, bị SROA tách thì mất hẳn.
@@ -1784,14 +1814,18 @@ xoá sạch hiểu biết, nên một "sự kiện" chỉ dùng được khi m�
 
 Module `crates/dg-opt/src/facts.rs`: một lượt đi xuôi theo cấu trúc (`If`, `Loop`, `Switch`), mang theo một `State`. Mỗi local số
 nguyên ánh xạ tới một **giá trị bất biến** (số hiệu mới sau mỗi lần ghi), mỗi list ánh xạ tới giá trị độ dài hiện tại. Sự kiện
-`a < b` và `a >= 0` nói về giá trị, không nói về biến, nên ghi `i` hay đổi `xs` chỉ cần xóa ánh xạ. Hai nhánh gặp nhau thì
-lấy giao; nhánh kết thúc bằng `return`/`break`/`continue`/panic không tham gia.
+nói về giá trị, không nói về biến, nên ghi `i` hay đổi `xs` chỉ cần xóa ánh xạ. Hai nhánh gặp nhau thì
+lấy giao (cận dưới lấy số nhỏ hơn); nhánh kết thúc bằng `return`/`break`/`continue`/panic không tham gia.
 
 - **`Switch`.** Biết variant của local enum sau `x = Variant(..)`, trong `case k`, sau copy/clone, và sau hai nhánh cùng variant.
   Local từng bị `Ref` hoặc bị closure bắt: mọi lời gọi, builtin lạ, ghi qua place đều xóa. Ghi, `Drop`, `Ref` của chính nó luôn xóa.
 - **Kiểm biên.** `xs[i]` thành `IndexU` chỉ khi có cả `i >= 0` và `i < len(xs)`. Nguồn: lần truy cập trước cùng chỉ số, phép so sánh ở
-  nhánh bao ngoài (kể cả `and`/`or`/`not`), hằng so với độ dài đã thử, độ dài của list literal. Trong vòng lặp, `i >= 0` được giữ
-  khi mọi phép ghi `i` trong thân là hằng >= 0 hoặc `+`, `*` **có kiểm tràn** trên toán hạng cũng >= 0; `WrapAdd` (`@unchecked`) không tính.
+  nhánh bao ngoài (kể cả `and`/`or`/`not`), hằng so với độ dài đã thử, độ dài của list literal. Trong vòng lặp, cận dưới của `i` được giữ
+  khi mọi phép ghi `i` trong thân là hằng không nhỏ hơn cận đó, hoặc `+`, `*` **có kiểm tràn** trên toán hạng đủ lớn; không giữ được thì
+  thử lại với cận 0. `WrapAdd`, `WrapSub` (`@unchecked`) không tính.
+- **Chỉ số lệch một hằng** (`xs[i - 1]`, `xs[i + 1]`, `xs[xs.len() - 1]`). Có ba loại sự kiện: `a - b < k`, `a >= k`, và `n = a + k` cho kết quả
+  của `+`, `-` có kiểm tràn với hằng. Phép tính đã qua kiểm tràn nên đẳng thức đúng trên số nguyên toán học, và so sánh `a + 1 < len` chứng minh
+  được `xs[a + 1]`. Cận dưới bị chặn ở ±2^65 để chính compiler không tràn `i128`.
 - **List được theo dõi**: list local mà mọi bí danh `Ref(xs)` chỉ là đối số đầu của builtin, hoặc đối số của một `Call` mà kiểu của mọi đối
   số và kết quả không chứa được tham chiếu (bí danh hết hạn khi lời gọi trả về); và tham số `&list`. Builtin không nằm trong danh
   sách chỉ đọc, `Call` nhận `xs`, gán, move, `Drop`, `Await` và các điểm treo đều xóa độ dài. Với tham số `&list`, mọi lời gọi đều xóa.
@@ -1799,7 +1833,7 @@ lấy giao; nhánh kết thúc bằng `return`/`break`/`continue`/panic không t
 - **Chi phí**: mỗi bảng tối đa 256 mục, quá thì quên hết, nên thời gian gần tuyến tính (có test với 2.000 và 16.000 câu lệnh).
 - **Ngoài `unsafe:` có thể gây UB không?** Không có thao tác mới cho người dùng; rủi ro duy nhất là chứng minh sai. Mỗi cách làm mất hiệu lực có
   test đếm `Index`/`IndexU` (`tests/facts.rs`, `tests/passes.rs`) và chương trình phải panic (`tests/panic/o1_*`).
-- **Chưa làm** (luôn giữ kiểm tra): `xs[i - 1]`, `xs[i + 1]`, list trong field (`self.items[i]`), list lồng (`g[i][j]` ở mức trong), `array`,
+- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, list trong field (`self.items[i]`), list lồng (`g[i][j]` ở mức trong), `array`,
   vòng đếm lùi, `match` trên giá trị sau tham chiếu.
 
 ## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)

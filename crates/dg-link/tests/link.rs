@@ -1,7 +1,7 @@
 //! Links tiny freestanding objects built with the pinned zig (skipped when it is not installed)
 //! and, when WSL is usable on a Windows host (or natively on Linux), runs the result.
 
-use dg_link::{link_static_x86_64, Input};
+use dg_link::{link_static, Input};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -175,13 +175,9 @@ fn links_and_runs() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("link-test");
     std::fs::create_dir_all(&dir).unwrap();
     let ins = inputs(&z, &dir);
-    let exe = link_static_x86_64(&ins, "_start").unwrap();
+    let exe = link_static(&ins, "_start").unwrap();
     assert_eq!(&exe[..4], b"\x7fELF");
-    assert_eq!(
-        exe,
-        link_static_x86_64(&ins, "_start").unwrap(),
-        "deterministic"
-    );
+    assert_eq!(exe, link_static(&ins, "_start").unwrap(), "deterministic");
     match run(&exe, &dir) {
         Some(c) => assert_eq!(c, 32),
         None => eprintln!("skip run: no WSL / not runnable"),
@@ -201,7 +197,7 @@ fn reports_errors() {
         "m",
         "int nowhere(void); void _start(void) { nowhere(); }\n",
     );
-    let e = link_static_x86_64(
+    let e = link_static(
         &[Input {
             name: "m.o".into(),
             data: main,
@@ -211,7 +207,7 @@ fn reports_errors() {
     .unwrap_err();
     assert!(e.contains("undefined symbol `nowhere`"), "{e}");
     let dup = cc(&z, &dir, "d", "void _start(void) {}\n");
-    let e = link_static_x86_64(
+    let e = link_static(
         &[Input {
             name: "d.o".into(),
             data: dup.clone(),
@@ -220,7 +216,7 @@ fn reports_errors() {
     )
     .unwrap_err();
     assert!(e.contains("entry symbol `nope`"), "{e}");
-    let e = link_static_x86_64(
+    let e = link_static(
         &[
             Input {
                 name: "a.o".into(),
@@ -235,7 +231,7 @@ fn reports_errors() {
     )
     .unwrap_err();
     assert!(e.contains("duplicate symbol"), "{e}");
-    assert!(link_static_x86_64(
+    assert!(link_static(
         &[Input {
             name: "x".into(),
             data: vec![1, 2, 3]

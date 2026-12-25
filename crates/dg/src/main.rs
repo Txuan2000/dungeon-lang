@@ -179,7 +179,7 @@ struct Opts {
     clif: bool,
     /// `--backend c`: never use the Cranelift backend.
     c_only: bool,
-    /// hidden `--backend llvm` (with `--release`, windows-x64): textual LLVM IR through zig's LLVM,
+    /// hidden `--backend llvm` (with `--release`): textual LLVM IR through zig's LLVM,
     /// falling back to C with one note line when the program is outside its subset.
     llvm: bool,
     rest: Vec<String>,
@@ -817,9 +817,13 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     let mut objects = toolchain::build_objects(&deps, target, o.release)?;
     objects.extend(tls_dep::objects(&fe.program, target)?);
     if o.python {
-        if o.release
-            || o.c_only
-            || !try_clif_python(
+        let built = if o.c_only {
+            false
+        } else if o.release {
+            let module = Native::Python(&module);
+            try_llvm(&fe.program, target, &env, &objects, &out, &o, module)?
+        } else {
+            try_clif_python(
                 &fe.program,
                 &module,
                 target,
@@ -828,7 +832,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
                 &out,
                 o.alloc_check,
             )?
-        {
+        };
+        if !built {
             toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
         }
     } else if o.release
@@ -841,10 +846,12 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             &objects,
             &out,
             &o,
-            debug_root.as_deref(),
+            debug_root
+                .as_deref()
+                .map_or(Native::Program, Native::Debuggable),
         )?
     {
-        // built by the LLVM IR backend (the default for windows-x64 release builds)
+        // built by the LLVM IR backend (the default for release builds)
     } else if o.debugger {
         toolchain::compile_c_for_debugger(&c, &out, target, o.release, &env, &objects)?;
     } else if !o.release
@@ -986,7 +993,38 @@ fn try_clif_python(
     Ok(false)
 }
 
-/// Release builds (default on windows-x64; `--backend llvm` elsewhere reports a note): true if the LLVM IR backend built the program; false (after one
+fn llvm_target(target: &Target) -> Option<dg_llvm::Target> {
+    let (triple, callers_widen_integers_below) = match target.name {
+        "windows-x64" => ("x86_64-unknown-windows-gnu", 0),
+        "windows-arm64" => ("aarch64-unknown-windows-gnu", 0),
+        "linux-x64" => ("x86_64-unknown-linux-musl", 32),
+        "linux-x64-gnu" => ("x86_64-unknown-linux-gnu", 32),
+        "linux-arm64" => ("aarch64-unknown-linux-musl", 0),
+        "linux-arm64-gnu" => ("aarch64-unknown-linux-gnu", 0),
+        "linux-riscv64" => ("riscv64-unknown-linux-musl", 64),
+        "macos-x64" => ("x86_64-apple-macosx", 32),
+        "macos-arm64" => ("arm64-apple-macosx", 32),
+        _ => return None,
+    };
+    Some(dg_llvm::Target {
+        triple,
+        callers_widen_integers_below,
+        debug_format: if target.os == "windows" {
+            dg_llvm::DebugFormat::CodeView
+        } else {
+            dg_llvm::DebugFormat::Dwarf
+        },
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Native<'a> {
+    Program,
+    Debuggable(&'a str),
+    Python(&'a str),
+}
+
+/// Release builds (default where `llvm_target` knows the ABI; `--backend llvm` elsewhere reports a note): true if the LLVM IR backend built the program; false (after one
 /// note line) = use the C path.
 fn try_llvm(
     program: &dg_ir::Program,
@@ -995,32 +1033,43 @@ fn try_llvm(
     objects: &[PathBuf],
     out: &Path,
     o: &Opts,
-    debug_root: Option<&str>,
+    output: Native,
 ) -> Result<bool, String> {
-    let reason = if target.name != "windows-x64" {
-        if !o.llvm {
-            return Ok(false); // default release on other targets: C, nothing to report
-        }
-        format!("target {}", target.name)
-    } else {
-        let compiled = match debug_root {
-            Some(root) => dg_llvm::compile_for_debugger(program, root),
-            None => dg_llvm::compile(program),
+    let reason = if let Some(llvm_target) = llvm_target(target) {
+        let (kind, compiled) = match output {
+            Native::Program => (
+                toolchain::Output::Program,
+                dg_llvm::compile(program, llvm_target),
+            ),
+            Native::Debuggable(root) => (
+                toolchain::Output::DebuggableProgram,
+                dg_llvm::compile_for_debugger(program, llvm_target, root),
+            ),
+            Native::Python(module) => (
+                toolchain::Output::PythonModule,
+                dg_llvm::compile_python(program, llvm_target, module),
+            ),
         };
         match compiled {
             Ok(c) => {
-                let helper = dg_cgen::emit_helper_unit_release(program, &c.wraps);
+                let helper = match output {
+                    Native::Python(module) => {
+                        dg_cgen::emit_helper_unit_python_release(program, &c.wraps, module)
+                    }
+                    _ => dg_cgen::emit_helper_unit_release(program, &c.wraps),
+                };
                 let helper = count_allocs(o.alloc_check, helper);
-                match toolchain::link_llvm(
-                    &c.ir,
-                    &helper,
-                    out,
-                    target,
-                    env,
-                    &program.c_headers,
-                    objects,
-                    debug_root.is_some(),
-                ) {
+                let unit = toolchain::LlvmUnit {
+                    user_ll: &c.ir,
+                    helper_c: &helper,
+                    headers: &program.c_headers,
+                    kind,
+                };
+                let link = match output {
+                    Native::Python(_) => toolchain::link_llvm_python,
+                    _ => toolchain::link_llvm,
+                };
+                match link(&unit, out, target, env, objects) {
                     Ok(()) => return Ok(true),
                     Err(e)
                         if !program.c_headers.is_empty()
@@ -1033,6 +1082,10 @@ fn try_llvm(
             }
             Err(r) => r.trim_start_matches("chưa hỗ trợ: ").to_string(),
         }
+    } else if o.llvm {
+        format!("target {}", target.name)
+    } else {
+        return Ok(false);
     };
     eprintln!("ghi chú: backend llvm chưa hỗ trợ ({reason}), dùng backend C");
     Ok(false)

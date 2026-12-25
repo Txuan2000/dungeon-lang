@@ -59,6 +59,34 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
 }
 
 #[test]
+fn llvm_release_for_other_targets_is_reproducible() {
+    if !zig_installed() {
+        eprintln!("SKIPPED: zig toolchain needed");
+        return;
+    }
+    let src = root().join("bench/dictcount.dg");
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rel-unix");
+    for target in ["linux-x64", "linux-arm64", "macos-arm64", "windows-arm64"] {
+        let build = |dir: &str| {
+            let cwd = tmp.join(dir);
+            std::fs::create_dir_all(&cwd).unwrap();
+            let o = Command::new(env!("CARGO_BIN_EXE_dg"))
+                .current_dir(&cwd)
+                .args(["build", "--release", "--backend", "llvm"])
+                .args(["--target", target, "-o", target])
+                .arg(&src)
+                .output()
+                .expect("run dg");
+            let messages = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.success(), "{messages}");
+            assert!(!messages.contains(LINK_NOTE), "{target}: {messages}");
+            std::fs::read(cwd.join(target)).unwrap()
+        };
+        assert!(build("a") == build("b/c"), "{target}: output differs");
+    }
+}
+
+#[test]
 fn debug_clif_reproducible_across_project_dirs() {
     if !zig_installed() {
         eprintln!("SKIPPED: zig toolchain needed");

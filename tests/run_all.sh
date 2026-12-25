@@ -107,18 +107,23 @@ t_run() {
 }
 
 t_ffi() {
-    local project="$1"
-    (cd "$project" && run_dg run) >"$CASE.o" 2>"$CASE.e"
+    local project="$1" mode="${2:-}"
+    (cd "$project" && run_dg run $mode) >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.o" >"$CASE.actual"
     tr -d '\r' <"$project/expected.out" >"$CASE.expected"
     if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$CASE.expected"; then
-        pass "$project"
+        pass "$project" $mode
     else
-        fail "$project (exit $status)"
+        fail "$project $mode (exit $status)"
         diff -u "$CASE.expected" "$CASE.actual" | head -n 20
         tr -d '\r' <"$CASE.e" | sed -n '1,20p'
     fi
+}
+
+t_ffi_modes() {
+    t_ffi "$1"
+    t_ffi "$1" --release
 }
 
 t_panic() {
@@ -287,7 +292,7 @@ while IFS= read -r file; do
     matches_filter "$file" && spawn t_run "$file" 0
 done < <(grep -l '^import c ' tests/run/*.dg)
 for project in tests/ffi/*/; do
-    [ -d "$project" ] && matches_filter "$project" && spawn t_ffi "$project"
+    [ -d "$project" ] && matches_filter "$project" && spawn t_ffi_modes "$project"
 done
 for file in tests/panic/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_panic "$file"

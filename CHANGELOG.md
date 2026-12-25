@@ -5,7 +5,7 @@
 ## [Chưa phát hành]
 
 ### Thêm
-- `dg build -g --release` trên windows-x64 dùng backend LLVM: debugger thấy đúng tên hàm, biến, field như trong file `.dg`.
+- `dg build -g --release` trên Windows, Linux và macOS dùng backend LLVM: debugger thấy đúng tên hàm, biến, field như trong file `.dg`.
 - `fetch.client()`: giữ kết nối giữa các request, dùng HTTP/2 khi server hỗ trợ; `max_connections` giới hạn số kết nối HTTP/1.1 tới một server (mặc định 64).
 - `null_cfn()` và `==`, `!=` cho con trỏ hàm C `cfn(..)`.
 - `import c` nhập macro là biểu thức số thực, so sánh, `&&`, `||`, `!` và `?:`.
@@ -59,6 +59,8 @@
 - Gói Dungeon có thể kèm mã nguồn C (`[c-deps]`) và script build, kể cả gói từ git/registry và gói gián tiếp; script vẫn cần `[permissions.<gói>]` ở project gốc.
 
 ### Thay đổi
+- Bỏ thêm kiểm biên thừa: `xs[i - 1]`, `xs[i + 1]`, `xs[xs.len() - 1]` khi phép so sánh trước đó đã chứng minh chỉ số hợp lệ.
+- `--release` trên Linux, macOS và Windows arm64 dùng backend LLVM như Windows x64; `--backend c` giữ đường cũ.
 - Cache của `dg` tự dọn: bỏ bản build quá 14 ngày hoặc phần vượt giới hạn, tối đa mỗi ngày một lần; thư viện và gói đã tải được giữ.
 - `fs.write_text`, `append_text`, `create_dir_all`, `remove`, `rename` trả `Result[(), fs.Error]` thay cho `Result[bool, ..]`.
 - Bỏ qua một `Result` giờ có cảnh báo; viết `let _ = ...` khi cố ý.

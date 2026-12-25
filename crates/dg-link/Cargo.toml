@@ -4,4 +4,4 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "archive", "std"] }
+object = { version = "=0.40.0", default-features = false, features = ["read_core", "elf", "pe", "archive", "std"] }

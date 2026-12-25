@@ -1,9 +1,9 @@
-//! Tiny PE/COFF linker: x64 COFF objects + `ar` archives (incl. short-format import libraries)
-//! plus synthesized import tables -> Windows x64 console EXE (ASLR/HIGHENTROPYVA/NXCOMPAT, base
+//! Tiny PE/COFF linker: x64 or arm64 COFF objects + `ar` archives (incl. short-format import libraries)
+//! plus synthesized import tables -> Windows console EXE (ASLR/HIGHENTROPYVA/NXCOMPAT, base
 //! relocations, `.pdata` sorted, TLS directory from `_tls_used`). Pure and deterministic: the
 //! TimeDateStamp is a hash of the image, like `/Brepro`. See DESIGN.md "Linker PE/COFF".
 
-use crate::Input;
+use crate::{aarch64, Input};
 use object::read::archive::ArchiveFile;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -75,6 +75,7 @@ struct Sec {
 
 struct Obj {
     name: String,
+    machine: u16,
     secs: Vec<Sec>,
     syms: Vec<Sym>,
 }
@@ -160,13 +161,30 @@ fn classify(name: &str, chars: u32) -> Result<Option<Grp>, String> {
     }))
 }
 
+const X64: u16 = 0x8664;
+const ARM64: u16 = 0xAA64;
+const ARM64_INSTRUCTION: u16 = 0x100;
+
+fn as_x64_data_relocation(arm64: u16) -> u16 {
+    match arm64 {
+        0 => 0,
+        1 => 2,
+        2 => 3,
+        8 => 11,
+        13 => 10,
+        14 => 1,
+        17 => 4,
+        instruction => ARM64_INSTRUCTION + instruction,
+    }
+}
+
 fn parse_obj(name: &str, d: &[u8]) -> Result<Obj, String> {
     let machine = r16(d, 0)?;
     if machine == 0 && r16(d, 2)? == 0xFFFF {
         return Err(format!("{name}: COFF bigobj is not supported"));
     }
-    if machine != 0x8664 {
-        return Err(format!("{name}: not an x64 COFF object"));
+    if !matches!(machine, X64 | ARM64) {
+        return Err(format!("{name}: not an x64 or arm64 COFF object"));
     }
     let nsec = r16(d, 2)? as usize;
     let opt = r16(d, 16)? as usize;
@@ -204,7 +222,13 @@ fn parse_obj(name: &str, d: &[u8]) -> Result<Obj, String> {
         let mut relocs = Vec::with_capacity(nr);
         for k in first..nr {
             let o = rp + 10 * k;
-            relocs.push((r32(d, o)?, r32(d, o + 4)?, r16(d, o + 8)?));
+            let ty = r16(d, o + 8)?;
+            let ty = if machine == ARM64 {
+                as_x64_data_relocation(ty)
+            } else {
+                ty
+            };
+            relocs.push((r32(d, o)?, r32(d, o + 4)?, ty));
         }
         let grp = classify(&nm, chars).map_err(|e| format!("{name}: {e}"))?;
         secs.push(Sec {
@@ -247,6 +271,7 @@ fn parse_obj(name: &str, d: &[u8]) -> Result<Obj, String> {
     }
     Ok(Obj {
         name: name.to_string(),
+        machine,
         secs,
         syms,
     })
@@ -345,7 +370,7 @@ impl L {
                 let nm = format!("{}({})", inp.name, String::from_utf8_lossy(m.name()));
                 if is_short_import(data) {
                     mem.push(Member::Imp(parse_short_import(data)?));
-                } else if data.len() >= 20 && r16(data, 0)? == 0x8664 {
+                } else if data.len() >= 20 && matches!(r16(data, 0)?, X64 | ARM64) {
                     mem.push(Member::Obj(nm, data.to_vec()));
                 }
             }
@@ -406,6 +431,13 @@ impl L {
 
     fn add_obj(&mut self, mut o: Obj) -> Result<(), String> {
         let oi = self.objs.len();
+        if self
+            .objs
+            .first()
+            .is_some_and(|first| first.machine != o.machine)
+        {
+            return Err(format!("{}: objects for different processors", o.name));
+        }
         // COMDAT: first copy wins (LARGEST: the bigger one); losers are dropped.
         for si in 0..o.secs.len() {
             let (sel, size) = (o.secs[si].sel, o.secs[si].size);
@@ -598,13 +630,9 @@ struct Out {
 }
 
 /// Links COFF `inputs` (objects and archives; archives are searched lazily for undefined
-/// symbols, in order) plus the synthesized `libs` into an x64 console EXE whose entry point is
+/// symbols, in order) plus the synthesized `libs` into a console EXE whose entry point is
 /// the symbol `entry` (e.g. `mainCRTStartup`).
-pub fn link_pe_x86_64(
-    inputs: &[Input],
-    entry: &str,
-    libs: &[ImportLib],
-) -> Result<Vec<u8>, String> {
+pub fn link_pe(inputs: &[Input], entry: &str, libs: &[ImportLib]) -> Result<Vec<u8>, String> {
     let mut l = L::default();
     l.needed.push_back(entry.to_string());
     for i in inputs {
@@ -734,6 +762,8 @@ fn gc_sections(l: &mut L, entry: &Target, tls: &Option<Target>) {
 }
 
 fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
+    let machine = l.objs.first().map_or(X64, |o| o.machine);
+    let (thunk_size, pdata_size) = if machine == ARM64 { (16, 8) } else { (8, 12) };
     // Associative COMDATs follow their parent.
     for o in &mut l.objs {
         for _ in 0..4 {
@@ -864,11 +894,11 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
             off = list_base + 32;
         }
         if g == Grp::Text {
-            off = align(off, 8) + 8 * nthunks as u64; // thunks: FF 25 rel32 + padding
+            off = align(off, 8) + thunk_size * nthunks as u64; // thunks: FF 25 rel32 + padding
         }
         sizes.insert(g, off);
     }
-    let thunk_base = sizes[&Grp::Text] - 8 * nthunks as u64;
+    let thunk_base = sizes[&Grp::Text] - thunk_size * nthunks as u64;
     let data_total = sizes[&Grp::Bss].max(data_init);
 
     // Output sections.
@@ -946,7 +976,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         v.sort_by_key(|&k| (l.imps[k].name.clone(), l.imps[k].ord));
     }
     let has_idata = !by_dll.is_empty();
-    let desc_sz = 20 * (by_dll.len() as u64 + 1);
+    let desc_sz = align(20 * (by_dll.len() as u64 + 1), 8);
     let tab_sz: u64 = by_dll.values().map(|v| 8 * (v.len() as u64 + 1)).sum();
     let mut iat_rel = vec![0u32; l.imps.len()]; // offset inside .idata
     let mut hn_rel = vec![0u32; l.imps.len()];
@@ -1007,7 +1037,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
             Target::Imp(k, false) => {
                 let n = l.thunk_used[..*k].iter().filter(|&&b| b).count() as u64;
                 let t = out_of(Grp::Text).ok_or("no .text")?;
-                (orva[t] as u64 + thunk_base + 8 * n, Some(t))
+                (orva[t] as u64 + thunk_base + thunk_size * n, Some(t))
             }
             Target::Common(n) => {
                 let d = out_of(Grp::Data).ok_or("no .data")?;
@@ -1066,6 +1096,26 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
                     None => 0,
                 };
                 let sv = sv as i64;
+                if ty >= ARM64_INSTRUCTION {
+                    let in_section = sv - sec_start(sec_i);
+                    let new = aarch64::patched_coff(
+                        ty - ARM64_INSTRUCTION,
+                        ex as u32,
+                        sv,
+                        p as i64,
+                        in_section,
+                    )
+                    .ok_or_else(|| {
+                        format!(
+                            "{}: unsupported or out of range arm64 relocation {} in {}",
+                            o.name,
+                            ty - ARM64_INSTRUCTION,
+                            s.name
+                        )
+                    })?;
+                    buf[at..at + 4].copy_from_slice(&new.to_le_bytes());
+                    continue;
+                }
                 match ty {
                     1 => {
                         let v = if abs { sv } else { IMAGE_BASE as i64 + sv } + ex;
@@ -1113,11 +1163,17 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
             .filter(|(_, &u)| u)
             .enumerate()
         {
-            let at = (thunk_base + 8 * n as u64) as usize;
+            let at = (thunk_base + thunk_size * n as u64) as usize;
             let p = outs[t].rva as u64 + at as u64;
             let slot = idata_rva as u64 + iat_rel[k] as u64;
+            let b = &mut outs[t].raw[at..at + thunk_size as usize];
+            if machine == ARM64 {
+                let code = aarch64::jump_through(slot as i64, p as i64)
+                    .ok_or("import table too far from .text")?;
+                b.copy_from_slice(&code.map(u32::to_le_bytes).concat());
+                continue;
+            }
             let rel = (slot as i64 - (p as i64 + 6)) as i32;
-            let b = &mut outs[t].raw[at..at + 8];
             b[..2].copy_from_slice(&[0xFF, 0x25]);
             b[2..6].copy_from_slice(&rel.to_le_bytes());
             b[6..].copy_from_slice(&[0xCC, 0xCC]);
@@ -1126,10 +1182,10 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
     // .pdata must be sorted by BeginAddress for the unwinder's binary search.
     if let Some(i) = out_of(Grp::Pdata) {
         let raw = &mut outs[i].raw;
-        if !raw.len().is_multiple_of(12) {
-            return Err(".pdata size is not a multiple of 12".into());
+        if !raw.len().is_multiple_of(pdata_size) {
+            return Err(format!(".pdata size is not a multiple of {pdata_size}"));
         }
-        let mut e: Vec<[u8; 12]> = raw.chunks(12).map(|c| c.try_into().unwrap()).collect();
+        let mut e: Vec<&[u8]> = raw.chunks(pdata_size).collect();
         e.sort_by_key(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
         *raw = e.concat();
     }
@@ -1194,8 +1250,24 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
         Some(t) => Some(addr(t)?.0 as u32),
         None => None,
     };
-    if out_of(Grp::Tls).is_some() && tls.is_none() {
-        return Err("PE link: a .tls section needs `_tls_used` (link the mingw tlssup.o)".into());
+    if out_of(Grp::Tls).is_some() {
+        let directory =
+            tls.ok_or("PE link: a .tls section needs `_tls_used` (link the mingw tlssup.o)")?;
+        let of_threads = |s: &&Sec| s.keep && s.grp == Some(Grp::Tls);
+        let sections = l.objs.iter().flat_map(|o| &o.secs).filter(of_threads);
+        let strictest = sections.map(sec_align).max().unwrap_or(1);
+        let characteristics = (strictest.ilog2() + 1) << 20;
+        let at = directory + 36;
+        let holder = outs
+            .iter_mut()
+            .find(|o| (o.rva..o.rva + o.raw.len() as u32).contains(&at))
+            .ok_or("PE link: `_tls_used` has no data")?;
+        let field = (at - holder.rva) as usize;
+        holder
+            .raw
+            .get_mut(field..field + 4)
+            .ok_or("PE link: `_tls_used` is cut short")?
+            .copy_from_slice(&characteristics.to_le_bytes());
     }
     let sz = |g: Grp| {
         out_of(g)
@@ -1216,7 +1288,7 @@ fn finish(mut l: L, entry: &str) -> Result<Vec<u8>, String> {
     h.resize(0x3C, 0);
     put32(&mut h, 0x40);
     h.extend_from_slice(b"PE\0\0");
-    put16(&mut h, 0x8664);
+    put16(&mut h, machine);
     put16(&mut h, nsec as u16);
     put32(&mut h, 0); // TimeDateStamp: patched with the image hash below
     put32(&mut h, 0);

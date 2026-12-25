@@ -245,6 +245,62 @@ fn while_loop_that_may_leave_the_range_stays_checked() {
 }
 
 #[test]
+fn index_shifted_by_a_constant_is_unchecked() {
+    for body in [
+        "for k in range(1, xs.len()):\n    s += xs[k - 1]",
+        "for k in range(2, xs.len()):\n    s += xs[k - 2]",
+        "for k in range(xs.len() - 1):\n    s += xs[k + 1]",
+        "if i > 0 and i < xs.len():\n    s += xs[i - 1]",
+        "if i > 0:\n    let p = i - 1\n    if i < xs.len():\n        s += xs[p]",
+        "if i > 0 and i <= xs.len() - 1:\n    s += xs[i - 1]",
+        "if i >= 0 and i + 1 < xs.len():\n    s += xs[i + 1]",
+        "if i >= 0 and i + 2 < xs.len():\n    s += xs[i + 1]",
+        "if i >= 0 and i < xs.len() - 1:\n    s += xs[i + 1]",
+        "if xs.len() > 0:\n    s += xs[xs.len() - 1]",
+        "var j = 1\nwhile j < xs.len():\n    s += xs[j - 1]\n    j += 1",
+    ] {
+        assert_checks(body, 0, 1);
+    }
+    assert_checks("s += xs[i + 1]\ns += xs[i + 1]", 1, 1);
+    assert_checks("s += xs[i - 1]\ns += xs[i]\ns += xs[i - 1]", 2, 1);
+}
+
+#[test]
+fn shifted_index_that_may_leave_the_list_stays_checked() {
+    for body in [
+        "for k in range(xs.len()):\n    s += xs[k - 1]",
+        "for k in range(1, xs.len()):\n    s += xs[k - 2]",
+        "for k in range(xs.len()):\n    s += xs[k + 1]",
+        "for k in range(xs.len() - 1):\n    s += xs[k + 2]",
+        "for k in range(1, xs.len() + 1):\n    s += xs[k]",
+        "for k in range(-1, xs.len()):\n    s += xs[k]",
+        "if i >= 0 and i < xs.len():\n    s += xs[i - 1]",
+        "if i > 0:\n    s += xs[i - 1]",
+        "if i > 0 and i <= xs.len():\n    s += xs[i]",
+        "if i >= 0 and i + 1 < xs.len():\n    s += xs[i + 2]",
+        "if i + 1 < xs.len():\n    s += xs[i + 1]",
+        "if i > 0 and i < xs.len():\n    xs.pop()\n    s += xs[i - 1]",
+        "if i > 0 and i < xs.len():\n    i -= 1\n    s += xs[i - 1]",
+        "if i > 0 and i < xs.len():\n    s += ys[i - 1]",
+        "s += xs[xs.len() - 1]",
+        "if xs.len() > 1:\n    s += xs[xs.len() - 3]",
+        "var j = 1\nwhile j < xs.len():\n    s += xs[j - 1]\n    j -= 1",
+        "var j = 1\nwhile j < xs.len():\n    s += xs[j - 1]\n    j = 0",
+        "var j = 3\nfor k in range(2):\n    if j < xs.len():\n        s += xs[j - 1]\n    j = k",
+    ] {
+        assert_checks(body, 1, 0);
+    }
+}
+
+#[test]
+fn a_value_doubled_many_times_does_not_overflow_the_compiler() {
+    for start in ["if i > 0:", "if i >= -5:"] {
+        let doubling = "    i += i\n".repeat(200);
+        assert_checks(&format!("{start}\n{doubling}    s += xs[i]"), 1, 0);
+    }
+}
+
+#[test]
 fn wrapping_counter_in_unchecked_function_stays_checked() {
     let src = |mark: &str| {
         format!(

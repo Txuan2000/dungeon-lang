@@ -52,12 +52,8 @@ fn run(exe: &Path, mode: &str) -> (Option<i32>, String, String) {
 
 #[test]
 fn a_panic_caught_in_a_callback_frees_every_owned_value_once() {
-    if !cfg!(all(
-        target_arch = "x86_64",
-        any(windows, target_os = "linux")
-    )) || !backends::zig_installed()
-    {
-        eprintln!("SKIPPED: needs an x64 host + zig");
+    if !backends::zig_installed() {
+        eprintln!("SKIPPED: needs zig");
         return;
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("callback_ownership");
@@ -65,12 +61,7 @@ fn a_panic_caught_in_a_callback_frees_every_owned_value_once() {
     std::fs::write(dir.join("own.dg"), SOURCE).unwrap();
     let c = build(&dir, "c", &["--backend", "c"]);
     let clif = build(&dir, "clif", &["--backend", "clif"]);
-    let release: &[&str] = if cfg!(windows) {
-        &["--release", "--backend", "llvm"]
-    } else {
-        &["--release", "--backend", "c"]
-    };
-    let release = build(&dir, "release", release);
+    let release = build(&dir, "release", &["--release", "--backend", "llvm"]);
     for (mode, message) in PANICKING_MODES {
         let reference = run(&c, mode);
         assert_eq!(run(&clif, mode), reference, "mode {mode}");

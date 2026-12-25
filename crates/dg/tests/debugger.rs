@@ -48,18 +48,17 @@ fn a_debugger_sees_dungeon_lines_and_variables() {
         assert!(contains(&symbols, "l5_total"));
     }
     if cfg!(target_os = "linux") && gdb_installed() {
-        let gdb = Command::new("gdb")
-            .args(["-batch", "-nx", "-ex", "break area.dg:3", "-ex", "run"])
-            .args(["-ex", "info locals", "-ex", "backtrace"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&gdb.stdout);
+        let said = gdb(
+            &exe,
+            &["break area.dg:3", "run", "info locals", "backtrace"],
+        );
         assert!(said.contains("l5_total = 12"), "{said}");
         assert!(said.contains("area.dg:3"), "{said}");
         assert!(said.contains("area.dg:6"), "{said}");
     }
 }
+
+const LINES_WITH_CODE_ON_EVERY_CPU: [u32; 5] = [11, 17, 18, 21, 23];
 
 const OPTIMIZED_SRC: &str = "struct Shape:
     width: int
@@ -115,7 +114,7 @@ fn llvm_tool(name: &str) -> Option<Command> {
 
 #[test]
 fn an_optimized_program_keeps_lines_names_and_types() {
-    if !cfg!(all(windows, target_arch = "x86_64")) || !zig_installed() {
+    if !cfg!(windows) || !zig_installed() {
         return;
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_llvm");
@@ -161,8 +160,89 @@ fn an_optimized_program_keeps_lines_names_and_types() {
         .take_while(|l| l.is_empty() || l.starts_with(' '))
         .collect();
     let table = table.join("\n");
-    for line in [11, 12, 17, 18, 21, 23] {
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
         assert!(table.contains(&format!(" {line} 0000")), "{line}: {table}");
+    }
+}
+
+fn gdb(exe: &Path, commands: &[&str]) -> String {
+    let script = exe.with_extension("gdb");
+    std::fs::write(&script, commands.join("\n")).unwrap();
+    let mut gdb = Command::new("gdb");
+    gdb.args(["-batch", "-nx", "-x"]).arg(&script);
+    let said = gdb.arg(exe).output().unwrap();
+    String::from_utf8_lossy(&said.stdout).into_owned()
+}
+
+#[test]
+fn an_optimized_macos_program_keeps_lines_names_and_types() {
+    if !cfg!(target_os = "macos") || !zig_installed() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_macos");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("steps.dg"), OPTIMIZED_SRC).unwrap();
+    let exe = dir.join("steps");
+    let flags = ["-g", "--release", "--backend", "llvm"];
+    assert_eq!(build_and_run(&dir, &exe, &flags), "13\n4\n");
+
+    let mut lldb = Command::new("lldb");
+    lldb.args(["--batch", "--no-lldbinit"]);
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
+        let lookup = format!("image lookup --file steps.dg --line {line}");
+        lldb.args(["-o", &lookup]);
+    }
+    let said = lldb.args(["-o", "image lookup --type Shape"]).arg(&exe);
+    let said = said.stdin(std::process::Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&said.stdout);
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
+        assert!(
+            said.contains(&format!("found in steps.dg:{line}")),
+            "{line}: {said}"
+        );
+    }
+    assert!(said.contains("width") && said.contains("names"), "{said}");
+}
+
+#[test]
+fn an_optimized_linux_program_keeps_lines_names_and_types() {
+    if !zig_installed() || !gdb_installed() {
+        eprintln!("SKIPPED: needs zig + gdb");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_dwarf");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("steps.dg"), OPTIMIZED_SRC).unwrap();
+    let exe = dir.join("steps");
+    let target = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "linux-arm64"
+    } else {
+        "linux-x64"
+    };
+    let build = Command::new(env!("CARGO_BIN_EXE_dg"))
+        .current_dir(&dir)
+        .args(["build", "steps.dg", "-g", "--release", "--backend", "llvm"])
+        .args(["--target", target, "-o"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&build.stderr);
+    assert!(build.status.success(), "{errors}");
+    assert!(!errors.contains("ghi chú"), "{errors}");
+
+    for line in LINES_WITH_CODE_ON_EVERY_CPU {
+        let said = gdb(&exe, &[&format!("info line steps.dg:{line}")]);
+        assert!(said.contains("starts at address"), "{line}: {said}");
+    }
+    let said = gdb(&exe, &["ptype struct Shape"]);
+    assert!(said.contains("width;") && said.contains("names;"), "{said}");
+
+    if cfg!(target_os = "linux") {
+        let said = gdb(&exe, &["break steps.dg:11", "run", "backtrace"]);
+        assert!(said.contains("steps.dg:11"), "{said}");
+        assert!(said.contains("steps.dg:21"), "{said}");
+        let ran = Command::new(&exe).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "13\n4\n");
     }
 }
 

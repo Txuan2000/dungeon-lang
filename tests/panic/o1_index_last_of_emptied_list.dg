@@ -1,0 +1,6 @@
+# expect-panic: chỉ số ngoài phạm vi
+fn main():
+    var xs = [1]
+    if xs.len() > 0:
+        xs.pop()
+        print(xs[xs.len() - 1])

@@ -35,6 +35,7 @@ void c_counter_free(Counter* c) { free(c); }
 int c_fold(const int* xs, int n, int init, BinOp f) { int acc = init; for (int i = 0; i < n; i++) acc = f(acc, xs[i]); return acc; }
 void c_each(const int* xs, int n, Visit f, void* user) { for (int i = 0; i < n; i++) f(xs[i], user); }
 int c_call_op(BinOp f, int a, int b) { return f(a, b); }
+int c_call_narrow(Narrow f, int wide) { return f((int8_t)wide, (uint16_t)(wide * 3), (bool)(wide & 256)) * 1000; }
 static int add(int a, int b) { return a + b; }
 static int mul(int a, int b) { return a * b; }
 Ops c_ops(void) { Ops o = { add, mul, 0 }; return o; }

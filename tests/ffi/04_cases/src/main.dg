@@ -104,9 +104,18 @@ fn plus(a: i32, b: i32) -> i32:
 fn times(a: i32, b: i32) -> i32:
     return a * b
 
+fn narrow(a: i8, b: u16, high: bool) -> i8:
+    print(f"{a.to_int()} {b.to_int()} {high}")
+    if high:
+        return a
+    return (b.to_int() % 100).to_i8()
+
 @safe
 fn callbacks():
     unsafe:
+        print(k.c_call_narrow(narrow, 74565))
+        print(k.c_call_narrow(narrow, 65976))
+        print(k.c_call_narrow(narrow, 66099))
         let xs: list[i32] = [1, 2, 3, 4]
         print(k.c_fold(xs.as_ptr(), 4, 0, plus))
         print(k.c_fold(xs.as_ptr(), 4, 1, times))
