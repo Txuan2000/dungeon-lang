@@ -1621,6 +1621,8 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 
 ## Module Python: panic không rò (06/12/2026)
 
+- Trên Windows, `longjmp` của CRT tháo từng khung bằng bảng unwind, mà hàm sinh qua Cranelift và LLVM không có bảng đó. x64 dùng cặp
+  `dg_sj_set`/`dg_sj_long` riêng, arm64 dùng `__mingw_setjmp`/`__mingw_longjmp`: chỉ lưu và khôi phục thanh ghi.
 - Panic trong `@export_python` (cùng thread) → `RuntimeError("panic: <msg>")` bằng `setjmp`/`longjmp`
   (`dg_py_jmp`). `longjmp` không chạy drop nên mỗi hàm tới được từ một export (hoặc từ callback C, `dg_cb_jmp`) —
   `cleanup_funcs` trong `dg-cgen` — đăng ký một `dg_frame` (`DG_FR_ENTER` .. `DG_FR_LEAVE`) chứa con trỏ tới các

@@ -52,9 +52,8 @@ fn run(exe: &Path, mode: &str) -> (Option<i32>, String, String) {
 
 #[test]
 fn a_panic_caught_in_a_callback_frees_every_owned_value_once() {
-    let cranelift_runs_here = !cfg!(all(windows, target_arch = "aarch64"));
-    if !cranelift_runs_here || !backends::zig_installed() {
-        eprintln!("SKIPPED: needs a host with the Cranelift backend + zig");
+    if !backends::zig_installed() {
+        eprintln!("SKIPPED: needs zig");
         return;
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("callback_ownership");
