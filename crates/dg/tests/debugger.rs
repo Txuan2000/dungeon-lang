@@ -194,7 +194,10 @@ fn an_optimized_macos_program_keeps_lines_names_and_types() {
     let said = said.stdin(std::process::Stdio::null()).output().unwrap();
     let said = String::from_utf8_lossy(&said.stdout);
     for line in [11, 12, 17, 18, 21, 23] {
-        assert!(said.contains(&format!("found in steps.dg:{line}")), "{line}: {said}");
+        assert!(
+            said.contains(&format!("found in steps.dg:{line}")),
+            "{line}: {said}"
+        );
     }
     assert!(said.contains("width") && said.contains("names"), "{said}");
 }
