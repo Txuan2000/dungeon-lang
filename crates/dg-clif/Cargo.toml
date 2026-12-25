@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 dg-ir = { path = "../dg-ir" }
 dg-cgen = { path = "../dg-cgen" }
-cranelift-codegen = "=0.138.0"
+cranelift-codegen = { version = "=0.138.0", features = ["x86", "arm64"] }
 cranelift-frontend = "=0.138.0"
 cranelift-module = "=0.138.0"
 cranelift-object = "=0.138.0"

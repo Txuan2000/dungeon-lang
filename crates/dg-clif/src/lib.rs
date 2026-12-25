@@ -35,6 +35,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub enum Target {
     WindowsX64,
     LinuxX64,
+    LinuxArm64,
+    MacosX64,
+    MacosArm64,
 }
 
 pub struct Compiled {
@@ -70,6 +73,15 @@ fn scalar(t: &Ty) -> Option<Type> {
         | Ty::Clo(..) => types::I64,
         _ => return None,
     })
+}
+
+fn widened_for_c(t: &Ty, value: AbiParam) -> AbiParam {
+    match t {
+        Ty::Int(k) if k.bits() < 32 && k.signed() => value.sext(),
+        Ty::Int(k) if k.bits() < 32 => value.uext(),
+        Ty::Bool => value.uext(),
+        _ => value,
+    }
 }
 
 fn int_ty(k: IntTy) -> Type {
@@ -248,7 +260,7 @@ impl Cg<'_> {
                 .push(scalar(&f.locals[l].ty).map_or(ptr, AbiParam::new));
         }
         if let Some(t) = scalar(&f.ret) {
-            sig.returns.push(AbiParam::new(t));
+            sig.returns.push(widened_for_c(&f.ret, AbiParam::new(t)));
         }
         sig
     }
@@ -1695,6 +1707,9 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
     let triple: target_lexicon::Triple = match target {
         Target::WindowsX64 => "x86_64-pc-windows-msvc",
         Target::LinuxX64 => "x86_64-unknown-linux-gnu",
+        Target::LinuxArm64 => "aarch64-unknown-linux-gnu",
+        Target::MacosX64 => "x86_64-apple-macosx",
+        Target::MacosArm64 => "aarch64-apple-macosx",
     }
     .parse()
     .map_err(|e| format!("{e}"))?;
@@ -1703,7 +1718,7 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
         ("opt_level", "none"),
         (
             "is_pic",
-            if target == Target::LinuxX64 {
+            if target != Target::WindowsX64 {
                 "true"
             } else {
                 "false"

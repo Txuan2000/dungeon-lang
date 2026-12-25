@@ -102,7 +102,7 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 - `crates/dg-parse/`: lexer thụt lề INDENT/DEDENT và parser.
 - `crates/dg-front/`: resolve tên, kiểu, ownership, hạ xuống IR và thư viện std nhúng.
 - `crates/dg-cgen/`: sinh C11 và runtime C nhúng.
-- `crates/dg-clif/`: backend debug Cranelift (mặc định cho `windows-x64`, `linux-x64`).
+- `crates/dg-clif/`: backend debug Cranelift (mặc định cho `windows-x64`, `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`).
 - `crates/dg-llvm/`: backend LLVM IR cho `--release` (`windows-x64`).
 - `crates/dg-link/`: linker ELF (`linux-x64`) và PE/COFF (`windows-x64`) tự viết.
 - `crates/dg-opt/`: pass tối ưu IR (`--release`).

@@ -917,6 +917,9 @@ fn try_clif(
     let ct = match target.name {
         "windows-x64" => Some(dg_clif::Target::WindowsX64),
         "linux-x64" => Some(dg_clif::Target::LinuxX64),
+        "linux-arm64" => Some(dg_clif::Target::LinuxArm64),
+        "macos-x64" => Some(dg_clif::Target::MacosX64),
+        "macos-arm64" => Some(dg_clif::Target::MacosArm64),
         _ => None,
     };
     let reason = match ct {

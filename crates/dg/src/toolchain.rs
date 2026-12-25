@@ -1193,7 +1193,7 @@ pub fn link_clif(
     // No env switch here: builds must not depend on the host environment (N2); a linker error
     // already falls back to the zig link below.
     // System libraries (`libs`) need zig's library search; c-dep objects go through `dg-link`.
-    if target.os == "linux" && target.arch == "x86_64" && env.libs.is_empty() {
+    if matches!(target.name, "linux-x64" | "linux-arm64") && env.libs.is_empty() {
         // The helper object is the same -fPIE one the zig link uses (only PC32/PLT32/GOTPCREL
         // relocations, which dg-link supports), so the cache is shared.
         match own_link(

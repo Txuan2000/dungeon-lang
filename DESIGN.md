@@ -732,6 +732,10 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
   quay về đường C như cũ, in một dòng ghi chú. Đường mặc định chưa đổi cho tới khi khác biệt bằng 0.
 - Kiểm tra: chạy cả `tests/run` + `tests/panic` bằng cả hai đường, so stdout/stderr/mã thoát từng byte.
 
+**Mở rộng (25/12/2026):** Cranelift cũng là mặc định cho bản debug linux-arm64 (link bằng `dg-link`), macos-x64 và macos-arm64 (link bằng zig).
+Giá trị trả về hẹp hơn 32 bit được mở rộng theo dấu, vì clang trên macOS và System V x64 tin rằng hàm được gọi đã làm việc đó. Còn qua C:
+windows-arm64 (cranelift-object 0.138 chưa ghi được relocation arm64 cho COFF), linux-riscv64 và các đích glibc.
+
 **Bước B (xong 04/12/2026, crate `dg-link`; giới hạn xem TIEN-DO.md):** linker ELF tĩnh tự viết cho linux-x64 (object Cranelift + object helper + musl libc.a
 + crt do zig dựng sẵn một lần, cache), thay bước link của zig; khi đó mới bật mặc định cho debug linux.
 
@@ -1832,13 +1836,16 @@ lấy giao (cận dưới lấy số nhỏ hơn); nhánh kết thúc bằng `ret
   nhau. `r = &g.items` chỉ ghi nhớ `r` trỏ tới đường dẫn nào. Luật xoá cố ý thô: ghi một giá trị không thể chứa list (số, `bool`,
   `char`, `str`) thì giữ; còn lại, mọi `Call`, builtin lạ, ghi hay move một giá trị có thể chứa list đều xoá **tất cả** đường dẫn. Ngoại lệ: builtin
   trên list local có bí danh theo dõi được chỉ xoá đường dẫn từ list đó. Biến bị closure bắt và biến tham chiếu từng bị `&r` không làm gốc.
-  Kiểm bằng chương trình ngẫu nhiên với một bản compiler tạm vẫn chạy mọi kiểm biên đã bỏ và báo nếu có cái nào sai.
+  Kiểm bằng chương trình ngẫu nhiên với một bản compiler tạm vẫn chạy mọi kiểm biên đã bỏ và báo nếu có cái nào sai: 500 chương trình, 108.000
+  lần chạy, 0 sai; bản cố tình quên xoá sau lời gọi hàm thì bị phát hiện.
+- **`array[T, N]`**: độ dài là hằng `N` lấy từ kiểu, nên không có gì để xoá.
+- **Vòng lặp đếm lùi**: biến mà mọi phép gán trong thân vòng lặp là `x = x - hằng không âm` thì ở đầu vòng luôn không lớn hơn giá trị lúc vào, nên
+  giữ mọi cận trên đã biết. Cận dưới vẫn phải do điều kiện lặp chứng minh.
 - **Vế trái** `xs[i] = f(..)`: không bỏ kiểm tra và không học gì khi vế phải có thể đổi list.
 - **Chi phí**: mỗi bảng tối đa 256 mục, quá thì quên hết, nên thời gian gần tuyến tính (có test với 2.000 và 16.000 câu lệnh).
 - **Ngoài `unsafe:` có thể gây UB không?** Không có thao tác mới cho người dùng; rủi ro duy nhất là chứng minh sai. Mỗi cách làm mất hiệu lực có
   test đếm `Index`/`IndexU` (`tests/facts.rs`, `tests/passes.rs`) và chương trình phải panic (`tests/panic/o1_*`).
-- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, `array`,
-  vòng đếm lùi, `match` trên giá trị sau tham chiếu.
+- **Chưa làm** (luôn giữ kiểm tra): chỉ số là tổng của hai biến, `match` trên giá trị sau tham chiếu.
 
 ## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)
 
