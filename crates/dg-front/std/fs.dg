@@ -1,0 +1,233 @@
+## Đọc và ghi file văn bản, duyệt thư mục. Lỗi trả về dưới dạng `fs.Error`.
+
+import std.path
+
+## Lỗi file: `NotFound(đường dẫn)` khi không tồn tại, `Io("đường dẫn: lý do")` cho lỗi khác.
+enum Error:
+    NotFound(str)
+    Io(str)
+
+@extern("dg_fs_read_file")
+fn read_file_raw(path: str, out: inout str, err: inout str) -> int   # 0 ok, 1 not found, 2 io
+
+## Đọc toàn bộ file văn bản UTF-8.
+fn read_text(path: str) -> Result[str, Error]:
+    var data = ""
+    var msg = ""
+    let code = read_file_raw(path, data, msg)
+    if code == 0:
+        return Ok(data)
+    elif code == 1:
+        return Err(NotFound(msg))
+    return Err(Io(msg))
+
+@extern("dg_fs_write_text")
+fn write_text_raw(path: str, text: str, append: int, err: inout str) -> int
+
+@extern("dg_fs_exists")
+fn exists_raw(path: str) -> int
+
+@extern("dg_fs_is_dir")
+fn is_dir_raw(path: str) -> int
+
+@extern("dg_fs_list_dir")
+fn list_dir_raw(path: str, out: inout list[str], err: inout str) -> int
+
+@extern("dg_fs_create_dir_all")
+fn create_dir_all_raw(path: str, err: inout str) -> int
+
+@extern("dg_fs_remove")
+fn remove_raw(path: str, err: inout str) -> int
+
+@extern("dg_fs_write_bytes")
+fn write_bytes_raw(path: str, data: inout list[u8], append: int, err: inout str) -> int
+
+@extern("dg_fs_is_link")
+fn is_link_raw(path: str) -> int
+
+@extern("dg_fs_remove_all")
+fn remove_all_raw(path: str, err: inout str) -> int
+
+@extern("dg_fs_rename")
+fn rename_raw(from: str, to: str, err: inout str) -> int
+
+## @internal
+fn to_error(code: int, msg: str) -> Error:
+    if code == 1:
+        return NotFound(msg)
+    return Io(msg)
+
+@extern("dg_fs_read_bytes")
+fn read_bytes_raw(path: str, out: inout list[u8], err: inout str) -> int
+
+@extern("dg_fs_stat")
+fn stat_raw(path: str, size: inout int, modified: inout int, err: inout str) -> int
+
+## Kích thước (byte) và lần sửa cuối (mili giây Unix) của một file.
+struct Stat:
+    size: int
+    modified_ms: int
+
+## Thông tin của file `path`; thư mục là lỗi.
+fn stat(path: str) -> Result[Stat, Error]:
+    var size = 0
+    var modified = 0
+    var msg = ""
+    let code = stat_raw(path, size, modified, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(Stat(size=size, modified_ms=modified))
+
+## Đọc toàn bộ file dưới dạng byte, không đòi UTF-8.
+fn read_bytes(path: str) -> Result[list[u8], Error]:
+    var data: list[u8] = []
+    var msg = ""
+    let code = read_bytes_raw(path, data, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(data)
+
+## Ghi đè file (tạo mới hoặc cắt về rỗng).
+fn write_text(path: str, text: str) -> Result[(), Error]:
+    var msg = ""
+    let code = write_text_raw(path, text, 0, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())
+
+## Ghi nối vào cuối file, tạo file nếu chưa có.
+fn append_text(path: str, text: str) -> Result[(), Error]:
+    var msg = ""
+    let code = write_text_raw(path, text, 1, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())
+
+## `true` nếu đường dẫn tồn tại (theo symlink).
+fn exists(path: str) -> bool:
+    return exists_raw(path) != 0
+
+## `true` nếu đường dẫn là thư mục.
+fn is_dir(path: str) -> bool:
+    return is_dir_raw(path) != 0
+
+## `true` nếu `path` là liên kết (symlink, junction của Windows), dù nơi nó trỏ tới có tồn tại hay không.
+fn is_link(path: str) -> bool:
+    return is_link_raw(path) != 0
+
+## Ghi (đè) `data` vào file.
+fn write_bytes(path: str, data: list[u8]) -> Result[(), Error]:
+    var msg = ""
+    var copy = data
+    let code = write_bytes_raw(path, copy, 0, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())
+
+## Thêm `data` vào cuối file, tạo file nếu chưa có.
+fn append_bytes(path: str, data: list[u8]) -> Result[(), Error]:
+    var msg = ""
+    var copy = data
+    let code = write_bytes_raw(path, copy, 1, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())
+
+## Tên các mục (không phải đường dẫn) sắp theo byte, bỏ `.` và `..`.
+fn list_dir(path: str) -> Result[list[str], Error]:
+    var names: list[str] = []
+    var msg = ""
+    let code = list_dir_raw(path, names, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(names)
+
+## Như `mkdir -p`: `Ok` cả khi thư mục đã có.
+fn create_dir_all(path: str) -> Result[(), Error]:
+    var msg = ""
+    let code = create_dir_all_raw(path, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())
+
+## Xóa một file hoặc một thư mục rỗng (không đệ quy).
+fn remove(path: str) -> Result[(), Error]:
+    var msg = ""
+    let code = remove_raw(path, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())
+
+## @internal
+fn can_remove_all(p: str) -> bool:
+    let name = path.file_name(p)
+    return name != "" and name != "." and name != ".."
+
+## Xóa file, hoặc thư mục cùng mọi thứ bên trong. Liên kết tới nơi khác thì chỉ xóa liên kết, không đụng nơi nó trỏ tới, kể cả khi có
+## chương trình khác tráo thư mục thành liên kết trong lúc xóa. Từ chối thư mục gốc, `.` và `..`.
+fn remove_all(p: str) -> Result[(), Error]:
+    if not can_remove_all(p):
+        return Err(Io(p + ": từ chối xóa cả thư mục này"))
+    var msg = ""
+    let code = remove_all_raw(p, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())
+
+## Mọi file trong `dir` và các thư mục con, dạng đường dẫn bắt đầu bằng `dir`, theo thứ tự tên. Không đi vào liên kết.
+fn walk(dir: str) -> Result[list[str], Error]:
+    var out: list[str] = []
+    walk_into(dir, out)?
+    return Ok(out)
+
+## @internal
+fn walk_into(dir: str, out: inout list[str]) -> Result[(), Error]:
+    for name in list_dir(dir)?:
+        let p = path.join(dir, name)
+        if is_dir(p) and not is_link(p):
+            walk_into(p, out)?
+        else:
+            out.push(p)
+    return Ok(())
+
+## Đường dẫn khớp mẫu, theo thứ tự tên: `*`, `?`, `[a-z]`, `[!a-z]` trong một tên; `**` là không hay nhiều thư mục (không đi vào liên kết).
+## Tên bắt đầu bằng `.` chỉ khớp khi đoạn mẫu cũng bắt đầu bằng `.`. Ví dụ `fs.glob("src/**/*.dg")`.
+fn glob(pattern: str) -> Result[list[str], Error]:
+    var out: list[str] = []
+    var parts = pattern.replace("\\", "/").split("/")
+    if parts[parts.len() - 1] == "**":
+        parts.push("*")
+    glob_into("", parts, 0, out)?
+    return Ok(out)
+
+## @internal
+fn glob_into(base: str, parts: list[str], i: int, out: inout list[str]) -> Result[(), Error]:
+    if i == parts.len():
+        if exists(base) or is_link(base):
+            out.push(base)
+        return Ok(())
+    let part = parts[i]
+    if part == "**":
+        glob_into(base, parts, i + 1, out)?
+    elif not path.has_wildcard(part):
+        let next = "/" if base == "" and part == "" and i == 0 else (base if part == "" else path.join(base, part))
+        return glob_into(next, parts, i + 1, out)
+    let dir = "." if base == "" else base
+    if not is_dir(dir):
+        return Ok(())
+    for name in list_dir(dir)?:
+        let p = path.join(base, name)
+        if part == "**":
+            if not name.starts_with(".") and is_dir(p) and not is_link(p):
+                glob_into(p, parts, i, out)?
+        elif path.match_name(part, name) and (i + 1 == parts.len() or is_dir(p)):
+            glob_into(p, parts, i + 1, out)?
+    return Ok(())
+
+## Đổi tên hoặc di chuyển; file đích đã có sẽ bị ghi đè.
+fn rename(from: str, to: str) -> Result[(), Error]:
+    var msg = ""
+    let code = rename_raw(from, to, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(())

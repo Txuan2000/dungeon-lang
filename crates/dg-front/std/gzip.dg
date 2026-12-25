@@ -1,0 +1,427 @@
+## Nén và giải nén gzip (RFC 1951, RFC 1952).
+##
+##     import std.gzip
+##
+##     let small = gzip.pack(data)
+##     match gzip.unpack(small, 16777216):
+##         Ok(back) => print(back == data)
+##         Err(e) => print(e.text())
+##
+## `pack` dùng bảng Huffman cố định: nhanh, file ra lớn hơn `gzip` của hệ điều hành khoảng 20%. `unpack` đọc mọi file gzip.
+
+## Lỗi giải nén: dữ liệu hỏng hoặc bị cắt, hoặc kết quả lớn hơn giới hạn.
+enum Error:
+    Broken
+    TooLarge
+
+impl Error:
+    ## Mô tả tiếng Việt.
+    fn text(self) -> str:
+        match self:
+            Broken => return "dữ liệu gzip hỏng"
+            TooLarge => return "dữ liệu giải nén vượt giới hạn"
+
+## @internal
+const LEN_BASE: array[int, 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+
+## @internal
+const LEN_BITS: array[int, 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+
+## @internal
+const DIST_BASE: array[int, 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+    8193, 12289, 16385, 24577]
+
+## @internal
+const DIST_BITS: array[int, 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+## @internal
+const CODE_ORDER: array[int, 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+## Mã kiểm CRC-32 của gzip và zip.
+fn crc32(data: list[u8]) -> u32:
+    var table: list[u32] = []
+    for i in range(256):
+        var c = i.to_u32()
+        for _ in range(8):
+            c = (c >> 1) ^ 0xEDB88320 if c & 1 == 1 else c >> 1
+        table.push(c)
+    var crc: u32 = 0xFFFFFFFF
+    for b in data:
+        crc = table[((crc ^ b.to_u32()) & 0xFF).to_int()] ^ (crc >> 8)
+    return crc ^ 0xFFFFFFFF
+
+## @internal
+struct Writer:
+    out: list[u8]
+    held: int
+    count: int
+
+impl Writer:
+    ## @internal
+    fn bits(inout self, value: int, count: int):
+        self.held = self.held | (value << self.count)
+        self.count += count
+        while self.count >= 8:
+            self.out.push((self.held & 255).to_u8())
+            self.held = self.held >> 8
+            self.count -= 8
+
+    ## @internal
+    fn code(inout self, value: int, count: int):
+        var flipped = 0
+        for i in range(count):
+            flipped = (flipped << 1) | ((value >> i) & 1)
+        self.bits(flipped, count)
+
+    ## @internal
+    fn symbol(inout self, s: int):
+        if s < 144:
+            self.code(48 + s, 8)
+        elif s < 256:
+            self.code(256 + s, 9)
+        elif s < 280:
+            self.code(s - 256, 7)
+        else:
+            self.code(s - 88, 8)
+
+    ## @internal
+    fn copy(inout self, length: int, back: int):
+        var l = 28
+        while LEN_BASE[l] > length:
+            l -= 1
+        self.symbol(257 + l)
+        self.bits(length - LEN_BASE[l], LEN_BITS[l])
+        var d = 29
+        while DIST_BASE[d] > back:
+            d -= 1
+        self.code(d, 5)
+        self.bits(back - DIST_BASE[d], DIST_BITS[d])
+
+    ## @internal
+    fn word(inout self, value: u32):
+        for i in range(4):
+            self.out.push(((value.to_int() >> (i * 8)) & 255).to_u8())
+
+## @internal
+fn slot(data: list[u8], at: int, mask: int) -> int:
+    let three = data[at].to_int() | (data[at + 1].to_int() << 8) | (data[at + 2].to_int() << 16)
+    return ((three * 40503) >> 6) & mask
+
+## @internal
+fn same(data: list[u8], a: int, b: int) -> int:
+    var n = 0
+    let most = data.len() - b if data.len() - b < 258 else 258
+    while n < most and data[a + n] == data[b + n]:
+        n += 1
+    return n
+
+## @internal
+fn deflate(w: inout Writer, data: list[u8], final: bool):
+    var size = 256
+    while size < 32768 and size < data.len():
+        size *= 2
+    let mask = size - 1
+    var last: list[int] = []
+    var before: list[int] = []
+    for _ in range(size):
+        last.push(-1)
+        before.push(-1)
+    w.bits(3 if final else 2, 3)
+    var at = 0
+    while at < data.len():
+        var length = 0
+        var back = 0
+        if at + 3 <= data.len():
+            var seen = last[slot(data, at, mask)]
+            var tries = 32
+            while seen >= 0 and at - seen <= 32768 and tries > 0 and length < 258:
+                let n = same(data, seen, at)
+                if n > length:
+                    length = n
+                    back = at - seen
+                let older = before[seen & mask]
+                seen = older if older < seen else -1
+                tries -= 1
+        var step = 1
+        if length >= 3:
+            w.copy(length, back)
+            step = length
+        else:
+            w.symbol(data[at].to_int())
+        for i in range(at, at + step):
+            if i + 3 <= data.len():
+                let s = slot(data, i, mask)
+                before[i & mask] = last[s]
+                last[s] = i
+        at += step
+    w.symbol(256)
+
+## @internal
+fn pack_message(data: list[u8]) -> list[u8]:
+    var w = Writer(out=[], held=0, count=0)
+    deflate(w, data, false)
+    w.bits(0, 3)
+    if w.count > 0:
+        w.bits(0, 8 - w.count)
+    return w.out
+
+## @internal
+fn store(w: inout Writer, data: list[u8]):
+    var at = 0
+    while true:
+        let n = data.len() - at if data.len() - at < 65535 else 65535
+        w.bits(1 if at + n == data.len() else 0, 3)
+        if w.count > 0:
+            w.bits(0, 8 - w.count)
+        w.bits(n, 16)
+        w.bits(65535 - n, 16)
+        w.out.extend(data.slice(at, at + n))
+        at += n
+        if at == data.len():
+            return
+
+## Nén thành một file gzip hoàn chỉnh. Dữ liệu không nén được thì chỉ dài thêm khoảng 18 byte (và 5 byte mỗi 64 KiB).
+fn pack(data: list[u8]) -> list[u8]:
+    let head: list[u8] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
+    var w = Writer(out=head, held=0, count=0)
+    deflate(w, data, true)
+    if w.out.len() > data.len() + 15 + data.len() / 65535 * 5:
+        let again: list[u8] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
+        w = Writer(out=again, held=0, count=0)
+        store(w, data)
+    if w.count > 0:
+        w.bits(0, 8 - w.count)
+    w.word(crc32(data))
+    w.word((data.len() & 0xFFFFFFFF).to_u32())
+    return w.out
+
+## @internal
+struct Codes:
+    counts: list[int]
+    symbols: list[int]
+
+## @internal
+fn codes(lengths: list[int]) -> Option[Codes]:
+    var counts: list[int] = []
+    for _ in range(16):
+        counts.push(0)
+    for l in lengths:
+        counts[l] += 1
+    counts[0] = 0
+    var free = 1
+    var starts = [0, 0]
+    for l in range(1, 16):
+        free = free * 2 - counts[l]
+        if free < 0:
+            return None
+        starts.push(starts[l] + counts[l])
+    var symbols: list[int] = []
+    for _ in lengths:
+        symbols.push(0)
+    for i in range(lengths.len()):
+        let l = lengths[i]
+        if l > 0:
+            symbols[starts[l]] = i
+            starts[l] += 1
+    return Some(Codes(counts=counts, symbols=symbols))
+
+## @internal
+struct Reader:
+    data: list[u8]
+    pos: int
+    held: int
+    count: int
+
+impl Reader:
+    ## @internal
+    fn bits(inout self, count: int) -> Result[int, Error]:
+        while self.count < count:
+            if self.pos >= self.data.len():
+                return Err(Broken)
+            self.held = self.held | (self.data[self.pos].to_int() << self.count)
+            self.pos += 1
+            self.count += 8
+        let value = self.held & ((1 << count) - 1)
+        self.held = self.held >> count
+        self.count -= count
+        return Ok(value)
+
+    ## @internal
+    fn symbol(inout self, c: Codes) -> Result[int, Error]:
+        var code = 0
+        var first = 0
+        var index = 0
+        for l in range(1, 16):
+            code = code | self.bits(1)?
+            let n = c.counts[l]
+            if code - n < first:
+                return Ok(c.symbols[index + code - first])
+            index += n
+            first = (first + n) << 1
+            code = code << 1
+        return Err(Broken)
+
+    ## @internal
+    fn stored(inout self, out: inout list[u8], max: int) -> Result[(), Error]:
+        let rest = self.bits(self.count % 8)?
+        let n = self.bits(16)?
+        let check = self.bits(16)?
+        if rest > 255 or n + check != 65535:
+            return Err(Broken)
+        if out.len() + n > max:
+            return Err(TooLarge)
+        for _ in range(n):
+            out.push(self.bits(8)?.to_u8())
+        return Ok(())
+
+    ## @internal
+    fn tables(inout self) -> Result[(Codes, Codes), Error]:
+        let literals = self.bits(5)? + 257
+        let distances = self.bits(5)? + 1
+        let orders = self.bits(4)? + 4
+        if literals > 286 or distances > 30:
+            return Err(Broken)
+        var small: list[int] = []
+        for _ in range(19):
+            small.push(0)
+        for i in range(orders):
+            small[CODE_ORDER[i]] = self.bits(3)?
+        let packed = codes(small).ok_or(Error.Broken)?
+        var lengths: list[int] = []
+        while lengths.len() < literals + distances:
+            let s = self.symbol(packed)?
+            var value = 0
+            var times = 1
+            if s < 16:
+                value = s
+            elif s == 16:
+                if lengths.is_empty():
+                    return Err(Broken)
+                value = lengths[lengths.len() - 1]
+                times = 3 + self.bits(2)?
+            elif s == 17:
+                times = 3 + self.bits(3)?
+            else:
+                times = 11 + self.bits(7)?
+            for _ in range(times):
+                lengths.push(value)
+        if lengths.len() != literals + distances:
+            return Err(Broken)
+        let one = codes(lengths.slice(0, literals)).ok_or(Error.Broken)?
+        let two = codes(lengths.slice(literals, lengths.len())).ok_or(Error.Broken)?
+        return Ok((one, two))
+
+    ## @internal
+    fn block(inout self, one: Codes, two: Codes, out: inout list[u8], max: int) -> Result[(), Error]:
+        while true:
+            let s = self.symbol(one)?
+            if s == 256:
+                return Ok(())
+            if s < 256:
+                if out.len() >= max:
+                    return Err(TooLarge)
+                out.push(s.to_u8())
+                continue
+            if s > 285:
+                return Err(Broken)
+            let length = LEN_BASE[s - 257] + self.bits(LEN_BITS[s - 257])?
+            let d = self.symbol(two)?
+            if d > 29:
+                return Err(Broken)
+            let back = DIST_BASE[d] + self.bits(DIST_BITS[d])?
+            if back > out.len():
+                return Err(Broken)
+            if out.len() + length > max:
+                return Err(TooLarge)
+            let from = out.len() - back
+            for i in range(length):
+                out.push(out[from + i])
+        return Err(Broken)
+
+    ## @internal
+    fn inflate(inout self, max: int, many: bool) -> Result[list[u8], Error]:
+        var out: list[u8] = []
+        while true:
+            let last = self.bits(1)?
+            match self.bits(2)?:
+                0 => self.stored(out, max)?
+                1 =>
+                    let (one, two) = fixed()
+                    self.block(one, two, out, max)?
+                2 =>
+                    let (one, two) = self.tables()?
+                    self.block(one, two, out, max)?
+                _ => return Err(Broken)
+            if last == 1 and not many:
+                return Ok(out)
+            if last == 1:
+                let rest = self.bits(self.count % 8)?
+            if many and self.pos >= self.data.len() and self.count == 0:
+                return Ok(out)
+        return Ok(out)
+
+    ## @internal
+    fn skip_text(inout self) -> Result[(), Error]:
+        while self.bits(8)? != 0:
+            pass
+        return Ok(())
+
+    ## @internal
+    fn head(inout self) -> Result[(), Error]:
+        let magic = self.bits(16)?
+        let method = self.bits(8)?
+        let flags = self.bits(8)?
+        if magic != 35615 or method != 8 or flags > 31:
+            return Err(Broken)
+        for _ in range(6):
+            let unused = self.bits(8)?
+        if flags & 4 != 0:
+            for _ in range(self.bits(16)?):
+                let extra = self.bits(8)?
+        if flags & 8 != 0:
+            self.skip_text()?
+        if flags & 16 != 0:
+            self.skip_text()?
+        if flags & 2 != 0:
+            let check = self.bits(16)?
+        return Ok(())
+
+## @internal
+fn fixed() -> (Codes, Codes):
+    var one: list[int] = []
+    for i in range(288):
+        one.push(8 if i < 144 or i > 279 else 9 if i < 256 else 7)
+    var two: list[int] = []
+    for _ in range(30):
+        two.push(5)
+    match (codes(one), codes(two)):
+        (Some(a), Some(b)) => return (a, b)
+        _ => panic("bảng Huffman cố định")
+
+## Giải nén; kết quả dài quá `max` byte là `Err(TooLarge)` (chặn bom nén). Nhiều file gzip nối nhau được ghép lại.
+fn unpack(data: list[u8], max: int) -> Result[list[u8], Error]:
+    var r = Reader(data=data, pos=0, held=0, count=0)
+    var out: list[u8] = []
+    while true:
+        r.head()?
+        let part = r.inflate(max - out.len(), false)?
+        let rest = r.bits(r.count % 8)?
+        let crc = r.bits(32)?
+        let size = r.bits(32)?
+        if rest > 255 or crc != crc32(part).to_int() or size != part.len() & 0xFFFFFFFF:
+            return Err(Broken)
+        out.extend(part)
+        if r.pos >= r.data.len() and r.count == 0:
+            return Ok(out)
+    return Ok(out)
+
+## @internal
+fn unpack_message(data: list[u8], max: int) -> Result[list[u8], Error]:
+    var all = data
+    all.extend([0, 0, 255, 255])
+    var r = Reader(data=all, pos=0, held=0, count=0)
+    return r.inflate(max, true)

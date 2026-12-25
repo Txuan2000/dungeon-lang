@@ -1,0 +1,5 @@
+# expect-panic: 65_dict_compound_overflow.dg:5:5
+fn main():
+    var d: dict[int, int] = {1: 9223372036854775807}
+    print(d)
+    d[1] += 1

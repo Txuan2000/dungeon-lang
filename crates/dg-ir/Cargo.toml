@@ -1,0 +1,6 @@
+[package]
+name = "dg-ir"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

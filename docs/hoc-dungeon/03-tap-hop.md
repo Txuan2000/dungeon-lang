@@ -5,9 +5,9 @@
 `list[T]`, `dict[K, V]` (giữ thứ tự chèn; khóa là số nguyên, `bool`, `char` hoặc `str`) và `str`. Các method
 thay đổi (`push`, `sort`, `reverse`, `insert`, `remove`...) cần biến `var`. Chỉ số ngoài biên hoặc khóa dict
 vắng gây panic; dùng `get` để nhận `Option`. Các method viết bằng Dungeon (`sort`, `map`, `replace`,
-`to_upper`...) có trong trang prelude của `dng doc`.
+`to_upper`...) có trong trang prelude của `dg doc`.
 
-```dng
+```dg
     var xs = [5, 3, 8, 1]
     xs.push(9)
     xs.sort()
@@ -17,7 +17,7 @@ vắng gây panic; dùng `get` để nhận `Option`. Các method viết bằng 
     print(xs)
 ```
 
-```dng
+```dg
     var scores = {"Lan": 10, "Minh": 8}
     scores["Dung"] = 7
     scores["Lan"] += 1
@@ -27,7 +27,7 @@ vắng gây panic; dùng `get` để nhận `Option`. Các method viết bằng 
     print(scores.keys(), scores.values())
 ```
 
-```dng
+```dg
     let s = "  Xin chào, Dungeon  "
     let t = s.trim()
     print(t, t.len(), t.chars().len())
@@ -55,14 +55,14 @@ hahaha 007 Some(42)
 ```
 
 Lưu ý: `len()` của `str` đếm byte UTF-8 (18), còn `chars().len()` đếm ký tự (17); `find` trả chỉ số byte.
-Chương trình đầy đủ: [`06_collections.dng`](../../examples/hoc/06_collections.dng).
+Chương trình đầy đủ: [`06_collections.dg`](../../examples/hoc/06_collections.dg).
 
 ## Closure
 
 Closure viết `fn(x): x * 2` hoặc khối thụt lề. Có thể truyền cho tham số kiểu `fn(A) -> R`, lưu vào biến hoặc
 struct, và trả về từ hàm. Giá trị bắt từ ngoài được sao chép lúc tạo closure.
 
-```dng
+```dg
 struct Item:
     name: str
     price: int
@@ -100,6 +100,6 @@ kiếm 30
 15
 ```
 
-Chương trình đầy đủ: [`07_closures.dng`](../../examples/hoc/07_closures.dng).
+Chương trình đầy đủ: [`07_closures.dg`](../../examples/hoc/07_closures.dg).
 
 Tiếp theo: [Chương 4. Sở hữu và module](04-so-huu-module.md).

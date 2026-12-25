@@ -1,0 +1,68 @@
+import std.json
+
+fn read_editor_path(raw: str) -> Option[str]:
+    match json.parse(raw):
+        Ok(root) =>
+            let p = json.get(root, "params")?
+            let ed = json.get(p, "editor")?
+            return json.as_str(json.get(ed, "path")?)
+        Err(_) => return None
+
+fn is_none_val(o: Option[json.Value]) -> bool:
+    match o:
+        Some(_) => return false
+        None => return true
+
+fn main():
+    let tags = json.Value.Arr([json.Value.Str("a"), json.Value.Num(2.0), json.Value.Bool(false)])
+    let ed = json.obj([("path", json.Value.Str("src/main.dg"))])
+    let params = json.obj([("editor", ed), ("tags", tags)])
+    let msg = json.obj([
+        ("jsonrpc", json.Value.Str("2.0")),
+        ("id", json.Value.Num(1.0)),
+        ("ok", json.Value.Bool(true)),
+        ("params", params),
+    ])
+    let s = json.to_str(msg)
+    print(s)
+    match read_editor_path(s):
+        Some(p) => print(p)
+        None => print("missing")
+    match read_editor_path("{\"params\": {}}"):
+        Some(p) => print(p)
+        None => print("missing")
+    match json.get(msg, "params"):
+        Some(p) =>
+            match json.get(p, "tags"):
+                Some(arr) =>
+                    match json.at(arr, 0):
+                        Some(v) =>
+                            match json.as_str(v):
+                                Some(t) => print(t)
+                                None => print("bad")
+                        None => print("bad")
+                    match json.at(arr, 1):
+                        Some(v) =>
+                            match json.as_num(v):
+                                Some(n) => print(n)
+                                None => print("bad")
+                        None => print("bad")
+                    match json.at(arr, 2):
+                        Some(v) =>
+                            match json.as_bool(v):
+                                Some(b) => print(b)
+                                None => print("bad")
+                        None => print("bad")
+                    print(is_none_val(json.at(arr, -1)), is_none_val(json.at(arr, 3)))
+                    print(is_none_val(json.get(arr, "x")), is_none_val(json.at(msg, 0)))
+                None => print("bad")
+        None => print("bad")
+    match json.as_str(msg):
+        Some(_) => print(false)
+        None => print(true)
+    match json.as_num(msg):
+        Some(_) => print(false)
+        None => print(true)
+    match json.as_bool(msg):
+        Some(_) => print(false)
+        None => print(true)

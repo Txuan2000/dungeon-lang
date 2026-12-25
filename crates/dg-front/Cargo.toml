@@ -1,0 +1,9 @@
+[package]
+name = "dg-front"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dg-ast = { path = "../dg-ast" }
+dg-ir = { path = "../dg-ir" }
+dg-parse = { path = "../dg-parse" }

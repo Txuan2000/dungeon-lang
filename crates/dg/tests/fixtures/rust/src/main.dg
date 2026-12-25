@@ -1,0 +1,15 @@
+import rust "shapes" as rs
+
+@safe
+fn distinct(xs: list[i32]) -> int:
+    unsafe:
+        return rs.shapes_distinct(xs.as_ptr(), xs.len().to_u64()).to_int()
+
+@safe
+fn main():
+    unsafe:
+        let mid = rs.shapes_mid(rs.Point(x=0.0, y=2.0), rs.Point(x=4.0, y=4.0))
+        print(mid.x, mid.y)
+        print(rs.shapes_threads(4))
+        print(rs.shapes_caught(5), rs.shapes_caught(0))
+    print(distinct([1, 2, 2, 3]))

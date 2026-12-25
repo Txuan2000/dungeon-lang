@@ -1,0 +1,45 @@
+import std.net
+import std.task
+import std.thread
+
+async fn feed(tx: thread.Sender[str], text: owned str):
+    await task.sleep_ms(3600000)
+    tx.send(text)
+
+async fn read(rx: thread.Receiver[str], prefix: owned str) -> str:
+    return prefix + await rx.recv()
+
+async fn outer(rx: thread.Receiver[str]) -> int:
+    let text = await read(rx, "không bao giờ in: ")
+    print(text)
+    return text.len()
+
+async fn serve(l: net.Listener):
+    while true:
+        match await l.accept():
+            Ok(s) => await hold(s)
+            Err(e) => return
+
+async fn hold(s: net.Stream):
+    match await s.read(100):
+        Ok(text) => print("không bao giờ in", text)
+        Err(e) => print("không bao giờ in", e.text())
+
+async fn client(addr: str):
+    match await net.connect(addr):
+        Ok(s) => await hold(s)
+        Err(e) => print(e.text())
+
+async fn main():
+    for i in range(6):
+        let (tx, rx) = thread.channel[str]()
+        let reading = outer(rx)
+        let feeding = feed(tx, f"giá trị {i}")
+    match net.listen("127.0.0.1:0"):
+        Ok(l) =>
+            let addr = l.local_addr()
+            let serving = serve(l)
+            let calling = client(addr)
+            await task.sleep_ms(30)
+        Err(e) => print(e.text())
+    print("main xong")

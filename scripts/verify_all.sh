@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Chuỗi kiểm chứng đầy đủ: chạy mọi công cụ kiểm tra trên máy này; Linux do CI GitHub kiểm, `--linux` để chạy cả Linux qua WSL,
-# rồi gom MỌI thứ "bị bỏ qua / chưa kiểm" thành một danh sách. Chỉ báo xong (exit 0) khi danh sách đó rỗng.
+# Kiểm nhanh trên máy này (mặc định): fmt, clippy, build, run-all, audit chạy song song. Phần còn lại (cargo test, GUI, fuzz, Linux) do CI
+# GitHub kiểm; `--full` chạy cả ở đây, `--linux` thêm Linux qua WSL. Gom MỌI thứ "bị bỏ qua / chưa kiểm" thành một danh sách;
+# chỉ exit 0 khi danh sách đó rỗng.
 # Cần bash >= 4 (mảng kết hợp); macOS cài `brew install bash`.
 #
-#   scripts/verify_all.sh [--quick] [--no-gui] [--linux] [--only a,b] [--skip a,b] [--rounds N] [--list]
+#   scripts/verify_all.sh [--full] [--no-gui] [--linux] [--only a,b] [--skip a,b] [--rounds N] [--list]
 #
-#   --quick     chỉ fmt, clippy, build, cargo-test, run-all (không sanitizer, QEMU, GUI, WSL)
+#   --full      thêm cargo-test, GUI, fuzz trên máy này (khoảng nửa giờ), chạy lần lượt
 #   --no-gui    không chạy phần mở cửa sổ (game raylib); sẽ được báo là CHƯA KIỂM
 #   --linux     trên máy không phải Linux: chạy thêm các stage Linux qua WSL (mặc định không đụng tới WSL)
 #   --only/--skip  chọn/loại stage theo tên (xem --list)
@@ -25,15 +26,18 @@ cd "$repo_root" || exit 1
 WSL_DISTRO="${WSL_DISTRO:-Ubuntu-24.04}"
 case "$(uname -s)" in Linux) on_linux=1 ;; *) on_linux=0 ;; esac
 
+target="${CARGO_TARGET_DIR:-target}"
+if command -v cygpath >/dev/null 2>&1; then target="$(cygpath -u "$target")"; fi
+export DG_BIN="$target/debug/dg"
 out="${VERIFY_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 
-quick=0; gui=1; rounds=1; linux=0; only=""; skip=""; list=0
+full=0; gui=1; rounds=1; linux=0; only=""; skip=""; list=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --quick) quick=1 ;;
+        --full) full=1 ;;
         --no-gui) gui=0 ;;
-        --linux) linux=1 ;;
+        --linux) linux=1; full=1 ;;
         --only) only="$2"; shift ;;
         --skip) skip="$2"; shift ;;
         --rounds) rounds="$2"; shift ;;
@@ -43,45 +47,53 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-[ "$on_linux" = 0 ] || linux=1
+[ "$on_linux" = 0 ] || [ "$full" = 0 ] || linux=1
 have_wsl=0
 if [ "$linux" = 1 ] && [ "$on_linux" = 0 ] && [ "$list" = 0 ]; then
-    export DNG_TEST_WSL=1
+    export DG_TEST_WSL=1
     if command -v wsl.exe >/dev/null 2>&1 && wsl.exe -d "$WSL_DISTRO" -- true >/dev/null 2>&1; then have_wsl=1; fi
 else
-    unset DNG_TEST_WSL
+    unset DG_TEST_WSL
 fi
 
-# ---- stage table: name | where (host = máy này, linux = Linux: native hoặc WSL) | quick? | command
-names=(); where=(); isq=(); cmds=()
-add() { names+=("$1"); where+=("$2"); isq+=("$3"); cmds+=("$4"); }
+# ---- stage table: name | where (host = máy này, linux = Linux: native hoặc WSL) | nhanh? | command
+names=(); where=(); isfast=(); cmds=()
+add() { names+=("$1"); where+=("$2"); isfast+=("$3"); cmds+=("$4"); }
 
 add fmt          host  1 'cargo fmt --all --check'
 add clippy       host  1 'cargo clippy --workspace --all-targets -- -D warnings'
-add build        host  1 'cargo build -p dng'
-add cargo-test   host  1 'cargo test --workspace --no-fail-fast -- --nocapture'
-add run-all      host  1 'bash tests/run_all.sh target/debug/dng'
-add gui          host  0 'DNG_TEST_GUI=1 cargo test -p dng --test milestones -- --nocapture'
-add audit        host  0 'cargo audit'
-add fuzz         host  0 'DNG_FUZZ_ITERS=200000 cargo test --release -p dng-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dng'
-add l-build      linux 0 'cargo build -p dng'
+add host-access  host  1 'bash scripts/check_host_access.sh'
+add ci-setup     host  1 'bash scripts/check_ci_setup.sh'
+add build        host  1 'cargo build -p dg'
+add cargo-test   host  0 'cargo test --workspace --no-fail-fast -- --nocapture'
+add run-all      host  1 'bash tests/run_all.sh "$DG_BIN"'
+add gui          host  0 'DG_TEST_GUI=1 cargo test -p dg --test milestones -- --nocapture'
+add cross-build  host  1 'bash scripts/check_cross_build.sh "$DG_BIN"'
+add parser       host  1 'cargo test -q -p dg-parse'
+add std-docs     host  1 'cargo test -q -p dg --bin dg -- doc:: rust_dep::'
+add mac-link     host  1 'cargo test -q -p dg-opt --test corpus for_macos'
+add audit        host  1 'cargo audit'
+add fuzz         host  0 'DG_FUZZ_ITERS=200000 cargo test --release -p dg-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh "$DG_BIN"'
+add l-build      linux 0 'cargo build -p dg'
 add l-cargo-test linux 0 'cargo test --workspace --no-fail-fast -- --nocapture'
-add l-run-all    linux 0 'bash tests/run_all.sh "$DNG"'
-add l-gui        linux 0 'DNG_TEST_GUI=1 cargo test -p dng --test milestones -- --nocapture'
-add qemu-arm64   linux 0 'bash scripts/check_qemu.sh linux-arm64 "$DNG"'
-add qemu-riscv64 linux 0 'bash scripts/check_qemu.sh linux-riscv64 "$DNG"'
-add tsan         linux 0 'bash scripts/check_tsan.sh "$DNG"'
-add asan         linux 0 'bash scripts/check_asan.sh "$DNG"'
+add l-run-all    linux 0 'bash tests/run_all.sh "$DG"'
+add l-gui        linux 0 'DG_TEST_GUI=1 cargo test -p dg --test milestones -- --nocapture'
+add qemu-arm64   linux 0 'bash scripts/check_qemu.sh linux-arm64 "$DG"'
+add qemu-riscv64 linux 0 'bash scripts/check_qemu.sh linux-riscv64 "$DG"'
+add tsan         linux 0 'bash scripts/check_tsan.sh "$DG"'
+add asan         linux 0 'bash scripts/check_asan.sh "$DG"'
 
 # giới hạn cố hữu: không thể kiểm trên máy này; luôn được in ra, không bị che
 inherent=(
-    "macOS (x64/arm64): chưa có máy; raylib macOS cần SDK Cocoa"
-    "Windows arm64 và wasm32-wasi: build được nhưng chưa chạy thật (không có máy/runtime)"
-    "linux-arm64/riscv64 chạy dưới QEMU, chưa chạy trên phần cứng thật"
+    "macOS arm64 và x64, Linux arm64, Windows arm64: CI GitHub kiểm trên máy thật (workflow Platforms)"
+    "WebAssembly: CI GitHub kiểm (\`DG_TEST_WASM=1 bash tests/run_all.sh\` để chạy tại máy)"
+    "linux-riscv64 chạy dưới QEMU; cửa sổ raylib trên macOS: máy Mac của GitHub không có GPU, CI chỉ kiểm build và vẽ vào ảnh"
     "Linux (test, QEMU, ASan, TSan): CI GitHub kiểm; chạy tại máy bằng \`--linux\`"
     "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"
 )
+
+[ "$full" = 1 ] || inherent+=("cargo test, cửa sổ raylib, fuzz: CI GitHub kiểm; chạy tại máy bằng \`--full\`")
 
 if [ "$list" = 1 ]; then
     for i in "${!names[@]}"; do printf '%-14s %-6s %s\n' "${names[$i]}" "${where[$i]}" "${cmds[$i]}"; done
@@ -90,22 +102,22 @@ fi
 
 declare -A status note
 in_list() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-wanted() { # name quick where
+wanted() { # name fast where
     [ "$linux" = 1 ] || [ "$3" = host ] || return 1
     [ -z "$only" ] || in_list "$1" "$only" || return 1
     [ -z "$skip" ] || ! in_list "$1" "$skip" || return 1
-    [ "$quick" = 0 ] || [ "$2" = 1 ] || return 1
+    [ "$full" = 1 ] || [ -n "$only" ] || [ "$2" = 1 ] || return 1
     return 0
 }
 
 # chạy một lệnh Linux: native nếu máy là Linux, qua WSL nếu có
 run_linux() {
     if [ "$on_linux" = 1 ]; then
-        DNG="$repo_root/target/debug/dng" bash -c "$1"
+        DG="$repo_root/target/debug/dg" bash -c "$1"
     else
         # a script file avoids quoting/path-conversion surprises between Git Bash and wsl.exe
         local sh="$out/linux_cmd.sh" wsh
-        printf '%s\n' '. "$HOME/.cargo/env" 2>/dev/null' 'export CARGO_TARGET_DIR="$HOME/dngt"' 'export DNG="$HOME/dngt/debug/dng"' "$1" >"$sh"
+        printf '%s\n' '. "$HOME/.cargo/env" 2>/dev/null' 'export CARGO_TARGET_DIR="$HOME/dgt"' 'export DG="$HOME/dgt/debug/dg"' "$1" >"$sh"
         wsh="$(wsl.exe -d "$WSL_DISTRO" wslpath -a "$(cygpath -m "$sh")" | tr -d '\r')"
         MSYS_NO_PATHCONV=1 wsl.exe -d "$WSL_DISTRO" --cd "$(pwd -W)" -- bash "$wsh"
     fi
@@ -151,17 +163,18 @@ allow=(
     '^(l-)?cargo-test$|^skipped .*JavaScript|đích JS không hỗ trợ FFI C (theo thiết kế)|'
     '^(l-)?cargo-test$|^skipped .*không nạp được header C|đích wasm/JS không đọc header C (theo thiết kế)|'
     '^(l-)?cargo-test$|^[a-z/]+: [0-9]+ passed, [0-9]+ skipped|dòng tổng hợp của các dòng skipped riêng lẻ ở trên|'
-    '^(l-)?cargo-test$|DNG_TEST_REAL_TARBALLS not set|cài gói ký thật qua mạng: nằm trong giới hạn cố hữu|'
+    '^(l-)?cargo-test$|DG_TEST_REAL_TARBALLS not set|cài gói ký thật qua mạng: nằm trong giới hạn cố hữu|'
     '^cargo-test$|WSL|chạy binary Linux: CI GitHub kiểm|linux_on_ci'
     '^cargo-test$|no readelf|đọc ELF bằng readelf của Linux: CI GitHub kiểm|linux_on_ci'
     '^l-|PE tests need a Windows host|test PE chỉ dành cho Windows; đã chạy ở stage host|'
+    '^run-all$|SKIP --target wasm32 .*DG_TEST_WASM|chạy trên WebAssembly: CI GitHub kiểm|'
     '^run-all$|SKIP js .*\(FFI\)|đích JS không hỗ trợ FFI C (theo thiết kế)|'
     '^l-|needs [Ww]indows host|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|needs windows-x64 host|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|windows(-x64)? \+ zig toolchain needed|test chỉ dành cho Windows; đã chạy ở stage host|'
     '^l-|node|nhánh JS cần node: stage host đã chạy nó|host_has_node'
-    '^cargo-test$|DNG_TEST_GUI=1|test mở cửa sổ: stage gui đã chạy nó|gui_ran_host'
-    '^l-cargo-test$|DNG_TEST_GUI=1|test mở cửa sổ: stage l-gui đã chạy nó|gui_ran_linux'
+    '^cargo-test$|DG_TEST_GUI=1|test mở cửa sổ: stage gui đã chạy nó|gui_ran_host'
+    '^l-cargo-test$|DG_TEST_GUI=1|test mở cửa sổ: stage l-gui đã chạy nó|gui_ran_linux'
 )
 # in ra các dòng bỏ qua KHÔNG được phép của stage $1
 open_skips() {
@@ -180,20 +193,35 @@ open_skips() {
 }
 
 pending=()
-for i in "${!names[@]}"; do wanted "${names[$i]}" "${isq[$i]}" "${where[$i]}" && pending+=("$i"); done
+for i in "${!names[@]}"; do wanted "${names[$i]}" "${isfast[$i]}" "${where[$i]}" && pending+=("$i"); done
 [ "${#pending[@]}" -gt 0 ] || { echo "không có stage nào được chọn" >&2; exit 64; }
 
 round=1
 prev=""
 while :; do
     echo "== vòng $round/$rounds: ${#pending[@]} stage =="
+    if [ "$full" = 0 ] && [ "$round" = 1 ]; then
+        rest=()
+        for i in "${pending[@]}"; do if [ "${names[$i]}" = build ]; then run_stage "$i"; else rest+=("$i"); fi; done
+        for i in "${rest[@]}"; do
+            n="${names[$i]}"
+            if [ "${status[build]:-PASS}" = FAIL ] && [ "$n" != fmt ]; then status[$n]=NOTRUN; note[$n]="build hỏng"; continue; fi
+            (run_stage "$i"; printf '%s\n%s\n' "${status[$n]}" "${note[$n]}" >"$out/$n.result") &
+        done
+        wait
+        for i in "${rest[@]}"; do
+            n="${names[$i]}"
+            [ -z "${status[$n]:-}" ] && { IFS= read -r "status[$n]"; IFS= read -r "note[$n]"; } <"$out/$n.result"
+        done
+    else
     for i in "${pending[@]}"; do
-        # build phải xong trước các stage dùng target/debug/dng (đã đứng trước trong bảng); nếu build hỏng thì bỏ phần phụ thuộc
+        # build phải xong trước các stage dùng target/debug/dg (đã đứng trước trong bảng); nếu build hỏng thì bỏ phần phụ thuộc
         if [ "${names[$i]}" != build ] && [ "${status[build]:-PASS}" = FAIL ] && [ "${where[$i]}" = host ] && [[ "${names[$i]}" =~ ^(run-all|gui)$ ]]; then
             status[${names[$i]}]=NOTRUN; note[${names[$i]}]="build hỏng"; continue
         fi
         run_stage "$i"
     done
+    fi
     next=()
     # chạy lại chỉ có ích với FAIL (chập chờn/quá giờ); UNCHECKED/NOTRUN không đổi khi chạy lại
     for i in "${pending[@]}"; do [ "${status[${names[$i]}]}" = FAIL ] && next+=("$i"); done

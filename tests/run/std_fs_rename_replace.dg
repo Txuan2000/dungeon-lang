@@ -1,0 +1,23 @@
+import std.fs
+import std.time
+
+fn text(p: str) -> str:
+    match fs.read_text(p):
+        Ok(s) => return s
+        Err(e) => return "<error>"
+
+fn main():
+    let a = f"rename_replace_a_{time.unix_ms()}.txt"
+    let b = f"rename_replace_b_{time.unix_ms()}.txt"
+    let _ = fs.write_text(a, "mới")
+    let _ = fs.write_text(b, "cũ cũ cũ cũ cũ")
+    match fs.rename(a, b):
+        Ok(v) => print("ok")
+        Err(e) => print("lỗi")
+    print(fs.exists(a), text(b))
+    match fs.rename(a, b):
+        Ok(v) => print("ok")
+        Err(fs.Error.NotFound(m)) => print("not-found", m == a)
+        Err(fs.Error.Io(m)) => print("io")
+    print(text(b))
+    let _ = fs.remove(b)

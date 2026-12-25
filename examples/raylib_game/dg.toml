@@ -1,0 +1,63 @@
+[package]
+name = "raylib_game"
+version = "0.1.0"
+
+# raylib 5.5, bản desktop (GLFW). Danh sách file/define/lib đã build thử bằng zig cc trên windows-x64.
+[c-deps.raylib]
+url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
+sha256 = "aea98ecf5bc5c5e0b789a76de0083a21a70457050ea4cc2aec7566935f5e258e"
+include = ["src", "src/external/glfw/include"]
+sources = [
+    "src/rcore.c",
+    "src/rshapes.c",
+    "src/rtextures.c",
+    "src/rtext.c",
+    "src/rmodels.c",
+    "src/raudio.c",
+    "src/utils.c",
+]
+defines = ["PLATFORM_DESKTOP", "GRAPHICS_API_OPENGL_33", "_GNU_SOURCE", "GL_SILENCE_DEPRECATION=199309L"]
+
+[c-deps.raylib.windows]
+sources = ["src/rglfw.c"]
+libs = ["opengl32", "gdi32", "winmm"]
+
+# Linux (X11): rglfw.c dùng header X11/GL của máy host nên cần `[host-deps]` và target glibc:
+#   dg build --target linux-x64-gnu     (chạy trên chính máy Linux đó, vd. WSL; không cross-compile được)
+[c-deps.raylib.linux]
+sources = ["src/rglfw.c"]
+defines = ["_GLFW_X11"]
+
+[host-deps.linux]
+system = ["x11", "xrandr", "xi", "xinerama", "xcursor", "gl", "m", "dl", "pthread", "rt"]
+include = ["/usr/include"]
+lib_dirs = ["/usr/lib/x86_64-linux-gnu"]
+
+[c-deps.raylib.macos]
+sources = [
+    "src/external/glfw/src/context.c",
+    "src/external/glfw/src/init.c",
+    "src/external/glfw/src/input.c",
+    "src/external/glfw/src/monitor.c",
+    "src/external/glfw/src/platform.c",
+    "src/external/glfw/src/vulkan.c",
+    "src/external/glfw/src/window.c",
+    "src/external/glfw/src/cocoa_init.m",
+    "src/external/glfw/src/cocoa_joystick.m",
+    "src/external/glfw/src/cocoa_monitor.m",
+    "src/external/glfw/src/cocoa_time.c",
+    "src/external/glfw/src/cocoa_window.m",
+    "src/external/glfw/src/posix_module.c",
+    "src/external/glfw/src/posix_thread.c",
+    "src/external/glfw/src/nsgl_context.m",
+    "src/external/glfw/src/egl_context.c",
+    "src/external/glfw/src/osmesa_context.c",
+    "src/external/glfw/src/null_init.c",
+    "src/external/glfw/src/null_joystick.c",
+    "src/external/glfw/src/null_monitor.c",
+    "src/external/glfw/src/null_window.c",
+]
+defines = ["_GLFW_COCOA"]
+
+[host-deps.macos]
+frameworks = ["Cocoa", "IOKit", "CoreFoundation", "CoreVideo", "OpenGL"]

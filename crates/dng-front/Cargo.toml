@@ -1,9 +1,0 @@
-[package]
-name = "dng-front"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-dng-ast = { path = "../dng-ast" }
-dng-ir = { path = "../dng-ir" }
-dng-parse = { path = "../dng-parse" }

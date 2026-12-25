@@ -4,10 +4,10 @@
 
 `std.fs`, `std.path`, `std.os`, `std.json` đều nạp bằng `import std.<tên>`. Thao tác có thể lỗi trả
 `Result[_, fs.Error]` nên kết hợp tự nhiên với `?`. `os.args()` là tham số chương trình (không gồm tên chương
-trình): `dng run f.dng -- a b` cho `["a", "b"]`. `json.parse` trả `Result[json.Value, json.Error]`; số trong JSON
+trình): `dg run f.dg -- a b` cho `["a", "b"]`. `json.parse` trả `Result[json.Value, json.Error]`; số trong JSON
 luôn là `float`.
 
-```dng
+```dg
 import std.fs
 import std.json
 import std.os
@@ -19,7 +19,7 @@ fn save_and_load(file: str) -> Result[str, fs.Error]:
     return fs.read_text(file)
 ```
 
-```dng
+```dg
 fn main():
     print(os.args().len())
     let file = "hoc_demo.tmp"
@@ -27,7 +27,7 @@ fn main():
         Ok(text) => print(text.lines())
         Err(_) => print("không ghi được file")
     print(fs.exists(file))
-    fs.remove(file)
+    let _ = fs.remove(file)
     print(fs.exists(file))
     match fs.read_text("khong_co_file.txt"):
         Ok(_) => print("?")
@@ -36,7 +36,7 @@ fn main():
     print(path.join("a", "b.tar.gz"), path.file_name("a/b.tar.gz"), path.extension("a/b.tar.gz"))
 ```
 
-```dng
+```dg
     match json.parse("{\"ten\": \"Lan\", \"tuoi\": 20, \"tags\": [1, true, null]}"):
         Err(e) => print(json.describe(e))
         Ok(v) =>
@@ -66,13 +66,13 @@ Lan
 JSON lỗi ở dòng 1, cột 4: ký tự không mong đợi, cần một giá trị JSON
 ```
 
-Chương trình đầy đủ: [`10_files_json.dng`](../../examples/hoc/10_files_json.dng) (chương trình tự xóa file tạm).
+Chương trình đầy đủ: [`10_files_json.dg`](../../examples/hoc/10_files_json.dg) (chương trình tự xóa file tạm).
 
 ## stdin
 
 `io.read_line()` trả `Option[str]` (`None` ở cuối input); `io.read_all()` đọc phần còn lại.
 
-```dng
+```dg
 import std.io
 
 fn main():
@@ -91,7 +91,7 @@ fn main():
 Với input `10`, `20`, `abc`, `  5  ` (mỗi giá trị một dòng):
 
 ```sh
-dng run examples/hoc/11_stdin_sum.dng < examples/hoc/11_stdin_sum.in
+dg run examples/hoc/11_stdin_sum.dg < examples/hoc/11_stdin_sum.in
 ```
 
 ```text
@@ -106,7 +106,7 @@ trị đi, `recv` đợi, `try_recv` trả `Option`. Dữ liệu chuyển giữa
 `ptr[T]`, `ref struct`, kiểu `fn`...), và biến mà thread mượn chỉ được đọc nên không có data race.
 `std.thread` không có trên `wasm32` và chưa có trên đích `js`.
 
-```dng
+```dg
 import std.thread
 
 fn sum(xs: list[int]) -> int:
@@ -141,7 +141,7 @@ fn main():
 1 4 9
 ```
 
-Chương trình đầy đủ: [`12_threads.dng`](../../examples/hoc/12_threads.dng). Thứ tự in là tất định vì chỉ có
+Chương trình đầy đủ: [`12_threads.dg`](../../examples/hoc/12_threads.dg). Thứ tự in là tất định vì chỉ có
 một nhà sản xuất và các kết quả được `join` theo thứ tự.
 
 Tiếp theo: [Chương 6. Chất lượng và triển khai](06-trien-khai.md).

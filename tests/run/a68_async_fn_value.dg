@@ -1,0 +1,22 @@
+import std.task
+
+async fn load(name: str) -> str:
+    await task.sleep_ms(1)
+    return name + " xong"
+
+async fn twice(n: int) -> int:
+    await task.sleep_ms(1)
+    return n * 2
+
+async fn run(f: owned fn(str) -> task.Task[str], s: str) -> str:
+    return await f(s)
+
+async fn main():
+    print(await run(load, "a"))
+    let f = twice
+    print(await f(4), await f(5))
+    let steps: list[fn(int) -> task.Task[int]] = [twice, twice]
+    var n = 1
+    for s in steps:
+        n = await s(n)
+    print(n)

@@ -1,0 +1,74 @@
+import std.bin
+import std.fetch
+import std.gzip
+import std.http
+
+fn round(name: str, data: list[u8]):
+    let packed = gzip.pack(data)
+    match gzip.unpack(packed, data.len()):
+        Ok(back) => print(name, data.len(), packed.len(), back == data)
+        Err(e) => print(name, e.text())
+
+fn fail(name: str, data: list[u8], max: int):
+    match gzip.unpack(data, max):
+        Ok(back) => print(name, back.len())
+        Err(e) => print(name, e.text())
+
+fn page(n: int) -> str:
+    var out = ""
+    for i in range(n):
+        out += f"<li>dòng số {i}</li>"
+    return out
+
+async fn ask(addr: str, path: str, headers: list[(str, str)]):
+    var r = fetch.request("GET", f"http://{addr}{path}")
+    r.headers = headers
+    match await fetch.send(r):
+        Err(e) => print(path, e.text())
+        Ok(res) =>
+            let encoding = http.lookup_or(res.headers, "content-encoding", "-")
+            let tag = http.lookup_or(res.headers, "etag", "-")
+            print(path, res.status, res.body.len(), encoding, http.lookup_or(res.headers, "vary", "-"), tag)
+
+async fn main():
+    print(gzip.crc32(bin.from_text("123456789")))
+    round("rỗng", [])
+    round("chữ", bin.from_text("abc"))
+    round("lặp", bin.from_text("dungeon ".repeat(10000)))
+    round("trang", bin.from_text(page(3000)))
+    var noise: list[u8] = []
+    var x: u32 = 7
+    for _ in range(70000):
+        x = x.wrapping_mul(1103515245).wrapping_add(12345)
+        noise.push(((x >> 16) & 255).to_u8())
+    round("nhiễu", noise)
+    let two: list[u8] = [
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 43, 73, 45, 46, 1, 0, 12, 126, 127, 216, 4, 0, 0, 0]
+    fail("zlib", two, 100)
+    fail("bom", gzip.pack(bin.from_text("0".repeat(100000))), 99999)
+    fail("cắt", two.slice(0, 14), 100)
+    fail("rác", bin.from_text("không phải gzip"), 100)
+    var wrong = two
+    wrong[16] = 13
+    fail("sai mã kiểm", wrong, 100)
+    var app = http.app()
+    app.get("/trang", fn(r): http.html(200, page(3000)).with_header("ETag", "\"a\""))
+    app.get("/ngan", fn(r): http.html(200, "ngắn"))
+    app.get("/anh", fn(r): http.data(200, "image/png", bin.from_text(page(3000))))
+    app.get("/hong", fn(r): http.text(200, "không nén").with_header("Content-Encoding", "gzip"))
+    app.after(http.gzip)
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            let running = server.run(app)
+            for path in ["/trang", "/ngan", "/anh", "/hong"]:
+                let to = addr
+                let at = path
+                await ask(to, at, [])
+            let raw = addr
+            await ask(raw, "/trang", [("Accept-Encoding", "br;q=1, gzip")])
+            let never = addr
+            await ask(never, "/trang", [("Accept-Encoding", "gzip; q=0")])
+            server.close()
+            let stopped = await running

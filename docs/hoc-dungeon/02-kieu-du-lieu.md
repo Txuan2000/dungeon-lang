@@ -6,7 +6,7 @@
 `enum` mỗi biến thể có thể mang dữ liệu, và `match` phải phủ mọi trường hợp (thiếu là lỗi biên dịch).
 `trait` khai báo hành vi chung.
 
-```dng
+```dg
 struct Player:
     name: str
     hp: int
@@ -34,7 +34,7 @@ impl Area for Shape:
             Empty => return 0.0
 ```
 
-```dng
+```dg
 fn describe(s: Shape) -> str:
     match s:
         Circle(r) => return f"tròn bán kính {r}"
@@ -60,7 +60,7 @@ chữ nhật 3.0 x 4.0 12.0
 rỗng 0.0
 ```
 
-Chương trình đầy đủ: [`04_structs_enums.dng`](../../examples/hoc/04_structs_enums.dng).
+Chương trình đầy đủ: [`04_structs_enums.dg`](../../examples/hoc/04_structs_enums.dg).
 
 ## Option, Result và `?`
 
@@ -68,7 +68,7 @@ Không có `null` và không có exception. Giá trị có thể vắng là `Opt
 lỗi trả `Result[T, E]` (`Ok(x)` / `Err(e)`). Toán tử `?` trả `Err` lên hàm gọi ngay khi gặp lỗi.
 `panic("...")` chỉ dành cho lỗi lập trình.
 
-```dng
+```dg
 fn find_even(xs: list[int]) -> Option[int]:
     for x in xs:
         if x % 2 == 0:
@@ -89,7 +89,7 @@ fn total_age(a: str, b: str) -> Result[int, str]:
     return Ok(x + y)
 ```
 
-```dng
+```dg
 fn main():
     match find_even([1, 3, 6, 7]):
         Some(v) => print(f"chẵn đầu tiên: {v}")
@@ -108,6 +108,9 @@ Err("không phải số: abc")
 Err("tuổi âm")
 ```
 
-Chương trình đầy đủ: [`05_option_result.dng`](../../examples/hoc/05_option_result.dng).
+Khi không cần `match`: `opt.unwrap_or(0)`, `opt.is_some()`, `opt.map(f)`, `opt.ok_or(lỗi)?`, `kq.map_err(f)?`. Một nhánh `match` nhận
+được nhiều mẫu: `1 | 2 | 3 => ...`, `Err(Missing(m) | Bad(m)) => ...`.
+
+Chương trình đầy đủ: [`05_option_result.dg`](../../examples/hoc/05_option_result.dg).
 
 Tiếp theo: [Chương 3. Tập hợp và closure](03-tap-hop.md).

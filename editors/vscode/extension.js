@@ -16,7 +16,7 @@ let fileWatcher;
 function getServerPath() {
     const configuredPath = vscode.workspace
         .getConfiguration("dungeon")
-        .get("serverPath", "dng");
+        .get("serverPath", "dg");
 
     if (
         !path.isAbsolute(configuredPath) &&
@@ -116,7 +116,7 @@ async function restartLanguageClient() {
 }
 
 function activate(context) {
-    fileWatcher = vscode.workspace.createFileSystemWatcher("**/*.dng");
+    fileWatcher = vscode.workspace.createFileSystemWatcher("**/*.{dg,dng}");
     context.subscriptions.push(
         fileWatcher,
         vscode.commands.registerCommand(

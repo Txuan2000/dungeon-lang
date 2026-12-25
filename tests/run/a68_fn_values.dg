@@ -1,0 +1,65 @@
+import std.math
+import std.regex
+
+struct Button:
+    label: str
+    press: fn(int) -> int
+
+fn double(x: int) -> int:
+    return x * 2
+
+fn shout(s: str) -> str:
+    return s.to_upper() + "!"
+
+fn show(s: str):
+    print("->", s)
+
+fn same[T](x: T) -> T:
+    return x
+
+fn biggest[T: Ord](a: T, b: T) -> T:
+    if a > b:
+        return a
+    return b
+
+fn eat(s: owned str) -> str:
+    return s + "~"
+
+fn apply(f: fn(int) -> int, n: int) -> int:
+    return f(n)
+
+fn keep(f: owned fn(int) -> int) -> fn(int) -> int:
+    return f
+
+fn fold(xs: list[int], start: int, f: fn(int, int) -> int) -> int:
+    var r = start
+    for x in xs:
+        r = f(r, x)
+    return r
+
+fn pick(name: str) -> fn(int) -> int:
+    match name:
+        "double" => return double
+        _ => return same
+
+fn main():
+    print([1, 2, 3].map(double), ["a", "b"].map(shout))
+    print(apply(double, 21), apply(same, 5), keep(double)(8))
+    let f = double
+    print(f(f(3)))
+    let table: dict[str, fn(int) -> int] = {"double": double, "same": same}
+    match table.get("double"):
+        Some(g) => print(g(50))
+        None => print("thiếu")
+    var b = Button(label="nút", press=double)
+    print(b.press(4))
+    b.press = same
+    print(b.press(4))
+    print(fold([3, 9, 4], 0, biggest), pick("double")(6), pick("x")(6))
+    print([0.0, 1.0].map(math.exp).map(math.round))
+    print(["a.b", "(c)"].map(regex.escape_text))
+    for s in ["x", "y"]:
+        show(s)
+    print(["a", "b"].map(eat))
+    let double = 5
+    print(double)

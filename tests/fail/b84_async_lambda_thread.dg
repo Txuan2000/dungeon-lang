@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: executor chỉ chạy trên thread
+import std.task
+import std.thread
+
+fn main():
+    thread.scope(fn(s):
+        let h = s.spawn(async fn(): 1)
+    )

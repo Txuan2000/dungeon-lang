@@ -4,11 +4,11 @@ Phiên bản đặc tả: khớp compiler 0.1.0. Mục ghi **(đề xuất)** l�
 
 ## 1. Tệp và cấu trúc
 
-- File nguồn: `.dng`, mã hóa UTF-8. Điểm vào: `fn main():`.
+- File nguồn: `.dg`, mã hóa UTF-8. Điểm vào: `fn main():`.
 - Chú thích: `#` đến hết dòng.
 - Khối lệnh: dòng mở khối kết thúc bằng `:`, thân thụt vào 4 dấu cách.
 - Không có `;`, không có `{ }` cho khối lệnh.
-- Project: `dng.toml` (do người viết), `dng.lock` (do `dng` sinh).
+- Project: `dg.toml` (do người viết), `dg.lock` (do `dg` sinh).
 
 ## 2. Từ khóa
 
@@ -22,7 +22,7 @@ and  or  not  true  false
 
 ## 3. Biến
 
-```dng
+```dg
 let x = 10          # bất biến (mặc định)
 var count = 0       # thay đổi được
 count += 1
@@ -49,7 +49,7 @@ Tràn số nguyên gây panic ở cả debug và release; muốn quay vòng dùn
 
 ## 5. Hàm
 
-```dng
+```dg
 fn add(a: int, b: int) -> int:
     return a + b
 
@@ -64,7 +64,7 @@ fn greet(name: str):
   chỉ được gọi hoặc truyền thẳng tiếp cho tham số kiểu `fn` khác. Biến bắt từ phạm vi ngoài là mượn
   chỉ đọc. Ví dụ higher-order `map`/`filter`:
 
-```dng
+```dg
 fn map[T, U](xs: list[T], f: fn(T) -> U) -> list[U]:
     var result: list[U] = []
     for x in xs:
@@ -105,7 +105,7 @@ Quy tắc:
 
 ### ref struct
 
-```dng
+```dg
 ref struct Tokens:
     src: str          # reference vào chuỗi của người gọi, không copy
     pos: int
@@ -116,7 +116,7 @@ không chuyển sang thread khác.
 
 ## 7. Struct, enum, trait
 
-```dng
+```dg
 struct Player:
     name: str
     hp: int
@@ -142,7 +142,7 @@ Phương thức nằm trong `impl Type:` hoặc `impl Trait for Type:` **(đề 
 
 ## 8. Điều khiển luồng
 
-```dng
+```dg
 if hp <= 0:
     print("thua")
 elif hp < 10:
@@ -167,7 +167,7 @@ hoặc `Pattern =>` rồi khối thụt lề. `_` là nhánh mặc định.
 
 ## 9. Lỗi
 
-```dng
+```dg
 fn load(path: str) -> Result[str, fs.Error]:
     let data = fs.read_text(path)?
     return Ok(data)
@@ -177,7 +177,7 @@ fn load(path: str) -> Result[str, fs.Error]:
 
 ## 10. Biên dịch có điều kiện
 
-```dng
+```dg
 when os == "linux":
     fn open(path: str) -> Result[File, Error]:
         return syscall.openat(path)
@@ -190,7 +190,7 @@ when os == "windows":
 
 ## 11. Concurrency
 
-```dng
+```dg
 import std.thread
 
 fn sum_parallel(xs: list[int]) -> int:
@@ -212,7 +212,8 @@ let next = rx.try_recv()
 - `thread.scope(body)` chạy body, đợi mọi thread được `spawn` trong scope kết thúc rồi trả kết quả.
   `spawn` trả handle; `join()` đợi và lấy kết quả.
 - `thread.channel[T]()` tạo kênh FIFO không giới hạn; `send(v)` gửi và move giá trị,
-  `recv()` đợi dữ liệu, `try_recv()` trả `Option[T]` ngay lập tức.
+  `recv()` đợi dữ liệu, `try_recv()` trả `Option[T]` ngay lập tức,
+  `next()` đợi như `recv()` nhưng trả `None` khi mọi `Sender` đã bị hủy và kênh đã rỗng.
 - `Send`/`Sync` là tính chất ngầm. Kiểu có chúng trừ khi chứa `ptr[T]`, `ref struct`,
   `thread.Scope`, `thread.JoinHandle` hoặc kiểu `fn`. Dữ liệu qua thread và kiểu phần tử kênh
   phải thỏa `Send`/`Sync`. Biến lambda `spawn` bắt phải khai báo ngoài lời gọi `thread.scope(...)`;
@@ -222,7 +223,7 @@ let next = rx.try_recv()
 
 ## 12. Import và FFI
 
-```dng
+```dg
 import std.fs                 # thư viện chuẩn
 import c "raylib.h"           # tự sinh binding từ header C (mặc định unsafe)
 import rust "mycrate"         # qua header do cbindgen sinh
@@ -243,7 +244,7 @@ Thuộc tính: `@export_python`, `@safe` (wrapper an toàn quanh FFI), `@uncheck
 `import c "x.h"` nạp một binding C được sinh từ header. Không có alias, các tên binding
 dùng trực tiếp trong module; không để trùng tên cục bộ.
 
-```dng
+```dg
 import c "raylib.h"
 InitWindow(800, 450, "Game")
 
@@ -270,14 +271,14 @@ Binding C ánh xạ kiểu theo bảng ngắn sau:
 `p.offset(n)`, và `p.to_str()` với `ptr[u8]` đều unsafe. `xs.as_ptr()` trên
 `list[T]` cũng unsafe. `null_ptr()` an toàn và có thể suy kiểu từ ngữ cảnh:
 
-```dng
+```dg
 let p: ptr[i32] = null_ptr()
 let n = p.is_null()
 ```
 
 ## 13. unsafe
 
-```dng
+```dg
 fn first_byte(p: ptr[u8]) -> u8:
     unsafe:
         return p.read()
@@ -287,7 +288,7 @@ Mọi lời gọi binding C đều phải nằm trong khối `unsafe:`. Một h�
 phải khai báo `@safe` nếu hàm đó được game/business logic gọi bình thường. `@safe`
 cho biết hàm đã tự kiểm tra điều kiện an toàn xung quanh thao tác unsafe.
 
-```dng
+```dg
 import c "raylib.h" as rl
 
 @safe
@@ -299,7 +300,7 @@ fn init_window(width: i32, height: i32):
 Hàm có `unsafe:` nhưng không `@safe` chỉ được gọi trong khối `unsafe:`. `@safe`
 không cho phép bỏ `unsafe:`; nó chỉ che việc unsafe ở ranh giới wrapper an toàn.
 
-Hoàn thiện FFI (cú pháp riêng của dng, đặc tả chưa quy định):
+Hoàn thiện FFI (cú pháp riêng của dg, đặc tả chưa quy định):
 
 - Mảng cố định `array[T, N]` (field mảng của struct C, hoặc biến): literal `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong
   đợi là mảng, `a[i]` có kiểm biên, `a.len()`, `for x in a:`, `a.to_str()` cho `array[u8, N]`.
@@ -309,7 +310,7 @@ Hoàn thiện FFI (cú pháp riêng của dng, đặc tả chưa quy định):
 - Callback: tham số `fn(A) -> R` của hàm C nhận **tên** một hàm top-level có đúng kiểu (không lambda).
 - `p.cast[U]()` đổi kiểu con trỏ (unsafe), ví dụ đọc `i32` từ `ptr[u8]` của `void*`.
 
-```dng
+```dg
 import c "stdlib.h"
 
 @safe
@@ -331,7 +332,7 @@ ngoại trừ `is_null()` đều unsafe.
 
 `"..."` UTF-8; f-string `f"{name}: {hp}"` kiểm tra lúc biên dịch.
 
-## 15. dng.toml
+## 15. dg.toml
 
 ```toml
 [package]
@@ -362,7 +363,7 @@ Gói không được chạy code tùy ý lúc build (không có `build.rs`).
 
 Mỗi mục `[c-deps.<name>]` mô tả một dependency C: `url` lấy mã nguồn nén qua HTTPS,
 `sha256` kiểm tra nội dung nếu được khai báo, `path` dùng mã nguồn cục bộ thay cho
-`url`. `include` là thư mục header tương đối, `sources` là file C cần biên dịch,
+`url`. `include` là thư mục header tương đối, `sources` là file C hoặc C++ cần biên dịch,
 `defines` là macro dạng `NAME` hoặc `NAME=VALUE`, `libs` là tên thư viện nối link.
 Trong `[c-deps.<name>]`, có thể dùng `git = "https://github.com/o/r"` cùng `tag = "x"`
 thay cho `url`; chỉ hỗ trợ GitHub (`github.com`).
@@ -373,22 +374,22 @@ Các bảng con theo hệ điều hành bổ sung hoặc cộng cấu hình cho 
 
 ## 16. Lệnh CLI
 
-`dng new` · `dng run` · `dng build [--release] [--target X]` · `dng test` · `dng fmt` ·
-`dng add` · `dng targets` · `dng lsp` · `dng audit`
+`dg new` · `dg run` · `dg build [--release] [--target X]` · `dg test` · `dg fmt` ·
+`dg add` · `dg targets` · `dg lsp` · `dg audit`
 
-`dng add raylib` và `dng add sqlite` thêm cấu hình C dependency có sẵn. `dng build --deny-unsafe`
-và `dng run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`.
+`dg add raylib` và `dg add sqlite` thêm cấu hình C dependency có sẵn. `dg build --deny-unsafe`
+và `dg run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`.
 
 ### Kiểm thử
 
 Đánh dấu hàm không tham số, không trả giá trị bằng `@test`. Dùng `assert(cond)`,
-`assert(cond, msg)` và `assert_eq(a, b)`. Chạy `dng test [file] [lọc]`; mỗi test được chạy riêng,
+`assert(cond, msg)` và `assert_eq(a, b)`. Chạy `dg test [file] [lọc]`; mỗi test được chạy riêng,
 in `test <tên> ... ok` hoặc `test <tên> ... LỖI` (stderr thụt vào 4 dấu cách), rồi tổng kết
 `kết quả: N đạt, M lỗi`.
 
 ### Định dạng
 
-`dng fmt` áp dụng một kiểu định dạng duy nhất; `dng fmt --check` chỉ kiểm tra và thoát lỗi nếu
+`dg fmt` áp dụng một kiểu định dạng duy nhất; `dg fmt --check` chỉ kiểm tra và thoát lỗi nếu
 có file cần định dạng.
 
 Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64`, `windows-arm64`,
@@ -420,7 +421,7 @@ Gán tạo bản sao độc lập về mặt ngữ nghĩa. Truyền nguyên mộ
 `dict[K, V]` là bảng ánh xạ giữ thứ tự chèn. Literal dùng `{khóa: giá_trị, ...}`; `{}` cần suy
 kiểu từ ngữ cảnh. Dấu ngoặc nhọn trong biểu thức không mở khối lệnh.
 
-```dng
+```dg
 var scores = {"Lan": 10, "Minh": 8}
 scores["Lan"] += 1
 scores["Dung"] = 7
@@ -450,14 +451,14 @@ trong dấu nháy. `for k in d:` duyệt khóa theo thứ tự chèn và đóng 
 số sau dấu chấm; `type` chỉ dùng cho số nguyên: `x` (hex thường), `X` (hex hoa), `b` (nhị phân).
 Spec không hợp kiểu là lỗi biên dịch. Mặc định số căn phải, kiểu khác căn trái.
 
-```dng
+```dg
 print(f"|{7:>5}| {7:*^9} {-42:05}")
 print(f"{3.14159:.2} {255:X} {-10:b}")
 ```
 
 Chuỗi `"""..."""` giữ nguyên xuống dòng; thêm tiền tố `f` để nội suy trong chuỗi nhiều dòng:
 
-```dng
+```dg
 let name = "An"
 print(f"""Xin chào {name}
 Tạm biệt {name}""")
@@ -473,7 +474,7 @@ mọi impl phải cung cấp method đó.
 
 Impl cho kiểu generic khai báo các tham số kiểu bằng định danh trần:
 
-```dng
+```dg
 struct Stack[T]:
     items: list[T]
 

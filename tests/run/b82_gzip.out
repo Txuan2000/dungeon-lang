@@ -1,0 +1,17 @@
+3421780262
+rỗng 0 20 true
+chữ 3 23 true
+lặp 80000 572 true
+trang 70890 11238 true
+nhiễu 70000 70028 true
+zlib 4
+bom dữ liệu giải nén vượt giới hạn
+cắt dữ liệu gzip hỏng
+rác dữ liệu gzip hỏng
+sai mã kiểm dữ liệu gzip hỏng
+/trang 200 70890 - Accept-Encoding W/"a"
+/ngan 200 6 - - -
+/anh 200 70890 - - -
+/hong server trả lời sai chuẩn HTTP: nội dung nén gzip
+/trang 200 11238 gzip Accept-Encoding W/"a"
+/trang 200 70890 - Accept-Encoding "a"

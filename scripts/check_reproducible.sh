@@ -3,27 +3,27 @@
 set -u
 
 if [ "$#" -lt 1 ]; then
-    echo "usage: $0 <dng-binary>" >&2
+    echo "usage: $0 <dg-binary>" >&2
     exit 2
 fi
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-dng="$1"
+dg="$1"
 
-if [ -x "${dng}.exe" ]; then
-    dng="${dng}.exe"
-elif [ -x "$dng" ]; then
+if [ -x "${dg}.exe" ]; then
+    dg="${dg}.exe"
+elif [ -x "$dg" ]; then
     :
-elif [ -x "${dng%.exe}.exe" ]; then
-    dng="${dng%.exe}.exe"
+elif [ -x "${dg%.exe}.exe" ]; then
+    dg="${dg%.exe}.exe"
 else
-    echo "binary not found: $dng" >&2
+    echo "binary not found: $dg" >&2
     exit 2
 fi
 
-case "$dng" in
+case "$dg" in
     /*) ;;
-    *) dng="$PWD/$dng" ;;
+    *) dg="$PWD/$dg" ;;
 esac
 
 dir1="$(mktemp -d)"
@@ -46,34 +46,34 @@ sha256_file() {
     fi
 }
 
-if [ -n "${DNG_REPRO_OUT:-}" ]; then
-    : > "$DNG_REPRO_OUT"
+if [ -n "${DG_REPRO_OUT:-}" ]; then
+    : > "$DG_REPRO_OUT"
 fi
 
 failed=0
 cd "$repo_root" || exit 1
 
-for file in tests/run/*.dng; do
+for file in tests/run/*.dg; do
     [ -e "$file" ] || continue
     base="$(basename "$file")"
-    name="${base%.dng}"
+    name="${base%.dg}"
     out1="$dir1/$name"
     out2="$dir2/$name"
     out3="$dir3/$name"
 
-    if ! "$dng" build --release --target linux-x64 -o "$out1" "$file" >"$dir1/log" 2>&1; then tail -n 20 "$dir1/log";
+    if ! "$dg" build --release --target linux-x64 -o "$out1" "$file" >"$dir1/log" 2>&1; then tail -n 20 "$dir1/log";
         echo "DIFF $base (first build failed)"
         failed=1
         continue
     fi
-    if ! "$dng" build --release --target linux-x64 -o "$out2" "$file" >"$dir1/log" 2>&1; then tail -n 20 "$dir1/log";
+    if ! "$dg" build --release --target linux-x64 -o "$out2" "$file" >"$dir1/log" 2>&1; then tail -n 20 "$dir1/log";
         echo "DIFF $base (second build failed)"
         failed=1
         continue
     fi
 
     cd "$repo_root/tests" || exit 1
-    if ! "$dng" build --release --target linux-x64 -o "$out3" "run/$base" >"$dir1/log" 2>&1; then tail -n 20 "$dir1/log";
+    if ! "$dg" build --release --target linux-x64 -o "$out3" "run/$base" >"$dir1/log" 2>&1; then tail -n 20 "$dir1/log";
         cd "$repo_root" || exit 1
         echo "DIFF $base (different-CWD build failed)"
         failed=1
@@ -87,8 +87,8 @@ for file in tests/run/*.dng; do
 
     if [ "$hash1" = "$hash2" ] && [ "$hash1" = "$hash3" ]; then
         echo "OK $base"
-        if [ -n "${DNG_REPRO_OUT:-}" ]; then
-            printf '%s %s\n' "$name" "$hash1" >> "$DNG_REPRO_OUT"
+        if [ -n "${DG_REPRO_OUT:-}" ]; then
+            printf '%s %s\n' "$name" "$hash1" >> "$DG_REPRO_OUT"
         fi
     else
         echo "DIFF $base"

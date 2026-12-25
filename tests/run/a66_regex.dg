@@ -1,0 +1,55 @@
+import std.regex
+
+fn show(pattern: str, s: str):
+    match regex.compile(pattern):
+        Err(e) => print(pattern, "=>", e)
+        Ok(re) =>
+            var out: list[str] = []
+            for m in re.find_all(s):
+                var t = f"{m.start}-{m.end}:{m.text}"
+                for g in range(1, re.names.len()):
+                    match m.group(g):
+                        Some(x) => t += "," + x
+                        None => t += ",-"
+                out.push(t)
+            print(pattern, "=>", re.is_match(s), out.join(" | ").replace("\n", "⏎"))
+
+fn main():
+    show("\\w+", "xin chào, thế_giới 12!")
+    show("(\\d{4})-(\\d{2})(-(\\d{2}))?", "2026-12-25 và 2027-01")
+    show("a|ab", "ab")
+    show("ab|a", "ab")
+    show("a+?", "aaa")
+    show("a{2,3}", "aaaaaaa")
+    show("a{,3}", "a{,3}")
+    show("^$|b*", "abb")
+    show("(?i)ĐÀ nẵng|straße", "Đà Nẵng đà NẴNG")
+    show("(?m)^\\S+$", "một\nhai ba\nbốn")
+    show("^\\S+$", "một\nhai")
+    show("(?s)a.b", "a\nb")
+    show("a.b", "a\nb")
+    show("[^\\d\\s-]+", "ab-12 é😀")
+    show("[]a-c^-]+", "x]b^-d")
+    show("\\bcon\\b", "con cong con")
+    show("\\B.", "ab c")
+    show("(a*)*b", "a".repeat(30000))
+    show("((a{0,100}){0,100}){0,100}", "a")
+    show("\\x41\\u00e9", "Aé")
+    for bad in ["a**", "(", ")", "[", "[b-a]", "a{2,1}", "\\1", "(?=a)", "*", "a{1001}", "\\", "(?x)a", "(?P<a>.)(?P<a>.)", "[a-\\d]", "\\u12"]:
+        show(bad, "")
+    match regex.compile("(?P<ho>\\w+) (?P<ten>\\w+)"):
+        Err(e) => print(e)
+        Ok(re) =>
+            print(re.replace("Nguyễn An, Trần Bình", "${ten}_$1$$ $0 $9"))
+            match re.find("Lê Lợi"):
+                Some(m) =>
+                    match (m.named("ten"), m.named("x")):
+                        (Some(t), None) => print(t)
+                        _ => print("SAI")
+                None => print("SAI")
+    match regex.compile("\\s*[,;]\\s*"):
+        Err(e) => print(e)
+        Ok(re) => print(re.split("a , b;c,,d").join("/"), re.split("").len())
+    match regex.compile("^" + regex.escape_text("1+1=2 (?)") + "$"):
+        Err(e) => print(e)
+        Ok(re) => print(re.is_match("1+1=2 (?)"), re.is_match("11=2 (?)"))

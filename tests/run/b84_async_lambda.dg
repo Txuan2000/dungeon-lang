@@ -1,0 +1,73 @@
+import std.task
+
+async fn twice(x: int) -> int:
+    await task.sleep_ms(1)
+    return x * 2
+
+async fn each(xs: list[str], run: owned fn(str) -> task.Task[int]) -> int:
+    var total = 0
+    for x in xs:
+        total += await run(x)
+    return total
+
+fn start(run: fn(int) -> task.Task[str]) -> task.Task[str]:
+    return run(7)
+
+struct Counter:
+    hits: Rc[int]
+    on_hit: fn(int) -> task.Task[()]
+
+async fn parse(s: str) -> Result[int, str]:
+    let read = async fn(t: str) -> Result[int, str]:
+        await task.sleep_ms(1)
+        match t.parse_int():
+            Some(n) => return Ok(n)
+            None => return Err("không phải số: " + t)
+    let half = async fn(t: str) -> Result[int, str]:
+        let n = (await read(t))?
+        return Ok(n / 2)
+    return await half(s)
+
+async fn main():
+    let names = ["một", "hai"]
+    let prefix = "số "
+    print(await each(names, async fn(s: str):
+        await task.sleep_ms(1)
+        print(prefix + s)
+        return s.len()
+    ))
+    let base = 10
+    print(await start(async fn(n): f"{prefix}{await twice(n + base)}"))
+
+    let hits = rc(0)
+    let c = Counter(hits=hits, on_hit=async fn(n):
+        for i in range(n):
+            await task.sleep_ms(1)
+            hits.set(hits.get() + 1)
+    )
+    let one = c.on_hit(3)
+    let two = c.on_hit(4)
+    print("đang chạy", hits.get())
+    await one
+    await two
+    print("xong", hits.get())
+
+    let lazy = async fn(): print("chạy ngay khi gọi")
+    let kept = lazy()
+    print("sau khi gọi")
+    await kept
+    await lazy()
+
+    print(await parse("42"), await parse("x"))
+
+    let total = await task.group(fn(g):
+        let jobs = [1, 2, 3].map(async fn(n):
+            await task.sleep_ms(4 - n)
+            return n * base
+        )
+        return jobs
+    )
+    var sum = 0
+    for j in total:
+        sum += await j
+    print(sum)

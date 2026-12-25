@@ -1,0 +1,6 @@
+# expect-panic: 64_dict_compound_missing_key.dg:6:5
+fn main():
+    var d: dict[str, int] = {"a": 1}
+    d["a"] += 1
+    print(d)
+    d["zz"] += 1

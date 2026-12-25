@@ -1,0 +1,97 @@
+import std.bin
+import std.ws
+
+fn frame(first: int, payload: list[u8]) -> list[u8]:
+    var out: list[u8] = [first.to_u8()]
+    let n = payload.len()
+    if n < 126:
+        out.push((128 | n).to_u8())
+    elif n < 65536:
+        out.push(254)
+        bin.put_u16_be(out, n)
+    else:
+        out.push(255)
+        bin.put_u64_be(out, n)
+    let key: list[u8] = [0x37, 0xfa, 0x21, 0x3d]
+    out.extend(key)
+    for i in range(n):
+        out.push(payload[i] ^ key[i % 4])
+    return out
+
+fn show(e: ws.Event) -> str:
+    match e:
+        ws.Event.More => return "thiếu"
+        ws.Event.Skip => return "bỏ qua"
+        ws.Event.Ping(p) => return f"ping {p}"
+        ws.Event.Closed(c) => return f"đóng {c}"
+        ws.Event.Bad(c) => return f"lỗi {c}"
+        ws.Event.Got(m) =>
+            match m:
+                ws.Message.Text(s) => return f"chữ {s}" if s.len() < 200 else f"chữ {s.len()}"
+                ws.Message.Binary(b) => return f"byte {b.len()}"
+
+fn feed(name: str, data: list[u8], max: int):
+    var v = ws.Inbound(data=data, pos=0, partial=[], text=false, open=false, masked=true, deflate=false, packed=false)
+    var out = ""
+    while true:
+        let e = show(ws.next_event(v, max))
+        out += e + "; "
+        if e == "thiếu" or e.starts_with("lỗi") or e.starts_with("đóng"):
+            break
+    print(name, "=>", out)
+
+fn text(s: str) -> list[u8]:
+    return bin.from_text(s)
+
+fn repeat(n: int) -> list[u8]:
+    var out: list[u8] = []
+    for i in range(n):
+        out.push(97)
+    return out
+
+fn main():
+    print(ws.handshake_sha1(text("abc")))
+    print(ws.handshake_sha1([]))
+    print(ws.handshake_sha1(text("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")))
+    print(ws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="), ws.is_key("dGhlIHNhbXBsZSBub25jZQ=="), ws.is_key("ngắn"), ws.is_key("dGhlIHNhbXBs\r\n\r\nub25jZQ=="))
+    feed("chữ RFC 5.7", [0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58], 100)
+    var mixed = frame(0x01, text("Hel"))
+    mixed.extend(frame(0x89, text("?")))
+    mixed.extend(frame(0x80, text("lo")))
+    mixed.extend(frame(0x82, [1, 2]))
+    feed("ghép mảnh xen ping", mixed, 100)
+    feed("125", frame(0x82, repeat(125)), 1000)
+    feed("126", frame(0x82, repeat(126)), 1000)
+    feed("65535", frame(0x81, repeat(65535)), 70000)
+    feed("65536", frame(0x81, repeat(65536)), 70000)
+    feed("đúng trần", frame(0x82, repeat(10)), 10)
+    feed("quá trần", frame(0x82, repeat(11)), 10)
+    var pieces = frame(0x02, repeat(6))
+    pieces.extend(frame(0x80, repeat(5)))
+    feed("mảnh cộng lại quá trần", pieces, 10)
+    feed("khai 2^62 byte", [0x82, 0xff, 0x40, 0, 0, 0, 0, 0, 0, 0], 100)
+    feed("bit cao độ dài", [0x82, 0xff, 0x80, 0, 0, 0, 0, 0, 0, 0], 100)
+    feed("độ dài không tối thiểu", [0x82, 0xfe, 0, 5], 100)
+    feed("không mặt nạ", [0x81, 0x01, 0x61], 100)
+    feed("bit RSV", frame(0xc1, []), 100)
+    feed("mã lệnh lạ", frame(0x83, []), 100)
+    feed("mã điều khiển lạ", frame(0x8b, []), 100)
+    feed("ping bị cắt mảnh", frame(0x09, []), 100)
+    feed("ping dài", frame(0x89, repeat(126)), 1000)
+    feed("nối tiếp mồ côi", frame(0x80, []), 100)
+    var twice = frame(0x01, text("a"))
+    twice.extend(frame(0x81, text("b")))
+    feed("chen thông điệp", twice, 100)
+    feed("UTF-8 sai", frame(0x81, [0xc3, 0x28]), 100)
+    feed("đóng trống", frame(0x88, []), 100)
+    feed("đóng 1 byte", frame(0x88, [3]), 100)
+    feed("đóng 1001", frame(0x88, [3, 233, 98]), 100)
+    feed("đóng mã cấm 1005", frame(0x88, [3, 237]), 100)
+    feed("đóng lý do sai UTF-8", frame(0x88, [3, 232, 255]), 100)
+    let whole = frame(0x81, text("từng byte"))
+    var v = ws.Inbound(data=[], pos=0, partial=[], text=false, open=false, masked=true, deflate=false, packed=false)
+    for b in whole:
+        ws.fill(v, [b])
+        let e = show(ws.next_event(v, 100))
+        if e != "thiếu":
+            print(e)

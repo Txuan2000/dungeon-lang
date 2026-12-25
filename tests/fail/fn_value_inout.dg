@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: có tham số `inout`
+fn bump(n: inout int):
+    n += 1
+
+fn main():
+    let f = bump

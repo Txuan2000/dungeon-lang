@@ -1,0 +1,12 @@
+# expect-error-line: 12
+# hint: tham chiếu chỉ sống ngắn hơn
+import std.task
+
+ref struct View:
+    item: ref str
+
+fn use(f: fn(View) -> task.Task[()]):
+    pass
+
+async fn main():
+    use(async fn(v): print("x"))

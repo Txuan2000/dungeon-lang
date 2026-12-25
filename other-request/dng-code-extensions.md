@@ -7,7 +7,7 @@ Ngày: 12/12/2026 · Nguồn: dự án `dng-code` (D:\ws\rust\dng-code)
 dng-code dùng Dungeon làm **ngôn ngữ chính thức cho extension mặc định** (`dng-code/extensions/`).
 Mỗi extension là một chương trình Dungeon, được dng-code build bằng `dng build` rồi chạy như một tiến trình
 riêng, nói chuyện với editor bằng **JSON-RPC 2.0 qua stdio, mỗi thông điệp một dòng** (giống LSP).
-SDK nằm ở `dng-code/extensions/sdk/dngcode.dng`; ba extension đã chạy được: `word-count`, `todo-scanner`,
+SDK nằm ở `dng-code/extensions/sdk/dngcode.dg`; ba extension đã chạy được: `word-count`, `todo-scanner`,
 `insert-date`. Kết quả đo: exe khoảng 245 KB, khoảng 4 MB RAM mỗi extension — rất tốt cho mục tiêu tiết kiệm tài nguyên.
 
 Các mục dưới đây là chỗ vướng gặp phải khi viết SDK và extension, xếp theo mức ưu tiên.
@@ -70,13 +70,13 @@ Hai nhánh phải cùng kiểu; kiểm tra kiểu như nhánh của `match`.
 
 ---
 
-## 4. Tiện ích truy cập `json.Value` · Ưu tiên: **Trung bình** · Trạng thái: Đã xong (`std/json.dng`, nhánh `feat/agy`)
+## 4. Tiện ích truy cập `json.Value` · Ưu tiên: **Trung bình** · Trạng thái: Đã xong (`std/json.dg`, nhánh `feat/agy`)
 
 **Hiện trạng.** `std.json` có `parse`, `to_str`, `describe` nhưng chưa có hàm đọc trường. Lấy một chuỗi
 lồng hai cấp (`params.editor.path`) cần hai tầng `match` với `contains`; SDK phải tự viết `field` và
 `str_field` (khoảng 20 dòng). Mọi chương trình đọc JSON sẽ lặp lại đoạn này.
 
-**Đề xuất** (trong `std/json.dng`):
+**Đề xuất** (trong `std/json.dg`):
 ```dng
 fn get(v: Value, key: str) -> Option[Value]        # Obj -> trường; khác -> None
 fn at(v: Value, i: int) -> Option[Value]           # Arr -> phần tử
@@ -114,4 +114,4 @@ phía JS. Mặc định dng-code vẫn ưu tiên exe native vì nhẹ hơn.
 
 - Mục 1 chặn trực tiếp việc dùng Dungeon cho mọi chương trình kiểu server/worker qua stdio; nên làm trước.
 - Khi mục nào xong, cập nhật trạng thái ở đầu mục kèm commit, và báo dng-code để bỏ cách lách
-  (`dng-code/extensions/sdk/dngcode.dng`, hàm `send`).
+  (`dng-code/extensions/sdk/dngcode.dg`, hàm `send`).

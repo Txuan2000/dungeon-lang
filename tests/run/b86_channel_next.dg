@@ -1,0 +1,23 @@
+import std.thread
+
+fn send_all(tx: owned thread.Sender[int]):
+    for i in range(10):
+        tx.send(i)
+
+fn drain(rx: thread.Receiver[int]) -> int:
+    var sum = 0
+    while true:
+        match rx.next():
+            Some(n) => sum += n
+            None => return sum
+    return sum
+
+fn main():
+    let (tx, rx) = thread.channel[int]()
+    send_all(tx)
+    let same = rx
+    print(thread.scope(fn(s):
+        let a = s.spawn(fn(): drain(rx))
+        let b = s.spawn(fn(): drain(same))
+        return a.join() + b.join()
+    ))

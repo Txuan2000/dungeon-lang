@@ -1,0 +1,31 @@
+[169, 153, 62, 54, 71, 6, 129, 106, 186, 62, 37, 113, 120, 80, 194, 108, 156, 208, 216, 157]
+[218, 57, 163, 238, 94, 107, 75, 13, 50, 85, 191, 239, 149, 96, 24, 144, 175, 216, 7, 9]
+[132, 152, 62, 68, 28, 59, 210, 110, 186, 174, 74, 161, 249, 81, 41, 229, 229, 70, 112, 241]
+s3pPLMBiTxaQ9kYGzzhZRbK+xOo= true false false
+chữ RFC 5.7 => chữ Hello; thiếu; 
+ghép mảnh xen ping => bỏ qua; ping [63]; chữ Hello; byte 2; thiếu; 
+125 => byte 125; thiếu; 
+126 => byte 126; thiếu; 
+65535 => chữ 65535; thiếu; 
+65536 => chữ 65536; thiếu; 
+đúng trần => byte 10; thiếu; 
+quá trần => lỗi 1009; 
+mảnh cộng lại quá trần => bỏ qua; lỗi 1009; 
+khai 2^62 byte => lỗi 1009; 
+bit cao độ dài => lỗi 1002; 
+độ dài không tối thiểu => lỗi 1002; 
+không mặt nạ => lỗi 1002; 
+bit RSV => lỗi 1002; 
+mã lệnh lạ => lỗi 1002; 
+mã điều khiển lạ => lỗi 1002; 
+ping bị cắt mảnh => lỗi 1002; 
+ping dài => lỗi 1002; 
+nối tiếp mồ côi => lỗi 1002; 
+chen thông điệp => bỏ qua; lỗi 1002; 
+UTF-8 sai => lỗi 1007; 
+đóng trống => đóng 1000; 
+đóng 1 byte => lỗi 1002; 
+đóng 1001 => đóng 1001; 
+đóng mã cấm 1005 => lỗi 1002; 
+đóng lý do sai UTF-8 => lỗi 1007; 
+chữ từng byte

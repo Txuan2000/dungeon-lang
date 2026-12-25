@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publish dng to npm with the token from .env (NPM_TOKEN=...): platform packages first, then the main package.
+# Publish dg to npm with the token from .env (NPM_TOKEN=...): platform packages first, then the main package.
 # --tag latest is explicit because npm refuses prerelease versions (x.y.z-alpha.n) without a tag.
 set -e
 cd "$(dirname "$0")"
@@ -15,6 +15,6 @@ if [ -z "$NPM_OTP" ] && [ -t 0 ]; then
   read -r NPM_OTP
 fi
 otp=${NPM_OTP:+--otp=$NPM_OTP}
-(cd dng-win32-x64 && npm publish --tag latest --userconfig "$rc" $otp)
-(cd dng-linux-x64 && npm publish --tag latest --userconfig "$rc" $otp)
-(cd dng && npm publish --tag latest --userconfig "$rc" $otp)
+(cd dg-win32-x64 && npm publish --tag latest --userconfig "$rc" $otp)
+(cd dg-linux-x64 && npm publish --tag latest --userconfig "$rc" $otp)
+(cd dg && npm publish --tag latest --userconfig "$rc" $otp)

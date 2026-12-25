@@ -4,10 +4,10 @@ REST API có lưu trữ SQLite, kèm một trang web tĩnh, viết bằng `std.h
 
 ```bash
 cd examples/web_todo
-dng run
+dg run
 ```
 
-Mở <http://127.0.0.1:8080>. Lần build đầu tiên `dng` tải SQLite 3.54.1 (có kiểm SHA-256) và biên dịch nó; các lần sau dùng cache.
+Mở <http://127.0.0.1:8080>. Lần build đầu tiên `dg` tải SQLite 3.54.1 (có kiểm SHA-256) và biên dịch nó; các lần sau dùng cache.
 
 | Method | Đường dẫn | Body | Kết quả |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ Cấu hình bằng biến môi trường: `TODO_ADDR` (mặc định `127.0.0.1:
 ## Test
 
 ```bash
-dng test
+dg test
 ```
 
 Test chạy thẳng qua `App.handle` với database trong bộ nhớ, không mở cổng: CRUD, dữ liệu sai, lỗi database, thoát thư mục, trang tĩnh.
@@ -32,8 +32,8 @@ Test chạy thẳng qua `App.handle` với database trong bộ nhớ, không m�
 ## Đóng gói
 
 ```bash
-dng build --release                        # build/<target>/web_todo
-dng build --release --target linux-x64     # từ máy nào cũng được
+dg build --release                        # build/<target>/web_todo
+dg build --release --target linux-x64     # từ máy nào cũng được
 ```
 
 Chép file chạy cùng thư mục `web/` lên máy chủ rồi chạy trong thư mục đó. SQLite đã nằm trong file chạy.
@@ -42,9 +42,9 @@ App không có đăng nhập: muốn mở ra mạng thì đặt sau một revers
 
 ## Cấu trúc
 
-- `src/db.dng`: bọc SQLite, mọi `unsafe:` nằm ở đây; `Db.query` trả `Result`, tham số luôn đi qua `?`.
-- `src/api.dng`: route, middleware, kiểm dữ liệu vào.
-- `src/main.dng`: cấu hình, chạy server, test.
+- `src/db.dg`: bọc SQLite, mọi `unsafe:` nằm ở đây; `Db.query` trả `Result`, tham số luôn đi qua `?`.
+- `src/api.dg`: route, middleware, kiểm dữ liệu vào.
+- `src/main.dg`: cấu hình, chạy server, test.
 
-Chỉ có một kết nối SQLite và mỗi câu lệnh chạy ngay trên thread của server: executor của Dungeon một thread, nên pool nhiều kết nối
-không cho thêm song song. Câu lệnh chậm giữ mọi request khác lại; giữ câu lệnh ngắn và có index.
+Có bốn kết nối SQLite (`std.pool`), mỗi kết nối trên một thread nền: câu lệnh chậm không giữ các request khác lại, và các câu đọc chạy song song.
+SQLite vẫn chỉ cho một câu ghi mỗi lúc; các câu ghi khác đợi tối đa 2 giây.

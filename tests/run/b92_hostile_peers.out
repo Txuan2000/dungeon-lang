@@ -1,0 +1,14 @@
+server trả lời sai chuẩn HTTP: phần đầu không đọc được
+server trả lời sai chuẩn HTTP: phần đầu không đọc được
+server trả lời sai chuẩn HTTP: phần đầu không đọc được
+200 2
+http://a.vn/login?next=https://b.vn/
+http://a.vn/x/y?u=https://b.vn
+http://a.vn/x/w#://
+https://b.vn/q
+http://b.vn/q
+true false
+left true
+cut in time true
+left true
+cut in time true

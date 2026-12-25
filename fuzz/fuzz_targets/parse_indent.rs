@@ -1,6 +1,6 @@
 #![no_main]
 
-use dng_ast::SourceMap;
+use dg_ast::SourceMap;
 use libfuzzer_sys::fuzz_target;
 
 const TOKENS: &[&str] = &[
@@ -15,7 +15,7 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let mut next_id = 0;
-    if let Err(diags) = dng_parse::parse_file(0, &src, &mut next_id) {
+    if let Err(diags) = dg_parse::parse_file(0, &src, &mut next_id) {
         let mut sources = SourceMap::default();
         sources.add("<fuzz-indent>", &src);
         for diag in diags {

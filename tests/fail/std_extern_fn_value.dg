@@ -1,0 +1,7 @@
+# expect-error-line: 6
+# hint: đây là hàm nội bộ của std
+import std.fs
+
+fn main():
+    let f = fs.exists_raw
+    print(f("x"))

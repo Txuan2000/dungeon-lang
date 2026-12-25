@@ -1,0 +1,7 @@
+# expect-error-line: 6
+# hint: viết `Some(_)`
+fn main():
+    var xs = [1]
+    match xs.pop():
+        Some => print("có")
+        None => print("không")

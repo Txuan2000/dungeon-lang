@@ -1,0 +1,45 @@
+name: Platforms
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: ${{ matrix.host.name }} (${{ matrix.part }})
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - { name: macos-arm64, runner: macos-latest }
+          - { name: macos-x64, runner: macos-15-intel }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm }
+          - { name: windows-arm64, runner: windows-11-arm }
+        part: [crates, dg, compilers, run-all]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - name: raylib against the Cocoa SDK
+        if: runner.os == 'macOS' && matrix.part == 'dg'
+        run: |
+          cargo build -p dg
+          (cd examples/raylib_game && ../../target/debug/dg build)
+      - name: Rust targets for `import rust`
+        if: matrix.host.name == 'windows-arm64' && matrix.part == 'dg'
+        shell: bash
+        run: |
+          rustup target add aarch64-pc-windows-gnullvm wasm32-wasip1
+          echo DG_TEST_RUST=1 >> "$GITHUB_ENV"
+      - shell: bash
+        run: bash scripts/ci_test.sh ${{ matrix.part }}

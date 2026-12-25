@@ -8,7 +8,7 @@ Hàm toán học trên `float` và vài hàm tổng quát (`min`, `max`, `clamp`
 
 ### `PI`
 
-```dng
+```dg
 const PI: float = 3.141592653589793
 ```
 
@@ -16,7 +16,7 @@ Số pi.
 
 ### `E`
 
-```dng
+```dg
 const E: float = 2.718281828459045
 ```
 
@@ -26,7 +26,7 @@ Số e.
 
 ### `sin`
 
-```dng
+```dg
 fn sin(x: float) -> float
 ```
 
@@ -34,7 +34,7 @@ Sin (radian).
 
 ### `cos`
 
-```dng
+```dg
 fn cos(x: float) -> float
 ```
 
@@ -42,7 +42,7 @@ Cos (radian).
 
 ### `tan`
 
-```dng
+```dg
 fn tan(x: float) -> float
 ```
 
@@ -50,7 +50,7 @@ Tan (radian).
 
 ### `atan2`
 
-```dng
+```dg
 fn atan2(y: float, x: float) -> float
 ```
 
@@ -58,7 +58,7 @@ Góc (radian) của điểm `(x, y)`.
 
 ### `exp`
 
-```dng
+```dg
 fn exp(x: float) -> float
 ```
 
@@ -66,7 +66,7 @@ fn exp(x: float) -> float
 
 ### `ln`
 
-```dng
+```dg
 fn ln(x: float) -> float
 ```
 
@@ -74,7 +74,7 @@ Logarit tự nhiên.
 
 ### `log10`
 
-```dng
+```dg
 fn log10(x: float) -> float
 ```
 
@@ -82,7 +82,7 @@ Logarit cơ số 10.
 
 ### `pow`
 
-```dng
+```dg
 fn pow(x: float, y: float) -> float
 ```
 
@@ -90,7 +90,7 @@ fn pow(x: float, y: float) -> float
 
 ### `floor`
 
-```dng
+```dg
 fn floor(x: float) -> float
 ```
 
@@ -98,7 +98,7 @@ Làm tròn xuống.
 
 ### `ceil`
 
-```dng
+```dg
 fn ceil(x: float) -> float
 ```
 
@@ -106,7 +106,7 @@ Làm tròn lên.
 
 ### `round`
 
-```dng
+```dg
 fn round(x: float) -> float
 ```
 
@@ -114,7 +114,7 @@ Làm tròn tới số nguyên gần nhất; nửa thì làm tròn xa 0.
 
 ### `min`
 
-```dng
+```dg
 fn min[T: Ord](a: T, b: T) -> T
 ```
 
@@ -122,7 +122,7 @@ Nhỏ hơn trong hai giá trị, mọi kiểu `Ord` (`int`, `float`, `str`, `cha
 
 ### `max`
 
-```dng
+```dg
 fn max[T: Ord](a: T, b: T) -> T
 ```
 
@@ -130,7 +130,7 @@ Lớn hơn trong hai giá trị (`T: Ord`).
 
 ### `clamp`
 
-```dng
+```dg
 fn clamp[T: Ord](x: T, lo: T, hi: T) -> T
 ```
 
@@ -138,7 +138,7 @@ Kẹp `x` vào đoạn `[lo, hi]`; `lo > hi` gây panic.
 
 ### `gcd`
 
-```dng
+```dg
 fn gcd(a: int, b: int) -> int
 ```
 

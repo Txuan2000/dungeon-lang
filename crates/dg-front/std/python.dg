@@ -1,0 +1,275 @@
+## Gọi thư viện Python. Chương trình dùng nó qua `import py "tên" as x`, rồi `x.call(..)` / `x.get(..)`.
+## Chỉ dữ liệu qua lại giữa hai bên (sao chép), không có tham chiếu tới object Python, nên phía Dungeon không thể dùng sai bộ nhớ hay để rò.
+## Mã Python và thư viện C của nó nằm ngoài bảo đảm an toàn của Dungeon: phải khai báo `[host-deps] python` trong dg.toml.
+
+import std.bin
+
+## Dữ liệu trao đổi với Python. `Floats` là mảng số thực liền nhau: Python nhận `array.array('d')`, và mảng NumPy float64 một chiều trả về dạng này.
+## `Int` là số nguyên 64 bit; tuple và mảng khác về thành `List`.
+enum Value:
+    Nil
+    Bool(bool)
+    Int(int)
+    Float(float)
+    Str(str)
+    Bytes(list[u8])
+    Floats(list[float])
+    List(list[Value])
+    Dict(list[(Value, Value)])
+
+## Lỗi: `kind` là tên lớp ngoại lệ Python (`ValueError`...), hoặc `"load"` khi không nạp được Python; `msg` là nội dung.
+struct Error:
+    kind: str
+    msg: str
+
+@extern("dg_py_call")
+fn call_raw(library: str, code: str, request: inout list[u8], reply: inout list[u8], msg: inout str) -> int
+
+@extern("dg_py_put")
+fn put_raw(buf: inout list[u8], v: inout list[float])
+
+@extern("dg_py_get")
+fn get_raw(buf: inout list[u8], from: int, n: int, out: inout list[float]) -> int
+
+## @internal
+fn tag(b: inout list[u8], c: char):
+    b.push(c.to_int().to_u8())
+
+## @internal
+fn put_str(b: inout list[u8], s: str):
+    let raw = bin.from_text(s)
+    bin.put_i64_le(b, raw.len())
+    b.extend(raw)
+
+## @internal
+fn encode(b: inout list[u8], v: Value):
+    match v:
+        Nil => tag(b, 'N')
+        Bool(x) => tag(b, 'T' if x else 'F')
+        Int(x) =>
+            tag(b, 'I')
+            bin.put_i64_le(b, x)
+        Float(x) =>
+            tag(b, 'D')
+            var one = [x]
+            put_raw(b, one)
+        Str(s) =>
+            tag(b, 'S')
+            put_str(b, s)
+        Bytes(raw) =>
+            tag(b, 'B')
+            bin.put_i64_le(b, raw.len())
+            b.extend(raw)
+        Floats(xs) =>
+            tag(b, 'A')
+            bin.put_i64_le(b, xs.len())
+            var copy = xs
+            put_raw(b, copy)
+        List(items) =>
+            tag(b, 'L')
+            bin.put_i64_le(b, items.len())
+            for x in items:
+                encode(b, x)
+        Dict(items) =>
+            tag(b, 'M')
+            bin.put_i64_le(b, items.len())
+            for pair in items:
+                encode(b, pair.0)
+                encode(b, pair.1)
+
+## @internal
+struct Reader:
+    b: list[u8]
+    pos: int
+
+## @internal
+fn read_int(r: inout Reader) -> int:
+    var v = 0
+    for i in range(0, 8):
+        v = v | (r.b[r.pos + i].to_int() << (8 * i))
+    r.pos += 8
+    return v
+
+## @internal
+fn read_bytes(r: inout Reader) -> list[u8]:
+    let n = read_int(r)
+    let out = r.b.slice(r.pos, r.pos + n)
+    r.pos += n
+    return out
+
+## @internal
+fn read_str(r: inout Reader) -> str:
+    let raw = read_bytes(r)
+    return bin.to_text(raw, 0, raw.len()).unwrap_or("")
+
+## @internal
+fn read_floats(r: inout Reader, n: int) -> list[float]:
+    var out: list[float] = []
+    if get_raw(r.b, r.pos, n, out) == 0:
+        panic("std.python: trả lời bị cắt cụt")
+    r.pos += 8 * n
+    return out
+
+## @internal
+fn decode(r: inout Reader) -> Value:
+    let t = r.b[r.pos].to_int()
+    r.pos += 1
+    if t == 'N'.to_int():
+        return Nil
+    if t == 'T'.to_int() or t == 'F'.to_int():
+        return Bool(t == 'T'.to_int())
+    if t == 'I'.to_int():
+        return Int(read_int(r))
+    if t == 'D'.to_int():
+        return Float(read_floats(r, 1)[0])
+    if t == 'S'.to_int():
+        return Str(read_str(r))
+    if t == 'B'.to_int():
+        return Bytes(read_bytes(r))
+    let n = read_int(r)
+    if t == 'A'.to_int():
+        return Floats(read_floats(r, n))
+    if t == 'L'.to_int():
+        var items: list[Value] = []
+        for _ in range(0, n):
+            items.push(decode(r))
+        return List(items)
+    var pairs: list[(Value, Value)] = []
+    for _ in range(0, n):
+        let k = decode(r)
+        let v = decode(r)
+        pairs.push((k, v))
+    return Dict(pairs)
+
+## @internal
+fn invoke(host: str, module: str, name: str, call: bool, args: list[Value], named: dict[str, Value]) -> Result[Value, Error]:
+    let paths = host.split("\n")
+    var request: list[u8] = []
+    encode(request, Str(host))
+    encode(request, Str(module))
+    encode(request, Str(name))
+    encode(request, Bool(call))
+    encode(request, List(args))
+    var pairs: list[(Value, Value)] = []
+    for k in named:
+        pairs.push((Str(k), named[k]))
+    encode(request, Dict(pairs))
+    var reply: list[u8] = []
+    var msg = ""
+    if call_raw(paths[0], bridge(), request, reply, msg) != 0:
+        return Err(Error(kind="load", msg=msg))
+    var r = Reader(b=reply, pos=1)
+    if r.b[0].to_int() == 'E'.to_int():
+        let kind = read_str(r)
+        return Err(Error(kind=kind, msg=read_str(r)))
+    return Ok(decode(r))
+
+## @internal
+fn bridge() -> str:
+    return r"""
+import array, importlib, struct, sys
+
+def call(request):
+    pos = 0
+
+    def number(form):
+        nonlocal pos
+        pos += 8
+        return struct.unpack_from(form, request, pos - 8)[0]
+
+    def take(size):
+        nonlocal pos
+        pos += size
+        return request[pos - size:pos]
+
+    def decode():
+        nonlocal pos
+        tag = request[pos:pos + 1]
+        pos += 1
+        if tag == b"N":
+            return None
+        if tag in b"TF":
+            return tag == b"T"
+        if tag == b"I":
+            return number("<q")
+        if tag == b"D":
+            return number("<d")
+        size = number("<q")
+        if tag == b"S":
+            return take(size).decode()
+        if tag == b"B":
+            return take(size)
+        if tag == b"A":
+            return array.array("d", take(size * 8))
+        if tag == b"L":
+            return [decode() for _ in range(size)]
+        return {decode(): decode() for _ in range(size)}
+
+    reply = bytearray(b"O")
+
+    def sized(tag, size, data=b""):
+        reply.extend(tag + struct.pack("<q", size))
+        reply.extend(data)
+
+    def floats(value):
+        try:
+            view = memoryview(value)
+        except (TypeError, ValueError, BufferError):
+            return None
+        if view.format != "d" or view.ndim != 1:
+            return None
+        return view.tobytes()
+
+    def encode(value):
+        if value is None:
+            reply.extend(b"N")
+        elif isinstance(value, bool):
+            reply.extend(b"T" if value else b"F")
+        elif isinstance(value, int):
+            if not -(1 << 63) <= value < 1 << 63:
+                raise OverflowError("số nguyên không vừa 64 bit")
+            reply.extend(b"I" + struct.pack("<q", value))
+        elif isinstance(value, float):
+            reply.extend(b"D" + struct.pack("<d", value))
+        elif isinstance(value, str):
+            text = value.encode()
+            sized(b"S", len(text), text)
+        elif isinstance(value, (bytes, bytearray)):
+            sized(b"B", len(value), value)
+        elif isinstance(value, dict):
+            sized(b"M", len(value))
+            for key, item in value.items():
+                encode(key)
+                encode(item)
+        elif isinstance(value, (list, tuple)):
+            sized(b"L", len(value))
+            for item in value:
+                encode(item)
+        elif (raw := floats(value)) is not None:
+            sized(b"A", len(raw) // 8, raw)
+        elif callable(getattr(value, "tolist", None)):
+            encode(value.tolist())
+        else:
+            raise TypeError(f"kết quả kiểu {type(value).__name__} không chuyển được sang Dungeon; hãy gọi một hàm trả về số, chữ, list hoặc dict")
+
+    try:
+        paths, module, name, is_call, args, named = [decode() for _ in range(6)]
+        for path in paths.split("\n")[1:]:
+            if path not in sys.path:
+                sys.path.append(path)
+        target = importlib.import_module(module)
+        for part in name.split("."):
+            target = getattr(target, part)
+        encode(target(*args, **named) if is_call else target)
+    except BaseException as error:
+        reply[:] = b"E"
+        for text in (type(error).__name__, str(error)):
+            data = text.encode("utf-8", "replace")
+            sized(b"", len(data), data)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    return bytes(reply)
+"""

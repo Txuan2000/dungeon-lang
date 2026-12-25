@@ -5,12 +5,86 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `[c-deps]` nhận nguồn C++ (`.cpp`, `.cc`, `.cxx`) qua lớp bọc `extern "C"`; libc++ được link sẵn.
+- `std.ws`: WebSocket phía máy chủ (RFC 6455) qua `app.ws(..)`, trên TCP và TLS, có kiểm tra `Origin` và giới hạn mặc định.
+- Mẫu `examples/game_server`: nhiều phòng, 20 nhịp mỗi giây, trình duyệt qua WebSocket và client qua UDP; `bots.dg` để đo tải.
+- `Rc.replace(v)`/`Arc.replace(v)`: đặt giá trị mới và lấy giá trị cũ ra mà không copy.
 - `task.blocking(fn(): ...)`: chạy việc nặng trên thread nền, các task khác vẫn chạy (tối đa 64 việc cùng lúc).
-- `os.stop_signal()`: đợi Ctrl+C/SIGTERM để tắt êm; tín hiệu thứ hai giết chương trình. `dng run` không còn thoát trước chương trình con khi nhận Ctrl+C.
+- `os.stop_signal()`: đợi Ctrl+C/SIGTERM để tắt êm; tín hiệu thứ hai giết chương trình. `dg run` không còn thoát trước chương trình con khi nhận Ctrl+C.
+- `process.run_with(cmd, args, options())`: thư mục làm việc, biến môi trường, dữ liệu cho stdin và thời hạn.
+- `std.fetch`: HTTP client `http`/`https` có chuyển hướng, thời hạn và giới hạn kích thước.
+- `std.toml` (TOML 1.0) và `std.regex` (thời gian tuyến tính, không bị ReDoS).
+- `crypto.sha256`, `crypto.hmac_sha256`, `crypto.hex`.
+- `fs.write_bytes`, `fs.append_bytes`, `fs.remove_all`, `fs.walk`, `fs.glob`, `fs.is_link`; `path.match_name`.
+- Mẫu nhiều vế `A(x) | B(x) => ...`; variant của enum ở module khác viết trần được trong `match`.
+- Tên hàm và tên variant dùng được như giá trị: `xs.map(double)`, `r.map_err(Bad)`.
+- `==`, `!=` cho `list`, `dict`, tuple, `array`, struct, enum; `<`, `>` và `sort` cho `list`, tuple, `array`.
+- `Option`: `is_some`, `is_none`, `unwrap_or`, `expect`, `map`, `and_then`, `ok_or`. `Result`: `is_ok`, `is_err`, `unwrap_or`, `ok`, `map`, `map_err`.
 - `Server.drain(ms)`; `http.serve` tự tắt êm khi nhận tín hiệu dừng.
+- Trait và kiểu của module khác dùng được trong bound và `impl`: `fn f[T: shape.Shape]`, `impl shape.Shape for shapes.Square`.
+- Editor: hiện kiểu suy ra (inlay hint); đổi tên method của trait cùng mọi `impl`, alias của `import`, và module cùng file của nó; gợi ý method theo bound trong hàm generic; phân tích được giữ lại giữa các lần hỏi.
+- Script build: khi script xong, quá giờ hoặc `dg` bị Ctrl+C, mọi tiến trình nó tạo ra đều bị dừng; giới hạn bộ nhớ có cả trên macOS.
+- `process.run_timeout` trên Linux/macOS: Ctrl+C ở terminal tới được tiến trình con.
+- File tĩnh của `std.http` trả lời `Range` (một đoạn) và `If-Range`; `If-None-Match` nhận danh sách và thẻ yếu.
+- Lambda bất đồng bộ: `async fn(x): ...`, dùng `await` và `?` trong thân. Kiểu trả về ghi trên lambda (`fn(x) -> str: ..`) nay được kiểm, trước đây bị bỏ qua.
+- Mọi kiểu viết được làm đối số kiểu trong lời gọi, kể cả kiểu hàm: `thread.channel[fn(int) -> int + Send]()`.
+- `dg build -g`: bản có thông tin gỡ lỗi. Đặt breakpoint theo dòng `.dg`, xem ngăn xếp và biến bằng gdb, lldb hay Visual Studio (Windows kèm file `.pdb`).
+- `dg` báo lỗi khi máy chủ tải về im lặng quá một phút, trước đây chờ mãi.
+- Khi `main` xong, task còn đang đợi được hủy và dọn bộ nhớ, và `Pool` còn mở được đóng (`shut` chạy) trước khi chương trình thoát.
+- Sửa lỗi ghi vào bộ nhớ đã giải phóng có thể xảy ra trong runtime khi một task của `task.group` panic làm hủy các task anh em.
+- Module Python: exception của một panic có thêm vị trí trong file `.dg`, và ngăn xếp gọi ở bản debug. Script build cũng in ngăn xếp gọi.
+- raylib trên macOS: `dg add raylib` có bảng Cocoa; khóa mới `frameworks` trong `[host-deps.macos]`, `dg` tự tìm SDK của macOS.
+- `net.tls_connect_as`: trình chứng chỉ máy khách cho máy chủ đòi xác thực hai chiều (mTLS); `net.tls_config_mutual`: máy chủ chỉ nhận máy khách có chứng chỉ do CA của mình cấp, và đọc được tên họ qua `http.Request.client` hoặc `crypto.certificate_names`; `fetch.Request.identity`.
+- Mã sinh ra không còn chứa hàm thư viện mà chương trình không dùng (file C của một chương trình TCP nhỏ giảm từ 15.800 xuống 9.200 dòng).
+- TLS (`https://`, `wss://`, phía khách và máy chủ) chạy được trong bản Linux tĩnh (đích Linux mặc định; trước đây trả `Err`) và trên macOS không cần cài OpenSSL. Chứng chỉ ghi địa chỉ IP được kiểm đúng.
+- `std.pool`: nhóm kết nối dùng lại được (SQLite, thư viện C chặn), chạy trên thread nền mà không giữ các task khác; `examples/web_todo` dùng nó.
+- `rx.next()`: như `recv` nhưng trả `None` khi không còn ai gửi. `print` từ nhiều thread không còn trộn dòng.
+- `http.stream(..)`: response gửi dần (dữ liệu lớn, sự kiện từ máy chủ).
+- Nén thông điệp WebSocket (`ws.Options.compress`, tắt sẵn).
+- `fetch.websocket(..)`: WebSocket phía khách (`ws://`, `wss://`); subprotocol cho cả hai phía (`Options.protocols`, `Socket.protocol`).
+- `std.gzip`: `pack`, `unpack` (có trần kích thước), `crc32`. Server nén response chữ bằng `app.after(http.gzip)`; `std.fetch` tự nhận và giải nén gzip.
+- Backtrace theo được qua `await` (`đợi bởi ...`), thread và `task.blocking` (`tạo từ ...`).
+- `async fn` trong `trait`, có hoặc không có thân mặc định; gọi được qua bound generic.
+- `let r = f(x)` chỉ khóa `x` tới lần dùng `r` cuối cùng, không còn tới hết khối.
+- Gọi crate Rust: `import rust "tên"` với `cargo = true` trong `[c-deps.tên]`; header do crate kèm sẵn hoặc `cbindgen` sinh.
+- Gọi thư viện Python: `import py "numpy" as np` rồi `np.call("tên", [...])`, khi dg.toml có `[host-deps] python = "python3"`. Chỉ dữ liệu qua lại, lỗi Python thành `Err`.
+- `dg publish @chủ/tên --url URL`: kiểm và đóng gói một gói cho registry (không tải gì lên mạng). `[deps]` nhận `url = "https://....tar.gz"` cho mọi nơi lưu mã. Gói tự import module của mình bằng tên gói nên build, test riêng được.
+- Gói Dungeon có thể kèm mã nguồn C (`[c-deps]`) và script build, kể cả gói từ git/registry và gói gián tiếp; script vẫn cần `[permissions.<gói>]` ở project gốc.
+
+### Thay đổi
+- `fs.write_text`, `append_text`, `create_dir_all`, `remove`, `rename` trả `Result[(), fs.Error]` thay cho `Result[bool, ..]`.
+- Bỏ qua một `Result` giờ có cảnh báo; viết `let _ = ...` khi cố ý.
+- macOS: vòng lặp mạng dùng kqueue (trước đây `poll`), chi phí không còn tăng theo số kết nối đang rỗi.
+- Tra cứu tên máy: tối đa 64 thread, phần còn lại xếp hàng.
+- **Đổi tên toàn bộ `dng` thành `dg`**: lệnh `dg`, `dg.toml`, `dg.lock`, thư mục `~/.dg` (có thể xóa `~/.dng` cũ), biến môi trường `DG_*`. Gói npm giữ
+  tên `@dungeon2k/dng`. Project cũ cần đổi tên `dng.toml` và `dng.lock`; `dg` báo rõ khi gặp tên cũ. `dng self-update` của bản cũ không lên được bản này:
+  cài lại bằng `npm install -g @dungeon2k/dng` hoặc bộ cài.
+- Đuôi file nguồn mặc định là `.dg` (`dg new`, `src/main.dg`, `import a` tìm `a.dg`). File `.dng` cũ vẫn chạy khi không có file `.dg` cùng tên.
+- Windows: `task.sleep_ms` và thời hạn ngắn hơn 100 ms chính xác tới khoảng 1 ms (trước đây 15 ms).
+- `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- `std.fetch`: máy chủ trả dòng trạng thái có ký tự ngoài ASCII không còn làm chương trình panic; `Location: /login?next=https://…` được hiểu là đường dẫn, không phải URL; cổng trên 65535 bị từ chối.
+- `std.ws`: sau khi gửi lệnh đóng, phía bên kia im lặng hoặc gửi dữ liệu liên tục không giữ được kết nối quá 5 giây (trước đây là vô hạn). `std.http`: `body_ms` là giới hạn cứng.
+- `std.toml`: thời gian đọc file nhiều bảng tăng tuyến tính (20.000 bảng `[[a]]`: 2,4 giây còn 0,05 giây).
+- `match`: gõ sai tên variant (`Bussy` thay cho `Busy`) hoặc quên ngoặc (`Some =>`) là lỗi biên dịch; trước đây nó thành một biến khớp với mọi giá trị.
+- Đích JS: `net.listen` và UDP không còn dùng `process.binding` (API Node đã ngừng khuyến khích).
+- `await` trên kênh đã đóng và bế tắc của executor in vị trí của `await` (cả bản release); mọi khung backtrace, kể cả `thread.scope`, có số dòng. `tests/run_all.sh` kiểm luật này.
+- Tràn ngăn xếp ở bản debug in vị trí và chuỗi hàm đang gọi, nên thấy ngay hàm nào đệ quy.
+- Fuzz thêm bộ `parsers`: HTTP, URL, WebSocket, TOML, JSON, regex, gzip, chứng chỉ, đường dẫn.
+- TLS trên Windows: máy chủ (và máy khách trình chứng chỉ) gửi đủ chứng chỉ trung gian trong `cert_pem`, trước đây chỉ gửi khi máy đã cài sẵn.
+- `std.net` (Windows, Linux, macOS): dùng hoặc đóng lại một socket đã `close` trả `Err(Closed)`; trước đây có thể ghi vào, hoặc ngắt, kết nối của người khác khi hệ điều hành cấp lại cùng số hiệu.
+- Macro C là struct lồng hoặc có field mảng, ví dụ `#define IDENT ((Mat){ {{1,0},{0,1}} })`, nay dùng được như hằng qua `import c`.
+- Backtrace: đích JS in chuỗi `đợi bởi` của hàm async như bản native; callback do C gọi in dòng của lời gọi C; hàm async lỗi trước lần `await` đầu không còn bị in hai lần.
+- **An toàn bộ nhớ**: `for Some(x) in xs` (mẫu có thể không khớp) đọc dữ liệu của variant không tồn tại; giờ là lỗi biên dịch, dùng `match`.
+- Windows: ghi nhiều dữ liệu qua một socket trong lúc task khác đang đợi đọc chính socket đó có thể treo mãi (TCP, TLS, WebSocket).
+- Hai task cùng `accept` hoặc cùng đợi một chiều của một socket: Linux chạy vòng vô hạn, Windows có thể bỏ sót kết nối.
 - An toàn bộ nhớ: mở/đóng socket từ thread của `std.thread` tranh chấp dữ liệu nội bộ; giờ là panic.
+- `wasm32`: chương trình dùng `async`/`await`, `std.task`, `std.os` không biên dịch được. Giờ chạy đúng trên một thread; `task.blocking` chạy ngay tại chỗ.
+- An toàn: luồng TLS bị cắt trước khi bên kia báo hết dữ liệu giờ là lỗi, không còn đọc như kết thúc bình thường.
+- An toàn: tiến trình con trên Windows chỉ nhận ba handle vào/ra của nó, không thừa kế socket và file khác.
+- `process.run_timeout` hết hạn thì giết cả các tiến trình cháu.
+- `to_upper`, `to_lower`, `is_alpha` đúng cho mọi hệ chữ của Unicode; trước đây sai với `ư`, `ơ`, `ẵ`, `ộ` và phần lớn chữ có dấu tiếng Việt.
 - `()` trong `list`, `dict`, kênh, `Rc`, struct hay tuple không còn làm trình biên dịch báo lỗi nội bộ.
 - Gợi ý sửa lỗi cho closure sở hữu ghi đúng cú pháp `f: owned fn(..)`.
 

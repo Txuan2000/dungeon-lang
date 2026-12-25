@@ -1,0 +1,72 @@
+import std.fetch
+import std.http
+import std.net
+import std.task
+import std.time
+import std.ws
+
+async fn answer(l: net.Listener, reply: str):
+    let s = (await l.accept()).ok().expect("accept")
+    let asked = await s.read(4096)
+    let sent = await s.write(reply)
+    s.close()
+
+async fn ask(reply: str) -> str:
+    let l = net.listen("127.0.0.1:0").ok().expect("listen")
+    let addr = l.local_addr()
+    let copy = l
+    let serving = answer(copy, reply)
+    let got = await fetch.get(f"http://{addr}/")
+    await serving
+    l.close()
+    match got:
+        Ok(res) => return f"{res.status} {res.body.len()}"
+        Err(e) => return e.text()
+
+async fn leave(s: ws.Socket):
+    s.close(1000, "")
+    let left = await s.recv()
+    print("left", left.is_none())
+
+async fn flood(addr: str, noisy: bool):
+    let c = (await net.connect(addr)).ok().expect("connect")
+    let sent = await c.write("GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    let until = time.now_ms() + 4000
+    let frame: list[u8] = [0x81, 0x81, 0, 0, 0, 0, 0x61]
+    while time.now_ms() < until:
+        if noisy:
+            let more = frame
+            match await c.write_bytes_timeout(more, 100):
+                Err(_) => break
+                Ok(_) => pass
+            await task.sleep_ms(1)
+        else:
+            match await c.read_bytes_timeout(4096, 4000):
+                Err(_) => break
+                Ok(b) =>
+                    if b.is_empty():
+                        break
+    print("cut in time", time.now_ms() < until)
+    c.close()
+
+async fn main():
+    print(await ask("HTTP/1.1 20é OK\r\nContent-Length: 0\r\n\r\n"))
+    print(await ask("HTTP/1.1 2é\r\n\r\n"))
+    print(await ask("HTTP/1.1  200 OK\r\n\r\n"))
+    print(await ask("HTTP/1.1 200\r\nContent-Length: 2\r\n\r\nok"))
+    match fetch.parse_url("http://a.vn/x/y?z"):
+        Err(e) => print(e.text())
+        Ok(u) =>
+            for to in ["/login?next=https://b.vn/", "?u=https://b.vn", "w#://", "https://b.vn/q", "//b.vn/q"]:
+                print(fetch.resolve(u, to))
+    print(fetch.parse_url("http://a.vn:65535/").is_ok(), fetch.parse_url("http://a.vn:65536/").is_ok())
+    var opt = ws.options()
+    opt.ping_ms = 200
+    var app = http.app()
+    app.ws("/ws", opt, fn(s, r): leave(s))
+    let srv = http.bind("127.0.0.1:0", http.options()).ok().expect("bind")
+    let addr = srv.local_addr()
+    let running = srv.run(app)
+    for noisy in [false, true]:
+        let to = addr
+        await flood(to, noisy)

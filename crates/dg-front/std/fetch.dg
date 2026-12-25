@@ -1,0 +1,475 @@
+## HTTP/1.1 client bất đồng bộ (dùng trong `async fn`): `http` và `https`, chuyển hướng, giới hạn kích thước và thời gian.
+##
+##     import std.fetch
+##
+##     async fn main():
+##         match await fetch.get("https://example.com/"):
+##             Ok(res) => print(res.status, res.body.len())
+##             Err(e) => print(e.text())
+##
+## Mã trạng thái 4xx/5xx vẫn là `Ok`: xem `res.status`. Mỗi request dùng một kết nối riêng. Nhận nén gzip và tự
+## giải nén (đặt header `Accept-Encoding` thì nhận nguyên bản). Chưa có: HTTP/2, proxy, cookie.
+
+import std.bin
+import std.gzip
+import std.http
+import std.math
+import std.net
+import std.random
+import std.task
+import std.time
+import std.ws
+
+## Lỗi: URL hoặc header không hợp lệ, lỗi mạng/TLS/hết giờ, server trả dữ liệu sai chuẩn, vượt `max_body`, chuyển hướng quá nhiều lần.
+enum Error:
+    Invalid(str)
+    Net(net.Error)
+    Protocol(str)
+    TooLarge
+    TooManyRedirects
+
+impl Error:
+    ## Mô tả tiếng Việt.
+    fn text(self) -> str:
+        match self:
+            Invalid(m) => return m
+            Net(e) => return e.text()
+            Protocol(m) => return f"server trả lời sai chuẩn HTTP: {m}"
+            TooLarge => return "nội dung trả về vượt giới hạn"
+            TooManyRedirects => return "chuyển hướng quá nhiều lần"
+
+## Một request sắp gửi; tạo bằng `fetch.request` rồi sửa field.
+struct Request:
+    method: str
+    url: str
+    ## `Host`, `Content-Length`, `Connection` và `Transfer-Encoding` do client tự đặt.
+    headers: list[(str, str)]
+    body: list[u8]
+    ## Thời hạn cho toàn bộ, gồm cả các lần chuyển hướng (mặc định 30 giây).
+    timeout_ms: int
+    ## Kích thước tối đa của body nhận về (mặc định 16 MiB).
+    max_body: int
+    ## Số lần chuyển hướng tối đa (mặc định 10); 0 = trả luôn response 3xx. Sang server khác thì bỏ mọi header đã đặt, trừ `Accept` và
+    ## `User-Agent`. Không bao giờ chuyển từ `https` sang `http`.
+    max_redirects: int
+    ## CA (PEM) dùng thay cho kho của hệ điều hành; `""` = kho của hệ điều hành.
+    ca_pem: str
+    ## Chứng chỉ (nạp bằng `net.tls_config`) trình cho server nào đòi; không bao giờ trình cho server khác khi bị chuyển hướng.
+    identity: Option[net.TlsConfig]
+
+## @internal
+struct Url:
+    tls: bool
+    ## Tên máy, không có `[]`.
+    host: str
+    ## Phần `host[:port]` như trong header `Host`.
+    authority: str
+    ## `host:port` để kết nối.
+    addr: str
+    target: str
+
+## Request với giới hạn mặc định, không header, không body.
+fn request(method: str, url: str) -> Request:
+    return Request(method=method, url=url, headers=[], body=[], timeout_ms=30000, max_body=16777216, max_redirects=10, ca_pem="", identity=None)
+
+## `GET url`.
+fn get(url: str) -> task.Task[Result[http.Response, Error]]:
+    return run(request("GET", url))
+
+## @internal
+fn is_visible_ascii(s: str) -> bool:
+    for b in bin.from_text(s):
+        if b <= 32 or b >= 127:
+            return false
+    return true
+
+## @internal
+fn parse_url(url: str) -> Result[Url, Error]:
+    let bad = Error.Invalid("URL không hợp lệ: " + url)
+    let scheme_end = http.find_or(url, "://", 0)
+    let scheme = url.slice(0, scheme_end).to_lower()
+    if (scheme != "http" and scheme != "https") or not is_visible_ascii(url) or url.contains("\\"):
+        return Err(bad)
+    let tls = scheme == "https"
+    var rest = url.slice(scheme_end + 3, url.len())
+    rest = rest.slice(0, http.find_or(rest, "#", rest.len()))
+    let cut = math.min(http.find_or(rest, "/", rest.len()), http.find_or(rest, "?", rest.len()))
+    let authority = rest.slice(0, cut).to_lower()
+    var target = rest.slice(cut, rest.len())
+    if not target.starts_with("/"):
+        target = "/" + target
+    var host = authority
+    var port = "443" if tls else "80"
+    var after = ""
+    if authority.starts_with("["):
+        let close = http.find_or(authority, "]", 0)
+        host = authority.slice(1, math.max(close, 1))
+        after = authority.slice(math.min(close + 1, authority.len()), authority.len())
+        if close == 0 or (after != "" and not after.starts_with(":")):
+            return Err(bad)
+    else:
+        let colon = http.find_or(authority, ":", authority.len())
+        host = authority.slice(0, colon)
+        after = authority.slice(colon, authority.len())
+    if after.len() > 1:
+        port = after.slice(1, after.len())
+        if http.digits(port).unwrap_or(65536) > 65535:
+            return Err(bad)
+    if host == "" or authority.contains("@"):
+        return Err(bad)
+    let addr = f"[{host}]:{port}" if authority.starts_with("[") else f"{host}:{port}"
+    return Ok(Url(tls=tls, host=host, authority=authority, addr=addr, target=target))
+
+## @internal
+fn is_managed(name: str) -> bool:
+    let low = name.to_lower()
+    return low == "host" or low == "content-length" or low == "connection" or low == "transfer-encoding"
+
+## @internal
+fn write_request(r: Request, u: Url, connection: str) -> Result[list[u8], Error]:
+    if not http.is_token(r.method):
+        return Err(Invalid("phương thức không hợp lệ: " + r.method))
+    var head = f"{r.method} {u.target} HTTP/1.1\r\nHost: {u.authority}\r\nConnection: {connection}\r\n"
+    for (k, v) in r.headers:
+        if not http.is_token(k) or not http.is_field_value(v) or is_managed(k):
+            return Err(Invalid("header không hợp lệ: " + k))
+        head += f"{k}: {v}\r\n"
+    if wants_gzip(r):
+        head += "Accept-Encoding: gzip\r\n"
+    if r.body.len() > 0 or r.method == "POST" or r.method == "PUT" or r.method == "PATCH":
+        head += f"Content-Length: {r.body.len()}\r\n"
+    var out = bin.from_text(head + "\r\n")
+    out.extend(r.body)
+    return Ok(out)
+
+## @internal
+fn wants_gzip(r: Request) -> bool:
+    for (k, _) in r.headers:
+        let low = k.to_lower()
+        if low == "accept-encoding" or low == "range":
+            return false
+    return true
+
+## @internal
+fn opened(r: Request, res: http.Response) -> Result[http.Response, Error]:
+    if not wants_gzip(r) or res.body.is_empty() or http.lookup_or(res.headers, "content-encoding", "").to_lower() != "gzip":
+        return Ok(res)
+    match gzip.unpack(res.body, r.max_body):
+        Err(TooLarge) => return Err(TooLarge)
+        Err(Broken) => return Err(Protocol("nội dung nén gzip"))
+        Ok(body) =>
+            var headers: list[(str, str)] = []
+            for (k, v) in res.headers:
+                if k != "content-encoding" and k != "content-length":
+                    headers.push((k, v))
+            return Ok(http.Response(status=res.status, headers=headers, body=body, stream=None))
+
+## @internal
+fn left(at: int) -> int:
+    return math.max(at - time.now_ms(), 1)
+
+## @internal
+async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], at: int) -> Result[ws.Wire, Error]:
+    if not u.tls:
+        match await net.connect_timeout(u.addr, left(at)):
+            Ok(s) => return Ok(ws.Wire.Tcp(s))
+            Err(e) => return Err(Net(e))
+    let use_ca = 0 if ca_pem == "" else 1
+    var own = -1
+    match identity:
+        Some(cfg) => own = cfg.id
+        None => pass
+    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, own, net.deadline(left(at))):
+        Ok(s) => return Ok(ws.Wire.Tls(s))
+        Err(e) => return Err(Net(e))
+
+## @internal
+fn parse_status(s: str) -> Option[http.Response]:
+    let lines = s.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() < 2 or (first[0] != "HTTP/1.1" and first[0] != "HTTP/1.0") or first[1].len() != 3:
+        return None
+    var status = 0
+    match http.digits(first[1]):
+        Some(n) => status = n
+        None => return None
+    var headers: list[(str, str)] = []
+    for i in range(1, lines.len()):
+        let colon = http.find_or(lines[i], ":", 0)
+        let name = lines[i].slice(0, colon)
+        if not http.is_token(name):
+            return None
+        headers.push((name.to_lower(), lines[i].slice(colon + 1, lines[i].len()).trim()))
+    return Some(http.Response(status=status, headers=headers, body=[], stream=None))
+
+## Độ dài body: >= 0, -1 = chunked, -2 = tới khi server đóng, -3 = sai chuẩn.
+## @internal
+fn length_of(res: http.Response, method: str) -> int:
+    if method == "HEAD" or res.status == 204 or res.status == 304:
+        return 0
+    var length = -2
+    var chunked = false
+    for (k, v) in res.headers:
+        if k == "transfer-encoding":
+            if chunked or v.to_lower() != "chunked":
+                return -3
+            chunked = true
+        elif k == "content-length":
+            if v == "" or v.len() > 15:
+                return -3
+            var n = 0
+            for c in v.chars():
+                if c < '0' or c > '9':
+                    return -3
+                n = n * 10 + c.to_int() - 48
+            if length >= 0 and length != n:
+                return -3
+            length = n
+    return -1 if chunked else length
+
+## @internal
+async fn read_head(io: ws.Wire, at: int) -> Result[(http.Response, list[u8]), Error]:
+    var buf: list[u8] = []
+    var seen = 0
+    while true:
+        let end = http.find_head_end(buf, seen)
+        if end >= 0:
+            match bin.to_text(buf, 0, end):
+                None => return Err(Protocol("header không phải UTF-8"))
+                Some(s) =>
+                    match parse_status(s):
+                        None => return Err(Protocol("phần đầu không đọc được"))
+                        Some(p) =>
+                            buf = buf.slice(end + 4, buf.len())
+                            seen = 0
+                            if p.status < 100:
+                                return Err(Protocol(f"mã trạng thái {p.status}"))
+                            if p.status == 101 or p.status >= 200:
+                                return Ok((p, buf))
+            continue
+        if buf.len() > 65536:
+            return Err(Protocol("header quá dài"))
+        seen = buf.len()
+        match await io.read(16384, left(at)):
+            Err(e) => return Err(Net(e))
+            Ok(part) =>
+                if part.len() == 0:
+                    return Err(Net(net.Error.Closed))
+                buf.extend(part)
+    return Err(TooLarge)
+
+## @internal
+async fn receive(io: ws.Wire, r: Request, at: int) -> Result[http.Response, Error]:
+    let same = io
+    let (head, rest) = (await read_head(same, at))?
+    var res = head
+    var buf = rest
+    if res.status == 101:
+        return Err(Protocol(f"mã trạng thái {res.status}"))
+    let length = length_of(res, r.method)
+    if length == -3:
+        return Err(Protocol("độ dài nội dung"))
+    if length > r.max_body:
+        return Err(TooLarge)
+    var chunks = http.Chunks(pos=0, trailer=0, ending=false, body=[])
+    while true:
+        if length == -1:
+            let state = http.read_chunks(buf, chunks, r.max_body, 65536)
+            if state == 0:
+                res.body = chunks.body
+                return Ok(res)
+            if state == 413:
+                return Err(TooLarge)
+            if state != 1:
+                return Err(Protocol("nội dung chia khúc"))
+        elif length >= 0 and buf.len() >= length:
+            res.body = buf.slice(0, length)
+            return Ok(res)
+        elif buf.len() > r.max_body:
+            return Err(TooLarge)
+        match await io.read(65536, left(at)):
+            Err(e) => return Err(Net(e))
+            Ok(part) =>
+                if part.len() == 0:
+                    if length != -2:
+                        return Err(Net(net.Error.Closed))
+                    res.body = buf
+                    return Ok(res)
+                buf.extend(part)
+    return Err(TooLarge)
+
+## @internal
+fn exchange(r: Request, u: Url, at: int) -> task.Task[Result[http.Response, Error]]:
+    return converse(r, u, at)
+
+## @internal
+async fn converse(r: Request, u: Url, at: int) -> Result[http.Response, Error]:
+    match write_request(r, u, "close"):
+        Err(e) => return Err(e)
+        Ok(bytes) =>
+            match await open(u, r.ca_pem, r.identity, at):
+                Err(e) => return Err(e)
+                Ok(io) =>
+                    let sent = await io.write(bytes, left(at))
+                    let res = await receive(io, r, at)
+                    io.close()
+                    match (sent, res):
+                        (Err(e), Err(_)) => return Err(Net(e))
+                        _ => return res
+
+## @internal
+fn resolve(u: Url, location: str) -> str:
+    let scheme = "https" if u.tls else "http"
+    let path = u.target.slice(0, http.find_or(u.target, "?", u.target.len()))
+    let named = location.slice(0, http.find_or(location, "://", 0))
+    if named != "" and not ["/", "?", "#"].any(fn(c): named.contains(c)):
+        return location
+    if location.starts_with("//"):
+        return scheme + ":" + location
+    if location.starts_with("/"):
+        return f"{scheme}://{u.authority}{location}"
+    if location == "" or location.starts_with("?") or location.starts_with("#"):
+        return f"{scheme}://{u.authority}{path}{location}"
+    var dirs = path.split("/")
+    let file = dirs.pop()
+    let cut = http.find_or(location, "?", http.find_or(location, "#", location.len()))
+    for part in location.slice(0, cut).split("/"):
+        if dirs.len() > 0 and (dirs[dirs.len() - 1] == "." or dirs[dirs.len() - 1] == ".."):
+            let dots = dirs.pop()
+        if part == ".." and dirs.len() > 1:
+            let up = dirs.pop()
+        dirs.push(part)
+    if dirs[dirs.len() - 1] == "." or dirs[dirs.len() - 1] == "..":
+        dirs[dirs.len() - 1] = ""
+    return f"{scheme}://{u.authority}{dirs.join("/")}{location.slice(cut, location.len())}"
+
+## @internal
+fn follow(r: Request, u: Url, status: int, location: str) -> Result[Request, Error]:
+    var next = r
+    next.url = resolve(u, location)
+    let to = parse_url(next.url)?
+    if u.tls and not to.tls:
+        return Err(Invalid("từ chối chuyển hướng từ https sang http: " + next.url))
+    if to.addr != u.addr or to.tls != u.tls:
+        next.identity = None
+        next.headers = []
+        for (k, v) in r.headers:
+            let low = k.to_lower()
+            if low == "accept" or low == "user-agent":
+                next.headers.push((k, v))
+    if (status == 303 and r.method != "HEAD") or ((status == 301 or status == 302) and r.method == "POST"):
+        next.method = "GET"
+        next.body = []
+        var kept: list[(str, str)] = []
+        for (k, v) in next.headers:
+            if k.to_lower() != "content-type":
+                kept.push((k, v))
+        next.headers = kept
+    return Ok(next)
+
+## Gửi `r` và nhận trọn response.
+fn send(r: Request) -> task.Task[Result[http.Response, Error]]:
+    return run(r)
+
+## @internal
+async fn run(r: Request) -> Result[http.Response, Error]:
+    let at = time.now_ms() + math.max(r.timeout_ms, 1)
+    var cur = r
+    var hops = 0
+    while true:
+        match parse_url(cur.url):
+            Err(e) => return Err(e)
+            Ok(u) =>
+                match await exchange(cur, u, at):
+                    Err(e) => return Err(e)
+                    Ok(res) =>
+                        let s = res.status
+                        let moved = s == 301 or s == 302 or s == 303 or s == 307 or s == 308
+                        let location = http.lookup_or(res.headers, "location", "")
+                        if not moved or location == "" or r.max_redirects <= 0:
+                            return opened(cur, res)
+                        if hops >= r.max_redirects:
+                            return Err(TooManyRedirects)
+                        hops += 1
+                        match follow(cur, u, s, location):
+                            Err(e) => return Err(e)
+                            Ok(next) => cur = next
+    return Err(TooManyRedirects)
+
+## Mở WebSocket tới `r.url` (`ws://` hay `wss://`), chạy `run` với kết nối đó rồi đóng êm. Lỗi trước khi mở xong là `Err`, sau đó thì
+## `recv` trả `None`. `r` cho header, thời hạn bắt tay và CA; không theo chuyển hướng.
+##
+##     async fn talk(s: ws.Socket):
+##         s.send(ws.Message.Text("chào"))
+##         match await s.recv():
+##             Some(m) => print("có trả lời")
+##             None => print("đã đóng")
+##
+##     await fetch.websocket(fetch.request("GET", "wss://game.vn/ws"), ws.options(), fn(s): talk(s))
+fn websocket(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task[()]) -> task.Task[Result[(), Error]]:
+    return dial(r, opt, run)
+
+## @internal
+fn web_url(url: str) -> str:
+    match url.strip_prefix("wss://"):
+        Some(rest) => return "https://" + rest
+        None => pass
+    match url.strip_prefix("ws://"):
+        Some(rest) => return "http://" + rest
+        None => return ""
+
+## @internal
+fn accepted(res: http.Response, key: str, opt: ws.Options) -> Result[(str, bool), Error]:
+    if res.status != 101:
+        return Err(Protocol(f"không mở được WebSocket: mã trạng thái {res.status}"))
+    let protocol = http.lookup_or(res.headers, "sec-websocket-protocol", "")
+    let upgraded = http.has_token(res.headers, "upgrade", "websocket") and http.has_token(res.headers, "connection", "upgrade")
+    if not upgraded or http.lookup_or(res.headers, "sec-websocket-accept", "") != ws.accept_key(key):
+        return Err(Protocol("bắt tay WebSocket"))
+    let extensions = http.lookup_or(res.headers, "sec-websocket-extensions", "")
+    let compressed = opt.compress and ws.granted_deflate(extensions)
+    if (extensions != "" and not compressed) or (protocol != "" and not opt.protocols.contains(protocol)):
+        return Err(Protocol("server chọn phần mở rộng hoặc subprotocol không được xin"))
+    return Ok((protocol, compressed))
+
+## @internal
+async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task[()]) -> Result[(), Error]:
+    let at = time.now_ms() + math.max(r.timeout_ms, 1)
+    let key = ws.base64(random.secure_bytes(16))
+    var asked = r
+    asked.url = web_url(r.url)
+    if asked.url == "" or asked.method != "GET" or not asked.body.is_empty():
+        return Err(Invalid("WebSocket cần GET tới ws:// hoặc wss://, không có body: " + r.url))
+    asked.headers.extend([("Accept-Encoding", "identity"), ("Upgrade", "websocket"), ("Sec-WebSocket-Key", key), ("Sec-WebSocket-Version", "13")])
+    if not opt.protocols.is_empty():
+        asked.headers.push(("Sec-WebSocket-Protocol", opt.protocols.join(", ")))
+    if opt.compress:
+        asked.headers.push(("Sec-WebSocket-Extensions", "permessage-deflate; server_no_context_takeover; client_no_context_takeover"))
+    let u = parse_url(asked.url)?
+    let bytes = write_request(asked, u, "Upgrade")?
+    let ca = asked.ca_pem
+    let io = (await open(u, ca, asked.identity, at))?
+    match await start_shake(io, bytes, key, opt, at):
+        Err(e) =>
+            io.close()
+            return Err(e)
+        Ok((agreed, early)) =>
+            let s = ws.attach(io, opt, early, true, agreed.0, agreed.1)
+            let ending = s
+            await run(s)
+            await ws.finish(ending)
+            io.close()
+            return Ok(())
+
+## @internal
+fn start_shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> task.Task[Result[((str, bool), list[u8]), Error]]:
+    return shake(io, bytes, key, opt, at)
+
+## @internal
+async fn shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int) -> Result[((str, bool), list[u8]), Error]:
+    match await io.write(bytes, left(at)):
+        Err(e) => return Err(Net(e))
+        Ok(_) => pass
+    let (res, early) = (await read_head(io, at))?
+    let agreed = accepted(res, key, opt)?
+    return Ok((agreed, early))

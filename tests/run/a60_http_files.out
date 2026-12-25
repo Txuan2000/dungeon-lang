@@ -23,3 +23,20 @@ stat thư mục: lỗi
 /COM1 => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
 /./index.html => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
 public, max-age=60 HTTP/1.1 304 Not Modified -
+bytes=0-3 => HTTP/1.1 206 Partial Content bytes 0-3/14 4 4
+bytes=4- => HTTP/1.1 206 Partial Content bytes 4-13/14 10 10
+bytes=-5 => HTTP/1.1 206 Partial Content bytes 9-13/14 5 5
+bytes=-999 => HTTP/1.1 206 Partial Content bytes 0-13/14 14 14
+bytes=2-999 => HTTP/1.1 206 Partial Content bytes 2-13/14 12 12
+bytes=13- => HTTP/1.1 206 Partial Content bytes 13-13/14 1 1
+bytes=99-100 => HTTP/1.1 416 Range Not Satisfiable bytes */14 26 26
+bytes=-0 => HTTP/1.1 416 Range Not Satisfiable bytes */14 26 26
+bytes=5-2 => HTTP/1.1 200 OK - 14 14
+bytes=0-1,4-5 => HTTP/1.1 200 OK - 14 14
+bytes=x-1 => HTTP/1.1 200 OK - 14 14
+bytes= => HTTP/1.1 200 OK - 14 14
+dòng=0-1 => HTTP/1.1 200 OK - 14 14
+bytes=99999999999999999999- => HTTP/1.1 200 OK - 14 14
+HTTP/1.1 206 Partial Content 4
+HTTP/1.1 200 OK 14
+HTTP/1.1 304 Not Modified

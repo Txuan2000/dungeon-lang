@@ -10,7 +10,7 @@ found=0
 
 while IFS= read -r -d '' file; do
     case "$file" in
-        */tests/*|*/dng/src/toolchain.rs) continue ;;
+        */tests/*|*/dg/src/toolchain.rs) continue ;;
     esac
 
     while IFS=: read -r line text; do

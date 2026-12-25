@@ -1,0 +1,40 @@
+import std.fs
+import std.time
+
+fn say(name: str, r: Result[(), fs.Error]):
+    match r:
+        Ok(_) => print(name, "được")
+        Err(fs.Error.NotFound(p)) => print(name, "không thấy")
+        Err(fs.Error.Io(m)) => print(name, m)
+
+fn show(root: str, pattern: str):
+    match fs.glob(root + pattern):
+        Ok(ps) => print(pattern, "=>", ps.join(" ").replace(root, ""))
+        Err(_) => print(pattern, "lỗi")
+
+fn main():
+    let root = f"tmp_a64_fs_tree_{time.unix_ms()}"
+    if fs.exists(root):
+        print("thư mục test đã có sẵn")
+        return
+    for d in ["/a/b/c", "/a/.an", "/d [x]", "/rỗng"]:
+        say(d, fs.create_dir_all(root + d))
+    var raw: list[u8] = []
+    for i in range(256):
+        raw.push(i.to_u8())
+    for f in ["/1.dg", "/a/2.dg", "/a/b/3.dg", "/a/b/c/4.txt", "/a/.an/5.dg", "/a/.6.dg", "/d [x]/7.dg", "/a/é.dg"]:
+        say(f, fs.write_bytes(root + f, raw))
+    say("nối", fs.append_bytes(root + "/1.dg", [7, 8]))
+    match fs.read_bytes(root + "/1.dg"):
+        Ok(b) => print(b.len(), b[255], b[257])
+        Err(_) => print("lỗi")
+    match fs.walk(root):
+        Ok(ps) => print(ps.len(), ps.join(" ").replace(root, ""))
+        Err(_) => print("lỗi")
+    for p in ["/*.dg", "/**/*.dg", "/a/**", "/?/b/*", "/a/[!a-z2].dg", "/d [[]x]/*", "/a/.*", "/none/*", "/a/b", "/*/", "/a/**/c/4.txt"]:
+        show(root, p)
+    print(fs.is_link(root), fs.is_link(root + "/khong"))
+    say("file", fs.remove_all(root + "/1.dg"))
+    say("file lần hai", fs.remove_all(root + "/1.dg"))
+    say("cây", fs.remove_all(root + "/"))
+    print(fs.exists(root))

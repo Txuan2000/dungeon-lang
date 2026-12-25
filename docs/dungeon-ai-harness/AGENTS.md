@@ -1,7 +1,7 @@
-# Dungeon (dng) — hướng dẫn cho AI agent
+# Dungeon (dg) — hướng dẫn cho AI agent
 
 Bạn đang làm việc với **Dungeon**, một ngôn ngữ lập trình mới: viết gọn như Python,
-chạy nhanh như Rust, toolchain một binary như Go. Tên lệnh `dng`, file nguồn `.dng`.
+chạy nhanh như Rust, toolchain một binary như Go. Tên lệnh `dg`, file nguồn `.dg`.
 
 Dungeon KHÔNG phải Python và KHÔNG phải Rust. Mô hình của bạn chưa từng thấy ngôn ngữ
 này khi huấn luyện, nên mọi kiến thức về nó phải lấy từ các file trong thư mục này.
@@ -10,13 +10,13 @@ này khi huấn luyện, nên mọi kiến thức về nó phải lấy từ cá
 
 1. `spec/language-reference.md` — cú pháp và ngữ nghĩa (nguồn chân lý).
 2. `spec/anti-patterns.md` — thói quen Python/Rust bị cấm trong Dungeon.
-3. `examples/*.dng` — code mẫu chuẩn; bắt chước phong cách ở đây.
+3. `examples/*.dg` — code mẫu chuẩn; bắt chước phong cách ở đây.
 4. `spec/grammar.ebnf` — ngữ pháp khi cần độ chính xác.
 
 ## Quy tắc bắt buộc
 
 - Chỉ dùng cú pháp có trong `spec/`. Không tự bịa từ khóa, hàm stdlib hay thuộc tính.
-  Nếu cần thứ chưa có, viết `# TODO(dng-spec): <mô tả>` và nói rõ với người dùng.
+  Nếu cần thứ chưa có, viết `# TODO(dg-spec): <mô tả>` và nói rõ với người dùng.
 - Mục nào trong spec ghi **(đề xuất)** là chưa chốt: được dùng, nhưng nhắc người dùng.
 - Thụt lề 4 dấu cách, không dùng tab, không dùng `{}` cho khối lệnh, không `;`.
 - Khai báo hàm bằng `fn`, có kiểu cho mọi tham số; có `-> T` khi hàm trả về giá trị.
@@ -24,31 +24,31 @@ này khi huấn luyện, nên mọi kiến thức về nó phải lấy từ cá
   mặc định (mượn đọc), `inout` (mượn sửa), `owned` (nhận quyền sở hữu).
 - Không có `null`, exception, `try/except`: dùng `Option[T]`, `Result[T, E]`, toán tử `?`.
 - Code không an toàn chỉ nằm trong khối `unsafe:`; hàm nhập từ C mặc định là unsafe.
-- Code block trong câu trả lời dùng nhãn ```dng.
+- Code block trong câu trả lời dùng nhãn ```dg.
 
 ## Tự kiểm tra
 
 Sau khi viết code, ưu tiên kiểm tra bằng compiler thật:
 
 ```bash
-dng check path/to/file.dng
+dg check path/to/file.dg
 ```
 
-`dng check` là nguồn xác thực về kiểu, ownership và exhaustiveness. Sửa mọi dòng
-`lỗi:` trước khi trả kết quả. Nếu chưa có binary `dng`, dùng linter dự phòng:
+`dg check` là nguồn xác thực về kiểu, ownership và exhaustiveness. Sửa mọi dòng
+`lỗi:` trước khi trả kết quả. Nếu chưa có binary `dg`, dùng linter dự phòng:
 
 ```bash
-python3 tools/dng_lint.py path/to/file.dng
+python3 tools/dg_lint.py path/to/file.dg
 ```
 
-Linter chỉ bắt lỗi cú pháp phổ biến, không thay cho compiler. Dùng `dng run
-path/to/file.dng` để biên dịch và chạy chương trình.
+Linter chỉ bắt lỗi cú pháp phổ biến, không thay cho compiler. Dùng `dg run
+path/to/file.dg` để biên dịch và chạy chương trình.
 
 Lambda/closure và `thread` đã được hỗ trợ; closure không thoát và không được lưu lại.
 Các tính năng chưa hỗ trợ: `async`/`await`, `import rust`/`import py` (giai đoạn 6),
 `@export_python`, trait có tham số kiểu, và lưu closure.
 
-Khi viết code, thêm hàm `@test` và chạy `dng test`; chạy `dng fmt` trước khi hoàn tất.
+Khi viết code, thêm hàm `@test` và chạy `dg test`; chạy `dg fmt` trước khi hoàn tất.
 Chỉ chia sẻ dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.
 
 Với FFI C: gom mỗi lời gọi C vào một hàm `@safe` có khối `unsafe:` tối thiểu;

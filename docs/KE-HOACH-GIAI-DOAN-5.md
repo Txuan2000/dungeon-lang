@@ -7,7 +7,7 @@ toolchain, **chưa** phải bản người khác dùng được. Hai việc còn
 5.6 LSP nâng cao.
 
 Mốc chính thức của giai đoạn 5 trong đặc tả ("gọi một hàm Dungeon từ Python; có gợi ý code trong VS Code")
-**đã đạt** (`@export_python`, `dng lsp`). Các yêu cầu còn lại của giai đoạn: package manager (S12), `dng audit`
+**đã đạt** (`@export_python`, `dg lsp`). Các yêu cầu còn lại của giai đoạn: package manager (S12), `dg audit`
 (S13), `async`/`await` (F16). Kế hoạch dưới đây chèn thêm phần còn thiếu để vận hành được, chủ yếu là thư viện
 chuẩn, và xếp theo thứ tự: cái gì giúp viết được chương trình thật thì làm trước.
 
@@ -36,40 +36,40 @@ và `tests/run`. Chạy được qua backend C, Cranelift và JS (trừ phần O
 
 ## Bước 5.2 — Lỗi lúc chạy dễ hiểu (1 đợt nhỏ, làm cùng 5.1)
 
-- Panic in **vị trí nguồn** (`file.dng:12:5`) và chuỗi hàm Dungeon đang gọi (backtrace ngắn), cho cả C,
+- Panic in **vị trí nguồn** (`file.dg:12:5`) và chuỗi hàm Dungeon đang gọi (backtrace ngắn), cho cả C,
   Cranelift (có symbol và `.eh_frame` từ L1) và JS.
 - Thông báo lỗi std bằng tiếng Việt có gợi ý; mã thoát chuẩn hóa (`0` ok, `1` lỗi người dùng, `101` panic).
 - Mốc: mọi ca trong `tests/panic` in thêm vị trí đúng dòng.
 
 ## Bước 5.3 — Phát hành và tài liệu (1 đợt, phần lớn chờ quyết định của người dùng)
 
-- Phát hành npm `@dungeon2k/dng` đầu tiên (cần người dùng duyệt + giữ khóa ký); kiểm `dng self-update` với registry thật.
+- Phát hành npm `@dungeon2k/dng` đầu tiên (cần người dùng duyệt + giữ khóa ký); kiểm `dg self-update` với registry thật.
 - Bộ cài một file theo đặc tả ("tải một file về và đặt vào PATH"): script `install.ps1`/`install.sh` tải binary
   đã ký từ npm và kiểm chữ ký (không cần Node).
-- `dng doc`: sinh trang tham chiếu std từ comment `##` trong `std/*.dng`.
+- `dg doc`: sinh trang tham chiếu std từ comment `##` trong `std/*.dg`.
 - Hướng dẫn "Học Dungeon trong 30 phút" + 10 ví dụ có test.
-- Mốc: máy sạch cài được `dng` bằng một lệnh, chạy được ví dụ trong hướng dẫn.
+- Mốc: máy sạch cài được `dg` bằng một lệnh, chạy được ví dụ trong hướng dẫn.
 
 ## Bước 5.4 — Gói Dungeon (S12, S13; 3 đợt)
 
 Theo thứ tự, mỗi phần dùng được ngay:
 
-1. **Gói cục bộ:** `[deps] util = { path = "../util" }`. Gói là một thư mục có `dng.toml` + `src/`; dùng module
+1. **Gói cục bộ:** `[deps] util = { path = "../util" }`. Gói là một thư mục có `dg.toml` + `src/`; dùng module
    system đã có (`import util`, `import util.parse`).
-2. **Gói từ git/url:** như `[c-deps]`: https + SHA-256 trong `dng.lock`, phiên bản theo tag.
+2. **Gói từ git/url:** như `[c-deps]`: https + SHA-256 trong `dg.lock`, phiên bản theo tag.
 3. **Registry (đã chốt 04/12/2026):** chỉ mục tĩnh là **một repo GitHub** (file JSON phục vụ qua HTTPS, không
    server động). **Namespace = tên tài khoản/tổ chức GitHub**: `@ten-github/goi`; ai có tài khoản GitHub đều đăng
    được, chỉ dưới namespace của mình (hoặc tổ chức mình là thành viên). Đăng = PR vào repo chỉ mục do
-   `dng publish` tạo; lần đầu kèm `namespaces/<ten>.json` chứa khóa công khai Ed25519. GitHub Actions của repo
+   `dg publish` tạo; lần đầu kèm `namespaces/<ten>.json` chứa khóa công khai Ed25519. GitHub Actions của repo
    chỉ mục kiểm (tác giả PR sở hữu namespace qua API GitHub, chữ ký đúng khóa đã đăng ký, SHA-256 khớp, không
    sửa/xóa phiên bản đã có — chỉ yank) rồi tự merge. Đổi khóa: PR từ chính tài khoản, ký bằng khóa cũ. Tên dành
-   riêng `@std`, `@dng`, `@dungeon`. Người quản trị repo chỉ duyệt tay khi mất khóa, tranh chấp tên, hoặc yank
-   khẩn cấp gói độc hại (kèm cảnh báo `dng audit`). Giải phiên bản: semver, chọn bản tối thiểu thỏa mãn (MVS);
-   xung đột phiên bản → lỗi rõ. Cache `~/.dng/cache/pkg/<sha256>/`, không có thư mục gói trong project.
+   riêng `@std`, `@dg`, `@dungeon`. Người quản trị repo chỉ duyệt tay khi mất khóa, tranh chấp tên, hoặc yank
+   khẩn cấp gói độc hại (kèm cảnh báo `dg audit`). Giải phiên bản: semver, chọn bản tối thiểu thỏa mãn (MVS);
+   xung đột phiên bản → lỗi rõ. Cache `~/.dg/cache/pkg/<sha256>/`, không có thư mục gói trong project.
    **Người dùng cần:** tạo repo chỉ mục (vd. `<tài-khoản>/dungeon-registry`) và chọn người quản trị.
-4. **`dng audit`:** đối chiếu `dng.lock` với danh sách cảnh báo trong chỉ mục (định dạng OSV).
-5. **S6 hoàn chỉnh:** `dng build` in số khối `unsafe:` cho project và cho từng gói phụ thuộc; `--deny-unsafe` áp dụng cho cả gói.
-- Mốc 5.4: project dùng 2 gói (một cục bộ, một qua registry thử nghiệm), `dng audit` báo đúng một cảnh báo giả lập.
+4. **`dg audit`:** đối chiếu `dg.lock` với danh sách cảnh báo trong chỉ mục (định dạng OSV).
+5. **S6 hoàn chỉnh:** `dg build` in số khối `unsafe:` cho project và cho từng gói phụ thuộc; `--deny-unsafe` áp dụng cho cả gói.
+- Mốc 5.4: project dùng 2 gói (một cục bộ, một qua registry thử nghiệm), `dg audit` báo đúng một cảnh báo giả lập.
 
 ## Bước 5.5 — `async`/`await` (F16; 3–4 đợt)
 
@@ -84,7 +84,7 @@ Làm sau cùng vì lớn nhất và chỉ cần cho I/O nhiều kết nối/web.
 
 ## Bước 5.6 — LSP nâng cao (1 đợt, làm xen kẽ)
 
-Gợi ý member sau dấu `.`, rename, tìm tham chiếu, nhảy định nghĩa xuyên module/std, định dạng khi lưu (`dng fmt`),
+Gợi ý member sau dấu `.`, rename, tìm tham chiếu, nhảy định nghĩa xuyên module/std, định dạng khi lưu (`dg fmt`),
 code action cho lỗi hay gặp (thêm `@safe`, thêm `.to_i32()`), hiển thị kiểu suy luận (inlay hint).
 
 ## Thứ tự và ước lượng
@@ -110,7 +110,7 @@ bước 2, người khác cài và dùng được.
 | --- | --- | --- | --- |
 | 1 | 5.0 Trả nợ | backtrace tên hàm khi panic; trait có tham số kiểu (method mặc định, bound, `impl W[int]`); tham chiếu trong `ref struct` (trả về, `inout`); rò khi panic trong module Python + thử CPython 3.8–3.13; `fs.rename` nguyên tử trên Windows; lỗi `sort` không lộ `__list_sort`; **đưa cú pháp tự thêm vào đặc tả**; **`std.process`** | 2 đợt |
 | 2 | 5.6 LSP nâng cao | như trên | 1 đợt |
-| 3 | 5.4 Gói Dungeon + `dng audit` | như trên | 3 đợt |
+| 3 | 5.4 Gói Dungeon + `dg audit` | như trên | 3 đợt |
 | 4 | 5.5 `async`/`await` | như trên | 3–4 đợt |
 
 Quyết định của người dùng (05/12/2026):
@@ -129,7 +129,7 @@ Quyết định của người dùng (05/12/2026):
   - bộ test đối chiếu với các lớp lỗi mà borrow checker của Rust chặn;
   - ASan/UBSan cho panic, thread, FFI, closure và module Python; TSan cho thread;
   - fuzz phần sinh mã, so kết quả giữa các backend;
-  - audit `dng_rt.h`;
+  - audit `dg_rt.h`;
   - báo cáo "An toàn bộ nhớ: Dungeon so với Rust".
 - **Biên dịch ra mã máy như Rust (N1 trọn):** giữ ở **giai đoạn 6**, theo lộ trình 1a + 2 + 3:
   - bản release sinh LLVM IR rồi đưa cho LLVM của zig;
@@ -145,7 +145,7 @@ Phạm vi rút về bản tối thiểu dùng được (MVP). Phần bị cắt 
 | --- | --- | --- |
 | 5.0 | đợt hiện tại (backtrace, đặc tả, lỗi `sort`, `fs.rename`, tìm gốc project) + trait có tham số kiểu (method mặc định, bound, `impl W[int]`) + rò bộ nhớ khi panic trong module Python | mở rộng `ref struct`; thử CPython 3.8–3.13 → 5 muộn / sau GĐ5 |
 | 5.6 LSP | gợi ý member sau `.`, đổi tên, tìm tham chiếu, nhảy định nghĩa xuyên module/std | định dạng khi lưu, code action, inlay hint → GĐ6 |
-| 5.4 Gói | `[deps]` path + git (SHA-256 trong `dng.lock`), registry tối thiểu (chỉ mục tĩnh trên GitHub, tải + kiểm SHA-256, MVS), `dng audit` đối chiếu cảnh báo OSV | ký Ed25519 + Actions tự kiểm/tự merge PR, đếm `unsafe:` theo từng gói → GĐ6 |
+| 5.4 Gói | `[deps]` path + git (SHA-256 trong `dg.lock`), registry tối thiểu (chỉ mục tĩnh trên GitHub, tải + kiểm SHA-256, MVS), `dg audit` đối chiếu cảnh báo OSV | ký Ed25519 + Actions tự kiểm/tự merge PR, đếm `unsafe:` theo từng gói → GĐ6 |
 | 5.5 Async | `async`/`await` máy trạng thái, `task.group`, vòng lặp sự kiện dùng `poll`, timer, `std.net` TCP, `--target js` dịch sang Promise | epoll/kqueue/IOCP, DNS bất đồng bộ, hủy lan truyền đầy đủ → GĐ6 |
 
 Ước tính: khoảng 4–5 giờ.

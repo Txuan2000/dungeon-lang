@@ -1,16 +1,16 @@
 title: std.bin part 2 - read integers (Result) and a sequential Reader
 allowed:
-  crates/dng-front/std/bin.dng
+  crates/dg-front/std/bin.dg
 context:
-  crates/dng-front/std/bin.dng @ fn push_le + 12
-  crates/dng-front/std/net.dng @ ## Lỗi: kết nối bị từ chối + 8
-  crates/dng-front/std/net.dng @ impl Error: + 15
-  crates/dng-front/std/random.dng @ struct Rng: + 20
+  crates/dg-front/std/bin.dg @ fn push_le + 12
+  crates/dg-front/std/net.dg @ ## Lỗi: kết nối bị từ chối + 8
+  crates/dg-front/std/net.dg @ impl Error: + 15
+  crates/dg-front/std/random.dg @ struct Rng: + 20
 checks:
   build
   run_all b7
 ---
-Append to crates/dng-front/std/bin.dng (do not change the existing put_* functions). Every public item gets a `##`
+Append to crates/dg-front/std/bin.dg (do not change the existing put_* functions). Every public item gets a `##`
 Vietnamese doc line, helpers get `## @internal`.
 
 ```

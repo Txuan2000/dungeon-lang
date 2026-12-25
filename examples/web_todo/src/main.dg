@@ -1,0 +1,117 @@
+import api
+import db
+import std.fs
+import std.http
+import std.os
+import std.task
+
+fn setting(name: str, other: str) -> str:
+    match os.env(name):
+        Some(v) => return v
+        None => return other
+
+async fn main():
+    let addr = setting("TODO_ADDR", "127.0.0.1:8080")
+    let data = db.connect(setting("TODO_DB", "todo.db"), 4)
+    let mine = data
+    match await api.setup(mine):
+        Err(e) => print("không mở được dữ liệu:", e.text)
+        Ok(_) =>
+            print(f"mở http://{addr}")
+            let e = await http.serve(addr, api.build(data, setting("TODO_WEB", "web")))
+            print("dừng:", e.text())
+    await data.close()
+
+async fn send(app: http.App, method: str, target: str, body: str) -> str:
+    let r = await app.handle(http.request(method, target, [("Content-Type", "application/json")], body))
+    match r.text():
+        Some(t) => return f"{r.status} {t}"
+        None => return f"{r.status} ?"
+
+async fn fresh() -> http.App:
+    let data = db.connect(":memory:", 1)
+    let mine = data
+    match await api.setup(mine):
+        Err(e) => panic(e.text)
+        Ok(_) => return api.build(data, "web")
+
+@test
+async fn them_sua_xoa():
+    let app = await fresh()
+    let a = app
+    assert_eq(await send(a, "GET", "/api/todos", ""), "200 []")
+    let b = app
+    assert_eq(await send(b, "POST", "/api/todos", "{\"title\":\" Mua sữa ' ; DROP TABLE todo;-- \"}"), "201 {\"id\":1,\"title\":\"Mua sữa ' ; DROP TABLE todo;--\",\"done\":false}")
+    let c = app
+    assert_eq(await send(c, "PUT", "/api/todos/1", "{\"done\":true}"), "200 {\"id\":1,\"title\":\"Mua sữa ' ; DROP TABLE todo;--\",\"done\":true}")
+    let d = app
+    assert_eq(await send(d, "PUT", "/api/todos/1", "{\"title\":\"Trà\"}"), "200 {\"id\":1,\"title\":\"Trà\",\"done\":true}")
+    let e = app
+    assert_eq(await send(e, "DELETE", "/api/todos/1", ""), "204 ")
+    let f = app
+    assert_eq(await send(f, "DELETE", "/api/todos/1", ""), "404 {\"loi\":\"không có việc này\"}")
+
+@test
+async fn dau_vao_sai():
+    let app = await fresh()
+    for (method, target, body, status) in [
+        ("POST", "/api/todos", "{", "400"),
+        ("POST", "/api/todos", "{}", "422"),
+        ("POST", "/api/todos", "{\"title\":\"  \"}", "422"),
+        ("POST", "/api/todos", "{\"title\":5}", "422"),
+        ("PUT", "/api/todos/1", "{\"done\":1}", "422"),
+        ("PUT", "/api/todos/abc", "{\"done\":true}", "404"),
+        ("PATCH", "/api/todos", "", "405"),
+        ("GET", "/khong-co", "", "404"),
+        ("GET", "/../dg.toml", "", "404"),
+        ("GET", "/%2e%2e%2fdg.toml", "", "404"),
+    ]:
+        let mine = app
+        let m = method
+        let t = target
+        let b = body
+        assert_eq((await send(mine, m, t, b)).slice(0, 3), status)
+    let r = await app.handle(http.request("POST", "/api/todos", [("Content-Type", "text/plain")], "{\"title\":\"x\"}"))
+    assert_eq(r.status, 415)
+
+@test
+async fn loi_co_so_du_lieu():
+    for path in [":memory:", "khong/co/thu/muc.db"]:
+        let empty = db.connect(path, 1)
+        assert_eq(await send(api.build(empty, "web"), "GET", "/api/todos", ""), "500 {\"loi\":\"không đọc ghi được dữ liệu\"}")
+
+@test
+async fn nhieu_ket_noi():
+    let path = "test-pool.db"
+    for end in ["", "-wal", "-shm"]:
+        let gone = fs.remove(path + end)
+    let data = db.connect(path, 4)
+    let mine = data
+    match await api.setup(mine):
+        Err(e) => panic(e.text)
+        Ok(_) => pass
+    let app = api.build(data, "web")
+    var waiting: list[task.Task[str]] = []
+    for i in range(40):
+        let same = app
+        waiting.push(send(same, "POST", "/api/todos", f"{{\"title\":\"việc {i}\"}}"))
+    for w in waiting:
+        assert_eq((await w).slice(0, 3), "201")
+    match await data.query("SELECT count(*) FROM todo", []):
+        Ok(rows) => assert(rows[0][0] == db.Cell.Int(40))
+        Err(e) => panic(e.text)
+    await data.close()
+    for end in ["", "-wal", "-shm"]:
+        let gone = fs.remove(path + end)
+
+@test
+async fn mo_that_bai():
+    match db.open("khong/co/thu/muc.db"):
+        Ok(_) => assert(false, "phải lỗi")
+        Err(e) => assert_eq(e.code, 14)
+
+@test
+async fn trang_tinh():
+    let app = await fresh()
+    let r = await app.handle(http.request("GET", "/", [], ""))
+    assert_eq(r.status, 200)

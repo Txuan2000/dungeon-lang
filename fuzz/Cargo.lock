@@ -27,23 +27,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "dng-ast"
+name = "dg-ast"
 version = "0.1.0"
 
 [[package]]
-name = "dng-fuzz"
+name = "dg-fuzz"
 version = "0.0.0"
 dependencies = [
- "dng-ast",
- "dng-parse",
+ "dg-ast",
+ "dg-parse",
  "libfuzzer-sys",
 ]
 
 [[package]]
-name = "dng-parse"
+name = "dg-parse"
 version = "0.1.0"
 dependencies = [
- "dng-ast",
+ "dg-ast",
 ]
 
 [[package]]

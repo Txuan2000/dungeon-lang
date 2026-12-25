@@ -1,0 +1,5 @@
+# expect-error-line: 4
+# hint: mẫu trong `for` phải luôn khớp
+fn main():
+    for (a, Some(b)) in [(1, None), (2, Some("x"))]:
+        print(a, b)

@@ -1,0 +1,8 @@
+import std.fs
+import std.path
+
+fn main():
+    print(path.match_name("*a*b", "xaxxb"), path.match_name("*a*b", "xbxxa"), path.match_name("[]]", "]"), path.match_name("a[", "a["), path.match_name("", ""))
+    print(path.match_name("*", ".git"), path.match_name(".*", ".git"), path.match_name("[!a-c]?", "dé"), path.match_name("[!a-c]?", "bé"))
+    for p in ["", ".", "..", "/", "//", "C:\\", "C:/", "a/..", "a/.", "a\\..\\", "a", "a/b/", "C:\\x"]:
+        print(p, fs.can_remove_all(p))

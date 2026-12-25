@@ -1,9 +1,0 @@
-[package]
-name = "dng-llvm"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-dng-ir = { path = "../dng-ir" }
-dng-cgen = { path = "../dng-cgen" }
-dng-clif = { path = "../dng-clif" }

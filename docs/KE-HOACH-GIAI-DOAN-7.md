@@ -2,7 +2,7 @@
 
 Mục tiêu: dùng Dungeon để xây dựng và triển khai ứng dụng web phía server. Giai đoạn này tạo trải nghiệm web tổng quát; server game nhiều người chơi thuộc giai đoạn 8.
 
-**Trạng thái (24/12/2026): MVP xong, trừ pool bất đồng bộ.** `std.http` và `examples/web_todo`; thiết kế ở `DESIGN.md`, mục `std.http`.
+**Trạng thái (24/12/2026): MVP xong; pool bất đồng bộ (`std.pool`) thêm ngày 25/12/2026.** `std.http` và `examples/web_todo`; thiết kế ở `DESIGN.md`, mục `std.http`.
 Pool chưa làm vì executor chạy trên một thread và thread nền chỉ sống trong `thread.scope`, nên nhiều kết nối SQLite không cho
 thêm song song. Mỗi câu lệnh chạy đồng bộ trên một kết nối (WAL).
 
@@ -26,7 +26,7 @@ từ checkout sạch.
 
 ## Nền tảng sẵn có
 
-`std.async`, `std.net` TCP, `std.json`, `dng add sqlite`, backend JavaScript và `wasm32`. Trước khi chốt chia việc,
+`std.async`, `std.net` TCP, `std.json`, `dg add sqlite`, backend JavaScript và `wasm32`. Trước khi chốt chia việc,
 cần rà API hiện có để tái sử dụng HTTP/TLS, đóng gói ứng dụng và pool SQLite nếu đã có.
 
 ## Ngoài MVP

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs every tests/run program built for another CPU under qemu-user and compares stdout with its .out file
-# (R-07: CI used to run one program on linux-arm64 only). Usage: scripts/check_qemu.sh <target> [dng] [filter]
+# (R-07: CI used to run one program on linux-arm64 only). Usage: scripts/check_qemu.sh <target> [dg] [filter]
 #   target: linux-arm64 | linux-riscv64   (needs qemu-aarch64 / qemu-riscv64, or the -static variants)
 # Programs that need stdin, threads that outlive qemu's timeout, or a host-only feature are reported SKIPPED.
 set -u
 target="${1:?target, e.g. linux-arm64}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-dng="${2:-$root/target/debug/dng}"
+dg="${2:-$root/target/debug/dg}"
 filter="${3:-}"
 case "$target" in
     linux-arm64) q=qemu-aarch64 ;;
@@ -19,12 +19,12 @@ work="$(mktemp -d)"
 case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work" >&2; exit 1 ;; esac
 pass=0 fail=0 skip=0
 cd "$root" || exit 1
-for f in tests/run/*.dng; do
+for f in tests/run/*.dg; do
     [[ -z "$filter" || "$f" == *"$filter"* ]] || continue
-    exp="${f%.dng}.out"
+    exp="${f%.dg}.out"
     [ -f "$exp" ] || continue
-    if [ -f "${f%.dng}.in" ]; then echo "SKIPPED: $f (needs stdin)"; skip=$((skip + 1)); continue; fi
-    if ! "$dng" build --target "$target" "$f" -o "$work/p" >"$work/build.log" 2>&1; then
+    if [ -f "${f%.dg}.in" ]; then echo "SKIPPED: $f (needs stdin)"; skip=$((skip + 1)); continue; fi
+    if ! "$dg" build --target "$target" "$f" -o "$work/p" >"$work/build.log" 2>&1; then
         echo "SKIPPED: $f (does not build for $target: $(head -c 120 "$work/build.log" | tr '\n' ' '))"
         skip=$((skip + 1)); continue
     fi

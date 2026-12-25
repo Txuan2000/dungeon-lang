@@ -1,0 +1,7 @@
+stdin 0 len 300014 true
+stdin không đọc 0 - - true
+env 0 [một hai] [] true
+env sai lỗi khác: biến môi trường không hợp lệ
+cwd cũ 0 false
+cwd mới 0 true
+cwd mất lỗi khác: thư mục làm việc không tồn tại

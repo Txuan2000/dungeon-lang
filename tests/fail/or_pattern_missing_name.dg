@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: biến `n` không có trong mọi vế
+enum E:
+    A(int)
+    B
+
+fn main():
+    match A(1):
+        A(n) | B => print("x")

@@ -1,0 +1,54 @@
+import c "words.h" as c
+
+struct Counter:
+    raw: ptr[c.Words]
+
+@safe
+fn open() -> Counter:
+    unsafe:
+        let raw = c.words_new()
+        if raw.is_null():
+            panic("hết bộ nhớ")
+        return Counter(raw=raw)
+
+@safe
+fn text_checksum(s: str) -> int:
+    unsafe:
+        return c.checksum(s).to_int()
+
+impl Counter:
+    @safe
+    fn add(self, word: str) -> Result[(), str]:
+        unsafe:
+            let code = c.words_add(self.raw, word)
+            if code == 1:
+                return Err("từ rỗng")
+            if code != 0:
+                return Err("lỗi C++")
+            return Ok(())
+
+    @safe
+    fn count(self, word: str) -> int:
+        unsafe:
+            return c.words_count(self.raw, word).to_int()
+
+    @safe
+    fn joined(self) -> str:
+        unsafe:
+            return c.words_joined(self.raw).to_str()
+
+    @safe
+    fn close(owned self):
+        unsafe:
+            c.words_free(self.raw)
+
+fn main():
+    let w = open()
+    for word in ["táo", "cam", "táo", ""]:
+        match w.add(word):
+            Ok(_) => print("thêm", word)
+            Err(e) => print("bỏ qua:", e)
+    print(w.count("táo"), w.count("xoài"))
+    let s = w.joined()
+    print(s, text_checksum(s) > 0)
+    w.close()

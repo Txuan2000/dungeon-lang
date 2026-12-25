@@ -1,0 +1,65 @@
+name: fuzz-long
+
+on:
+  schedule:
+    - cron: "17 1 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parser:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [parse, parse_indent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
+      - run: cargo install cargo-fuzz --locked
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: fuzz/grown
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.target }}-
+      - name: Three hours, starting from what earlier runs found
+        working-directory: fuzz
+        run: |
+          mkdir -p grown
+          cargo +nightly fuzz run "${{ matrix.target }}" grown corpus/parse -- -max_total_time=10800
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: failure()
+        with:
+          name: crash-${{ matrix.target }}
+          path: fuzz/artifacts
+
+  stdlib:
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [bin_coll, json, parsers, str]
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - run: cargo build -p dg
+      - name: Three hours of random seeds with UBSan and the allocation check
+        run: FUZZ_SECONDS=10800 FUZZ_BATCHES=1000000 FUZZ_ITERS=500 bash scripts/fuzz_local.sh target/debug/dg "${{ matrix.driver }}"
+
+  game-server:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - run: cargo build -p dg
+      - name: 1000 bots for a minute, then a clean stop
+        run: bash scripts/check_game_server.sh target/debug/dg 1000 60 10

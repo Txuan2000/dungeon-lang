@@ -1,0 +1,11 @@
+[package]
+name = "dg-cgen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dg-ir = { path = "../dg-ir" }
+
+[dev-dependencies]
+dg-front = { path = "../dg-front" }
+dg-ast = { path = "../dg-ast" }

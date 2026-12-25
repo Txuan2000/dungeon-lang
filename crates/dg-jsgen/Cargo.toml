@@ -1,0 +1,11 @@
+[package]
+name = "dg-jsgen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dg-ir = { path = "../dg-ir" }
+
+[dev-dependencies]
+dg-ast = { path = "../dg-ast" }
+dg-front = { path = "../dg-front" }

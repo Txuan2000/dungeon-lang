@@ -1,7 +1,0 @@
-# import geometry nạp geometry.dng; dùng bằng tiền tố geometry.
-import geometry
-
-fn main():
-    let p = geometry.Point(x=3, y=-4)
-    print(p.manhattan())
-    print(geometry.origin().manhattan())

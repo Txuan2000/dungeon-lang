@@ -1,0 +1,135 @@
+import db
+import std.http
+import std.io
+import std.json
+
+async fn setup(d: db.Data) -> Result[bool, db.DbError]:
+    let steps = [
+        "PRAGMA journal_mode=WAL",
+        "PRAGMA synchronous=NORMAL",
+        "CREATE TABLE IF NOT EXISTS todo(id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
+    ]
+    for sql in steps:
+        match await d.query(sql, []):
+            Ok(_) => continue
+            Err(e) => return Err(e)
+    return Ok(true)
+
+fn fail(status: int, text: str) -> http.Response:
+    return http.json(status, json.obj([("loi", json.Value.Str(text))]))
+
+fn db_fail(e: db.DbError) -> http.Response:
+    io.eprint(f"SQLite lỗi {e.code}: {e.text}")
+    return fail(500, "không đọc ghi được dữ liệu")
+
+fn row_json(row: list[db.Cell]) -> json.Value:
+    match (row[0], row[1], row[2]):
+        (db.Cell.Int(id), db.Cell.Text(title), db.Cell.Int(done)) =>
+            return json.obj([("id", json.Value.Num(id.to_float())), ("title", json.Value.Str(title)), ("done", json.Value.Bool(done != 0))])
+        _ => return json.Value.Null
+
+fn todo_id(r: http.Request) -> int:
+    match r.param("id").parse_int():
+        Some(n) => return n
+        None => return -1
+
+fn title_of(v: json.Value) -> Option[str]:
+    match json.get(v, "title"):
+        None => return None
+        Some(t) =>
+            match json.as_str(t):
+                None => return Some("")
+                Some(s) => return Some(s.trim())
+
+fn title_problem(title: str) -> str:
+    if title == "":
+        return "tên việc không được để trống"
+    if title.chars().len() > 200:
+        return "tên việc dài quá 200 ký tự"
+    return ""
+
+fn one(result: Result[list[list[db.Cell]], db.DbError], status: int) -> http.Response:
+    match result:
+        Err(e) => return db_fail(e)
+        Ok(rows) =>
+            if rows.is_empty():
+                return fail(404, "không có việc này")
+            return http.json(status, row_json(rows[0]))
+
+async fn list_todos(d: db.Data) -> http.Response:
+    match await d.query("SELECT id, title, done FROM todo ORDER BY done, id DESC LIMIT 500", []):
+        Err(e) => return db_fail(e)
+        Ok(rows) =>
+            var out: list[json.Value] = []
+            for row in rows:
+                out.push(row_json(row))
+            return http.json(200, json.Value.Arr(out))
+
+async fn create(d: db.Data, r: http.Request) -> http.Response:
+    match r.json():
+        Err(e) => return fail(400, e)
+        Ok(v) =>
+            match title_of(v):
+                None => return fail(422, "thiếu title")
+                Some(title) =>
+                    let problem = title_problem(title)
+                    if problem != "":
+                        return fail(422, problem)
+                    return one(await d.query("INSERT INTO todo(title) VALUES (CAST(? AS TEXT)) RETURNING id, title, done", [db.Cell.Text(title)]), 201)
+
+async fn update(d: db.Data, r: http.Request) -> http.Response:
+    match r.json():
+        Err(e) => return fail(400, e)
+        Ok(v) =>
+            var title = db.Cell.Null
+            var done = db.Cell.Null
+            match title_of(v):
+                None => pass
+                Some(t) =>
+                    let problem = title_problem(t)
+                    if problem != "":
+                        return fail(422, problem)
+                    title = db.Cell.Text(t)
+            match json.get(v, "done"):
+                None => pass
+                Some(x) =>
+                    match json.as_bool(x):
+                        None => return fail(422, "done phải là true hoặc false")
+                        Some(b) => done = db.Cell.Int(1 if b else 0)
+            let sql = "UPDATE todo SET title = coalesce(CAST(? AS TEXT), title), done = coalesce(?, done) WHERE id = ? RETURNING id, title, done"
+            return one(await d.query(sql, [title, done, db.Cell.Int(todo_id(r))]), 200)
+
+async fn remove(d: db.Data, r: http.Request) -> http.Response:
+    match await d.query("DELETE FROM todo WHERE id = ? RETURNING id", [db.Cell.Int(todo_id(r))]):
+        Err(e) => return db_fail(e)
+        Ok(rows) => return fail(404, "không có việc này") if rows.is_empty() else http.empty(204)
+
+fn only_json(r: http.Request) -> http.Step:
+    if r.method != "POST" and r.method != "PUT":
+        return http.Step.Next
+    match r.header("Content-Type"):
+        Some(t) =>
+            if t.split(";")[0].trim().to_lower() == "application/json":
+                return http.Step.Next
+        None => pass
+    return http.Step.Reply(fail(415, "cần Content-Type: application/json"))
+
+fn log(r: http.Request, res: http.Response) -> http.Response:
+    print(r.method, r.path, res.status)
+    io.flush()
+    return res
+
+fn secure(res: http.Response) -> http.Response:
+    return res.with_header("Content-Security-Policy", "default-src 'self'").with_header("Referrer-Policy", "no-referrer")
+
+fn build(d: db.Data, web: str) -> http.App:
+    var app = http.app()
+    app.before(fn(r): only_json(r))
+    app.after(fn(r, res): log(r, res))
+    app.after(fn(r, res): secure(res))
+    app.on_async("GET", "/api/todos", fn(r): list_todos(d))
+    app.on_async("POST", "/api/todos", fn(r): create(d, r))
+    app.on_async("PUT", "/api/todos/:id", fn(r): update(d, r))
+    app.on_async("DELETE", "/api/todos/:id", fn(r): remove(d, r))
+    app.files("/", web, 0)
+    return app

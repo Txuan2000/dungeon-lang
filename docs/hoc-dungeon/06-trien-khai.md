@@ -3,9 +3,9 @@
 ## Test với `@test`
 
 Đánh dấu hàm không tham số, không trả giá trị bằng `@test`. Dùng `assert(cond)`, `assert(cond, msg)` và
-`assert_eq(a, b)`. `dng test file.dng [lọc]` chạy từng test trong một tiến trình riêng; `main` không bắt buộc.
+`assert_eq(a, b)`. `dg test file.dg [lọc]` chạy từng test trong một tiến trình riêng; `main` không bắt buộc.
 
-```dng
+```dg
 fn clamp_hp(hp: int, max: int) -> int:
     if hp > max:
         return max
@@ -27,7 +27,7 @@ fn keeps_normal():
 ```
 
 ```sh
-dng test examples/hoc/13_testing.dng
+dg test examples/hoc/13_testing.dg
 ```
 
 ```text
@@ -39,25 +39,25 @@ kết quả: 3 đạt, 0 lỗi
 
 ## Định dạng mã
 
-`dng fmt` áp dụng một kiểu định dạng duy nhất (không có tùy chọn để bàn cãi). `dng fmt --check` chỉ kiểm tra và
+`dg fmt` áp dụng một kiểu định dạng duy nhất (không có tùy chọn để bàn cãi). `dg fmt --check` chỉ kiểm tra và
 thoát với mã lỗi nếu có file cần định dạng; không tham số thì xử lý cả thư mục/project hiện tại.
 
 ```sh
-dng fmt examples/hoc/01_hello.dng
-dng fmt --check examples/hoc
+dg fmt examples/hoc/01_hello.dg
+dg fmt --check examples/hoc
 ```
 
-Mọi ví dụ trong hướng dẫn này đã được `dng fmt` định dạng.
+Mọi ví dụ trong hướng dẫn này đã được `dg fmt` định dạng.
 
 ## FFI với C
 
 `import c "x.h"` tự sinh binding từ header C (qua Zig). Mọi lời gọi hàm C phải nằm trong khối `unsafe:`. Hàm có
 `unsafe:` mà đã tự kiểm tra điều kiện an toàn thì khai báo `@safe` để phần còn lại của chương trình gọi bình
-thường; `dng build --deny-unsafe` từ chối mọi khối `unsafe:`. Số `int` của C là `i32` nên phải đổi bằng
+thường; `dg build --deny-unsafe` từ chối mọi khối `unsafe:`. Số `int` của C là `i32` nên phải đổi bằng
 `to_i32()` / `to_int()`. Con trỏ là `ptr[T]`: `read()`, `write()`, `cast[U]()` chỉ dùng trong `unsafe:`.
 Callback C nhận **tên** một hàm top-level đúng kiểu (không phải lambda).
 
-```dng
+```dg
 import c "stdlib.h"
 
 @safe
@@ -94,18 +94,18 @@ fn main():
 [1, 3, 5, 7, 9]
 ```
 
-`dng run` in thêm một dòng `unsafe: 3 khối trong ...` ra stderr. Thư viện C ngoài chuẩn khai báo trong
-`dng.toml` bằng `[c-deps.<tên>]` (xem `examples/raylib_game`, hoặc `dng add raylib`). Chương trình đầy đủ:
-[`14_ffi_c.dng`](../../examples/hoc/14_ffi_c.dng); cần Zig (do `dng` tự tải) để dịch header, nên chương trình này
+`dg run` in thêm một dòng `unsafe: 3 khối trong ...` ra stderr. Thư viện C ngoài chuẩn khai báo trong
+`dg.toml` bằng `[c-deps.<tên>]` (xem `examples/raylib_game`, hoặc `dg add raylib`). Chương trình đầy đủ:
+[`14_ffi_c.dg`](../../examples/hoc/14_ffi_c.dg); cần Zig (do `dg` tự tải) để dịch header, nên chương trình này
 không chạy trên đích `js`.
 
 ## Xuất hàm sang Python
 
-`@export_python` đánh dấu hàm để `dng build --python` đóng gói thành module CPython (`.pyd` trên Windows, `.so`
+`@export_python` đánh dấu hàm để `dg build --python` đóng gói thành module CPython (`.pyd` trên Windows, `.so`
 nơi khác). Tên module lấy từ tên file nguồn nên file phải đặt tên hợp lệ (chữ ASCII, số, `_`, không bắt đầu
 bằng số). Cần Python 3.10+ để import.
 
-```dng
+```dg
 @export_python
 fn fast_sum(xs: list[float]) -> float:
     var total = 0.0
@@ -124,10 +124,10 @@ fn fib(n: int) -> int:
     return a
 ```
 
-Lưu ví dụ đầy đủ ([`15_python.dng`](../../examples/hoc/15_python.dng)) thành `fast_sum.dng`, rồi:
+Lưu ví dụ đầy đủ ([`15_python.dg`](../../examples/hoc/15_python.dg)) thành `fast_sum.dg`, rồi:
 
 ```sh
-dng build --python fast_sum.dng -o fast_sum.pyd
+dg build --python fast_sum.dg -o fast_sum.pyd
 python -c "import fast_sum; print(fast_sum.fast_sum([1.5, 2.5, 3.0]), fast_sum.fib(50))"
 ```
 
@@ -138,26 +138,40 @@ python -c "import fast_sum; print(fast_sum.fast_sum([1.5, 2.5, 3.0]), fast_sum.f
 Kiểu hỗ trợ ở biên: `int`, `float`, `bool`, `str`, `list`, `dict`, tuple, `Option`, struct; lỗi và panic thành
 exception Python.
 
+## Gỡ lỗi bằng debugger
+
+`dg build -g` tạo bản có thông tin gỡ lỗi; trên Windows kèm file `.pdb` cạnh file `.exe`. Đặt breakpoint theo dòng
+của file `.dg`:
+
+```sh
+dg build -g examples/hoc/01_hello.dg -o hello
+gdb hello -ex 'break 01_hello.dg:2' -ex run
+```
+
+Debugger thấy tên do trình biên dịch sinh: biến `total` hiện là `l5_total` (số thứ tự khác nhau mỗi biến), hàm `area`
+là `dg_f18_area`, field của struct là `f0`, `f1`... theo thứ tự khai báo. Bản này chứa đường dẫn thư mục nguồn của bạn,
+đừng phát hành nó.
+
 ## Cross-compile
 
-`dng targets` liệt kê đích; `--target` chọn đích. Zig lo trình biên dịch và libc nên không cần cài toolchain
+`dg targets` liệt kê đích; `--target` chọn đích. Zig lo trình biên dịch và libc nên không cần cài toolchain
 nào khác.
 
 ```sh
-dng targets
-dng build --release --target linux-x64 examples/hoc/01_hello.dng -o hello-linux
-dng build --target windows-x64 examples/hoc/01_hello.dng -o hello.exe
-dng build --target wasm32 examples/hoc/01_hello.dng -o hello.wasm
+dg targets
+dg build --release --target linux-x64 examples/hoc/01_hello.dg -o hello-linux
+dg build --target windows-x64 examples/hoc/01_hello.dg -o hello.exe
+dg build --target wasm32 examples/hoc/01_hello.dg -o hello.wasm
 ```
 
 Các đích: `linux-x64`, `linux-arm64`, `linux-riscv64`, `linux-x64-gnu`, `linux-arm64-gnu`, `windows-x64`,
-`windows-arm64`, `macos-x64`, `macos-arm64`, `wasm32`, và `js` (sinh JavaScript, chạy bằng `node`: `dng run
---target js file.dng`). `dng run` chỉ chạy trên máy host (hoặc `js`); với đích khác hãy `build` rồi chạy file
+`windows-arm64`, `macos-x64`, `macos-arm64`, `wasm32`, và `js` (sinh JavaScript, chạy bằng `node`: `dg run
+--target js file.dg`). `dg run` chỉ chạy trên máy host (hoặc `js`); với đích khác hãy `build` rồi chạy file
 đó trên máy đích. Biên dịch có điều kiện theo đích dùng `when os == "windows":` (xem
-[`examples/10_when_target.dng`](../../examples/10_when_target.dng)).
+[`examples/10_when_target.dg`](../../examples/10_when_target.dg)).
 
 ---
 
-Hết 30 phút. Đi tiếp: `dng doc` cho tham chiếu std, [`DESIGN.md`](../../DESIGN.md) cho quyết định thiết kế,
+Hết 30 phút. Đi tiếp: `dg doc` cho tham chiếu std, [`DESIGN.md`](../../DESIGN.md) cho quyết định thiết kế,
 [`docs/dungeon-ai-harness/spec/language-reference.md`](../dungeon-ai-harness/spec/language-reference.md) cho
 đặc tả ngắn gọn toàn ngôn ngữ.

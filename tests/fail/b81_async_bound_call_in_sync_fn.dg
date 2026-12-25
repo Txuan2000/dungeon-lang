@@ -1,0 +1,11 @@
+# expect-error-line: 7
+# hint: không gọi `async fn get` ngoài `async fn` được
+trait Store:
+    async fn get(self) -> int
+
+fn start[S: Store](s: owned S) -> int:
+    let t = s.get()
+    return 1
+
+fn main():
+    print(1)

@@ -1,0 +1,14 @@
+# expect-error-line: 13
+# hint: tham chiếu chỉ sống ngắn hơn
+import std.task
+
+fn first(s: str) -> ref str:
+    return s
+
+async fn main():
+    let s = "a" + "b"
+    let r = first(s)
+    let f = async fn():
+        await task.sleep_ms(1)
+        print(r)
+    await f()

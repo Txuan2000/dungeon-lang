@@ -1,0 +1,184 @@
+import std.bin
+import std.http
+import std.net
+import std.task
+import std.time
+import std.ws
+
+async fn talk(s: ws.Socket, room: Rc[list[ws.Socket]], left: Rc[int]):
+    room.update(fn(all: inout list[ws.Socket]): all.push(s))
+    var open = true
+    while open:
+        match await s.recv():
+            None => open = false
+            Some(m) =>
+                match m:
+                    ws.Message.Text(t) =>
+                        if t.starts_with("mọi người "):
+                            for other in room.get():
+                                let sent = other.send(m)
+                        elif t == "đóng":
+                            s.close(3001, "tạm biệt")
+                        elif t == "lũ":
+                            var n = 0
+                            let big = "x".repeat(65536)
+                            while s.send(ws.Message.Text(big)):
+                                n += 1
+                            print("ngắt khách đọc chậm:", n > 3, s.is_open())
+                        else:
+                            let sent = s.send(ws.Message.Text("dội " + t))
+                    ws.Message.Binary(b) =>
+                        let sent = s.send(m)
+    left.set(left.get() + 1)
+
+fn handshake(path: str, extra: str) -> str:
+    return "GET " + path + " HTTP/1.1\r\nHost: game.vn\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" + extra + "\r\n"
+
+async fn read_head(s: net.Stream) -> str:
+    var got = ""
+    while not got.contains("\r\n\r\n"):
+        match await s.read_bytes(1):
+            Err(e) => return got + e.text()
+            Ok(b) =>
+                match bin.to_text(b, 0, b.len()):
+                    Some(t) => got += t
+                    None => return got
+    return got
+
+async fn exactly(s: net.Stream, n: int) -> list[u8]:
+    var got: list[u8] = []
+    while got.len() < n:
+        match await s.read_bytes(n - got.len()):
+            Err(_) => return got
+            Ok(b) =>
+                if b.is_empty():
+                    return got
+                got.extend(b)
+    return got
+
+async fn read_frame(s: net.Stream) -> str:
+    let same = s
+    let head = await exactly(same, 2)
+    if head.len() < 2:
+        return "hết"
+    var n = head[1].to_int()
+    if n == 126:
+        let more = s
+        let wide = await exactly(more, 2)
+        n = wide[0].to_int() * 256 + wide[1].to_int()
+    let rest = s
+    let body = await exactly(rest, n)
+    let op = head[0].to_int() & 15
+    if op == 8:
+        return f"đóng {body[0].to_int() * 256 + body[1].to_int()}"
+    match bin.to_text(body, 0, body.len()):
+        Some(t) => return f"{op}: {t}" if n < 60 else f"{op}: {n} byte"
+        None => return f"{op}: {body}"
+
+async fn put(s: net.Stream, op: int, payload: list[u8]):
+    var out: list[u8] = [(128 | op).to_u8()]
+    if payload.len() < 126:
+        out.push((128 | payload.len()).to_u8())
+    else:
+        out.push(254)
+        bin.put_u16_be(out, payload.len())
+    let key: list[u8] = [1, 2, 3, 4]
+    out.extend(key)
+    for i in range(payload.len()):
+        out.push(payload[i] ^ key[i & 3])
+    let n = await s.write_bytes(out)
+
+async fn dial(addr: str, path: str, extra: str) -> (Option[net.Stream], str):
+    match await net.connect(addr):
+        Err(e) => return (None, e.text())
+        Ok(s) =>
+            let n = await s.write(handshake(path, extra))
+            let same = s
+            let head = await read_head(same)
+            return (Some(s), head)
+
+async fn opened(addr: str) -> net.Stream:
+    let (s, head) = await dial(addr, "/phong/1", "")
+    match s:
+        Some(x) => return x
+        None => panic(head)
+
+async fn play(addr: str):
+    for (path, extra) in [("/phong/7", ""), ("/phong/7", "Origin: http://game.vn\r\n"), ("/phong/7", "Origin: http://xau.vn\r\n"), ("/khong", "")]:
+        let a = addr
+        let p = path
+        let e = extra
+        let (s, head) = await dial(a, p, e)
+        print(path, extra.trim(), "=>", head.split("\r\n")[0], head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
+        match s:
+            Some(x) => x.close()
+            None => pass
+    let a = addr
+    let one = await opened(a)
+    let b = addr
+    let two = await opened(b)
+    let c1 = one
+    await put(c1, 1, bin.from_text("xin chào"))
+    let c2 = one
+    print(await read_frame(c2))
+    let c3 = one
+    await put(c3, 9, [1, 2])
+    let c4 = one
+    print(await read_frame(c4))
+    let c5 = one
+    await put(c5, 2, bin.from_text("y".repeat(300)))
+    let c6 = one
+    print(await read_frame(c6))
+    let c7 = two
+    await put(c7, 1, bin.from_text("mọi người ơi"))
+    let c8 = one
+    let c9 = two
+    print(await read_frame(c8), "|", await read_frame(c9))
+    let d1 = one
+    await put(d1, 1, bin.from_text("đóng"))
+    let d2 = one
+    print(await read_frame(d2))
+    let d3 = one
+    await put(d3, 8, [11, 185])
+    let d4 = one
+    print(await read_frame(d4))
+    one.close()
+    let e1 = two
+    await put(e1, 3, [])
+    let e2 = two
+    print("mã lệnh sai:", await read_frame(e2))
+    two.close()
+    let f = addr
+    let slow = await opened(f)
+    let f1 = slow
+    await put(f1, 1, bin.from_text("lũ"))
+    await task.sleep_ms(200)
+    slow.close()
+
+async fn main():
+    let room: Rc[list[ws.Socket]] = rc([])
+    let left = rc(0)
+    var app = http.app()
+    app.ws("/phong/:so", ws.options(), fn(s, r): talk(s, room, left))
+    print("không qua mạng:", (await app.handle(http.request("GET", "/phong/1", [], ""))).status)
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            let running = server.run(app)
+            let a = addr
+            await play(a)
+            let b = addr
+            let last = await opened(b)
+            let start = time.now_ms()
+            let stopping = server.drain(8000)
+            let l1 = last
+            print("server dừng:", await read_frame(l1))
+            let l2 = last
+            await put(l2, 8, [3, 233])
+            await stopping
+            print("đợi khách trả lời rồi dừng ngay:", time.now_ms() - start < 3000)
+            last.close()
+            print((await running).text())
+            print("handler đã trả về:", left.get())
+    room.set([])

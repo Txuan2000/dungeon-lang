@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: mẫu trong `for` phải luôn khớp
+enum E:
+    Text(str)
+    Num(int)
+
+fn main():
+    for Text(s) in [Num(5)]:
+        print(s)

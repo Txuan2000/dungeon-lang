@@ -1,0 +1,14 @@
+# expect-error-line: 10
+# hint: phải là `async fn` như trong trait
+trait Store:
+    async fn get(self) -> int
+
+struct A:
+    n: int
+
+impl Store for A:
+    fn get(self) -> int:
+        return self.n
+
+fn main():
+    print(1)

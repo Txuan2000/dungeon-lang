@@ -1,0 +1,32 @@
+enum AppError:
+    Missing(str)
+    Bad(str)
+
+fn half(n: int) -> Option[int]:
+    if n % 2 == 0:
+        return Some(n / 2)
+    return None
+
+fn parse(s: str) -> Result[int, str]:
+    return s.parse_int().ok_or("không phải số: " + s)
+
+fn double(n: int) -> int:
+    return n * 2
+
+fn load(conf: dict[str, str], key: str) -> Result[int, AppError]:
+    let text = conf.get(key).ok_or(Missing(key))?
+    return Ok(parse(text).map_err(Bad)?)
+
+fn main():
+    let some = Some("giá trị")
+    let none: Option[str] = None
+    print(some.is_some(), none.is_some(), some.is_none(), none.is_none())
+    print(some.unwrap_or("-"), none.unwrap_or("-"), some.expect("phải có"))
+    print(["a", "b"].map(Some), some.map(fn(s): s.len()), none.map(fn(s): s.len()), Some(4).map(double))
+    print(Some(12).and_then(half).and_then(half), Some(6).and_then(half).and_then(half))
+    print(parse("5").is_ok(), parse("x").is_err(), parse("x").unwrap_or(7), parse("5").map(double), parse("x").ok())
+    let conf = {"a": "1", "b": "?"}
+    for k in ["a", "b", "c"]:
+        match load(conf, k):
+            Ok(n) => print(n)
+            Err(Missing(m) | Bad(m)) => print("lỗi", m)

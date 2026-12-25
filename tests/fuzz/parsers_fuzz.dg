@@ -1,0 +1,193 @@
+import std.bin
+import std.crypto
+import std.fetch
+import std.gzip
+import std.http
+import std.json
+import std.os
+import std.path
+import std.random
+import std.regex
+import std.toml
+import std.ws
+
+fn arg(i: int, default: int) -> int:
+    let a = os.args()
+    if i < a.len():
+        return a[i].parse_int().unwrap_or(default)
+    return default
+
+fn die(seed: int, msg: str):
+    print(f"FAIL {seed}: {msg}")
+    os.exit(1)
+
+fn pick(rng: inout random.Rng, xs: list[str]) -> str:
+    return xs[rng.next_int(0, xs.len() - 1)]
+
+fn mutate(rng: inout random.Rng, start: str) -> str:
+    let odd = ["é", "中", "😀", "İ", "K", "ß", "\0", "\r\n", "\r", "\n", "\t", " ", "\"", "'", "\\", "%", "%2", "%00", "%C3", "/", "..", "//", "?", "#", "&", "=", ":", ";", ",", "-", "+", ".", "@", "[", "]", "[[", "{", "}", "(", ")", "*", "|", "^", "$", "0", "1", "9", "99999999999999999999", "e", "x", "T", "Z", "_", "bytes=", "://", "HTTP/1.1"]
+    var cs = start.chars()
+    for _ in range(rng.next_int(0, 5)):
+        let at = rng.next_int(0, cs.len())
+        let what = rng.next_int(0, 4)
+        var out: list[char] = cs.slice(0, at)
+        let rest = cs.slice(at, cs.len())
+        if what <= 1:
+            out.extend(pick(rng, odd).chars())
+            out.extend(rest)
+        elif what == 2:
+            out.extend(rest.slice(if_less(rest.len(), rng.next_int(1, 4)), rest.len()))
+        elif what == 3:
+            let n = if_less(rest.len(), rng.next_int(1, 12))
+            for _ in range(rng.next_int(1, 40)):
+                out.extend(rest.slice(0, n))
+            out.extend(rest)
+        cs = out
+    var s = ""
+    for c in cs:
+        s += f"{c}"
+    return s
+
+fn any_of(rng: inout random.Rng, xs: list[str]) -> str:
+    let start = pick(rng, xs)
+    return mutate(rng, start)
+
+fn if_less(a: int, b: int) -> int:
+    return a if a < b else b
+
+fn scramble(rng: inout random.Rng, start: list[u8]) -> list[u8]:
+    var b = start
+    for _ in range(rng.next_int(0, 4)):
+        let what = rng.next_int(0, 3)
+        if b.is_empty() or what == 0:
+            b.push(rng.next_int(0, 255).to_u8())
+        elif what == 1:
+            b[rng.next_int(0, b.len() - 1)] = rng.next_int(0, 255).to_u8()
+        elif what == 2:
+            b = b.slice(0, rng.next_int(0, b.len()))
+        else:
+            let at = rng.next_int(0, b.len() - 1)
+            b[at] = b[at] ^ (1 << rng.next_int(0, 7)).to_u8()
+    return b
+
+fn web(rng: inout random.Rng) -> int:
+    var seen = 0
+    let url = any_of(rng, ["http://a.vn/x/y?z=1#t", "https://[::1]:8443/a/../b", "http://user@h:80", "HTTPS://A.B"])
+    let place = any_of(rng, ["/login?next=https://b.vn/", "../x?q#f", "//c.vn/p", "https://d.vn", "?a", "", "./../../z"])
+    match fetch.parse_url(url):
+        Err(_) => pass
+        Ok(u) => seen += fetch.resolve(u, place).len()
+    let head = mutate(rng, "HTTP/1.1 200 OK\r\nContent-Length: 12\r\nLocation: /a\r\nTransfer-Encoding: chunked")
+    match fetch.parse_status(head):
+        None => pass
+        Some(res) => seen += fetch.length_of(res, "GET")
+    match http.parse_head(mutate(rng, "GET /a%20b/c?x=1&y=%C3%A9 HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nRange: bytes=0-4\r\nCookie: a=b")):
+        Err(code) => seen += code
+        Ok(h) =>
+            seen += http.body_length(h)
+            match http.build_request(h, [], []):
+                None => pass
+                Some(r) =>
+                    let size = rng.next_int(0, 20)
+                    match http.asked_part(r, "\"t\"", size):
+                        Bytes(from, to) =>
+                            if from < 0 or to > size or from >= to:
+                                panic(f"range {from}..{to} of {size}")
+                        _ => pass
+                    seen += http.redirect_dir(r).status
+    var c = http.Chunks(pos=0, trailer=0, ending=false, body=[])
+    seen += http.read_chunks(scramble(rng, bin.from_text("5;a=b\r\nhello\r\n3\r\nabc\r\n0\r\nx: y\r\n\r\n")), c, 100, 60)
+    seen += len_of(ws.deflate_params(mutate(rng, "permessage-deflate; client_max_window_bits=15; server_no_context_takeover")))
+    if ws.is_allowed(ws.options(), mutate(rng, "https://a.vn"), "a.vn"):
+        seen += 1
+    return seen
+
+fn len_of(x: Option[list[(str, str)]]) -> int:
+    match x:
+        Some(v) => return v.len()
+        None => return 0
+
+fn frames(rng: inout random.Rng) -> int:
+    let masked = rng.next_int(0, 1) == 1
+    let key: list[u8] = [1, 2, 3, 4] if masked else []
+    var raw: list[u8] = []
+    for _ in range(rng.next_int(1, 4)):
+        let op = [0, 1, 2, 8, 9, 10, 65][rng.next_int(0, 6)]
+        ws.put_frame(raw, op, bin.from_text(mutate(rng, "xin chào")), key)
+    var v = ws.Inbound(data=scramble(rng, raw), pos=0, partial=[], text=false, open=false, masked=masked, deflate=true, packed=false)
+    for n in range(1000):
+        match ws.next_event(v, 200):
+            More => return n
+            Closed(_) => return n
+            Bad(_) => return n
+            _ => pass
+    panic("frames never end")
+
+fn documents(rng: inout random.Rng) -> int:
+    var seen = 0
+    let t = mutate(rng, "a = 1\nb.c = \"x\\u00e9\"\nd = [1, 2.5e3, 0xFF, 1979-05-27T07:32:00Z]\n[t]\nk = 'v'\n[[u]]\nz = { q = -1_000, w = inf }\ns = \"\"\"\nab\\\n c\"\"\"\ntime = 07:32:00.5\n")
+    match toml.parse(t):
+        Ok(v) => seen += 1
+        Err(e) => seen += toml.describe(e).len()
+    match toml.parse("k = " + any_of(rng, ["-1_0.5e+3", "0xdead", "1979-05-27", "inf", "1e5", "1979-05-27T07:32:00.25+07:00"])):
+        Ok(_) => seen += 1
+        Err(_) => pass
+    match json.parse(mutate(rng, "{\"a\": [1, -2.5e3, true, null, \"x\\u00e9\\ud83d\\ude00\"], \"b\": {\"c\": []}}")):
+        Err(e) => seen += json.describe(e).len()
+        Ok(v) =>
+            let text = json.to_str(v)
+            match json.parse(text):
+                Err(e) => panic("json text does not parse: " + text)
+                Ok(again) =>
+                    if json.to_str(again) != text:
+                        panic("json text changes: " + text)
+    return seen
+
+fn patterns(rng: inout random.Rng) -> int:
+    var seen = 0
+    let subject = mutate(rng, "Đơn hàng 12-34, a@b.vn; aaaa")
+    match regex.compile(any_of(rng, ["(\\w+)@([a-z.]+)", "^a*?(b|c){2,5}$", "[^0-9\\-é-ỹ]+", "(?i)x|(?P<n>\\d{1,3})"])):
+        Err(e) => seen += e.len()
+        Ok(re) =>
+            seen += re.find_all(subject).len()
+            seen += re.replace(subject, mutate(rng, "<$1\\n>")).len()
+            var glued = ""
+            for part in re.split(subject):
+                glued += part
+            if glued.len() > subject.len():
+                panic("split grew the text")
+    if path.match_name(mutate(rng, "*.d[gn]?"), subject):
+        seen += 1
+    seen += path.join(subject, mutate(rng, "../x.tar.gz")).len() + path.with_extension(subject, "é").len() + path.parent(subject).len() + path.file_name(subject).len()
+    return seen
+
+fn packed(rng: inout random.Rng) -> int:
+    let plain = bin.from_text(mutate(rng, "aaaaaaaaaabcabcabcabc xin chào xin chào"))
+    match gzip.unpack(gzip.pack(plain), 100000):
+        Ok(b) =>
+            if b != plain:
+                panic("gzip round trip")
+        Err(_) => panic("gzip round trip failed")
+    var seen = 0
+    match gzip.unpack(scramble(rng, gzip.pack(plain)), 5000):
+        Ok(b) => seen += b.len()
+        Err(_) => pass
+    match gzip.unpack_message(scramble(rng, gzip.pack_message(plain)), 5000):
+        Ok(b) => seen += b.len()
+        Err(_) => pass
+    let der: list[u8] = [0x30, 0x1e, 0x30, 0x1c, 0xa0, 3, 2, 1, 2, 2, 1, 5, 0x30, 0, 0x30, 0x10, 0x31, 0x0e, 0x30, 0x0c, 6, 3, 0x55, 4, 3, 0x0c, 5, 0x61, 0x62, 0x63, 0x64, 0x65]
+    return seen + crypto.certificate_names(scramble(rng, der)).len()
+
+fn main():
+    let seed0 = arg(0, 1)
+    let iters = arg(1, 300)
+    var seen = 0
+    for i in range(iters):
+        let seed = seed0 + i
+        if os.env("FUZZ_TRACE").is_some():
+            print(seed)
+        var rng = random.rng(seed)
+        seen += web(rng) + frames(rng) + documents(rng) + patterns(rng) + packed(rng)
+    print(f"ok {seed0}")
+    if seen < 0:
+        die(seed0, "impossible")

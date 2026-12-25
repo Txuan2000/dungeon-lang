@@ -1,0 +1,117 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+struct Run {
+    out: Vec<u8>,
+    err: String,
+    code: Option<i32>,
+}
+
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+pub fn zig_installed() -> bool {
+    #[allow(deprecated)]
+    let Some(home) = std::env::home_dir() else {
+        return false;
+    };
+    std::fs::read_dir(home.join(".dg").join("toolchain"))
+        .map(|d| {
+            d.flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
+        })
+        .unwrap_or(false)
+}
+
+pub fn programs() -> Vec<PathBuf> {
+    let mut v = vec![];
+    for d in ["tests/run", "tests/panic"] {
+        for e in std::fs::read_dir(root().join(d))
+            .expect("test dir")
+            .flatten()
+        {
+            if e.path().extension().is_some_and(|x| x == "dg") {
+                v.push(e.path());
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+fn dg_run(args: &[&str], file: &Path) -> Run {
+    let o = Command::new(env!("CARGO_BIN_EXE_dg"))
+        .current_dir(root())
+        .args(args)
+        .arg(file)
+        .output()
+        .expect("run dg");
+    Run {
+        out: o.stdout,
+        err: String::from_utf8_lossy(&o.stderr).into_owned(),
+        code: o.status.code(),
+    }
+}
+
+fn prepare_translate_c(args: &[&str]) {
+    for f in programs() {
+        if std::fs::read_to_string(&f)
+            .is_ok_and(|s| s.contains("import c") || s.contains("import std.fetch"))
+        {
+            let _ = dg_run(args, &f);
+        }
+    }
+}
+
+fn run_all_twice(reference: &[&str], tested: &[&str]) -> Vec<(PathBuf, Run, Run)> {
+    let queue = Mutex::new(programs().into_iter());
+    let done = Mutex::new(vec![]);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let Some(f) = queue.lock().unwrap().next() else {
+                    break;
+                };
+                let (a, b) = (dg_run(reference, &f), dg_run(tested, &f));
+                done.lock().unwrap().push((f, a, b));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by(|a, b| a.0.cmp(&b.0));
+    done
+}
+
+pub fn assert_same_output(reference: &[&str], tested: &[&str]) {
+    prepare_translate_c(reference);
+    let runs = run_all_twice(reference, tested);
+    assert!(!runs.is_empty(), "no programs in tests/run and tests/panic");
+    let diff: Vec<String> = runs
+        .iter()
+        .filter(|(_, a, b)| a.out != b.out || a.err != b.err || a.code != b.code)
+        .map(|(f, a, b)| {
+            format!(
+                "{}: exit {:?} vs {:?}\n--- {reference:?} stderr\n{}\n--- {tested:?} stderr\n{}",
+                f.display(),
+                a.code,
+                b.code,
+                a.err,
+                b.err
+            )
+        })
+        .collect();
+    assert!(
+        diff.is_empty(),
+        "{} of {} programs differ:\n{}",
+        diff.len(),
+        runs.len(),
+        diff.join("\n")
+    );
+    eprintln!(
+        "{tested:?} matches {reference:?} on {} programs",
+        runs.len()
+    );
+}

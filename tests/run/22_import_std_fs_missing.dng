@@ -1,6 +1,0 @@
-import std.fs
-
-fn main():
-    match fs.read_text("definitely-missing-dng-file.txt"):
-        Ok(text) => print(text)
-        Err(e) => print("missing")

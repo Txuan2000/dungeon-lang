@@ -1,0 +1,25 @@
+import std.bin
+import std.crypto
+
+fn main():
+    print(crypto.hex(crypto.sha256(bin.from_text(""))))
+    print(crypto.hex(crypto.sha256(bin.from_text("abc"))))
+    print(crypto.hex(crypto.hmac_sha256(bin.from_text("Jefe"), bin.from_text("what do ya want for nothing?"))))
+    var long_key: list[u8] = []
+    for _ in range(131):
+        long_key.push(0xAA)
+    print(crypto.hex(crypto.hmac_sha256(long_key, bin.from_text("Test Using Larger Than Block-Size Key - Hash Key First"))))
+
+    var data: list[u8] = []
+    for i in range(300):
+        data.push((i % 251).to_u8())
+    let whole = crypto.hex(crypto.sha256(data))
+    var same = 0
+    for cut in range(301):
+        var s = crypto.sha256_start()
+        s.update(data.slice(0, cut))
+        let early = s.finish()
+        s.update(data.slice(cut, 300))
+        if crypto.hex(s.finish()) == whole and crypto.hex(early) == crypto.hex(crypto.sha256(data.slice(0, cut))):
+            same += 1
+    print(whole, same)

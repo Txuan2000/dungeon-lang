@@ -1,0 +1,19 @@
+# Chạy bằng: dg test 13_testing.dg
+fn clamp_hp(hp: int, max: int) -> int:
+    if hp > max:
+        return max
+    if hp < 0:
+        return 0
+    return hp
+
+@test
+fn clamps_high():
+    assert_eq(clamp_hp(150, 100), 100)
+
+@test
+fn clamps_low():
+    assert(clamp_hp(-5, 100) == 0, "hp không được âm")
+
+@test
+fn keeps_normal():
+    assert_eq(clamp_hp(42, 100), 42)

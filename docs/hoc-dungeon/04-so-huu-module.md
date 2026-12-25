@@ -13,7 +13,7 @@ Không có GC và không có cú pháp lifetime. Quy ước ở tham số:
 Phía gọi không viết thêm ký hiệu. Gán tạo bản sao độc lập (ngữ nghĩa giá trị), và dùng biến sau khi đã move
 là lỗi biên dịch.
 
-```dng
+```dg
 struct Inventory:
     items: list[str]
 
@@ -46,17 +46,17 @@ fn main():
 ["kiếm", "khiên"]
 ```
 
-Nếu thêm `print(count(bag))` sau `consume(bag)`, `dng check` báo lỗi biên dịch vì `bag` đã bị move.
-Chương trình đầy đủ: [`08_ownership.dng`](../../examples/hoc/08_ownership.dng).
+Nếu thêm `print(count(bag))` sau `consume(bag)`, `dg check` báo lỗi biên dịch vì `bag` đã bị move.
+Chương trình đầy đủ: [`08_ownership.dg`](../../examples/hoc/08_ownership.dg).
 
 ## Module
 
-`import geometry` nạp `geometry.dng` nằm cạnh file chính (trong project: `src/geometry.dng`); `import game.world`
-nạp `game/world.dng`. Dùng tên qua tiền tố module. Thư viện chuẩn dùng `import std.fs`, `import std.json`...
+`import geometry` nạp `geometry.dg` nằm cạnh file chính (trong project: `src/geometry.dg`); `import game.world`
+nạp `game/world.dg`. Dùng tên qua tiền tố module. Thư viện chuẩn dùng `import std.fs`, `import std.json`...
 
-`geometry.dng`:
+`geometry.dg`:
 
-```dng
+```dg
 struct Point:
     x: int
     y: int
@@ -69,9 +69,9 @@ fn origin() -> Point:
     return Point(x=0, y=0)
 ```
 
-`main.dng`:
+`main.dg`:
 
-```dng
+```dg
 import geometry
 
 fn main():
@@ -82,7 +82,7 @@ fn main():
 
 ```sh
 cd examples/hoc/09_modules
-dng run main.dng
+dg run main.dg
 ```
 
 ```text

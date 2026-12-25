@@ -4,7 +4,7 @@
 
 `let` tạo biến bất biến, `var` tạo biến đổi được. Kiểu được suy luận; ghi kiểu khi muốn.
 
-```dng
+```dg
 fn main():
     let x = 10
     var count = 0
@@ -26,7 +26,7 @@ Phép chia `int` cắt phần thập phân. Đổi kiểu số phải viết ra 
 `to_u8()`...). Tràn số gây panic ở cả debug lẫn release; muốn quay vòng dùng `wrapping_add`, `wrapping_sub`,
 `wrapping_mul`.
 
-```dng
+```dg
     print(7 / 2, 7 % 2, 7.0 / 2.0)
     print(small.to_int() + 100)
     print(x.to_float() / 4.0)
@@ -41,13 +41,13 @@ Phép chia `int` cắt phần thập phân. Đổi kiểu số phải viết ra 
 -9223372036854775808
 ```
 
-Chương trình đầy đủ: [`02_variables.dng`](../../examples/hoc/02_variables.dng).
+Chương trình đầy đủ: [`02_variables.dg`](../../examples/hoc/02_variables.dg).
 
 ## Hàm
 
 Kiểu tham số bắt buộc; `-> T` bắt buộc khi hàm trả giá trị. Gọi hàm hoặc dựng struct có thể dùng tên tham số.
 
-```dng
+```dg
 fn add(a: int, b: int) -> int:
     return a + b
 
@@ -62,7 +62,7 @@ fn greet(name: str, greeting: str):
 
 `if / elif / else`, `while` và `for` theo kiểu Python; `for` duyệt `range(a, b)` hoặc một `list`.
 
-```dng
+```dg
 fn sign(n: int) -> str:
     if n < 0:
         return "âm"
@@ -93,7 +93,7 @@ Chào, Lan!
 3
 ```
 
-Chương trình đầy đủ: [`03_functions.dng`](../../examples/hoc/03_functions.dng).
+Chương trình đầy đủ: [`03_functions.dg`](../../examples/hoc/03_functions.dg).
 
 ## Định dạng chuỗi
 
@@ -101,7 +101,7 @@ F-string `f"{biểu_thức:spec}"` được kiểm tra lúc biên dịch. `spec`
 `[[fill]align][0][width][.precision][type]`: `<` trái, `>` phải, `^` giữa; `.2` hai chữ số thập phân; `x`, `X`, `b`
 cho số nguyên. Chuỗi `"""..."""` giữ nguyên xuống dòng.
 
-```dng
+```dg
 fn main():
     print(f"|{7:>5}|{7:<5}|{7:^5}|{7:*^9}|{-42:05}|")
     print(f"{3.14159:.2} {255:x} {255:X} {10:b}")
@@ -121,6 +121,6 @@ kiếm      30
 khiên      5
 ```
 
-Chương trình đầy đủ: [`16_formatting.dng`](../../examples/hoc/16_formatting.dng).
+Chương trình đầy đủ: [`16_formatting.dg`](../../examples/hoc/16_formatting.dg).
 
 Tiếp theo: [Chương 2. Kiểu dữ liệu](02-kieu-du-lieu.md).

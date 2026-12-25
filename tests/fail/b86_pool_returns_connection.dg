@@ -1,0 +1,10 @@
+# expect-error-line: 10
+# hint: chỉ chia sẻ dữ liệu thường giữa các thread
+import std.pool
+
+struct Conn:
+    raw: ptr[u8]
+
+async fn main():
+    let p = pool.open(1, fn(): Conn(raw=null_ptr()), fn(c): print("đóng"))
+    let stolen = await p.run(fn(c): c)

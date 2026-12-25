@@ -1,0 +1,272 @@
+import std.os
+import c "raylib.h" as rl
+
+struct Coin:
+    x: f32
+    y: f32
+    active: bool
+
+struct Monster:
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    speed: f32
+    direction: i32
+
+struct Game:
+    px: f32
+    py: f32
+    hp: i32
+    score: i32
+    hurt_timer: f32  # giây bất tử còn lại sau khi trúng đòn
+    coins: list[Coin]
+    monsters: list[Monster]
+    game_over: bool
+    won: bool
+    script: list[char]  # DG_DEMO_KEYS: một ký tự mỗi khung hình (L R U D, r = phím R, . = không bấm), dt cố định 1/60
+    frame: int
+
+@safe
+fn init_window(width: i32, height: i32, title: str):
+    unsafe:
+        rl.InitWindow(width, height, title)
+
+@safe
+fn set_target_fps(fps: i32):
+    unsafe:
+        rl.SetTargetFPS(fps)
+
+@safe
+fn window_should_close() -> bool:
+    unsafe:
+        return rl.WindowShouldClose()
+
+@safe
+fn begin_drawing():
+    unsafe:
+        rl.BeginDrawing()
+
+@safe
+fn end_drawing():
+    unsafe:
+        rl.EndDrawing()
+
+@safe
+fn clear(color: rl.Color):
+    unsafe:
+        rl.ClearBackground(color)
+
+@safe
+fn draw_rect(x: i32, y: i32, w: i32, h: i32, color: rl.Color):
+    unsafe:
+        rl.DrawRectangle(x, y, w, h, color)
+
+@safe
+fn draw_rect_rec(x: f32, y: f32, w: f32, h: f32, color: rl.Color):
+    unsafe:
+        rl.DrawRectangleRec(rl.Rectangle(x=x, y=y, width=w, height=h), color)
+
+@safe
+fn draw_circle(x: i32, y: i32, radius: f32, color: rl.Color):
+    unsafe:
+        rl.DrawCircle(x, y, radius, color)
+
+@safe
+fn draw_text(text: str, x: i32, y: i32, size: i32, color: rl.Color):
+    unsafe:
+        rl.DrawText(text, x, y, size, color)
+
+@safe
+fn key_down(key: i32) -> bool:
+    unsafe:
+        return rl.IsKeyDown(key)
+
+@safe
+fn key_pressed(key: i32) -> bool:
+    unsafe:
+        return rl.IsKeyPressed(key)
+
+@safe
+fn frame_time() -> f32:
+    unsafe:
+        return rl.GetFrameTime()
+
+@safe
+fn collision(a: rl.Rectangle, b: rl.Rectangle) -> bool:
+    unsafe:
+        return rl.CheckCollisionRecs(a, b)
+
+@safe
+fn close_window():
+    unsafe:
+        rl.CloseWindow()
+
+impl Coin:
+    fn rect(self) -> rl.Rectangle:
+        return rl.Rectangle(x=self.x - 8.0, y=self.y - 8.0, width=16.0, height=16.0)
+
+impl Monster:
+    fn rect(self) -> rl.Rectangle:
+        return rl.Rectangle(x=self.x, y=self.y, width=self.w, height=self.h)
+
+impl Game:
+    fn reset(inout self):
+        self.px = 390.0
+        self.py = 210.0
+        self.hp = 5
+        self.score = 0
+        self.hurt_timer = 0.0
+        self.game_over = false
+        self.won = false
+        self.coins = [
+            Coin(x=120.0, y=110.0, active=true),
+            Coin(x=320.0, y=330.0, active=true),
+            Coin(x=650.0, y=120.0, active=true),
+            Coin(x=720.0, y=350.0, active=true)
+        ]
+        self.monsters = [
+            Monster(x=180.0, y=100.0, w=34.0, h=34.0, speed=75.0, direction=1),
+            Monster(x=480.0, y=260.0, w=38.0, h=38.0, speed=95.0, direction=-1),
+            Monster(x=650.0, y=190.0, w=32.0, h=32.0, speed=65.0, direction=1)
+        ]
+    # phím đang giữ: bàn phím thật, hoặc kịch bản DG_DEMO_KEYS khi có
+    fn held(self, key: i32) -> bool:
+        if self.script.len() == 0:
+            return key_down(key)
+        if self.frame >= self.script.len():
+            return false
+        let c = self.script[self.frame]
+        if key == rl.KEY_LEFT:
+            return c == 'L'
+        if key == rl.KEY_RIGHT:
+            return c == 'R'
+        if key == rl.KEY_UP:
+            return c == 'U'
+        if key == rl.KEY_DOWN:
+            return c == 'D'
+        return false
+    fn restart_pressed(self) -> bool:
+        if self.script.len() == 0:
+            return key_pressed(rl.KEY_R)
+        if self.frame >= self.script.len():
+            return false
+        return self.script[self.frame] == 'r'
+    fn step_time(self) -> f32:
+        if self.script.len() == 0:
+            return frame_time()
+        return 1.0 / 60.0
+    fn player_rect(self) -> rl.Rectangle:
+        return rl.Rectangle(x=self.px, y=self.py, width=28.0, height=28.0)
+    fn update(inout self):
+        if self.game_over or self.won:
+            if self.restart_pressed():
+                self.reset()
+            self.frame += 1
+            return
+        let dt = self.step_time()
+        if self.hurt_timer > 0.0:
+            self.hurt_timer -= dt
+        if self.held(rl.KEY_LEFT):
+            self.px -= 180.0 * dt
+        if self.held(rl.KEY_RIGHT):
+            self.px += 180.0 * dt
+        if self.held(rl.KEY_UP):
+            self.py -= 180.0 * dt
+        if self.held(rl.KEY_DOWN):
+            self.py += 180.0 * dt
+        if self.px < 0.0:
+            self.px = 0.0
+        if self.px > 772.0:
+            self.px = 772.0
+        if self.py < 0.0:
+            self.py = 0.0
+        if self.py > 422.0:
+            self.py = 422.0
+        for i in range(self.monsters.len()):
+            var monster = self.monsters.at(i)
+            let next_x = monster.x + monster.speed * dt * monster.direction.to_f32()
+            if next_x < 35.0:
+                monster.direction = 1
+                monster.x = 35.0
+            elif next_x > 765.0 - monster.w:
+                monster.direction = -1
+                monster.x = 765.0 - monster.w
+            else:
+                monster.x = next_x
+            self.monsters[i] = monster
+            if self.hurt_timer <= 0.0 and collision(self.player_rect(), self.monsters.at(i).rect()):
+                self.hp -= 1
+                self.hurt_timer = 1.0
+        for i in range(self.coins.len()):
+            var coin = self.coins.at(i)
+            if coin.active and collision(self.player_rect(), coin.rect()):
+                coin.active = false
+                self.coins[i] = coin
+                self.score += 10
+        if self.hp <= 0:
+            self.hp = 0
+            self.game_over = true
+        if self.score == 10 * self.coins.len().to_i32():
+            self.won = true
+        self.frame += 1
+    fn draw(self):
+        begin_drawing()
+        clear(rl.RAYWHITE)
+        # Font mặc định của raylib chỉ có ASCII nên chữ trên màn hình viết không dấu.
+        if self.game_over or self.won:
+            draw_text("Thoat ham nguc", 260, 150, 36, rl.MAROON)
+            if self.won:
+                draw_text(f"Ban da thoat! Diem: {self.score}", 250, 210, 26, rl.DARKGREEN)
+            else:
+                draw_text("Game over", 330, 210, 30, rl.RED)
+            draw_text("Nhan R de choi lai", 290, 260, 24, rl.DARKGRAY)
+            end_drawing()
+            return
+        draw_rect(0, 0, 800, 450, rl.DARKGREEN)
+        for coin in self.coins:
+            if coin.active:
+                draw_circle(coin.x.to_i32(), coin.y.to_i32(), 8.0, rl.GOLD)
+        for monster in self.monsters:
+            draw_rect_rec(monster.x, monster.y, monster.w, monster.h, rl.RED)
+        # nhấp nháy khi đang bất tử
+        if self.hurt_timer <= 0.0 or (self.hurt_timer * 10.0).to_int() % 2 == 0:
+            draw_rect_rec(self.px, self.py, 28.0, 28.0, rl.BLACK)
+        draw_text(f"Diem: {self.score}", 20, 20, 24, rl.RAYWHITE)
+        draw_text(f"HP: {self.hp}", 20, 50, 24, rl.RAYWHITE)
+        end_drawing()
+
+# DG_DEMO_FRAMES=N: thoát sau N khung hình (dùng cho kiểm thử tự động); không đặt thì chơi bình thường.
+fn demo_frames() -> int:
+    match os.env("DG_DEMO_FRAMES"):
+        Some(v) =>
+            match v.parse_int():
+                Some(n) => return n
+                None => return -1
+        None => return -1
+
+# DG_DEMO_KEYS=LLUD..: kịch bản phím cho kiểm thử; game chạy hết kịch bản rồi in kết quả và thoát.
+fn demo_keys() -> list[char]:
+    match os.env("DG_DEMO_KEYS"):
+        Some(v) => return v.chars()
+        None => return []
+
+fn main():
+    init_window(800, 450, "Thoát hầm ngục")
+    var game = Game(px=390.0, py=210.0, hp=5, score=0, coins=[], monsters=[], game_over=false, hurt_timer=0.0, won=false, script=demo_keys(), frame=0)
+    game.reset()
+    if game.script.len() == 0:
+        set_target_fps(60)  # kịch bản phím chạy hết tốc độ (bước thời gian cố định)
+    var limit = demo_frames()
+    if game.script.len() > 0 and limit < 0:
+        limit = game.script.len()
+    var frames = 0
+    while not window_should_close():
+        game.update()
+        game.draw()
+        frames += 1
+        if limit >= 0 and frames >= limit:
+            break
+    if game.script.len() > 0:
+        print(f"score={game.score} hp={game.hp} px={game.px.to_i32()} py={game.py.to_i32()} over={game.game_over} won={game.won}")
+    close_window()

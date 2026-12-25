@@ -1,0 +1,8 @@
+[package]
+name = "dg-fmt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dg-ast = { path = "../dg-ast" }
+dg-parse = { path = "../dg-parse" }

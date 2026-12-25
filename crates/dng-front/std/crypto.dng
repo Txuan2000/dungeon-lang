@@ -1,5 +1,0 @@
-## Phép toán mật mã nhỏ; hiện chỉ có so sánh hằng thời gian.
-
-## So sánh hai chuỗi không thoát sớm (thời gian không phụ thuộc vị trí khác biệt); dùng cho bí mật.
-@extern("dng_crypto_constant_time_eq")
-fn constant_time_eq(a: str, b: str) -> bool   # no early exit; safe for comparing secrets

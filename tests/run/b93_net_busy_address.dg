@@ -1,0 +1,40 @@
+import std.net
+import std.task
+
+async fn send_many(u: net.Udp, to: str) -> int:
+    var good = 0
+    for i in range(50):
+        let addr = to
+        match await u.send_to(addr, [i.to_u8()]):
+            Ok(n) => good += n
+            Err(_) => pass
+    return good
+
+async fn main():
+    let l = net.listen("127.0.0.1:0").ok().expect("listen")
+    match net.listen(l.local_addr()):
+        Err(AddrInUse) => print("listen: in use")
+        Err(_) => print("listen: other")
+        Ok(_) => print("listen: twice")
+    let u = net.udp_bind("127.0.0.1:0").ok().expect("bind")
+    match net.udp_bind(u.local_addr()):
+        Err(AddrInUse) => print("udp: in use")
+        Err(_) => print("udp: other")
+        Ok(_) => print("udp: twice")
+    print(net.listen("8.8.8.8:0").is_err(), net.udp_bind("8.8.8.8:0").is_err())
+    let from = net.udp_bind("127.0.0.1:0").ok().expect("bind")
+    let left = from
+    let right = from
+    let a = send_many(left, u.local_addr())
+    let b = send_many(right, u.local_addr())
+    print(await a + await b)
+    var got = 0
+    while got < 100:
+        match await u.recv_from_timeout(10, 2000):
+            Ok(d) => got += d.data.len()
+            Err(_) => break
+    print("got", got)
+    print((await from.send_to("127.0.0.1:9", [])).is_ok())
+    from.close()
+    u.close()
+    l.close()

@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: tạo bản sao
+fn main():
+    let c = rc([1])
+    let v = [2]
+    let old = c.replace(v)
+    print(old, v)

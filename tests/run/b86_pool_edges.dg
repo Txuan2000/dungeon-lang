@@ -1,0 +1,51 @@
+import std.pool
+import std.task
+import std.thread
+import std.time
+
+struct Conn:
+    id: int
+    raw: ptr[u8]
+
+fn make() -> Conn:
+    return Conn(id=1, raw=null_ptr())
+
+fn slow(c: Conn) -> int:
+    time.sleep_ms(30)
+    return c.id
+
+async fn dropped():
+    let p = pool.open(2, fn(): make(), fn(c): print("đóng vì không còn ai giữ"))
+    print(await p.run(fn(c): c.id))
+
+async fn many_pools():
+    var all: list[pool.Pool[Conn]] = []
+    for _ in range(3):
+        all.push(pool.open(64, fn(): make(), fn(c): pass_by(c)))
+    var jobs: list[task.Task[int]] = []
+    let start = time.now_ms()
+    for p in all:
+        for _ in range(64):
+            jobs.push(p.run(fn(c): slow(c)))
+    var sum = 0
+    for j in jobs:
+        sum += await j
+    print(sum, time.now_ms() - start < 2800)
+    print(await task.blocking(fn(): "vẫn còn chỗ"))
+    for p in all:
+        await p.close()
+
+fn pass_by(c: Conn):
+    let id = c.id
+
+async fn main():
+    await many_pools()
+    await dropped()
+    time.sleep_ms(300)
+    let p = pool.open(1, fn(): make(), fn(c): print("đóng khi main xong"))
+    let left = p.run(fn(c): report(slow(c)))
+    print("main xong")
+
+fn report(n: int) -> int:
+    print("việc dở vẫn chạy hết", n)
+    return n

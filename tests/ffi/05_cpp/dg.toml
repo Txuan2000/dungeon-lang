@@ -1,0 +1,8 @@
+[package]
+name = "ffi_cpp"
+version = "0.1.0"
+
+[c-deps.words]
+path = "csrc"
+include = ["."]
+sources = ["words.cpp", "checksum.c"]

@@ -1,0 +1,4 @@
+# expect-panic: .dg:4:5
+fn main():
+    let x = 3
+    assert(x == 4, "sai")

@@ -1,0 +1,6 @@
+# expect-error-line: 6
+# hint: d[(a, b)]
+fn main():
+    let d = {"a": 1}
+    let a = "a"
+    print(d[a, a])

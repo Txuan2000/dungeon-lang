@@ -1,14 +1,14 @@
-# One-command installer of the `dng` Dungeon toolchain for Windows x64.
+# One-command installer of the `dg` Dungeon toolchain for Windows x64.
 #   irm https://raw.githubusercontent.com/<owner>/dungeon-lang/main/scripts/install.ps1 | iex
 # Downloads @dungeon2k/dng-win32-x64 from the npm registry, checks the registry's dist.integrity (sha512) and the
-# package's SHA256SUMS, installs dng.exe + dng.exe.sig into %LOCALAPPDATA%\dng\bin and tells you how to add it to
+# package's SHA256SUMS, installs dg.exe + dg.exe.sig into %LOCALAPPDATA%\dg\bin and tells you how to add it to
 # PATH (it never edits PATH, and never deletes directories).
-# Afterwards it runs `dng toolchain verify` on the installed binary and deletes that one binary (+ .sig) on failure.
+# Afterwards it runs `dg toolchain verify` on the installed binary and deletes that one binary (+ .sig) on failure.
 # That self-check only guards against corruption: it uses the binary's own embedded public key, so a forged binary
-# would pass it. The download is protected by TLS + the integrity check; `dng self-update` verifies Ed25519
+# would pass it. The download is protected by TLS + the integrity check; `dg self-update` verifies Ed25519
 # signatures properly (against the key embedded in the binary you already trust).
-# Environment (all optional): DNG_VERSION (default: latest), DNG_INSTALL_DIR (default: %LOCALAPPDATA%\dng\bin).
-# Test hook: DNG_REGISTRY (default https://registry.npmjs.org; any other value allows plain http).
+# Environment (all optional): DG_VERSION (default: latest), DG_INSTALL_DIR (default: %LOCALAPPDATA%\dg\bin).
+# Test hook: DG_REGISTRY (default https://registry.npmjs.org; any other value allows plain http).
 # The tar.gz is read in-process (.NET GZipStream + a minimal ustar reader), so no tar.exe is involved
 # (GNU tar from Git Bash would treat `C:` as a remote host; System32\tar.exe is fine but not needed).
 $ErrorActionPreference = 'Stop'
@@ -44,19 +44,19 @@ function Get-Hash([string]$algo, [byte[]]$bytes) {
     $h.ComputeHash($bytes)
 }
 
-$registry = if ($env:DNG_REGISTRY) { $env:DNG_REGISTRY } else { 'https://registry.npmjs.org' }
-$version = if ($env:DNG_VERSION) { $env:DNG_VERSION } else { 'latest' }
-$dir = if ($env:DNG_INSTALL_DIR) { $env:DNG_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'dng\bin' }
-if (-not [Environment]::Is64BitOperatingSystem) { Fail 'dng needs 64-bit Windows' }
+$registry = if ($env:DG_REGISTRY) { $env:DG_REGISTRY } else { 'https://registry.npmjs.org' }
+$version = if ($env:DG_VERSION) { $env:DG_VERSION } else { 'latest' }
+$dir = if ($env:DG_INSTALL_DIR) { $env:DG_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'dg\bin' }
+if (-not [Environment]::Is64BitOperatingSystem) { Fail 'dg needs 64-bit Windows' }
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-if ($arch -ne 'AMD64') { Fail "no prebuilt dng for $arch (supported: win32-x64)" }
+if ($arch -ne 'AMD64') { Fail "no prebuilt dg for $arch (supported: win32-x64)" }
 
 $url = "$registry/@dungeon2k/dng-win32-x64/$version"
 try { $meta = Invoke-RestMethod -UseBasicParsing -Uri $url } catch { Fail "registry lookup failed: $url ($($_.Exception.Message))" }
 $tarball = $meta.dist.tarball; $integrity = $meta.dist.integrity
 if (-not $tarball -or -not $integrity) { Fail 'registry answer has no dist.tarball / dist.integrity' }
 if ($integrity -notlike 'sha512-*') { Fail "unsupported integrity format: $integrity" }
-if (-not $env:DNG_REGISTRY -and $tarball -notlike 'https://*') { Fail "refusing non-https tarball URL: $tarball" }
+if (-not $env:DG_REGISTRY -and $tarball -notlike 'https://*') { Fail "refusing non-https tarball URL: $tarball" }
 
 Write-Host "downloading $tarball"
 try {
@@ -67,13 +67,13 @@ $actual = 'sha512-' + [Convert]::ToBase64String((Get-Hash 'SHA512' $tgz))
 if ($actual -ne $integrity) { Fail "integrity mismatch (registry says $integrity, got $actual); nothing installed" }
 
 $files = @{}
-foreach ($n in 'dng.exe', 'dng.exe.sig', 'SHA256SUMS') {
+foreach ($n in 'dg.exe', 'dg.exe.sig', 'SHA256SUMS') {
     $m = Get-TarMember $tgz $n
     if ($null -eq $m) { Fail "package has no $n" }
     $files[$n] = $m
 }
 $sums = [Text.Encoding]::ASCII.GetString($files['SHA256SUMS'])
-foreach ($n in 'dng.exe', 'dng.exe.sig') {
+foreach ($n in 'dg.exe', 'dg.exe.sig') {
     $want = $null
     foreach ($line in $sums -split "`n") {
         $f = $line.Trim() -split '\s+', 2
@@ -85,17 +85,17 @@ foreach ($n in 'dng.exe', 'dng.exe.sig') {
 
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 # verify under a temporary name first, so a failed check never touches an existing good install
-$new = Join-Path $dir "dng-new-$PID.exe"
-[IO.File]::WriteAllBytes($new, $files['dng.exe'])
-[IO.File]::WriteAllBytes("$new.sig", $files['dng.exe.sig'])
+$new = Join-Path $dir "dg-new-$PID.exe"
+[IO.File]::WriteAllBytes($new, $files['dg.exe'])
+[IO.File]::WriteAllBytes("$new.sig", $files['dg.exe.sig'])
 & $new toolchain verify $new | Out-Null
 if ($LASTEXITCODE -ne 0) {
     Remove-Item -LiteralPath $new, "$new.sig" -Force
-    Fail "the downloaded binary failed 'dng toolchain verify'; it was deleted, nothing installed"
+    Fail "the downloaded binary failed 'dg toolchain verify'; it was deleted, nothing installed"
 }
-Move-Item -LiteralPath "$new.sig" -Destination (Join-Path $dir 'dng.exe.sig') -Force
-Move-Item -LiteralPath $new -Destination (Join-Path $dir 'dng.exe') -Force
-Write-Host ("installed {0} ({1})" -f (Join-Path $dir 'dng.exe'), (& (Join-Path $dir 'dng.exe') --version))
+Move-Item -LiteralPath "$new.sig" -Destination (Join-Path $dir 'dg.exe.sig') -Force
+Move-Item -LiteralPath $new -Destination (Join-Path $dir 'dg.exe') -Force
+Write-Host ("installed {0} ({1})" -f (Join-Path $dir 'dg.exe'), (& (Join-Path $dir 'dg.exe') --version))
 if (($env:PATH -split ';') -notcontains $dir) {
     Write-Host 'add it to your PATH (this script does not edit it), e.g. for the current user:'
     Write-Host "  [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';$dir', 'User')"

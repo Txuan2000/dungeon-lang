@@ -1,7 +1,7 @@
 {
     "name": "dungeon-lang",
     "displayName": "Dungeon",
-    "description": "Language support for Dungeon (.dng) files.",
+    "description": "Language support for Dungeon (.dg) files.",
     "version": "0.2.0",
     "main": "./extension.js",
     "activationEvents": [
@@ -28,6 +28,7 @@
                     "dungeon"
                 ],
                 "extensions": [
+                    ".dg",
                     ".dng"
                 ],
                 "configuration": "./language-configuration.json"
@@ -53,7 +54,7 @@
             "properties": {
                 "dungeon.serverPath": {
                     "type": "string",
-                    "default": "dng",
+                    "default": "dg",
                     "description": "Đường dẫn đến tệp thực thi máy chủ ngôn ngữ Dungeon."
                 },
                 "dungeon.trace.server": {

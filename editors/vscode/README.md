@@ -1,15 +1,15 @@
 # Dungeon for Visual Studio Code
 
-This extension provides `.dng` language recognition, indentation rules, syntax
+This extension provides `.dg` language recognition, indentation rules, syntax
 highlighting, and language-server support for Dungeon.
 
 ## Language server
 
-The extension requires the `dng` language server binary. Build it from the
+The extension requires the `dg` language server binary. Build it from the
 repository with:
 
 ```sh
-cargo build --release -p dng
+cargo build --release -p dg
 ```
 
 Put the resulting binary on your `PATH`, or set the VS Code setting
@@ -39,6 +39,6 @@ code --install-extension dungeon-lang-0.2.0.vsix
 
 Reload VS Code after installing.
 
-The server also formats the whole document (`dng fmt` rules; format on save is on by default for
-`.dng`) and offers quick fixes: numeric conversion (`.to_i32()` ...), `@safe` / `unsafe:` and a
+The server also formats the whole document (`dg fmt` rules; format on save is on by default for
+`.dg`) and offers quick fixes: numeric conversion (`.to_i32()` ...), `@safe` / `unsafe:` and a
 missing `import std.x`.

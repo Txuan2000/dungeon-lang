@@ -1,7 +1,0 @@
-# expect-error-line: 6
-# hint: dùng hàm như giá trị chưa hỗ trợ
-import std.fs
-
-fn main():
-    let f = fs.exists_raw
-    print(f("x"))

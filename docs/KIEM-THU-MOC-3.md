@@ -1,8 +1,8 @@
 # Mốc 3 (FFI C): ma trận kiểm thử
 
 Mỗi yêu cầu của giai đoạn 3 (F6, F7, S7, S8, mốc game raylib) và test chứng minh nó. Cập nhật 23/12/2026.
-Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo test -p dng --test c_deps_cases --test milestones`
-(`DNG_TEST_GUI=1` để chạy game).
+Chạy: `bash tests/run_all.sh target/debug/dg tests/ffi`, `... c3_`, `cargo test -p dg --test c_deps_cases --test milestones`
+(`DG_TEST_GUI=1` để chạy game).
 
 ## F6 — `import c "x.h"`
 
@@ -17,13 +17,13 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 | Mảng cố định trong struct, union, hàm varargs | `tests/ffi/03_c_more` |
 | Handle mờ: `new` / dùng / `free` | `04_cases` (`handle`) |
 | Callback hàm thường; callback có `qsort` | `tests/run/55_c_qsort_callback`, `04_cases` (`callbacks`) |
-| Con trỏ hàm C làm giá trị `cfn(..)`: field struct, kết quả hàm, null, dựng từ tên hàm, gán lại field, đưa cho callback, gọi trong `unsafe:`; chạy giống nhau trên C, Cranelift, LLVM release | `04_cases` (`function_pointers`), `tests/run/97_cfn_values`, `dng-cbind::function_pointer_fields_and_results`, `dng-parse::cfn_types` |
+| Con trỏ hàm C làm giá trị `cfn(..)`: field struct, kết quả hàm, null, dựng từ tên hàm, gán lại field, đưa cho callback, gọi trong `unsafe:`; chạy giống nhau trên C, Cranelift, LLVM release | `04_cases` (`function_pointers`), `tests/run/97_cfn_values`, `dg-cbind::function_pointer_fields_and_results`, `dg-parse::cfn_types` |
 | `cfn`: gọi ngoài `unsafe:`, gán lambda, sai chữ ký đều bị từ chối | `tests/fail/c3_cfn_*` |
 | Hằng macro: số nguyên, âm, thực, chuỗi, ký tự | `04_cases` (`constants`) |
-| Macro là biểu thức số nguyên (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, ngoặc, ép kiểu, macro khác), cả biểu thức cùng một kiểu số nguyên; ngoài phạm vi kiểu, trộn kiểu hoặc ép sang kiểu không phải số nguyên thì bỏ qua, không panic | `dng-cbind::macro_expressions`, `small_snapshot`, `04_cases` |
+| Macro là biểu thức số nguyên (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, ngoặc, ép kiểu, macro khác), cả biểu thức cùng một kiểu số nguyên; ngoài phạm vi kiểu, trộn kiểu hoặc ép sang kiểu không phải số nguyên thì bỏ qua, không panic | `dg-cbind::macro_expressions`, `small_snapshot`, `04_cases` |
 | Hàm `static inline` trong header (gọi vào bản inline của header) | `small_snapshot`, `04_cases` (`dep_settings`) |
 | Enum `typedef` và có thẻ, giá trị tường minh (hằng là `i32`, tham số là `u32`: dùng `.to_u32()`) | `04_cases` (`enums`) |
-| Header của project (không qua `[c-deps]`) | `tests/fail/34_union_read_outside_unsafe` (cextra.h), `crates/dng/tests/lsp_c.rs` |
+| Header của project (không qua `[c-deps]`) | `tests/fail/34_union_read_outside_unsafe` (cextra.h), `crates/dg/tests/lsp_c.rs` |
 | Header thiếu: lỗi nói rõ tên header | `c_deps_cases::a_missing_header_is_an_error` |
 
 **Chưa nhập được từ header (giới hạn đã biết, kiểm bằng thử):**
@@ -39,16 +39,16 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 | Lỗi biên dịch C được báo, không nuốt | `c_deps_cases::a_c_compile_error_is_reported_not_swallowed` |
 | Thiếu file nguồn | `c_deps_cases::a_missing_source_file_is_an_error` |
 | Cross-compile: ELF arm64 / riscv64 / x64, PE x64 đúng loại máy | `c_deps_cases::cross_targets_get_the_right_machine_code` |
-| `url` + `sha256`: dùng cây đã niêm phong trong cache, ghi `dng.lock` | `c_deps_cases::url_dep_is_served_from_the_sealed_cache` |
+| `url` + `sha256`: dùng cây đã niêm phong trong cache, ghi `dg.lock` | `c_deps_cases::url_dep_is_served_from_the_sealed_cache` |
 | Băm lạ thì không dựng từ nguồn khác | `c_deps_cases::url_dep_with_an_unknown_hash_is_not_built_from_anything_else` |
-| Băm của `path` phủ mọi file; `dng.lock` đọc/ghi; TOFU | `cdeps.rs::path_dep_hash_covers_every_file`, `lock_roundtrip_and_expected`, `lock_sections_coexist` |
+| Băm của `path` phủ mọi file; `dg.lock` đọc/ghi; TOFU | `cdeps.rs::path_dep_hash_covers_every_file`, `lock_roundtrip_and_expected`, `lock_sections_coexist` |
 | `git` (URL tag của GitHub/GitLab/Codeberg/sr.ht), bản kê sai | `cdeps.rs::git_hosts`, `git_source`, `manifest_rejects` |
-| Script build, quyền, giới hạn | `crates/dng/tests/script.rs`, `script_run.rs`, `s11_limits.rs` |
+| Script build, quyền, giới hạn | `crates/dg/tests/script.rs`, `script_run.rs`, `s11_limits.rs` |
 | `[host-deps]` (X11/GL trên Linux) | `cdeps.rs::host_deps_*`, game raylib trên Linux |
 
 | Đường tải thật: băm sai thì dừng trước khi giải nén và không để lại gì; băm đúng thì giải nén một lần, lần sau lấy từ cache không gọi mạng; `https_only` từ chối URL http | `toolchain.rs::fetch_archive_checks_the_hash_before_extracting` (máy chủ HTTP cục bộ, `https_only = false` chỉ trong test) |
 
-**Chưa kiểm tự động:** TLS của lần tải (chứng chỉ máy chủ) và tải từ GitHub/sqlite.org thật; kiểm bằng tay với `dng add sqlite` và raylib.
+**Chưa kiểm tự động:** TLS của lần tải (chứng chỉ máy chủ) và tải từ GitHub/sqlite.org thật; kiểm bằng tay với `dg add sqlite` và raylib.
 
 ## S7, S8 — an toàn
 
@@ -63,7 +63,7 @@ Chạy: `bash tests/run_all.sh target/debug/dng tests/ffi`, `... c3_`, `cargo te
 
 ## Mốc — game raylib (`examples/raylib_game`)
 
-Build và chạy thật trên windows-x64 và linux-x64-gnu (`crates/dng/tests/milestones.rs`, chạy cần `DNG_TEST_GUI=1`). Kịch bản phím
-`DNG_DEMO_KEYS` (L R U D `.` và `r`) kiểm 15 trường hợp (mô hình luật chơi để tính kết quả mong đợi: `tests/support/raylib_game_model.py`): bốn bức tường, đứng yên, ăn xu, bị quái đánh, thua (hp = 0), phím sau khi
+Build và chạy thật trên windows-x64 và linux-x64-gnu (`crates/dg/tests/milestones.rs`, chạy cần `DG_TEST_GUI=1`). Kịch bản phím
+`DG_DEMO_KEYS` (L R U D `.` và `r`) kiểm 15 trường hợp (mô hình luật chơi để tính kết quả mong đợi: `tests/support/raylib_game_model.py`): bốn bức tường, đứng yên, ăn xu, bị quái đánh, thua (hp = 0), phím sau khi
 thua bị bỏ qua, `R` chơi lại, thắng (đủ 4 xu), phím sau khi thắng bị bỏ qua, `R` sau khi thắng, `R` khi đang chơi không có tác dụng.
 macOS: chưa có (cần SDK Cocoa).

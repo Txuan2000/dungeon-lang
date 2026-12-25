@@ -28,6 +28,6 @@ no args: []
 empty arg: [[]
 ]
 big: 0 200000 200000
-missing: NotFound(dng-no-such-program-for-tests)
+missing: NotFound(dg-no-such-program-for-tests)
 empty command: Other(: tên lệnh rỗng hoặc không hợp lệ)
 nul arg: Other, mentions NUL: true

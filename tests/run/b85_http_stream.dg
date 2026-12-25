@@ -1,0 +1,85 @@
+import std.bin
+import std.fetch
+import std.http
+import std.net
+import std.task
+
+async fn ask(addr: str, request: str) -> str:
+    match await net.connect(addr):
+        Err(e) => return e.text()
+        Ok(s) =>
+            let sent = await s.write(request)
+            var got = ""
+            while true:
+                match await s.read_bytes_timeout(4096, 2000):
+                    Err(e) => return got + "|" + e.text()
+                    Ok(b) =>
+                        if b.is_empty():
+                            s.close()
+                            return got + "|hết"
+                        match bin.to_text(b, 0, b.len()):
+                            Some(t) => got += t
+                            None => return "không phải chữ"
+
+fn show(name: str, reply: str):
+    print("==", name)
+    for line in reply.replace("\r", "").split("\n"):
+        if not line.starts_with("Date: "):
+            print(line)
+
+async fn main():
+    let kept: Rc[list[http.Writer]] = rc([])
+    var app = http.app()
+    app.after(http.gzip)
+    app.get("/dem", fn(r): http.stream(200, "text/event-stream", async fn(w):
+        kept.update(fn(all: inout list[http.Writer]): all.push(w))
+        for i in range(3):
+            await task.sleep_ms(1)
+            if not await w.write(f"data: {i}\n\n"):
+                return
+        let nothing = await w.write("")
+    ))
+    app.get("/bo", fn(r): http.stream(200, "text/plain", async fn(w):
+        let sent = await w.write("mới một nửa")
+        w.abort()
+        print("ghi sau khi bỏ:", await w.write("nữa"))
+    ))
+    app.get("/xau", fn(r): http.stream(200, "text/plain", async fn(w): print("không được chạy")).with_header("X", "a\r\nb"))
+    app.get("/lon", fn(r): http.stream(200, "application/octet-stream", async fn(w):
+        var part: list[u8] = []
+        for i in range(70000):
+            part.push((i % 253).to_u8())
+        for _ in range(20):
+            if not await w.write_bytes(part):
+                return
+    ))
+    app.get("/thuong", fn(r): http.text(200, "sau đó"))
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            let running = server.run(app)
+            let one = addr
+            show("nối tiếp trên một kết nối", await ask(one, "GET /dem HTTP/1.1\r\nHost: a\r\n\r\nGET /thuong HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
+            let two = addr
+            show("HTTP/1.0", await ask(two, "GET /dem HTTP/1.0\r\n\r\n"))
+            let three = addr
+            show("HEAD", await ask(three, "HEAD /dem HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
+            let four = addr
+            show("bỏ dở", await ask(four, "GET /bo HTTP/1.1\r\nHost: a\r\n\r\n"))
+            let five = addr
+            show("header xấu", await ask(five, "GET /xau HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
+            match await fetch.get(f"http://{addr}/lon"):
+                Err(e) => print(e.text())
+                Ok(res) =>
+                    var good = res.body.len() == 1400000
+                    for i in range(res.body.len()):
+                        good = good and res.body[i].to_int() == i % 70000 % 253
+                    print("lớn:", good)
+            match await fetch.get(f"http://{addr}/bo"):
+                Err(e) => print("khách thấy bị cắt:", e.text())
+                Ok(res) => print("lẽ ra phải lỗi", res.body.len())
+            for w in kept.get():
+                print("ghi muộn:", await w.write("lạc"))
+            server.close()
+            let stopped = await running

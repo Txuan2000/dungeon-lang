@@ -26,9 +26,9 @@ Phân biệt: **RAN** (đã chạy thật trong audit), **CROSS-BUILT** (cross-c
 
 ## 3. Mã đặc thù nền tảng (CODE_INSPECTED)
 
-- Rust: `#[cfg(windows)]`/`cfg(unix)` trong `cdeps.rs`, `pkg.rs`, `release.rs`, `toolchain.rs` (Job Object chỉ Windows; POSIX dùng nhóm tiến trình), `dng-link`, test `installers.rs`, `std_process.rs`, `script.rs`.
-- Runtime C `dng_rt.h`: nhánh `_WIN32` (IOCP + AFD poll, SChannel TLS, `SetThreadStackGuarantee`) và POSIX (`poll`, `sigaltstack`, `pthread_getattr_np`); không có `epoll`/`kqueue` (chỉ một bình luận nhắc epoll).
-- Đường dẫn: `dng` chuẩn hóa tương đối so với gốc project để build tái lập; test `debug_clif_reproducible_across_project_dirs` đạt trên Windows.
+- Rust: `#[cfg(windows)]`/`cfg(unix)` trong `cdeps.rs`, `pkg.rs`, `release.rs`, `toolchain.rs` (Job Object chỉ Windows; POSIX dùng nhóm tiến trình), `dg-link`, test `installers.rs`, `std_process.rs`, `script.rs`.
+- Runtime C `dg_rt.h`: nhánh `_WIN32` (IOCP + AFD poll, SChannel TLS, `SetThreadStackGuarantee`) và POSIX (`poll`, `sigaltstack`, `pthread_getattr_np`); không có `epoll`/`kqueue` (chỉ một bình luận nhắc epoll).
+- Đường dẫn: `dg` chuẩn hóa tương đối so với gốc project để build tái lập; test `debug_clif_reproducible_across_project_dirs` đạt trên Windows.
 - Sự khác biệt Windows/Linux đã gây lỗi thật: R-03 (giải `..` trong `#[path]`), R-02 (stack guard), R-05 (`poll` so với IOCP).
 
 ## 4. Khuyến nghị

@@ -1,5 +1,5 @@
 [package]
-name = "dng-fuzz"
+name = "dg-fuzz"
 publish = false
 edition = "2021"
 
@@ -8,8 +8,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-dng-parse = { path = "../crates/dng-parse" }
-dng-ast = { path = "../crates/dng-ast" }
+dg-parse = { path = "../crates/dg-parse" }
+dg-ast = { path = "../crates/dg-ast" }
 
 [[bin]]
 name = "parse"

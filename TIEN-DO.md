@@ -4,7 +4,7 @@ Cập nhật 23/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
 Đo lần cuối (23/12/2026, nhánh `feat/cfn-function-pointers`, `make verify` 15/15 stage PASS): Windows `cargo test --workspace --no-fail-fast` 503/503, `tests/run_all.sh` 571/571, clippy `-D warnings` và `fmt --check` sạch, `cargo audit` sạch (một ngoại lệ có lý do trong `.cargo/audit.toml`). Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 497/497, `run_all.sh` 457/457; ASan+UBSan+LSan 129/129, TSan 22/22 sạch; QEMU linux-arm64 và linux-riscv64 129/129 mỗi đích. `scripts/check_sanitize.sh` (UBSan trên Windows) không nằm trong `make verify`, lần chạy gần nhất 14/12: 177/177.
-`examples/raylib_game`: build và chạy thật trên windows-x64 và linux-x64-gnu, kiểm bằng test tự động (`crates/dng/tests/milestones.rs`, bỏ qua khi thiếu zig, cache raylib hoặc header X11). Việc chạy (120 khung hình thoát mã 0 và kịch bản phím `DNG_DEMO_KEYS`) chỉ kiểm khi bật `DNG_TEST_GUI=1` (mở cửa sổ; đạt 16/12/2026 trên Windows và WSL2). Người chơi vẫn nên thử bằng tay cảm giác chơi.
+`examples/raylib_game`: build và chạy thật trên windows-x64 và linux-x64-gnu, kiểm bằng test tự động (`crates/dg/tests/milestones.rs`, bỏ qua khi thiếu zig, cache raylib hoặc header X11). Việc chạy (120 khung hình thoát mã 0 và kịch bản phím `DG_DEMO_KEYS`) chỉ kiểm khi bật `DG_TEST_GUI=1` (mở cửa sổ; đạt 16/12/2026 trên Windows và WSL2). Người chơi vẫn nên thử bằng tay cảm giác chơi.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
 
@@ -14,12 +14,12 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5: đạt mục tiêu ngang Rust+kiểm-tràn (xem dòng N5 bên dưới) |
 | 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz lexer/parser, ASan/UBSan, TSan và test đột biến `std.json`/giải nén, chạy tại máy trên Windows và Linux) | — (CI GitHub chạy tự động lại từ 23/12/2026) |
-| 3 — FFI C | ✅ Xong (F6 `import c`, F7 `[c-deps]` + `dng.lock`, S7, S8). **Mốc "game nhỏ dùng raylib"**: `examples/raylib_game` build và chạy thật trên windows-x64 và linux-x64-gnu (X11; WSL2/WSLg), kịch bản phím `DNG_DEMO_KEYS` kiểm 15 trường hợp (tường, xu, quái, thua, chơi lại, thắng; opt-in `DNG_TEST_GUI=1`). Ma trận kiểm thử đầy đủ F6/F7/S7/S8: [docs/KIEM-THU-MOC-3.md](docs/KIEM-THU-MOC-3.md). `dng add raylib` sinh cả bảng Linux. Ví dụ `02_fizzbuzz` (mốc giai đoạn 1) so đầu ra trong `run_all.sh` | raylib macOS (cần SDK Cocoa, chưa thử được); `import c` chưa nhập macro thực/so sánh/`?:`; `cfn` (con trỏ hàm C) chưa có `null_cfn` và `==`; TLS của lần tải chưa có test (đường tải và so băm đã có) |
-| 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: chưa phát hành, stdlib còn tối thiểu. Hoàn thiện = std cốt lõi + phát hành `0.1.0-alpha` (bước 4.H trong kế hoạch). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dng` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
-| 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dng lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dng update`), S13 (`dng audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
-| 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dng add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dng-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP"; Rust/Python/C++ (F13, S9) |
-| 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29 trừ pool: `std.http`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói) | Pool cơ sở dữ liệu bất đồng bộ: lời gọi SQLite chạy ngay trên thread của executor (thread chỉ sống trong `thread.scope`, scope lại chặn executor); HTTP/2, nén, `Range`, trả dữ liệu theo dòng; dừng êm khi Ctrl+C (giai đoạn 8) |
-| 8 — Server game | Đang làm: xong F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
+| 3 — FFI C | ✅ Xong (F6 `import c`, F7 `[c-deps]` + `dg.lock`, S7, S8). **Mốc "game nhỏ dùng raylib"**: `examples/raylib_game` build và chạy thật trên windows-x64 và linux-x64-gnu (X11; WSL2/WSLg), kịch bản phím `DG_DEMO_KEYS` kiểm 15 trường hợp (tường, xu, quái, thua, chơi lại, thắng; opt-in `DG_TEST_GUI=1`). Ma trận kiểm thử đầy đủ F6/F7/S7/S8: [docs/KIEM-THU-MOC-3.md](docs/KIEM-THU-MOC-3.md). `dg add raylib` sinh cả bảng Linux. Ví dụ `02_fizzbuzz` (mốc giai đoạn 1) so đầu ra trong `run_all.sh` | raylib macOS (cần SDK Cocoa, chưa thử được); `import c` chưa nhập macro thực/so sánh/`?:`; `cfn` (con trỏ hàm C) chưa có `null_cfn` và `==`; TLS của lần tải chưa có test (đường tải và so băm đã có) |
+| 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: chưa phát hành, stdlib còn tối thiểu. Hoàn thiện = std cốt lõi + phát hành `0.1.0-alpha` (bước 4.H trong kế hoạch). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dg` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
+| 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dg lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dg update`), S13 (`dg audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
+| 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dg add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dg-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP" |
+| 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29: `std.http`, `std.pool`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói) | HTTP/2 |
+| 8 — Server game | ✅ Xong trừ F26 (executor đa luồng, dời có lý do trong kế hoạch): F27 (`std.http`, `std.ws`), F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; mẫu `examples/game_server` (1000 bot, 60 giây, windows-x64: nhịp trễ p99 5 ms, 4 MB bộ nhớ riêng); kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
 
 ## Đã làm được
 
@@ -31,18 +31,18 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **FFI C:** `import c "x.h"` qua `zig translate-c` (cả macro hằng), callback (`fn(...)` → tên hàm
   top-level), hàm varargs (`@c_varargs`), union (`@c_union`, đọc field trong `unsafe:`), mảng cố định
   `array[T, N]`, `p.cast[U]()`, `[c-deps]` (`url` / `git`+`tag`
-  GitHub / `path`) có SHA-256 trong `dng.lock`, `ptr[T]`, `unsafe:` + `@safe`.
+  GitHub / `path`) có SHA-256 trong `dg.lock`, `ptr[T]`, `unsafe:` + `@safe`.
 - **4.H (04/12/2026):** vị trí panic không còn tốn chi phí khi không panic (vị trí là hằng số truyền vào
   nhánh lỗi; fib 2,1× → 1,46× C); hướng dẫn "Học Dungeon trong 30 phút" (`docs/hoc-dungeon/`, 16 ví dụ
-  trong `examples/hoc/` đều nằm trong bộ test); `dng doc` sinh tài liệu Markdown cho std từ chú thích `##`.
+  trong `examples/hoc/` đều nằm trong bộ test); `dg doc` sinh tài liệu Markdown cho std từ chú thích `##`.
 - **05/12/2026:** build tái lập không phụ thuộc cách gõ đường dẫn (vị trí panic dùng đường dẫn tương đối so với
   gốc project hoặc thư mục file chính); `std.process` (`run`, `run_timeout`, không qua shell, từ chối `.bat`/`.cmd`
   trên Windows), `os.exe_path()`; script build có `build.run` khi được cấp `[permissions.x] run = [...]`.
 - **06–07/12/2026 (MVP giai đoạn 5):** backtrace hàm khi panic (debug); trait có tham số kiểu đủ (method mặc định,
   bound trên tham số trait, `impl Trait for W[int]`); panic trong module Python không rò (đã chứng minh 100 000 lần);
-  `fs.rename` nguyên tử trên Windows; tìm `dng.toml` ở thư mục cha; thông báo lỗi `sort`/`contains` rõ; cú pháp tự
-  thêm đã ghi vào đặc tả; LSP giai đoạn 5; gói Dungeon (`[deps]` path/git/registry, `dng.lock`, cache niêm phong,
-  `dng update`, `dng audit`, repo chỉ mục `Txuan2000/dungeon-registry`); `async`/`await` (máy trạng thái, executor một
+  `fs.rename` nguyên tử trên Windows; tìm `dg.toml` ở thư mục cha; thông báo lỗi `sort`/`contains` rõ; cú pháp tự
+  thêm đã ghi vào đặc tả; LSP giai đoạn 5; gói Dungeon (`[deps]` path/git/registry, `dg.lock`, cache niêm phong,
+  `dg update`, `dg audit`, repo chỉ mục `Txuan2000/dungeon-registry`); `async`/`await` (máy trạng thái, executor một
   thread, `task.group`, `task.sleep_ms`, Promise ở JS) và `std.net` (TCP, 1000 kết nối trên một thread);
   `run_all.sh` chạy song song.
 - **07/12/2026 (trả nợ async):** closure mượn qua `await` không còn treo (env dựng lại mỗi vòng poll); `task.group` hủy
@@ -51,20 +51,20 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **07/12/2026 (đánh giá an toàn bộ nhớ, phần Windows):** `docs/AN-TOAN-BO-NHO.md` so với Rust: 28 ca bị từ chối lúc
   biên dịch, 3 nhóm an toàn nhờ ngữ nghĩa giá trị, 7 ca panic lúc chạy; **6 lỗ hổng tìm được đã sửa hết** (`-> ref` cạnh
   `inout` cùng gốc, `task.Group` thoát phạm vi → lỗi biên dịch; biến bắt truyền vào chỗ sở hữu → clone; tràn ngăn xếp →
-  `panic` + exit 101, `dng run` không còn báo 0). `docs/AUDIT-RUNTIME.md`: audit `dng_rt.h`, đã sửa đọc tràn heap khi
+  `panic` + exit 101, `dg run` không còn báo 0). `docs/AUDIT-RUNTIME.md`: audit `dg_rt.h`, đã sửa đọc tràn heap khi
   chuỗi C có UTF-8 cụt và tràn int64 của deadline; `scripts/check_sanitize.sh` chạy UBSan trên Windows.
 - **07/12/2026 (thread + async):** `await rx.recv()` chờ kết quả do `std.thread` gửi; thread không bao giờ chạm trạng
   thái executor (hàng đợi đánh thức có khóa); gọi `async fn`/`task.sleep_ms` trong lambda thường bị chặn lúc biên dịch.
-- **07/12/2026 (MVP giai đoạn 6, windows-x64, kế hoạch `docs/KE-HOACH-GIAI-DOAN-6.md`):** crate `dng-llvm` sinh LLVM IR
+- **07/12/2026 (MVP giai đoạn 6, windows-x64, kế hoạch `docs/KE-HOACH-GIAI-DOAN-6.md`):** crate `dg-llvm` sinh LLVM IR
   từ IR Dungeon; `--release` mặc định đi LLVM (`zig cc -O3 -flto`), ngoài tập con thì lùi về C kèm ghi chú;
-  `--backend c|clif|llvm`. Linker PE/COFF tự viết (`dng_link::link_pe_x86_64`): build debug (Cranelift) link không cần
-  zig, 0 lần lùi trên mọi chương trình test không `import c`. `dng-opt`: gộp `contains` + truy cập cùng khóa dict, bỏ
+  `--backend c|clif|llvm`. Linker PE/COFF tự viết (`dg_link::link_pe_x86_64`): build debug (Cranelift) link không cần
+  zig, 0 lần lùi trên mọi chương trình test không `import c`. `dg-opt`: gộp `contains` + truy cập cùng khóa dict, bỏ
   kiểm biên/tràn khi chứng minh được trong vòng `range(len(xs))`. LSP format khi lưu + code action (`.to_T()`,
-  `unsafe:`/`@safe`, `import std.x`); `dng add @chủ/tên`. Bench (min-of-15, ms, LLVM / đường C): fib 434/437,
+  `unsafe:`/`@safe`, `import std.x`); `dg add @chủ/tên`. Bench (min-of-15, ms, LLVM / đường C): fib 434/437,
   dictcount 101/99, sieve 86/86, nbody 113/114, strbuild 54/55.
 - **07/12/2026 (trả nợ giai đoạn 6):** release windows-x64 link bằng linker PE riêng (helper gộp vào module LLVM của chương trình bằng `-mlink-builtin-bitcode`, một object native; zig chỉ còn biên dịch LLVM); linker PE có section GC (exe hello release ~13 KB, trước ~74 KB); dict lấy chỉ số từ bit cao của hash (dictcount 1,6× → 1,18× C viết tay). Bench release (`bench/run.sh`, best-of-15, Dungeon/C viết tay): dictcount 1,18×, fib 1,45×, nbody 1,00×, sieve 1,16×, strbuild 1,06×.
 - **14/12/2026:** email báo lỗi bảo mật đã điền vào `SECURITY.md` (S20); khóa ký phát hành đã được sao lưu ngoại tuyến.
-- **07–12/12/2026 (sau MVP giai đoạn 6):** `std.bin` ghi số nguyên `put_*` (u8…u64, i8…i64, LE/BE; việc p7 t01 do Qwen viết, đã review); biểu thức `if` (`let x = if c: a else: b`, kiểm kiểu và move giữa các nhánh; test `b73_pass_if_expr`, `fail/if_expr_*`); `std.json` thêm `get`/`at`/`as_str`/`as_num`/`as_bool`/`obj` (test 96); `io.flush()`; khóa cache helper C không còn chứa đường dẫn tuyệt đối của project (N3); thêm giai đoạn 7 Backend web vào lộ trình (F29), dời Server game sang giai đoạn 8; `other-request/` ghi góp ý từ dng-code.
+- **07–12/12/2026 (sau MVP giai đoạn 6):** `std.bin` ghi số nguyên `put_*` (u8…u64, i8…i64, LE/BE; việc p7 t01 do Qwen viết, đã review); biểu thức `if` (`let x = a if c else b`, kiểm kiểu và move giữa các nhánh; test `b73_pass_if_expr`, `fail/if_expr_*`); `std.json` thêm `get`/`at`/`as_str`/`as_num`/`as_bool`/`obj` (test 96); `io.flush()`; khóa cache helper C không còn chứa đường dẫn tuyệt đối của project (N3); thêm giai đoạn 7 Backend web vào lộ trình (F29), dời Server game sang giai đoạn 8; `other-request/` ghi góp ý từ dg-code.
 - **16/12/2026 (xử lý góp ý audit, `docs/audit/RISK_REGISTER.md`):** R-02 tràn ngăn xếp thread chính dưới musl lại là panic + exit 101; R-05 `std.net` Linux dùng epoll (2000 socket rảnh: 172 ms so với 1093 ms); R-12/R-13/R-15/R-16, R-09 (`cargo audit` trong CI, `serde_json` 1.0.157), tài liệu và CHANGELOG/CONTRIBUTING. R-07: cả `tests/run` (128 chương trình) đạt dưới QEMU linux-arm64 và linux-riscv64; R-10: TLS client POSIX glibc/macOS qua `dlopen` OpenSSL (test Linux x64 glibc đạt; musl tĩnh/wasm vẫn `Err`; macOS chưa thử); R-11: test đột biến `std.json` + giải nén, TSan 22 chương trình sạch, ASan+UBSan 128/128. Còn mở: R-04 (CI tự động, chủ dự án không tính là nợ giai đoạn), macOS/Windows arm64/WASI chạy thật, TLS server, fuzz chạy dài, tag phát hành. Method `str` mới `strip_prefix`, `strip_suffix`, `count` (test `std_str_strip_count`); kế hoạch liên thông Rust/C++/Python: [docs/KE-HOACH-LIEN-THONG-RUST-CPP.md](docs/KE-HOACH-LIEN-THONG-RUST-CPP.md) (F13, S9; chưa có code).
 - **23/12/2026 (PR #4, hoàn thiện mốc 3):** kiểu `cfn(A, B) -> R` (con trỏ hàm C làm giá trị, chỉ gọi trong `unsafe:`, không `Send`; panic trong callback được ném lại); `import c` nhập field/kết quả con trỏ hàm, hàm `static inline` và macro là biểu thức số nguyên (trộn nhiều kiểu số nguyên hoặc ép kiểu làm đổi giá trị thì bỏ qua, không gán giá trị sai); `make verify` (`scripts/verify_all.sh`) gom mọi kiểm tra và liệt kê phần chưa kiểm; `scripts/check_asan.sh`; sửa test linker bị bỏ qua âm thầm trên Linux.
 - **23/12/2026 (`Rc`/`Arc`):** ô chia sẻ tường minh trên cả C, Cranelift, LLVM và JS (xem `DESIGN.md`); khi thử phá đã tìm ra và chặn lỗ hổng có sẵn: closure mang `JoinHandle` ra khỏi `thread.scope`.
@@ -72,7 +72,8 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **24/12/2026 (dict):** khóa băm ngẫu nhiên theo tiến trình (chống HashDoS) và `remove` trung bình O(1), giữ thứ tự chèn; chuẩn bị cho giai đoạn 7.
 - **24/12/2026 (nợ mạng):** `std.net` có thời hạn cho từng thao tác, phân giải tên ở nền và thử mọi địa chỉ, `read_bytes`/`write_bytes`, UDP, TLS phía máy chủ (Schannel, OpenSSL, Node); ký tự UTF-8 đến lẻ từng byte không còn thành U+FFFD.
 - **24/12/2026 (giai đoạn 7):** `std.http` và `examples/web_todo`. Đo tại máy (Windows, 64 kết nối giữ, client Node một thread): khoảng 38 nghìn request/s, so với khoảng 20 nghìn của server `http` của Node cùng client; RAM 5,7 MB. Test: `a60_http_server` (44 request, gồm request sai cú pháp và request smuggling), `a60_http_files` (thoát thư mục), HTTPS trong `net_tls.rs`, `web_todo` trong `milestones.rs`.
-- **23/12/2026 (S19, fuzz tại máy):** fuzz đột biến lexer/parser/`dng fmt` và ba driver stdlib (`std.bin`/list/dict, `std.json`, `str`) trong `make verify`; tìm ra và sửa 4 lỗi `dng fmt`, trong đó có lỗi kéo dòng thụt lề sai (file vốn không hợp lệ) vào thân lambda.
+- **23/12/2026 (S19, fuzz tại máy):** fuzz đột biến lexer/parser/`dg fmt` và ba driver stdlib (`std.bin`/list/dict, `std.json`, `str`) trong `make verify`; tìm ra và sửa 4 lỗi `dg fmt`, trong đó có lỗi kéo dòng thụt lề sai (file vốn không hợp lệ) vào thân lambda.
+- **25/12/2026 (F13, S9):** `import py` (thư viện Python qua `[host-deps] python`, chỉ dữ liệu qua lại) và `import rust` (crate Rust qua `cargo = true`); C++ đã có qua `[c-deps]`.
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
   `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
@@ -88,65 +89,51 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | Tham chiếu trong `ref struct`: chỉ tạo bằng `let` bất biến từ lời gọi `-> ref`, field chỉ đọc, không trả về/không `inout` | Luật an toàn tối thiểu | 5 |
-| `to_upper`/`to_lower` chỉ Latin/Hy Lạp/Kirin 1-1 (`ß` giữ nguyên); chỉ có `xs.join(sep)` | — | 5 |
 
 **Thread / runtime**
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Module Python mới thử trên CPython 3.14, chưa thử bản 3.8–3.13 thật | Chỉ dùng API có trong stable ABI từ 3.2 | 5 |
 | `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
-| `std.process`: trên Windows tiến trình con thừa kế mọi handle thừa kế được (không chỉ hai đầu pipe); timeout chỉ kill tiến trình con, không kill cháu; `build.run` trong script: khi script quá giờ, tiến trình con có thể sống tiếp trên POSIX (Windows đã có Job Object); mã POSIX mới kiểm biên dịch chéo, chưa chạy trên Linux/macOS thật | Ghi `shortcut:` trong code | 5 |
-| Backtrace: chỉ bản debug; thread con chỉ in stack của nó; module Python và script build không có backtrace; callback do C gọi in `gọi từ` không vị trí; sau khi task tiếp tục từ `await` chỉ thấy hàm của task | Vòng 64 khung mỗi thread | 6 |
-| `std.fs`: `remove` chỉ file/thư mục rỗng; `std.fs` trả `Result[bool, …]` vì chưa có Result rỗng | — | 5 |
-| Chưa chạy chương trình stdin/args/fs trên runtime wasi thật | Chỉ kiểm build | 6 |
-| Raylib macOS chưa có bảng (cần Cocoa và SDK macOS, không thử được; zig không kèm header Cocoa) | Linux đã build và chạy thật qua `linux-x64-gnu` + `[host-deps]`, `dng add raylib` có bảng Linux | 6 |
-| Script build: không giới hạn bộ nhớ trên macOS | Thời gian có giới hạn | 6 |
+| Backtrace: chỉ bản debug (module Python đưa cả backtrace vào thông điệp của exception) | Vòng 64 khung mỗi thread | 6 |
 
 **Giai đoạn 5 — nợ từ MVP (cắt theo quyết định 06/12/2026)**
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Async | Chưa dùng chung `std.thread` với async; chưa có trait async, closure async chỉ ở dạng `fn(..) -> task.Task[T]`; task tách rời bị bỏ khi `main` xong; panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic và task tách rời không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
-| `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, POSIX khác vẫn `poll` (chưa kqueue); mỗi tên máy đang tra cứu là một thread (chưa có trần); TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và POSIX động (glibc, macOS) qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build; không kiểm tra thu hồi; tên máy là địa chỉ IP bị so như tên DNS; macOS chưa thử), còn Linux musl tĩnh và wasm trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng này ..."))`, chưa chứng chỉ máy khách/ALPN/kiểm tra thu hồi; dùng socket sau `close` là lỗi người dùng ở C; JS `listen` dùng `process.binding('tcp_wrap')` (API nội bộ Node, dễ vỡ) và `write` không có backpressure | 6 |
-| Gói | Gói chưa dùng được `[c-deps]`, gói git chưa có `[build] script`; dep gián tiếp có script phải khai lại ở `[deps]` gốc; LSP không kiểm hash cache; file chỉ mục chưa cache; chưa `dng publish`, chữ ký Ed25519, Actions tự kiểm/tự merge, kiểm `@chủ` ↔ tài khoản GitHub | 6 |
-| LSP | Phân tích lại cả project mỗi lần tìm tham chiếu/đổi tên (chưa cache); method qua bound generic không có tham chiếu/gợi ý; chưa đổi tên module/alias `import`; kiểm "tên đã có" thận trọng; chưa inlay hint | 6 |
-| An toàn bộ nhớ | `let x = first(v)` khóa `v` tới hết khối (chặt hơn NLL của Rust); ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy tại máy trên Linux, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); chưa có fuzz chạy dài | Chạy ASan/TSan trong CI khi có phút Actions |
+| Async | Task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
+| `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và Linux glibc qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build), Linux musl tĩnh và macOS qua mbedTLS link sẵn; không kiểm tra thu hồi, wasm trả `Err`, máy khách trình được chứng chỉ (`tls_connect_as`); máy chủ đòi được chứng chỉ máy khách (`tls_config_mutual`) và đọc được tên trong đó; chưa có ALPN, kiểm tra thu hồi; JS `listen` dùng `net._createServerHandle` (hàm nội bộ mà mô-đun `cluster` của Node cũng dùng; Node chưa có API công khai mở cổng đồng bộ theo địa chỉ) | 6 |
+| Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
+| An toàn bộ nhớ | ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |
 | Linux | Đã kiểm lại 23/12 trên WSL2 (`make verify`): toàn bộ test đạt (kể cả test tái lập có gói phụ thuộc). CI kiểm Linux trên mỗi PR | — |
-| CI | Chạy tự động trên GitHub cho mỗi PR và mỗi lần push vào `main` (Linux, Windows, QEMU, sanitizer, fuzz); `make verify` vẫn dùng tại máy | macOS chưa có trong CI |
+| CI | Chạy tự động trên GitHub cho mỗi PR và mỗi lần push vào `main` (Linux x64/arm64, Windows x64/arm64, macOS Intel/arm64, wasm32 qua node, CPython 3.8–3.14, QEMU, sanitizer, fuzz); `make verify` là bản kiểm nhanh tại máy | Job macOS hay phải chờ máy của GitHub |
 
 **Giai đoạn 6 — nợ từ MVP (07/12/2026)**
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Runtime dựng sẵn | Debug windows-x64 (Cranelift): runtime biên dịch một lần thành object riêng trong `~/.dng/cache/clif`; chỉ giảm ~5% thời gian build khi thêm kiểu mới (~440 → ~420 ms), vì riêng khởi động `zig cc` đã ~130 ms. Release vẫn gộp runtime vào LLVM: tách ra làm fib chậm ~10% | Chỉ lợi nhiều khi không còn cần zig cho helper |
-| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dng`); LLVM chưa có debug info; target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
-| Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dng-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
-| Linker PE | Chưa PDB/debug info, DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
-| LSP code action | Bọc `unsafe:` chỉ câu lệnh một dòng, không `let`/`var`; thêm `@safe` chỉ khi định nghĩa trong cùng file | 7 |
-| Dời khỏi MVP | Liên thông Rust/Python/C++ (F13), WASI chạy thật, kqueue, trait async, thread song song với async, thử CPython 3.8–3.13, phần cần Linux | Theo `docs/KE-HOACH-GIAI-DOAN-6.md` |
+| Runtime dựng sẵn | Debug windows-x64 (Cranelift): runtime biên dịch một lần thành object riêng trong `~/.dg/cache/clif`; chỉ giảm ~5% thời gian build khi thêm kiểu mới (~440 → ~420 ms), vì riêng khởi động `zig cc` đã ~130 ms. Release vẫn gộp runtime vào LLVM: tách ra làm fib chậm ~10% | Chỉ lợi nhiều khi không còn cần zig cho helper |
+| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); backend LLVM chưa có debug info (`-g` dùng backend C); target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
+| Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dg-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
+| Linker PE | Chưa PDB (`dg build -g` lấy PDB qua zig và backend C), DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 
 **FFI C**
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | Callback C truyền dưới dạng `void*` | Hợp lệ với zig cc mặc định, cảnh báo nếu bật `-pedantic` | 6 (khi có backend tự viết) |
-| Hằng struct có field mảng: zig translate-c không dịch được compound literal lồng của C | cbind/frontend hỗ trợ, nhưng chỉ kiểm bằng đầu vào viết tay | 6 |
 
 **Backend JS / tối ưu IR**
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Tối ưu IR chưa gập số học `f32`, ép float↔int, chuỗi; chỉ gập `Switch` ngay sau phép gán variant | Cố ý thận trọng | 6 |
-| JS: khi đệ quy quá sâu, JS xả stdout trước khi chết, C có thể mất phần stdout đang đệm | Cả hai đều chết với SIGSEGV/0xC00000FD | 6 |
+| Tối ưu IR: chỉ gập `Switch` ngay sau phép gán variant | Cố ý thận trọng: có lời gọi hay ghi qua tham chiếu xen giữa thì không gập | 6 |
 
 **Chưa làm / lệch so với đặc tả (rà soát 04/12/2026)**
 
 | Hạng mục | Hiện trạng | Xử lý |
 | --- | --- | --- |
 | N5 (bảng duy nhất hiện hành; `RUNS=15 bash bench/run.sh`, windows-x64, LLVM release, min-of-15 xen kẽ, ms, nền main `dee4cc8`, 07/12/2026; máy nhiễu ±10%): Dungeon / C / Rust / Rust+kiểm-tràn — fib 466 / 337 / 353 / 524 (1,38× C; 0,89× Rust+ov); dictcount 78 / 65 / 114 / 114 (1,20× C; 0,68×); sieve 99 / 84 / 101 / 103 (1,18× C; 0,96×); nbody 122 / 120 / 123 / 125 (1,02× C; 0,98×); strbuild 53 / 52 / 52 / 52 (1,02× C; 1,02×). Các số N5 cũ ở trên là lịch sử | Chi phí còn lại so với C là kiểm tràn/biên bắt buộc theo S2/S3 (fib: C có kiểm tràn cộng cũng 535 ms); định nghĩa "ngang" ở DESIGN.md mục N5 | — |
-| `git =` chỉ hỗ trợ github.com, gitlab.com, codeberg.org, git.sr.ht qua archive | Host khác báo lỗi rõ | 5 |
-| Cú pháp tự thêm ngoài đặc tả | `const` (chỉ binding), `array[T, N]`, `@c_type/@c_partial/@c_union/@c_varargs`, `@test`, `assert`, `p.cast[U]()`, `null_ptr()` | Đưa vào đặc tả nếu giữ |
 
 
 **Công cụ**
@@ -160,11 +147,11 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 Làm bằng subagent Sonnet (Copilot và Antigravity hết quota), prompt gốc trong `docs/tasks/`:
 
-- `@export_python`: `dng build --python file.dng` → `.pyd`/`.so` theo stable ABI của CPython (abi3, không
+- `@export_python`: `dg build --python file.dg` → `.pyd`/`.so` theo stable ABI của CPython (abi3, không
   cần `Python.h`); `tests/python/` chạy trong `run_all.sh` khi có `python`.
 - `std.random` (`secure_int`, `secure_bytes`, `rng`) và `std.crypto.constant_time_eq`; test 53, 54.
-- `crates/dng-jsgen`: IR → JavaScript, 44/55 chương trình `tests/run` khớp backend C từng byte trên node.
-- `crates/dng-opt`: gập hằng, gập nhánh, bỏ code chết, bỏ biến tạm thừa, lan truyền hằng; 62 chương trình
+- `crates/dg-jsgen`: IR → JavaScript, 44/55 chương trình `tests/run` khớp backend C từng byte trên node.
+- `crates/dg-opt`: gập hằng, gập nhánh, bỏ code chết, bỏ biến tạm thừa, lan truyền hằng; 62 chương trình
   khớp trước/sau tối ưu.
 - Review tìm ra lỗi runtime C: NaN/vô cực in khác nhau theo libc (`-nan(ind)` trên Windows) → đã chuẩn hóa
   `nan`/`inf`/`-inf` ở mọi đường in; test 56.
@@ -176,8 +163,8 @@ F14 `-> ref T`, `@unchecked`, suy kiểu lambda sau các đối số khác, hove
 kiểu nguyên bất kỳ, ghi phần tử mảng trong union; `recv()` panic khi kênh đóng, thread Windows dùng
 `<windows.h>`, `secure_bytes` một lời gọi, panic trong module Python → `RuntimeError`, `.so` Python cho
 Linux dùng glibc, kiểm độ dài mảng struct C với header; `--target js`, std `fs`/`random`/`crypto` trên JS,
-`--release` chạy `dng-opt`, cache `path` dep băm mọi file, `pack.sh` chạy trên host bất kỳ; cbind trùng tên,
-bug `dng fmt` (comment sau `@attr`), đường dẫn `dng fmt` thống nhất `/`, định dạng `examples/`, test LSP với
+`--release` chạy `dg-opt`, cache `path` dep băm mọi file, `pack.sh` chạy trên host bất kỳ; cbind trùng tên,
+bug `dg fmt` (comment sau `@attr`), đường dẫn `dg fmt` thống nhất `/`, định dạng `examples/`, test LSP với
 `import c`; N5 đo bằng `bench/run.sh`.
 
 ## Đợt L1 + L2a (04/12/2026)
@@ -192,7 +179,7 @@ sandbox, `[host-deps]`. 4 test cũ kiểm chính các giới hạn vừa gỡ đ
 
 ## Phát hành npm
 
-Cấu hình trong `npm/` (theo mẫu của ngd): gói `@dungeon2k/dng` (lệnh `dng`, chọn binary qua
+Cấu hình trong `npm/` (theo mẫu của ngd): gói `@dungeon2k/dng` (lệnh `dg`, chọn binary qua
 `optionalDependencies`, `install.js` tự cài bù khi npm bỏ qua gói nền tảng) + `@dungeon2k/dng-win32-x64` +
 `@dungeon2k/dng-linux-x64` (musl tĩnh, build bằng `.github/workflows/release-build.yml`). Version lấy từ `[workspace.package]` của
 `Cargo.toml`; ba `package.json` phải trùng. Phát hành: tạo `npm/.env` từ `npm/.env.example` (NPM_TOKEN),
@@ -200,14 +187,14 @@ push nhánh `release/<version>` để GitHub build và chạy thử bản Linux,
 của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm pack --dry-run`).
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
-từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dng\bin` / `~/.local/bin`).
+từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
 **Đã publish `0.1.0-alpha.3` lên npm (24/12/2026)**, commit `8599f46`: cài thử từ npm trên Windows chạy đúng (debug + release); gói Linux chưa cài thử.
 **Đã publish `0.1.0-alpha.2` lên npm (07/12/2026)** (giai đoạn 5 + MVP giai đoạn 6, commit `c899f2c`): cài thử từ npm trên Windows chạy đúng (debug + release LLVM, chữ ký hợp lệ); gói Linux chỉ thử `--version` + hello trong WSL. Gói nền tảng (~6 MB) mất ~5 phút mới hiện trên registry sau gói chính.
 
-Chữ ký số + `dng self-update` (S14): mỗi gói nền tảng chứa thêm `dng(.exe).sig` (Ed25519 thô 64 byte trên
-đúng bytes của binary) và `SHA256SUMS`; `pack.sh` ký + verify, bắt buộc env `DNG_SIGNING_KEY`. `dng self-update
+Chữ ký số + `dg self-update` (S14): mỗi gói nền tảng chứa thêm `dg(.exe).sig` (Ed25519 thô 64 byte trên
+đúng bytes của binary) và `SHA256SUMS`; `pack.sh` ký + verify, bắt buộc env `DG_SIGNING_KEY`. `dg self-update
 [--check]` đọc `https://registry.npmjs.org/@dungeon2k/dng-<plat>/latest`, so version (semver), tải tarball (chỉ
 https), kiểm `dist.integrity` (sha512), kiểm chữ ký bằng khóa công khai biên dịch sẵn rồi mới thay binary.
-`PUBLIC_KEY_HEX` trong `crates/dng/src/release.rs` là khóa thật; khóa bí mật ở `%USERPROFILE%\.dng-release-key\`
-(ngoài repo, cần sao lưu ngoại tuyến). Phát hành: `export DNG_SIGNING_KEY=<thư mục>/dng-release.key`, chạy
+`PUBLIC_KEY_HEX` trong `crates/dg/src/release.rs` là khóa thật; khóa bí mật ở `%USERPROFILE%\.dng-release-key\`
+(ngoài repo, cần sao lưu ngoại tuyến). Phát hành: `export DG_SIGNING_KEY=<thư mục>/dng-release.key`, chạy
 `npm/publish.sh`.
