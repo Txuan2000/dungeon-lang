@@ -2658,6 +2658,21 @@ static void dg_rc_leave(dg_rc* c, bool atomic) {
 #endif
     c->busy = 0;
 }
+#ifndef DG_NO_CB_CATCH
+static void dg_rc_drop_refused(void** cell_and_value) {
+    dg_rc* c = (dg_rc*)cell_and_value[0];
+    if (c->drop) c->drop(cell_and_value[1]);
+}
+static void dg_rc_enter_giving(dg_rc* c, bool atomic, void* value) {
+    void* cell_and_value[2] = { c, value };
+    dg_frame fr = { dg_fr_top, dg_rc_drop_refused, cell_and_value };
+    dg_fr_top = &fr;
+    dg_rc_enter(c, atomic);
+    dg_fr_top = fr.prev;
+}
+#else
+static void dg_rc_enter_giving(dg_rc* c, bool atomic, void* value) { (void)value; dg_rc_enter(c, atomic); }
+#endif
 #if defined(DG_THREADS) && !defined(DG_NO_CB_CATCH)
 typedef struct { dg_frame fr; dg_rc* cell; } dg_rc_open;
 static _Thread_local dg_rc_open dg_rc_outermost;

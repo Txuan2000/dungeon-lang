@@ -79,7 +79,7 @@
 ### Sửa
 - **An toàn bộ nhớ:** code an toàn có thể đọc bộ nhớ đã giải phóng khi sửa hoặc move biến gốc trong lúc còn giữ tham chiếu vào nó: `for`/`match` trên kết quả `-> ref`, `first(xs) + wipe(xs)`, `first(rows)[shrink(rows)]`, `f(xs[0], eat(xs))`. Nay là lỗi biên dịch. Bản 0.1.0-alpha.3 có lỗi này.
 - **An toàn bộ nhớ:** panic trong thân `thread.scope`, khi hàm được gọi từ Python hoặc từ callback C, giải phóng biến mà thread con còn đang đọc. Nay thread con chạy xong trước. `Arc.update` bị panic bỏ dở nhả khóa; dùng lại `Arc` đó thì panic. Bản 0.1.0-alpha.3 có lỗi này.
-- Module Python: panic vì chỉ số ngoài phạm vi, thiếu khóa dict hoặc `panic(..)` có chuỗi tự ghép không còn rò bộ nhớ của thông điệp sau mỗi lần Python bắt `RuntimeError`.
+- Module Python: panic vì chỉ số ngoài phạm vi, thiếu khóa dict hoặc `panic(..)` có chuỗi tự ghép không còn rò bộ nhớ của thông điệp sau mỗi lần Python bắt `RuntimeError`; `set`/`replace` trên `Rc`/`Arc` đang `update` không còn rò giá trị truyền vào.
 - `std.http`: gửi body từng phần qua HTTP/2 không còn chờ tối thiểu 1 ms mỗi lần ghi (2000 mẩu: 2000 ms → 45 ms).
 - `net.connect` và `std.fetch`: tên có nhiều địa chỉ mà địa chỉ đầu không trả lời thì không còn đợi hết giờ (`localhost` trên Windows trước đây mất 2 giây mỗi kết nối).
 - `std.fetch`: máy chủ trả dòng trạng thái có ký tự ngoài ASCII không còn làm chương trình panic; `Location: /login?next=https://…` được hiểu là đường dẫn, không phải URL; cổng trên 65535 bị từ chối.

@@ -38,3 +38,16 @@ fn crash_in_scope(s: str, n: int) -> int:
         )
         return a.join() + b.join().len() + seen.get()
     )
+
+@export_python
+fn give_to_busy_cell(s: str, shared: bool) -> int:
+    let near = rc([s + "a"])
+    let far = arc([s + "b"])
+    if shared:
+        far.update(fn(v: inout list[str]):
+            far.set([s + "c"])
+        )
+    near.update(fn(v: inout list[str]):
+        let old = near.replace([s + "d"])
+    )
+    return 0

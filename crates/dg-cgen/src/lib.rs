@@ -2799,7 +2799,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let Ty::Rc(t, a) = ct else {
                     panic!("dg-cgen: {b:?} on {ct:?}")
                 };
-                let unwinds = a && !self.reg.is_empty();
+                let unwinds = !self.reg.is_empty();
                 let (a, tc) = (a as u8, self.cty(&t));
                 let val = format!("(*({tc}*)dg_rc_val({c}))");
                 let loc = self.loc.clone();
@@ -2816,9 +2816,14 @@ static PyObject* dg_pyout_$K(const $C* v) {
                     RcSet | RcReplace => {
                         let x = self.operand(f, &args[1]).0;
                         let (tmp, old) = (self.fresh(), self.fresh());
+                        let enter = if unwinds {
+                            format!("dg_rc_enter_giving({c}, {a}, &{tmp})")
+                        } else {
+                            format!("dg_rc_enter({c}, {a})")
+                        };
                         let _ = write!(
                             pre,
-                            "{tc} {tmp} = {x}; dg_loc_p = {loc}; dg_rc_enter({c}, {a}); {tc} {old} = {val}; {val} = {tmp}; dg_rc_leave({c}, {a}); "
+                            "{tc} {tmp} = {x}; dg_loc_p = {loc}; {enter}; {tc} {old} = {val}; {val} = {tmp}; dg_rc_leave({c}, {a}); "
                         );
                         if matches!(b, RcReplace) {
                             old
@@ -2829,7 +2834,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                         }
                     }
                     RcBegin => {
-                        let enter = if unwinds {
+                        let enter = if unwinds && a == 1 {
                             format!("dg_arc_begin({c})")
                         } else {
                             format!("dg_rc_enter({c}, {a})")
@@ -2838,7 +2843,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                         format!("(&{val})")
                     }
                     _ => {
-                        let leave = if unwinds {
+                        let leave = if unwinds && a == 1 {
                             format!("dg_arc_end({c})")
                         } else {
                             format!("dg_rc_leave({c}, {a})")
