@@ -1846,7 +1846,7 @@ thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không c
 `scripts/check_proofs.sh <dg>` (job CI `proofs`) dùng CBMC 6.11.0 trên đúng `dg_rt.h` và đúng mã C mà `dg emit-c` sinh từ
 `tests/proofs/containers.dg`. Mỗi hàm `proof_*` nhận dữ liệu **bất kỳ** trong giới hạn; CBMC duyệt mọi trường hợp và báo lỗi nếu có đọc/ghi
 ngoài biên, dùng sau khi giải phóng, giải phóng hai lần, rò bộ nhớ, tràn số có dấu, dịch bit sai, chia cho 0, hoặc sai điều `PROVE`.
-Panic được coi là đường dừng hợp lệ.
+Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks.c` và `net.c`: ở đó mọi panic (kể cả "bế tắc") là lỗi.
 
 | Phần | Giới hạn của chứng minh |
 |---|---|
@@ -1858,10 +1858,35 @@ Panic được coi là đường dừng hợp lệ.
 | `list[str]`: push, insert, remove, clone, extend; đọc `list[int]` theo chỉ số | tới 3–5 phần tử |
 | `dict[int, str]`: put, take, has, nới bảng | 3 thao tác trên 3 khoá; nới từ 4 lên 5 phần tử; hàm băm là hàm bất kỳ có 256 giá trị |
 | `Rc`/`Weak` | 2 chủ sở hữu, 1 weak, một thread |
+| `Rc`/`Arc`/`Weak`: clone, drop, downgrade, upgrade, giá trị lồng nhau | 4 thao tác bất kỳ trên 2 chủ và 2 weak; chuỗi 2 tầng |
+| `Arc`: drop đua drop, drop đua `upgrade` | thread kia chạy **trọn** một lần drop ngay trước một thao tác cộng hoặc CAS nguyên tử bất kỳ |
+| channel: gửi, nhận, nới vòng đệm, nhận có chờ, đóng, thứ tự drop các đầu | vòng đệm 3 ô ở mọi vị trí; 2 `Sender`, 2 `Receiver` |
+| heap hẹn giờ: thêm, lấy ở giữa, chỉ số ngược `timer` của channel | bất biến giữ qua **một** thao tác trên heap đúng bất kỳ: thêm vào 4 phần tử (có nới mảng), lấy đầu trong 5, lấy phần tử thứ tư trong 6 |
+| bảng đợi (`park`/`unpark`/hết hạn) | 3 task cùng ô băm, 2 khoá, mọi cách xếp khoá; 2 hạn giờ theo mọi thứ tự |
+| task: chạy hết nhóm, huỷ khi panic, huỷ khi `main` xong | 4 task; panic ở chủ nhóm, ở con (chủ đang treo), ở con khi chưa treo lần nào, ở nhóm con, ở task được đợi thẳng |
+| mạng: tách địa chỉ, `Stream` handle cũ, danh sách đợi và hạn giờ, khoảng gửi, ký tự UTF-8 bị cắt | địa chỉ tới 5 byte; mọi giá trị handle; 2 người đợi; bộ đệm tới 3 MiB; 6 byte |
 
-**Không** được chứng minh: kích thước lớn hơn giới hạn trên, `Arc`/thread/channel (TSan lo), async, mạng, tệp, TLS, backend
-Cranelift/LLVM, và chính trình biên dịch. `memmove` và hàm băm được thay bằng mô hình trong `tests/proofs/proof.h`; cấp phát coi như
-luôn thành công. ASan, UBSan, TSan và fuzz vẫn cần như cũ.
+**Không** được chứng minh: kích thước lớn hơn giới hạn trên; mọi cách xen kẽ thread (CBMC từ chối kiểm con trỏ khi có thread, nên ngoài
+kiểu đua `Arc` ghi trong bảng, xen kẽ chỉ do TSan lo); các lời gọi mạng thật, TLS, DNS chạy thread, việc chạy ở thread nền, tệp,
+backend Cranelift/LLVM, và chính trình biên dịch. `memmove` và hàm băm được thay bằng mô hình trong `tests/proofs/proof.h`. ASan, UBSan,
+TSan và fuzz vẫn cần như cũ.
+
+Chứng minh task dùng thân `poll` viết tay trong `tests/proofs/tasks.c`, theo đúng các bước máy trạng thái sinh ra: khi bị huỷ thì drop future
+đang đợi rồi kết thúc, không gửi giá trị. Bản thân máy trạng thái sinh ra không được chứng minh.
+
+Phần của hệ điều hành được thay thế, và điều mỗi phần thay thế giả định:
+
+| Hàm | Giả định |
+|---|---|
+| `pthread_mutex_*` | một thread; **đòi** không khoá hai lần, chỉ mở khoá đang giữ, không huỷ khoá đang giữ |
+| `pthread_cond_wait` | thread kia gửi một giá trị hoặc bỏ `Sender` cuối; trong chứng minh task và mạng thì **đòi** không ai phải chờ thread |
+| `clock_gettime`, `nanosleep` | đồng hồ chỉ tăng, ngủ đúng bằng thời gian yêu cầu |
+| `send` | gửi từ 0 tới đủ số byte, hoặc báo chưa sẵn sàng; **đòi** vùng nhớ đọc được |
+| `epoll_ctl`, `close` | thành công hoặc thất bại tuỳ ý; đếm số lần đóng |
+| `malloc` | luôn thành công (hết bộ nhớ là panic, nên không xét) |
+| `strlen`, `memchr`, `fprintf` | bản tương đương ngắn cho CBMC; `fprintf` không in |
+
+Hàm hệ điều hành nào không có trong bảng mà đường chạy chạm tới thì CBMC báo lỗi (`no body for callee`).
 
 `tests/proofs/broken.txt` giữ một phép sửa làm hỏng runtime cho mỗi nhóm; script đòi CBMC phải **bắt được** từng bản hỏng, để một chứng
 minh rỗng không lọt qua. Hậu tố `_uN` trong tên là số vòng lặp tối đa; vượt quá thì chứng minh hỏng chứ không bỏ qua.

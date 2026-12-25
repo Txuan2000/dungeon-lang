@@ -61,14 +61,14 @@ static void prove_joined(dg_str r, dg_str a, dg_str b) {
 
 void proof_concat_unique_u4(void) {
     dg_str a = any_str_of(8), b = any_str_of(8);
-    dg_str r = dg_str_concat(a, b);
+    dg_str r = dg_str_concat(a, b, "");
     if (any_bool()) prove_joined(r, a, b);
     dg_drop_str(&a); dg_drop_str(&b); dg_drop_str(&r);
 }
 
 void proof_concat_full_buffer_u4(void) {
     dg_str a = any_str_of(16), b = any_str_of(16);
-    dg_str r = dg_str_concat(a, b);
+    dg_str r = dg_str_concat(a, b, "");
     if (any_bool()) prove_joined(r, a, b);
     dg_drop_str(&a); dg_drop_str(&b); dg_drop_str(&r);
 }
@@ -76,7 +76,7 @@ void proof_concat_full_buffer_u4(void) {
 void proof_concat_shared_u4(void) {
     dg_str a = any_str_of(4), other = any_str_of(4), c = any_str_of(4);
     dg_str b = any_bool() ? a : other;
-    dg_str first = dg_str_concat(a, b), second = dg_str_concat(a, c);
+    dg_str first = dg_str_concat(a, b, ""), second = dg_str_concat(a, c, "");
     if (any_bool()) prove_joined(first, a, b); else prove_joined(second, a, c);
     dg_drop_str(&a); dg_drop_str(&other); dg_drop_str(&c); dg_drop_str(&first); dg_drop_str(&second);
 }
