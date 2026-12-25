@@ -1734,6 +1734,34 @@ thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không c
 - Ngoài `unsafe:` không có đường UB mới: chỉ số ô không lộ ra ngoài (`DictSlot` chỉ do `dg-opt` tạo, không có thao tác xóa ở giữa).
 - Đo (release, windows-x64, nhỏ nhất của 8 lần xen kẽ): `dictcount` 76 → 81 ms.
 
+## Chứng minh runtime C trong giới hạn (25/12/2026)
+
+`scripts/check_proofs.sh <dg>` (job CI `proofs`) dùng CBMC 6.11.0 trên đúng `dg_rt.h` và đúng mã C mà `dg emit-c` sinh từ
+`tests/proofs/containers.dg`. Mỗi hàm `proof_*` nhận dữ liệu **bất kỳ** trong giới hạn; CBMC duyệt mọi trường hợp và báo lỗi nếu có đọc/ghi
+ngoài biên, dùng sau khi giải phóng, giải phóng hai lần, rò bộ nhớ, tràn số có dấu, dịch bit sai, chia cho 0, hoặc sai điều `PROVE`.
+Panic được coi là đường dừng hợp lệ.
+
+| Phần | Giới hạn của chứng minh |
+|---|---|
+| cộng, trừ, dịch, đảo dấu số nguyên; chia i64; float sang int; int sang `char` | mọi giá trị |
+| nhân | i8, u8 (64 bit: quá nặng cho bộ giải) |
+| nới list (phần tử 1, 8, 24 byte), nới chuỗi | mọi kích thước |
+| mã hoá, giải mã UTF-8 | mọi ký tự |
+| chuỗi: nối, cắt, `[i]`, trim, split, lines, chars | chuỗi tới 3–16 byte tuỳ hàm |
+| `list[str]`: push, insert, remove, clone, extend; đọc `list[int]` theo chỉ số | tới 3–5 phần tử |
+| `dict[int, str]`: put, take, has, nới bảng | 3 thao tác trên 3 khoá; nới từ 4 lên 5 phần tử; hàm băm là hàm bất kỳ có 256 giá trị |
+| `Rc`/`Weak` | 2 chủ sở hữu, 1 weak, một thread |
+
+**Không** được chứng minh: kích thước lớn hơn giới hạn trên, `Arc`/thread/channel (TSan lo), async, mạng, tệp, TLS, backend
+Cranelift/LLVM, và chính trình biên dịch. `memmove` và hàm băm được thay bằng mô hình trong `tests/proofs/proof.h`; cấp phát coi như
+luôn thành công. ASan, UBSan, TSan và fuzz vẫn cần như cũ.
+
+`tests/proofs/broken.txt` giữ một phép sửa làm hỏng runtime cho mỗi nhóm; script đòi CBMC phải **bắt được** từng bản hỏng, để một chứng
+minh rỗng không lọt qua. Hậu tố `_uN` trong tên là số vòng lặp tối đa; vượt quá thì chứng minh hỏng chứ không bỏ qua.
+
+Lỗi đã tìm ra và sửa: `dg_grow` và `dg_sb_reserve` kiểm tràn **sau** khi phép nhân/cộng có dấu đã tràn (UB trong C, chỉ xảy ra ở cỡ
+2^62). Không đổi cú pháp hay hành vi nên S1 chỉ chặt hơn.
+
 ## N5: "ngang C/Rust" — định nghĩa, đo, nguyên nhân (07/12/2026)
 
 `bench/run.sh` build mỗi `bench/<tên>.dg` cùng bản C (`<tên>.c`, `zig cc -O3`, không kiểm tràn/biên), bản Rust

@@ -1,0 +1,51 @@
+struct Node:
+    name: str
+    parent: Option[Weak[Rc[Node]]]
+
+fn push(xs: inout list[str], x: owned str):
+    xs.push(x)
+
+fn insert(xs: inout list[str], at: int, x: owned str):
+    xs.insert(at, x)
+
+fn remove(xs: inout list[str], at: int) -> str:
+    return xs.remove(at)
+
+fn get(xs: list[int], at: int) -> int:
+    return xs[at]
+
+fn put(d: inout dict[int, str], key: int, value: owned str):
+    d[key] = value
+
+fn take(d: inout dict[int, str], key: int) -> Option[str]:
+    return d.remove(key)
+
+fn has(d: dict[int, str], key: int) -> bool:
+    return d.contains(key)
+
+fn share(node: Rc[Node]) -> Rc[Node]:
+    return node
+
+fn watch(node: Rc[Node]) -> Weak[Rc[Node]]:
+    return node.downgrade()
+
+fn alive(w: Weak[Rc[Node]]) -> bool:
+    match w.upgrade():
+        Some(_) => return true
+        None => return false
+
+fn node(name: owned str) -> Rc[Node]:
+    return rc(Node(name=name, parent=None))
+
+fn main():
+    var xs = ["a"]
+    push(xs, "b")
+    insert(xs, 0, "c")
+    print(remove(xs, 0), get([1], 0))
+    print(xs)
+    var d = {1: "x"}
+    put(d, 2, "y")
+    print(take(d, 1), has(d, 2), d.len())
+    let n = node("n")
+    let w = watch(n)
+    print(share(n).get().name, alive(w))

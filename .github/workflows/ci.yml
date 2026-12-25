@@ -218,6 +218,24 @@ jobs:
             cargo +nightly fuzz run "$t" corpus/parse -- -max_total_time=60
           done
 
+  proofs:
+    runs-on: ubuntu-24.04
+    env:
+      CBMC_DEB: ubuntu-24.04-cbmc-6.11.0-Linux.deb
+      CBMC_SHA256: b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - name: Install CBMC
+        run: |
+          curl -fsSLO "https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/$CBMC_DEB"
+          echo "$CBMC_SHA256  $CBMC_DEB" | sha256sum -c
+          sudo apt-get install -y "./$CBMC_DEB"
+      - name: Build dg
+        run: cargo build -p dg
+      - name: Prove the C runtime within bounds, and catch every deliberately broken one
+        run: bash scripts/check_proofs.sh target/debug/dg
+
   sanitize:
     runs-on: ubuntu-latest
     steps:

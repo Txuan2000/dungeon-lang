@@ -454,14 +454,6 @@ static void* dg_realloc(void* p, size_t n) {
 static void dg_free(void* p) {
     if (p) { DG_COUNT(-1); free(p); }
 }
-/* Grow a list buffer so that one more element fits. */
-static void* dg_grow(void* data, int64_t* cap, size_t elsz) {
-    int64_t nc = *cap ? *cap * 2 : 4;
-    if (nc < *cap || (uint64_t)nc > (uint64_t)PTRDIFF_MAX / (elsz ? elsz : 1)) dg_panic_oom();
-    *cap = nc;
-    return dg_realloc(data, (size_t)nc * elsz);
-}
-
 static void* dg_reserve(void* data, int64_t* cap, int64_t len, int64_t more, size_t elsz) {
     int64_t max = (int64_t)((uint64_t)PTRDIFF_MAX / (elsz ? elsz : 1));
     if (more > max - len) dg_panic_oom();
@@ -469,6 +461,9 @@ static void* dg_reserve(void* data, int64_t* cap, int64_t len, int64_t more, siz
     if (nc < len + more) nc = len + more;
     *cap = nc;
     return dg_realloc(data, (size_t)nc * elsz);
+}
+static void* dg_grow(void* data, int64_t* cap, size_t elsz) {
+    return dg_reserve(data, cap, *cap, *cap ? 1 : 4, elsz);
 }
 
 /* ---------------------------------------------------------------- str */
@@ -496,9 +491,10 @@ static inline dg_str dg_str_share(dg_str s, int64_t a, int64_t b) {
 typedef struct dg_sb { int64_t* mem; int64_t len; int64_t cap; } dg_sb;
 
 static void dg_sb_reserve(dg_sb* sb, int64_t extra) {
-    if (sb->len + extra <= sb->cap) return;
-    int64_t nc = sb->cap ? sb->cap : 16;
-    while (nc < sb->len + extra) { nc *= 2; if (nc <= 0) dg_panic_oom(); }
+    if (extra <= sb->cap - sb->len) return;
+    if (extra > (INT64_MAX >> 1) - sb->len) dg_panic_oom();
+    int64_t need = sb->len + extra;
+    int64_t nc = need <= 16 ? 16 : INT64_C(1) << (64 - __builtin_clzll((uint64_t)need - 1));
     sb->mem = (int64_t*)dg_realloc(sb->mem, 2 * sizeof(int64_t) + (size_t)nc);
     sb->cap = nc;
 }
