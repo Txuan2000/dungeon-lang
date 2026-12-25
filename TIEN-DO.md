@@ -131,7 +131,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Tối ưu IR: chỉ gập `Switch` ngay sau phép gán variant | Cố ý thận trọng: có lời gọi hay ghi qua tham chiếu xen giữa thì không gập | 6 |
+| Tối ưu IR: gập `Switch` và bỏ kiểm biên chỉ theo dõi local và tham số `&list` | Cố ý thận trọng: `self.items[i]`, `g[i][j]` mức trong, `xs[i - 1]`, `match` sau tham chiếu vẫn giữ kiểm tra; xem mục `facts.rs` trong DESIGN.md | 6 |
 
 **Chưa làm / lệch so với đặc tả (rà soát 04/12/2026)**
 

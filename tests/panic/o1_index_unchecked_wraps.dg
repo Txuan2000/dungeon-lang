@@ -1,0 +1,13 @@
+# expect-panic: chỉ số ngoài phạm vi
+@unchecked
+fn f(xs: list[int]) -> int:
+    var s = 0
+    var i = 0
+    while i < xs.len():
+        s += xs[i]
+        i += 9223372036854775807
+        i += 1
+    return s
+
+fn main():
+    print(f([1, 2, 3]))

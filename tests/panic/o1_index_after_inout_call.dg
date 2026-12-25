@@ -1,0 +1,15 @@
+# expect-panic: chỉ số ngoài phạm vi
+fn shrink(xs: inout list[int]):
+    xs.clear()
+
+fn f(xs: inout list[int], i: int) -> int:
+    var s = 0
+    if i >= 0 and i < xs.len():
+        s += xs[i]
+        shrink(xs)
+        s += xs[i]
+    return s
+
+fn main():
+    var xs = [1, 2, 3]
+    print(f(xs, 1))
