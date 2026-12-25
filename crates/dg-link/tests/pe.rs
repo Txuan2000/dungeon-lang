@@ -2,7 +2,7 @@
 //! Windows host (the produced EXEs are run and their output compared with the zig/lld-linked EXE).
 //! The CRT tests feed the linker exactly the inputs lld gets (`zig cc -v` prints the lld-link line).
 
-use dg_link::{link_pe_x86_64, ImportLib, Input};
+use dg_link::{link_pe, ImportLib, Input};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -90,14 +90,20 @@ fn file_input(p: &Path) -> Input {
 }
 
 /// Builds `src` with zig (mingw CRT) and returns (reference exe, the inputs lld linked it from).
-fn zig_build(zig: &Path, dir: &Path, src: &Path, extra: &[&str]) -> (PathBuf, Vec<Input>) {
+fn zig_build(
+    zig: &Path,
+    triple: &str,
+    dir: &Path,
+    src: &Path,
+    extra: &[&str],
+) -> (PathBuf, Vec<Input>) {
     let exe = dir.join("ref.exe");
     let o = zig_cmd(zig)
         .current_dir(dir)
         .args([
             "cc",
             "-target",
-            "x86_64-windows-gnu",
+            triple,
             "-std=c11",
             "-fno-strict-aliasing",
             "-fwrapv",
@@ -164,9 +170,9 @@ fn parse_pe(b: &[u8]) -> Pe {
     }
 }
 
-fn check_flags(exe: &[u8]) {
+fn check_flags(exe: &[u8], machine: u16) {
     let p = parse_pe(exe);
-    assert_eq!(p.machine, 0x8664);
+    assert_eq!(p.machine, machine);
     assert_eq!(p.subsystem, 3, "console");
     assert_ne!(p.stamp, 0);
     assert_ne!(p.chars & 0x20, 0, "LARGE_ADDRESS_AWARE");
@@ -239,8 +245,8 @@ fn freestanding_kernel32_only() {
     let Some(zig) = zig() else { return };
     let dir = tmp("free");
     let obj = compile_obj(&zig, &dir, "free", FREESTANDING, &[]);
-    let exe = link_pe_x86_64(&[obj], "mainCRTStartup", &[kernel32()]).unwrap();
-    check_flags(&exe);
+    let exe = link_pe(&[obj], "mainCRTStartup", &[kernel32()]).unwrap();
+    check_flags(&exe, 0x8664);
     let p = dir.join("free.exe");
     std::fs::write(&p, &exe).unwrap();
     assert_eq!(run(&p), ("hello pe\n".to_string(), String::new(), 7));
@@ -257,6 +263,7 @@ fn short_import_archive() {
     let obj = compile_obj(&zig, &dir, "free", FREESTANDING, &[]);
     let (_, inputs) = zig_build(
         &zig,
+        "x86_64-windows-gnu",
         &dir,
         &dir.join("free.c"),
         &[
@@ -273,7 +280,7 @@ fn short_import_archive() {
     assert_eq!(k32.len(), 1, "kernel32.lib among lld inputs");
     let mut all = vec![obj];
     all.extend(k32);
-    let exe = link_pe_x86_64(&all, "mainCRTStartup", &[]).unwrap();
+    let exe = link_pe(&all, "mainCRTStartup", &[]).unwrap();
     let p = dir.join("a.exe");
     std::fs::write(&p, &exe).unwrap();
     assert_eq!(run(&p), ("hello pe\n".to_string(), String::new(), 7));
@@ -298,7 +305,7 @@ int main(void) {
 
 /// The TLS template must start at the beginning of `.tls` (tlssup's `_tls_start`) and cover
 /// all thread-local data; a wrong order here silently corrupts memory.
-fn tls_size(exe: &[u8]) -> u64 {
+fn tls_size_and_alignment(exe: &[u8]) -> (u64, u32) {
     let p = parse_pe(exe);
     let u64_ = |o: usize| u64::from_le_bytes(exe[o..o + 8].try_into().unwrap());
     let u32_ = |o: usize| u32::from_le_bytes(exe[o..o + 4].try_into().unwrap());
@@ -324,42 +331,59 @@ fn tls_size(exe: &[u8]) -> u64 {
         u32_(st + 40 * tls_sec + 12),
         "TLS template starts at .tls"
     );
-    end - start
+    (end - start, u32_(tls + 36))
 }
 
 fn compare_with_zig(name: &str, src: &str, extra: &[&str]) {
     let Some(zig) = zig() else { return };
-    let dir = tmp(name);
+    for (triple, machine) in [
+        ("x86_64-windows-gnu", 0x8664),
+        ("aarch64-windows-gnu", 0xAA64),
+    ] {
+        compare_for_target(&zig, (triple, machine), name, src, extra);
+    }
+}
+
+fn compare_for_target(
+    zig: &Path,
+    (triple, machine): (&str, u16),
+    name: &str,
+    src: &str,
+    extra: &[&str],
+) {
+    let dir = tmp(&format!("{name}-{machine:x}"));
     let c = dir.join(format!("{name}.c"));
     std::fs::write(&c, src).unwrap();
-    let (ref_exe, inputs) = zig_build(&zig, &dir, &c, extra);
-    let exe = link_pe_x86_64(&inputs, "mainCRTStartup", &[]).unwrap_or_else(|e| panic!("{e}"));
-    check_flags(&exe);
+    let (ref_exe, inputs) = zig_build(zig, triple, &dir, &c, extra);
+    let exe = link_pe(&inputs, "mainCRTStartup", &[]).unwrap_or_else(|e| panic!("{e}"));
+    check_flags(&exe, machine);
     check_relocs(&exe);
-    let again = link_pe_x86_64(&inputs, "mainCRTStartup", &[]).unwrap();
+    let again = link_pe(&inputs, "mainCRTStartup", &[]).unwrap();
     assert!(exe == again, "linking twice must give identical bytes");
     let own = dir.join("own.exe");
     std::fs::write(&own, &exe).unwrap();
-    let (a, b) = (run(&ref_exe), run(&own));
-    assert_eq!(a, b, "own-linked EXE differs from lld-linked EXE");
-    assert!(!a.0.is_empty());
+    let runs_here = machine == 0x8664 || cfg!(target_arch = "aarch64");
+    if runs_here {
+        let (a, b) = (run(&ref_exe), run(&own));
+        assert_eq!(a, b, "own-linked EXE differs from lld-linked EXE");
+        assert!(!a.0.is_empty());
+    }
     let p = parse_pe(&exe);
     assert_ne!(p.dirs[3].0, 0, ".pdata (SEH unwind) directory");
     assert_ne!(p.dirs[9].0, 0, "TLS directory (mingw tlssup)");
     let ref_bytes = std::fs::read(&ref_exe).unwrap();
     assert_eq!(
-        tls_size(&exe),
-        tls_size(&ref_bytes),
-        "TLS template size as lld"
+        tls_size_and_alignment(&exe),
+        tls_size_and_alignment(&ref_bytes),
+        "TLS template as lld"
     );
     if src.contains("_Thread_local") {
-        assert!(tls_size(&exe) >= 4);
+        assert!(tls_size_and_alignment(&exe).0 >= 4);
     }
     eprintln!(
-        "{name}: {} bytes (lld {}), output {:?}",
+        "{name} {triple}: {} bytes (lld {}), run: {runs_here}",
         exe.len(),
-        std::fs::metadata(&ref_exe).unwrap().len(),
-        a
+        std::fs::metadata(&ref_exe).unwrap().len()
     );
 }
 
@@ -368,6 +392,7 @@ const TLS_THREADS: &str = r#"
 #include <windows.h>
 static _Thread_local int big[256];
 static _Thread_local int counter = 7;
+static _Thread_local _Alignas(64) int padded = 3;
 static int bad;
 static DWORD WINAPI worker(LPVOID p) {
     int id = (int)(INT_PTR)p;
@@ -376,6 +401,7 @@ static DWORD WINAPI worker(LPVOID p) {
     Sleep(20);
     for (int i = 0; i < 256; i++) if (big[i] != id * 1000 + i) bad++;
     if (counter != 7 + id) bad++;
+    if (((INT_PTR)&padded & 63) || padded != 3) bad++;
     return 0;
 }
 int main(void) {
@@ -432,9 +458,9 @@ fn unresolved_symbol_is_a_clear_error() {
     let Some(zig) = zig() else { return };
     let dir = tmp("unres");
     let obj = compile_obj(&zig, &dir, "free", FREESTANDING, &[]);
-    let e = link_pe_x86_64(&[obj], "mainCRTStartup", &[]).unwrap_err();
+    let e = link_pe(&[obj], "mainCRTStartup", &[]).unwrap_err();
     assert!(e.contains("unresolved") && e.contains("ExitProcess"), "{e}");
-    let e = link_pe_x86_64(
+    let e = link_pe(
         &[Input {
             name: "x.o".into(),
             data: b"\x7fELF....................".to_vec(),
@@ -443,5 +469,5 @@ fn unresolved_symbol_is_a_clear_error() {
         &[],
     )
     .unwrap_err();
-    assert!(e.contains("x64 COFF"), "{e}");
+    assert!(e.contains("COFF object"), "{e}");
 }

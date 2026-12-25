@@ -112,7 +112,7 @@ fn llvm_tool(name: &str) -> Option<Command> {
 
 #[test]
 fn an_optimized_program_keeps_lines_names_and_types() {
-    if !cfg!(all(windows, target_arch = "x86_64")) || !zig_installed() {
+    if !cfg!(windows) || !zig_installed() {
         return;
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_llvm");
@@ -170,6 +170,33 @@ fn gdb(exe: &Path, commands: &[&str]) -> String {
     gdb.args(["-batch", "-nx", "-x"]).arg(&script);
     let said = gdb.arg(exe).output().unwrap();
     String::from_utf8_lossy(&said.stdout).into_owned()
+}
+
+#[test]
+fn an_optimized_macos_program_keeps_lines_names_and_types() {
+    if !cfg!(target_os = "macos") || !zig_installed() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_macos");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("steps.dg"), OPTIMIZED_SRC).unwrap();
+    let exe = dir.join("steps");
+    let flags = ["-g", "--release", "--backend", "llvm"];
+    assert_eq!(build_and_run(&dir, &exe, &flags), "13\n4\n");
+
+    let mut lldb = Command::new("lldb");
+    lldb.args(["--batch", "--no-lldbinit"]);
+    for line in [11, 12, 17, 18, 21, 23] {
+        let lookup = format!("image lookup --file steps.dg --line {line}");
+        lldb.args(["-o", &lookup]);
+    }
+    let said = lldb.args(["-o", "image lookup --type Shape"]).arg(&exe);
+    let said = said.stdin(std::process::Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&said.stdout);
+    for line in [11, 12, 17, 18, 21, 23] {
+        assert!(said.contains(&format!("found in steps.dg:{line}")), "{line}: {said}");
+    }
+    assert!(said.contains("width") && said.contains("names"), "{said}");
 }
 
 #[test]

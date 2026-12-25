@@ -1,4 +1,5 @@
 use object::elf::*;
+use object::pe;
 
 const NOP: u32 = 0xd503_201f;
 const MOVZ_X0_LSL_16: u32 = 0xd2a0_0000;
@@ -118,6 +119,95 @@ impl Field {
     }
 }
 
+const BR_X16: u32 = 0xd61f_0200;
+const ADRP_X16: u32 = 0x9000_0010;
+const LDR_X16_X16: u32 = 0xf940_0210;
+
+pub fn jump_through(slot: i64, place: i64) -> Option<[u32; 4]> {
+    let page =
+        Field::PageDistance(PointsAt::Symbol).patched(ADRP_X16, slot.into(), place.into())?;
+    let to = PointsAt::Symbol;
+    let load = Field::PageOffset { scale: 3, to }.patched(LDR_X16_X16, slot.into(), 0)?;
+    Some([page, load, BR_X16, NOP])
+}
+
+fn sign_extended(v: u32, bits: u32) -> i64 {
+    ((v << (32 - bits)) as i32 >> (32 - bits)).into()
+}
+
+pub fn patched_coff(
+    r_type: u16,
+    old: u32,
+    symbol: i64,
+    place: i64,
+    in_section: i64,
+) -> Option<u32> {
+    const IMM21: u32 = 0x60ff_ffe0;
+    const IMM12: u32 = 0x003f_fc00;
+    let to = PointsAt::Symbol;
+    let imm12 = i64::from((old & IMM12) >> 10);
+    let access_scale = if old & 0x0480_0000 == 0x0480_0000 {
+        4
+    } else {
+        old >> 30
+    };
+    let imm21 = sign_extended(((old >> 3) & 0x1f_fffc) | ((old >> 29) & 3), 21);
+    let (field, kept, target) = match pe::RelocationType(r_type) {
+        pe::IMAGE_REL_ARM64_BRANCH26 => (
+            Field::Branch { bits: 26, shift: 0 },
+            old & !0x03ff_ffff,
+            symbol + 4 * sign_extended(old & 0x03ff_ffff, 26),
+        ),
+        pe::IMAGE_REL_ARM64_BRANCH19 => (
+            Field::Branch { bits: 19, shift: 5 },
+            old & !0x00ff_ffe0,
+            symbol + 4 * sign_extended((old >> 5) & 0x7_ffff, 19),
+        ),
+        pe::IMAGE_REL_ARM64_BRANCH14 => (
+            Field::Branch { bits: 14, shift: 5 },
+            old & !0x0007_ffe0,
+            symbol + 4 * sign_extended((old >> 5) & 0x3fff, 14),
+        ),
+        pe::IMAGE_REL_ARM64_PAGEBASE_REL21 => {
+            (Field::PageDistance(to), old & !IMM21, symbol + imm21)
+        }
+        pe::IMAGE_REL_ARM64_REL21 => (Field::ByteDistance, old & !IMM21, symbol + imm21),
+        pe::IMAGE_REL_ARM64_PAGEOFFSET_12A => (
+            Field::PageOffset { scale: 0, to },
+            old & !IMM12,
+            symbol + imm12,
+        ),
+        pe::IMAGE_REL_ARM64_PAGEOFFSET_12L => (
+            Field::PageOffset {
+                scale: access_scale,
+                to,
+            },
+            old & !IMM12,
+            symbol + (imm12 << access_scale),
+        ),
+        pe::IMAGE_REL_ARM64_SECREL_LOW12A => (
+            Field::PageOffset { scale: 0, to },
+            old & !IMM12,
+            in_section + imm12,
+        ),
+        pe::IMAGE_REL_ARM64_SECREL_LOW12L => (
+            Field::PageOffset {
+                scale: access_scale,
+                to,
+            },
+            old & !IMM12,
+            in_section + (imm12 << access_scale),
+        ),
+        pe::IMAGE_REL_ARM64_SECREL_HIGH12A => (
+            Field::ThreadOffsetHigh,
+            old & !IMM12,
+            in_section + (imm12 << 12),
+        ),
+        _ => return None,
+    };
+    field.patched(kept, target.into(), place.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +242,44 @@ mod tests {
         assert_eq!(patched(R_AARCH64_LDST64_ABS_LO12_NC, 0, 0x1004, 0), None);
         assert_eq!(patched(R_AARCH64_TLSLE_ADD_TPREL_HI12, 0, 1 << 24, 0), None);
         assert_eq!(patched(R_AARCH64_CONDBR19, 0, 1 << 20, 0), None);
+    }
+
+    #[test]
+    fn coff_fields_keep_the_offset_already_in_the_instruction() {
+        let (symbol, place) = (0x5008, 0x1000);
+        let patched = |ty: pe::RelocationType, old| patched_coff(ty.0, old, symbol, place, 0x123);
+        let load_8_bytes_one_slot_on = 0xf940_0508;
+        assert_eq!(
+            patched(pe::IMAGE_REL_ARM64_PAGEOFFSET_12L, load_8_bytes_one_slot_on),
+            Some(0xf940_0908)
+        );
+        let load_16_bytes = 0x3dc0_0000;
+        assert_eq!(
+            patched(pe::IMAGE_REL_ARM64_PAGEOFFSET_12L, load_16_bytes),
+            None
+        );
+        let add_4 = 0x9100_1129;
+        assert_eq!(
+            patched(pe::IMAGE_REL_ARM64_PAGEOFFSET_12A, add_4),
+            Some(0x9100_3129)
+        );
+        let call_the_next_instruction = 0x9400_0001;
+        assert_eq!(
+            patched(pe::IMAGE_REL_ARM64_BRANCH26, call_the_next_instruction),
+            Some(0x9400_1003)
+        );
+        let too_far = 1 << 28;
+        assert_eq!(
+            patched_coff(pe::IMAGE_REL_ARM64_BRANCH26.0, 0x9400_0000, too_far, 0, 0),
+            None
+        );
+    }
+
+    #[test]
+    fn an_import_is_reached_through_its_slot() {
+        assert_eq!(
+            jump_through(0x5ab8, 0x3610),
+            Some([0xd000_0010, 0xf945_5e10, BR_X16, NOP])
+        );
     }
 }

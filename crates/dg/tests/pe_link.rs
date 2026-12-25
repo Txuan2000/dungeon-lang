@@ -59,14 +59,14 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
 }
 
 #[test]
-fn llvm_release_for_unix_is_reproducible() {
+fn llvm_release_for_other_targets_is_reproducible() {
     if !zig_installed() {
         eprintln!("SKIPPED: zig toolchain needed");
         return;
     }
     let src = root().join("bench/dictcount.dg");
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rel-unix");
-    for target in ["linux-x64", "linux-arm64", "macos-arm64"] {
+    for target in ["linux-x64", "linux-arm64", "macos-arm64", "windows-arm64"] {
         let build = |dir: &str| {
             let cwd = tmp.join(dir);
             std::fs::create_dir_all(&cwd).unwrap();
@@ -77,7 +77,9 @@ fn llvm_release_for_unix_is_reproducible() {
                 .arg(&src)
                 .output()
                 .expect("run dg");
-            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            let messages = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.success(), "{messages}");
+            assert!(!messages.contains(LINK_NOTE), "{target}: {messages}");
             std::fs::read(cwd.join(target)).unwrap()
         };
         assert!(build("a") == build("b/c"), "{target}: output differs");
