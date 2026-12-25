@@ -1366,10 +1366,10 @@ function x_dg_tls_config(cert, key, clients, id, msg) {
     return 6n;
   }
 }
-function x_dg_tls_accept(fd, id, msg) {
+function x_dg_tls_accept(fd, id, web, msg) {
   const own = NET.cfgs[Number(id)];
   if (!own) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
-  return net_tls(fd, msg, (raw) => new (require("tls").TLSSocket)(raw, { isServer: true, secureContext: own.secureContext, requestCert: own.mutual, rejectUnauthorized: own.mutual }), "secure", own.mutual);
+  return net_tls(fd, msg, (raw) => new (require("tls").TLSSocket)(raw, { isServer: true, secureContext: own.secureContext, requestCert: own.mutual, rejectUnauthorized: own.mutual, ...(web && { ALPNProtocols: ["h2", "http/1.1"] }) }), "secure", own.mutual);
 }
 function x_dg_tls_handshake(fd, msg) {
   const o = NET.h.get(Number(fd));

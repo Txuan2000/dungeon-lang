@@ -1,0 +1,199 @@
+import std.bin
+import std.h2
+
+fn frame(kind: int, flags: int, id: int, payload: list[u8]) -> list[u8]:
+    var out: list[u8] = []
+    h2.put_frame(out, kind, flags, id, payload.len())
+    out.extend(payload)
+    return out
+
+fn hex(s: str) -> list[u8]:
+    var out: list[u8] = []
+    for i in range(s.len() / 2):
+        let digits = "0123456789abcdef"
+        var v = 0
+        for j in range(16):
+            if digits.at(j) == s.at(2 * i):
+                v += j * 16
+            if digits.at(j) == s.at(2 * i + 1):
+                v += j
+        out.push(v.to_u8())
+    return out
+
+fn limits() -> h2.Limits:
+    return h2.Limits(max_head=1000, max_body=100, head_ms=10, body_ms=20, write_ms=30)
+
+fn opened() -> h2.Conn:
+    var c = h2.open(limits())
+    let none = h2.take(c, 0)
+    let hello = h2.feed(c, bin.from_text(h2.PREFACE), 0)
+    let start = h2.feed(c, frame(4, 0, 0, []), 0)
+    let ack = h2.take(c, 0)
+    return c
+
+fn fields(all: list[(str, str)]) -> list[u8]:
+    var out: list[u8] = []
+    let known = h2.known_fields()
+    for (k, v) in all:
+        h2.put_field(out, known, k, v)
+    return out
+
+fn asking(method: str, path: str) -> list[u8]:
+    return fields([(":method", method), (":scheme", "http"), (":path", path), (":authority", "a.b")])
+
+fn show(events: list[h2.Event]) -> str:
+    var out: list[str] = []
+    for e in events:
+        match e:
+            h2.Event.Ready(id, f, b) => out.push(f"xong {id} {f} {b.len()}")
+            h2.Event.Refuse(id, status) => out.push(f"từ chối {id} {status}")
+    return out.join("; ")
+
+fn frames(b: list[u8]) -> str:
+    var out: list[str] = []
+    var at = 0
+    while at < b.len():
+        let size = h2.word(b, at) >> 8
+        let kind = b[at + 3].to_int()
+        var more = ""
+        if kind == 3 or kind == 8:
+            more = f" ={h2.word(b, at + 9)}"
+        if kind == 7:
+            more = f" ={h2.word(b, at + 9)},{h2.word(b, at + 13)}"
+        out.push(f"[{kind} {b[at + 4]} {h2.word(b, at + 5)} {size}{more}]")
+        at += 9 + size
+    return out.join("")
+
+fn step(name: str, c: inout h2.Conn, data: list[u8]):
+    let events = show(h2.feed(c, data, 0))
+    print(name, "=>", events, frames(h2.take(c, 0)), "hỏng" if c.failed else "")
+
+fn once(name: str, data: list[u8]):
+    var c = opened()
+    step(name, c, data)
+
+fn join(parts: list[list[u8]]) -> list[u8]:
+    var out: list[u8] = []
+    for p in parts:
+        out.extend(p)
+    return out
+
+fn hpack():
+    var t = h2.table()
+    for block in [
+        "828684418cf1e3c2e5f23a6ba0ab90f4ff",
+        "828684be5886a8eb10649cbf",
+        "828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf",
+    ]:
+        match h2.decode(t, hex(block), 1000):
+            None => print("hỏng")
+            Some(b) => print(b.fields, t.size)
+    for (name, bad) in [("chỉ số 0", "80"), ("chỉ số ngoài bảng", "ff00"), ("chuỗi thiếu", "400a6375"), ("số quá dài", "ffffffffffffffff"), ("đệm Huffman sai", "00018700"), ("EOS", "000184ffffffff"), ("bảng quá lớn", "3fe2ff03")]:
+        var fresh = h2.table()
+        print(name, h2.decode(fresh, hex(bad), 1000).is_none())
+    var small = h2.table()
+    var many: list[u8] = [0x40, 1, 97, 100]
+    for _ in range(100):
+        many.push(98)
+    for _ in range(50):
+        many.push(0xbe)
+    match h2.decode(small, many, 1000):
+        None => print("hỏng")
+        Some(b) => print("giới hạn", b.over, b.fields.len(), small.entries.len())
+
+fn requests():
+    once("GET", frame(1, 5, 1, asking("GET", "/a?b=1")))
+    once("thiếu :path", frame(1, 5, 1, fields([(":method", "GET"), (":scheme", "http")])))
+    once("connection", frame(1, 5, 1, join([asking("GET", "/"), fields([("connection", "close")])])))
+    once("chữ hoa", frame(1, 5, 1, join([asking("GET", "/"), fields([("X-A", "1")])])))
+    once("xuống dòng", frame(1, 5, 1, join([asking("GET", "/"), fields([("x", "1\r\ny: 2")])])))
+    var c = opened()
+    let head = asking("GET", "/")
+    step("không phải UTF-8", c, frame(1, 5, 1, join([head, [0x40, 1, 97, 2, 255, 254]])))
+    step("request sau vẫn chạy", c, frame(1, 5, 3, join([head, [0x40, 1, 98, 1, 49, 0xbe]])))
+    step("ô bảng cũ vẫn hỏng", c, frame(1, 5, 5, join([head, [0xbf]])))
+    once("pseudo sau header", frame(1, 5, 1, join([fields([("x", "1")]), asking("GET", "/")])))
+    once("cookie", frame(1, 5, 1, join([asking("GET", "/"), fields([("cookie", "a=1"), ("cookie", "b=2")])])))
+    once("POST", join([frame(1, 4, 1, asking("POST", "/")), frame(0, 0, 1, [1, 2]), frame(0, 9, 1, [1, 3, 0])]))
+    once("sai độ dài", join([frame(1, 4, 1, join([asking("POST", "/"), fields([("content-length", "3")])])), frame(0, 1, 1, [1, 2])]))
+    var big: list[u8] = []
+    for _ in range(101):
+        big.push(0)
+    once("body lớn", join([frame(1, 4, 1, asking("POST", "/")), frame(0, 0, 1, big)]))
+    var long = ""
+    for _ in range(1000):
+        long += "x"
+    once("header lớn", frame(1, 5, 1, join([asking("GET", "/"), fields([("x", long)])])))
+    let whole = asking("GET", "/chia")
+    once("CONTINUATION", join([frame(1, 1, 1, whole.slice(0, 5)), frame(9, 0, 1, whole.slice(5, 9)), frame(9, 4, 1, whole.slice(9, whole.len()))]))
+    once("trailer", join([frame(1, 4, 1, asking("POST", "/")), frame(0, 0, 1, [1]), frame(1, 5, 1, fields([("x", "1")]))]))
+
+fn attacks():
+    once("CONTINUATION lạc", frame(9, 4, 1, []))
+    once("xen khung", join([frame(1, 1, 1, []), frame(6, 0, 0, [0, 0, 0, 0, 0, 0, 0, 0])]))
+    once("stream chẵn", frame(1, 5, 2, asking("GET", "/")))
+    once("DATA chưa mở", frame(0, 1, 5, []))
+    once("PUSH_PROMISE", frame(5, 4, 1, [0, 0, 0, 2]))
+    once("đệm quá dài", frame(0, 8, 1, [9, 0]))
+    once("cửa sổ 0", frame(8, 0, 0, [0, 0, 0, 0]))
+    once("cửa sổ tràn", frame(8, 0, 0, [127, 255, 255, 255]))
+    once("khung quá lớn", [255, 255, 255, 0, 0, 0, 0, 0, 1])
+    once("SETTINGS lẻ", frame(4, 0, 0, [1]))
+    once("HPACK hỏng", frame(1, 5, 1, [0x80]))
+    var c = h2.open(limits())
+    let bad = h2.feed(c, bin.from_text("GET / HTTP/1.1\r\nHost: abcdef\r\n\r\n"), 0)
+    print("không phải HTTP/2", c.failed)
+    var rapid = opened()
+    var asked = 0
+    var id = 1
+    while not rapid.failed and id < 9999:
+        asked += h2.feed(rapid, join([frame(1, 5, id, asking("GET", "/")), frame(3, 0, id, [0, 0, 0, 8])]), 0).len()
+        id += 2
+    print("rapid reset", asked, id < 9999, rapid.streams.len(), rapid.orphans)
+    var ping = opened()
+    var sent = 0
+    while not ping.failed and sent < 9999:
+        sent += 1
+        let none = h2.feed(ping, frame(6, 0, 0, [0, 0, 0, 0, 0, 0, 0, 0]), 0)
+    print("ping dồn dập", sent)
+    var flood = opened()
+    var pieces = 0
+    let first = h2.feed(flood, frame(1, 1, 1, asking("GET", "/")), 0)
+    while not flood.failed and pieces < 9999:
+        pieces += 1
+        let none = h2.feed(flood, frame(9, 0, 1, [0, 1, 97, 1, 97]), 0)
+    print("CONTINUATION dồn dập", pieces, flood.block.len() <= 1000)
+
+fn replies():
+    var c = opened()
+    step("SETTINGS cửa sổ 10", c, frame(4, 0, 0, [0, 4, 0, 0, 0, 10]))
+    step("hai request", c, join([frame(1, 5, 1, asking("GET", "/1")), frame(1, 5, 3, asking("GET", "/2"))]))
+    var body: list[u8] = []
+    for i in range(25):
+        body.push(i.to_u8())
+    for id in [1, 3]:
+        h2.respond(c, id, 200, [("content-type", "text/plain"), ("x-a", "b")], false)
+        h2.send(c, id, body, true, 0)
+        h2.done(c, id)
+    print(frames(h2.take(c, 0)), h2.waiting(c, 1), h2.waiting(c, 3), h2.is_busy(c))
+    step("mở thêm", c, frame(8, 0, 1, [0, 0, 0, 15]))
+    print(h2.waiting(c, 1), h2.is_open(c, 1), h2.next_deadline(c, 999))
+    let late = h2.expire(c, 30)
+    print("khách không đọc", frames(h2.take(c, 30)), h2.is_busy(c))
+    step("request chậm", c, frame(1, 4, 5, asking("POST", "/")))
+    print(show(h2.expire(c, 20)))
+    h2.respond(c, 5, 408, [], true)
+    h2.done(c, 5)
+    print(frames(h2.take(c, 20)), h2.is_busy(c))
+    step("đang chạy", c, frame(1, 5, 7, asking("GET", "/")))
+    h2.leave(c)
+    step("sau khi dừng", c, frame(1, 5, 9, asking("GET", "/")))
+    h2.respond(c, 7, 204, [], true)
+    h2.done(c, 7)
+    print(frames(h2.take(c, 20)), h2.is_busy(c))
+
+fn main():
+    hpack()
+    requests()
+    attacks()
+    replies()

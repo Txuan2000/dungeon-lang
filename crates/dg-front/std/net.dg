@@ -101,7 +101,7 @@ fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, identity: int, msg: i
 fn tls_config_raw(cert: str, key: str, client_ca: str, id: inout int, msg: inout str) -> int
 
 @extern("dg_tls_accept")
-fn tls_accept_raw(fd: int, config: int, msg: inout str) -> int
+fn tls_accept_raw(fd: int, config: int, web: int, msg: inout str) -> int
 
 @extern("dg_tls_peer")
 fn tls_peer_raw(fd: int, out: inout list[u8])
@@ -417,10 +417,11 @@ fn tls_config_load(cert_pem: str, key_pem: str, client_ca_pem: str) -> Result[Tl
         return Err(to_error(r, msg))
     return Ok(TlsConfig(id=id))
 
+## `web` khác 0: mời khách chọn HTTP/2 hoặc HTTP/1.1 (ALPN).
 ## @internal
-async fn tls_accept_fd(fd: int, config: int, at: int) -> Result[TlsStream, Error]:
+async fn tls_accept_fd(fd: int, config: int, web: int, at: int) -> Result[TlsStream, Error]:
     var msg = ""
-    let r = tls_accept_raw(fd, config, msg)
+    let r = tls_accept_raw(fd, config, web, msg)
     if r != 0:
         close_raw(fd)
         return Err(to_error(r, msg))
@@ -560,11 +561,11 @@ impl Stream:
 
     ## Phía máy chủ: bắt tay TLS trên kết nối vừa `accept`. Từ đây chỉ dùng `TlsStream` trả về; bắt tay hỏng thì kết nối đã bị đóng.
     fn tls_accept(self, config: TlsConfig) -> task.Task[Result[TlsStream, Error]]:
-        return tls_accept_fd(self.fd, config.id, never())
+        return tls_accept_fd(self.fd, config.id, 0, never())
 
     ## Như `tls_accept` nhưng bắt tay phải xong trong `ms` mili giây.
     fn tls_accept_timeout(self, config: TlsConfig, ms: int) -> task.Task[Result[TlsStream, Error]]:
-        return tls_accept_fd(self.fd, config.id, deadline(ms))
+        return tls_accept_fd(self.fd, config.id, 0, deadline(ms))
 
     ## Đọc tối đa `max` byte thô; list rỗng = bên kia đã đóng (EOF).
     fn read_bytes(self, max: int) -> task.Task[Result[list[u8], Error]]:

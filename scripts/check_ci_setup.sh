@@ -21,3 +21,13 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 echo "every CI job that runs dg has zig installed"
+
+timed='a56_net_concurrent|a58_net_bytes|a58_net_full_duplex|a58_net_timeout|a60_http_server|a61_http_drain|a62_ws_server|b88_tasks_left_at_exit'
+guessing=$(grep -lE 'import std\.(net|http|ws|fetch)' tests/run/*.dg | grep -vE "/($timed)\.dg$" |
+    xargs grep -nE 'sleep_ms\(([2-9]|[0-9]{2,})\)' || true)
+if [ -n "$guessing" ]; then
+    echo "FAIL these network tests guess how long the other side takes; wait for an event instead:"
+    echo "$guessing"
+    exit 1
+fi
+echo "network tests wait for events, not for time"

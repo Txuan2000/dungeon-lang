@@ -1333,7 +1333,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `fetch.Request.identity` trình chứng chỉ và bị bỏ khi chuyển hướng sang server khác, như mọi header đã đặt.
 - **Chỉ hàm tới được**: sau frontend, `dg_ir::prune` bỏ mọi hàm không tới được từ `main`, test hay hàm xuất, cho mọi backend. Nhờ vậy chương trình chỉ dùng TCP
   không kéo theo mbedTLS.
-- Chưa có: ALPN (không HTTP/2), tái dùng phiên do ta quản lý, kiểm tra thu hồi.
+- ALPN: chỉ `std.http` dùng (mời `h2` rồi `http/1.1`); phía khách chưa gửi ALPN. Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
@@ -1363,7 +1363,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   thước và giờ sửa (giây), trần 64 MiB mỗi file. Symlink trong thư mục được đi theo. Đọc file là đồng bộ.
 - **S1**: không có con trỏ hay thread mới nào ở phía người dùng. Closure `fn(..) -> task.Task[T]` được gọi `async fn` trong giá trị trả về;
   closure lưu trữ loại này không `Send` (`tests/fail/a59_async_closure_to_thread`) và kiểm tra lúc chạy của executor vẫn nằm phía sau.
-- **Giới hạn**: handler panic dừng tiến trình; HTTP/1.1 trở xuống; không HTTP/2 hay response theo dòng; không gom lỗi trong
+- **Giới hạn**: handler panic dừng tiến trình; HTTP/2 xem mục riêng bên dưới; không gom lỗi trong
   `accept` (nghỉ 100 ms rồi thử lại, ví dụ khi hết file descriptor).
 - Callback C (`fn(..)`/`cfn(..)`) nhận hàm top-level của **mọi module người dùng** (trước đây chỉ file chính), để module bọc thư viện C tự
   chứa đủ; std vẫn bị cấm.
@@ -1407,6 +1407,24 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   đa 200. Đối chiếu 80.000 cặp mẫu/văn bản ngẫu nhiên với `re` của Python: không lệch. Vòng lặp có thân khớp rỗng (`(a|)*`) theo luật RE2/Rust, khác Python.
 - `fs.remove_all` không đi theo liên kết, kể cả khi bị tráo giữa chừng (lỗi loại CVE-2022-21658 của Rust): POSIX dùng `openat(O_NOFOLLOW)` và `unlinkat`; Windows giữ
   handle của thư mục mà không cho chia sẻ quyền xóa trong lúc xóa bên trong. Từ chối thư mục gốc, `.`, `..` trước khi đụng tới hệ thống file.
+
+### HTTP/2 phía máy chủ (25/12/2026)
+
+- **Chọn giao thức:** qua TLS, máy chủ mời `h2` rồi `http/1.1` bằng ALPN (Schannel, OpenSSL, mbedTLS, Node). Kết nối nào mở đầu bằng
+  `PRI * HTTP/2.0` thì chạy HTTP/2, nên không có TLS vẫn dùng được khi khách biết trước. Không có `Upgrade: h2c`. Handler, middleware,
+  `http.stream`, `http.gzip` viết như cũ; WebSocket vẫn đi HTTP/1.1 (trình duyệt tự chọn vậy).
+- **Tách lõi khỏi socket:** `std.h2` (nội bộ) nhận byte vào `feed`, trả sự kiện, gom byte cần gửi vào `take`. Nhờ vậy test được từng
+  khung trên mọi backend, và fuzz được bằng bản C có UBSan (`tests/fuzz/h2_fuzz.dg`). `std.http` có một task đọc và nhiều nhất một task ghi
+  cho mỗi kết nối, mỗi request là một task.
+- **S1:** toàn bộ viết bằng Dungeon an toàn, không `unsafe:` mới. Phần C thêm vào chỉ là chọn tên ALPN: hàm gọi lại của OpenSSL kiểm biên
+  danh sách của khách trước khi so.
+- **Giới hạn chống tấn công:** 100 stream mỗi kết nối, tính cả handler còn chạy sau khi khách đã huỷ (rapid reset, CVE-2023-44487);
+  quá 1000 khung vô ích (huỷ, ping, settings, CONTINUATION, DATA rỗng) mà không request nào xong thì ngắt; header nén vượt `max_head` thì ngắt,
+  giải nén vượt `max_head` trả 431 mà không giữ dữ liệu (bom HPACK); body đang đợi của mọi stream tối đa 4 lần `max_body`; khách không đọc
+  thì stream bị huỷ sau `write_ms`; hàng đợi gửi quá 1 MiB thì ngừng đọc.
+- **Header lạ:** tên viết hoa, `Connection`, ký tự điều khiển hoặc byte không phải UTF-8 chỉ làm hỏng request đó, không ngắt kết nối.
+- **Giới hạn / nợ:** không server push, bỏ qua độ ưu tiên; response không nén header bằng bảng động hay Huffman; `std.fetch` vẫn
+  dùng HTTP/1.1; `Writer.write` đợi cửa sổ của khách bằng vòng hỏi 1 ms.
 
 ### WebSocket: `std.ws`
 - `app.ws(pattern, ws.options(), fn(s, r): talk(s))`: `talk` là `async fn` nhận `ws.Socket`; trả về thì kết nối đóng. `s.recv() -> Option[Message]`

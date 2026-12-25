@@ -11,7 +11,7 @@
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 
-typedef struct { mbedtls_ssl_config conf; mbedtls_x509_crt cert, clients; mbedtls_pk_context key; } dgm_identity;
+typedef struct { mbedtls_ssl_config conf, web; mbedtls_x509_crt cert, clients; mbedtls_pk_context key; } dgm_identity;
 typedef struct { mbedtls_ssl_context ssl; mbedtls_ssl_config conf; mbedtls_x509_crt ca; int fd, failed; } dgm_conn;
 
 static mbedtls_x509_crt dgm_roots;
@@ -162,7 +162,9 @@ void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_
             mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
             mbedtls_ssl_conf_ca_chain(&s->conf, &s->clients, NULL);
         }
-        return s;
+        static const char* names[] = { "h2", "http/1.1", NULL };
+        s->web = s->conf;
+        if (mbedtls_ssl_conf_alpn_protocols(&s->web, names) == 0) return s;
     }
     mbedtls_ssl_config_free(&s->conf);
     mbedtls_x509_crt_free(&s->cert);
@@ -172,9 +174,10 @@ void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_
     return NULL;
 }
 
-void* dgm_server(void* config, int fd) {
+void* dgm_server(void* config, int fd, int web) {
     dgm_conn* c = dgm_new(fd);
-    if (c && mbedtls_ssl_setup(&c->ssl, &((dgm_identity*)config)->conf) == 0) return c;
+    dgm_identity* own = (dgm_identity*)config;
+    if (c && mbedtls_ssl_setup(&c->ssl, web ? &own->web : &own->conf) == 0) return c;
     if (c) dgm_free(c);
     return NULL;
 }

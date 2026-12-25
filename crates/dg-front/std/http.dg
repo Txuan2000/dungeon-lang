@@ -1,4 +1,4 @@
-## HTTP/1.1 server bất đồng bộ (dùng trong `async fn`): định tuyến, JSON, middleware, file tĩnh, TLS.
+## HTTP/1.1 và HTTP/2 server bất đồng bộ (dùng trong `async fn`): định tuyến, JSON, middleware, file tĩnh, TLS.
 ##
 ##     import std.http
 ##
@@ -10,12 +10,13 @@
 ##
 ## Mỗi kết nối là một task trên cùng một thread. Handler chạy lâu (tính toán, gọi C, đọc file lớn) giữ mọi kết nối khác lại.
 ## Dữ liệu dùng chung giữa các request đặt trong `Rc[T]` mà handler bắt. Handler panic thì cả tiến trình dừng.
-## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Nén: `app.after(http.gzip)`. Chưa có: HTTP/2, trả dữ liệu theo dòng.
+## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Nén: `app.after(http.gzip)`. Máy khách tự chọn HTTP/2 (qua TLS, hoặc gửi thẳng khi không có TLS); handler viết như nhau.
 
 import std.bin
 import std.crypto
 import std.fs
 import std.gzip as gz
+import std.h2
 import std.json as j
 import std.net
 import std.os
@@ -48,10 +49,15 @@ struct Response:
     ## Có thì body được gửi dần bởi hàm này thay cho `body`; xem `http.stream`.
     stream: Option[fn(Writer) -> task.Task[()]]
 
+## @internal
+enum Sink:
+    Wire(ws.Wire)
+    Stream(Session, int)
+
 ## Nơi ghi body của `http.stream`.
 struct Writer:
     ## @internal
-    io: ws.Wire
+    to: Sink
     ## @internal
     ms: int
     ## @internal
@@ -86,11 +92,20 @@ async fn put_part(w: Writer, data: list[u8]) -> bool:
         out = bin.from_text(f"{data.len():x}\r\n")
         out.extend(data)
         out.extend([13, 10])
-    match await w.io.write(out, w.ms):
-        Ok(_) => pass
-        Err(_) => w.open.set(false)
+    let same = w
+    if not await deliver(same, out, false):
+        w.open.set(false)
     w.busy.set(false)
     return w.open.get()
+
+## @internal
+async fn deliver(w: Writer, data: list[u8], ends: bool) -> bool:
+    match w.to:
+        Wire(io) =>
+            match await io.write(data, w.ms):
+                Ok(_) => return true
+                Err(_) => return false
+        Stream(s, id) => return await deliver_frames(s, id, data, ends)
 
 ## @internal
 async fn send_stream(w: Writer, run: owned fn(Writer) -> task.Task[()]) -> bool:
@@ -99,11 +114,17 @@ async fn send_stream(w: Writer, run: owned fn(Writer) -> task.Task[()]) -> bool:
     while w.busy.get():
         await task.sleep_ms(1)
     let ok = w.open.replace(false)
-    if not ok or not w.chunked:
-        return ok
-    match await w.io.write(bin.from_text("0\r\n\r\n"), w.ms):
-        Ok(_) => return true
-        Err(_) => return false
+    match w.to:
+        Stream(s, id) =>
+            if ok:
+                return await deliver_frames(s, id, [], true)
+            s.conn.update(fn(c: inout h2.Conn): h2.reset(c, id, h2.CANCEL))
+            s.kick()
+            return false
+        Wire(_) =>
+            if not ok or not w.chunked:
+                return ok
+            return await deliver(w, bin.from_text("0\r\n\r\n"), true)
 
 ## Quyết định của middleware chạy trước handler.
 enum Step:
@@ -935,15 +956,210 @@ async fn refuse(io: ws.Wire, status: int, ms: int):
     await ws.linger(io, 1000)
 
 ## @internal
+fn starts_like(buf: list[u8], text: str) -> bool:
+    return buf.len() >= text.len() and bin.to_text(buf, 0, text.len()).unwrap_or("") == text
+
+## @internal
 fn wants_close(h: Head) -> bool:
     if h.minor == 0:
         return true
     return has_token(h.headers, "connection", "close")
 
+## Một kết nối HTTP/2: nhiều request chạy cùng lúc, một task đọc và nhiều nhất một task ghi.
+## @internal
+struct Session:
+    io: ws.Wire
+    conn: Rc[h2.Conn]
+    live: Live
+    writing: Rc[bool]
+    dead: Rc[bool]
+    resting: Rc[bool]
+    ms: int
+
+impl Session:
+    ## @internal
+    fn ask(self, q: fn(h2.Conn) -> int) -> int:
+        let out = rc(0)
+        self.conn.update(fn(c: inout h2.Conn): out.set(q(c)))
+        return out.get()
+
+    ## @internal
+    fn is_busy(self) -> bool:
+        return self.ask(fn(c): 1 if h2.is_busy(c) else 0) == 1
+
+    ## @internal
+    fn is_open(self, id: int) -> bool:
+        return not self.dead.get() and self.ask(fn(c): 1 if h2.is_open(c, id) else 0) == 1
+
+    ## @internal
+    fn has_failed(self) -> bool:
+        return self.ask(fn(c): 1 if c.failed else 0) == 1
+
+    ## @internal
+    fn kick(self):
+        if self.writing.get() or self.dead.get():
+            return
+        self.writing.set(true)
+        let running = self.start_flush()
+
+    ## @internal
+    fn start_flush(self) -> task.Task[()]:
+        return flush_frames(self)
+
+    ## Ghi nhận kết nối đang rảnh hay bận, để tắt êm chỉ đợi kết nối bận.
+    ## @internal
+    fn rest(self):
+        let idle = self.dead.get() or not (self.writing.get() or self.is_busy())
+        if idle != self.resting.replace(idle):
+            self.live.idle.set(self.live.idle.get() + (1 if idle else -1))
+
+## @internal
+async fn flush_frames(s: Session):
+    while not s.dead.get():
+        await task.sleep_ms(0)
+        let ready: Rc[list[u8]] = rc([])
+        s.conn.update(fn(c: inout h2.Conn):
+            if s.live.closing.get():
+                h2.leave(c)
+            ready.set(h2.take(c, time.now_ms()))
+        )
+        let data = ready.replace([])
+        if data.is_empty():
+            break
+        match await s.io.write(data, s.ms):
+            Ok(_) => pass
+            Err(_) => s.dead.set(true)
+    s.writing.set(false)
+    if s.live.closing.get() and not s.is_busy():
+        s.io.finish()
+    s.rest()
+
+## Gửi `data` rồi đợi tới khi khách đã mở đủ cửa sổ nhận.
+## @internal
+async fn deliver_frames(s: Session, id: int, data: owned list[u8], ends: bool) -> bool:
+    if not s.is_open(id):
+        return false
+    s.conn.update(fn(c: inout h2.Conn): h2.send(c, id, data, ends, time.now_ms()))
+    s.kick()
+    while not ends and not s.dead.get() and s.ask(fn(c): h2.waiting(c, id)) > 0:
+        await task.sleep_ms(1)
+    return not s.dead.get() if ends else s.is_open(id)
+
+## @internal
+fn frame_fields(r: Response, sized: bool) -> list[(str, str)]:
+    var out: list[(str, str)] = []
+    for (k, v) in r.headers:
+        let low = k.to_lower()
+        match low:
+            "content-length" | "connection" | "keep-alive" | "proxy-connection" | "transfer-encoding" | "upgrade" | "date" => pass
+            _ => out.push((low, v))
+    if sized:
+        out.push(("content-length", f"{r.body.len()}"))
+    out.push(("date", http_date(time.unix_ms())))
+    return out
+
+## @internal
+async fn answer(app: App, s: Session, id: int, fields: list[(str, str)], body: owned list[u8], client: list[str], refused: int):
+    var res = status_page(refused if refused != 0 else 400)
+    var head_only = false
+    if refused == 0:
+        var head = Head(method=fields[0].1, target=fields[1].1, minor=2, headers=fields.slice(2, fields.len()))
+        head_only = head.method == "HEAD"
+        match build_request(head, body, client):
+            None => pass
+            Some(r) =>
+                let own = app
+                res = sound(await run_app(own, r), 200)
+    let empty_body = res.status == 204 or res.status == 304
+    let streamed = res.stream.is_some() and not empty_body
+    let ends = empty_body or head_only or (not streamed and res.body.is_empty())
+    s.conn.update(fn(c: inout h2.Conn):
+        h2.respond(c, id, res.status, frame_fields(res, not empty_body and not streamed), ends)
+        if not ends and not streamed:
+            h2.send(c, id, res.body, true, time.now_ms())
+    )
+    s.kick()
+    if not ends:
+        match res.stream:
+            None => pass
+            Some(run) =>
+                let same = s
+                let sent = await send_stream(Writer(to=Sink.Stream(same, id), ms=s.ms, chunked=false, open=rc(true), busy=rc(false)), run)
+    s.conn.update(fn(c: inout h2.Conn): h2.done(c, id))
+    s.kick()
+    s.rest()
+
+## @internal
+async fn talk_frames(app: App, opt: Options, live: Live, io: ws.Wire, early: list[u8], client: list[str]):
+    let limits = h2.Limits(max_head=opt.max_head, max_body=opt.max_body, head_ms=opt.head_ms, body_ms=opt.body_ms, write_ms=opt.write_ms)
+    let s = Session(io=io, conn=rc(h2.open(limits)), live=live, writing=rc(false), dead=rc(false), resting=rc(false), ms=opt.write_ms)
+    var data = early
+    var quiet_since = time.now_ms()
+    while not s.dead.get():
+        let ready: Rc[list[h2.Event]] = rc([])
+        s.conn.update(fn(c: inout h2.Conn):
+            var events = h2.feed(c, data, time.now_ms())
+            events.extend(h2.expire(c, time.now_ms()))
+            ready.set(events)
+        )
+        for e in ready.replace([]):
+            let own_app = app
+            let own = s
+            let names = client
+            match e:
+                Ready(id, fields, body) =>
+                    let running = answer(own_app, own, id, fields, body, names, 0)
+                Refuse(id, status) =>
+                    let running = answer(own_app, own, id, [], [], names, status)
+        s.kick()
+        while s.writing.get() and s.ask(fn(c): c.output.len()) > 1048576:
+            await task.sleep_ms(1)
+        if s.has_failed():
+            break
+        s.rest()
+        let now = time.now_ms()
+        if s.is_busy():
+            quiet_since = now
+        elif now - quiet_since >= opt.idle_ms:
+            s.conn.update(fn(c: inout h2.Conn): h2.leave(c))
+            s.kick()
+            break
+        let until = s.ask(fn(c): h2.next_deadline(c, now + opt.idle_ms))
+        match await io.read(65536, until - now if until > now else 0):
+            Ok(b) =>
+                if b.is_empty():
+                    break
+                data = b
+                quiet_since = time.now_ms()
+            Err(e) =>
+                data = []
+                match e:
+                    net.Error.TimedOut => pass
+                    _ => s.dead.set(true)
+    while s.writing.get():
+        await task.sleep_ms(1)
+    if not s.dead.get():
+        io.finish()
+        await ws.linger(io, 1000)
+    s.dead.set(true)
+    while s.ask(count_running) > 0:
+        await task.sleep_ms(5)
+    if s.resting.replace(false):
+        live.idle.set(live.idle.get() - 1)
+
+## @internal
+fn count_running(c: h2.Conn) -> int:
+    var n = c.orphans
+    for i in range(c.streams.len()):
+        if c.streams[i].running:
+            n += 1
+    return n
+
 ## @internal
 async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
     let client = crypto.certificate_names(io.peer_certificate())
     var buf: list[u8] = []
+    var fresh = true
     while true:
         if buf.is_empty():
             live.idle.set(live.idle.get() + 1)
@@ -983,6 +1199,12 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                 match parse_head(s):
                     Ok(h) => head = h
                     Err(code) => bad = code
+        if fresh and bad == 505 and end == 14 and starts_like(buf, h2.PREFACE.slice(0, 18)):
+            let early = buf
+            buf = []
+            await talk_frames(app, opt, live, io, early, client)
+            return
+        fresh = false
         let length = body_length(head)
         if bad == 0 and length < -1:
             bad = -length
@@ -1071,7 +1293,7 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                     None => pass
                     Some(run) =>
                         if head.method != "HEAD" and out.status != 204 and out.status != 304:
-                            let w = Writer(io=io, ms=opt.write_ms, chunked=head.minor > 0, open=rc(true), busy=rc(false))
+                            let w = Writer(to=Sink.Wire(io), ms=opt.write_ms, chunked=head.minor > 0, open=rc(true), busy=rc(false))
                             if not await send_stream(w, run):
                                 return
         if not keep:
@@ -1082,7 +1304,7 @@ async fn wire(s: net.Stream, opt: Options) -> Option[ws.Wire]:
     match opt.tls:
         None => return Some(ws.Wire.Tcp(s))
         Some(cfg) =>
-            match await s.tls_accept_timeout(cfg, opt.head_ms):
+            match await net.tls_accept_fd(s.fd, cfg.id, 1, net.deadline(opt.head_ms)):
                 Ok(t) => return Some(ws.Wire.Tls(t))
                 Err(_) => return None
 

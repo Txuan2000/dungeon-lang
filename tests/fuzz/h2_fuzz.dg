@@ -1,0 +1,182 @@
+import std.bin
+import std.h2
+import std.os
+import std.random
+
+fn arg(i: int, default: int) -> int:
+    let a = os.args()
+    if i < a.len():
+        return a[i].parse_int().unwrap_or(default)
+    return default
+
+fn bytes(rng: inout random.Rng, most: int) -> list[u8]:
+    var out: list[u8] = []
+    for _ in range(rng.next_int(0, most)):
+        out.push(rng.next_int(0, 255).to_u8())
+    return out
+
+fn word_text(rng: inout random.Rng) -> str:
+    let parts = ["a", "x-b", "é", "0", ":path", "/", "content-length", "cookie", " ", "\n", "te", "trailers", "host", "GET"]
+    var s = ""
+    for _ in range(rng.next_int(0, 4)):
+        s += parts[rng.next_int(0, parts.len() - 1)]
+    return s
+
+fn round_trip(rng: inout random.Rng, known: list[(str, str)]):
+    var sent: list[(str, str)] = []
+    var block: list[u8] = []
+    for _ in range(rng.next_int(0, 10)):
+        let field = (word_text(rng), word_text(rng)) if rng.next_int(0, 3) > 0 else known[rng.next_int(0, 60)]
+        h2.put_field(block, known, field.0, field.1)
+        sent.push(field)
+    var t = h2.table()
+    match h2.decode(t, block, 1000000):
+        None => panic("hpack: khối vừa ghi không đọc lại được")
+        Some(b) =>
+            if b.over or b.fields != sent:
+                panic(f"hpack: {sent} thành {b.fields}")
+
+fn header_block(rng: inout random.Rng, known: list[(str, str)]) -> list[u8]:
+    var block: list[u8] = []
+    for (k, v) in [(":method", "POST"), (":scheme", "http"), (":path", "/"), (":authority", "x")]:
+        if rng.next_int(0, 30) > 0:
+            h2.put_field(block, known, k, v)
+    if rng.next_int(0, 3) == 0:
+        h2.put_field(block, known, "content-length", f"{rng.next_int(0, 200)}")
+    if rng.next_int(0, 3) == 0:
+        let name = word_text(rng)
+        h2.put_field(block, known, name, word_text(rng))
+    if rng.next_int(0, 5) == 0:
+        block.extend([0x40, 1, 97, 1, rng.next_int(0, 255).to_u8(), 0xbe])
+    if rng.next_int(0, 200) == 0:
+        block.extend(bytes(rng, 20))
+    return block
+
+fn one_frame(rng: inout random.Rng, known: list[(str, str)], next: inout int) -> list[u8]:
+    var out: list[u8] = []
+    var kind = [0, 0, 0, 1, 1, 1, 1, 2, 3, 4, 6, 8, 8, 8, 9, 5, 7, 11][rng.next_int(0, 17)]
+    if next == 1 or ((kind == 5 or kind == 7 or kind == 9) and rng.next_int(0, 150) > 0):
+        kind = 1
+    let odd = rng.next_int(0, 200) == 0
+    var id = 1 + 2 * rng.next_int(0, next / 2 + 1 if odd or next == 1 else next / 2 - 1)
+    if kind == 1 and rng.next_int(0, 6) > 0:
+        id = next
+        next += 2
+    if kind == 4 or kind == 6 or kind == 7 or (kind == 8 and rng.next_int(0, 1) == 0):
+        id = 0
+    var body = bytes(rng, 30)
+    match kind:
+        0 => body = bytes(rng, 300)
+        1 => body = header_block(rng, known)
+        2 => body = [0, 0, 0, 0, 1]
+        3 | 8 => body = [0, 0, rng.next_int(0, 40).to_u8(), rng.next_int(0, 255).to_u8()]
+        4 => body = [0, 4, 0, 0, rng.next_int(0, 3).to_u8(), rng.next_int(0, 255).to_u8()]
+        6 => body = [1, 2, 3, 4, 5, 6, 7, 8]
+        _ => pass
+    var flags = 0
+    if odd:
+        flags = rng.next_int(0, 255)
+    elif kind == 1:
+        flags = 4 + rng.next_int(0, 1)
+    elif kind == 0:
+        flags = 1 if rng.next_int(0, 3) == 0 else 0
+    if (kind == 0 or kind == 1) and not odd and rng.next_int(0, 6) == 0:
+        flags = flags | 8
+        let pad = rng.next_int(0, 9)
+        var padded: list[u8] = [pad.to_u8()]
+        padded.extend(body)
+        for _ in range(pad):
+            padded.push(0)
+        body = padded
+    h2.put_frame(out, kind, flags, id, body.len())
+    out.extend(body)
+    if rng.next_int(0, 400) == 0:
+        out[rng.next_int(0, out.len() - 1)] = rng.next_int(0, 255).to_u8()
+    return out
+
+fn check_output(b: list[u8], windows: inout dict[int, int], first: int):
+    var at = 0
+    while at < b.len():
+        if b.len() - at < 9:
+            panic("đầu khung bị cắt")
+        let size = h2.word(b, at) >> 8
+        let id = h2.word(b, at + 5)
+        if size > h2.MAX_FRAME or at + 9 + size > b.len():
+            panic("khung gửi đi sai độ dài")
+        if b[at + 3] == 0 and size > 0:
+            let used = windows.get(0).unwrap_or(0) + size
+            windows.insert(0, used)
+            if used > first:
+                panic(f"gửi quá cửa sổ của kết nối: {used} trên {first}, stream {id}")
+        at += 9 + size
+
+fn conversation(rng: inout random.Rng, known: list[(str, str)], filler: list[u8]) -> int:
+    let limits = h2.Limits(max_head=2000, max_body=500, head_ms=50, body_ms=50, write_ms=50)
+    var c = h2.open(limits)
+    var hello = bin.from_text(h2.PREFACE)
+    h2.put_frame(hello, 4, 0, 0, 0)
+    var waiting: list[h2.Event] = h2.feed(c, hello, 0)
+    var running: list[int] = []
+    var used: dict[int, int] = {}
+    var granted = 65535
+    var now = 0
+    var next = 1
+    var seen = 0
+    for _ in range(rng.next_int(1, 120)):
+        now += rng.next_int(0, 8)
+        let before = c.window
+        let data = one_frame(rng, known, next)
+        let cut = rng.next_int(0, data.len())
+        waiting.extend(h2.feed(c, data.slice(0, cut), now))
+        waiting.extend(h2.feed(c, data.slice(cut, data.len()), now))
+        granted += c.window - before
+        waiting.extend(h2.expire(c, now))
+        for e in waiting:
+            seen += 1
+            match e:
+                h2.Event.Ready(id, f, _) =>
+                    if f.len() < 2 or f[0].0 != ":method" or f[1].0 != ":path":
+                        panic("request thiếu method hoặc path")
+                    running.push(id)
+                h2.Event.Refuse(id, _) => running.push(id)
+        waiting = []
+        if running.len() > h2.MAX_STREAMS:
+            panic("quá nhiều request cùng chạy")
+        if not running.is_empty() and rng.next_int(0, 1) == 0:
+            let id = running.remove(rng.next_int(0, running.len() - 1))
+            let ends = rng.next_int(0, 3) == 0
+            h2.respond(c, id, 200, [("x", "y")], ends)
+            if not ends:
+                h2.send(c, id, filler.slice(0, rng.next_int(0, filler.len())), false, now)
+                h2.send(c, id, bytes(rng, 100), true, now)
+            h2.done(c, id)
+        if c.streams.len() + c.orphans > h2.MAX_STREAMS or c.orphans < 0:
+            panic(f"sổ stream sai: {c.streams.len()} và {c.orphans}")
+        check_output(h2.take(c, now), used, granted)
+        if c.failed:
+            break
+    for id in running:
+        h2.done(c, id)
+    if c.orphans != 0:
+        panic(f"còn {c.orphans} request không trả chỗ")
+    return seen
+
+fn main():
+    let seed0 = arg(0, 1)
+    let iters = arg(1, 100)
+    let known = h2.known_fields()
+    var filler: list[u8] = []
+    for _ in range(50000):
+        filler.push(7)
+    var seen = 0
+    for i in range(iters):
+        if os.env("FUZZ_TRACE").is_some():
+            print(seed0 + i)
+        var rng = random.rng(seed0 + i)
+        var fresh = h2.table()
+        let junk = h2.decode(fresh, bytes(rng, 60), 1000)
+        round_trip(rng, known)
+        seen += conversation(rng, known, filler)
+    print(f"ok {seed0}" if seen > 0 or iters < 20 else "FAIL: không request nào tới nơi")
+    if os.env("FUZZ_STATS").is_some():
+        print(seen)

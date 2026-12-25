@@ -1,0 +1,54 @@
+[(":method", "GET"), (":scheme", "http"), (":path", "/"), (":authority", "www.example.com")] 57
+[(":method", "GET"), (":scheme", "http"), (":path", "/"), (":authority", "www.example.com"), ("cache-control", "no-cache")] 110
+[(":method", "GET"), (":scheme", "https"), (":path", "/index.html"), (":authority", "www.example.com"), ("custom-key", "custom-value")] 164
+chỉ số 0 true
+chỉ số ngoài bảng true
+chuỗi thiếu true
+số quá dài true
+đệm Huffman sai false
+EOS true
+bảng quá lớn true
+giới hạn true 7 1
+GET => xong 1 [(":method", "GET"), (":path", "/a?b=1"), ("host", "a.b")] 0  
+thiếu :path =>  [3 0 1 4 =1] 
+connection =>  [3 0 1 4 =1] 
+chữ hoa =>  [3 0 1 4 =1] 
+xuống dòng =>  [3 0 1 4 =1] 
+không phải UTF-8 =>  [3 0 1 4 =1] 
+request sau vẫn chạy => xong 3 [(":method", "GET"), (":path", "/"), ("host", "a.b"), ("b", "1"), ("b", "1")] 0  
+ô bảng cũ vẫn hỏng =>  [3 0 5 4 =1] 
+pseudo sau header =>  [3 0 1 4 =1] 
+cookie => xong 1 [(":method", "GET"), (":path", "/"), ("host", "a.b"), ("cookie", "a=1; b=2")] 0  
+POST => xong 1 [(":method", "POST"), (":path", "/"), ("host", "a.b")] 3  
+sai độ dài =>  [3 0 1 4 =1] 
+body lớn => từ chối 1 413  
+header lớn => từ chối 1 431  
+CONTINUATION => xong 1 [(":method", "GET"), (":path", "/chia"), ("host", "a.b")] 0  
+trailer => xong 1 [(":method", "POST"), (":path", "/"), ("host", "a.b")] 1  
+CONTINUATION lạc =>  [7 0 0 8 =0,1] hỏng
+xen khung =>  [7 0 0 8 =0,1] hỏng
+stream chẵn =>  [7 0 0 8 =0,1] hỏng
+DATA chưa mở =>  [7 0 0 8 =0,1] hỏng
+PUSH_PROMISE =>  [7 0 0 8 =0,1] hỏng
+đệm quá dài =>  [7 0 0 8 =0,1] hỏng
+cửa sổ 0 =>  [7 0 0 8 =0,1] hỏng
+cửa sổ tràn =>  [7 0 0 8 =0,3] hỏng
+khung quá lớn =>  [7 0 0 8 =0,6] hỏng
+SETTINGS lẻ =>  [7 0 0 8 =0,6] hỏng
+HPACK hỏng =>  [7 0 0 8 =0,9] hỏng
+không phải HTTP/2 true
+rapid reset 100 true 0 100
+ping dồn dập 1000
+CONTINUATION dồn dập 199 true
+SETTINGS cửa sổ 10 =>  [4 1 0 0] 
+hai request => xong 1 [(":method", "GET"), (":path", "/1"), ("host", "a.b")] 0; xong 3 [(":method", "GET"), (":path", "/2"), ("host", "a.b")] 0  
+[1 4 1 21][1 4 3 21][0 0 3 10][0 0 1 10] 15 15 true
+mở thêm =>  [0 1 1 15] 
+0 false 30
+khách không đọc [3 0 3 4 =8] false
+request chậm =>   
+từ chối 5 408
+[1 5 5 5][3 0 5 4 =0] false
+đang chạy => xong 7 [(":method", "GET"), (":path", "/"), ("host", "a.b")] 0  
+sau khi dừng =>  [7 0 0 8 =7,0][3 0 9 4 =7] 
+[1 5 7 1] false
