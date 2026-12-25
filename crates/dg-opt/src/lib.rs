@@ -8,6 +8,7 @@
 
 use dg_ir::*;
 
+mod facts;
 mod fuse;
 
 /// Work done per pass over a whole program (see `optimize_stats`).
@@ -27,7 +28,7 @@ pub struct Stats {
     pub dict_fused: usize,
     /// Range-loop counter increments whose overflow check was removed (`c < end` held).
     pub counter_unchecked: usize,
-    /// `xs[i]` bounds checks removed (`for i in range(xs.len())`, `xs` length fixed in the body).
+    /// `xs[i]` bounds checks removed (the index is proven in range on every path).
     pub index_unchecked: usize,
 }
 
@@ -47,6 +48,7 @@ pub fn optimize_stats(p: &mut Program) -> Stats {
     for f in p.funcs.iter_mut().filter(|f| f.extern_c.is_none()) {
         for _ in 0..16 {
             let (d0, c0, i0) = (st.dict_fused, st.counter_unchecked, st.index_unchecked);
+            let proven = facts::run(f, &never, &mut st);
             fuse::fuse_dicts(f, &mut st);
             fuse::run_ranges(f, &mut st);
             let fused =
@@ -65,7 +67,7 @@ pub fn optimize_stats(p: &mut Program) -> Stats {
             st.branch_stmts += n0 - n1;
             st.dead_stmts += n1 - n2;
             st.unused_stmts += n2 - n3;
-            if fused + folded + propagated + (n0 - n3) == 0 {
+            if !proven && fused + folded + propagated + (n0 - n3) == 0 {
                 break;
             }
         }
@@ -396,58 +398,16 @@ fn fold_consts(body: &mut Vec<Stmt>) -> usize {
 
 // ---------------------------------------------------------------- 2. branch folding
 
-/// The variant tag local `x` holds at the end of `out`: the nearest earlier `x = Variant(..)` of the
-/// same block, with only plain assignments to *other* locals in between (no call, no write through a
-/// place, no borrow of `x`, no control flow), so nothing can have changed `x`.
-fn known_variant(out: &[Stmt], x: LocalId) -> Option<u32> {
-    fn borrows_x(rv: &Rvalue, x: LocalId) -> bool {
-        match rv {
-            Rvalue::Ref(p) => root(p) == x,
-            Rvalue::Call(..)
-            | Rvalue::CallFn(..)
-            | Rvalue::CallCFn(..)
-            | Rvalue::Builtin(..)
-            | Rvalue::Closure(..)
-            | Rvalue::CloNew(..)
-            | Rvalue::CloView(..) => true,
-            _ => false,
-        }
-    }
-    for s in out.iter().rev() {
-        match s {
-            Stmt::Assign(Place::Local(y), Rvalue::Variant(_, tag, _)) if *y == x => {
-                return Some(*tag)
-            }
-            Stmt::Assign(Place::Local(y), rv) if *y != x && !borrows_x(rv, x) => {}
-            _ => return None,
-        }
-    }
-    None
-}
-
 fn branch_fold(body: &mut Vec<Stmt>) {
     each_block(body, &mut |b| {
         let mut out: Vec<Stmt> = Vec::with_capacity(b.len());
         for s in std::mem::take(b) {
-            let known = match &s {
-                Stmt::Switch {
-                    scrut: Place::Local(x),
-                    ..
-                } => known_variant(&out, *x),
-                _ => None,
-            };
             match s {
                 Stmt::If {
                     cond: Operand::Const(Const::Bool(c)),
                     then,
                     els,
                 } => out.extend(if c { then } else { els }),
-                Stmt::Switch { cases, default, .. } if known.is_some() => {
-                    match cases.into_iter().find(|c| Some(c.0) == known) {
-                        Some(c) => out.extend(c.1),
-                        None => out.extend(default),
-                    }
-                }
                 s => out.push(s),
             }
         }

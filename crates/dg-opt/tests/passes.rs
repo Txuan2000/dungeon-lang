@@ -301,7 +301,7 @@ fn switch_on_known_variant() {
 }
 
 #[test]
-fn switch_not_folded_when_not_adjacent() {
+fn switch_folds_across_a_call_that_cannot_reach_the_local() {
     let mut p = prog(
         Ty::Adt(0),
         1,
@@ -317,7 +317,7 @@ fn switch_not_folded_when_not_adjacent() {
         vec![],
     );
     run(&mut p);
-    assert!(body(&p).contains("Switch"));
+    assert!(!body(&p).contains("Switch"));
 }
 
 #[test]
@@ -585,31 +585,201 @@ fn switch_folds_across_unrelated_assignments() {
     );
 }
 
+fn enum_ref() -> Ty {
+    Ty::Ref(Box::new(Ty::Adt(0)))
+}
+
+fn switch_count(p: &Program) -> usize {
+    body(p).matches("Switch {").count()
+}
+
+fn callee(ret: Ty) -> Func {
+    let value = match ret {
+        Ty::Never => panic_("never"),
+        _ => Stmt::Return(Some(ci(0))),
+    };
+    func("g", ret, vec![], vec![], vec![value])
+}
+
 #[test]
 fn switch_not_folded_after_write_or_borrow() {
-    // x reassigned, written through a reference, or a call in between (which could write through a borrow).
-    let other = Rvalue::Zero(Ty::Adt(0)); // unknown tag
-    let variants: Vec<Vec<Stmt>> = vec![
-        vec![set(0, other.clone())],
+    let deref = |i| Place::Deref(Box::new(l(i)));
+    let changes: Vec<Vec<Stmt>> = vec![
+        vec![set(0, Rvalue::Zero(Ty::Adt(0)))],
+        vec![Stmt::Drop(l(0))],
         vec![Stmt::Assign(
-            Place::Deref(Box::new(l(1))),
-            Rvalue::Variant(0, 0, vec![]),
+            Place::VariantField(Box::new(l(0)), 1, 0),
+            Rvalue::Use(ci(3)),
         )],
-        vec![set(1, Rvalue::Call(1, vec![]))],
+        vec![set(1, Rvalue::Ref(l(0)))],
+        vec![
+            set(1, Rvalue::Ref(l(0))),
+            Stmt::Assign(deref(1), Rvalue::Variant(0, 0, vec![])),
+        ],
+        vec![set(1, Rvalue::Ref(l(0))), set(2, Rvalue::Call(1, vec![]))],
+        vec![Stmt::Loop(vec![
+            set(0, Rvalue::Variant(0, 0, vec![])),
+            Stmt::Break,
+        ])],
+        vec![Stmt::If {
+            cond: cp(3),
+            then: vec![set(0, Rvalue::Variant(0, 0, vec![]))],
+            els: vec![],
+        }],
     ];
-    for (i, mid) in variants.into_iter().enumerate() {
-        let mut p = switch_prog(mid, 2);
-        if i == 1 {
-            p.funcs[0].locals[1].ty = Ty::Ref(Box::new(Ty::Adt(0)));
-        }
-        p.funcs.push(func(
-            "g",
-            I64,
-            vec![],
-            vec![],
-            vec![Stmt::Return(Some(ci(0)))],
-        ));
+    for mid in changes {
+        let mut p = switch_prog(mid, 4);
+        p.funcs[0].body.push(Stmt::Eval(Rvalue::Use(cp(1))));
+        p.funcs[0].locals[1].ty = enum_ref();
+        p.funcs[0].locals[3].ty = Ty::Bool;
+        p.funcs.push(callee(I64));
         run(&mut p);
-        assert!(body(&p).contains("Switch"), "{}", body(&p));
+        assert_eq!(switch_count(&p), 1, "{}", body(&p));
     }
+}
+
+#[test]
+fn borrowed_local_forgets_its_variant_at_each_call_and_write() {
+    let known_then = |change: Stmt| {
+        let mut body = vec![
+            set(1, Rvalue::Ref(l(0))),
+            set(0, Rvalue::Variant(0, 1, vec![ci(7)])),
+            change,
+        ];
+        body.push(Stmt::Switch {
+            scrut: l(0),
+            cases: vec![(1, vec![])],
+            default: vec![],
+        });
+        body.push(Stmt::Eval(Rvalue::Use(cp(1))));
+        let mut p = prog(Ty::Adt(0), 3, body, vec![callee(I64)]);
+        p.funcs[0].locals[1].ty = enum_ref();
+        p.funcs[0].locals[2].ty = I64;
+        run(&mut p);
+        switch_count(&p)
+    };
+    assert_eq!(known_then(set(2, Rvalue::Use(ci(1)))), 0);
+    assert_eq!(known_then(set(2, Rvalue::Call(1, vec![]))), 1);
+    assert_eq!(
+        known_then(Stmt::Assign(
+            Place::Deref(Box::new(l(1))),
+            Rvalue::Variant(0, 0, vec![])
+        )),
+        1
+    );
+}
+
+fn nested_switch(between: Vec<Stmt>) -> Program {
+    let again = Stmt::Switch {
+        scrut: l(0),
+        cases: vec![
+            (0, vec![print(Operand::Const(Const::Str("A2".into())))]),
+            (1, vec![print(Operand::Const(Const::Str("B2".into())))]),
+        ],
+        default: vec![],
+    };
+    let mut arm = between;
+    arm.push(again.clone());
+    let body = vec![
+        Stmt::Switch {
+            scrut: l(0),
+            cases: vec![(1, arm)],
+            default: vec![],
+        },
+        again,
+    ];
+    let mut p = prog(Ty::Adt(0), 1, body, vec![]);
+    p.funcs[0].params = vec![0];
+    p.entry = 1;
+    p.funcs.push(func(
+        "main",
+        Ty::Unit,
+        vec![],
+        vec![],
+        vec![Stmt::Return(None)],
+    ));
+    p.funcs[0].name = "f".into();
+    p
+}
+
+#[test]
+fn switch_inside_a_case_of_the_same_local_is_folded() {
+    let mut p = nested_switch(vec![print(Operand::Const(Const::Str("x".into())))]);
+    run(&mut p);
+    assert_eq!(switch_count(&p), 2, "{}", body(&p));
+    let mut p = nested_switch(vec![set(0, Rvalue::Zero(Ty::Adt(0)))]);
+    run(&mut p);
+    assert_eq!(switch_count(&p), 3, "{}", body(&p));
+}
+
+#[test]
+fn switch_after_branches_that_agree_is_folded() {
+    let variant = |tag: u32, args: Vec<Operand>| set(0, Rvalue::Variant(0, tag, args));
+    let after = |then: Vec<Stmt>, els: Vec<Stmt>| {
+        let mut body = vec![Stmt::If {
+            cond: cp(1),
+            then,
+            els,
+        }];
+        body.push(Stmt::Switch {
+            scrut: l(0),
+            cases: vec![(1, vec![print(Operand::Const(Const::Str("B".into())))])],
+            default: vec![],
+        });
+        let mut p = prog(Ty::Adt(0), 2, body, vec![]);
+        p.funcs[0].locals[1].ty = Ty::Bool;
+        run(&mut p);
+        switch_count(&p)
+    };
+    let one = || variant(1, vec![ci(1)]);
+    assert_eq!(after(vec![one()], vec![one()]), 0);
+    assert_eq!(after(vec![one()], vec![Stmt::Return(None)]), 0);
+    assert_eq!(after(vec![one()], vec![variant(0, vec![])]), 1);
+    assert_eq!(after(vec![one()], vec![]), 1);
+}
+
+#[test]
+fn store_whose_value_shrinks_the_list_keeps_its_check() {
+    let list = Ty::List(Box::new(I64));
+    let at = |i: Operand| Place::Index(Box::new(l(0)), Box::new(i));
+    let shrink = || Rvalue::Builtin(Builtin::ListRemove, vec![cp(1), ci(0)], I64);
+    let body = vec![
+        set(0, Rvalue::List(I64, vec![ci(1), ci(2)])),
+        set(1, Rvalue::Ref(l(0))),
+        Stmt::Assign(at(ci(1)), shrink()),
+        Stmt::Assign(at(ci(1)), Rvalue::Use(ci(5))),
+    ];
+    let mut p = prog(I64, 2, body, vec![]);
+    p.funcs[0].locals[0].ty = list.clone();
+    p.funcs[0].locals[1].ty = Ty::Ref(Box::new(list));
+    run(&mut p);
+    let s = format!("{:?}", p.funcs[0].body);
+    assert_eq!(s.matches("IndexU(").count(), 0, "{s}");
+}
+
+#[test]
+fn large_function_is_optimized_in_about_linear_time() {
+    let time = |n: usize| {
+        let mut body = vec![];
+        for k in 0..n {
+            body.push(set(k + 1, bin(BinOp::Lt, cp(0), ci(k as i128))));
+            body.push(Stmt::If {
+                cond: cp(k + 1),
+                then: vec![print(Operand::Const(Const::Str("t".into())))],
+                els: vec![],
+            });
+        }
+        let mut p = prog(Ty::Bool, n + 1, body, vec![]);
+        p.funcs[0].locals[0].ty = I64;
+        let start = std::time::Instant::now();
+        dg_opt::optimize(&mut p);
+        start.elapsed().as_secs_f64()
+    };
+    time(500);
+    let (small, large) = (time(2000), time(16000));
+    assert!(
+        large < small * 40.0 + 0.5,
+        "8x the code took {:.1}x the time",
+        large / small
+    );
 }

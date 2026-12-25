@@ -129,7 +129,7 @@ impl<'a> Env<'a> {
     }
 }
 
-fn plain_locals(f: &mut Func) -> Vec<bool> {
+pub(crate) fn plain_locals(f: &mut Func) -> Vec<bool> {
     let u = usage(f);
     (0..f.locals.len())
         .map(|x| u[x].1 == u[x].2 && !f.captures.contains(&x))
@@ -289,7 +289,7 @@ impl Base {
     }
 }
 
-fn each_stmt(b: &[Stmt], f: &mut dyn FnMut(&Stmt)) {
+pub(crate) fn each_stmt(b: &[Stmt], f: &mut dyn FnMut(&Stmt)) {
     for s in b {
         f(s);
         match s {
@@ -322,33 +322,86 @@ fn len_calls_on(b: &[Stmt], x: LocalId) -> usize {
     n
 }
 
-/// Every alias (`a = Ref(Local xs)`) of the list local `xs` is only a `Builtin` first argument.
-/// Returns the aliases.
-fn aliases_ok(f: &Func, xs: LocalId, u: &[(usize, usize, usize)]) -> Option<Vec<LocalId>> {
-    let mut al = vec![];
-    let mut refs = vec![0usize; f.locals.len()];
-    each_stmt(&f.body, &mut |s| {
-        if let Stmt::Assign(Place::Local(a), Rvalue::Ref(Place::Local(y))) = s {
-            if *y == xs {
-                al.push(*a);
-                refs[*a] += 1;
-            }
+fn holds_no_reference(t: &Ty) -> bool {
+    match t {
+        Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Str => true,
+        Ty::List(e) => holds_no_reference(e),
+        _ => false,
+    }
+}
+
+fn borrows_ended_by_call(f: &Func, s: &Stmt) -> Vec<LocalId> {
+    let args = match s {
+        Stmt::Eval(Rvalue::Call(_, args)) => args,
+        Stmt::Assign(Place::Local(d), Rvalue::Call(_, args))
+            if holds_no_reference(&f.locals[*d].ty) =>
+        {
+            args
         }
-    });
-    let mut arg0 = vec![0usize; f.locals.len()];
+        _ => return vec![],
+    };
+    let mut lent = vec![];
+    for arg in args {
+        match arg {
+            Operand::Const(_) => {}
+            Operand::Copy(Place::Local(y)) => match &f.locals[*y].ty {
+                Ty::Ref(t) if holds_no_reference(t) => lent.push(*y),
+                t if holds_no_reference(t) => {}
+                _ => return vec![],
+            },
+            _ => return vec![],
+        }
+    }
+    lent
+}
+
+pub(crate) struct Aliases {
+    pub(crate) owner: Vec<Option<LocalId>>,
+    pub(crate) escaped: Vec<bool>,
+}
+
+pub(crate) fn list_aliases(f: &Func, uses: &[(usize, usize, usize)]) -> Aliases {
+    let n = f.locals.len();
+    let mut owner: Vec<Option<LocalId>> = vec![None; n];
+    let mut escaped = vec![false; n];
+    let mut borrows = vec![0usize; n];
+    let mut allowed_reads = vec![0usize; n];
     each_stmt(&f.body, &mut |s| {
+        match s {
+            Stmt::Assign(Place::Local(a), Rvalue::Ref(Place::Local(x))) => {
+                if owner[*a].is_none_or(|y| y == *x) {
+                    borrows[*a] += 1;
+                    owner[*a] = Some(*x);
+                } else {
+                    escaped[*x] = true;
+                }
+            }
+            Stmt::Assign(_, Rvalue::Ref(Place::Local(x)))
+            | Stmt::Eval(Rvalue::Ref(Place::Local(x))) => escaped[*x] = true,
+            _ => {}
+        }
         if let Stmt::Assign(_, Rvalue::Builtin(_, a, _)) | Stmt::Eval(Rvalue::Builtin(_, a, _)) = s
         {
             if let Some(Operand::Copy(Place::Local(y))) = a.first() {
-                arg0[*y] += 1;
+                allowed_reads[*y] += 1;
             }
         }
+        for y in borrows_ended_by_call(f, s) {
+            allowed_reads[y] += 1;
+        }
     });
-    al.sort();
-    al.dedup();
-    al.iter()
-        .all(|&a| u[a].1 == u[a].2 && u[a].2 == arg0[a] && u[a].0 == refs[a])
-        .then_some(al)
+    for a in 0..n {
+        let Some(x) = owner[a] else {
+            continue;
+        };
+        let (writes, places, reads) = uses[a];
+        let preset = f.params.contains(&a) || f.captures.contains(&a);
+        if preset || places != reads || reads != allowed_reads[a] || writes != borrows[a] {
+            escaped[x] = true;
+            owner[a] = None;
+        }
+    }
+    Aliases { owner, escaped }
 }
 
 fn ok_place(p: &Place, b: Base) -> bool {
@@ -466,10 +519,16 @@ fn range_loops(f: &mut Func, st: &mut Stats) {
     let u = usage(f);
     let plain = plain_locals(f);
     let snapshot_locals = f.locals.clone();
+    let found = list_aliases(f, &u);
     let mut alias_cache: Cache = HashMap::new();
     for (x, l) in snapshot_locals.iter().enumerate() {
-        if matches!(l.ty, Ty::List(_)) && !f.captures.contains(&x) {
-            alias_cache.insert(x, aliases_ok(f, x, &u));
+        if matches!(l.ty, Ty::List(_)) && !f.captures.contains(&x) && !found.escaped[x] {
+            alias_cache.insert(x, vec![]);
+        }
+    }
+    for (a, x) in found.owner.iter().enumerate() {
+        if let Some(aliases) = x.and_then(|x| alias_cache.get_mut(&x)) {
+            aliases.push(a);
         }
     }
     let (mut idx_n, mut add_n) = (0, 0);
@@ -488,7 +547,7 @@ fn range_loops(f: &mut Func, st: &mut Stats) {
     st.index_unchecked += idx_n;
 }
 
-type Cache = HashMap<LocalId, Option<Vec<LocalId>>>;
+type Cache = HashMap<LocalId, Vec<LocalId>>;
 
 /// Returns (counter adds made unchecked, index places made unchecked).
 fn one_loop(
@@ -575,7 +634,7 @@ fn one_loop(
         vec![]
     } else {
         match cache.get(&x) {
-            Some(Some(a)) => a.clone(),
+            Some(a) => a.clone(),
             _ => return (adds, 0),
         }
     };

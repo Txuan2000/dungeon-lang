@@ -1,0 +1,872 @@
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+const FACT_LIMIT: usize = 256;
+const INVARIANT_ROUNDS: usize = 8;
+const CONDITION_LIMIT: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Val {
+    Num(usize),
+    Int(i128),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Cond {
+    op: BinOp,
+    a: Val,
+    b: Val,
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Meaning {
+    when_true: Vec<Cond>,
+    when_false: Vec<Cond>,
+}
+
+impl Meaning {
+    fn of(c: Cond) -> Meaning {
+        Meaning {
+            when_true: vec![c],
+            when_false: vec![negated(c)],
+        }
+    }
+
+    fn inverted(self) -> Meaning {
+        Meaning {
+            when_true: self.when_false,
+            when_false: self.when_true,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct State {
+    vals: BTreeMap<LocalId, Val>,
+    conds: BTreeMap<LocalId, Meaning>,
+    lens: BTreeMap<LocalId, Val>,
+    less: BTreeSet<(Val, Val)>,
+    nonneg: BTreeSet<usize>,
+    variants: BTreeMap<LocalId, u32>,
+}
+
+impl State {
+    fn limit_size(&mut self) {
+        let largest = [
+            self.vals.len(),
+            self.conds.len(),
+            self.lens.len(),
+            self.less.len(),
+            self.nonneg.len(),
+            self.variants.len(),
+        ];
+        if largest.iter().any(|n| *n > FACT_LIMIT) {
+            *self = State::default();
+        }
+    }
+
+    fn is_nonneg(&self, v: Val) -> bool {
+        match v {
+            Val::Int(k) => k >= 0,
+            Val::Num(n) => self.nonneg.contains(&n),
+        }
+    }
+
+    fn set_nonneg(&mut self, v: Val) {
+        if let Val::Num(n) = v {
+            self.nonneg.insert(n);
+        }
+    }
+
+    fn assume_less(&mut self, a: Val, b: Val) {
+        self.less.insert((a, b));
+        if self.is_nonneg(a) || matches!(a, Val::Int(-1)) {
+            self.set_nonneg(b);
+        }
+    }
+
+    fn assume_at_most(&mut self, a: Val, b: Val) {
+        match (a, b) {
+            (Val::Int(k), b) => self.assume_less(Val::Int(k - 1), b),
+            (a, Val::Int(k)) => self.assume_less(a, Val::Int(k + 1)),
+            (a, b) if self.is_nonneg(a) => self.set_nonneg(b),
+            _ => {}
+        }
+    }
+
+    fn assume(&mut self, c: Cond) {
+        let Cond { op, a, b } = c;
+        match op {
+            BinOp::Lt => self.assume_less(a, b),
+            BinOp::Gt => self.assume_less(b, a),
+            BinOp::Le => self.assume_at_most(a, b),
+            BinOp::Ge => self.assume_at_most(b, a),
+            BinOp::Ne => {
+                if a == Val::Int(0) && self.is_nonneg(b) {
+                    self.assume_less(a, b);
+                } else if b == Val::Int(0) && self.is_nonneg(a) {
+                    self.assume_less(b, a);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_less(&self, a: Val, b: Val) -> bool {
+        if self.less.contains(&(a, b)) {
+            return true;
+        }
+        let Val::Int(k) = a else {
+            return false;
+        };
+        if let Val::Int(m) = b {
+            return k < m;
+        }
+        self.less
+            .iter()
+            .any(|(x, y)| *y == b && matches!(x, Val::Int(j) if *j >= k))
+            || (k == 0 && self.less.iter().any(|(x, y)| *y == b && self.is_nonneg(*x)))
+    }
+
+    fn forget_local(&mut self, x: LocalId) {
+        self.vals.remove(&x);
+        self.conds.remove(&x);
+        self.lens.remove(&x);
+        self.variants.remove(&x);
+    }
+}
+
+struct Shape {
+    plain: Vec<bool>,
+    integer: Vec<bool>,
+    borrowed: Vec<bool>,
+    alias_of: Vec<Option<LocalId>>,
+    list: Vec<bool>,
+    list_param: Vec<bool>,
+    scalar_elements: Vec<bool>,
+    enum_value: Vec<bool>,
+}
+
+impl Shape {
+    fn new(f: &mut Func) -> Shape {
+        let uses = usage(f);
+        let plain = fuse::plain_locals(f);
+        let n = f.locals.len();
+        let aliases = fuse::list_aliases(f, &uses);
+        let mut borrowed = vec![false; n];
+        fuse::each_stmt(&f.body, &mut |s| {
+            if let Stmt::Assign(_, Rvalue::Ref(p)) | Stmt::Eval(Rvalue::Ref(p)) = s {
+                borrowed[root(p)] = true;
+            }
+        });
+        for x in &f.captures {
+            borrowed[*x] = true;
+        }
+        let list: Vec<bool> = (0..n)
+            .map(|x| {
+                matches!(f.locals[x].ty, Ty::List(_))
+                    && !f.captures.contains(&x)
+                    && !aliases.escaped[x]
+            })
+            .collect();
+        let list_param = (0..n)
+            .map(|x| {
+                matches!(&f.locals[x].ty, Ty::Ref(t) if matches!(**t, Ty::List(_)))
+                    && f.params.contains(&x)
+                    && uses[x].0 == 0
+                    && !borrowed[x]
+            })
+            .collect();
+        let scalar_elements = f
+            .locals
+            .iter()
+            .map(|l| match &l.ty {
+                Ty::List(e) => e.is_copy(),
+                Ty::Ref(t) => matches!(&**t, Ty::List(e) if e.is_copy()),
+                _ => false,
+            })
+            .collect();
+        Shape {
+            plain,
+            integer: f
+                .locals
+                .iter()
+                .map(|l| matches!(l.ty, Ty::Int(_)))
+                .collect(),
+            borrowed,
+            alias_of: aliases.owner,
+            list,
+            list_param,
+            scalar_elements,
+            enum_value: f
+                .locals
+                .iter()
+                .map(|l| matches!(l.ty, Ty::Adt(_)))
+                .collect(),
+        }
+    }
+
+    fn list_place(&self, p: &Place) -> Option<LocalId> {
+        match p {
+            Place::Local(x) if self.list[*x] => Some(*x),
+            Place::Deref(q) => match &**q {
+                Place::Local(x) if self.list_param[*x] => Some(*x),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn measured_list(&self, o: &Operand) -> Option<LocalId> {
+        let Operand::Copy(Place::Local(x)) = o else {
+            return None;
+        };
+        match self.alias_of[*x] {
+            Some(list) => self.list[list].then_some(list),
+            None => self.list_param[*x].then_some(*x),
+        }
+    }
+}
+
+fn suspends(b: Builtin) -> bool {
+    matches!(
+        b,
+        Builtin::AsyncFn
+            | Builtin::Await
+            | Builtin::TaskGroup
+            | Builtin::GroupWait
+            | Builtin::TaskYield
+            | Builtin::RunLoop
+            | Builtin::ThreadScope
+    )
+}
+
+fn leaves_lists_alone(b: Builtin) -> bool {
+    matches!(
+        b,
+        Builtin::SetLoc
+            | Builtin::PrintStr
+            | Builtin::StrLen
+            | Builtin::StrAt
+            | Builtin::StrSlice
+            | Builtin::ListLen
+            | Builtin::ListSlice
+            | Builtin::IntAbs
+            | Builtin::FloatSqrt
+            | Builtin::FloatAbs
+            | Builtin::CharIsDigit
+            | Builtin::CharIsAlpha
+            | Builtin::CharIsSpace
+    )
+}
+
+fn changes_only_its_target(rv: &Rvalue) -> bool {
+    match rv {
+        Rvalue::Builtin(b, ..) => leaves_lists_alone(*b),
+        Rvalue::Call(..)
+        | Rvalue::CallFn(..)
+        | Rvalue::CallCFn(..)
+        | Rvalue::Closure(..)
+        | Rvalue::CloNew(..)
+        | Rvalue::CloView(..) => false,
+        _ => true,
+    }
+}
+
+struct Pass<'a> {
+    shape: Shape,
+    never: &'a [bool],
+    next: usize,
+    folded_stmts: usize,
+    unchecked: usize,
+}
+
+impl Pass<'_> {
+    fn fresh(&mut self) -> Val {
+        self.next += 1;
+        Val::Num(self.next)
+    }
+
+    fn value(&mut self, o: &Operand, st: &mut State) -> Option<Val> {
+        match o {
+            Operand::Const(Const::Int(k, _)) => Some(Val::Int(*k)),
+            Operand::Copy(Place::Local(x)) if self.shape.plain[*x] && self.shape.integer[*x] => {
+                Some(match st.vals.get(x) {
+                    Some(v) => *v,
+                    None => {
+                        let v = self.fresh();
+                        st.vals.insert(*x, v);
+                        v
+                    }
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn length(&mut self, list: LocalId, st: &mut State) -> Val {
+        if let Some(v) = st.lens.get(&list) {
+            return *v;
+        }
+        let v = self.fresh();
+        st.set_nonneg(v);
+        st.lens.insert(list, v);
+        v
+    }
+
+    fn forget_params(&self, st: &mut State) {
+        let shape = &self.shape;
+        st.lens.retain(|x, _| !shape.list_param[*x]);
+    }
+
+    fn forget_borrowed_variants(&self, st: &mut State) {
+        let shape = &self.shape;
+        st.variants.retain(|x, _| !shape.borrowed[*x]);
+    }
+
+    fn forget_moved_lists(&self, s: &mut Stmt, st: &mut State) {
+        let shape = &self.shape;
+        walk_head(s, &mut |n| {
+            if let Node::Op(Operand::Copy(Place::Local(x))) = n {
+                if shape.list[*x] {
+                    st.lens.remove(x);
+                }
+            }
+        });
+    }
+
+    fn forget_effects_of_rvalue(&self, rv: &Rvalue, st: &mut State) {
+        match rv {
+            Rvalue::Builtin(b, args, _) => {
+                if suspends(*b) {
+                    *st = State::default();
+                    return;
+                }
+                if leaves_lists_alone(*b) {
+                    return;
+                }
+                self.forget_borrowed_variants(st);
+                let own = match args.first() {
+                    Some(Operand::Copy(Place::Local(x))) => self.shape.alias_of[*x],
+                    _ => None,
+                };
+                match own {
+                    Some(list) => {
+                        st.lens.remove(&list);
+                    }
+                    None => self.forget_params(st),
+                }
+            }
+            Rvalue::Ref(p) => {
+                st.variants.remove(&root(p));
+            }
+            rv if !changes_only_its_target(rv) => {
+                if let Rvalue::Call(_, args) = rv {
+                    for arg in args {
+                        if let Operand::Copy(Place::Local(a)) = arg {
+                            if let Some(list) = self.shape.alias_of[*a] {
+                                st.lens.remove(&list);
+                            }
+                        }
+                    }
+                }
+                self.forget_borrowed_variants(st);
+                self.forget_params(st);
+            }
+            _ => {}
+        }
+    }
+
+    fn forget_effects_of_dest(&self, d: &Place, st: &mut State) {
+        if let Place::Local(x) = d {
+            st.forget_local(*x);
+            return;
+        }
+        let x = root(d);
+        st.variants.remove(&x);
+        self.forget_borrowed_variants(st);
+        if self.shape.list_place(d).is_some() {
+            st.lens.remove(&x);
+        }
+        let stores_scalar_element = match d {
+            Place::Index(list, _) | Place::IndexU(list, _) => {
+                self.shape.list_place(list).is_some() && self.shape.scalar_elements[x]
+            }
+            _ => false,
+        };
+        if !stores_scalar_element {
+            self.forget_params(st);
+        }
+    }
+
+    fn forget_effects(&self, s: &mut Stmt, st: &mut State) {
+        self.forget_moved_lists(s, st);
+        match s {
+            Stmt::Assign(d, rv) => {
+                self.forget_effects_of_rvalue(rv, st);
+                self.forget_effects_of_dest(d, st);
+            }
+            Stmt::Eval(rv) => self.forget_effects_of_rvalue(rv, st),
+            Stmt::Drop(p) => self.forget_effects_of_dest(p, st),
+            _ => {}
+        }
+    }
+
+    fn forget_effects_of_block(&self, b: &mut [Stmt], st: &mut State) {
+        for s in b {
+            self.forget_effects(s, st);
+            match s {
+                Stmt::If { then, els, .. } => {
+                    self.forget_effects_of_block(then, st);
+                    self.forget_effects_of_block(els, st);
+                }
+                Stmt::Loop(b) => self.forget_effects_of_block(b, st),
+                Stmt::Switch { cases, default, .. } => {
+                    for c in cases {
+                        self.forget_effects_of_block(&mut c.1, st);
+                    }
+                    self.forget_effects_of_block(default, st);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn never_negative_in_loop(&self, body: &[Stmt], entry: &State) -> BTreeSet<LocalId> {
+        let mut candidates: BTreeSet<LocalId> = entry
+            .vals
+            .iter()
+            .filter(|(_, v)| entry.is_nonneg(**v))
+            .map(|(x, _)| *x)
+            .collect();
+        for _ in 0..INVARIANT_ROUNDS {
+            let mut broken = BTreeSet::new();
+            fuse::each_stmt(body, &mut |s| {
+                if let Stmt::Assign(Place::Local(x), rv) = s {
+                    if candidates.contains(x) && !stays_nonneg(rv, &candidates) {
+                        broken.insert(*x);
+                    }
+                }
+            });
+            if broken.is_empty() {
+                return candidates;
+            }
+            candidates.retain(|x| !broken.contains(x));
+        }
+        BTreeSet::new()
+    }
+
+    fn loop_head(&mut self, body: &mut [Stmt], entry: &State) -> State {
+        let invariant = self.never_negative_in_loop(body, entry);
+        let mut head = entry.clone();
+        self.forget_effects_of_block(body, &mut head);
+        for x in invariant {
+            if let std::collections::btree_map::Entry::Vacant(e) = head.vals.entry(x) {
+                self.next += 1;
+                e.insert(Val::Num(self.next));
+                head.nonneg.insert(self.next);
+            }
+        }
+        head
+    }
+
+    fn join(&mut self, a: Option<State>, b: Option<State>) -> Option<State> {
+        let (a, b) = match (a, b) {
+            (Some(a), Some(b)) => (a, b),
+            (a, b) => return a.or(b),
+        };
+        let mut out = State {
+            less: a.less.intersection(&b.less).copied().collect(),
+            nonneg: a.nonneg.intersection(&b.nonneg).copied().collect(),
+            ..State::default()
+        };
+        for (x, v) in &a.vals {
+            let Some(w) = b.vals.get(x) else {
+                continue;
+            };
+            if v == w {
+                out.vals.insert(*x, *v);
+            } else if a.is_nonneg(*v) && b.is_nonneg(*w) {
+                let merged = self.fresh();
+                out.set_nonneg(merged);
+                out.vals.insert(*x, merged);
+            }
+        }
+        out.conds = same_entries(&a.conds, &b.conds);
+        out.lens = same_entries(&a.lens, &b.lens);
+        out.variants = same_entries(&a.variants, &b.variants);
+        Some(out)
+    }
+
+    fn drop_proven_checks(&mut self, p: &mut Place, st: &mut State) {
+        let Place::Index(list, index) = p else {
+            return;
+        };
+        let Some(x) = self.shape.list_place(list) else {
+            return;
+        };
+        let (Some(i), Some(len)) = (self.value(index, st), st.lens.get(&x).copied()) else {
+            return;
+        };
+        if st.is_nonneg(i) && st.is_less(i, len) {
+            *p = Place::IndexU(list.clone(), index.clone());
+            self.unchecked += 1;
+        }
+    }
+
+    fn drop_proven_checks_of(&mut self, s: &mut Stmt, st: &mut State) {
+        walk_accesses(s, &mut |n| {
+            if let Node::Place(p) = n {
+                each_projection(p, &mut |q| self.drop_proven_checks(q, st));
+            }
+        });
+    }
+
+    fn learn_from_accesses(&mut self, s: &mut Stmt, st: &mut State) {
+        walk_accesses(s, &mut |n| {
+            if let Node::Place(p) = n {
+                each_projection(p, &mut |q| {
+                    let (Place::Index(list, index) | Place::IndexU(list, index)) = q else {
+                        return;
+                    };
+                    let Some(x) = self.shape.list_place(list) else {
+                        return;
+                    };
+                    let Some(i) = self.value(index, st) else {
+                        return;
+                    };
+                    let len = self.length(x, st);
+                    st.set_nonneg(i);
+                    st.assume_less(i, len);
+                });
+            }
+        });
+    }
+
+    fn learn_from_result(&mut self, x: LocalId, rv: &Rvalue, st: &mut State) -> Learned {
+        let mut learned = Learned::default();
+        match rv {
+            Rvalue::Use(o) => {
+                learned.val = self.value(o, st);
+                if let Operand::Copy(Place::Local(y)) = o {
+                    learned.cond = st.conds.get(y).cloned();
+                    learned.len = st.lens.get(y).copied().filter(|_| self.shape.list[*y]);
+                    learned.variant = st.variants.get(y).copied();
+                }
+            }
+            Rvalue::Clone(Place::Local(y)) => {
+                learned.variant = st.variants.get(y).copied();
+            }
+            Rvalue::Zero(Ty::Int(_)) => learned.val = Some(Val::Int(0)),
+            Rvalue::Variant(_, tag, _) => learned.variant = Some(*tag),
+            Rvalue::List(_, items) => learned.len = Some(Val::Int(items.len() as i128)),
+            Rvalue::Builtin(Builtin::ListLen, args, _) => {
+                if let Some(list) = self.shape.measured_list(&args[0]) {
+                    learned.val = Some(self.length(list, st));
+                }
+            }
+            Rvalue::Bin(op, a, b) => {
+                if let (Some(a), Some(b)) = (self.value(a, st), self.value(b, st)) {
+                    match op {
+                        BinOp::Add | BinOp::Mul => {
+                            if st.is_nonneg(a) && st.is_nonneg(b) {
+                                let v = self.fresh();
+                                st.set_nonneg(v);
+                                learned.val = Some(v);
+                            }
+                        }
+                        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
+                            learned.cond = Some(Meaning::of(Cond { op: *op, a, b }))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Rvalue::Un(UnOp::Not, Operand::Copy(Place::Local(y))) => {
+                learned.cond = st.conds.get(y).cloned().map(Meaning::inverted);
+            }
+            _ => {}
+        }
+        if !self.shape.plain[x] {
+            learned.val = None;
+            learned.cond = None;
+        }
+        if !self.shape.integer[x] {
+            learned.val = None;
+        }
+        if !self.shape.enum_value[x] {
+            learned.variant = None;
+        }
+        if !self.shape.list[x] {
+            learned.len = None;
+        }
+        learned
+    }
+
+    fn name_values_read(&mut self, b: &mut [Stmt], st: &mut State) {
+        for s in b {
+            let Stmt::Assign(Place::Local(_), rv) = s else {
+                continue;
+            };
+            walk_rv(rv, &mut |n| {
+                if let Node::Op(o) = n {
+                    self.value(o, st);
+                }
+            });
+            let measured = match rv {
+                Rvalue::Builtin(Builtin::ListLen, args, _) => self.shape.measured_list(&args[0]),
+                _ => None,
+            };
+            if let Some(list) = measured {
+                self.length(list, st);
+            }
+        }
+    }
+
+    fn straight(&mut self, s: &mut Stmt, st: &mut State) {
+        self.drop_proven_checks_of(s, st);
+        self.learn_from_accesses(s, st);
+        let learned = match s {
+            Stmt::Assign(Place::Local(x), rv) => Some((*x, self.learn_from_result(*x, rv, st))),
+            _ => None,
+        };
+        self.forget_effects(s, st);
+        if let Some((x, learned)) = learned {
+            learned.store(x, st);
+        }
+        st.limit_size();
+    }
+
+    fn block(
+        &mut self,
+        b: Vec<Stmt>,
+        mut state: Option<State>,
+        out: &mut Vec<Stmt>,
+    ) -> Option<State> {
+        for mut s in b {
+            let Some(mut st) = state else {
+                out.push(s);
+                state = None;
+                continue;
+            };
+            state = match &mut s {
+                Stmt::If { cond, then, els } => {
+                    let tested = match cond {
+                        Operand::Copy(Place::Local(x)) => Some(*x),
+                        _ => None,
+                    };
+                    let lazy_and = els.is_empty();
+                    let lazy_or = then.is_empty();
+                    if lazy_and != lazy_or {
+                        self.name_values_read(if lazy_and { then } else { els }, &mut st);
+                    }
+                    let before = tested.and_then(|x| st.conds.get(&x).cloned());
+                    let mut st_then = st.clone();
+                    let mut st_els = st;
+                    if let Some(meaning) = &before {
+                        meaning.when_true.iter().for_each(|c| st_then.assume(*c));
+                        meaning.when_false.iter().for_each(|c| st_els.assume(*c));
+                    }
+                    let after_then = self.nested(then, st_then);
+                    let after_els = self.nested(els, st_els);
+                    let combined = tested.filter(|_| lazy_and != lazy_or).and_then(|x| {
+                        let arm = if lazy_and { &after_then } else { &after_els };
+                        let last = arm.as_ref()?.conds.get(&x).cloned();
+                        Some((x, combine(before, last, lazy_and)))
+                    });
+                    let mut after = self.join(after_then, after_els);
+                    if let (Some(st), Some((x, meaning))) = (&mut after, combined) {
+                        st.conds.insert(x, meaning);
+                    }
+                    after
+                }
+                Stmt::Loop(body) => {
+                    let head = self.loop_head(body, &st);
+                    self.nested(body, head.clone());
+                    Some(head)
+                }
+                Stmt::Switch {
+                    scrut,
+                    cases,
+                    default,
+                } => {
+                    let subject = match scrut {
+                        Place::Local(x) if self.shape.enum_value[*x] => Some(*x),
+                        _ => None,
+                    };
+                    let known = subject.and_then(|x| st.variants.get(&x).copied());
+                    if let Some(tag) = known {
+                        let before = count(std::slice::from_ref(&s));
+                        let arm = taken_arm(s, tag);
+                        self.folded_stmts += before - count(&arm);
+                        state = self.block(arm, Some(st), out);
+                        continue;
+                    }
+                    let mut after = None;
+                    for (tag, arm) in cases.iter_mut() {
+                        let mut st = st.clone();
+                        if let Some(x) = subject {
+                            st.variants.insert(x, *tag);
+                        }
+                        let end = self.nested(arm, st);
+                        after = self.join(after, end);
+                    }
+                    let end = self.nested(default, st);
+                    self.join(after, end)
+                }
+                s => {
+                    self.straight(s, &mut st);
+                    (!diverges(s, self.never)).then_some(st)
+                }
+            };
+            out.push(s);
+        }
+        state
+    }
+
+    fn nested(&mut self, b: &mut Vec<Stmt>, st: State) -> Option<State> {
+        let mut out = Vec::with_capacity(b.len());
+        let end = self.block(std::mem::take(b), Some(st), &mut out);
+        *b = out;
+        end
+    }
+}
+
+#[derive(Default)]
+struct Learned {
+    val: Option<Val>,
+    cond: Option<Meaning>,
+    len: Option<Val>,
+    variant: Option<u32>,
+}
+
+impl Learned {
+    fn store(self, x: LocalId, st: &mut State) {
+        if let Some(v) = self.val {
+            st.vals.insert(x, v);
+        }
+        if let Some(c) = self.cond {
+            st.conds.insert(x, c);
+        }
+        if let Some(v) = self.len {
+            st.lens.insert(x, v);
+        }
+        if let Some(tag) = self.variant {
+            st.variants.insert(x, tag);
+        }
+    }
+}
+
+fn combine(first: Option<Meaning>, second: Option<Meaning>, lazy_and: bool) -> Meaning {
+    let (first, second) = (first.unwrap_or_default(), second.unwrap_or_default());
+    let mut both = Meaning::default();
+    if lazy_and {
+        both.when_true = [first.when_true, second.when_true].concat();
+        both.when_true.truncate(CONDITION_LIMIT);
+    } else {
+        both.when_false = [first.when_false, second.when_false].concat();
+        both.when_false.truncate(CONDITION_LIMIT);
+    }
+    both
+}
+
+fn same_entries<T: Clone + PartialEq>(
+    a: &BTreeMap<LocalId, T>,
+    b: &BTreeMap<LocalId, T>,
+) -> BTreeMap<LocalId, T> {
+    a.iter()
+        .filter(|(x, v)| b.get(x) == Some(v))
+        .map(|(x, v)| (*x, v.clone()))
+        .collect()
+}
+
+fn negated(c: Cond) -> Cond {
+    let op = match c.op {
+        BinOp::Lt => BinOp::Ge,
+        BinOp::Ge => BinOp::Lt,
+        BinOp::Gt => BinOp::Le,
+        BinOp::Le => BinOp::Gt,
+        BinOp::Eq => BinOp::Ne,
+        BinOp::Ne => BinOp::Eq,
+        op => op,
+    };
+    Cond { op, ..c }
+}
+
+fn stays_nonneg(rv: &Rvalue, nonneg: &BTreeSet<LocalId>) -> bool {
+    let ok = |o: &Operand| match o {
+        Operand::Const(Const::Int(k, _)) => *k >= 0,
+        Operand::Copy(Place::Local(x)) => nonneg.contains(x),
+        _ => false,
+    };
+    match rv {
+        Rvalue::Use(o) => ok(o),
+        Rvalue::Bin(BinOp::Add | BinOp::Mul, a, b) => ok(a) && ok(b),
+        _ => false,
+    }
+}
+
+fn each_projection(p: &mut Place, f: &mut dyn FnMut(&mut Place)) {
+    match p {
+        Place::Local(_) => {}
+        Place::Deref(q)
+        | Place::Field(q, _)
+        | Place::VariantField(q, ..)
+        | Place::Index(q, _)
+        | Place::IndexU(q, _) => each_projection(q, f),
+    }
+    f(p);
+}
+
+fn walk_accesses(s: &mut Stmt, f: &mut dyn FnMut(Node)) {
+    match s {
+        Stmt::Assign(d, rv) => {
+            if !matches!(d, Place::Local(_)) && changes_only_its_target(rv) {
+                walk_place(d, f);
+            }
+            walk_rv(rv, f);
+        }
+        Stmt::Eval(rv) => walk_rv(rv, f),
+        _ => {}
+    }
+}
+
+fn taken_arm(s: Stmt, tag: u32) -> Vec<Stmt> {
+    let Stmt::Switch { cases, default, .. } = s else {
+        return vec![s];
+    };
+    cases
+        .into_iter()
+        .find(|c| c.0 == tag)
+        .map_or(default, |c| c.1)
+}
+
+fn walk_head(s: &mut Stmt, f: &mut dyn FnMut(Node)) {
+    match s {
+        Stmt::Assign(d, rv) => {
+            if !matches!(d, Place::Local(_)) {
+                walk_place(d, f);
+            }
+            walk_rv(rv, f);
+        }
+        Stmt::Eval(rv) => walk_rv(rv, f),
+        _ => {}
+    }
+}
+
+pub(crate) fn run(f: &mut Func, never: &[bool], st: &mut Stats) -> bool {
+    let shape = Shape::new(f);
+    let mut pass = Pass {
+        shape,
+        never,
+        next: 0,
+        folded_stmts: 0,
+        unchecked: 0,
+    };
+    let mut body = std::mem::take(&mut f.body);
+    pass.nested(&mut body, State::default());
+    f.body = body;
+    st.branch_stmts += pass.folded_stmts;
+    st.index_unchecked += pass.unchecked;
+    pass.folded_stmts + pass.unchecked > 0
+}

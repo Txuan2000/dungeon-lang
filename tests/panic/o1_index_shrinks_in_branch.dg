@@ -1,0 +1,12 @@
+# expect-panic: chỉ số ngoài phạm vi
+fn main():
+    var xs = [1, 2, 3]
+    var i = 0
+    let n = xs.len()
+    var s = 0
+    while i < n:
+        if i == 1:
+            xs.pop()
+        s += xs[i]
+        i += 1
+    print(s)
