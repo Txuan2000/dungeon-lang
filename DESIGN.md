@@ -1730,6 +1730,11 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
     phình file. `PT_GNU_STACK` ghi 16 MB như zig: musl lấy số này làm cỡ ngăn xếp cho thread do thư viện C tự tạo.
   - **AArch64** (`aarch64.rs`): TLS descriptor đổi thẳng thành offset cố định. Giá trị không vừa trường lệnh, object lẫn hai kiến trúc hay relocation
     lạ đều là lỗi, rồi lùi về zig. Đã đối chiếu 96.591 lệnh của một chương trình (musl, thread, TLS, số thực) với bản lld: cùng đích.
+- **Module Python** (`dg build --python --release`): cùng đường LLVM. Phần dán CPython nằm trong helper bitcode, module IR chỉ xuất
+  `PyInit_<tên>`; mọi hàm khác là `internal` hoặc `hidden`, nên hai module nạp chung một tiến trình (kể cả với `RTLD_GLOBAL`) không
+  thể gọi nhầm hàm của nhau. Panic vẫn thành `RuntimeError` qua khung dọn chung với callback C. zig link vì linker riêng chưa làm
+  thư viện động. Ngoài `unsafe:` có thể gây UB không? Không: chỉ đổi backend, phần dán và luật sở hữu giữ nguyên
+  (`tests/python/leak*`, chạy cả debug lẫn release).
 - **Debug info** (`-g --release`, `dg_llvm::compile_for_debugger`, `dg-llvm/src/debug.rs`): không có `-g` thì IR không đổi một
   byte. Có `-g`: mỗi hàm có dòng nguồn một `DISubprogram`, mỗi lệnh một `DILocation` lấy từ `SetLoc` gần nhất (biểu thức từ
   file khác dùng `DILexicalBlockFile`), mỗi local một bản ghi biến; kiểu dùng `Layouts` chung nên offset

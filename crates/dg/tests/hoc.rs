@@ -208,3 +208,32 @@ fn python_example_builds() {
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
+
+#[test]
+fn python_release_goes_through_llvm_and_exports_only_its_entry() {
+    if !zig_installed() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("python_llvm");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = root().join("tests/python/fast_sum.dg");
+    std::fs::copy(source, dir.join("fast_sum.dg")).unwrap();
+    for target in ["windows-x64", "linux-x64", "linux-arm64", "macos-arm64"] {
+        let build = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .current_dir(&dir)
+            .args(["build", "--python", "--release", "--backend", "llvm"])
+            .args(["fast_sum.dg", "--target", target, "-o", target])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "{target}: {said}");
+        assert!(!said.contains("ghi chú"), "{target}: {said}");
+        let module = std::fs::read(dir.join(target)).unwrap();
+        let holds = |name: &[u8]| module.windows(name.len()).any(|w| w == name);
+        assert!(holds(b"PyInit_fast_sum\0"), "{target}");
+        assert!(
+            !holds(b"dg_u") && !holds(b"dg_helper_pyinit"),
+            "{target}: internal names are visible"
+        );
+    }
+}

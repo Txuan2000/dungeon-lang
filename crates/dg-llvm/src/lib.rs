@@ -1663,7 +1663,11 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
     // positions (32 mod 64 after the own-linker merge; 32 was enough on the zig/lld layout). Measured: 64 best.
     let header = format!(
         "define {}{ret} @{symbol}({}) #0 align 64{} {{\nentry:\n",
-        if cg.cbs[fid] { "" } else { "internal " },
+        match (cg.cbs[fid], p.exports.is_empty()) {
+            (false, _) => "internal ",
+            (true, true) => "",
+            (true, false) => "hidden ",
+        },
         ps.iter()
             .map(|(t, n)| format!("{t} {n}"))
             .collect::<Vec<_>>()
@@ -1787,7 +1791,11 @@ fn stub(cg: &mut Cg, fid: FuncId) -> String {
 }
 
 pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
-    compile_with(p, target, None)
+    compile_with(p, target, None, None)
+}
+
+pub fn compile_python(p: &Program, target: Target, module: &str) -> Result<Compiled, String> {
+    compile_with(p, target, None, Some(module))
 }
 
 pub fn compile_for_debugger(
@@ -1795,15 +1803,17 @@ pub fn compile_for_debugger(
     target: Target,
     source_root: &str,
 ) -> Result<Compiled, String> {
-    compile_with(p, target, Some(DebugInfo::new(p, source_root)))
+    compile_with(p, target, Some(DebugInfo::new(p, source_root)), None)
 }
 
-fn compile_with(p: &Program, target: Target, debug: Option<DebugInfo>) -> Result<Compiled, String> {
+fn compile_with(
+    p: &Program,
+    target: Target,
+    debug: Option<DebugInfo>,
+    python_module: Option<&str>,
+) -> Result<Compiled, String> {
     if !p.tests.is_empty() {
         return Err(unsupported("chế độ test"));
-    }
-    if !p.exports.is_empty() {
-        return Err(unsupported("chế độ python"));
     }
     let (funcs, cbs) = dg_clif::supported(p)?;
     let mut cg = Cg {
@@ -1833,17 +1843,18 @@ fn compile_with(p: &Program, target: Target, debug: Option<DebugInfo>) -> Result
     for fid in cg.stubs.clone() {
         bodies.push_str(&stub(&mut cg, fid));
     }
-    let (definition, position) = cg.adapter_debug(p.entry, "dg_clif_entry");
-    let _ = write!(
-        bodies,
-        "define void @dg_clif_entry() #0{definition} {{\n  call void @{}(){position}\n  ret void\n}}\n\n",
-        cg.fname(p.entry)
-    );
-    // `main` lives here (the helper unit only has `dg_helper_main`) so the helper can be merged with
-    // `-mlink-builtin-bitcode`, which links and internalizes just what this module references.
-    bodies.push_str(
-        "declare i32 @dg_helper_main()\n\ndefine i32 @main() #0 {\n  %r = call i32 @dg_helper_main()\n  ret i32 %r\n}\n\n",
-    );
+    if let Some(module) = python_module {
+        let exported = match target.debug_format {
+            DebugFormat::CodeView => "dllexport ",
+            DebugFormat::Dwarf => "",
+        };
+        let _ = write!(
+            bodies,
+            "declare ptr @dg_helper_pyinit()\n\ndefine {exported}ptr @PyInit_{module}() #0 {{\n  %r = call ptr @dg_helper_pyinit()\n  ret ptr %r\n}}\n\n",
+        );
+    } else {
+        program_entry(&mut cg, &mut bodies);
+    }
     let mut ir = format!("target triple = \"{}\"\n\n", target.triple);
     ir.push_str(&cg.globals);
     ir.push('\n');
@@ -1862,4 +1873,19 @@ fn compile_with(p: &Program, target: Target, debug: Option<DebugInfo>) -> Result
     }
     let wraps = cg.wraps.values().cloned().collect();
     Ok(Compiled { ir, wraps })
+}
+
+fn program_entry(cg: &mut Cg, bodies: &mut String) {
+    let entry = cg.p.entry;
+    let (definition, position) = cg.adapter_debug(entry, "dg_clif_entry");
+    let _ = write!(
+        bodies,
+        "define void @dg_clif_entry() #0{definition} {{\n  call void @{}(){position}\n  ret void\n}}\n\n",
+        cg.fname(entry)
+    );
+    // `main` lives here (the helper unit only has `dg_helper_main`) so the helper can be merged with
+    // `-mlink-builtin-bitcode`, which links and internalizes just what this module references.
+    bodies.push_str(
+        "declare i32 @dg_helper_main()\n\ndefine i32 @main() #0 {\n  %r = call i32 @dg_helper_main()\n  ret i32 %r\n}\n\n",
+    );
 }
