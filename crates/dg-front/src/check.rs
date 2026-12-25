@@ -1414,7 +1414,7 @@ impl<'g> Cx<'g> {
                     format!("`{n}` đang được mượn sửa (`inout`) hoặc bị move trong khi biểu thức còn giữ tham chiếu vào nó"),
                 )
                 .note(held.span, "tham chiếu lấy ở đây")
-                .help(format!("tách thành hai câu lệnh")),
+                .help("tách thành hai câu lệnh"),
             );
         }
     }
