@@ -1692,6 +1692,19 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
   từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
   `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+- **Debug info** (`-g --release`, `dg_llvm::compile_for_debugger`, `dg-llvm/src/debug.rs`): không có `-g` thì IR không đổi một
+  byte. Có `-g`: mỗi hàm có dòng nguồn một `DISubprogram`, mỗi lệnh một `DILocation` lấy từ `SetLoc` gần nhất (biểu thức từ
+  file khác dùng `DILexicalBlockFile`), mỗi local một bản ghi biến; kiểu dùng `Layouts` chung nên offset
+  field đúng với mã. Enum là struct gồm `tag` và các field `<Biến thể>_<n>`. Biến tạm của front mang tên `$t` khi có `-g` để
+  bỏ qua. Stub closure và `dg_clif_entry` cũng có `DISubprogram`, helper biên dịch với `-g`, vì hàm được inline vào nơi không
+  có `DISubprogram` sẽ mất dòng. Vẫn `-O3` và vẫn gộp helper bằng `-mlink-builtin-bitcode`; chỉ khác bước link: zig/lld link
+  để có `.pdb` (linker riêng chưa viết PDB). `-g` không kèm `--release`, `--backend c` và target khác vẫn qua C với `#line`.
+  Tránh hiện giá trị sai: CodeView của LLVM ghi `S_CONSTANT` cho cả biến khi một phần của nó từng là hằng (số 0 lúc
+  khởi tạo, số 0 sau khi move). Nên vô hướng Copy dùng `#dbg_declare` kèm `#dbg_value(poison)` ngay sau số 0 khởi tạo; các kiểu
+  còn lại dùng `#dbg_value(.., DW_OP_deref)` trên địa chỉ: còn trong bộ nhớ thì hiện đúng, bị SROA tách thì mất hẳn.
+  An toàn: chỉ thêm metadata, không thêm thao tác bộ nhớ nào, nên không mở đường tới UB ngoài `unsafe:`.
+  Giới hạn: `Rc`/`Weak`/kênh/closure hiện là con trỏ trần; mọi biến ở phạm vi hàm (biến trùng tên ở hai khối hiện hai lần); biến vô
+  hướng có lúc là hằng sau khi tối ưu vẫn có thể bị LLVM ghi thành `S_CONSTANT`.
 - **Gom section không dùng** (`dg-link`, `gc_sections`, như `--gc-sections` của lld; áp dụng cho cả link debug):
   đánh dấu từ entry, `_tls_used`, mọi `.CRT$*`/`.tls*`; section COMDAT liên kết và `.pdata$f` của đúng một hàm sống/chết
   theo hàm (không bao giờ giữ hàm sống); import chỉ mã chết dùng thì bỏ. Không có bước này archive CRT (compiler_rt kéo

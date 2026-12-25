@@ -117,9 +117,9 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
 | Runtime dựng sẵn | Debug windows-x64 (Cranelift): runtime biên dịch một lần thành object riêng trong `~/.dg/cache/clif`; chỉ giảm ~5% thời gian build khi thêm kiểu mới (~440 → ~420 ms), vì riêng khởi động `zig cc` đã ~130 ms. Release vẫn gộp runtime vào LLVM: tách ra làm fib chậm ~10% | Chỉ lợi nhiều khi không còn cần zig cho helper |
-| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); backend LLVM chưa có debug info (`-g` dùng backend C); target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
+| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); `-g --release` có debug info qua LLVM (PDB do zig link), `-g` không kèm `--release` vẫn qua C `-O0`; target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
 | Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dg-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
-| Linker PE | Chưa PDB (`dg build -g` lấy PDB qua zig và backend C), DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
+| Linker PE | Chưa PDB (`dg build -g` lấy PDB qua zig, cả backend C lẫn LLVM), DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 
 **FFI C**
 

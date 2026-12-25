@@ -13,6 +13,9 @@
 //! SROA turn the scalar ones into registers. No debug backtrace calls (release build).
 #![forbid(unsafe_code)]
 
+mod debug;
+
+use debug::{DebugInfo, FuncDebug};
 use dg_cgen::{Layouts, Wrap, WrapOp};
 use dg_ir::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -129,6 +132,7 @@ struct Cg<'a> {
     cbs: Vec<bool>,
     /// Attach `!tbaa` tags (off when the program has C unions: they read one memory as several types).
     tbaa: bool,
+    debug: Option<DebugInfo>,
 }
 
 /// TBAA type names; a tag is `!{ty, ty, 0}`. Scalars are tagged by LLVM type, list/str headers
@@ -215,6 +219,13 @@ impl Cg<'_> {
         );
     }
 
+    fn adapter_debug(&mut self, target: FuncId, symbol: &str) -> (String, String) {
+        self.debug
+            .as_mut()
+            .and_then(|d| d.adapter(&self.p.funcs[target], symbol))
+            .map_or_else(Default::default, |at| (at.definition(), at.attachment()))
+    }
+
     fn agg_ret(&self, f: &Func) -> bool {
         lt(&f.ret).is_none() && !is_unit(&f.ret)
     }
@@ -259,6 +270,7 @@ struct Fx<'a, 'b> {
     term: bool,
     /// Source location of the straight-line run being lowered (compile-time `SetLoc` marker).
     loc: Option<String>,
+    at: Option<FuncDebug>,
 }
 
 impl Fx<'_, '_> {
@@ -275,7 +287,19 @@ impl Fx<'_, '_> {
     fn op(&mut self, s: impl AsRef<str>) {
         self.out.push_str("  ");
         self.out.push_str(s.as_ref());
+        if let Some(at) = &self.at {
+            self.out.push_str(&at.attachment());
+        }
         self.out.push('\n');
+    }
+    fn debug_value_unknown(&mut self, local: LocalId, scalar: &str) {
+        if let Some(record) = self
+            .at
+            .as_ref()
+            .and_then(|at| at.value_unknown(local, scalar))
+        {
+            let _ = writeln!(self.out, "  {record}");
+        }
     }
     fn val(&mut self, rhs: impl AsRef<str>) -> String {
         let v = self.fresh();
@@ -1418,6 +1442,9 @@ impl Fx<'_, '_> {
                     panic!("dg-llvm: SetLoc needs a str literal")
                 };
                 self.loc = Some(s.clone());
+                if let (Some(d), Some(at)) = (&mut self.cg.debug, &mut self.at) {
+                    d.move_to(at, s);
+                }
             }
             Stmt::Assign(place, rv) => {
                 let (v, _) = self.rvalue(rv)?;
@@ -1537,16 +1564,21 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
     let p = cg.p;
     let f = &p.funcs[fid];
     let (ret, ps) = cg.user_sig(f);
+    let symbol = cg.fname(fid);
+    let at = cg
+        .debug
+        .as_mut()
+        .and_then(|d| d.function(&mut cg.lay, p, f, &symbol));
     // `align 64`: LLVM IR defaults to 16; small call/ret-bound functions (fib) run ~9% slower at some
     // positions (32 mod 64 after the own-linker merge; 32 was enough on the zig/lld layout). Measured: 64 best.
     let header = format!(
-        "define {}{ret} @{}({}) #0 align 64 {{\nentry:\n",
+        "define {}{ret} @{symbol}({}) #0 align 64{} {{\nentry:\n",
         if cg.cbs[fid] { "" } else { "internal " },
-        cg.fname(fid),
         ps.iter()
             .map(|(t, n)| format!("{t} {n}"))
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", "),
+        at.as_ref().map_or(String::new(), FuncDebug::definition)
     );
     let agg = cg.agg_ret(f);
     let mut fx = Fx {
@@ -1560,6 +1592,7 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
         loops: vec![],
         term: false,
         loc: None,
+        at,
     };
     for (i, l) in f.locals.iter().enumerate() {
         let slot = match f.params.iter().position(|&p| p == i) {
@@ -1567,6 +1600,11 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
             Some(n) if lt(&l.ty).is_none() => format!("%p{n}"),
             _ => fx.tmp_for(&l.ty),
         };
+        if let (Some(d), Some(at)) = (&mut fx.cg.debug, &mut fx.at) {
+            if let Some(record) = d.declare(&mut fx.cg.lay, p, at, f, i, &slot) {
+                let _ = writeln!(fx.out, "  {record}");
+            }
+        }
         fx.slots.push(slot);
     }
     for (i, l) in f.locals.iter().enumerate() {
@@ -1574,7 +1612,10 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
         match (f.params.iter().position(|&p| p == i), lt(&l.ty)) {
             (Some(n), Some(ty)) => fx.store_at(ty, &format!("%p{n}"), &slot, 0),
             (Some(_), None) => {}
-            (None, Some(ty)) => fx.store_at(ty, zero_lit(ty), &slot, 0),
+            (None, Some(ty)) => {
+                fx.store_at(ty, zero_lit(ty), &slot, 0);
+                fx.debug_value_unknown(i, ty);
+            }
             (None, None) => fx.zero_ty(&slot, &l.ty),
         }
     }
@@ -1597,9 +1638,12 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
 
 /// `void stub(env, ret, argv)`: unpack `argv[i]` (pointer to argument `i`), call the function in
 /// the own convention, store the result through `ret`.
-fn stub(cg: &Cg, fid: FuncId) -> String {
+fn stub(cg: &mut Cg, fid: FuncId) -> String {
     let f = &cg.p.funcs[fid];
-    let mut o = format!("define internal void @dg_cl{fid}(ptr %env, ptr %ret, ptr %argv) #0 {{\n");
+    let (definition, position) = cg.adapter_debug(fid, &format!("dg_cl{fid}"));
+    let mut o = format!(
+        "define internal void @dg_cl{fid}(ptr %env, ptr %ret, ptr %argv) #0{definition} {{\n"
+    );
     let mut av: Vec<String> = vec![];
     if cg.agg_ret(f) {
         av.push("ptr %ret".into());
@@ -1631,12 +1675,12 @@ fn stub(cg: &Cg, fid: FuncId) -> String {
         Some(t) => {
             let _ = writeln!(
                 o,
-                "  %r = call {t} @{name}({a})\n  store {t} %r, ptr %ret, align {}",
+                "  %r = call {t} @{name}({a}){position}\n  store {t} %r, ptr %ret, align {}",
                 natural_align(t)
             );
         }
         None => {
-            let _ = writeln!(o, "  call void @{name}({a})");
+            let _ = writeln!(o, "  call void @{name}({a}){position}");
         }
     }
     o.push_str("  ret void\n}\n\n");
@@ -1644,6 +1688,14 @@ fn stub(cg: &Cg, fid: FuncId) -> String {
 }
 
 pub fn compile(p: &Program) -> Result<Compiled, String> {
+    compile_with(p, None)
+}
+
+pub fn compile_for_debugger(p: &Program, source_root: &str) -> Result<Compiled, String> {
+    compile_with(p, Some(DebugInfo::new(p, source_root)))
+}
+
+fn compile_with(p: &Program, debug: Option<DebugInfo>) -> Result<Compiled, String> {
     if !p.tests.is_empty() {
         return Err(unsupported("chế độ test"));
     }
@@ -1659,6 +1711,7 @@ pub fn compile(p: &Program) -> Result<Compiled, String> {
         stubs: BTreeSet::new(),
         cbs,
         tbaa: !p.types.iter().any(|t| t.c_union),
+        debug,
     };
     let mut bodies = String::new();
     for &fid in &funcs {
@@ -1670,11 +1723,12 @@ pub fn compile(p: &Program) -> Result<Compiled, String> {
         bodies.push_str(&b);
     }
     for fid in cg.stubs.clone() {
-        bodies.push_str(&stub(&cg, fid));
+        bodies.push_str(&stub(&mut cg, fid));
     }
+    let (definition, position) = cg.adapter_debug(p.entry, "dg_clif_entry");
     let _ = write!(
         bodies,
-        "define void @dg_clif_entry() #0 {{\n  call void @{}()\n  ret void\n}}\n\n",
+        "define void @dg_clif_entry() #0{definition} {{\n  call void @{}(){position}\n  ret void\n}}\n\n",
         cg.fname(p.entry)
     );
     // `main` lives here (the helper unit only has `dg_helper_main`) so the helper can be merged with
@@ -1694,6 +1748,9 @@ pub fn compile(p: &Program) -> Result<Compiled, String> {
     let _ = writeln!(ir, "attributes #0 = {{ {ATTRS} }}");
     if cg.tbaa {
         ir.push_str(&tbaa_module());
+    }
+    if let Some(d) = &mut cg.debug {
+        ir.push_str(&d.module());
     }
     let wraps = cg.wraps.values().cloned().collect();
     Ok(Compiled { ir, wraps })

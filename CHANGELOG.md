@@ -5,6 +5,7 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `dg build -g --release` trên windows-x64 dùng backend LLVM: debugger thấy đúng tên hàm, biến, field như trong file `.dg`.
 - `fetch.client()`: giữ kết nối giữa các request, dùng HTTP/2 khi server hỗ trợ; `max_connections` giới hạn số kết nối HTTP/1.1 tới một server (mặc định 64).
 - `null_cfn()` và `==`, `!=` cho con trỏ hàm C `cfn(..)`.
 - `import c` nhập macro là biểu thức số thực, so sánh, `&&`, `||`, `!` và `?:`.

@@ -1239,6 +1239,7 @@ pub fn link_clif(
 /// the same way; both bitcode objects are cached by content in `~/.dg/cache/llvm/` and linked by zig
 /// (no `-flto` on the link line: that makes zig build its libc with LTO, which fails; lld does the
 /// whole-program optimization on the bitcode objects anyway).
+#[allow(clippy::too_many_arguments)]
 pub fn link_llvm(
     user_ll: &str,
     helper_c: &str,
@@ -1247,6 +1248,7 @@ pub fn link_llvm(
     env: &CEnv,
     headers: &[String],
     objects: &[PathBuf],
+    debuggable: bool,
 ) -> Result<(), String> {
     let zig = ensure_zig()?;
     let dir = cache_root()?.join("llvm");
@@ -1322,17 +1324,18 @@ pub fn link_llvm(
         env.include_args()
     };
     cflags.extend(inc.iter().map(String::as_str));
+    if debuggable {
+        hin.update("-g");
+        cflags.push("-g");
+    }
     let helper_o = compile(helper_c, "c", &cflags, &hin, true)?;
     // Windows x64: the helper bitcode is merged into the user module before optimization
     // (`-mlink-bitcode-file`, so the wrappers still inline) and emitted as ONE native COFF object,
     // which our own PE linker links; zig/lld is then only the LLVM compiler.
     // shortcut: `[c-deps]` objects and `env.libs` need zig's link, no own-linker path yet; upgrade
     // when dg-link reads import libs / those objects.
-    if target.os == "windows"
-        && target.arch == "x86_64"
-        && objects.is_empty()
-        && env.libs.is_empty()
-    {
+    let own_linkable = objects.is_empty() && env.libs.is_empty();
+    if target.os == "windows" && target.arch == "x86_64" && (own_linkable || debuggable) {
         let abs = helper_o.to_string_lossy().to_string(); // under dg_home(): absolute
         let mut mh = Sha256::new();
         mh.update("sections-gc"); // flags below are not part of the key
@@ -1357,8 +1360,15 @@ pub fn link_llvm(
             ],
             &mh,
             false,
-        )
-        .and_then(|o| {
+        );
+        if debuggable {
+            let program = merged.map_err(|e| {
+                e.replacen(HELPER_FAILED, "biên dịch LLVM IR có thông tin gỡ lỗi", 1)
+            })?;
+            let net = helper_c.contains("#define DG_NET 1");
+            return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
+        }
+        let merged = merged.and_then(|o| {
             let net = helper_c.contains("#define DG_NET 1"); // std.net: WinSock
             let data = fs::read(&o).map_err(|e| format!("không đọc được {}: {e}", o.display()))?;
             own_link_pe(&zig, None, &data, &[], net, out_exe)
@@ -1405,6 +1415,61 @@ pub fn link_llvm(
     let _ = fs::remove_file(&bin);
     copied?;
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn link_debuggable_pe(
+    zig: &Path,
+    cache: &Path,
+    program: &Path,
+    objects: &[PathBuf],
+    env: &CEnv,
+    target: &Target,
+    net: bool,
+    out_exe: &Path,
+) -> Result<(), String> {
+    let name = out_exe
+        .file_name()
+        .ok_or_else(|| format!("đường dẫn đầu ra không hợp lệ: {}", out_exe.display()))?;
+    let work = cache.join(format!("link{}", uniq()));
+    fs::create_dir_all(&work).map_err(|e| format!("không tạo được {}: {e}", work.display()))?;
+    let res = (|| {
+        let mut cmd = zig_command(zig)?;
+        cmd.current_dir(&work)
+            .args(["cc", "-O3", "-g", "-target", target.triple, "-Wl,-Brepro"])
+            .args(hardening(target, true))
+            .arg("-o")
+            .arg(name)
+            .arg(program)
+            .args(objects)
+            .args(env.link_args());
+        if net {
+            cmd.arg("-lws2_32");
+        }
+        let out = cmd
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "link bản có thông tin gỡ lỗi thất bại ({}).\n{}{}",
+                target.triple,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+        }
+        copy_exe(&work.join(name), out_exe)?;
+        copy_exe(
+            &work.join(name).with_extension("pdb"),
+            &out_exe.with_extension("pdb"),
+        )
+    })();
+    let _ = fs::remove_dir_all(&work);
+    res
 }
 
 /// Where a build of a cache dir's input runs: the cache dir itself for the first build (zig's cache stays
