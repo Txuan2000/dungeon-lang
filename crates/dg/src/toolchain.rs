@@ -969,10 +969,11 @@ fn link_c(
                     }
                 }
                 "macos" => {
-                    cmd.args(["-fPIC", "-Wl,-undefined,dynamic_lookup"]);
+                    cmd.args(["-fPIC", "-fvisibility=hidden"]);
+                    cmd.arg("-Wl,-undefined,dynamic_lookup");
                 }
                 _ => {
-                    cmd.arg("-fPIC");
+                    cmd.args(["-fPIC", "-fvisibility=hidden"]);
                 }
             }
         }
@@ -1248,6 +1249,9 @@ pub fn link_clif(
         .args(["cc", "-O0", "-s", "-target", target.triple]);
     if target.os == "windows" {
         cmd.arg("-Wl,-Brepro");
+    }
+    if target.triple.contains("-linux-gnu") {
+        cmd.arg("-pthread");
     }
     cmd.args(hardening(target, true))
         .args(["-o", "out.bin", "user.o"])

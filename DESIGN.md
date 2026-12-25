@@ -733,8 +733,9 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
 - Kiểm tra: chạy cả `tests/run` + `tests/panic` bằng cả hai đường, so stdout/stderr/mã thoát từng byte.
 
 **Mở rộng (25/12/2026):** Cranelift cũng là mặc định cho bản debug linux-arm64 (link bằng `dg-link`), macos-x64 và macos-arm64 (link bằng zig).
-Giá trị trả về hẹp hơn 32 bit được mở rộng theo dấu, vì clang trên macOS và System V x64 tin rằng hàm được gọi đã làm việc đó. Còn qua C:
-windows-arm64 (cranelift-object 0.138 chưa ghi được relocation arm64 cho COFF), linux-riscv64 và các đích glibc.
+Giá trị trả về hẹp hơn 32 bit được mở rộng theo dấu, vì clang trên macOS và System V x64 tin rằng hàm được gọi đã làm việc đó. Các đích glibc và module
+Python debug cũng đi Cranelift (link bằng zig); hàm nội bộ đặt ẩn nên module chỉ export `PyInit_<module>`. Còn qua C: windows-arm64
+(cranelift-object 0.138 chưa ghi được relocation arm64 cho COFF) và linux-riscv64.
 
 **Bước B (xong 04/12/2026, crate `dg-link`; giới hạn xem TIEN-DO.md):** linker ELF tĩnh tự viết cho linux-x64 (object Cranelift + object helper + musl libc.a
 + crt do zig dựng sẵn một lần, cache), thay bước link của zig; khi đó mới bật mặc định cho debug linux.

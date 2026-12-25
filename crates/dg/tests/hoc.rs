@@ -210,7 +210,7 @@ fn python_example_builds() {
 }
 
 #[test]
-fn python_release_goes_through_llvm_and_exports_only_its_entry() {
+fn a_python_module_exports_only_its_entry_on_every_target() {
     if !zig_installed() {
         return;
     }
@@ -218,28 +218,38 @@ fn python_release_goes_through_llvm_and_exports_only_its_entry() {
     std::fs::create_dir_all(&dir).unwrap();
     let source = root().join("tests/python/fast_sum.dg");
     std::fs::copy(source, dir.join("fast_sum.dg")).unwrap();
-    for target in [
+    let targets = [
         "windows-x64",
         "windows-arm64",
         "linux-x64",
         "linux-arm64",
         "macos-arm64",
-    ] {
+    ];
+    let release: &[&str] = &["--release", "--backend", "llvm"];
+    let debug: &[&str] = &["--backend", "clif"];
+    for (flags, target) in [release, debug]
+        .into_iter()
+        .flat_map(|flags| targets.map(|target| (flags, target)))
+    {
         let build = Command::new(env!("CARGO_BIN_EXE_dg"))
             .current_dir(&dir)
-            .args(["build", "--python", "--release", "--backend", "llvm"])
+            .args(["build", "--python"])
+            .args(flags)
             .args(["fast_sum.dg", "--target", target, "-o", target])
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&build.stderr);
-        assert!(build.status.success(), "{target}: {said}");
-        assert!(!said.contains("ghi chú"), "{target}: {said}");
+        assert!(build.status.success(), "{target} {flags:?}: {said}");
+        assert!(!said.contains("ghi chú"), "{target} {flags:?}: {said}");
         let module = std::fs::read(dir.join(target)).unwrap();
         let holds = |name: &[u8]| module.windows(name.len()).any(|w| w == name);
-        assert!(holds(b"PyInit_fast_sum\0"), "{target}");
-        assert!(
-            !holds(b"dg_u") && !holds(b"dg_helper_pyinit"),
-            "{target}: internal names are visible"
-        );
+        assert!(holds(b"PyInit_fast_sum\0"), "{target} {flags:?}");
+        for internal in ["dg_u", "dg_w_", "dg_clifcb", "dg_helper_pyinit"] {
+            let private_names_stay_in_the_file = target.starts_with("macos");
+            assert!(
+                private_names_stay_in_the_file || !holds(internal.as_bytes()),
+                "{target} {flags:?}: {internal} is visible"
+            );
+        }
     }
 }

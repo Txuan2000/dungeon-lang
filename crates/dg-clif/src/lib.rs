@@ -1757,7 +1757,7 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
         let sig = cg.user_sig(f);
         // A `CFnPtr` target keeps its all-scalar C-ABI signature under an exported name.
         let (name, link) = if cbs[fid] {
-            (format!("dg_clifcb{fid}"), Linkage::Export)
+            (format!("dg_clifcb{fid}"), Linkage::Hidden)
         } else {
             (format!("dg_u{fid}"), Linkage::Local)
         };
@@ -1795,7 +1795,7 @@ fn define_entry(cg: &mut Cg, ctx: &mut Context, fbc: &mut FunctionBuilderContext
         sig.params.push(AbiParam::new(types::I32));
     }
     let id =
-        cg.m.declare_function("dg_clif_entry", Linkage::Export, &sig)
+        cg.m.declare_function("dg_clif_entry", Linkage::Hidden, &sig)
             .map_err(|e| e.to_string())?;
     ctx.clear();
     ctx.func.signature = sig;
