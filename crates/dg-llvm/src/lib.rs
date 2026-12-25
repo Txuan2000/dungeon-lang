@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 pub struct Compiled {
-    /// Textual LLVM IR module (target triple of windows-x64).
+    /// Textual LLVM IR module.
     pub ir: String,
     /// Wrappers the helper unit must define: pass to `dg_cgen::emit_helper_unit_release`.
     pub wraps: Vec<Wrap>,
@@ -117,8 +117,15 @@ enum V {
     M(String),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Target {
+    pub triple: &'static str,
+    pub callers_widen_small_integers: bool,
+}
+
 struct Cg<'a> {
     p: &'a Program,
+    target: Target,
     lay: Layouts<'a>,
     /// `declare` lines by symbol.
     decls: BTreeMap<String, String>,
@@ -231,19 +238,41 @@ impl Cg<'_> {
         lt(&f.ret).is_none() && !is_unit(&f.ret)
     }
 
+    fn widening(&self, fid: FuncId, t: &Ty) -> &'static str {
+        if !self.cbs[fid] || !self.target.callers_widen_small_integers {
+            return "";
+        }
+        match t {
+            Ty::Bool => " zeroext",
+            Ty::Int(k) if k.bits() < 32 && k.signed() => " signext",
+            Ty::Int(k) if k.bits() < 32 => " zeroext",
+            _ => "",
+        }
+    }
+
     /// `(llvm ret type, [(type, name)])` of a user function in the shared own convention.
-    fn user_sig(&self, f: &Func) -> (&'static str, Vec<(&'static str, String)>) {
+    fn user_sig(&self, fid: FuncId) -> (String, Vec<(String, String)>) {
+        let f = &self.p.funcs[fid];
         let mut ps = vec![];
         if self.agg_ret(f) {
-            ps.push(("ptr", "%ret".to_string()));
+            ps.push(("ptr".to_string(), "%ret".to_string()));
         }
         if !f.captures.is_empty() {
-            ps.push(("ptr", "%env".to_string()));
+            ps.push(("ptr".to_string(), "%env".to_string()));
         }
         for (n, &l) in f.params.iter().enumerate() {
-            ps.push((lt(&f.locals[l].ty).unwrap_or("ptr"), format!("%p{n}")));
+            let t = &f.locals[l].ty;
+            let ty = format!("{}{}", lt(t).unwrap_or("ptr"), self.widening(fid, t));
+            ps.push((ty, format!("%p{n}")));
         }
-        (lt(&f.ret).unwrap_or("void"), ps)
+        (self.user_ret(fid), ps)
+    }
+
+    fn user_ret(&self, fid: FuncId) -> String {
+        let t = &self.p.funcs[fid].ret;
+        format!("{} {}", self.widening(fid, t), lt(t).unwrap_or("void"))
+            .trim_start()
+            .to_string()
     }
 
     fn pod(&self, t: &Ty) -> bool {
@@ -932,10 +961,10 @@ impl Fx<'_, '_> {
                     let r = self.wrap_ops(WrapOp::Call(*fid), &ops, callee.ret.clone())?;
                     return Ok((r, callee.ret.clone()));
                 }
-                let mut av: Vec<(&str, String)> = vec![];
+                let mut av: Vec<(String, String)> = vec![];
                 let out = if self.cg.agg_ret(callee) {
                     let o = self.tmp_for(&callee.ret);
-                    av.push(("ptr", o.clone()));
+                    av.push(("ptr".to_string(), o.clone()));
                     Some(o)
                 } else {
                     None
@@ -943,11 +972,11 @@ impl Fx<'_, '_> {
                 for a in args {
                     let (v, t) = self.operand(a)?;
                     av.push(match v {
-                        V::S(x, ty) => (ty, x),
+                        V::S(x, ty) => (format!("{ty}{}", self.cg.widening(*fid, &t)), x),
                         V::M(src) => {
                             let c = self.tmp_for(&t);
                             self.copy_ty(&c, &src, &t);
-                            ("ptr", c)
+                            ("ptr".to_string(), c)
                         }
                     });
                 }
@@ -958,7 +987,8 @@ impl Fx<'_, '_> {
                     self.op(format!("call void @{name}({a})"));
                     Some(V::M(o))
                 } else if let Some(rt) = lt(&callee.ret) {
-                    Some(V::S(self.val(format!("call {rt} @{name}({a})")), rt))
+                    let ret = self.cg.user_ret(*fid);
+                    Some(V::S(self.val(format!("call {ret} @{name}({a})")), rt))
                 } else {
                     self.op(format!("call void @{name}({a})"));
                     None
@@ -1617,7 +1647,7 @@ const ATTRS: &str = "nounwind sspstrong";
 fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
     let p = cg.p;
     let f = &p.funcs[fid];
-    let (ret, ps) = cg.user_sig(f);
+    let (ret, ps) = cg.user_sig(fid);
     let symbol = cg.fname(fid);
     let at = cg
         .debug
@@ -1725,7 +1755,8 @@ fn stub(cg: &mut Cg, fid: FuncId) -> String {
                     "  %x{n} = load {t}, ptr %q{n}, align {}",
                     natural_align(t)
                 );
-                av.push(format!("{t} %x{n}"));
+                let widening = cg.widening(fid, &f.locals[l].ty);
+                av.push(format!("{t}{widening} %x{n}"));
             }
             None => av.push(format!("ptr %q{n}")),
         }
@@ -1736,7 +1767,8 @@ fn stub(cg: &mut Cg, fid: FuncId) -> String {
         Some(t) => {
             let _ = writeln!(
                 o,
-                "  %r = call {t} @{name}({a}){position}\n  store {t} %r, ptr %ret, align {}",
+                "  %r = call {} @{name}({a}){position}\n  store {t} %r, ptr %ret, align {}",
+                cg.user_ret(fid),
                 natural_align(t)
             );
         }
@@ -1748,15 +1780,19 @@ fn stub(cg: &mut Cg, fid: FuncId) -> String {
     o
 }
 
-pub fn compile(p: &Program) -> Result<Compiled, String> {
-    compile_with(p, None)
+pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
+    compile_with(p, target, None)
 }
 
-pub fn compile_for_debugger(p: &Program, source_root: &str) -> Result<Compiled, String> {
-    compile_with(p, Some(DebugInfo::new(p, source_root)))
+pub fn compile_for_debugger(
+    p: &Program,
+    target: Target,
+    source_root: &str,
+) -> Result<Compiled, String> {
+    compile_with(p, target, Some(DebugInfo::new(p, source_root)))
 }
 
-fn compile_with(p: &Program, debug: Option<DebugInfo>) -> Result<Compiled, String> {
+fn compile_with(p: &Program, target: Target, debug: Option<DebugInfo>) -> Result<Compiled, String> {
     if !p.tests.is_empty() {
         return Err(unsupported("chế độ test"));
     }
@@ -1766,6 +1802,7 @@ fn compile_with(p: &Program, debug: Option<DebugInfo>) -> Result<Compiled, Strin
     let (funcs, cbs) = dg_clif::supported(p)?;
     let mut cg = Cg {
         p,
+        target,
         lay: Layouts::new(p),
         decls: BTreeMap::new(),
         blobs: HashMap::new(),
@@ -1801,7 +1838,7 @@ fn compile_with(p: &Program, debug: Option<DebugInfo>) -> Result<Compiled, Strin
     bodies.push_str(
         "declare i32 @dg_helper_main()\n\ndefine i32 @main() #0 {\n  %r = call i32 @dg_helper_main()\n  ret i32 %r\n}\n\n",
     );
-    let mut ir = String::from("target triple = \"x86_64-unknown-windows-gnu\"\n\n");
+    let mut ir = format!("target triple = \"{}\"\n\n", target.triple);
     ir.push_str(&cg.globals);
     ir.push('\n');
     for d in cg.decls.values() {

@@ -65,12 +65,7 @@ fn a_panic_caught_in_a_callback_frees_every_owned_value_once() {
     std::fs::write(dir.join("own.dg"), SOURCE).unwrap();
     let c = build(&dir, "c", &["--backend", "c"]);
     let clif = build(&dir, "clif", &["--backend", "clif"]);
-    let release: &[&str] = if cfg!(windows) {
-        &["--release", "--backend", "llvm"]
-    } else {
-        &["--release", "--backend", "c"]
-    };
-    let release = build(&dir, "release", release);
+    let release = build(&dir, "release", &["--release", "--backend", "llvm"]);
     for (mode, message) in PANICKING_MODES {
         let reference = run(&c, mode);
         assert_eq!(run(&clif, mode), reference, "mode {mode}");

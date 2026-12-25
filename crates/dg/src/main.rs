@@ -179,7 +179,7 @@ struct Opts {
     clif: bool,
     /// `--backend c`: never use the Cranelift backend.
     c_only: bool,
-    /// hidden `--backend llvm` (with `--release`, windows-x64): textual LLVM IR through zig's LLVM,
+    /// hidden `--backend llvm` (with `--release`): textual LLVM IR through zig's LLVM,
     /// falling back to C with one note line when the program is outside its subset.
     llvm: bool,
     rest: Vec<String>,
@@ -844,7 +844,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             debug_root.as_deref(),
         )?
     {
-        // built by the LLVM IR backend (the default for windows-x64 release builds)
+        // built by the LLVM IR backend (the default for release builds)
     } else if o.debugger {
         toolchain::compile_c_for_debugger(&c, &out, target, o.release, &env, &objects)?;
     } else if !o.release
@@ -986,7 +986,25 @@ fn try_clif_python(
     Ok(false)
 }
 
-/// Release builds (default on windows-x64; `--backend llvm` elsewhere reports a note): true if the LLVM IR backend built the program; false (after one
+fn llvm_target(target: &Target) -> Option<dg_llvm::Target> {
+    let (triple, callers_widen_small_integers) = match target.name {
+        "windows-x64" => ("x86_64-unknown-windows-gnu", false),
+        "windows-arm64" => ("aarch64-unknown-windows-gnu", false),
+        "linux-x64" => ("x86_64-unknown-linux-musl", true),
+        "linux-x64-gnu" => ("x86_64-unknown-linux-gnu", true),
+        "linux-arm64" => ("aarch64-unknown-linux-musl", false),
+        "linux-arm64-gnu" => ("aarch64-unknown-linux-gnu", false),
+        "macos-x64" => ("x86_64-apple-macosx", true),
+        "macos-arm64" => ("arm64-apple-macosx", true),
+        _ => return None,
+    };
+    Some(dg_llvm::Target {
+        triple,
+        callers_widen_small_integers,
+    })
+}
+
+/// Release builds (default where `llvm_target` knows the ABI; `--backend llvm` elsewhere reports a note): true if the LLVM IR backend built the program; false (after one
 /// note line) = use the C path.
 fn try_llvm(
     program: &dg_ir::Program,
@@ -997,15 +1015,14 @@ fn try_llvm(
     o: &Opts,
     debug_root: Option<&str>,
 ) -> Result<bool, String> {
-    let reason = if target.name != "windows-x64" {
-        if !o.llvm {
-            return Ok(false); // default release on other targets: C, nothing to report
-        }
-        format!("target {}", target.name)
-    } else {
+    let llvm_target = llvm_target(target).filter(|_| {
+        let debug_info_works = target.name == "windows-x64";
+        debug_root.is_none() || debug_info_works
+    });
+    let reason = if let Some(llvm_target) = llvm_target {
         let compiled = match debug_root {
-            Some(root) => dg_llvm::compile_for_debugger(program, root),
-            None => dg_llvm::compile(program),
+            Some(root) => dg_llvm::compile_for_debugger(program, llvm_target, root),
+            None => dg_llvm::compile(program, llvm_target),
         };
         match compiled {
             Ok(c) => {
@@ -1033,6 +1050,10 @@ fn try_llvm(
             }
             Err(r) => r.trim_start_matches("chưa hỗ trợ: ").to_string(),
         }
+    } else if o.llvm {
+        format!("target {}", target.name)
+    } else {
+        return Ok(false);
     };
     eprintln!("ghi chú: backend llvm chưa hỗ trợ ({reason}), dùng backend C");
     Ok(false)

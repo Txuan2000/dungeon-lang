@@ -1651,8 +1651,8 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 ## Backend LLVM IR (giai đoạn 6, MVP mục 3, 07/12/2026)
 
 Mục tiêu: build `--release` nhanh bằng LLVM mà không dựng LLVM riêng. Crate `dg-llvm`
-(`compile(&Program) -> Compiled { ir, wraps }`), cờ ẩn `dg build|run --release --backend llvm`, chỉ
-target windows-x64 (target khác và `--backend c` giữ đường C; mặc định release chưa đổi).
+(`compile(&Program, Target) -> Compiled { ir, wraps }`), mặc định của `--release` trên Windows, Linux và macOS, cả x64
+lẫn arm64. `linux-riscv64`, `wasm32` và `--backend c` giữ đường C.
 
 - **Cùng khuôn với Cranelift**: lấy IR đã tối ưu + hạ async, sinh LLVM IR dạng chữ cho *thân hàm người dùng*;
   mọi thứ phức tạp (chuỗi, list, dict, kênh, async runtime, closure drop/clone, format, panic) ở *đơn vị
@@ -1673,22 +1673,24 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   dung lượng vẫn qua wrapper), `FloatSqrt/Abs`, `IntAbs`, `CharIsDigit`, `PtrIsNull`; metadata `!tbaa` cho
   vô hướng theo kiểu LLVM và cho header list/str (`len`/`data`) để LLVM đưa chúng ra khỏi vòng lặp (tắt khi
   chương trình có union C, vì union đọc một vùng nhớ bằng nhiều kiểu).
-- **Toolchain** (`toolchain::link_llvm`): `zig cc -O3 -flto -c x.ll` (zig nhận `.ll`) và helper `zig cc -O3 -flto -c`
-  ra object bitcode, cache theo nội dung trong `~/.dg/cache/llvm/`; zig link *không* kèm `-flto` (kèm thì zig
-  dựng libc bằng LTO và lỗi `undefined symbol fdiml`), lld tự chạy LTO trên các object bitcode nên wrapper của
-  helper được inline vào mã người dùng như một translation unit của đường C. Không LTO thì dictcount chậm hơn C
-  ~30% (mỗi wrapper là một lời gọi không inline, struct list thoát địa chỉ nên không vào thanh ghi).
+- **Toolchain** (`toolchain::link_llvm`): helper biên dịch ra bitcode (`-emit-llvm`; `-flto` không dùng được cho macOS), rồi gộp
+  vào module của người dùng trước khi tối ưu (xem "Link release" bên dưới), nên wrapper được inline như một translation unit của
+  đường C. Không gộp thì dictcount chậm hơn C ~30% (mỗi wrapper là một lời gọi, struct list thoát địa chỉ nên không vào thanh ghi).
+- **Số nguyên hẹp qua callback C** (`Target::callers_widen_small_integers`): System V x64 và macOS đòi bên gọi mở rộng `bool`,
+  8 và 16 bit lên 32 bit; Windows và AAPCS64 thì không. Chỉ hàm được truyền cho C mang `signext`/`zeroext`, vì mọi wrapper khác nhận
+  giá trị qua con trỏ. Ghi sai thuộc tính này là đọc bit rác, nên `tests/ffi/04_cases` gọi một callback `i8/u16/bool` từ giá trị rộng
+  hơn, ở cả debug và release trên mọi máy CI.
 - **Kiểm tra**: `crates/dg/tests/llvm_diff.rs` chạy `tests/run` + `tests/panic` bằng `--release --backend c`
   và `--release --backend llvm`, so stdout/stderr/mã thoát từng byte; ngưỡng `MAX_FALLBACKS`. Đo tốc độ:
   `BACKEND=llvm bash bench/run.sh` (so với `BACKEND=c`).
-- **Giới hạn**: chỉ windows-x64; thời gian link dài hơn đường C một chút (LTO toàn chương trình); object
+- **Giới hạn**: object
   helper là bitcode nên thư viện runtime dựng sẵn (nếu có) cũng phải có bản bitcode để inline; mỗi biểu thức tạm
   có một `alloca` riêng nên khung stack của hàm lớn có thể to hơn bản C.
 
 ### Ráp đợt 2 (07/12/2026): mặc định trên windows-x64
 - **Release mặc định = LLVM** (`dg build|run --release` không có `--backend`): `try_llvm` chạy khi không `--backend c`/`clif`
-  và không `--python`; ngoài tập con (hoặc `dg emit-c`) in một dòng ghi chú rồi dùng C. Target khác windows-x64:
-  vẫn C, không ghi chú (chỉ `--backend llvm` tường minh mới báo). `import c`/`[c-deps]` vẫn đi đường LLVM (helper
+  và không `--python`; ngoài tập con (hoặc `dg emit-c`) in một dòng ghi chú rồi dùng C. Target mà `llvm_target` không
+  biết ABI: vẫn C, không ghi chú (chỉ `--backend llvm` tường minh mới báo). `import c`/`[c-deps]` vẫn đi đường LLVM (helper
   `#include` header, object c-dep đưa vào lệnh link zig); header lệch layout → lùi về C như clif. `dg test` luôn là
   build debug (không có `--release`).
 - **Link debug bằng linker riêng** (`toolchain::own_link_pe`): `link_clif` trên windows-x64 link object người dùng +
@@ -1699,7 +1701,7 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   zig để link` và link bằng zig. Kiểm tra: `tests/clif_diff.rs`, `tests/llvm_diff.rs` (0 lần lùi về zig trên mọi chương trình không `import c`;
   so với đường C).
 - **Link release bằng linker riêng** (`link_llvm`, windows-x64, không `[c-deps]` objects, không `libs`): helper C vẫn
-  biên dịch ra bitcode (`-flto`, cache theo nội dung); module `.ll` của người dùng biên dịch lại với
+  biên dịch ra bitcode (cache theo nội dung); module `.ll` của người dùng biên dịch lại với
   `-Xclang -mlink-builtin-bitcode -Xclang <helper bitcode>` (không `-flto`, có `-ffunction-sections -fdata-sections`)
   nên cả hai thành MỘT module: clang chỉ kéo vào và internalize phần helper mà module người dùng dùng tới, rồi `-O3`
   tối ưu chung (wrapper vẫn inline như LTO, phần còn lại của helper bị globaldce) và ra MỘT object COFF native, cache
@@ -1708,14 +1710,15 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   Object đó đi qua `own_link_pe` (cùng mảnh mingw CRT như đường debug, `crtw-<zig>-{plain,net}`), nên zig chỉ còn là
   trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
   từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
-  `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+  `ghi chú: linker riêng không link được (...), dùng zig để link` và link đúng object đó bằng zig. Target khác cũng gộp như vậy
+  và link bằng zig, với cùng cờ bảo vệ của đường C (PIE, RELRO, stack protector).
 - **Debug info** (`-g --release`, `dg_llvm::compile_for_debugger`, `dg-llvm/src/debug.rs`): không có `-g` thì IR không đổi một
   byte. Có `-g`: mỗi hàm có dòng nguồn một `DISubprogram`, mỗi lệnh một `DILocation` lấy từ `SetLoc` gần nhất (biểu thức từ
   file khác dùng `DILexicalBlockFile`), mỗi local một bản ghi biến; kiểu dùng `Layouts` chung nên offset
   field đúng với mã. Enum là struct gồm `tag` và các field `<Biến thể>_<n>`. Biến tạm của front mang tên `$t` khi có `-g` để
   bỏ qua. Stub closure và `dg_clif_entry` cũng có `DISubprogram`, helper biên dịch với `-g`, vì hàm được inline vào nơi không
   có `DISubprogram` sẽ mất dòng. Vẫn `-O3` và vẫn gộp helper bằng `-mlink-builtin-bitcode`; chỉ khác bước link: zig/lld link
-  để có `.pdb` (linker riêng chưa viết PDB). `-g` không kèm `--release`, `--backend c` và target khác vẫn qua C với `#line`.
+  để có `.pdb` (linker riêng chưa viết PDB). `-g` không kèm `--release`, `--backend c` và target khác windows-x64 vẫn qua C với `#line`.
   Tránh hiện giá trị sai: CodeView của LLVM ghi `S_CONSTANT` cho cả biến khi một phần của nó từng là hằng (số 0 lúc
   khởi tạo, số 0 sau khi move). Nên vô hướng Copy dùng `#dbg_declare` kèm `#dbg_value(poison)` ngay sau số 0 khởi tạo; các kiểu
   còn lại dùng `#dbg_value(.., DW_OP_deref)` trên địa chỉ: còn trong bộ nhớ thì hiện đúng, bị SROA tách thì mất hẳn.

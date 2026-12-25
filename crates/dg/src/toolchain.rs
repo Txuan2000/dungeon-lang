@@ -1287,11 +1287,11 @@ pub fn link_llvm(
                    ext: &str,
                    extra: &[&str],
                    inputs: &Sha256,
-                   lto: bool|
+                   bitcode: bool|
      -> Result<PathBuf, String> {
         let mut h = inputs.clone();
         h.update(format!(
-            "llvm-lto\0{ZIG_VERSION}\0{}\0{ext}\0{lto}\0",
+            "llvm-bitcode\0{ZIG_VERSION}\0{}\0{ext}\0{bitcode}\0",
             target.triple
         ));
         h.update(src);
@@ -1305,12 +1305,10 @@ pub fn link_llvm(
         fs::write(wd.dir.join(&name), src).map_err(|e| format!("không ghi được {name}: {e}"))?;
         let tmp = format!("{key}.tmp{}.o", uniq());
         let mut cmd = zig_command(&zig)?;
-        // `-flto`: bitcode objects; lld (zig's linker) runs LTO at link time, so the helper's
-        // wrappers inline into the user code like the C backend's single translation unit.
         cmd.current_dir(&wd.dir)
             .args(["cc", "-O3", "-c", "-target", target.triple]);
-        if lto {
-            cmd.arg("-flto");
+        if bitcode {
+            cmd.arg("-emit-llvm");
         }
         cmd.args(extra).args(["-o", &tmp, &name]);
         run(cmd, HELPER_FAILED)?;
@@ -1342,92 +1340,82 @@ pub fn link_llvm(
         cflags.push("-g");
     }
     let helper_o = compile(helper_c, "c", &cflags, &hin, true)?;
-    // Windows x64: the helper bitcode is merged into the user module before optimization
-    // (`-mlink-bitcode-file`, so the wrappers still inline) and emitted as ONE native COFF object,
-    // which our own PE linker links; zig/lld is then only the LLVM compiler.
+    // The helper bitcode is merged into the user module before optimization
+    // (`-mlink-builtin-bitcode`, so the wrappers still inline) and emitted as ONE native object.
+    let abs = helper_o.to_string_lossy().to_string(); // under dg_home(): absolute
+    let mut mh = Sha256::new();
+    mh.update("sections-gc"); // flags below are not part of the key
+    mh.update(
+        helper_o
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .as_bytes(),
+    );
+    let mut ir_flags = vec![
+        "-Wno-override-module",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-Xclang",
+        "-mlink-builtin-bitcode",
+        "-Xclang",
+        &abs,
+    ];
+    if target.os == "linux" {
+        ir_flags.push("-fPIE");
+    }
+    let program = compile(user_ll, "ll", &ir_flags, &mh, false)
+        .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))?;
+    let net = helper_c.contains("#define DG_NET 1"); // std.net: WinSock
+    if debuggable {
+        return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
+    }
     // shortcut: `[c-deps]` objects and `env.libs` need zig's link, no own-linker path yet; upgrade
     // when dg-link reads import libs / those objects.
     let own_linkable = objects.is_empty() && env.libs.is_empty();
-    if target.os == "windows" && target.arch == "x86_64" && (own_linkable || debuggable) {
-        let abs = helper_o.to_string_lossy().to_string(); // under dg_home(): absolute
-        let mut mh = Sha256::new();
-        mh.update("sections-gc"); // flags below are not part of the key
-        mh.update(
-            helper_o
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .as_bytes(),
-        );
-        let merged = compile(
-            user_ll,
-            "ll",
-            &[
-                "-Wno-override-module",
-                "-ffunction-sections",
-                "-fdata-sections",
-                "-Xclang",
-                "-mlink-builtin-bitcode",
-                "-Xclang",
-                &abs,
-            ],
-            &mh,
-            false,
-        );
-        if debuggable {
-            let program = merged.map_err(|e| {
-                e.replacen(HELPER_FAILED, "biên dịch LLVM IR có thông tin gỡ lỗi", 1)
-            })?;
-            let net = helper_c.contains("#define DG_NET 1");
-            return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
-        }
-        let merged = merged.and_then(|o| {
-            let net = helper_c.contains("#define DG_NET 1"); // std.net: WinSock
-            let data = fs::read(&o).map_err(|e| format!("không đọc được {}: {e}", o.display()))?;
-            own_link_pe(&zig, None, &data, &[], net, out_exe)
-        });
-        match merged {
+    if target.os == "windows" && target.arch == "x86_64" && own_linkable {
+        let linked = fs::read(&program)
+            .map_err(|e| format!("không đọc được {}: {e}", program.display()))
+            .and_then(|data| own_link_pe(&zig, None, &data, &[], net, out_exe));
+        match linked {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("ghi chú: linker riêng không link được ({e}), dùng zig để link"),
         }
     }
-    let user_o = compile(
-        user_ll,
-        "ll",
-        &["-Wno-override-module"],
-        &Sha256::new(),
-        true,
-    )
-    .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))?;
-    let mut cmd = zig_command(&zig)?;
-    let bin = dir.join(format!("link{}.bin", uniq()));
-    cmd.current_dir(&dir)
-        .args(["cc", "-O3", "-s", "-target", target.triple]);
-    if target.os == "windows" {
-        cmd.arg("-Wl,-Brepro");
-    }
-    cmd.args(hardening(target, true))
-        .arg("-o")
-        .arg(&bin)
-        .arg(&user_o)
-        .arg(&helper_o)
-        .args(objects);
-    cmd.args(env.link_args());
-    if target.os == "windows" && helper_c.contains("#define DG_NET 1") {
-        cmd.arg("-lws2_32"); // std.net: WinSock
-    }
-    if needs_libdl(target, helper_c) {
-        cmd.arg("-ldl"); // std.net TLS loads libssl at run time
-    }
-    run(cmd, "link")?;
-    if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
-    }
-    let copied = copy_exe(&bin, out_exe);
-    let _ = fs::remove_file(&bin);
-    copied?;
-    Ok(())
+    let work = dir.join(format!("link{}", uniq()));
+    fs::create_dir_all(&work).map_err(|e| format!("không tạo được {}: {e}", work.display()))?;
+    let linked = (|| {
+        let mut cmd = zig_command(&zig)?;
+        cmd.current_dir(&work)
+            .args(["cc", "-O3", "-s", "-target", target.triple]);
+        match target.os {
+            "windows" => cmd.args(["-Wl,-Brepro", "-Wl,--gc-sections"]),
+            "linux" => cmd.arg("-Wl,--gc-sections"),
+            _ => cmd.arg("-Wl,-dead_strip"),
+        };
+        if target.triple.contains("-linux-gnu") {
+            cmd.arg("-pthread");
+        }
+        cmd.args(hardening(target, true))
+            .args(["-o", "out.bin"])
+            .arg(&program)
+            .args(objects)
+            .args(env.link_args());
+        if target.os == "windows" && net {
+            cmd.arg("-lws2_32");
+        }
+        if needs_libdl(target, helper_c) {
+            cmd.arg("-ldl"); // std.net TLS loads libssl at run time
+        }
+        run(cmd, "link")?;
+        if let Some(parent) = out_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
+        }
+        copy_exe(&work.join("out.bin"), out_exe)
+    })();
+    let _ = fs::remove_dir_all(&work);
+    linked
 }
 
 #[allow(clippy::too_many_arguments)]

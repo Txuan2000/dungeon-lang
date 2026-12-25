@@ -63,6 +63,8 @@ typedef void (*Visit)(int value, void* user);
 int c_fold(const int* xs, int n, int init, BinOp f);
 void c_each(const int* xs, int n, Visit f, void* user);
 int c_call_op(BinOp f, int a, int b);
+typedef int8_t (*Narrow)(int8_t, uint16_t, bool);
+int c_call_narrow(Narrow f, int wide);
 
 /* function pointers stored in a struct (a vtable): built in C, built in Dungeon, called from both sides */
 typedef struct Ops { BinOp add; BinOp mul; int calls; } Ops;
