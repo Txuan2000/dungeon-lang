@@ -1366,6 +1366,19 @@ function x_dg_tls_config(cert, key, clients, id, msg) {
     return 6n;
   }
 }
+function x_dg_tls_revoke(id, clients, crls, msg) {
+  const own = NET.cfgs[Number(id)];
+  if (!own) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
+  const crl = crls.match(/-----BEGIN X509 CRL-----[\s\S]*?-----END X509 CRL-----/g) || [];
+  try {
+    if (crl.length === 0 || crl.length !== crls.split("-----BEGIN X509 CRL-----").length - 1) throw new Error();
+    own.secureContext = require("tls").createSecureContext({ ...own.pem, ca: clients, crl, minVersion: "TLSv1.2", sessionIdContext: "dg" });
+    return 0n;
+  } catch {
+    msg.o[msg.k] = "không đọc được danh sách thu hồi (PEM, X509 CRL)";
+    return 6n;
+  }
+}
 function x_dg_tls_accept(fd, id, web, msg) {
   const own = NET.cfgs[Number(id)];
   if (!own) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }

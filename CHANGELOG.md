@@ -5,6 +5,7 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `net.TlsConfig.revoke(crl_pem)`: máy chủ từ chối máy khách có chứng chỉ đã bị thu hồi, đổi được danh sách khi đang chạy.
 - `std.http` phục vụ HTTP/2 (ALPN khi có TLS, hoặc khách gửi thẳng khi không có TLS); handler không phải sửa.
 - `[c-deps]` nhận nguồn C++ (`.cpp`, `.cc`, `.cxx`) qua lớp bọc `extern "C"`; libc++ được link sẵn.
 - `std.ws`: WebSocket phía máy chủ (RFC 6455) qua `app.ws(..)`, trên TCP và TLS, có kiểm tra `Origin` và giới hạn mặc định.

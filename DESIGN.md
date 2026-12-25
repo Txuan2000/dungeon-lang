@@ -1333,7 +1333,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `fetch.Request.identity` trình chứng chỉ và bị bỏ khi chuyển hướng sang server khác, như mọi header đã đặt.
 - **Chỉ hàm tới được**: sau frontend, `dg_ir::prune` bỏ mọi hàm không tới được từ `main`, test hay hàm xuất, cho mọi backend. Nhờ vậy chương trình chỉ dùng TCP
   không kéo theo mbedTLS.
-- ALPN: chỉ `std.http` dùng (mời `h2` rồi `http/1.1`); phía khách chưa gửi ALPN. Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi.
+- ALPN: chỉ `std.http` dùng (mời `h2` rồi `http/1.1`); phía khách chưa gửi ALPN. Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi chứng chỉ của máy chủ.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
@@ -1407,6 +1407,19 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   đa 200. Đối chiếu 80.000 cặp mẫu/văn bản ngẫu nhiên với `re` của Python: không lệch. Vòng lặp có thân khớp rỗng (`(a|)*`) theo luật RE2/Rust, khác Python.
 - `fs.remove_all` không đi theo liên kết, kể cả khi bị tráo giữa chừng (lỗi loại CVE-2022-21658 của Rust): POSIX dùng `openat(O_NOFOLLOW)` và `unlinkat`; Windows giữ
   handle của thư mục mà không cho chia sẻ quyền xóa trong lúc xóa bên trong. Từ chối thư mục gốc, `.`, `..` trước khi đụng tới hệ thống file.
+
+### Thu hồi chứng chỉ máy khách (25/12/2026)
+
+- `TlsConfig.revoke(crl_pem)` đặt danh sách thu hồi (CRL) cho cấu hình của `tls_config_mutual`. Chương trình tự lấy danh sách; runtime không tải gì qua
+  mạng, vì OCSP/CRL trực tuyến chặn vòng sự kiện, lộ nơi đang truy cập và thường bị bỏ qua khi lỗi mạng.
+- **Đóng khi nghi ngờ:** mỗi chứng chỉ trong chuỗi (trừ gốc) cần một danh sách còn hạn do chính nơi cấp ký; thiếu, hết hạn, sai chữ ký thì từ chối. Danh sách
+  hỏng hoặc bị cắt cụt làm `revoke` trả `Err` và giữ danh sách cũ.
+- **Từng thư viện:** OpenSSL và Node dùng `CRL_CHECK_ALL`. mbedTLS cho qua khi thiếu danh sách nên có hàm gọi lại `dgm_needs_list` để từ chối. Windows tự tra bằng
+  `CertFindCRLInStore` (kiểm chữ ký) sau khi dựng chuỗi, và không nhận danh sách có phần mở rộng bắt buộc (danh sách delta hoặc chỉ phủ một phần).
+- **Vé phiên:** kết nối nối lại không kiểm chứng chỉ, nên mỗi lần `revoke` tạo ngữ cảnh TLS mới (OpenSSL, Node) để vé cũ mất hiệu lực; Schannel kiểm lại ở
+  mọi kết nối; mbedTLS không phát vé.
+- **S1:** không `unsafe:` mới; danh sách chỉ được thay trên thread của executor.
+- **Giới hạn:** không ngắt kết nối đang mở; không kiểm tra thu hồi chứng chỉ của máy chủ khi `dg` là máy khách.
 
 ### HTTP/2 phía máy chủ (25/12/2026)
 

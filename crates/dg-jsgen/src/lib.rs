@@ -52,6 +52,7 @@ const JS_EXTERNS: &[&str] = &[
     "dg_net_resolve_free",
     "dg_tls_start",
     "dg_tls_config",
+    "dg_tls_revoke",
     "dg_tls_accept",
     "dg_tls_read_bytes",
     "dg_tls_peer",

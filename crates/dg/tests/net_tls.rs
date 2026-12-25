@@ -11,9 +11,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use rcgen::{
-    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair,
-    KeyUsagePurpose, SanType,
+    date_time_ymd, BasicConstraints, CertificateParams, CertificateRevocationListParams, DnType,
+    ExtendedKeyUsagePurpose, IsCa, KeyIdMethod, KeyPair, KeyUsagePurpose, RevokedCertParams,
+    SanType, SerialNumber,
 };
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 /// Request body: multi-byte characters, > 64 KB, so it spans many TLS records and partial reads.
@@ -667,6 +669,33 @@ async fn main():
                 print(await greet(Some(id)))
 "#;
 
+fn serial_of(who: &str) -> SerialNumber {
+    SerialNumber::from_slice(who.as_bytes())
+}
+
+fn revocation_list(signer: &Ca, revoked: &[&str], until: i32) -> String {
+    CertificateRevocationListParams {
+        this_update: date_time_ymd(2020, 1, 1),
+        next_update: date_time_ymd(until, 1, 1),
+        crl_number: SerialNumber::from(1u64),
+        issuing_distribution_point: None,
+        revoked_certs: revoked
+            .iter()
+            .map(|who| RevokedCertParams {
+                serial_number: serial_of(who),
+                revocation_time: date_time_ymd(2020, 1, 1),
+                reason_code: None,
+                invalidity_date: None,
+            })
+            .collect(),
+        key_identifier_method: KeyIdMethod::Sha256,
+    }
+    .signed_by(&signer.cert, &signer.key)
+    .unwrap()
+    .pem()
+    .unwrap()
+}
+
 fn write_identity(dir: &Path, who: &str, signer: &Ca, usage: ExtendedKeyUsagePurpose) {
     let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
     p.distinguished_name.push(DnType::CommonName, "khách hàng");
@@ -674,6 +703,7 @@ fn write_identity(dir: &Path, who: &str, signer: &Ca, usage: ExtendedKeyUsagePur
         format!("{who}@example.test").try_into().unwrap(),
     ));
     p.extended_key_usages = vec![usage];
+    p.serial_number = Some(serial_of(who));
     let key = KeyPair::generate().unwrap();
     let leaf = p.signed_by(&key, &signer.cert, &signer.key).unwrap();
     std::fs::write(dir.join(format!("{who}.pem")), leaf.pem()).unwrap();
@@ -826,6 +856,226 @@ fn a_server_can_insist_on_client_certificates() {
         .concat();
         want.sort_unstable();
         assert_eq!(lines, want, "{release} {backend:?} js={js}");
+    }
+}
+
+const REVOKE: &str = r#"
+import std.io
+
+async fn serve(l: net.Listener, cfg: net.TlsConfig):
+    while true:
+        match await l.accept():
+            Err(e) => print(e.text())
+            Ok(raw) =>
+                match await raw.tls_accept_timeout(cfg, 10000):
+                    Err(e) => pass
+                    Ok(s) =>
+                        match await s.read(100):
+                            Err(e) => pass
+                            Ok(line) =>
+                                if line.trim() == "chặn tôi":
+                                    apply(cfg, "both")
+                                let w = await s.write("ECHO:" + line.trim())
+                        s.close()
+
+fn apply(cfg: net.TlsConfig, list: str):
+    match cfg.revoke(must(fs.read_text(list + ".crl"))):
+        Err(e) => print(list, e.text())
+        Ok(_) => print(list)
+
+async fn main():
+    let cert = must(fs.read_text("server.pem"))
+    let key = must(fs.read_text("server_key.pem"))
+    let ca = must(fs.read_text("ca.pem"))
+    match (net.tls_config(cert, key), net.tls_config_mutual(cert, key, ca), net.listen("127.0.0.1:0")):
+        (Ok(open), Ok(cfg), Ok(l)) =>
+            apply(open, "none")
+            let w = fs.write_text("addr.txt", l.local_addr())
+            let serving = serve(l, cfg)
+            for list in must(fs.read_text("lists.txt")).split(","):
+                if list != "":
+                    apply(cfg, list)
+                for who in ["client", "second"]:
+                    match net.tls_config(must(fs.read_text(who + ".pem")), must(fs.read_text(who + "_key.pem"))):
+                        Err(e) => print(e.text())
+                        Ok(id) => print(who, await greet(Some(id)))
+            print("sẵn sàng")
+            io.flush()
+            await serving
+        _ => print("không dựng được máy chủ")
+"#;
+
+fn revocation_dir(name: &str) -> (PathBuf, Ca) {
+    let ca = make_ca("dg test CA");
+    let dir = setup(name, &ca.cert.pem(), "", "localhost");
+    write_identity(&dir, "server", &ca, ExtendedKeyUsagePurpose::ServerAuth);
+    write_identity(&dir, "client", &ca, ExtendedKeyUsagePurpose::ClientAuth);
+    write_identity(&dir, "second", &ca, ExtendedKeyUsagePurpose::ClientAuth);
+    let one = revocation_list(&ca, &["client"], 2090);
+    let cut = one.len() * 2 / 3;
+    let impostor = make_ca("dg test CA");
+    let stranger = make_ca("some other CA");
+    for (list, text) in [
+        ("none", revocation_list(&ca, &["unused"], 2090)),
+        ("both", revocation_list(&ca, &["client", "second"], 2090)),
+        ("garbage", "rác".to_string()),
+        ("cut", format!("{one}{}", &one[..cut])),
+        ("expired", revocation_list(&ca, &["unused"], 2021)),
+        ("foreign", revocation_list(&stranger, &["unused"], 2090)),
+        ("forged", revocation_list(&impostor, &["unused"], 2090)),
+        ("one", one),
+    ] {
+        std::fs::write(dir.join(format!("{list}.crl")), text).unwrap();
+    }
+    let lists = ",none,one,garbage,cut,expired,foreign,forged,none";
+    std::fs::write(dir.join("lists.txt"), lists).unwrap();
+    std::fs::write(dir.join("revoke.dg"), format!("{COMMON}{GREET}{REVOKE}")).unwrap();
+    (dir, ca)
+}
+
+struct Running(std::process::Child);
+
+fn revoking_server(dir: &Path, exe: &Path, js: bool) -> (Running, Vec<String>) {
+    let mut cmd = Command::new(if js { Path::new("node") } else { exe });
+    if js {
+        cmd.arg(exe);
+    }
+    let mut child = cmd.current_dir(dir).stdout(Stdio::piped()).spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut lines = vec![];
+    loop {
+        let mut line = String::new();
+        if out.read_line(&mut line).unwrap() == 0 || line.trim_end() == "sẵn sàng" {
+            break;
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    child.stdout = Some(out.into_inner());
+    (Running(child), lines)
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn say(addr: &str, cfg: &Arc<rustls::ClientConfig>, line: &str) -> std::io::Result<String> {
+    let name = "localhost".try_into().unwrap();
+    let conn = rustls::ClientConnection::new(cfg.clone(), name).unwrap();
+    let tcp = TcpStream::connect(addr)?;
+    tcp.set_read_timeout(Some(std::time::Duration::from_secs(20)))?;
+    let mut tls = rustls::StreamOwned::new(conn, tcp);
+    tls.write_all(line.as_bytes())?;
+    let mut got = vec![0; 100];
+    let n = tls.read(&mut got)?;
+    Ok(String::from_utf8_lossy(&got[..n]).into_owned())
+}
+
+#[test]
+fn a_revoked_client_is_turned_away() {
+    if !zig_installed() {
+        return;
+    }
+    let (dir, ca) = revocation_dir("revoke");
+    let bad = "lỗi TLS: không đọc được danh sách thu hồi (PEM, X509 CRL)";
+    let want = [
+        "none lỗi TLS: cấu hình TLS này không yêu cầu chứng chỉ của máy khách",
+        "client ECHO:chào",
+        "second ECHO:chào",
+        "none",
+        "client ECHO:chào",
+        "second ECHO:chào",
+        "one",
+        "client từ chối",
+        "second ECHO:chào",
+        &format!("garbage {bad}"),
+        "client từ chối",
+        "second ECHO:chào",
+        &format!("cut {bad}"),
+        "client từ chối",
+        "second ECHO:chào",
+        "expired",
+        "client từ chối",
+        "second từ chối",
+        "foreign",
+        "client từ chối",
+        "second từ chối",
+        "forged",
+        "client từ chối",
+        "second từ chối",
+        "none",
+        "client ECHO:chào",
+        "second ECHO:chào",
+    ];
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.cert.der().clone()).unwrap();
+    let chain = CertificateDer::from_pem_file(dir.join("client.pem")).unwrap();
+    let key = PrivateKeyDer::from_pem_file(dir.join("client_key.pem")).unwrap();
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "revoke", release, backend, js);
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            let what = format!("{release} {backend:?} js={js} {:?}", version.version);
+            let (_server, lines) = revoking_server(&dir, &exe, js);
+            assert_eq!(lines, want, "{what}");
+            let addr = std::fs::read_to_string(dir.join("addr.txt")).unwrap();
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let resuming = Arc::new(
+                rustls::ClientConfig::builder_with_provider(provider)
+                    .with_protocol_versions(&[version])
+                    .unwrap()
+                    .with_root_certificates(roots.clone())
+                    .with_client_auth_cert(vec![chain.clone()], key.clone_key())
+                    .unwrap(),
+            );
+            for line in ["một", "chặn tôi"] {
+                let answer = say(&addr, &resuming, line).unwrap();
+                assert_eq!(answer, format!("ECHO:{line}"), "{what}");
+            }
+            let again = say(&addr, &resuming, "hai");
+            assert!(
+                !again.as_ref().is_ok_and(|text| text.contains("ECHO")),
+                "{what}: {again:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_revoked_intermediate_takes_its_clients_with_it() {
+    if !zig_installed() {
+        return;
+    }
+    let (dir, root) = revocation_dir("revoke_chain");
+    let middle = sign_ca("dg chain middle", &root);
+    write_identity(&dir, "client", &middle, ExtendedKeyUsagePurpose::ClientAuth);
+    let leaf = std::fs::read_to_string(dir.join("client.pem")).unwrap();
+    std::fs::write(dir.join("client.pem"), leaf + &middle.cert.pem()).unwrap();
+    let below = revocation_list(&middle, &["unused"], 2090);
+    for (list, above) in [
+        ("complete", vec!["unused"]),
+        ("middle", vec!["dg chain middle"]),
+    ] {
+        let text = revocation_list(&root, &above, 2090) + &below;
+        std::fs::write(dir.join(format!("{list}.crl")), text).unwrap();
+    }
+    std::fs::write(dir.join("lists.txt"), "complete,none,middle").unwrap();
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "revoke", release, backend, js);
+        let (_server, lines) = revoking_server(&dir, &exe, js);
+        let want = [
+            "complete",
+            "client ECHO:chào",
+            "second ECHO:chào",
+            "none",
+            "client từ chối",
+            "second ECHO:chào",
+            "middle",
+            "client từ chối",
+            "second ECHO:chào",
+        ];
+        assert_eq!(lines[1..], want, "{release} {backend:?} js={js}");
     }
 }
 
@@ -1021,6 +1271,7 @@ fn sign_ca(cn: &str, signer: &Ca) -> Ca {
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     p.distinguished_name.push(DnType::CommonName, cn);
+    p.serial_number = Some(serial_of(cn));
     let key = KeyPair::generate().unwrap();
     let cert = p.signed_by(&key, &signer.cert, &signer.key).unwrap();
     Ca { cert, key }

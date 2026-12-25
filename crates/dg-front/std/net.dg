@@ -14,7 +14,7 @@
 ## nối TCP rồi bắt tay TLS 1.2+ (SNI = `server_name`); chứng chỉ máy chủ phải được tin cậy VÀ khớp tên `server_name`.
 ## `tls_connect` tin kho chứng chỉ của hệ điều hành; `tls_connect_ca` chỉ tin các CA trong chuỗi PEM `ca_pem`.
 ## Không có chế độ bỏ qua kiểm tra chứng chỉ. Windows dùng Schannel, Linux glibc dùng OpenSSL của máy, JS dùng `tls`
-## của Node; bản Linux tĩnh và macOS mang theo mbedTLS và cần file CA của máy (hoặc biến môi trường `SSL_CERT_FILE`). Không kiểm tra thu hồi chứng chỉ (xem DESIGN.md, "TLS (std.net)").
+## của Node; bản Linux tĩnh và macOS mang theo mbedTLS và cần file CA của máy (hoặc biến môi trường `SSL_CERT_FILE`). Chứng chỉ của máy chủ không được kiểm tra thu hồi; chứng chỉ của máy khách thì có, xem `TlsConfig.revoke`.
 
 import std.task
 
@@ -99,6 +99,9 @@ fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, identity: int, msg: i
 
 @extern("dg_tls_config")
 fn tls_config_raw(cert: str, key: str, client_ca: str, id: inout int, msg: inout str) -> int
+
+@extern("dg_tls_revoke")
+fn tls_revoke_raw(config: int, client_ca: str, crls: str, msg: inout str) -> int
 
 @extern("dg_tls_accept")
 fn tls_accept_raw(fd: int, config: int, web: int, msg: inout str) -> int
@@ -394,6 +397,24 @@ async fn tls_finish(fd: int, at: int) -> Result[TlsStream, Error]:
 ## Chứng chỉ và khóa riêng của máy chủ TLS, hoặc của máy khách với `tls_connect_as`; dùng chung cho mọi kết nối, sống tới hết chương trình.
 struct TlsConfig:
     id: int
+    ## @internal
+    client_ca: str
+
+impl TlsConfig:
+    ## Từ chối máy khách có chứng chỉ nằm trong danh sách thu hồi (CRL). `crl_pem` gồm một hay nhiều khối `BEGIN X509 CRL`, thay cho danh sách của lần
+    ## gọi trước. Gọi được khi máy chủ đang chạy: áp dụng cho mọi kết nối nhận sau đó, không ngắt kết nối đang mở. Chỉ dùng cho cấu hình tạo bằng
+    ## `tls_config_mutual`.
+    ##
+    ## Mỗi nơi cấp trong chuỗi chứng chỉ của khách phải có danh sách do chính nó ký và còn hạn; thiếu thì khách cũng bị từ chối, nên hãy gọi lại
+    ## với danh sách mới trước khi danh sách cũ hết hạn. Khi trả `Err`, danh sách đang dùng được giữ nguyên.
+    fn revoke(self, crl_pem: str) -> Result[(), Error]:
+        if self.client_ca == "":
+            return Err(Tls("cấu hình TLS này không yêu cầu chứng chỉ của máy khách"))
+        var msg = ""
+        let r = tls_revoke_raw(self.id, self.client_ca, crl_pem, msg)
+        if r != 0:
+            return Err(to_error(r, msg))
+        return Ok(())
 
 ## Nạp chuỗi chứng chỉ PEM (chứng chỉ máy chủ đứng đầu) và khóa riêng PEM dạng PKCS#8 (`BEGIN PRIVATE KEY`), không mật khẩu.
 ## Trên Windows, chứng chỉ trung gian trong `cert_pem` được đặt vào kho `CA` của người dùng trong lúc nạp rồi gỡ ra ngay (Schannel chỉ đọc
@@ -415,7 +436,7 @@ fn tls_config_load(cert_pem: str, key_pem: str, client_ca_pem: str) -> Result[Tl
     let r = tls_config_raw(cert_pem, key_pem, client_ca_pem, id, msg)
     if r != 0:
         return Err(to_error(r, msg))
-    return Ok(TlsConfig(id=id))
+    return Ok(TlsConfig(id=id, client_ca=client_ca_pem))
 
 ## `web` khác 0: mời khách chọn HTTP/2 hoặc HTTP/1.1 (ALPN).
 ## @internal
