@@ -1079,6 +1079,143 @@ fn a_revoked_intermediate_takes_its_clients_with_it() {
     }
 }
 
+const FRAME_SERVER: &str = r#"
+const fs = require("fs");
+const pem = { cert: fs.readFileSync("server.pem"), key: fs.readFileSync("server_key.pem") };
+let opened = 0, sessions = [], away = false;
+const answer = (q, r) => {
+  const parts = [];
+  q.on("data", (d) => parts.push(d));
+  q.on("end", () => {
+    const n = Buffer.concat(parts).length;
+    if (q.url === "/big") { r.end("0123456789".repeat(100000)); return; }
+    if (q.url === "/away" && !away) { away = true; for (const s of sessions) s.goaway(0); }
+    if (q.url === "/reset") { r.stream.close(8); return; }
+    r.setHeader("x-version", q.httpVersion);
+    r.end(`${q.method} ${q.url} ${n} ${q.headers["x-mine"] || ""} ${opened}`);
+  });
+};
+const two = require("http2").createSecureServer({ ...pem, settings: { headerTableSize: 0, maxConcurrentStreams: 60 } }, answer);
+const one = require("https").createServer(pem, answer);
+two.on("session", (s) => { opened++; sessions.push(s); s.on("error", () => {}); });
+one.on("secureConnection", () => opened++);
+two.listen(0, "127.0.0.1", () => one.listen(0, "127.0.0.1", () => console.log(`${two.address().port} ${one.address().port}`)));
+process.stdin.on("end", () => process.exit());
+process.stdin.resume();
+"#;
+
+const FRAME_CLIENT: &str = r#"
+import std.bin
+import std.fetch
+import std.fs
+import std.http
+import std.task
+
+fn show(r: Result[http.Response, fetch.Error]) -> str:
+    match r:
+        Err(e) => return e.text()
+        Ok(res) =>
+            let body = res.text().unwrap_or("?")
+            return f"{res.status} {http.lookup_or(res.headers, "x-version", "-")} {body if body.len() < 100 else f"{body.len()} byte"}"
+
+async fn one(c: fetch.Client, r: fetch.Request, out: Rc[list[str]]):
+    let got = show(await c.send(r))
+    out.update(fn(all: inout list[str]): all.push(got))
+
+fn ask(method: str, url: str, ca: str) -> fetch.Request:
+    var r = fetch.request(method, url)
+    r.ca_pem = ca
+    r.timeout_ms = 20000
+    r.headers.push(("X-Mine", "mine"))
+    return r
+
+async fn burst(c: fetch.Client, base: str, ca: str) -> int:
+    let out: Rc[list[str]] = rc([])
+    for i in range(50):
+        let own = c
+        let into = out
+        let running = one(own, ask("GET", base + "/same", ca), into)
+    while out.get().len() < 50:
+        await task.sleep_ms(1)
+    var good = 0
+    for line in out.get():
+        if line.contains(" GET /same 0 mine "):
+            good += 1
+    return good
+
+async fn main():
+    let ca = fs.read_text("ca.pem").unwrap_or("")
+    let ports = fs.read_text("ports.txt").unwrap_or("").trim().split(" ")
+    let c = fetch.client()
+    for port in ports:
+        let base = "https://localhost:" + port
+        let own = c
+        let to = base
+        let trust = ca
+        print(await burst(own, to, trust))
+        print(show(await c.send(ask("GET", base + "/a", ca))))
+        print(show(await c.send(ask("HEAD", base + "/a", ca))))
+        var up = ask("POST", base + "/up", ca)
+        up.body = bin.from_text("x".repeat(300000))
+        print(show(await c.send(up)))
+        print(show(await c.send(ask("GET", base + "/big", ca))))
+    let two = "https://localhost:" + ports[0]
+    print(show(await c.send(ask("GET", two + "/reset", ca))))
+    print(show(await c.send(ask("GET", two + "/away", ca))))
+    print(show(await c.send(ask("GET", two + "/after", ca))))
+    print(show(await c.send(ask("GET", two + "/untrusted", ""))).starts_with("lỗi TLS"))
+    print(show(await fetch.send(ask("GET", "https://localhost:" + ports[1] + "/once", ca))).slice(0, 23))
+    c.close()
+"#;
+
+#[test]
+fn a_client_shares_one_http2_connection() {
+    if !zig_installed() || !node_installed() {
+        return;
+    }
+    let ca = make_ca("dg test CA");
+    let dir = setup("frames", &ca.cert.pem(), "", "localhost");
+    write_identity(&dir, "server", &ca, ExtendedKeyUsagePurpose::ServerAuth);
+    std::fs::write(dir.join("server.js"), FRAME_SERVER).unwrap();
+    std::fs::write(dir.join("frames.dg"), FRAME_CLIENT).unwrap();
+    let want = [
+        "50",
+        "200 2.0 GET /a 0 mine 1",
+        "200 2.0 ",
+        "200 2.0 POST /up 300000 mine 1",
+        "200 - 1000000 byte",
+    ];
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "frames", release, backend, js);
+        let mut server = Command::new("node")
+            .arg("server.js")
+            .current_dir(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ports = String::new();
+        BufReader::new(server.stdout.take().unwrap())
+            .read_line(&mut ports)
+            .unwrap();
+        let _server = Running(server);
+        std::fs::write(dir.join("ports.txt"), ports).unwrap();
+        let out = run(&dir, &exe, js);
+        let lines: Vec<&str> = out.lines().collect();
+        let what = format!("{release} {backend:?} js={js}: {out}");
+        assert_eq!(lines[..5], want, "{what}");
+        assert_eq!(lines[5], "50", "{what}");
+        assert!(lines[6].starts_with("200 1.1 GET /a 0 mine "), "{what}");
+        assert_eq!(lines[7], "200 1.1 ", "{what}");
+        assert!(lines[8].starts_with("200 1.1 POST /up 300000 "), "{what}");
+        assert_eq!(lines[9], "200 - 1000000 byte", "{what}");
+        assert_eq!(lines[10], "kết nối đã đóng", "{what}");
+        assert!(lines[11].starts_with("200 2.0 GET /away 0 "), "{what}");
+        assert!(lines[12].starts_with("200 2.0 GET /after 0 "), "{what}");
+        assert_eq!(lines[13..], ["true", "200 1.1 GET /once 0 min"], "{what}");
+    }
+}
+
 #[test]
 fn a_program_without_tls_does_not_carry_it() {
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");

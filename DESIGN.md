@@ -1333,7 +1333,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `fetch.Request.identity` trình chứng chỉ và bị bỏ khi chuyển hướng sang server khác, như mọi header đã đặt.
 - **Chỉ hàm tới được**: sau frontend, `dg_ir::prune` bỏ mọi hàm không tới được từ `main`, test hay hàm xuất, cho mọi backend. Nhờ vậy chương trình chỉ dùng TCP
   không kéo theo mbedTLS.
-- ALPN: chỉ `std.http` dùng (mời `h2` rồi `http/1.1`); phía khách chưa gửi ALPN. Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi chứng chỉ của máy chủ.
+- ALPN: `std.http` và `fetch.client()` dùng (`h2` rồi `http/1.1`). Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi chứng chỉ của máy chủ.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
@@ -1436,8 +1436,24 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   giải nén vượt `max_head` trả 431 mà không giữ dữ liệu (bom HPACK); body đang đợi của mọi stream tối đa 4 lần `max_body`; khách không đọc
   thì stream bị huỷ sau `write_ms`; hàng đợi gửi quá 1 MiB thì ngừng đọc.
 - **Header lạ:** tên viết hoa, `Connection`, ký tự điều khiển hoặc byte không phải UTF-8 chỉ làm hỏng request đó, không ngắt kết nối.
-- **Giới hạn / nợ:** không server push, bỏ qua độ ưu tiên; response không nén header bằng bảng động hay Huffman; `std.fetch` vẫn
-  dùng HTTP/1.1; `Writer.write` đợi cửa sổ của khách bằng vòng hỏi 1 ms.
+- **Giới hạn / nợ:** không server push, bỏ qua độ ưu tiên; response không nén header bằng bảng động hay Huffman; `Writer.write` đợi cửa sổ của khách bằng vòng hỏi 1 ms.
+
+### `fetch.client()`: giữ kết nối, HTTP/2 phía khách (25/12/2026)
+
+- `fetch.client()` giữ kết nối theo (giao thức, địa chỉ, CA, chứng chỉ máy khách); khác một trong bốn thì không dùng chung. Server chọn `h2` qua ALPN thì mọi
+  request đi chung một kết nối, còn lại dùng HTTP/1.1 giữ mở. `fetch.get`/`fetch.send` vẫn mở kết nối riêng, không đổi hành vi.
+- **Cùng lõi với máy chủ:** `h2.Conn` có cờ `client`. Phía khách tắt server push, theo `MAX_CONCURRENT_STREAMS` và `HEADER_TABLE_SIZE` của server; body vượt `max_body`
+  thì huỷ riêng stream đó.
+- **Khi nào dùng lại kết nối HTTP/1.1:** chỉ khi response có độ dài rõ ràng, không thừa byte, là HTTP/1.1, không có `Connection: close`, không vừa `Content-Length` vừa
+  `chunked`. Trước khi dùng lại thì thử đọc: đã đóng hoặc có dữ liệu không ai hỏi thì bỏ. Nhờ vậy response không bao giờ lệch sang request sau.
+- **Gửi lại:** một lần, và chỉ khi an toàn: method lặp lại được trên kết nối cũ bị đứt, hoặc server báo chưa xử lý (`REFUSED_STREAM`, `GOAWAY`). POST/PATCH chỉ dùng
+  kết nối vừa rảnh dưới 2 giây để ít gặp lúc server đang đóng.
+- **Đợi không tốn CPU:** `net.park_raw(key, at)` cho task ngủ tới khi `net.unpark_raw(key)` hoặc hết hạn (chỉ dùng trong std). Khóa sai thì panic, không đụng bộ nhớ lạ.
+- **Kết nối TCP:** tên có nhiều địa chỉ thì sau 250 ms thử thêm địa chỉ kế tiếp và lấy cái xong trước (RFC 8305); trên Windows, cổng đóng ở chính máy này báo ngay thay vì
+  2 giây.
+- **S1:** không `unsafe:` mới. C thêm vào là danh sách task đang ngủ, chỉ dùng trên thread của executor, và lời gọi ALPN của từng thư viện TLS.
+- **Đo (Windows, bản release, server Node cùng máy, HTTPS):** 500 request nối tiếp: 4801 ms → 101 ms; 2000 request, 50 cùng lúc: 14491 ms → 106 ms (HTTP/2).
+- **Giới hạn:** không giới hạn số kết nối HTTP/1.1 tới một server; không HTTP/2 qua `http://`; WebSocket vẫn dùng HTTP/1.1.
 
 ### WebSocket: `std.ws`
 - `app.ws(pattern, ws.options(), fn(s, r): talk(s))`: `talk` là `async fn` nhận `ws.Socket`; trả về thì kết nối đóng. `s.recv() -> Option[Message]`

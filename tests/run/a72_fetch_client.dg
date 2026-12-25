@@ -1,0 +1,115 @@
+import std.bin
+import std.fetch
+import std.http
+import std.net
+import std.task
+
+struct Log:
+    accepted: Rc[int]
+    seen: Rc[list[str]]
+
+async fn read_request(s: net.Stream) -> str:
+    var got = ""
+    while true:
+        match await s.read_timeout(4096, 5000):
+            Err(_) => return got
+            Ok(part) =>
+                if part == "":
+                    return got
+                got += part
+                if got.contains("\r\n\r\n") and (not got.contains("Content-Length: 3") or got.ends_with("abc")):
+                    return got
+    return got
+
+fn reply(path: str) -> str:
+    match path:
+        "/chunk" => return "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+        "/close" => return "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5\r\n\r\nclose"
+        "/old" => return "HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\nold"
+        "/both" => return "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        "/extra" => return "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nxxx"
+        "/none" => return "HTTP/1.1 204 No Content\r\n\r\n"
+        "/away" => return "HTTP/1.1 302 Found\r\nLocation: /home\r\nContent-Length: 0\r\n\r\n"
+        _ => return f"HTTP/1.1 200 OK\r\nContent-Length: {path.len()}\r\n\r\n{path}"
+
+async fn serve(s: net.Stream, log: Log):
+    while true:
+        let asking = s
+        let request = await read_request(asking)
+        if request == "":
+            break
+        let words = request.split(" ")
+        log.seen.update(fn(all: inout list[str]): all.push(words[0] + " " + words[1]))
+        if words[1] == "/drop":
+            break
+        let w = await s.write(reply(words[1]))
+        if words[1] == "/then-close":
+            break
+    s.close()
+
+async fn accept(l: net.Listener, log: Log):
+    while true:
+        match await l.accept():
+            Err(_) => return
+            Ok(s) =>
+                log.accepted.set(log.accepted.get() + 1)
+                let own = log
+                let running = serve(s, own)
+
+fn show(r: Result[http.Response, fetch.Error]) -> str:
+    match r:
+        Ok(res) => return f"{res.status} {res.text().unwrap_or("?")}"
+        Err(e) => return e.text()
+
+async fn ask(c: fetch.Client, log: Log, base: str, method: str, path: str):
+    var r = fetch.request(method, base + path)
+    if method == "POST":
+        r.body = bin.from_text("abc")
+    let got = show(await c.send(r))
+    print(f"{method} {path}: {got} | {log.accepted.get()} kết nối, đã nhận {log.seen.replace([])}")
+
+async fn one(c: fetch.Client, url: str, out: Rc[list[str]]):
+    let got = show(await c.get(url))
+    out.update(fn(all: inout list[str]): all.push(got))
+
+async fn burst(c: fetch.Client, base: str) -> str:
+    let out: Rc[list[str]] = rc([])
+    for i in range(20):
+        let own = c
+        let into = out
+        let running = one(own, f"{base}/{i}", into)
+    while out.get().len() < 20:
+        await task.sleep_ms(1)
+    var all = out.get()
+    all.sort()
+    return all.join(",")
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let base = "http://" + l.local_addr()
+            let log = Log(accepted=rc(0), seen=rc([]))
+            let shared = log
+            let accepting = accept(l, shared)
+            let c = fetch.client()
+            for (method, path) in [("GET", "/a"), ("GET", "/b"), ("POST", "/c"), ("HEAD", "/d"), ("GET", "/none"), ("GET", "/chunk"), ("GET", "/away"),
+                ("GET", "/close"), ("GET", "/e"), ("GET", "/old"), ("GET", "/f"), ("GET", "/both"), ("GET", "/g"), ("GET", "/extra"), ("GET", "/h"),
+                ("GET", "/drop"), ("GET", "/i"), ("POST", "/drop"), ("GET", "/then-close"), ("GET", "/k")]:
+                let own = c
+                let same = log
+                let to = base
+                await ask(own, same, to, method, path)
+            let before = log.accepted.get()
+            let own = c
+            let to = base
+            print(await burst(own, to))
+            let opened = log.accepted.get() - before
+            let again = c
+            let there = base
+            print(await burst(again, there))
+            print("mở thêm:", opened, log.accepted.get() - before - opened)
+            c.close()
+            print(show(await c.get(base + "/z")))
+            print(show(await fetch.get(base + "/one")))
+            l.close()

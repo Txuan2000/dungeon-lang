@@ -47,6 +47,9 @@ fn show(events: list[h2.Event]) -> str:
         match e:
             h2.Event.Ready(id, f, b) => out.push(f"xong {id} {f} {b.len()}")
             h2.Event.Refuse(id, status) => out.push(f"từ chối {id} {status}")
+            h2.Event.Answer(id, status, f, b) => out.push(f"trả lời {id} {status} {f} {b.len()}")
+            h2.Event.TooLarge(id) => out.push(f"quá lớn {id}")
+            h2.Event.Unprocessed(id) => out.push(f"chưa xử lý {id}")
     return out.join("; ")
 
 fn frames(b: list[u8]) -> str:

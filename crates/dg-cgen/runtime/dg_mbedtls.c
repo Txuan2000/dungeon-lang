@@ -122,7 +122,14 @@ static dgm_conn* dgm_new(int fd) {
     return c;
 }
 
-void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, void* own, const char** why) {
+static const char* dgm_web_names[] = { "h2", "http/1.1", NULL };
+
+int dgm_http2(void* s) {
+    const char* name = mbedtls_ssl_get_alpn_protocol(&((dgm_conn*)s)->ssl);
+    return name && strcmp(name, "h2") == 0;
+}
+
+void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, void* own, int web, const char** why) {
     *why = "không khởi tạo được bộ mã hóa TLS";
     if (!dgm_ready()) return NULL;
     dgm_conn* c = dgm_new(fd);
@@ -134,6 +141,7 @@ void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, void* 
         mbedtls_ssl_conf_ca_chain(&c->conf, ca ? &c->ca : &dgm_roots, NULL);
         dgm_identity* mine = (dgm_identity*)own;
         if (mine && mbedtls_ssl_conf_own_cert(&c->conf, &mine->cert, &mine->key) != 0) *why = "không dùng được chứng chỉ máy khách";
+        else if (web && mbedtls_ssl_conf_alpn_protocols(&c->conf, dgm_web_names) != 0) *why = "không đặt được ALPN";
         else if (mbedtls_ssl_set_hostname(&c->ssl, host) == 0 && mbedtls_ssl_setup(&c->ssl, &c->conf) == 0) return c;
     }
     dgm_free(c);
@@ -164,9 +172,8 @@ void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_
             mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
             mbedtls_ssl_conf_ca_chain(&s->conf, &s->clients, NULL);
         }
-        static const char* names[] = { "h2", "http/1.1", NULL };
         s->web = s->conf;
-        if (mbedtls_ssl_conf_alpn_protocols(&s->web, names) == 0) return s;
+        if (mbedtls_ssl_conf_alpn_protocols(&s->web, dgm_web_names) == 0) return s;
     }
     mbedtls_ssl_config_free(&s->conf);
     mbedtls_x509_crt_free(&s->cert);

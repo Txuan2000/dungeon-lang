@@ -1,5 +1,6 @@
 import std.bin
 import std.h2
+import std.math
 import std.os
 import std.random
 
@@ -139,6 +140,7 @@ fn conversation(rng: inout random.Rng, known: list[(str, str)], filler: list[u8]
                         panic("request thiếu method hoặc path")
                     running.push(id)
                 h2.Event.Refuse(id, _) => running.push(id)
+                _ => panic("máy chủ nhận sự kiện của máy khách")
         waiting = []
         if running.len() > h2.MAX_STREAMS:
             panic("quá nhiều request cùng chạy")
@@ -161,6 +163,65 @@ fn conversation(rng: inout random.Rng, known: list[(str, str)], filler: list[u8]
         panic(f"còn {c.orphans} request không trả chỗ")
     return seen
 
+fn answer_frame(rng: inout random.Rng, known: list[(str, str)], last: int) -> list[u8]:
+    if rng.next_int(0, 2) > 0:
+        var next = last
+        return one_frame(rng, known, next)
+    var block: list[u8] = []
+    let status = ["100", "200", "204", "304", "500", "20", ""][rng.next_int(0, 6)]
+    h2.put_field(block, known, ":status", status)
+    if rng.next_int(0, 3) == 0:
+        h2.put_field(block, known, "content-length", f"{rng.next_int(0, 700)}")
+    var out: list[u8] = []
+    let ends = rng.next_int(0, 1)
+    let id = 1 + 2 * rng.next_int(0, last / 2)
+    h2.put_frame(out, 1, 4 + ends, id, block.len())
+    out.extend(block)
+    return out
+
+fn asking(rng: inout random.Rng, known: list[(str, str)], filler: list[u8]) -> int:
+    var c = h2.open_client(2000)
+    var used: dict[int, int] = {}
+    var granted = 65535
+    var settled: dict[int, bool] = {}
+    var seen = 0
+    var hello: list[u8] = []
+    h2.put_frame(hello, 4, 0, 0, 0)
+    let none = h2.feed(c, hello, 0)
+    let greeting = h2.take(c, 0)
+    if greeting.slice(0, h2.PREFACE.len()) != bin.from_text(h2.PREFACE):
+        panic("thiếu lời chào")
+    for _ in range(rng.next_int(1, 120)):
+        if h2.has_room(c) and rng.next_int(0, 1) == 0:
+            let body = filler.slice(0, rng.next_int(0, 40000)) if rng.next_int(0, 3) == 0 else []
+            let id = h2.request(c, [(":method", "GET"), (":path", "/")], body, 500, rng.next_int(0, 5) == 0)
+        let before = c.window
+        let data = answer_frame(rng, known, math.max(c.last, 1))
+        let cut = rng.next_int(0, data.len())
+        var events = h2.feed(c, data.slice(0, cut), 0)
+        events.extend(h2.feed(c, data.slice(cut, data.len()), 0))
+        granted += c.window - before
+        for e in events:
+            var id = 0
+            match e:
+                h2.Event.Answer(of, status, _, body) =>
+                    id = of
+                    if status < 200 or body.len() > 500:
+                        panic("response sai giới hạn")
+                    seen += 1
+                h2.Event.TooLarge(of) => id = of
+                h2.Event.Unprocessed(of) => id = of
+                _ => panic("máy khách nhận sự kiện của máy chủ")
+            if id < 1 or id > c.last or settled.contains(id) or h2.is_open(c, id):
+                panic(f"kết quả sai cho stream {id}")
+            settled.insert(id, true)
+        if c.streams.len() > h2.MAX_STREAMS or c.orphans != 0:
+            panic("sổ stream của máy khách sai")
+        check_output(h2.take(c, 0), used, granted)
+        if c.failed:
+            break
+    return seen
+
 fn main():
     let seed0 = arg(0, 1)
     let iters = arg(1, 100)
@@ -169,6 +230,7 @@ fn main():
     for _ in range(50000):
         filler.push(7)
     var seen = 0
+    var answered = 0
     for i in range(iters):
         if os.env("FUZZ_TRACE").is_some():
             print(seed0 + i)
@@ -177,6 +239,7 @@ fn main():
         let junk = h2.decode(fresh, bytes(rng, 60), 1000)
         round_trip(rng, known)
         seen += conversation(rng, known, filler)
-    print(f"ok {seed0}" if seen > 0 or iters < 20 else "FAIL: không request nào tới nơi")
+        answered += asking(rng, known, filler)
+    print(f"ok {seed0}" if (seen > 0 and answered > 0) or iters < 20 else "FAIL: không request nào tới nơi")
     if os.env("FUZZ_STATS").is_some():
-        print(seen)
+        print(seen, answered)

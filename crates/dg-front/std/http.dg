@@ -1111,6 +1111,7 @@ async fn talk_frames(app: App, opt: Options, live: Live, io: ws.Wire, early: lis
                     let running = answer(own_app, own, id, fields, body, names, 0)
                 Refuse(id, status) =>
                     let running = answer(own_app, own, id, [], [], names, status)
+                _ => pass
         s.kick()
         while s.writing.get() and s.ask(fn(c): c.output.len()) > 1048576:
             await task.sleep_ms(1)

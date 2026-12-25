@@ -5,6 +5,7 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `fetch.client()`: giữ kết nối giữa các request, dùng HTTP/2 khi server hỗ trợ.
 - `net.TlsConfig.revoke(crl_pem)`: máy chủ từ chối máy khách có chứng chỉ đã bị thu hồi, đổi được danh sách khi đang chạy.
 - `std.http` phục vụ HTTP/2 (ALPN khi có TLS, hoặc khách gửi thẳng khi không có TLS); handler không phải sửa.
 - `[c-deps]` nhận nguồn C++ (`.cpp`, `.cc`, `.cxx`) qua lớp bọc `extern "C"`; libc++ được link sẵn.
@@ -67,6 +68,7 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- `net.connect` và `std.fetch`: tên có nhiều địa chỉ mà địa chỉ đầu không trả lời thì không còn đợi hết giờ (`localhost` trên Windows trước đây mất 2 giây mỗi kết nối).
 - `std.fetch`: máy chủ trả dòng trạng thái có ký tự ngoài ASCII không còn làm chương trình panic; `Location: /login?next=https://…` được hiểu là đường dẫn, không phải URL; cổng trên 65535 bị từ chối.
 - `std.ws`: sau khi gửi lệnh đóng, phía bên kia im lặng hoặc gửi dữ liệu liên tục không giữ được kết nối quá 5 giây (trước đây là vô hạn). `std.http`: `body_ms` là giới hạn cứng.
 - `std.toml`: thời gian đọc file nhiều bảng tăng tuyến tính (20.000 bảng `[[a]]`: 2,4 giây còn 0,05 giây).

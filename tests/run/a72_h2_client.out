@@ -1,0 +1,38 @@
+nhận 1 [(":method", "GET"), (":path", "/a"), ("host", "a.b")] 
+nhận 5 [(":method", "HEAD"), (":path", "/c"), ("host", "a.b")] 
+nhận 3 [(":method", "POST"), (":path", "/b"), ("host", "a.b")] nội dung
+trả lời 1 200 [("x-path", "/a")] ; trả lời 5 200 [("x-path", "/c")] ; trả lời 3 200 [("x-path", "/b")] nội dung
+còn 0 0 hỏng false false
+nhận 7 [(":method", "GET"), (":path", "/big"), ("host", "a.b")] 
+trả lời 7 200 [("x-path", "/big")] 1000000 byte
+còn 0 0 hỏng false false
+nhận 9 [(":method", "GET"), (":path", "/big"), ("host", "a.b")] 
+quá lớn 9
+còn 0 0 hỏng false false
+nhận 11 [(":method", "PUT"), (":path", "/up"), ("host", "a.b")] 90000 byte
+trả lời 11 200 [("x-path", "/up")] 90000 byte
+còn 0 0 hỏng false false
+trả lời gọn => trả lời 1 200 [] ; trả lời 3 200 [] xin còn []  
+100 rồi 200 => trả lời 1 200 []  còn [3]  
+trailer => trả lời 1 200 [] x còn [3]  
+sai độ dài =>  còn [3]  
+204 có nội dung =>  còn [3]  
+quá lớn theo header => quá lớn 1 còn [3]  
+quá lớn khi nhận => quá lớn 1 còn [3]  
+header quá dài => quá lớn 1 còn [3]  
+thiếu status =>  còn [3]  
+status hai lần =>  còn [3]  
+status 101 =>  còn [3]  
+tên chữ hoa =>  còn [3]  
+xuống dòng trong header =>  còn [3]  
+header của kết nối =>  còn [3]  
+dữ liệu trước header =>  còn [3]  
+stream chưa mở =>  còn [] hỏng đầy
+stream chẵn =>  còn [] hỏng đầy
+push =>  còn [] hỏng đầy
+bật push =>  còn [] hỏng đầy
+server từ chối => chưa xử lý 1 còn [3]  
+server huỷ =>  còn [3]  
+sắp đóng => chưa xử lý 3 còn [1]  đầy
+chỉ cho 2 stream =>  còn [1, 3]  đầy
+thu bảng nén: 32
