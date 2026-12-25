@@ -1,0 +1,6 @@
+true false true false true true
+Some(42) Some(4) None None
+true
+true false true
+a Some(10)
+b None
