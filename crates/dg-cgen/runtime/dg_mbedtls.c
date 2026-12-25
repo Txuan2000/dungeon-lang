@@ -8,10 +8,11 @@
 #include "mbedtls/pk.h"
 #include "mbedtls/psa_util.h"
 #include "mbedtls/ssl.h"
+#include "mbedtls/x509_crl.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 
-typedef struct { mbedtls_ssl_config conf, web; mbedtls_x509_crt cert, clients; mbedtls_pk_context key; } dgm_identity;
+typedef struct { mbedtls_ssl_config conf, web; mbedtls_x509_crt cert, clients; mbedtls_x509_crl crls; mbedtls_pk_context key; } dgm_identity;
 typedef struct { mbedtls_ssl_context ssl; mbedtls_ssl_config conf; mbedtls_x509_crt ca; int fd, failed; } dgm_conn;
 
 static mbedtls_x509_crt dgm_roots;
@@ -147,6 +148,7 @@ void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_
     mbedtls_ssl_config_init(&s->conf);
     mbedtls_x509_crt_init(&s->cert);
     mbedtls_x509_crt_init(&s->clients);
+    mbedtls_x509_crl_init(&s->crls);
     mbedtls_pk_init(&s->key);
     char* pem = dgm_text(key, key_len);
     int certs = dgm_parse(&s->cert, cert, cert_len);
@@ -172,6 +174,37 @@ void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_
     mbedtls_pk_free(&s->key);
     free(s);
     return NULL;
+}
+
+static int dgm_needs_list(void* crls, mbedtls_x509_crt* crt, int depth, uint32_t* flags) {
+    if (depth > 0 && crt->issuer_raw.len == crt->subject_raw.len && memcmp(crt->issuer_raw.p, crt->subject_raw.p, crt->issuer_raw.len) == 0) return 0;
+    for (const mbedtls_x509_crl* crl = (const mbedtls_x509_crl*)crls; crl; crl = crl->next) {
+        if (crl->version != 0 && crl->issuer_raw.len == crt->issuer_raw.len && memcmp(crl->issuer_raw.p, crt->issuer_raw.p, crt->issuer_raw.len) == 0) return 0;
+    }
+    *flags |= MBEDTLS_X509_BADCRL_NOT_TRUSTED;
+    return 0;
+}
+
+int dgm_revoke(void* config, const char* crls, size_t len) {
+    dgm_identity* s = (dgm_identity*)config;
+    char* pem = dgm_text(crls, len);
+    if (!pem) return 0;
+    mbedtls_x509_crl fresh;
+    mbedtls_x509_crl_init(&fresh);
+    int rc = mbedtls_x509_crl_parse(&fresh, (const unsigned char*)pem, len + 1);
+    free(pem);
+    if (rc != 0 || fresh.raw.p == NULL) {
+        mbedtls_x509_crl_free(&fresh);
+        return 0;
+    }
+    mbedtls_x509_crl_free(&s->crls);
+    s->crls = fresh;
+    mbedtls_ssl_config* both[] = { &s->conf, &s->web };
+    for (int i = 0; i < 2; i++) {
+        mbedtls_ssl_conf_ca_chain(both[i], &s->clients, &s->crls);
+        mbedtls_ssl_conf_verify(both[i], dgm_needs_list, &s->crls);
+    }
+    return 1;
 }
 
 void* dgm_server(void* config, int fd, int web) {
