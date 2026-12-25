@@ -1304,7 +1304,7 @@ async fn wire(s: net.Stream, opt: Options) -> Option[ws.Wire]:
     match opt.tls:
         None => return Some(ws.Wire.Tcp(s))
         Some(cfg) =>
-            match await s.tls_accept_timeout(cfg, opt.head_ms):
+            match await net.tls_accept_fd(s.fd, cfg.id, 1, net.deadline(opt.head_ms)):
                 Ok(t) => return Some(ws.Wire.Tls(t))
                 Err(_) => return None
 

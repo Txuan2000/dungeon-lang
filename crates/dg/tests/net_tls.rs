@@ -866,6 +866,118 @@ fn untrusted_ca_is_rejected() {
     assert_eq!(srv.app_bytes.load(Ordering::SeqCst), 0, "data was sent");
 }
 
+const WEB: &str = r#"
+import std.fs
+import std.http
+import std.io
+import std.net
+
+fn file(p: str) -> str:
+    return fs.read_text(p).unwrap_or("")
+
+async fn main():
+    var app = http.app()
+    app.get("/", fn(r): http.text(200, "xin chào " + r.header("host").unwrap_or("?")))
+    match net.tls_config(file("web.pem"), file("web_key.pem")):
+        Err(e) => print(e.text())
+        Ok(cfg) =>
+            var opt = http.options()
+            opt.tls = Some(cfg)
+            match http.bind("127.0.0.1:0", opt):
+                Err(e) => print(e.text())
+                Ok(server) =>
+                    print(server.local_addr())
+                    io.flush()
+                    print((await server.run(app)).text())
+"#;
+
+fn read_until(tls: &mut impl Read, last: &str) -> Vec<u8> {
+    let mut got = Vec::new();
+    let mut part = [0u8; 4096];
+    while !got.windows(last.len()).any(|w| w == last.as_bytes()) {
+        let n = tls.read(&mut part).unwrap();
+        assert!(n > 0, "closed early: {}", String::from_utf8_lossy(&got));
+        got.extend_from_slice(&part[..n]);
+    }
+    got
+}
+
+#[test]
+fn a_tls_client_chooses_between_http2_and_http1() {
+    if !zig_installed() {
+        return;
+    }
+    let ca = make_ca("dg web root");
+    let dir = setup("web", &ca.cert.pem(), "", "localhost");
+    let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    let key = KeyPair::generate().unwrap();
+    let leaf = p.signed_by(&key, &ca.cert, &ca.key).unwrap();
+    std::fs::write(dir.join("web.pem"), leaf.pem()).unwrap();
+    std::fs::write(dir.join("web_key.pem"), key.serialize_pem()).unwrap();
+    std::fs::write(dir.join("web.dg"), WEB).unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.cert.der().clone()).unwrap();
+    let offering = |names: &[&str]| {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth();
+        cfg.alpn_protocols = names.iter().map(|n| n.as_bytes().to_vec()).collect();
+        Arc::new(cfg)
+    };
+    for (release, backend, js) in configs() {
+        let case = format!("{release} {backend:?} js={js}");
+        let exe = build(&dir, "web", release, backend, js);
+        let mut c = if js {
+            let mut c = Command::new("node");
+            c.arg(&exe);
+            c
+        } else {
+            Command::new(&exe)
+        };
+        let mut child = c.current_dir(&dir).stdout(Stdio::piped()).spawn().unwrap();
+        let mut addr = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut addr)
+            .unwrap();
+        for (names, chosen) in [
+            (&["http/1.1", "h2"][..], Some("h2")),
+            (&["http/1.1"][..], Some("http/1.1")),
+            (&[][..], None),
+        ] {
+            let name = "localhost".try_into().unwrap();
+            let conn = rustls::ClientConnection::new(offering(names), name).unwrap();
+            let tcp = TcpStream::connect(addr.trim()).unwrap();
+            tcp.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+                .unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            if chosen == Some("h2") {
+                let block = b"\x82\x87\x84\x41\x09localhost";
+                let mut ask = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+                ask.extend([0, 0, 0, 4, 0, 0, 0, 0, 0]);
+                ask.extend([0, 0, block.len() as u8, 1, 5, 0, 0, 0, 1]);
+                ask.extend(block);
+                tls.write_all(&ask).unwrap();
+                let got = read_until(&mut tls, "xin chào localhost");
+                assert_eq!(got[3], 4, "{case}: SETTINGS first");
+                let status = [1, 4, 0, 0, 0, 1, 0x88];
+                assert!(got.windows(7).any(|w| w == status), "{case}: {got:?}");
+            } else {
+                tls.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+                let got = read_until(&mut tls, "xin chào x");
+                assert!(got.starts_with(b"HTTP/1.1 200 OK\r\n"), "{case}");
+            }
+            let agreed = tls.conn.alpn_protocol().map(String::from_utf8_lossy);
+            assert_eq!(agreed.as_deref(), chosen, "{case}");
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
+
 const CHAIN: &str = r#"
 import std.fs
 import std.io

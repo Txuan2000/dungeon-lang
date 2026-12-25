@@ -4959,7 +4959,7 @@ static int64_t dg_tls_unsupported(dg_str* msg) {
 }
 static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, int64_t own, dg_str* msg) { (void)own; (void)fd; (void)name; (void)ca; (void)use_ca; return dg_tls_unsupported(msg); }
 static int64_t dg_tls_config(dg_str cert, dg_str key, dg_str clients, int64_t* id, dg_str* msg) { (void)clients; (void)cert; (void)key; (void)id; return dg_tls_unsupported(msg); }
-static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) { (void)fd; (void)id; return dg_tls_unsupported(msg); }
+static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) { (void)fd; (void)id; (void)web; return dg_tls_unsupported(msg); }
 static int64_t dg_tls_handshake(int64_t fd, dg_str* msg) { (void)fd; return dg_tls_unsupported(msg); }
 static int64_t dg_tls_read_bytes(int64_t fd, int64_t max, void* o, dg_str* msg) { (void)fd; (void)max; (void)o; return dg_tls_unsupported(msg); }
 static int64_t dg_tls_write_bytes(int64_t fd, void* d, int64_t off, int64_t* n, dg_str* msg) { (void)fd; (void)d; (void)off; (void)n; return dg_tls_unsupported(msg); }
@@ -4978,7 +4978,7 @@ static int64_t dg_tls_msg(dg_str* msg, const char* t) {
 #define DG_WEAK extern __attribute__((weak))
 DG_WEAK void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, void* own, const char** why);
 DG_WEAK void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char* clients, size_t clients_len, const char** why);
-DG_WEAK void* dgm_server(void* config, int fd);
+DG_WEAK void* dgm_server(void* config, int fd, int web);
 DG_WEAK int dgm_handshake(void* s);
 DG_WEAK int dgm_read(void* s, void* p, int n);
 DG_WEAK int dgm_write(void* s, const void* p, int n);
@@ -5004,7 +5004,7 @@ static const char* dg_tls_server_ctx(dg_str cert, dg_str key, dg_str clients, vo
     *ctx = dgm_config(cert.ptr, (size_t)cert.len, key.ptr, (size_t)key.len, clients.ptr, (size_t)clients.len, &why);
     return *ctx ? NULL : why;
 }
-static bool dg_tls_server(dg_tls* t, void* ctx) { return (t->ssl = dgm_server(ctx, (int)t->fd)) != NULL; }
+static bool dg_tls_server(dg_tls* t, void* ctx, bool web) { return (t->ssl = dgm_server(ctx, (int)t->fd, web)) != NULL; }
 static int dg_tls_step(dg_tls* t) { return dgm_handshake(t->ssl); }
 static int dg_tls_recv_some(dg_tls* t, void* p, int n) { return dgm_read(t->ssl, p, n); }
 static int dg_tls_send_some(dg_tls* t, const void* p, int n) { return dgm_write(t->ssl, p, n); }
@@ -5030,6 +5030,7 @@ typedef struct {
     int (*add_client_ca)(void*, void*); int (*session_context)(void*, const unsigned char*, unsigned int); void (*ctx_verify)(void*, int, void*);
     void* (*peer)(const void*); int (*x509_der)(const void*, unsigned char**);
     void* (*pem_key)(void*, void*, int (*)(char*, int, int, void*), void*); void (*key_free)(void*);
+    void (*ctx_alpn)(void*, int (*)(void*, const unsigned char**, unsigned char*, const unsigned char*, unsigned int, void*), void*); int (*set_data)(void*, int, void*); void* (*get_data)(const void*, int);
 } dg_tls_api;
 static dg_tls_api dg_tlsa;
 static int dg_tls_loaded; /* 0 not tried, 1 ready, -1 no usable libssl */
@@ -5058,6 +5059,7 @@ static int dg_tls_load(void) {
     DG_SYM(s, check_key, "SSL_CTX_check_private_key"); DG_SYM(s, own_cert, "SSL_CTX_get0_certificate"); DG_SYM(s, own_key, "SSL_CTX_get0_privatekey"); DG_SYM(s, accept, "SSL_accept");
     DG_SYM(s, add_client_ca, "SSL_CTX_add_client_CA"); DG_SYM(s, session_context, "SSL_CTX_set_session_id_context"); DG_SYM(s, ctx_verify, "SSL_CTX_set_verify");
     if (!(*(void**)&a->peer = dlsym(s, "SSL_get1_peer_certificate"))) DG_SYM(s, peer, "SSL_get_peer_certificate");
+    DG_SYM(s, ctx_alpn, "SSL_CTX_set_alpn_select_cb"); DG_SYM(s, set_data, "SSL_set_ex_data"); DG_SYM(s, get_data, "SSL_get_ex_data");
     DG_SYM(c, x509_der, "i2d_X509");
     DG_SYM(c, pem_key, "PEM_read_bio_PrivateKey"); DG_SYM(c, key_free, "EVP_PKEY_free");
     DG_SYM(c, err_get, "ERR_get_error"); DG_SYM(c, err_str, "ERR_error_string_n"); DG_SYM(c, err_clear, "ERR_clear_error");
@@ -5130,12 +5132,28 @@ static const char* dg_tls_client(dg_tls* t, const char* nm, dg_str ca, int64_t u
     return NULL;
 }
 static int dg_tls_no_password(char* b, int n, int w, void* u) { (void)b; (void)n; (void)w; (void)u; return 0; }
+enum { DG_ALPN_PICKED = 0, DG_ALPN_IGNORED = 3 };
+static int dg_tls_pick(void* ssl, const unsigned char** out, unsigned char* out_len, const unsigned char* in, unsigned int n, void* u) {
+    (void)u;
+    static const char* const known[] = { "h2", "http/1.1" };
+    for (int k = 0; k < 2 && dg_tlsa.get_data(ssl, 0); k++) {
+        size_t len = strlen(known[k]);
+        for (unsigned int at = 0; at < n && in[at] < n - at; at += in[at] + 1u) {
+            if (in[at] != len || memcmp(in + at + 1, known[k], len) != 0) continue;
+            *out = (const unsigned char*)known[k];
+            *out_len = (unsigned char)len;
+            return DG_ALPN_PICKED;
+        }
+    }
+    return DG_ALPN_IGNORED;
+}
 static const char* dg_tls_server_ctx(dg_str cert, dg_str key, dg_str clients, void** out) {
     dg_tlsa.err_clear();
     void* ctx = dg_tlsa.ctx_new(dg_tlsa.server_method());
     if (!ctx) return "SSL_CTX_new thất bại";
     dg_tlsa.ctx_ctrl(ctx, 123, 0x0303, NULL); /* SSL_CTRL_SET_MIN_PROTO_VERSION: TLS 1.2 */
     dg_tlsa.ctx_ctrl(ctx, 33, 3, NULL);       /* SSL_CTRL_MODE: partial writes, moving write buffer */
+    dg_tlsa.ctx_alpn(ctx, dg_tls_pick, NULL);
     void* bio = dg_tlsa.bio_mem(cert.ptr, (int)cert.len);
     int count = 0;
     bool ok = true;
@@ -5171,10 +5189,10 @@ static const char* dg_tls_server_ctx(dg_str cert, dg_str key, dg_str clients, vo
     else *out = ctx;
     return why;
 }
-static bool dg_tls_server(dg_tls* t, void* ctx) {
+static bool dg_tls_server(dg_tls* t, void* ctx, bool web) {
     dg_tlsa.err_clear();
     t->ssl = dg_tlsa.ssl_new(ctx);
-    return t->ssl && dg_tlsa.set_fd(t->ssl, (int)t->fd) == 1;
+    return t->ssl && (!web || dg_tlsa.set_data(t->ssl, 0, t) == 1) && dg_tlsa.set_fd(t->ssl, (int)t->fd) == 1;
 }
 static int dg_tls_step(dg_tls* t) {
     dg_tlsa.err_clear();
@@ -5258,7 +5276,7 @@ static int64_t dg_tls_config(dg_str cert, dg_str key, dg_str clients, int64_t* i
     *id = dg_tls_ncfg++;
     return 0;
 }
-static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
+static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) {
     if (id < 0 || id >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
@@ -5266,7 +5284,7 @@ static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
     t->fd = dg_net_os(fd);
     t->handle = fd;
     t->hs = t->server = 1;
-    if (!dg_tls_server(t, dg_tls_cfgs[id])) { dg_tls_free(t); return dg_tls_msg(msg, "không tạo được phiên TLS"); }
+    if (!dg_tls_server(t, dg_tls_cfgs[id], web != 0)) { dg_tls_free(t); return dg_tls_msg(msg, "không tạo được phiên TLS"); }
     dg_tls_add(t);
     return 0;
 }
@@ -5361,6 +5379,9 @@ static void dg_tls_close(int64_t fd) {
 /* SCH_CREDENTIALS (Windows 10 1809+, selects TLS 1.3) is hidden behind an NTDDI check in mingw's schannel.h: own copies */
 typedef struct { DWORD cAlpnIds; void* rgstrAlpnIds; DWORD grbitDisabledProtocols; DWORD cDisabledCrypto; void* pDisabledCrypto; DWORD dwFlags; } dg_tls_params;
 typedef struct { DWORD dwVersion; DWORD dwCredFormat; DWORD cCreds; PCCERT_CONTEXT* paCred; HCERTSTORE hRootStore; DWORD cMappers; void** aphMappers; DWORD dwSessionLifespan; DWORD dwFlags; DWORD cTlsParameters; dg_tls_params* pTlsParameters; } dg_sch_credentials;
+#ifndef SECBUFFER_APPLICATION_PROTOCOLS
+#define SECBUFFER_APPLICATION_PROTOCOLS 18
+#endif
 #ifndef SP_PROT_TLS1_3_CLIENT
 #define SP_PROT_TLS1_3_CLIENT 0x00002000
 #endif
@@ -5372,7 +5393,7 @@ typedef struct {
     CredHandle cred;
     CtxtHandle ctx;
     int has_cred, has_ctx;
-    int hs, first, verified, eof, need_in, cred_retry, server;
+    int hs, first, verified, eof, need_in, cred_retry, server, web;
     WCHAR* name;
     HCERTSTORE ca; /* NULL = the OS trust store */
     SecPkgContext_StreamSizes sz;
@@ -5573,8 +5594,9 @@ static int64_t dg_tls_hs(dg_tls* t, dg_str* msg) {
             if (r == 3) return dg_tls_msg(msg, "bên kia đóng kết nối trong lúc bắt tay TLS");
             if (r) return r;
         }
-        SecBuffer ib[2] = { { (ULONG)t->in_len, SECBUFFER_TOKEN, t->in }, { 0, SECBUFFER_EMPTY, NULL } };
-        SecBufferDesc id = { SECBUFFER_VERSION, 2, ib };
+        static const struct { ULONG size, kind; USHORT len; UCHAR names[12]; } web = { 18, 2, 12, "\x02h2\x08http/1.1" };
+        SecBuffer ib[3] = { { (ULONG)t->in_len, SECBUFFER_TOKEN, t->in }, { 0, SECBUFFER_EMPTY, NULL }, { 22, SECBUFFER_APPLICATION_PROTOCOLS, (void*)&web } };
+        SecBufferDesc id = { SECBUFFER_VERSION, t->web && !t->has_ctx ? 3 : 2, ib };
         SecBuffer ob[3] = { { 0, SECBUFFER_TOKEN, NULL }, { 0, SECBUFFER_ALERT, NULL }, { 0, SECBUFFER_EMPTY, NULL } };
         SecBufferDesc od = { SECBUFFER_VERSION, 3, ob };
         SECURITY_STATUS s = dg_tls_step(t, &id, &od);
@@ -5820,7 +5842,7 @@ static int64_t dg_tls_config(dg_str cert, dg_str key, dg_str clients, int64_t* i
     CertCloseStore(chain, 0);
     return rc;
 }
-static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
+static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) {
     if (id < 0 || id >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
@@ -5831,6 +5853,7 @@ static int64_t dg_tls_accept(int64_t fd, int64_t id, dg_str* msg) {
     t->cred = dg_tls_cfgs[id].in;
     t->ca = dg_tls_cfgs[id].clients;
     t->verified = !t->ca;
+    t->web = web != 0;
     dg_tls_add(t);
     return 0;
 }
