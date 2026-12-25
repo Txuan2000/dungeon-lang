@@ -1,0 +1,131 @@
+import std.bin
+import std.h2
+
+fn limits() -> h2.Limits:
+    return h2.Limits(max_head=1000, max_body=100000, head_ms=1000, body_ms=1000, write_ms=1000)
+
+fn asking(method: str, path: str) -> list[(str, str)]:
+    return [(":method", method), (":scheme", "https"), (":authority", "a.b"), (":path", path)]
+
+fn text(b: list[u8]) -> str:
+    return bin.to_text(b, 0, b.len()).unwrap_or("?") if b.len() < 40 else f"{b.len()} byte"
+
+fn show(events: list[h2.Event]) -> str:
+    var out: list[str] = []
+    for e in events:
+        match e:
+            h2.Event.Ready(id, f, b) => out.push(f"nhận {id} {f} {text(b)}")
+            h2.Event.Refuse(id, status) => out.push(f"từ chối {id} {status}")
+            h2.Event.Answer(id, status, f, b) => out.push(f"trả lời {id} {status} {f} {text(b)}")
+            h2.Event.TooLarge(id) => out.push(f"quá lớn {id}")
+            h2.Event.Unprocessed(id) => out.push(f"chưa xử lý {id}")
+    return out.join("; ")
+
+fn frame(kind: int, flags: int, id: int, payload: list[u8]) -> list[u8]:
+    var out: list[u8] = []
+    h2.put_frame(out, kind, flags, id, payload.len())
+    out.extend(payload)
+    return out
+
+fn head(id: int, flags: int, fields: list[(str, str)]) -> list[u8]:
+    var block: list[u8] = []
+    let known = h2.known_fields()
+    for (k, v) in fields:
+        h2.put_field(block, known, k, v)
+    return frame(1, flags, id, block)
+
+fn number(n: int) -> list[u8]:
+    var out: list[u8] = []
+    bin.put_u32_be(out, n)
+    return out
+
+fn setting(key: int, value: int) -> list[u8]:
+    var out: list[u8] = []
+    bin.put_u16_be(out, key)
+    bin.put_u32_be(out, value)
+    return frame(4, 0, 0, out)
+
+fn exchange(client: inout h2.Conn, server: inout h2.Conn):
+    for turn in range(100):
+        let up = h2.take(client, 0)
+        for e in h2.feed(server, up, 0):
+            print(show([e]))
+            match e:
+                h2.Event.Ready(id, f, b) =>
+                    let path = f[1].1
+                    let head_only = f[0].1 == "HEAD"
+                    h2.respond(server, id, 200, [("x-path", path)], head_only)
+                    if path == "/big":
+                        h2.send(server, id, bin.from_text("0123456789".repeat(100000)), true, 0)
+                    elif not head_only:
+                        h2.send(server, id, b, true, 0)
+                    h2.done(server, id)
+                _ => pass
+        let down = h2.take(server, 0)
+        let events = h2.feed(client, down, 0)
+        if not events.is_empty():
+            print(show(events))
+        if up.is_empty() and down.is_empty():
+            break
+    print("còn", client.streams.len(), server.streams.len(), "hỏng", client.failed, server.failed)
+
+fn ready() -> h2.Conn:
+    var c = h2.open_client(1000)
+    let hello = h2.feed(c, frame(4, 0, 0, []), 0)
+    let sent = h2.take(c, 0)
+    return c
+
+fn once(name: str, parts: list[list[u8]]):
+    var c = ready()
+    let a = h2.request(c, asking("GET", "/1"), [], 10, false)
+    let b = h2.request(c, asking("GET", "/2"), [], 10, false)
+    let sent = h2.take(c, 0)
+    var data: list[u8] = []
+    for p in parts:
+        data.extend(p)
+    let events = show(h2.feed(c, data, 0))
+    print(name, "=>", events, "còn", h2.open_ids(c), "hỏng" if c.failed else "", "đầy" if not h2.has_room(c) else "")
+
+fn main():
+    var client = h2.open_client(1000)
+    var server = h2.open(limits())
+    let a = h2.request(client, asking("GET", "/a"), [], 100, false)
+    let b = h2.request(client, asking("POST", "/b"), bin.from_text("nội dung"), 100, false)
+    let c = h2.request(client, asking("HEAD", "/c"), [], 100, true)
+    exchange(client, server)
+    let d = h2.request(client, asking("GET", "/big"), [], 2000000, false)
+    exchange(client, server)
+    let e = h2.request(client, asking("GET", "/big"), [], 1000, false)
+    exchange(client, server)
+    let f = h2.request(client, asking("PUT", "/up"), bin.from_text("x".repeat(90000)), 100000, false)
+    exchange(client, server)
+
+    let ok = [(":status", "200")]
+    once("trả lời gọn", [head(1, 5, ok), head(3, 4, ok), frame(0, 1, 3, bin.from_text("xin"))])
+    once("100 rồi 200", [head(1, 4, [(":status", "100")]), head(1, 5, ok)])
+    once("trailer", [head(1, 4, ok), frame(0, 0, 1, bin.from_text("x")), head(1, 5, [("sum", "1")])])
+    once("sai độ dài", [head(1, 4, [(":status", "200"), ("content-length", "5")]), frame(0, 1, 1, bin.from_text("x"))])
+    once("204 có nội dung", [head(1, 4, [(":status", "204")]), frame(0, 1, 1, bin.from_text("x"))])
+    once("quá lớn theo header", [head(1, 4, [(":status", "200"), ("content-length", "11")])])
+    once("quá lớn khi nhận", [head(1, 4, ok), frame(0, 0, 1, bin.from_text("01234567890"))])
+    once("header quá dài", [head(1, 5, [(":status", "200"), ("a", "b".repeat(900)), ("c", "d".repeat(100))])])
+    once("thiếu status", [head(1, 5, [("a", "b")])])
+    once("status hai lần", [head(1, 5, [(":status", "200"), (":status", "200")])])
+    once("status 101", [head(1, 5, [(":status", "101")])])
+    once("tên chữ hoa", [head(1, 5, [(":status", "200"), ("Bad", "b")])])
+    once("xuống dòng trong header", [head(1, 5, [(":status", "200"), ("a", "b\r\nc: d")])])
+    once("header của kết nối", [head(1, 5, [(":status", "200"), ("connection", "close")])])
+    once("dữ liệu trước header", [frame(0, 1, 1, [])])
+    once("stream chưa mở", [head(9, 5, ok)])
+    once("stream chẵn", [frame(0, 1, 2, [])])
+    once("push", [frame(5, 4, 1, number(2))])
+    once("bật push", [setting(2, 1)])
+    once("server từ chối", [frame(3, 0, 1, number(h2.REFUSED_STREAM))])
+    once("server huỷ", [frame(3, 0, 1, number(h2.CANCEL))])
+    once("sắp đóng", [frame(7, 0, 0, [0, 0, 0, 1, 0, 0, 0, 0])])
+    once("chỉ cho 2 stream", [setting(3, 2)])
+    var small = ready()
+    let shrunk = h2.feed(small, setting(1, 0), 0)
+    let acked = h2.take(small, 0)
+    let id = h2.request(small, asking("GET", "/"), [], 10, false)
+    print("thu bảng nén:", h2.take(small, 0)[9])

@@ -1,0 +1,20 @@
+import std.task
+import std.net
+
+async fn nap(ms: int) -> str:
+    await task.sleep_ms(ms)
+    return "x"
+
+async fn both(ms: int) -> int:
+    let name = "a" + "b"
+    let one = nap(ms)
+    let naps = await task.group(fn(g):
+        return [g.spawn(nap(1)), g.spawn(nap(2))]
+    )
+    return (await one).len() + name.len() + naps.len()
+
+async fn main():
+    print(await both(1))
+    match await net.connect("127.0.0.1:1"):
+        Ok(s) => s.close()
+        Err(e) => print("closed")

@@ -287,6 +287,7 @@ pub struct Cx<'g> {
     next_lambda_async: bool,
     next_lambda_inout: bool,
     rcs: Vec<(Ty, Span)>,
+    null_cfns: Vec<(Ty, Span)>,
     /// the one expression allowed to name a `fn` value / `thread.Scope` (call argument / `.spawn`)
     allow: Option<NodeId>,
     /// types that must be `Send` (S5), and `thread.scope` results that must not hold a handle
@@ -385,6 +386,7 @@ fn check_fn_in(
         next_lambda_async: false,
         next_lambda_inout: false,
         rcs: vec![],
+        null_cfns: vec![],
         allow: None,
         sends: vec![],
         escapes: vec![],
@@ -3110,6 +3112,7 @@ impl<'g> Cx<'g> {
                         return Ty::Never;
                     }
                     "null_ptr" => return self.null_ptr(e, None, args, callee.span),
+                    "null_cfn" => return self.null_cfn(e, args, callee.span),
                     "rc" | "arc" => return self.rc_new(e, n == "arc", args, callee.span),
                     "range" => {
                         self.err(
@@ -3980,6 +3983,23 @@ impl<'g> Cx<'g> {
         };
         self.t.res.insert(e.id, Res::Call(CallRes::NullPtr));
         Ty::Ptr(Box::new(el))
+    }
+
+    fn null_cfn(&mut self, e: &'g Expr, args: &'g [Arg], callee_span: Span) -> Ty {
+        self.record_hover(
+            callee_span,
+            PendingHoverKind::Text("fn null_cfn() -> cfn(..)".to_string()),
+        );
+        if !args.is_empty() {
+            self.err(Diag::error(e.span, "`null_cfn` không nhận đối số"));
+            for a in args {
+                self.expr(&a.value);
+            }
+        }
+        let t = self.inf.fresh(VarKind::Any);
+        self.null_cfns.push((t.clone(), e.span));
+        self.t.res.insert(e.id, Res::Call(CallRes::NullPtr));
+        t
     }
 
     fn rc_new(&mut self, e: &'g Expr, atomic: bool, args: &'g [Arg], callee_span: Span) -> Ty {
@@ -5854,6 +5874,19 @@ impl<'g> Cx<'g> {
                 self.err(ref_in_closure(span));
             }
         }
+        for (t, span) in std::mem::take(&mut self.null_cfns) {
+            let t = self.inf.zonk(&t);
+            if !matches!(t, Ty::CFn(..) | Ty::Var(_) | Ty::Err) {
+                let tn = self.name(&t);
+                self.err(
+                    Diag::error(
+                        span,
+                        format!("`null_cfn()` là con trỏ hàm C, ở đây cần `{tn}`"),
+                    )
+                    .help("con trỏ dữ liệu null viết là `null_ptr()`"),
+                );
+            }
+        }
         for (t, span) in std::mem::take(&mut self.rcs) {
             let t = self.inf.zonk(&t);
             if not_send(g, &t, true, &mut vec![]) {
@@ -6081,11 +6114,12 @@ fn display_ty(g: &Globals, ty: &Ty, generic_names: &[String]) -> String {
 }
 
 /// Builtin functions (closed table in DESIGN.md), callable when not shadowed.
-const BUILTIN_FNS: [&str; 8] = [
+const BUILTIN_FNS: [&str; 9] = [
     "print",
     "panic",
     "range",
     "null_ptr",
+    "null_cfn",
     "assert",
     "assert_eq",
     "rc",

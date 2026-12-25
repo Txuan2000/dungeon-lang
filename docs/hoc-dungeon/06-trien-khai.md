@@ -149,7 +149,9 @@ gdb hello -ex 'break 01_hello.dg:2' -ex run
 ```
 
 Debugger thấy tên do trình biên dịch sinh: biến `total` hiện là `l5_total` (số thứ tự khác nhau mỗi biến), hàm `area`
-là `dg_f18_area`, field của struct là `f0`, `f1`... theo thứ tự khai báo. Bản này chứa đường dẫn thư mục nguồn của bạn,
+là `dg_f18_area`, field của struct là `f0`, `f1`... theo thứ tự khai báo. Riêng
+`dg build -g --release` trên windows-x64 giữ nguyên tên `total`, `area` và tên field; đổi lại, mã đã tối ưu nên một số
+biến báo "optimized out" và thứ tự dòng có thể nhảy. Bản có `-g` chứa đường dẫn thư mục nguồn của bạn,
 đừng phát hành nó.
 
 ## Cross-compile

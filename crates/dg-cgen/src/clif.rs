@@ -42,6 +42,14 @@ pub enum WrapOp {
     CloNew(FuncId),
 }
 
+pub const FRAME_SIZE: u32 = 24;
+
+pub(super) const CLEANUP_FRAME_FUNCS: &str = "static DG_COLD void dg_fr_drop_pairs(void** s) { for (; s[0]; s += 2) ((void (*)(void*))s[0])(s[1]); }
+_Static_assert(sizeof(dg_frame) == 24 && _Alignof(dg_frame) == 8, \"dg-clif layout: frame\");
+void dg_w_fr_enter(dg_frame* f, void** pairs) { f->prev = dg_fr_top; f->drop = dg_fr_drop_pairs; f->slots = pairs; dg_fr_top = f; }
+void dg_w_fr_leave(dg_frame* f) { dg_fr_top = f->prev; }
+";
+
 #[derive(Clone, Debug)]
 pub struct Wrap {
     pub op: WrapOp,
@@ -112,6 +120,11 @@ impl WrapOp {
                 | Self::Cast
                 | Self::Call(_)
                 | Self::CallCFn
+                | Self::Clone
+                | Self::CloNew(_)
+                | Self::ScopeSpawn
+                | Self::TaskSpawn
+                | Self::JobStart
         )
     }
 }
@@ -293,6 +306,14 @@ impl<'a> Layouts<'a> {
     }
 }
 
+struct ClifTarget {
+    decl: String,
+    ret: String,
+    params: String,
+    call: String,
+    void: bool,
+}
+
 impl Gen<'_> {
     /// Intern every type the helper unit may need, in a canonical (name-sorted) order so the
     /// generated text depends on the set of types only, not on where they occur.
@@ -464,7 +485,7 @@ _Noreturn void dg_w_panic_unreachable(void) { dg_panic_cstr(\"unreachable\"); }\
 _Noreturn void dg_w_panic_div0(const char* L) { dg_panic_div0(L); }
 _Noreturn void dg_w_panic_cast(const char* L) { dg_panic_cast(L); }
 _Noreturn void dg_w_panic_index(int64_t i, int64_t n, const char* L) { dg_panic_index(i, n, L); }\n\
-void dg_w_sb_init(dg_sb* sb) { memset(sb, 0, sizeof *sb); }\n\
+void dg_w_sb_init(dg_sb* sb, const char* L) { dg_loc_p = L; memset(sb, 0, sizeof *sb); }\n\
 void dg_w_sb_lit(dg_sb* sb, const char* p, int64_t n) { dg_sb_lit(sb, p, n); }\n\
 void dg_w_sb_finish(dg_str* out, dg_sb* sb) { *out = dg_sb_finish(sb); }\n\
 #ifdef DG_THREADS\n\
@@ -479,6 +500,68 @@ static void dg_run_job_x(dg_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }
         }
         for (name, w) in by_name {
             o.push_str(&self.wrapper(&name, w));
+        }
+        o
+    }
+
+    fn clif_target(&mut self, fid: FuncId) -> ClifTarget {
+        let callee = &self.p.funcs[fid];
+        let ret = self.cty(&callee.ret);
+        let void = matches!(callee.ret, Ty::Unit | Ty::Never);
+        let ret_agg = !void && !clif_scalar(&callee.ret);
+        let (mut params, mut proto, mut args) = (vec![], vec![], vec![]);
+        if ret_agg {
+            proto.push(format!("{ret}*"));
+            args.push("&r".to_string());
+        }
+        for (i, &l) in callee.params.iter().enumerate() {
+            let t = &callee.locals[l].ty;
+            let c = self.cty(t);
+            params.push(format!("{c} a{i}"));
+            if clif_scalar(t) {
+                proto.push(c);
+                args.push(format!("a{i}"));
+            } else {
+                proto.push(format!("{c}*"));
+                args.push(format!("&a{i}"));
+            }
+        }
+        let list = |v: Vec<String>| {
+            if v.is_empty() {
+                "void".to_string()
+            } else {
+                v.join(", ")
+            }
+        };
+        let own_ret = if ret_agg || void { "void" } else { &ret };
+        let assign = if void || ret_agg { "" } else { "r = " };
+        ClifTarget {
+            decl: format!("{own_ret} dg_clifcb{fid}({});", list(proto)),
+            call: format!("{assign}dg_clifcb{fid}({});", args.join(", ")),
+            params: list(params),
+            ret,
+            void,
+        }
+    }
+
+    pub(super) fn export_shells(&mut self) -> String {
+        let exported: BTreeSet<FuncId> = self.p.exports.iter().map(|e| e.1).collect();
+        let mut o = String::new();
+        for fid in exported {
+            let ClifTarget {
+                decl,
+                ret,
+                params,
+                call,
+                void,
+            } = self.clif_target(fid);
+            let body = if void {
+                call
+            } else {
+                format!("{ret} r; {call} return r;")
+            };
+            let name = self.func_cname(fid);
+            let _ = writeln!(o, "{decl}\nstatic {ret} {name}({params}) {{ {body} }}");
         }
         o
     }
@@ -537,58 +620,24 @@ static void dg_run_job_x(dg_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }
         let mut extra = String::new();
         let body = match w.op {
             WrapOp::CFnPtr(fid) => {
-                let callee = &self.p.funcs[fid];
-                let ret = self.cty(&callee.ret);
-                let void = matches!(callee.ret, Ty::Unit | Ty::Never);
-                let ret_agg = !void && !clif_scalar(&callee.ret);
-                // The Cranelift function `dg_clifcb<id>` uses dg-clif's own convention (an
-                // aggregate result through a hidden first pointer, aggregate arguments by
-                // pointer to a copy); this C-ABI shell converts, so C structs by value work.
-                let (mut ps, mut proto, mut args) = (vec![], vec![], vec![]);
-                if ret_agg {
-                    proto.push(format!("{ret}*"));
-                    args.push("&r".to_string());
-                }
-                for (i, &l) in callee.params.iter().enumerate() {
-                    let t = &callee.locals[l].ty;
-                    let c = self.cty(t);
-                    ps.push(format!("{c} a{i}"));
-                    if clif_scalar(t) {
-                        proto.push(c);
-                        args.push(format!("a{i}"));
-                    } else {
-                        proto.push(format!("{c}*"));
-                        args.push(format!("&a{i}"));
-                    }
-                }
-                let params = if ps.is_empty() {
-                    "void".to_string()
-                } else {
-                    ps.join(", ")
-                };
-                let proto = if proto.is_empty() {
-                    "void".to_string()
-                } else {
-                    proto.join(", ")
-                };
-                let cb = format!("dg_clifcb{fid}");
-                let rty = if ret_agg || void { "void" } else { &ret };
-                let call = format!(
-                    "{}{cb}({});",
-                    if void || ret_agg { "" } else { "r = " },
-                    args.join(", ")
-                );
+                let ClifTarget {
+                    decl,
+                    ret,
+                    params,
+                    call,
+                    void,
+                } = self.clif_target(fid);
                 // Same shell as the C backend's `dg_cb<id>`: a panic inside the callback is
                 // caught (longjmp) and re-raised when the enclosing `c_abi` call returns.
                 let _ = write!(
                     extra,
-                    "{rty} {cb}({proto});
+                    "{decl}
 static {ret} dg_ccb{fid}({params}) {{ "
                 );
                 if void {
-                    let _ = writeln!(extra, "if (dg_cabi_depth <= 0) {{ {call} return; }} if (dg_cb_pend) return; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; if (setjmp(jb)) {{ dg_cb_jmp = prev; return; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {call} dg_cb_jmp = prev; }}");
+                    let _ = writeln!(extra, "if (dg_cabi_depth <= 0) {{ {call} return; }} if (dg_cb_pend) return; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; dg_frame* pb = dg_cb_base; dg_cb_base = dg_fr_top; DG_BT_SAVE(); if (setjmp(jb)) {{ dg_cb_jmp = prev; dg_cb_base = pb; DG_BT_RESTORE(); return; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {call} dg_cb_jmp = prev; dg_cb_base = pb; }}");
                 } else {
-                    let _ = writeln!(extra, "{ret} r; memset(&r, 0, sizeof r); if (dg_cabi_depth <= 0) {{ {call} return r; }} if (dg_cb_pend) return r; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; if (setjmp(jb)) {{ dg_cb_jmp = prev; memset(&r, 0, sizeof r); return r; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {call} dg_cb_jmp = prev; return r; }}");
+                    let _ = writeln!(extra, "{ret} r; memset(&r, 0, sizeof r); if (dg_cabi_depth <= 0) {{ {call} return r; }} if (dg_cb_pend) return r; jmp_buf jb; jmp_buf* prev = dg_cb_jmp; dg_frame* pb = dg_cb_base; dg_cb_base = dg_fr_top; DG_BT_SAVE(); if (setjmp(jb)) {{ dg_cb_jmp = prev; dg_cb_base = pb; DG_BT_RESTORE(); memset(&r, 0, sizeof r); return r; }} dg_cb_jmp = &jb; DG_BT_CALLBACK(); {call} dg_cb_jmp = prev; dg_cb_base = pb; return r; }}");
                 }
                 format!("*out = (void*)dg_ccb{fid};")
             }
@@ -610,7 +659,7 @@ static void dg_cdrop_{fid}(dg_clo* c) {{ struct dg_cenv_{fid}* e = (struct dg_ce
 ",
                     n + 1
                 );
-                format!("struct dg_cenv_{fid}* e = (struct dg_cenv_{fid}*)dg_alloc(sizeof *e); e->h.rc = 0; e->h.code = (dg_code)code; e->h.drop = dg_cdrop_{fid}; e->h.env = e->p; e->h.envn = {n};{init} *out = &e->h;")
+                format!("dg_loc_p = L; struct dg_cenv_{fid}* e = (struct dg_cenv_{fid}*)dg_alloc(sizeof *e); e->h.rc = 0; e->h.code = (dg_code)code; e->h.drop = dg_cdrop_{fid}; e->h.env = e->p; e->h.envn = {n};{init} *out = &e->h;")
             }
             WrapOp::ThreadScope => {
                 let (Ty::Fn(_, r) | Ty::Clo(_, r)) = &w.args[0] else {
@@ -630,8 +679,8 @@ static void dg_cdrop_{fid}(dg_clo* c) {{ struct dg_cenv_{fid}* e = (struct dg_ce
                 };
                 format!("dg_scope s = {{0}}; dg_scope* sp = &s; void* argv[1] = {{ &sp }}; {decl}((void (*)(void**, void*, void**))l0_a{acc}code)(l0_a{acc}env, {retp}, argv); dg_scope_end(&s); {store}")
             }
-            WrapOp::TaskSpawn => "dg_task_spawn(l0_a, dg_poll_x);".to_string(),
-            WrapOp::JobStart => "dg_job_start(l0_a, dg_run_job_x);".to_string(),
+            WrapOp::TaskSpawn => "dg_loc_p = L; dg_task_spawn(l0_a, dg_poll_x);".to_string(),
+            WrapOp::JobStart => "dg_loc_p = L; dg_job_start(l0_a, dg_run_job_x);".to_string(),
             WrapOp::ScopeSpawn => {
                 let Ty::JoinHandle(r) = &w.ret else {
                     panic!("dg-cgen: ScopeSpawn result {:?}", w.ret)
@@ -646,7 +695,7 @@ static void dg_cdrop_{fid}(dg_clo* c) {{ struct dg_cenv_{fid}* e = (struct dg_ce
                 } else {
                     "dg_scope_spawn"
                 };
-                format!("*out = {spawn}(l0_a, l1_a, {size}, dg_runx, {drop});")
+                format!("dg_loc_p = L; *out = {spawn}(l0_a, l1_a, {size}, dg_runx, {drop});")
             }
             WrapOp::Drop => {
                 let Ty::Ref(t) = &w.args[0] else {

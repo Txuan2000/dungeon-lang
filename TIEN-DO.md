@@ -18,7 +18,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn) — **chưa phải bản người khác dùng được**: bản thử `0.1.0-alpha.3` đã có trên npm (windows-x64, linux-x64), chưa có bản ổn định. Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dg` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
 | 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dg lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dg update`), S13 (`dg audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
 | 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dg add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dg-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP" |
-| 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29: `std.http`, `std.pool`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói); HTTP/2 phía máy chủ (25/12/2026) | HTTP/2 cho `std.fetch` |
+| 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29: `std.http`, `std.pool`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói); HTTP/2 phía máy chủ và `fetch.client()` (25/12/2026) | — |
 | 8 — Server game | ✅ Xong trừ F26 (executor đa luồng, dời có lý do trong kế hoạch): F27 (`std.http`, `std.ws`), F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; mẫu `examples/game_server` (1000 bot, 60 giây; windows-x64: nhịp trễ p99 5 ms, 4 MB bộ nhớ riêng; Linux x64/arm64 trên CI: p99 1 ms, 25–29 MB, không rớt kết nối); kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
 
 ## Đã làm được
@@ -74,7 +74,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **24/12/2026 (giai đoạn 7):** `std.http` và `examples/web_todo`. Đo tại máy (Windows, 64 kết nối giữ, client Node một thread): khoảng 38 nghìn request/s, so với khoảng 20 nghìn của server `http` của Node cùng client; RAM 5,7 MB. Test: `a60_http_server` (44 request, gồm request sai cú pháp và request smuggling), `a60_http_files` (thoát thư mục), HTTPS trong `net_tls.rs`, `web_todo` trong `milestones.rs`.
 - **23/12/2026 (S19, fuzz tại máy):** fuzz đột biến lexer/parser/`dg fmt` và ba driver stdlib (`std.bin`/list/dict, `std.json`, `str`) trong `make verify`; tìm ra và sửa 4 lỗi `dg fmt`, trong đó có lỗi kéo dòng thụt lề sai (file vốn không hợp lệ) vào thân lambda.
 - **25/12/2026 (F13, S9):** `import py` (thư viện Python qua `[host-deps] python`, chỉ dữ liệu qua lại) và `import rust` (crate Rust qua `cargo = true`); C++ đã có qua `[c-deps]`.
+- **25/12/2026 (chứng minh phần đồng thời):** CBMC chứng minh thêm `Rc`/`Arc`/`Weak`, channel, heap hẹn giờ, bảng đợi, nhóm task và huỷ khi panic, handle và danh sách đợi của mạng, trong giới hạn ghi ở `DESIGN.md`; không tìm thấy lỗi mới. Xen kẽ thread tổng quát vẫn chỉ do TSan kiểm.
 - **25/12/2026 (chứng minh runtime C, CI, parser):** CBMC chứng minh số nguyên, chuỗi, list, dict, `Rc` trong giới hạn ghi ở `DESIGN.md` (job CI `proofs`), tìm ra và sửa hai phép kiểm tràn đặt sau khi đã tràn; code lồng quá 500 tầng báo lỗi thay vì tràn ngăn xếp trình biên dịch (fuzz dài tìm ra); `import rust` chạy trên windows-arm64 và wasm32; CI chia nhỏ job và dùng chung cache (workflow `CI`: khoảng 47 → 23 phút).
+- **25/12/2026 (`fetch.client()`):** client giữ kết nối và dùng HTTP/2 (chung lõi `std.h2` với máy chủ), đối chiếu với server HTTP/2 của Node; 500 request HTTPS nối tiếp 4801 → 101 ms. Kết nối tới tên có nhiều địa chỉ không còn đợi địa chỉ hỏng.
 - **25/12/2026 (thu hồi chứng chỉ):** `TlsConfig.revoke(crl_pem)` chặn máy khách có chứng chỉ bị thu hồi, thay được danh sách khi máy chủ đang chạy; thiếu, hết hạn hay sai chữ ký đều từ chối, giống nhau trên Schannel, OpenSSL, mbedTLS và Node.
 - **25/12/2026 (HTTP/2):** `std.http` phục vụ HTTP/2 qua TLS (ALPN) hoặc trực tiếp, handler không phải sửa; giới hạn chống rapid reset, bom HPACK và ngập CONTINUATION; đối chiếu với client của Node và rustls. Đo trên Windows, một kết nối 64 request song song: khoảng 30 nghìn request/s, cùng client đó với HTTP/1.1 khoảng 12 nghìn (client Node là nút thắt).
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
@@ -97,14 +99,14 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
+| `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ in dòng đã cấp phát, trừ lần tạo khung của một `async fn` (bản debug vẫn có dòng gọi trong ngăn xếp) | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
 | Backtrace: chỉ bản debug (module Python đưa cả backtrace vào thông điệp của exception) | Vòng 64 khung mỗi thread | 6 |
 
 **Giai đoạn 5 — nợ từ MVP (cắt theo quyết định 06/12/2026)**
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Async | Task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
+| Async | Task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); mọi task đang treo được dọn khi panic, chỉ khung của task đang chạy dở trên stack là để hệ điều hành thu lại | 6 |
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và Linux glibc qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build), Linux musl tĩnh và macOS qua mbedTLS link sẵn; wasm trả `Err`, máy khách trình được chứng chỉ (`tls_connect_as`); máy chủ đòi được chứng chỉ máy khách (`tls_config_mutual`) và đọc được tên trong đó, chặn được chứng chỉ máy khách đã thu hồi (`TlsConfig.revoke`); chưa kiểm tra thu hồi chứng chỉ của máy chủ; JS `listen` dùng `net._createServerHandle` (hàm nội bộ mà mô-đun `cluster` của Node cũng dùng; Node chưa có API công khai mở cổng đồng bộ theo địa chỉ) | 6 |
 | Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
 | An toàn bộ nhớ | Chứng minh bằng CBMC chỉ trong giới hạn kích thước (bảng ở `DESIGN.md`), chưa phủ `Arc`/thread/async/mạng; ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |
@@ -116,9 +118,9 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
 | Runtime dựng sẵn | Debug windows-x64 (Cranelift): runtime biên dịch một lần thành object riêng trong `~/.dg/cache/clif`; chỉ giảm ~5% thời gian build khi thêm kiểu mới (~440 → ~420 ms), vì riêng khởi động `zig cc` đã ~130 ms. Release vẫn gộp runtime vào LLVM: tách ra làm fib chậm ~10% | Chỉ lợi nhiều khi không còn cần zig cho helper |
-| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); backend LLVM chưa có debug info (`-g` dùng backend C); target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
+| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); `-g --release` có debug info qua LLVM (PDB do zig link), `-g` không kèm `--release` vẫn qua C `-O0`; target khác windows-x64 vẫn release qua C; `[c-deps]`/`libs` lùi về zig link | Sau giai đoạn 6 |
 | Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dg-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
-| Linker PE | Chưa PDB (`dg build -g` lấy PDB qua zig và backend C), DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
+| Linker PE | Chưa PDB (`dg build -g` lấy PDB qua zig, cả backend C lẫn LLVM), DLL, ARM64, Mach-O; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 
 **FFI C**
 
@@ -130,7 +132,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Tối ưu IR: chỉ gập `Switch` ngay sau phép gán variant | Cố ý thận trọng: có lời gọi hay ghi qua tham chiếu xen giữa thì không gập | 6 |
+| Tối ưu IR: gập `Switch` và bỏ kiểm biên chỉ theo dõi local và tham số `&list` | Cố ý thận trọng: `self.items[i]`, `g[i][j]` mức trong, `xs[i - 1]`, `match` sau tham chiếu vẫn giữ kiểm tra; xem mục `facts.rs` trong DESIGN.md | 6 |
 
 **Chưa làm / lệch so với đặc tả (rà soát 04/12/2026)**
 
@@ -143,7 +145,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Backend clif: module Python (`--python`) vẫn qua C; chương trình có callback sở hữu giá trị heap lùi về C; c-dep có `libs` dùng zig link | 98/98 chương trình test đi clif | 5 |
+| Backend clif: module Python debug đi Cranelift trên windows-x64, còn `--release` và Linux vẫn qua C; callback C sở hữu giá trị heap chạy trên cả Cranelift và LLVM (khung dọn chung với backend C); c-dep có `libs` dùng zig link | 98/98 chương trình test đi clif | 5 |
 | Linker tự viết (static-PIE, linux-x64): chưa có IFUNC, link động, TLS descriptor; không gộp CIE, không tail-merge chuỗi; `SHF_MERGE` chỉ entsize 1; `.symtab` thiếu symbol do linker tạo; bỏ section debug nén; PIE báo lỗi với `R_X86_64_32` tới symbol cần dời hoặc `R_X86_64_64` trong section chỉ đọc | Gặp trường hợp chưa hỗ trợ → lùi về zig | 6 |
 
 ## Đợt 1 (04/12/2026) — đã xong

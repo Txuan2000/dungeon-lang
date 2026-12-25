@@ -10,6 +10,9 @@ fn constants():
     print(k.CASES_SHIFT)
     print(k.CASES_DERIVED)
     print(k.CASES_CHAR)
+    print(k.CASES_AREA)
+    print(k.CASES_BIG)
+    print(k.CASES_STEP)
 
 # ---- enums: typedef'd and tagged ----
 fn enums():

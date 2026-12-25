@@ -1290,6 +1290,32 @@ function x_dg_net_close(fd) {
   NET.h.delete(Number(fd));
   net_end(o);
 }
+const PARK = { last: 0n, waiting: new Map() };
+function x_dg_task_park_key() {
+  return ++PARK.last;
+}
+function x_dg_task_park(key, at) {
+  return new Promise((res) => {
+    const w = { timer: undefined, wake: (v) => { clearTimeout(w.timer); res(v); } };
+    if (!PARK.waiting.has(key)) PARK.waiting.set(key, new Set());
+    PARK.waiting.get(key).add(w);
+    if (at === 9223372036854775807n) return;
+    const tick = () => {
+      const left = Number(at - x_dg_time_now_ms());
+      if (left > 0) { w.timer = setTimeout(tick, Math.min(left, 0x7fffffff)); return; }
+      const all = PARK.waiting.get(key);
+      all.delete(w);
+      if (all.size === 0) PARK.waiting.delete(key);
+      res(1n);
+    };
+    tick();
+  });
+}
+function x_dg_task_unpark(key) {
+  const all = PARK.waiting.get(key);
+  PARK.waiting.delete(key);
+  if (all) for (const w of all) w.wake(0n);
+}
 function x_dg_net_wait(fd, ev, at) {
   const o = NET.h.get(Number(fd));
   const ready = !o || o.closed ||
@@ -1343,8 +1369,9 @@ function net_tls(fd, msg, make, ready, mutual) {
   NET.h.set(Number(fd), n);
   return 0n;
 }
-function x_dg_tls_start(fd, name, ca, use_ca, own, msg) {
+function x_dg_tls_start(fd, name, ca, use_ca, own, web, msg) {
   const opts = { servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
+  if (web !== 0n) opts.ALPNProtocols = ["h2", "http/1.1"];
   if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
   if (own >= 0n) Object.assign(opts, NET.cfgs[Number(own)].pem);
   return net_tls(fd, msg, (socket) => require("tls").connect({ ...opts, socket }), "secureConnect");
@@ -1410,6 +1437,10 @@ function x_dg_tls_peer(fd, out) {
   const o = NET.h.get(Number(fd));
   out.o[out.k] = Array.from((o && o.tls && o.sock.getPeerCertificate().raw) || []);
 }
+function x_dg_tls_http2(fd) {
+  const o = NET.h.get(Number(fd));
+  return o && o.tls && o.sock.alpnProtocol === "h2" ? 1n : 0n;
+}
 function x_dg_tls_close(fd) {
   x_dg_net_close(fd);
 }
@@ -1418,4 +1449,5 @@ function net_shutdown() {
   STOP.end();
   for (const o of NET.h.values()) net_end(o);
   NET.h.clear();
+  for (const all of PARK.waiting.values()) for (const w of all) clearTimeout(w.timer);
 }

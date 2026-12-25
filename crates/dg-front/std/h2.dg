@@ -1,4 +1,5 @@
-## Lõi HTTP/2 phía máy chủ (RFC 9113, RFC 7541), không đụng tới socket: `std.http` đưa byte nhận được vào `feed` và gửi đi những gì `take` trả về.
+## Lõi HTTP/2 cho máy chủ và máy khách (RFC 9113, RFC 7541), không đụng tới socket: `std.http` và `std.fetch` đưa byte nhận được vào `feed` và gửi đi
+## những gì `take` trả về.
 ## @internal
 
 import std.bin
@@ -107,9 +108,13 @@ struct Stream:
     sent: int
     ending: bool
     until: int
+    max_body: int
+    status: int
+    mute: bool
 
 ## @internal
 struct Conn:
+    client: bool
     limits: Limits
     table: Table
     streams: list[Stream]
@@ -125,6 +130,8 @@ struct Conn:
     credit: int
     window: int
     peer_window: int
+    peer_streams: int
+    shrink_table: bool
     orphans: int
     strikes: int
     leaving: bool
@@ -134,6 +141,9 @@ struct Conn:
 enum Event:
     Ready(int, list[(str, str)], list[u8])
     Refuse(int, int)
+    Answer(int, int, list[(str, str)], list[u8])
+    TooLarge(int)
+    Unprocessed(int)
 
 ## @internal
 fn huffman() -> Huffman:
@@ -345,14 +355,66 @@ fn word(b: list[u8], at: int) -> int:
     return b[at].to_int() << 24 | b[at + 1].to_int() << 16 | b[at + 2].to_int() << 8 | b[at + 3].to_int()
 
 ## @internal
-fn open(limits: Limits) -> Conn:
-    var out: list[u8] = []
-    put_frame(out, 4, 0, 0, 18)
-    for (key, value) in [(3, MAX_STREAMS), (4, STREAM_WINDOW), (6, limits.max_head)]:
+fn greet(out: inout list[u8], settings: list[(int, int)]):
+    put_frame(out, 4, 0, 0, 6 * settings.len())
+    for (key, value) in settings:
         bin.put_u16_be(out, key)
         bin.put_u32_be(out, value)
     put_word(out, 8, 0, CONN_WINDOW - 65535)
-    return Conn(limits=limits, table=table(), streams=[], input=[], output=out, greeted=false, settled=false, last=0, block=[], block_id=0, block_ends=false, block_until=0, credit=CONN_WINDOW, window=65535, peer_window=65535, orphans=0, strikes=0, leaving=false, failed=false)
+
+## @internal
+fn start(client: bool, limits: Limits, output: list[u8]) -> Conn:
+    return Conn(client=client, limits=limits, table=table(), streams=[], input=[], output=output, greeted=client, settled=false, last=0, block=[], block_id=0, block_ends=false, block_until=0, credit=CONN_WINDOW, window=65535, peer_window=65535, peer_streams=MAX_STREAMS, shrink_table=false, orphans=0, strikes=0, leaving=false, failed=false)
+
+## @internal
+fn open(limits: Limits) -> Conn:
+    var out: list[u8] = []
+    greet(out, [(3, MAX_STREAMS), (4, STREAM_WINDOW), (6, limits.max_head)])
+    return start(false, limits, out)
+
+## @internal
+fn open_client(max_head: int) -> Conn:
+    var out = bin.from_text(PREFACE)
+    greet(out, [(2, 0), (4, STREAM_WINDOW), (6, max_head)])
+    return start(true, Limits(max_head=max_head, max_body=0, head_ms=0, body_ms=0, write_ms=0), out)
+
+## @internal
+fn has_room(c: Conn) -> bool:
+    return not c.failed and not c.leaving and c.streams.len() < math.min(c.peer_streams, MAX_STREAMS) and c.last < MAX_WINDOW - 2
+
+## Gửi request của máy khách, trả về số hiệu stream. Chỉ gọi khi `has_room`. `mute`: response không có body (HEAD).
+## @internal
+fn request(c: inout Conn, fields: list[(str, str)], body: list[u8], max_body: int, mute: bool) -> int:
+    let id = 1 if c.last == 0 else c.last + 2
+    c.last = id
+    let ends = body.is_empty()
+    c.streams.push(Stream(id=id, fields=[], body=[], expected=-1, received=false, running=false, answered=false, credit=STREAM_WINDOW, window=c.peer_window, pending=body, sent=0, ending=true, until=0, max_body=max_body, status=0, mute=mute))
+    var b = start_block(c)
+    for (k, v) in fields:
+        put_field(b, c.table.known, k, v)
+    put_block(c, id, b, ends)
+    return id
+
+## Bộ nén không bao giờ dùng bảng động, nên bên kia thu nhỏ bảng thì báo cỡ 0 là đủ (RFC 7541 mục 4.2).
+## @internal
+fn start_block(c: inout Conn) -> list[u8]:
+    let shrinks = c.shrink_table
+    c.shrink_table = false
+    return [32] if shrinks else []
+
+## @internal
+fn put_block(c: inout Conn, id: int, b: list[u8], ends: bool):
+    var at = 0
+    var kind = 1
+    while true:
+        let n = math.min(b.len() - at, MAX_FRAME)
+        let last = at + n == b.len()
+        put_frame(c.output, kind, (4 if last else 0) | (1 if ends and kind == 1 else 0), id, n)
+        c.output.extend(b.slice(at, at + n))
+        at += n
+        kind = 9
+        if last:
+            break
 
 ## @internal
 fn fail(c: inout Conn, code: int):
@@ -360,7 +422,7 @@ fn fail(c: inout Conn, code: int):
         return
     c.failed = true
     put_frame(c.output, 7, 0, 0, 8)
-    bin.put_u32_be(c.output, c.last)
+    bin.put_u32_be(c.output, 0 if c.client else c.last)
     bin.put_u32_be(c.output, code)
 
 ## Báo khách không mở thêm stream; các stream đang chạy được trả lời xong.
@@ -385,6 +447,14 @@ fn find(c: Conn, id: int) -> int:
         if c.streams[i].id == id:
             return i
     return -1
+
+## @internal
+fn open_ids(c: Conn) -> list[int]:
+    var out: list[int] = []
+    if not c.failed:
+        for i in range(c.streams.len()):
+            out.push(c.streams[i].id)
+    return out
 
 ## @internal
 fn drop_stream(c: inout Conn, id: int):
@@ -434,21 +504,11 @@ fn waiting(c: Conn, id: int) -> int:
 fn respond(c: inout Conn, id: int, status: int, fields: list[(str, str)], ends: bool):
     if not is_open(c, id):
         return
-    var b: list[u8] = []
+    var b = start_block(c)
     put_field(b, c.table.known, ":status", f"{status}")
     for (k, v) in fields:
         put_field(b, c.table.known, k, v)
-    var at = 0
-    var kind = 1
-    while true:
-        let n = math.min(b.len() - at, MAX_FRAME)
-        let last = at + n == b.len()
-        put_frame(c.output, kind, (4 if last else 0) | (1 if ends and kind == 1 else 0), id, n)
-        c.output.extend(b.slice(at, at + n))
-        at += n
-        kind = 9
-        if last:
-            break
+    put_block(c, id, b, ends)
     let i = find(c, id)
     c.streams[i].answered = true
     if ends:
@@ -476,7 +536,7 @@ fn send(c: inout Conn, id: int, data: list[u8], ends: bool, now: int):
 ## @internal
 fn close_if_sent(c: inout Conn, id: int):
     let i = find(c, id)
-    if i < 0 or not c.streams[i].ending or left(c.streams[i]) > 0:
+    if c.client or i < 0 or not c.streams[i].ending or left(c.streams[i]) > 0:
         return
     if not c.streams[i].received:
         put_word(c.output, 3, id, 0)
@@ -585,6 +645,83 @@ fn check_fields(raw: list[(str, str)]) -> Option[list[(str, str)]]:
     out.extend(rest)
     return Some(out)
 
+## Đổi khối header của response thành mã trạng thái và các header; `None` khi máy chủ gửi sai luật.
+## @internal
+fn check_answer(raw: list[(str, str)]) -> Option[(int, list[(str, str)])]:
+    var status = 0
+    var out: list[(str, str)] = []
+    for (k, v) in raw:
+        let value = v.trim()
+        if not is_clean(value):
+            return None
+        if k == ":status" and status == 0 and out.is_empty() and value.len() == 3 and is_digits(value):
+            status = value.parse_int().unwrap_or(0)
+            continue
+        if not is_lower_token(k):
+            return None
+        match k:
+            "connection" | "keep-alive" | "proxy-connection" | "transfer-encoding" | "upgrade" => return None
+            _ => out.push((k, value))
+    if status < 100 or status == 101:
+        return None
+    return Some((status, out))
+
+## @internal
+fn on_answer(c: inout Conn, events: inout list[Event], id: int, b: Block, ends: bool):
+    let i = find(c, id)
+    if i < 0:
+        if id > c.last:
+            fail(c, PROTOCOL_ERROR)
+        return
+    if c.streams[i].answered:
+        if ends:
+            finish_answer(c, events, id)
+        else:
+            reset(c, id, PROTOCOL_ERROR)
+        return
+    if b.over:
+        reset(c, id, CANCEL)
+        events.push(Event.TooLarge(id))
+        return
+    match check_answer(b.fields):
+        None => reset(c, id, PROTOCOL_ERROR)
+        Some((status, fields)) =>
+            if status < 200:
+                strike(c)
+                if ends:
+                    reset(c, id, PROTOCOL_ERROR)
+                return
+            let size = body_size(fields)
+            if size == -2:
+                reset(c, id, PROTOCOL_ERROR)
+                return
+            let mute = c.streams[i].mute or status == 204 or status == 304
+            if not mute and size > c.streams[i].max_body:
+                reset(c, id, CANCEL)
+                events.push(Event.TooLarge(id))
+                return
+            c.streams[i].answered = true
+            c.streams[i].status = status
+            c.streams[i].mute = mute
+            c.streams[i].fields = fields
+            c.streams[i].expected = -1 if mute else size
+            if ends:
+                finish_answer(c, events, id)
+
+## @internal
+fn finish_answer(c: inout Conn, events: inout list[Event], id: int):
+    let i = find(c, id)
+    let size = c.streams[i].body.len()
+    if c.streams[i].expected >= 0 and c.streams[i].expected != size:
+        reset(c, id, PROTOCOL_ERROR)
+        return
+    c.strikes = 0
+    let unsent = left(c.streams[i]) > 0
+    if unsent:
+        put_word(c.output, 3, id, CANCEL)
+    let s = c.streams.remove(i)
+    events.push(Event.Answer(id, s.status, s.fields, s.body))
+
 ## @internal
 fn body_size(fields: list[(str, str)]) -> int:
     var size = -1
@@ -645,6 +782,9 @@ fn end_block(c: inout Conn, events: inout list[Event], now: int):
     match decode(c.table, raw, c.limits.max_head):
         None => fail(c, COMPRESSION_ERROR)
         Some(b) =>
+            if c.client:
+                on_answer(c, events, id, b, ends)
+                return
             let old = find(c, id)
             if old >= 0:
                 let late = c.streams[old].received
@@ -674,7 +814,7 @@ fn end_block(c: inout Conn, events: inout list[Event], now: int):
                 put_word(c.output, 3, id, PROTOCOL_ERROR)
                 strike(c)
                 return
-            c.streams.push(Stream(id=id, fields=fields, body=[], expected=expected, received=false, running=false, answered=false, credit=STREAM_WINDOW, window=c.peer_window, pending=[], sent=0, ending=false, until=now + c.limits.body_ms))
+            c.streams.push(Stream(id=id, fields=fields, body=[], expected=expected, received=false, running=false, answered=false, credit=STREAM_WINDOW, window=c.peer_window, pending=[], sent=0, ending=false, until=now + c.limits.body_ms, max_body=c.limits.max_body, status=0, mute=false))
             if b.over or expected > c.limits.max_body:
                 refuse(c, events, id, 431 if b.over else 413)
             if ends:
@@ -712,7 +852,19 @@ fn on_data(c: inout Conn, events: inout list[Event], id: int, flags: int, p: lis
     if c.streams[i].credit < 0:
         reset(c, id, FLOW_CONTROL_ERROR)
         return
-    if not c.streams[i].running:
+    if c.client:
+        if not c.streams[i].answered or (c.streams[i].mute and to > from):
+            reset(c, id, PROTOCOL_ERROR)
+            return
+        if c.streams[i].body.len() + to - from > c.streams[i].max_body:
+            reset(c, id, CANCEL)
+            events.push(Event.TooLarge(id))
+            return
+        c.streams[i].body.extend(p.slice(from, to))
+        if ends:
+            finish_answer(c, events, id)
+            return
+    elif not c.streams[i].running:
         if c.streams[i].body.len() + to - from > c.limits.max_body:
             refuse(c, events, id, 413)
         elif buffered(c) + to - from > c.limits.max_body * 4:
@@ -742,7 +894,11 @@ fn on_settings(c: inout Conn, flags: int, p: list[u8]):
         let key = p[at].to_int() << 8 | p[at + 1].to_int()
         let value = word(p, at + 2)
         at += 6
-        if (key == 2 and value > 1) or (key == 5 and (value < MAX_FRAME or value > 16777215)):
+        if key == 1 and value < 4096:
+            c.shrink_table = true
+        if key == 3:
+            c.peer_streams = value
+        if (key == 2 and value > (0 if c.client else 1)) or (key == 5 and (value < MAX_FRAME or value > 16777215)):
             fail(c, PROTOCOL_ERROR)
             return
         if key == 4:
@@ -782,6 +938,17 @@ fn on_window(c: inout Conn, id: int, p: list[u8]):
         reset(c, id, PROTOCOL_ERROR)
     elif c.streams[i].window > MAX_WINDOW:
         reset(c, id, FLOW_CONTROL_ERROR)
+
+## Máy chủ sắp đóng kết nối và chưa đụng tới các stream sau `last`: chúng gửi lại được trên kết nối khác.
+## @internal
+fn give_back(c: inout Conn, events: inout list[Event], last: int):
+    var i = c.streams.len()
+    while i > 0:
+        i -= 1
+        let id = c.streams[i].id
+        if id > last:
+            events.push(Event.Unprocessed(id))
+            drop_stream(c, id)
 
 ## @internal
 fn on_frame(c: inout Conn, events: inout list[Event], kind: int, flags: int, id: int, p: list[u8], now: int):
@@ -837,6 +1004,8 @@ fn on_frame(c: inout Conn, events: inout list[Event], kind: int, flags: int, id:
         elif id > c.last or id % 2 == 0:
             fail(c, PROTOCOL_ERROR)
         else:
+            if c.client and word(p, 0) == REFUSED_STREAM and find(c, id) >= 0:
+                events.push(Event.Unprocessed(id))
             drop_stream(c, id)
     elif kind == 4:
         on_settings(c, flags, p)
@@ -852,6 +1021,9 @@ fn on_frame(c: inout Conn, events: inout list[Event], kind: int, flags: int, id:
     elif kind == 7:
         if p.len() < 8:
             fail(c, FRAME_SIZE_ERROR)
+        elif c.client:
+            c.leaving = true
+            give_back(c, events, word(p, 0) & MAX_WINDOW)
         else:
             leave(c)
     elif kind == 8:

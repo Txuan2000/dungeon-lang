@@ -161,8 +161,6 @@ fn cancelled_children_free_what_they_own() {
     for (name, src) in [("shape", SRC), ("deep", SRC_DEEP)] {
         let big = live_after_cancel(&dir, &format!("{name}_big"), &src.replace("{N}", "40"));
         let none = live_after_cancel(&dir, &format!("{name}_none"), &src.replace("{N}", "0"));
-        // the one list (40 strings + the buffer) left is `main`'s / `inner`'s own: that task awaits the
-        // panicking group, so it is on the panic chain and never cancelled
-        assert_eq!(big - none, 41, "{name}: cancelled frames leaked");
+        assert_eq!(big - none, 0, "{name}: cancelled frames leaked");
     }
 }

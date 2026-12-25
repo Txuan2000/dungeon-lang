@@ -1,0 +1,100 @@
+import c "stdlib.h"
+import std.os
+
+struct Item:
+    name: str
+    tags: list[str]
+
+fn grow(s: owned str, k: int) -> int:
+    let t = s + "!"
+    if k == 0:
+        panic("deep")
+    return grow(t, k - 1)
+
+fn swallow(it: owned Item, bad: bool) -> int:
+    let n = it.tags.len()
+    if bad:
+        panic(f"swallow {it.name}")
+    return n
+
+fn make(k: int) -> Item:
+    return Item(name=f"item number {k}", tags=[f"first tag {k}", f"second tag {k}"])
+
+fn scenario(mode: int, x: i32):
+    let owned_str = f"owned heap string of element {x}"
+    if mode == 0:
+        panic("plain")
+    if mode == 1:
+        var all: list[Item] = []
+        for k in range(0, 5):
+            all.push(make(k))
+        let moved = all
+        print(moved.len())
+        panic(owned_str)
+    if mode == 2:
+        let it = make(2)
+        print(swallow(it, true))
+    if mode == 3:
+        print(grow(owned_str, 6))
+    if mode == 4:
+        var total = 0
+        for k in range(0, 9):
+            let it = make(k)
+            if k % 3 == 0:
+                continue
+            total = total + swallow(it, k == 7)
+        print(total)
+    if mode == 5:
+        var d: dict[str, Item] = {}
+        d["a"] = make(1)
+        let it = make(3)
+        d["b"] = it
+        let gone = d.get("b").expect("no b")
+        print(d.len())
+        print(gone.name.slice(1000, 1001))
+    if mode == 6:
+        var o: Option[Item] = Some(make(4))
+        match o:
+            Some(it) =>
+                print(it.name)
+            None =>
+                print("none")
+        o = None
+        let f = make(6)
+        let g = fn(): f.tags.len() / (mode - 6)
+        print(g())
+    if mode == 7:
+        var counts: dict[str, int] = {"present": 1}
+        counts[f"key {x}"] = 2
+        print(counts["missing"])
+    if mode == 8:
+        let it = make(8)
+        let taken = it.tags
+        let kept = [taken, [f"kept {x}"]]
+        panic(["moved field", kept[0][0]][mode - 8])
+
+@safe
+fn compare(a: ptr[u8], b: ptr[u8]) -> i32:
+    unsafe:
+        let x = a.cast[i32]().read()
+        let y = b.cast[i32]().read()
+        if x > 99:
+            scenario(x.to_int() - 100, x)
+        if y > 99:
+            scenario(y.to_int() - 100, y)
+        let label = f"compare {x} {y}"
+        if label.len() < 3:
+            return 0
+        return x - y
+
+@safe
+fn sort(xs: inout list[i32]):
+    unsafe:
+        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, compare)
+
+fn main():
+    var xs: list[i32] = [5, 3, 9, 1, 7, 100]
+    let mode = os.args()[0].parse_int().expect("mode")
+    xs[5] = 100 + mode.to_i32()
+    sort(xs)
+    print(xs)

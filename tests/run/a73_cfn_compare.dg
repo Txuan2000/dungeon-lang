@@ -1,0 +1,29 @@
+struct Hook:
+    name: str
+    call: cfn(i32) -> i32
+
+fn twice(x: i32) -> i32:
+    return x * 2
+
+fn bump(x: i32) -> i32:
+    return x * 3 + 1
+
+@safe
+fn run(f: cfn(i32) -> i32, x: i32) -> Option[i32]:
+    if f == null_cfn():
+        return None
+    unsafe:
+        return Some(f(x))
+
+fn main():
+    let a: cfn(i32) -> i32 = twice
+    let b: cfn(i32) -> i32 = bump
+    var none: cfn(i32) -> i32 = null_cfn()
+    print(a == a, a == b, a != b, a == none, none.is_null(), none == null_cfn())
+    print(run(a, 21), run(b, 1), run(none, 1), run(null_cfn(), 1))
+    none = twice
+    print(none == a)
+    let hooks = [Hook(name="a", call=a), Hook(name="b", call=null_cfn())]
+    print(hooks[0] == Hook(name="a", call=none), hooks[0] == Hook(name="a", call=b), hooks.contains(Hook(name="b", call=null_cfn())))
+    for h in hooks:
+        print(h.name, run(h.call, 5))

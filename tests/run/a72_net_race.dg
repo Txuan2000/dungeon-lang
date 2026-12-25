@@ -1,0 +1,30 @@
+import std.net
+import std.time
+
+async fn accept(l: net.Listener):
+    while true:
+        match await l.accept():
+            Err(_) => return
+            Ok(s) => s.close()
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let port = l.local_addr().split(":")[1]
+            let running = accept(l)
+            let start = time.now_ms()
+            var good = 0
+            for _ in range(10):
+                match await net.connect(f"localhost:{port}"):
+                    Err(e) => print(e.text())
+                    Ok(s) =>
+                        good += 1
+                        s.close()
+            print(good, "không đợi địa chỉ hỏng:", time.now_ms() - start < 10000)
+            l.close()
+            for name in ["localhost", "127.0.0.1"]:
+                match await net.connect_timeout(f"{name}:{port}", 20000):
+                    Err(ConnectionRefused) => print(name, "bị từ chối")
+                    Err(e) => print(name, e.text())
+                    Ok(_) => print(name, "vẫn mở")

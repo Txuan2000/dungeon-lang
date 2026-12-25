@@ -5,6 +5,11 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `dg build -g --release` trên windows-x64 dùng backend LLVM: debugger thấy đúng tên hàm, biến, field như trong file `.dg`.
+- `fetch.client()`: giữ kết nối giữa các request, dùng HTTP/2 khi server hỗ trợ; `max_connections` giới hạn số kết nối HTTP/1.1 tới một server (mặc định 64).
+- `null_cfn()` và `==`, `!=` cho con trỏ hàm C `cfn(..)`.
+- `import c` nhập macro là biểu thức số thực, so sánh, `&&`, `||`, `!` và `?:`.
+- Panic "hết bộ nhớ" in dòng đã cấp phát.
 - `net.TlsConfig.revoke(crl_pem)`: máy chủ từ chối máy khách có chứng chỉ đã bị thu hồi, đổi được danh sách khi đang chạy.
 - `std.http` phục vụ HTTP/2 (ALPN khi có TLS, hoặc khách gửi thẳng khi không có TLS); handler không phải sửa.
 - `[c-deps]` nhận nguồn C++ (`.cpp`, `.cc`, `.cxx`) qua lớp bọc `extern "C"`; libc++ được link sẵn.
@@ -67,6 +72,9 @@
 - `list.extend` chép cả khối: nhanh hơn khoảng 50 lần với `list[u8]` lớn.
 
 ### Sửa
+- Module Python: panic vì chỉ số ngoài phạm vi, thiếu khóa dict hoặc `panic(..)` có chuỗi tự ghép không còn rò bộ nhớ của thông điệp sau mỗi lần Python bắt `RuntimeError`.
+- `std.http`: gửi body từng phần qua HTTP/2 không còn chờ tối thiểu 1 ms mỗi lần ghi (2000 mẩu: 2000 ms → 45 ms).
+- `net.connect` và `std.fetch`: tên có nhiều địa chỉ mà địa chỉ đầu không trả lời thì không còn đợi hết giờ (`localhost` trên Windows trước đây mất 2 giây mỗi kết nối).
 - `std.fetch`: máy chủ trả dòng trạng thái có ký tự ngoài ASCII không còn làm chương trình panic; `Location: /login?next=https://…` được hiểu là đường dẫn, không phải URL; cổng trên 65535 bị từ chối.
 - `std.ws`: sau khi gửi lệnh đóng, phía bên kia im lặng hoặc gửi dữ liệu liên tục không giữ được kết nối quá 5 giây (trước đây là vô hạn). `std.http`: `body_ms` là giới hạn cứng.
 - `std.toml`: thời gian đọc file nhiều bảng tăng tuyến tính (20.000 bảng `[[a]]`: 2,4 giây còn 0,05 giây).

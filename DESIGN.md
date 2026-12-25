@@ -136,6 +136,7 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 | `x.abs()`, `f.sqrt()` | số | IntAbs / FloatAbs / FloatSqrt |
 | `c.is_digit() c.is_alpha() c.is_space() c.to_int()` | char | Char* / Cast |
 | `null_ptr()`, `null_ptr[T]()` | → `ptr[T]` (giai đoạn 3) | `Rvalue::Zero(Ptr)` |
+| `null_cfn()` | → `cfn(..)`, chữ ký suy từ ngữ cảnh; chỉ gọi được trong `unsafe:` như mọi `cfn` | `Rvalue::Zero(CFn)` |
 | `p.is_null()`; unsafe: `p.read() p.write(v) p.offset(n: int) p.to_str()` (`to_str` chỉ `ptr[u8]`) | `ptr[T]` | Builtin Ptr* |
 | `xs.as_ptr()` (unsafe) | `list[T]`, T số/bool/`ptr`/struct C | Builtin ListAsPtr |
 | `s.replace(old, new) s.to_upper() s.to_lower() s.find(x) -> Option[int] s.repeat(n) s.split_whitespace() s.parse_float() -> Option[float] s.pad_left(width, fill: char) s.pad_right(width, fill: char)`, `xs.join(sep)` (`list[str]`) | str / list[str] | viết bằng Dungeon trong `std/prelude.dg` (`__str_<m>`, `__list_<m>`; `check.rs` `method_call` gọi chúng khi không có builtin cùng tên) + `@extern dg_sx_find/dg_str_case/dg_str_parse_float`. `find` trả chỉ số byte (`""` → `Some(0)`); `replace` với `old == ""` trả nguyên chuỗi; `to_upper/to_lower`, `is_alpha` theo bảng Unicode 17 đầy đủ, ánh xạ 1-1 (không có `ß`→`SS`); bảng trong `dg_rt.h` và `rt.js` sinh bằng `scripts/gen_unicode.py <thư mục UCD>`; `parse_float` chỉ nhận dạng thập phân (`1`, `-2.5`, `.5`, `1e3`), không khoảng trắng/`inf`/hex; `pad_*` đếm theo ký tự Unicode, không cắt |
@@ -294,6 +295,8 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
 - `ptr[T]`: kiểu Copy, T là số/bool/`ptr`/struct C. Method: `p.is_null() -> bool` (an toàn);
   `p.read() -> T`, `p.write(v)`, `p.offset(n: int) -> ptr[T]`, `p.to_str() -> str` (chỉ `ptr[u8]`) —
   unsafe. `null_ptr() -> ptr[T]` (T suy từ ngữ cảnh hoặc `null_ptr[i32]()`), an toàn.
+  `null_cfn()` và `==`/`!=` trên `cfn(..)` cũng an toàn: chỉ tạo và so địa chỉ, không gọi. **Ngoài `unsafe:` có gây UB được
+  không? Không**: gọi một `cfn` (kể cả null) vẫn chỉ được trong `unsafe:`.
   `xs.as_ptr() -> ptr[T]` trên `list[T]` (T số/bool/struct C), unsafe. Hiển thị `ptr(0x1a2b)`/`ptr(null)`.
 - Truyền đối số cho hàm C: số nguyên literal nhận kiểu tham số như hàm thường; `int` biến phải ép
   `x.to_i32()`. `str` vào tham số `str` của hàm C bình thường (backend lo NUL).
@@ -948,8 +951,9 @@ lib_dirs = ["/usr/lib"]      # -L
   thành công không ghi gì (đo: fib release C-backend về lại ~1.4x C, trước đó ~2x vì mỗi lệnh ghi hai biến TLS).
 - Ngoại lệ có chủ ý: vài hàm runtime không inline panic sâu bên trong mà không có tham số `L` (hàm `extern_c` như
   `random`/`io`, `Channel.recv`, `spawn`). Chỗ gọi chúng (và chỉ chúng) gán `dg_loc_p`/`curLoc` ngay trước lời gọi;
-  `dg_panic_bytes`/`dg_panic_cstr` đọc biến đó. `hết bộ nhớ` (`dg_panic_oom`) không in vị trí (không còn vị trí
-  "đặt gần nhất" để lấy).
+  `dg_panic_bytes`/`dg_panic_cstr` đọc biến đó. `hết bộ nhớ` (`dg_panic_oom`) cũng vậy: lệnh nào cấp phát thì ghi biến đó
+  trước khi cấp phát; `push`, `insert`, `extend`, chèn dict và nối chuỗi chỉ ghi ở nhánh phải nới bộ nhớ, nên đường nóng
+  không đổi. Test: `crates/dg/tests/oom_location.rs` (build với `DG_ALLOC_BUDGET`).
 - In ra (C `dg_panic_at`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
   Cùng một runtime cho C, Cranelift, `--release` và JS nên byte-giống nhau.
   Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).
@@ -1184,9 +1188,9 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Giá trị mượn qua điểm treo** (đã sửa): mọi local (kể cả temp của danh sách đối số) nằm trong khung heap nên `ref`/
   temp mượn sống qua `await`. Ca duy nhất trỏ ra ngoài khung là **môi trường của closure mượn** (`Rvalue::Closure`, ví dụ
   `f(fn(x): x + k, await g())`): giá trị `fn` nằm trong khung nhưng mảng môi trường của nó nằm trên stack C của lần poll đã
-  kết thúc. Các capture của nó là con trỏ vào khung (vẫn hợp lệ), nên `asynclower` dựng lại mọi `Closure` có capture ở đầu
-  mỗi vòng của poll (`closure_sites`) — mỗi lần vào lại (sau điểm treo hay goto) môi trường được tạo lại trên stack hiện tại
-  trước khi dùng. Không có trường hợp nào bị từ chối. Test: `tests/run/a55_async_borrowed_fn`.
+  kết thúc. Các capture của nó là con trỏ vào khung (vẫn hợp lệ), nên `asynclower` dựng lại các `Closure` có capture
+  (`closure_sites`) ở đầu mỗi khối dùng một giá trị `fn` được gán ở khối khác; khối gán rồi dùng tại chỗ, và khối không đụng
+  tới closure, không phải dựng lại. Không có trường hợp nào bị từ chối. Test: `tests/run/a55_async_borrowed_fn`.
 
 ### Runtime C (`dg_rt.h`, dưới `DG_THREADS`)
 - future = `dg_chan` (kênh có sẵn: drop glue theo kiểu, đếm tham chiếu) thêm `waiter` (task cần đánh thức), `group`
@@ -1197,8 +1201,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `dg_panic_at` (khi không có handler callback/Python) in thông điệp rồi gọi `dg_task_cancel_on_panic`: đánh dấu chuỗi
   từ task panic đi lên (`grp->owner`, hoặc `parent` nếu còn trong lần poll eager), với mỗi task trên chuỗi poll cưỡng bức
   mọi con chưa đánh dấu của các nhóm nó sở hữu với `cancelled = true` (đệ quy: nhóm con và task được `await` trực tiếp
-  trước), bỏ hàng đợi sẵn sàng, xả timer còn lại, rồi `exit(101)`. Task trên chuỗi (task panic và các nơi đang đợi nhóm)
-  không bị chạm tới. Build `DG_ALLOC_CHECK` in thêm `dg: live allocations after cancel: N` (test dùng để chứng minh
+  trước), rồi hủy chính các nơi đang đợi nhóm và mọi task còn treo, bỏ hàng đợi sẵn sàng, xả timer còn lại, rồi `exit(101)`.
+  Chỉ task đang chạy dở trên stack C giữ nguyên khung (không thể poll lại giữa chừng). Panic lần hai trong lúc dọn thì thoát ngay. Build `DG_ALLOC_CHECK` in thêm `dg: live allocations after cancel: N` (test dùng để chứng minh
   khung bị hủy không rò).
 - `main` xong: `dg_tasks_end` hủy cùng cách mọi task còn treo (danh sách `dg_suspended`), rồi xả waiter của socket và timer. Từ lúc bắt đầu hủy (`dg_closing`),
   `dg_task_wake` không làm gì nữa: hàng đợi sẵn sàng không bao giờ giữ con trỏ tới task vừa giải phóng. Test `tests/run/b88_tasks_left_at_exit` (ASan trong CI).
@@ -1333,7 +1337,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `fetch.Request.identity` trình chứng chỉ và bị bỏ khi chuyển hướng sang server khác, như mọi header đã đặt.
 - **Chỉ hàm tới được**: sau frontend, `dg_ir::prune` bỏ mọi hàm không tới được từ `main`, test hay hàm xuất, cho mọi backend. Nhờ vậy chương trình chỉ dùng TCP
   không kéo theo mbedTLS.
-- ALPN: chỉ `std.http` dùng (mời `h2` rồi `http/1.1`); phía khách chưa gửi ALPN. Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi chứng chỉ của máy chủ.
+- ALPN: `std.http` và `fetch.client()` dùng (`h2` rồi `http/1.1`). Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi chứng chỉ của máy chủ.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
@@ -1436,8 +1440,25 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   giải nén vượt `max_head` trả 431 mà không giữ dữ liệu (bom HPACK); body đang đợi của mọi stream tối đa 4 lần `max_body`; khách không đọc
   thì stream bị huỷ sau `write_ms`; hàng đợi gửi quá 1 MiB thì ngừng đọc.
 - **Header lạ:** tên viết hoa, `Connection`, ký tự điều khiển hoặc byte không phải UTF-8 chỉ làm hỏng request đó, không ngắt kết nối.
-- **Giới hạn / nợ:** không server push, bỏ qua độ ưu tiên; response không nén header bằng bảng động hay Huffman; `std.fetch` vẫn
-  dùng HTTP/1.1; `Writer.write` đợi cửa sổ của khách bằng vòng hỏi 1 ms.
+- **Giới hạn / nợ:** không server push, bỏ qua độ ưu tiên; response không nén header bằng bảng động hay Huffman.
+
+### `fetch.client()`: giữ kết nối, HTTP/2 phía khách (25/12/2026)
+
+- `fetch.client()` giữ kết nối theo (giao thức, địa chỉ, CA, chứng chỉ máy khách); khác một trong bốn thì không dùng chung. Server chọn `h2` qua ALPN thì mọi
+  request đi chung một kết nối, còn lại dùng HTTP/1.1 giữ mở. `fetch.get`/`fetch.send` vẫn mở kết nối riêng, không đổi hành vi.
+- **Cùng lõi với máy chủ:** `h2.Conn` có cờ `client`. Phía khách tắt server push, theo `MAX_CONCURRENT_STREAMS` và `HEADER_TABLE_SIZE` của server; body vượt `max_body`
+  thì huỷ riêng stream đó.
+- **Khi nào dùng lại kết nối HTTP/1.1:** chỉ khi response có độ dài rõ ràng, không thừa byte, là HTTP/1.1, không có `Connection: close`, không vừa `Content-Length` vừa
+  `chunked`. Trước khi dùng lại thì thử đọc: đã đóng hoặc có dữ liệu không ai hỏi thì bỏ. Nhờ vậy response không bao giờ lệch sang request sau.
+- **Gửi lại:** một lần, và chỉ khi an toàn: method lặp lại được trên kết nối cũ bị đứt, hoặc server báo chưa xử lý (`REFUSED_STREAM`, `GOAWAY`). POST/PATCH chỉ dùng
+  kết nối vừa rảnh dưới 2 giây để ít gặp lúc server đang đóng.
+- **Đợi không tốn CPU:** `net.park_raw(key, at)` cho task ngủ tới khi `net.unpark_raw(key)` hoặc hết hạn (chỉ dùng trong std). Khóa sai thì panic, không đụng bộ nhớ lạ.
+- **Kết nối TCP:** tên có nhiều địa chỉ thì sau 250 ms thử thêm địa chỉ kế tiếp và lấy cái xong trước (RFC 8305); trên Windows, cổng đóng ở chính máy này báo ngay thay vì
+  2 giây.
+- **S1:** không `unsafe:` mới. C thêm vào là danh sách task đang ngủ, chỉ dùng trên thread của executor, và lời gọi ALPN của từng thư viện TLS.
+- **Đo (Windows, bản release, server Node cùng máy, HTTPS):** 500 request nối tiếp: 4801 ms → 101 ms; 2000 request, 50 cùng lúc: 14491 ms → 106 ms (HTTP/2).
+- `client.max_connections` (mặc định 64) là số request HTTP/1.1 chạy cùng lúc tới một server; request đến sau xếp hàng theo thứ tự, thời gian đợi tính vào `timeout_ms`.
+- **Giới hạn:** không HTTP/2 qua `http://`; WebSocket vẫn dùng HTTP/1.1.
 
 ### WebSocket: `std.ws`
 - `app.ws(pattern, ws.options(), fn(s, r): talk(s))`: `talk` là `async fn` nhận `ws.Socket`; trả về thì kết nối đóng. `s.recv() -> Option[Message]`
@@ -1523,8 +1544,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - `()` nằm trong ô nhớ (phần tử list/kênh/`Rc`, field, biến) hạ thành `u8` 0 (`slot_ty`), giống future trả `()`; kết quả hàm vẫn là `Unit`.
 
 ### Giới hạn / nợ
-- Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
-  nhóm của nó) không được dọn khung; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
+- Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); khung của task đang chạy lúc panic không được dọn; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
 - Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`
@@ -1600,6 +1620,23 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   (`python_callback_panic_leaks_nothing`), `tests/python/leak*.{dg,py}` (100k panic, debug + release, đếm bằng
   `_dg_live_allocs()` do `DG_ALLOC_CHECK=1 dg build --python` thêm vào module; chỉ để test).
 
+### Khung dọn trong mã Cranelift và LLVM (25/12/2026)
+
+- Tập hàm, tập local và quy tắc "tạm đã chuyển đi thì zero trước khi dùng" lấy từ một nơi: `dg_cgen::cleanup_frames` và
+  `dg_cgen::consumed_temps`, dùng chung cho C, Cranelift và LLVM, nên ba backend không thể lệch nhau về ai drop giá trị nào.
+- Ở đầu hàm (sau khi mọi slot đã zero hoặc nhận đối số), mã sinh ra ghi vào stack một mảng cặp `{hàm drop, địa chỉ slot}` kết thúc bằng
+  null và một `dg_frame` 24 byte, rồi gọi `dg_w_fr_enter(frame, cặp)`; `dg_w_fr_leave(frame)` đứng trước mọi `return`. Hàm drop là
+  wrapper `WrapOp::Drop` có sẵn. Địa chỉ slot thoát ra runtime nên LLVM không được bỏ lệnh ghi zero trước một lời gọi có thể panic.
+- Một câu lệnh đọc trọn một tạm: chép sang slot mới không đăng ký, zero slot cũ, rồi mới tính. Từ đó callee là nơi duy nhất drop.
+- `panic(msg)` không chuyển `msg` đi: thông điệp được chép trước khi unwind, nên khung của hàm vẫn drop nó.
+- `dg-opt` giữ các `Drop` nằm sau một panic khi chương trình có callback C hoặc export Python: chúng không chạy, nhưng cho biết local nào
+  là chủ sở hữu. Bỏ chúng thì khung dọn thiếu slot và rò.
+- Module Python debug trên windows-x64: đơn vị C là helper + glue (`emit_helper_unit_python`), mỗi export có một vỏ C tĩnh mang tên hàm cũ,
+  đổi struct theo giá trị sang quy ước con trỏ của `dg-clif` (cùng `clif_target` với callback). `--release` và Linux vẫn qua C.
+- **Ngoài `unsafe:` có thể gây UB không?** Không có đường mới từ mã Dungeon: chỉ callback C (gọi trong `unsafe:`) và export mới tới được
+  unwind. Drop hai lần bị chặn bằng quy tắc zero ở trên; bản cố ý bỏ lệnh zero làm `callback_ownership` hỏng ở mọi chế độ có giá trị chuyển đi.
+- Kiểm: `crates/dg/tests/callback_ownership.rs` (`--alloc-check`: số cấp phát còn sống sau panic trong callback, C = Cranelift, LLVM cùng số).
+
 ## Runtime tách riêng cho debug windows-x64 (23/12/2026)
 
 - `dg_cgen::emit_helper_unit_split` trả đơn vị helper (chỉ có khai báo runtime + `static inline`) và mã nguồn runtime.
@@ -1629,8 +1666,8 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   field/variant theo offset, chỉ số list/mảng có kiểm tra biên, gọi hàm, closure (stub `void(env, ret, argv)`).
   Hàm người dùng là `internal` nên LLVM inline được; thuộc tính `sspstrong` thay cho `-fstack-protector-strong`
   mà đường C nhận từ cờ hardening.
-- **Phạm vi / quay về C**: kiểm tra tập con dùng chung với Cranelift (`dg_clif::supported`: chế độ python,
-  struct C opaque theo giá trị, hàm C variadic nhận closure, callback C giữ giá trị sở hữu) + chế độ test.
+- **Phạm vi / quay về C**: kiểm tra tập con dùng chung với Cranelift (`dg_clif::supported`:
+  struct C opaque theo giá trị, hàm C variadic nhận closure) + chế độ test + chế độ python.
   Quay về C in một dòng `ghi chú: backend llvm chưa hỗ trợ (lý do), dùng backend C`.
 - **Tự làm thêm cho tốc độ**: `ListLen`/`StrLen` (đọc `len`), nhánh nhanh của `ListPush` (`len < cap`; tăng
   dung lượng vẫn qua wrapper), `FloatSqrt/Abs`, `IntAbs`, `CharIsDigit`, `PtrIsNull`; metadata `!tbaa` cho
@@ -1672,6 +1709,19 @@ target windows-x64 (target khác và `--backend c` giữ đường C; mặc đ�
   trình biên dịch LLVM. PE ra có `DYNAMIC_BASE|HIGH_ENTROPY_VA|NX_COMPAT` (0x8160), không bảng symbol, giống nhau
   từng byte giữa hai thư mục làm việc (`pe_link.rs`). Lỗi linker hoặc có c-dep objects/`libs` → in
   `ghi chú: linker riêng không link được (...), dùng zig để link` và link bằng zig + LTO như trước.
+- **Debug info** (`-g --release`, `dg_llvm::compile_for_debugger`, `dg-llvm/src/debug.rs`): không có `-g` thì IR không đổi một
+  byte. Có `-g`: mỗi hàm có dòng nguồn một `DISubprogram`, mỗi lệnh một `DILocation` lấy từ `SetLoc` gần nhất (biểu thức từ
+  file khác dùng `DILexicalBlockFile`), mỗi local một bản ghi biến; kiểu dùng `Layouts` chung nên offset
+  field đúng với mã. Enum là struct gồm `tag` và các field `<Biến thể>_<n>`. Biến tạm của front mang tên `$t` khi có `-g` để
+  bỏ qua. Stub closure và `dg_clif_entry` cũng có `DISubprogram`, helper biên dịch với `-g`, vì hàm được inline vào nơi không
+  có `DISubprogram` sẽ mất dòng. Vẫn `-O3` và vẫn gộp helper bằng `-mlink-builtin-bitcode`; chỉ khác bước link: zig/lld link
+  để có `.pdb` (linker riêng chưa viết PDB). `-g` không kèm `--release`, `--backend c` và target khác vẫn qua C với `#line`.
+  Tránh hiện giá trị sai: CodeView của LLVM ghi `S_CONSTANT` cho cả biến khi một phần của nó từng là hằng (số 0 lúc
+  khởi tạo, số 0 sau khi move). Nên vô hướng Copy dùng `#dbg_declare` kèm `#dbg_value(poison)` ngay sau số 0 khởi tạo; các kiểu
+  còn lại dùng `#dbg_value(.., DW_OP_deref)` trên địa chỉ: còn trong bộ nhớ thì hiện đúng, bị SROA tách thì mất hẳn.
+  An toàn: chỉ thêm metadata, không thêm thao tác bộ nhớ nào, nên không mở đường tới UB ngoài `unsafe:`.
+  Giới hạn: `Rc`/`Weak`/kênh/closure hiện là con trỏ trần; mọi biến ở phạm vi hàm (biến trùng tên ở hai khối hiện hai lần); biến vô
+  hướng có lúc là hằng sau khi tối ưu vẫn có thể bị LLVM ghi thành `S_CONSTANT`.
 - **Gom section không dùng** (`dg-link`, `gc_sections`, như `--gc-sections` của lld; áp dụng cho cả link debug):
   đánh dấu từ entry, `_tls_used`, mọi `.CRT$*`/`.tls*`; section COMDAT liên kết và `.pdata$f` của đúng một hàm sống/chết
   theo hàm (không bao giờ giữ hàm sống); import chỉ mã chết dùng thì bỏ. Không có bước này archive CRT (compiler_rt kéo
@@ -1730,6 +1780,28 @@ xoá sạch hiểu biết, nên một "sự kiện" chỉ dùng được khi m�
 - Kiểm: `crates/dg-opt/tests/fuse.rs` (hình dạng được bỏ / được giữ), `tests/run/p6_perf_fusion`,
   `tests/panic/p6_*` (panic còn nguyên chữ + vị trí), corpus `dg-opt` và `clif_diff`/`llvm_diff` (0 khác biệt).
 
+## dg-opt: sự kiện theo đường đi, gập `Switch` và bỏ kiểm biên (25/12/2026)
+
+Module `crates/dg-opt/src/facts.rs`: một lượt đi xuôi theo cấu trúc (`If`, `Loop`, `Switch`), mang theo một `State`. Mỗi local số
+nguyên ánh xạ tới một **giá trị bất biến** (số hiệu mới sau mỗi lần ghi), mỗi list ánh xạ tới giá trị độ dài hiện tại. Sự kiện
+`a < b` và `a >= 0` nói về giá trị, không nói về biến, nên ghi `i` hay đổi `xs` chỉ cần xóa ánh xạ. Hai nhánh gặp nhau thì
+lấy giao; nhánh kết thúc bằng `return`/`break`/`continue`/panic không tham gia.
+
+- **`Switch`.** Biết variant của local enum sau `x = Variant(..)`, trong `case k`, sau copy/clone, và sau hai nhánh cùng variant.
+  Local từng bị `Ref` hoặc bị closure bắt: mọi lời gọi, builtin lạ, ghi qua place đều xóa. Ghi, `Drop`, `Ref` của chính nó luôn xóa.
+- **Kiểm biên.** `xs[i]` thành `IndexU` chỉ khi có cả `i >= 0` và `i < len(xs)`. Nguồn: lần truy cập trước cùng chỉ số, phép so sánh ở
+  nhánh bao ngoài (kể cả `and`/`or`/`not`), hằng so với độ dài đã thử, độ dài của list literal. Trong vòng lặp, `i >= 0` được giữ
+  khi mọi phép ghi `i` trong thân là hằng >= 0 hoặc `+`, `*` **có kiểm tràn** trên toán hạng cũng >= 0; `WrapAdd` (`@unchecked`) không tính.
+- **List được theo dõi**: list local mà mọi bí danh `Ref(xs)` chỉ là đối số đầu của builtin, hoặc đối số của một `Call` mà kiểu của mọi đối
+  số và kết quả không chứa được tham chiếu (bí danh hết hạn khi lời gọi trả về); và tham số `&list`. Builtin không nằm trong danh
+  sách chỉ đọc, `Call` nhận `xs`, gán, move, `Drop`, `Await` và các điểm treo đều xóa độ dài. Với tham số `&list`, mọi lời gọi đều xóa.
+- **Vế trái** `xs[i] = f(..)`: không bỏ kiểm tra và không học gì khi vế phải có thể đổi list.
+- **Chi phí**: mỗi bảng tối đa 256 mục, quá thì quên hết, nên thời gian gần tuyến tính (có test với 2.000 và 16.000 câu lệnh).
+- **Ngoài `unsafe:` có thể gây UB không?** Không có thao tác mới cho người dùng; rủi ro duy nhất là chứng minh sai. Mỗi cách làm mất hiệu lực có
+  test đếm `Index`/`IndexU` (`tests/facts.rs`, `tests/passes.rs`) và chương trình phải panic (`tests/panic/o1_*`).
+- **Chưa làm** (luôn giữ kiểm tra): `xs[i - 1]`, `xs[i + 1]`, list trong field (`self.items[i]`), list lồng (`g[i][j]` ở mức trong), `array`,
+  vòng đếm lùi, `match` trên giá trị sau tham chiếu.
+
 ## dict: chỉ số bảng băm lấy bit cao (giai đoạn 6, nợ hiệu năng dict, 07/12/2026)
 
 `bench/dictcount` (3M lần tra/tăng, ~100k khoá `dict[int, int]`) chậm hơn bản C viết tay ~1.5x dù dg-opt đã gộp
@@ -1774,7 +1846,7 @@ thứ tự chèn có bảng chỉ số riêng) mà bản C một mảng không c
 `scripts/check_proofs.sh <dg>` (job CI `proofs`) dùng CBMC 6.11.0 trên đúng `dg_rt.h` và đúng mã C mà `dg emit-c` sinh từ
 `tests/proofs/containers.dg`. Mỗi hàm `proof_*` nhận dữ liệu **bất kỳ** trong giới hạn; CBMC duyệt mọi trường hợp và báo lỗi nếu có đọc/ghi
 ngoài biên, dùng sau khi giải phóng, giải phóng hai lần, rò bộ nhớ, tràn số có dấu, dịch bit sai, chia cho 0, hoặc sai điều `PROVE`.
-Panic được coi là đường dừng hợp lệ.
+Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks.c` và `net.c`: ở đó mọi panic (kể cả "bế tắc") là lỗi.
 
 | Phần | Giới hạn của chứng minh |
 |---|---|
@@ -1786,10 +1858,35 @@ Panic được coi là đường dừng hợp lệ.
 | `list[str]`: push, insert, remove, clone, extend; đọc `list[int]` theo chỉ số | tới 3–5 phần tử |
 | `dict[int, str]`: put, take, has, nới bảng | 3 thao tác trên 3 khoá; nới từ 4 lên 5 phần tử; hàm băm là hàm bất kỳ có 256 giá trị |
 | `Rc`/`Weak` | 2 chủ sở hữu, 1 weak, một thread |
+| `Rc`/`Arc`/`Weak`: clone, drop, downgrade, upgrade, giá trị lồng nhau | 4 thao tác bất kỳ trên 2 chủ và 2 weak; chuỗi 2 tầng |
+| `Arc`: drop đua drop, drop đua `upgrade` | thread kia chạy **trọn** một lần drop ngay trước một thao tác cộng hoặc CAS nguyên tử bất kỳ |
+| channel: gửi, nhận, nới vòng đệm, nhận có chờ, đóng, thứ tự drop các đầu | vòng đệm 3 ô ở mọi vị trí; 2 `Sender`, 2 `Receiver` |
+| heap hẹn giờ: thêm, lấy ở giữa, chỉ số ngược `timer` của channel | bất biến giữ qua **một** thao tác trên heap đúng bất kỳ: thêm vào 4 phần tử (có nới mảng), lấy đầu trong 5, lấy phần tử thứ tư trong 6 |
+| bảng đợi (`park`/`unpark`/hết hạn) | 3 task cùng ô băm, 2 khoá, mọi cách xếp khoá; 2 hạn giờ theo mọi thứ tự |
+| task: chạy hết nhóm, huỷ khi panic, huỷ khi `main` xong | 4 task; panic ở chủ nhóm, ở con (chủ đang treo), ở con khi chưa treo lần nào, ở nhóm con, ở task được đợi thẳng |
+| mạng: tách địa chỉ, `Stream` handle cũ, danh sách đợi và hạn giờ, khoảng gửi, ký tự UTF-8 bị cắt | địa chỉ tới 5 byte; mọi giá trị handle; 2 người đợi; bộ đệm tới 3 MiB; 6 byte |
 
-**Không** được chứng minh: kích thước lớn hơn giới hạn trên, `Arc`/thread/channel (TSan lo), async, mạng, tệp, TLS, backend
-Cranelift/LLVM, và chính trình biên dịch. `memmove` và hàm băm được thay bằng mô hình trong `tests/proofs/proof.h`; cấp phát coi như
-luôn thành công. ASan, UBSan, TSan và fuzz vẫn cần như cũ.
+**Không** được chứng minh: kích thước lớn hơn giới hạn trên; mọi cách xen kẽ thread (CBMC từ chối kiểm con trỏ khi có thread, nên ngoài
+kiểu đua `Arc` ghi trong bảng, xen kẽ chỉ do TSan lo); các lời gọi mạng thật, TLS, DNS chạy thread, việc chạy ở thread nền, tệp,
+backend Cranelift/LLVM, và chính trình biên dịch. `memmove` và hàm băm được thay bằng mô hình trong `tests/proofs/proof.h`. ASan, UBSan,
+TSan và fuzz vẫn cần như cũ.
+
+Chứng minh task dùng thân `poll` viết tay trong `tests/proofs/tasks.c`, theo đúng các bước máy trạng thái sinh ra: khi bị huỷ thì drop future
+đang đợi rồi kết thúc, không gửi giá trị. Bản thân máy trạng thái sinh ra không được chứng minh.
+
+Phần của hệ điều hành được thay thế, và điều mỗi phần thay thế giả định:
+
+| Hàm | Giả định |
+|---|---|
+| `pthread_mutex_*` | một thread; **đòi** không khoá hai lần, chỉ mở khoá đang giữ, không huỷ khoá đang giữ |
+| `pthread_cond_wait` | thread kia gửi một giá trị hoặc bỏ `Sender` cuối; trong chứng minh task và mạng thì **đòi** không ai phải chờ thread |
+| `clock_gettime`, `nanosleep` | đồng hồ chỉ tăng, ngủ đúng bằng thời gian yêu cầu |
+| `send` | gửi từ 0 tới đủ số byte, hoặc báo chưa sẵn sàng; **đòi** vùng nhớ đọc được |
+| `epoll_ctl`, `close` | thành công hoặc thất bại tuỳ ý; đếm số lần đóng |
+| `malloc` | luôn thành công (hết bộ nhớ là panic, nên không xét) |
+| `strlen`, `memchr`, `fprintf` | bản tương đương ngắn cho CBMC; `fprintf` không in |
+
+Hàm hệ điều hành nào không có trong bảng mà đường chạy chạm tới thì CBMC báo lỗi (`no body for callee`).
 
 `tests/proofs/broken.txt` giữ một phép sửa làm hỏng runtime cho mỗi nhóm; script đòi CBMC phải **bắt được** từng bản hỏng, để một chứng
 minh rỗng không lọt qua. Hậu tố `_uN` trong tên là số vòng lặp tối đa; vượt quá thì chứng minh hỏng chứ không bỏ qua.

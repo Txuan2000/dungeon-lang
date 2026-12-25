@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: phép `<` không dùng được
+fn main():
+    let f: cfn(i32) -> i32 = null_cfn()
+    print(f < f)

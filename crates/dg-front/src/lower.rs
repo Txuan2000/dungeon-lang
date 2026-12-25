@@ -583,7 +583,7 @@ fn may_panic(s: &S) -> bool {
     target
         || match rv {
             Rvalue::Use(o) | Rvalue::Un(ir::UnOp::Not, o) => op_indexed(o),
-            Rvalue::Ref(p) | Rvalue::Tag(p) | Rvalue::Clone(p) => place_indexed(p),
+            Rvalue::Ref(p) | Rvalue::Tag(p) => place_indexed(p),
             Rvalue::Zero(_) => false,
             Rvalue::Bin(op, a, b) => {
                 !matches!(
@@ -730,7 +730,12 @@ impl<'a, 'g> Lx<'a, 'g> {
     }
     fn tmp(&mut self, ty: &Ty) -> LocalId {
         let it = self.pb.slot_ty(ty);
-        self.new_local("t", it)
+        let name = if self.pb.sm.mark_statements {
+            "$t"
+        } else {
+            "t"
+        };
+        self.new_local(name, it)
     }
     fn ty(&self, e: &Expr) -> Ty {
         self.t.expr_ty[&e.id].clone()

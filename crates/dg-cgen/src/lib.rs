@@ -22,7 +22,7 @@ use std::fmt::Write;
 
 mod clif;
 mod rtsplit;
-pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp};
+pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp, FRAME_SIZE};
 
 const RUNTIME: &str = include_str!("../runtime/dg_rt.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
@@ -238,6 +238,10 @@ pub fn emit_helper_unit(program: &dg_ir::Program, wraps: &[Wrap]) -> String {
     emit(program, "", Some(wraps), true)
 }
 
+pub fn emit_helper_unit_python(program: &dg_ir::Program, wraps: &[Wrap], module: &str) -> String {
+    emit(program, module, Some(wraps), true)
+}
+
 pub struct HelperUnits {
     pub helper: String,
     pub separate_runtime: Option<String>,
@@ -297,7 +301,9 @@ fn emit_with(mut g: Gen, module: &str, helper: Option<&[Wrap]>) -> String {
     }
     if let Some(ws) = helper {
         bodies = g.wrappers(ws);
+        bodies.push_str(&g.export_shells());
         // the Cranelift code calls these (it has no access to the runtime's TLS)
+        bodies.push_str(clif::CLEANUP_FRAME_FUNCS);
         if bt {
             bodies.push_str("void dg_bt_enter(const char* f) { DG_BT_ENTER(f); }\nvoid dg_bt_leave(void) { DG_BT_LEAVE(); }\nvoid dg_bt_site(const char* l) { dg_bt_site_v = l; }\n");
         }
@@ -407,7 +413,7 @@ return {cname}({args}); }}
     if g.threads || g.arcs || os_random {
         out.push_str("#define DG_WINDOWS_H 1\n"); // Windows: threads / OS random / std.process need <windows.h>
     }
-    if !program.exports.is_empty() && helper.is_none() {
+    if !program.exports.is_empty() {
         out.push_str("#define DG_PYEXT 1\n");
     }
     if g.threads {
@@ -504,10 +510,10 @@ return {cname}({args}); }}
     out.push_str(&helpers);
     out.push_str("\n/* functions */\n");
     out.push_str(&bodies);
-    if helper.is_some() {
-        out.push_str(&g.helper_main());
-    } else if !program.exports.is_empty() {
+    if !program.exports.is_empty() {
         out.push_str(&glue);
+    } else if helper.is_some() {
+        out.push_str(&g.helper_main());
     } else if program.tests.is_empty() {
         let _ = write!(
             out,
@@ -545,6 +551,38 @@ fn rv_ops(rv: &Rvalue) -> Vec<&Operand> {
         Dict(_, _, kv) => kv.iter().flat_map(|(k, v)| [k, v]).collect(),
         Ref(_) | Clone(_) | CFnPtr(_) | Tag(_) | Format(_) | Zero(_) => vec![],
     }
+}
+
+pub fn consumed_temps(rv: &Rvalue, temps: &HashSet<LocalId>) -> Vec<LocalId> {
+    let mut out = vec![];
+    let frame_still_drops_message = matches!(rv, Rvalue::Builtin(Builtin::Panic, ..));
+    if frame_still_drops_message {
+        return out;
+    }
+    for op in rv_ops(rv) {
+        if let Operand::Copy(Place::Local(l)) = op {
+            if temps.contains(l) && !out.contains(l) {
+                out.push(*l);
+            }
+        }
+    }
+    out
+}
+
+pub struct CleanupFrame {
+    pub slots: Vec<LocalId>,
+    pub temps: HashSet<LocalId>,
+}
+
+pub fn cleanup_frames(p: &Program) -> HashMap<FuncId, CleanupFrame> {
+    let mut g = Gen::new(p, false);
+    std::mem::take(&mut g.reg)
+        .into_iter()
+        .filter_map(|id| {
+            let (slots, temps) = g.reg_slots(&p.funcs[id]);
+            (!slots.is_empty()).then_some((id, CleanupFrame { slots, temps }))
+        })
+        .collect()
 }
 
 fn stmt_ops(s: &Stmt) -> Vec<&Operand> {
@@ -971,7 +1009,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         $KC key = {0}; $VC val = {0};
         if (dg_pyin_$KK(pk, &key) < 0) { dg_drop_$K(&r); return -1; }
         if (dg_pyin_$VK(pv, &val) < 0) { $DK dg_drop_$K(&r); return -1; }
-        dg_dinsert_$K(&r, key, val);
+        dg_dinsert_$K(&r, key, val, NULL);
     }
     *d = r; return 0;
 }
@@ -1500,8 +1538,9 @@ static PyObject* dg_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static inline void dg_push_{k}({c}* l, {e} x) {{ if (l->len == l->cap) l->data = ({e}*)dg_grow(l->data, &l->cap, sizeof({e})); l->data[l->len++] = x; }}"
+            "static inline void dg_push_{k}({c}* l, {e} x, const char* L) {{ if (l->len == l->cap) {{ dg_loc_p = L; l->data = ({e}*)dg_grow(l->data, &l->cap, sizeof({e})); }} l->data[l->len++] = x; }}"
         );
+        let nested = u8::from(self.clone_allocates(&elem, &mut vec![]));
         let append = if self.pod(&elem) {
             format!("memcpy(l->data + l->len, o->data, (size_t)n * sizeof({e}));")
         } else {
@@ -1510,7 +1549,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         };
         let _ = writeln!(
             o,
-            "static void dg_extend_{k}({c}* l, const {c}* o) {{ int64_t n = o->len; if (n <= 0) return; if (n > l->cap - l->len) l->data = ({e}*)dg_reserve(l->data, &l->cap, l->len, n, sizeof({e})); {append} l->len += n; }}"
+            "static void dg_extend_{k}({c}* l, const {c}* o, const char* L) {{ int64_t n = o->len; if (n <= 0) return; if (n > l->cap - l->len || {nested}) dg_loc_p = L; if (n > l->cap - l->len) l->data = ({e}*)dg_reserve(l->data, &l->cap, l->len, n, sizeof({e})); {append} l->len += n; }}"
         );
         let _ = writeln!(
             o,
@@ -1518,7 +1557,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static inline void dg_insert_{k}({c}* l, int64_t i, {e} x, const char* L) {{ if (i < 0 || i > l->len) dg_panic_index(i, l->len, L); if (l->len == l->cap) l->data = ({e}*)dg_grow(l->data, &l->cap, sizeof({e})); memmove(l->data + i + 1, l->data + i, (size_t)(l->len - i) * sizeof({e})); l->data[i] = x; l->len++; }}"
+            "static inline void dg_insert_{k}({c}* l, int64_t i, {e} x, const char* L) {{ if (i < 0 || i > l->len) dg_panic_index(i, l->len, L); if (l->len == l->cap) {{ dg_loc_p = L; l->data = ({e}*)dg_grow(l->data, &l->cap, sizeof({e})); }} memmove(l->data + i + 1, l->data + i, (size_t)(l->len - i) * sizeof({e})); l->data[i] = x; l->len++; }}"
         );
         let _ = writeln!(
             o,
@@ -1612,12 +1651,13 @@ static PyObject* dg_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static void dg_dinsert_{k}({c}* d, {kc} key, {vc} val) {{
+            "static void dg_dinsert_{k}({c}* d, {kc} key, {vc} val, const char* L) {{
     int64_t i = dg_dfind_{k}(d, key);
     if (i >= 0) {{ {}{} d->vals[i] = val; return; }}
     if (d->used == d->cap) {{
         if (d->used - d->len > d->cap / 4) dg_dcompact_{k}(d);
         else {{
+            dg_loc_p = L;
             int64_t c = d->cap ? d->cap * 2 : 4;
             d->keys = ({kc}*)dg_realloc_n(d->keys, c, sizeof({kc}));
             d->vals = ({vc}*)dg_realloc_n(d->vals, c, sizeof({vc}));
@@ -1628,9 +1668,10 @@ static PyObject* dg_pyout_$K(const $C* v) {
             d->cap = c;
         }}
     }}
-    if ((uint64_t)d->used >= UINT32_MAX) dg_panic_oom();
+    if ((uint64_t)d->used >= UINT32_MAX) {{ dg_loc_p = L; dg_panic_oom(); }}
     d->keys[d->used] = key; d->vals[d->used] = val; d->used++; d->len++;
     if (d->len * 2 <= d->icap) {{ dg_dslot_{k}(d, d->used - 1); return; }}
+    dg_loc_p = L;
     int64_t icap = d->icap ? d->icap * 2 : 8;
     if (d->used != d->len) dg_dcompact_{k}(d);
     dg_dreindex_{k}(d, icap);
@@ -1675,7 +1716,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         let miss = "khóa không tồn tại: ";
         let _ = writeln!(
             o,
-            "static {vc} dg_dat_{k}(const {c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_at(L, (const char*)(sb.mem + 2), sb.len); }} return {}; }}",
+            "static {vc} dg_dat_{k}(const {c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_sb(L, &sb); }} return {}; }}",
             c_lit(miss),
             miss.len(),
             self.fmt_stmt(&kt, "key", "&sb"),
@@ -1683,7 +1724,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         );
         let _ = writeln!(
             o,
-            "static {vc}* dg_dref_{k}({c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_at(L, (const char*)(sb.mem + 2), sb.len); }} return &d->vals[i]; }}",
+            "static {vc}* dg_dref_{k}({c}* d, {kc} key, const char* L) {{ int64_t i = dg_dfind_{k}(d, key); if (i < 0) {{ dg_sb sb = {{0}}; dg_sb_lit(&sb, {}, {}); {} dg_panic_sb(L, &sb); }} return &d->vals[i]; }}",
             c_lit(miss),
             miss.len(),
             self.fmt_stmt(&kt, "key", "&sb")
@@ -2041,17 +2082,12 @@ static PyObject* dg_pyout_$K(const $C* v) {
         if !self.cur_reg {
             return mv;
         }
-        for op in rv_ops(rv) {
-            let Operand::Copy(Place::Local(t)) = op else {
-                continue;
-            };
-            if self.cons.contains(t) && !self.sub.contains_key(t) {
-                let ty = f.locals[*t].ty.clone();
-                let (c, z, n) = (self.cty(&ty), self.zero(&ty), self.fresh());
-                let name = Self::local_name(f, *t);
-                let _ = write!(mv, "{c} {n} = {name}; {name} = {z}; ");
-                self.sub.insert(*t, n);
-            }
+        for t in consumed_temps(rv, &self.cons) {
+            let ty = f.locals[t].ty.clone();
+            let (c, z, n) = (self.cty(&ty), self.zero(&ty), self.fresh());
+            let name = Self::local_name(f, t);
+            let _ = write!(mv, "{c} {n} = {name}; {name} = {z}; ");
+            self.sub.insert(t, n);
         }
         mv
     }
@@ -2183,6 +2219,46 @@ static PyObject* dg_pyout_$K(const $C* v) {
 
     /// Returns a C expression; statements it needs (temp declarations) go to `pre`.
     fn rvalue(&mut self, f: &Func, rv: &Rvalue, pre: &mut String) -> String {
+        if self.allocates(f, rv) {
+            let _ = write!(pre, "dg_loc_p = {}; ", self.loc);
+        }
+        self.rvalue_expr(f, rv, pre)
+    }
+
+    fn allocates(&self, f: &Func, rv: &Rvalue) -> bool {
+        use Builtin::*;
+        match rv {
+            Rvalue::Format(_) | Rvalue::CloNew(..) => true,
+            Rvalue::Clone(p) => {
+                let t = deref_all(String::new(), &self.place_ty(f, p)).1;
+                self.clone_allocates(&t, &mut vec![])
+            }
+            Rvalue::Builtin(b, _, ret) => match b {
+                RcNew | StrLines | StrSplit | StrChars | PtrToStr | TaskSpawn | JobStart
+                | GroupNew | GroupSpawn | Sleep => true,
+                JoinWait | DictGet | DictKeys | DictValues => {
+                    self.clone_allocates(ret, &mut vec![])
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn clone_allocates(&self, t: &Ty, seen: &mut Vec<TypeId>) -> bool {
+        match t {
+            Ty::List(_) | Ty::Dict(..) => true,
+            Ty::Adt(id) if !seen.contains(id) => {
+                seen.push(*id);
+                field_tys(&self.p.types[*id])
+                    .iter()
+                    .any(|t| self.clone_allocates(t, seen))
+            }
+            _ => false,
+        }
+    }
+
+    fn rvalue_expr(&mut self, f: &Func, rv: &Rvalue, pre: &mut String) -> String {
         match rv {
             Rvalue::CFnPtr(fid) => {
                 self.cbs.insert(*fid);
@@ -2327,7 +2403,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let _ = write!(pre, "dg_{k} {t} = {{0}}; ");
                 for op in ops {
                     let (e, _) = self.operand(f, op);
-                    let _ = write!(pre, "dg_push_{k}(&{t}, {e}); ");
+                    let _ = write!(pre, "dg_push_{k}(&{t}, {e}, {}); ", self.loc);
                 }
                 t
             }
@@ -2338,7 +2414,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 for (ko, vo) in pairs {
                     let (ke, _) = self.operand(f, ko);
                     let (ve, _) = self.operand(f, vo);
-                    let _ = write!(pre, "dg_dinsert_{k}(&{t}, {ke}, {ve}); ");
+                    let _ = write!(pre, "dg_dinsert_{k}(&{t}, {ke}, {ve}, {}); ", self.loc);
                 }
                 t
             }
@@ -2499,7 +2575,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
         };
         match &t {
             Ty::Str => match op {
-                BinOp::Add => format!("dg_str_concat({x}, {y})"),
+                BinOp::Add => format!("dg_str_concat({x}, {y}, {})", self.loc),
                 BinOp::Eq => format!("dg_str_eq({x}, {y})"),
                 BinOp::Ne => format!("(!dg_str_eq({x}, {y}))"),
                 _ => format!("(dg_str_cmp({x}, {y}) {} 0)", cmp_op.expect("str op")),
@@ -2877,12 +2953,16 @@ static PyObject* dg_pyout_$K(const $C* v) {
             ListLen => format!("{}->len", self.list_arg(f, &args[0]).0),
             ListPush => {
                 let (l, _, k) = self.list_arg(f, &args[0]);
-                format!("dg_push_{k}({l}, {})", self.operand(f, &args[1]).0)
+                format!(
+                    "dg_push_{k}({l}, {}, {})",
+                    self.operand(f, &args[1]).0,
+                    self.loc
+                )
             }
             ListExtend => {
                 let (l, _, k) = self.list_arg(f, &args[0]);
                 let (other, _, _) = self.list_arg(f, &args[1]);
-                format!("dg_extend_{k}({l}, {other})")
+                format!("dg_extend_{k}({l}, {other}, {})", self.loc)
             }
             ListPop => {
                 let Ty::Adt(opt) = ret else {
@@ -2933,8 +3013,9 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let (d, _, _, k) = self.dict_arg(f, &args[0]);
                 let key = self.operand(f, &args[1]).0;
                 format!(
-                    "dg_dinsert_{k}({d}, {key}, {})",
-                    self.operand(f, &args[2]).0
+                    "dg_dinsert_{k}({d}, {key}, {}, {})",
+                    self.operand(f, &args[2]).0,
+                    self.loc
                 )
             }
             DictClear => {
@@ -2981,7 +3062,8 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let cl = self.clone_val(&et, &format!("{d}->{field}[{i}]"));
                 let _ = write!(
                     pre,
-                    "dg_{lk} {r} = {{0}}; for (int64_t {i} = 0; {i} < {d}->used; {i}++) if (!DG_DDEAD({d}, {i})) dg_push_{lk}(&{r}, {cl}); "
+                    "dg_{lk} {r} = {{0}}; for (int64_t {i} = 0; {i} < {d}->used; {i}++) if (!DG_DDEAD({d}, {i})) dg_push_{lk}(&{r}, {cl}, {}); ",
+                    self.loc
                 );
                 r
             }

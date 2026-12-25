@@ -49,7 +49,7 @@ void proof_list_clone_u4(void) {
 void proof_list_extend_u4(void) {
     dg_list_str l = any_list(1), o = any_list(2);
     int64_t before = l.len, more = o.len;
-    dg_extend_list_str(&l, &o);
+    dg_extend_list_str(&l, &o, "");
     dg_drop_list_str(&o);
     drop_checked(&l, before + more);
 }

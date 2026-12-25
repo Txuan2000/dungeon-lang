@@ -342,14 +342,12 @@ fn linux_features_under_wsl() {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
-/// A callback whose functions own heap values would leak on a panic under Cranelift (no cleanup
-/// frames there), so such a program must stay on the C backend, with the note.
 #[test]
 #[cfg_attr(
     not(all(target_arch = "x86_64", any(windows, target_os = "linux"))),
     ignore = "Cranelift chỉ có trên windows-x64 và linux-x64"
 )]
-fn owning_callback_stays_on_c() {
+fn owning_callback_matches_c() {
     if !zig_installed() {
         eprintln!("SKIPPED: zig toolchain not installed");
         return;
@@ -357,19 +355,7 @@ fn owning_callback_stays_on_c() {
     let dir = scratch("cbown");
     let src = "import c \"stdlib.h\"\n\n@safe\nfn by_value(a: ptr[u8], b: ptr[u8]) -> i32:\n    let tag = f\"owned heap string, long enough {1 + 1}\"\n    unsafe:\n        let x = a.cast[i32]().read()\n        if x == 9:\n            panic(f\"boom {tag}\")\n    return 0\n\n@safe\nfn sort_i32(xs: inout list[i32]):\n    unsafe:\n        qsort(xs.as_ptr().cast[u8](), xs.len().to_u64(), 4, by_value)\n\nfn main():\n    var xs: list[i32] = [5, 3, 9, 1, 7]\n    sort_i32(xs)\n";
     std::fs::write(dir.join("o.dg"), src).unwrap();
-    let c = dg(&dir, &["run", "o.dg"], &["--backend", "c"]);
-    let k = dg(&dir, &["run", "o.dg"], &["--backend", "clif"]);
-    if c.2 == Some(1) {
-        // the frontend rejected my guess of the syntax: fail loudly
-        panic!("{}", c.1);
-    }
-    assert!(k.1.contains(NOTE), "expected the fallback note: {}", k.1);
-    let strip = |e: &str| {
-        e.lines()
-            .filter(|l| !l.starts_with(NOTE))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    assert_eq!((c.0, strip(&c.1), c.2), (k.0, strip(&k.1), k.2));
+    let (_, err, code) = same(&dir, &["run", "o.dg"], "owning callback");
+    assert_eq!(code, Some(101), "{err}");
     let _ = std::fs::remove_dir_all(dir);
 }

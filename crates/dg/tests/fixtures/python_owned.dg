@@ -1,0 +1,53 @@
+struct Player:
+    name: str
+    tags: list[str]
+    score: Option[int]
+
+@export_python
+fn rename(p: Player, suffix: str) -> Player:
+    var q = Player(name=p.name + suffix, tags=p.tags, score=Some(p.tags.len()))
+    q.tags.push(suffix)
+    return q
+
+@export_python
+fn pair(s: str, x: float, flag: bool) -> (str, float, bool):
+    return (s + "?", x * 2.0, not flag)
+
+@export_python
+fn total(xs: list[int]) -> int:
+    var sum = 0
+    for x in xs:
+        sum = sum + x
+    return sum
+
+@export_python
+fn quiet():
+    print("quiet")
+
+@export_python
+fn index(d: dict[str, list[str]]) -> dict[str, int]:
+    var out: dict[str, int] = {}
+    for k in d.keys():
+        out[k] = d[k].len()
+    return out
+
+fn consume(xs: owned list[str], mode: int) -> int:
+    let kept = xs
+    if mode == 1:
+        panic(kept[0] + " consumed")
+    return kept.len()
+
+@export_python
+fn fail(xs: list[str], mode: int) -> int:
+    var acc: list[str] = []
+    for x in xs:
+        acc.push(x + f" {mode}")
+    if mode == 0:
+        return acc[7].len()
+    let count = consume(acc, mode)
+    if mode == 2:
+        return count / (mode - 2)
+    let names = {f"key {mode}": f"value {count}"}
+    if mode == 3:
+        return names[xs[0]].len()
+    return xs[0].slice(5, 900).len()

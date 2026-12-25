@@ -1,0 +1,9 @@
+# expect-panic: chỉ số ngoài phạm vi
+fn main():
+    var xs = [1, 2, 3]
+    let i = 2
+    var s = xs[i]
+    let ys = xs
+    xs = [1]
+    s += xs[i] + ys.len()
+    print(s)

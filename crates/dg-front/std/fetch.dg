@@ -1,4 +1,4 @@
-## HTTP/1.1 client bất đồng bộ (dùng trong `async fn`): `http` và `https`, chuyển hướng, giới hạn kích thước và thời gian.
+## HTTP client bất đồng bộ (dùng trong `async fn`): `http` và `https`, chuyển hướng, giới hạn kích thước và thời gian.
 ##
 ##     import std.fetch
 ##
@@ -7,11 +7,13 @@
 ##             Ok(res) => print(res.status, res.body.len())
 ##             Err(e) => print(e.text())
 ##
-## Mã trạng thái 4xx/5xx vẫn là `Ok`: xem `res.status`. Mỗi request dùng một kết nối riêng. Nhận nén gzip và tự
-## giải nén (đặt header `Accept-Encoding` thì nhận nguyên bản). Chưa có: HTTP/2, proxy, cookie.
+## Mã trạng thái 4xx/5xx vẫn là `Ok`: xem `res.status`. Nhận nén gzip và tự giải nén (đặt header `Accept-Encoding` thì nhận nguyên bản).
+## `fetch.get` và `fetch.send` mở một kết nối riêng (HTTP/1.1) cho mỗi request; gọi nhiều lần tới cùng server thì dùng `fetch.client()`
+## để giữ kết nối và dùng HTTP/2. Chưa có: proxy, cookie.
 
 import std.bin
 import std.gzip
+import std.h2
 import std.http
 import std.math
 import std.net
@@ -74,7 +76,7 @@ fn request(method: str, url: str) -> Request:
 
 ## `GET url`.
 fn get(url: str) -> task.Task[Result[http.Response, Error]]:
-    return run(request("GET", url))
+    return run(request("GET", url), None)
 
 ## @internal
 fn is_visible_ascii(s: str) -> bool:
@@ -126,7 +128,7 @@ fn is_managed(name: str) -> bool:
     return low == "host" or low == "content-length" or low == "connection" or low == "transfer-encoding"
 
 ## @internal
-fn write_request(r: Request, u: Url, connection: str) -> Result[list[u8], Error]:
+fn write_head(r: Request, u: Url, connection: str) -> Result[str, Error]:
     if not http.is_token(r.method):
         return Err(Invalid("phương thức không hợp lệ: " + r.method))
     var head = f"{r.method} {u.target} HTTP/1.1\r\nHost: {u.authority}\r\nConnection: {connection}\r\n"
@@ -138,7 +140,11 @@ fn write_request(r: Request, u: Url, connection: str) -> Result[list[u8], Error]
         head += "Accept-Encoding: gzip\r\n"
     if r.body.len() > 0 or r.method == "POST" or r.method == "PUT" or r.method == "PATCH":
         head += f"Content-Length: {r.body.len()}\r\n"
-    var out = bin.from_text(head + "\r\n")
+    return Ok(head + "\r\n")
+
+## @internal
+fn write_request(r: Request, u: Url, connection: str) -> Result[list[u8], Error]:
+    var out = bin.from_text(write_head(r, u, connection)?)
     out.extend(r.body)
     return Ok(out)
 
@@ -169,7 +175,7 @@ fn left(at: int) -> int:
     return math.max(at - time.now_ms(), 1)
 
 ## @internal
-async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], at: int) -> Result[ws.Wire, Error]:
+async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], web: int, at: int) -> Result[ws.Wire, Error]:
     if not u.tls:
         match await net.connect_timeout(u.addr, left(at)):
             Ok(s) => return Ok(ws.Wire.Tcp(s))
@@ -179,12 +185,12 @@ async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], at: int) -> 
     match identity:
         Some(cfg) => own = cfg.id
         None => pass
-    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, own, net.deadline(left(at))):
+    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, own, web, net.deadline(left(at))):
         Ok(s) => return Ok(ws.Wire.Tls(s))
         Err(e) => return Err(Net(e))
 
 ## @internal
-fn parse_status(s: str) -> Option[http.Response]:
+fn parse_status(s: str) -> Option[(http.Response, bool)]:
     let lines = s.split("\r\n")
     let first = lines[0].split(" ")
     if first.len() < 2 or (first[0] != "HTTP/1.1" and first[0] != "HTTP/1.0") or first[1].len() != 3:
@@ -200,7 +206,7 @@ fn parse_status(s: str) -> Option[http.Response]:
         if not http.is_token(name):
             return None
         headers.push((name.to_lower(), lines[i].slice(colon + 1, lines[i].len()).trim()))
-    return Some(http.Response(status=status, headers=headers, body=[], stream=None))
+    return Some((http.Response(status=status, headers=headers, body=[], stream=None), first[0] == "HTTP/1.1"))
 
 ## Độ dài body: >= 0, -1 = chunked, -2 = tới khi server đóng, -3 = sai chuẩn.
 ## @internal
@@ -228,7 +234,7 @@ fn length_of(res: http.Response, method: str) -> int:
     return -1 if chunked else length
 
 ## @internal
-async fn read_head(io: ws.Wire, at: int) -> Result[(http.Response, list[u8]), Error]:
+async fn read_head(io: ws.Wire, at: int) -> Result[(http.Response, list[u8], bool), Error]:
     var buf: list[u8] = []
     var seen = 0
     while true:
@@ -239,13 +245,13 @@ async fn read_head(io: ws.Wire, at: int) -> Result[(http.Response, list[u8]), Er
                 Some(s) =>
                     match parse_status(s):
                         None => return Err(Protocol("phần đầu không đọc được"))
-                        Some(p) =>
+                        Some((p, modern)) =>
                             buf = buf.slice(end + 4, buf.len())
                             seen = 0
                             if p.status < 100:
                                 return Err(Protocol(f"mã trạng thái {p.status}"))
                             if p.status == 101 or p.status >= 200:
-                                return Ok((p, buf))
+                                return Ok((p, buf, modern))
             continue
         if buf.len() > 65536:
             return Err(Protocol("header quá dài"))
@@ -258,34 +264,37 @@ async fn read_head(io: ws.Wire, at: int) -> Result[(http.Response, list[u8]), Er
                 buf.extend(part)
     return Err(TooLarge)
 
+## Response, và kết nối có dùng lại được cho request sau không.
 ## @internal
-async fn receive(io: ws.Wire, r: Request, at: int) -> Result[http.Response, Error]:
+async fn receive(io: ws.Wire, method: str, max_body: int, at: int) -> Result[(http.Response, bool), Error]:
     let same = io
-    let (head, rest) = (await read_head(same, at))?
+    let (head, rest, modern) = (await read_head(same, at))?
     var res = head
     var buf = rest
     if res.status == 101:
         return Err(Protocol(f"mã trạng thái {res.status}"))
-    let length = length_of(res, r.method)
+    let length = length_of(res, method)
     if length == -3:
         return Err(Protocol("độ dài nội dung"))
-    if length > r.max_body:
+    if length > max_body:
         return Err(TooLarge)
+    let framed_twice = length == -1 and http.lookup_or(res.headers, "content-length", "") != ""
+    let lasts = modern and not framed_twice and not http.has_token(res.headers, "connection", "close")
     var chunks = http.Chunks(pos=0, trailer=0, ending=false, body=[])
     while true:
         if length == -1:
-            let state = http.read_chunks(buf, chunks, r.max_body, 65536)
+            let state = http.read_chunks(buf, chunks, max_body, 65536)
             if state == 0:
                 res.body = chunks.body
-                return Ok(res)
+                return Ok((res, lasts and chunks.pos == buf.len()))
             if state == 413:
                 return Err(TooLarge)
             if state != 1:
                 return Err(Protocol("nội dung chia khúc"))
         elif length >= 0 and buf.len() >= length:
             res.body = buf.slice(0, length)
-            return Ok(res)
-        elif buf.len() > r.max_body:
+            return Ok((res, lasts and buf.len() == length))
+        elif buf.len() > max_body:
             return Err(TooLarge)
         match await io.read(65536, left(at)):
             Err(e) => return Err(Net(e))
@@ -294,7 +303,7 @@ async fn receive(io: ws.Wire, r: Request, at: int) -> Result[http.Response, Erro
                     if length != -2:
                         return Err(Net(net.Error.Closed))
                     res.body = buf
-                    return Ok(res)
+                    return Ok((res, false))
                 buf.extend(part)
     return Err(TooLarge)
 
@@ -307,15 +316,16 @@ async fn converse(r: Request, u: Url, at: int) -> Result[http.Response, Error]:
     match write_request(r, u, "close"):
         Err(e) => return Err(e)
         Ok(bytes) =>
-            match await open(u, r.ca_pem, r.identity, at):
+            match await open(u, r.ca_pem, r.identity, 0, at):
                 Err(e) => return Err(e)
                 Ok(io) =>
                     let sent = await io.write(bytes, left(at))
-                    let res = await receive(io, r, at)
+                    let res = await receive(io, r.method, r.max_body, at)
                     io.close()
                     match (sent, res):
                         (Err(e), Err(_)) => return Err(Net(e))
-                        _ => return res
+                        (_, Err(e)) => return Err(e)
+                        (_, Ok((got, _))) => return Ok(got)
 
 ## @internal
 fn resolve(u: Url, location: str) -> str:
@@ -369,10 +379,10 @@ fn follow(r: Request, u: Url, status: int, location: str) -> Result[Request, Err
 
 ## Gửi `r` và nhận trọn response.
 fn send(r: Request) -> task.Task[Result[http.Response, Error]]:
-    return run(r)
+    return run(r, None)
 
 ## @internal
-async fn run(r: Request) -> Result[http.Response, Error]:
+async fn run(r: Request, via: Option[Client]) -> Result[http.Response, Error]:
     let at = time.now_ms() + math.max(r.timeout_ms, 1)
     var cur = r
     var hops = 0
@@ -380,7 +390,7 @@ async fn run(r: Request) -> Result[http.Response, Error]:
         match parse_url(cur.url):
             Err(e) => return Err(e)
             Ok(u) =>
-                match await exchange(cur, u, at):
+                match await pass_on(via, cur, u, at):
                     Err(e) => return Err(e)
                     Ok(res) =>
                         let s = res.status
@@ -395,6 +405,436 @@ async fn run(r: Request) -> Result[http.Response, Error]:
                             Err(e) => return Err(e)
                             Ok(next) => cur = next
     return Err(TooManyRedirects)
+
+## @internal
+const IDLE_MS: int = 90000
+
+## Server hay đóng kết nối rảnh sau vài giây, nên request không gửi lại được (POST) chỉ dùng kết nối vừa mới rảnh.
+## @internal
+const FRESH_MS: int = 2000
+
+## @internal
+const MAX_IDLE: int = 32
+
+## @internal
+enum Outcome:
+    Got(http.Response)
+    Big
+    Unprocessed
+    Broken
+
+## @internal
+struct Call:
+    id: int
+    key: int
+    out: Rc[Option[Outcome]]
+
+## Một kết nối HTTP/2 đang mở; nhiều request dùng chung.
+## @internal
+struct Link:
+    io: ws.Wire
+    conn: Rc[h2.Conn]
+    calls: Rc[list[Call]]
+    writing: Rc[bool]
+    dead: Rc[bool]
+
+## @internal
+struct Idle:
+    io: ws.Wire
+    since: int
+
+## Các kết nối tới một server.
+## @internal
+struct Spot:
+    name: str
+    links: Rc[list[Link]]
+    idle: Rc[list[Idle]]
+    plain: Rc[bool]
+    opening: Rc[bool]
+    key: int
+    ## Số kết nối HTTP/1.1 đang mở hoặc đang chạy request, và các request đang đợi tới lượt.
+    busy: Rc[int]
+    queue: Rc[list[int]]
+
+## Giữ kết nối tới các server đã gọi để request sau không phải kết nối và bắt tay TLS lại. Server `https` hỗ trợ HTTP/2 thì các request cùng lúc
+## đi chung một kết nối, còn lại dùng HTTP/1.1. Sao chép giá trị này là thêm một tay cầm tới cùng các kết nối.
+##
+##     let c = fetch.client()
+##     let a = await c.get("https://example.com/a")
+##     let b = await c.get("https://example.com/b")
+##     c.close()
+##
+## Kết nối chỉ dùng chung giữa các request có cùng CA và cùng chứng chỉ máy khách. Kết nối cũ hỏng giữa chừng thì request gửi lại được (GET, HEAD, PUT,
+## DELETE, OPTIONS, TRACE) tự gửi lại một lần trên kết nối mới; POST và PATCH chỉ gửi lại khi server báo chưa xử lý.
+struct Client:
+    ## Số request HTTP/1.1 chạy cùng lúc tới một server (mặc định 64); nhiều hơn thì đợi tới lượt, tính vào `timeout_ms`.
+    max_connections: int
+    ## @internal
+    spots: Rc[list[Spot]]
+    ## @internal
+    closed: Rc[bool]
+
+## Client giữ kết nối; xem `Client`.
+fn client() -> Client:
+    return Client(max_connections=64, spots=rc([]), closed=rc(false))
+
+impl Client:
+    ## `GET url`.
+    fn get(self, url: str) -> task.Task[Result[http.Response, Error]]:
+        return run(request("GET", url), Some(self))
+
+    ## Như `fetch.send`, dùng lại kết nối khi có thể.
+    fn send(self, r: Request) -> task.Task[Result[http.Response, Error]]:
+        return run(r, Some(self))
+
+    ## Đóng mọi kết nối; request đang chạy và request gửi sau đó trả `Err`.
+    fn close(self):
+        self.closed.set(true)
+        for spot in self.spots.replace([]):
+            for one in spot.idle.replace([]):
+                one.io.close()
+            for link in spot.links.replace([]):
+                link.stop()
+            while not spot.queue.get().is_empty():
+                spot.call_next()
+
+    ## @internal
+    fn spot(self, r: Request, u: Url) -> Spot:
+        var own = -1
+        match r.identity:
+            Some(cfg) => own = cfg.id
+            None => pass
+        let name = f"{u.tls} {u.addr} {own} {r.ca_pem}"
+        var kept: list[Spot] = []
+        for s in self.spots.get():
+            if s.name == name:
+                return s
+            s.sweep()
+            if s.opening.get() or s.busy.get() > 0 or not s.links.get().is_empty() or not s.idle.get().is_empty():
+                kept.push(s)
+        let fresh = Spot(name=name, links=rc([]), idle=rc([]), plain=rc(not u.tls), opening=rc(false), key=net.park_key_raw(), busy=rc(0), queue=rc([]))
+        kept.push(fresh)
+        self.spots.set(kept)
+        return fresh
+
+impl Spot:
+    ## @internal
+    fn release(self):
+        self.busy.set(self.busy.get() - 1)
+        self.call_next()
+
+    ## @internal
+    fn call_next(self):
+        let next = rc(0)
+        self.queue.update(fn(all: inout list[int]):
+            if not all.is_empty():
+                next.set(all.remove(0))
+        )
+        net.unpark_raw(next.get())
+
+    ## @internal
+    fn keep(self, io: ws.Wire):
+        self.idle.update(fn(all: inout list[Idle]): all.push(Idle(io=io, since=time.now_ms())))
+        self.sweep()
+
+    ## @internal
+    fn sweep(self):
+        let now = time.now_ms()
+        var kept: list[Idle] = []
+        for one in self.idle.get():
+            if now - one.since < IDLE_MS:
+                kept.push(one)
+            else:
+                one.io.close()
+        while kept.len() > MAX_IDLE:
+            kept.remove(0).io.close()
+        self.idle.set(kept)
+
+    ## @internal
+    fn shared(self) -> Option[Link]:
+        for link in self.links.get():
+            if link.has_room():
+                return Some(link)
+        return None
+
+    ## @internal
+    fn forget_dead(self):
+        var kept: list[Link] = []
+        for other in self.links.get():
+            if not other.dead.get():
+                kept.push(other)
+        self.links.set(kept)
+
+impl Link:
+    ## @internal
+    fn has_room(self) -> bool:
+        let out = rc(false)
+        self.conn.update(fn(c: inout h2.Conn): out.set(h2.has_room(c)))
+        return out.get() and not self.dead.get()
+
+    ## @internal
+    fn stop(self):
+        self.dead.set(true)
+        self.io.close()
+        self.settle([])
+
+    ## @internal
+    fn kick(self):
+        if self.writing.get() or self.dead.get():
+            return
+        self.writing.set(true)
+        let running = self.start_pushing()
+
+    ## @internal
+    fn start_pushing(self) -> task.Task[()]:
+        return push_frames(self)
+
+    ## Trao kết quả cho các request đang đợi; stream đã đóng mà không có kết quả thì request đó hỏng.
+    ## @internal
+    fn settle(self, events: list[h2.Event]):
+        if self.calls.get().is_empty():
+            return
+        for e in events:
+            match e:
+                Answer(id, status, headers, body) => self.finish(id, Outcome.Got(http.Response(status=status, headers=headers, body=body, stream=None)))
+                TooLarge(id) => self.finish(id, Outcome.Big)
+                Unprocessed(id) => self.finish(id, Outcome.Unprocessed)
+                _ => pass
+        let open: Rc[list[int]] = rc([])
+        if not self.dead.get():
+            self.conn.update(fn(c: inout h2.Conn): open.set(h2.open_ids(c)))
+        let alive = open.get()
+        for call in self.calls.get():
+            if not alive.contains(call.id):
+                self.finish(call.id, Outcome.Broken)
+
+    ## @internal
+    fn finish(self, id: int, outcome: owned Outcome):
+        var kept: list[Call] = []
+        for call in self.calls.get():
+            if call.id != id:
+                kept.push(call)
+                continue
+            call.out.set(Some(outcome))
+            net.unpark_raw(call.key)
+        self.calls.set(kept)
+
+## @internal
+async fn push_frames(l: Link):
+    while not l.dead.get():
+        await task.sleep_ms(0)
+        let ready: Rc[list[u8]] = rc([])
+        l.conn.update(fn(c: inout h2.Conn): ready.set(h2.take(c, time.now_ms())))
+        let data = ready.replace([])
+        if data.is_empty():
+            break
+        match await l.io.write(data, IDLE_MS):
+            Ok(_) => pass
+            Err(_) => l.stop()
+    l.writing.set(false)
+
+## Đọc mọi thứ server gửi trên một kết nối HTTP/2 cho tới khi nó hỏng, server xin dừng, hay rảnh quá lâu.
+## @internal
+async fn pull_frames(l: Link, spot: Spot):
+    while not l.dead.get():
+        match await l.io.read(65536, IDLE_MS):
+            Err(e) =>
+                match e:
+                    net.Error.TimedOut =>
+                        if l.calls.get().is_empty():
+                            break
+                    _ => break
+            Ok(data) =>
+                if data.is_empty():
+                    break
+                let ready: Rc[list[h2.Event]] = rc([])
+                let ending = rc(false)
+                l.conn.update(fn(c: inout h2.Conn):
+                    ready.set(h2.feed(c, data, 0))
+                    ending.set(c.failed or c.leaving)
+                )
+                l.settle(ready.replace([]))
+                l.kick()
+                if ending.get() and l.calls.get().is_empty():
+                    break
+    while l.writing.get() and not l.dead.get():
+        await task.sleep_ms(1)
+    l.stop()
+    spot.forget_dead()
+
+## @internal
+fn pass_on(via: Option[Client], r: Request, u: Url, at: int) -> task.Task[Result[http.Response, Error]]:
+    match via:
+        None => return exchange(r, u, at)
+        Some(c) => return carry(c, r, u, at)
+
+## @internal
+fn frame_fields(r: Request, u: Url) -> list[(str, str)]:
+    var out = [(":method", r.method), (":scheme", "https"), (":authority", u.authority), (":path", u.target)]
+    for (k, v) in r.headers:
+        let low = k.to_lower()
+        match low:
+            "keep-alive" | "proxy-connection" | "upgrade" | "te" => pass
+            _ => out.push((low, v.trim()))
+    if wants_gzip(r):
+        out.push(("accept-encoding", "gzip"))
+    if r.body.len() > 0 or r.method == "POST" or r.method == "PUT" or r.method == "PATCH":
+        out.push(("content-length", f"{r.body.len()}"))
+    return out
+
+## Đường đi của một request: chung kết nối HTTP/2, hoặc một mình một kết nối HTTP/1.1; `reused` khi kết nối đã có từ trước.
+## @internal
+enum Path:
+    Shared(Link, bool)
+    Alone(ws.Wire, bool)
+
+## @internal
+async fn pick(c: Client, spot: Spot, u: Url, r: Request, max_age: int, at: int) -> Result[Path, Error]:
+    while not c.closed.get():
+        match spot.shared():
+            Some(link) => return Ok(Path.Shared(link, true))
+            None => pass
+        if spot.opening.get() and not spot.plain.get():
+            if await net.park_raw(spot.key, at) != 0:
+                return Err(Net(net.Error.TimedOut))
+            continue
+        if spot.busy.get() >= math.max(c.max_connections, 1):
+            let turn = net.park_key_raw()
+            spot.queue.update(fn(all: inout list[int]): all.push(turn))
+            if await net.park_raw(turn, at) != 0:
+                spot.queue.set(spot.queue.get().filter(fn(k): k != turn))
+                return Err(Net(net.Error.TimedOut))
+            continue
+        spot.busy.set(spot.busy.get() + 1)
+        if max_age > 0:
+            let here = spot
+            match await take_idle(here, max_age):
+                Some(io) => return Ok(Path.Alone(io, true))
+                None => pass
+            if spot.opening.get() and not spot.plain.get():
+                spot.release()
+                continue
+        spot.opening.set(true)
+        let made = await open(u, r.ca_pem, r.identity, 1, at)
+        spot.opening.set(false)
+        let own = c
+        let here = spot
+        let done = await connected(own, here, made)
+        net.unpark_raw(spot.key)
+        match done:
+            Ok(Alone(_, _)) => pass
+            _ => spot.release()
+        return done
+    return Err(Net(net.Error.Closed))
+
+## @internal
+async fn connected(c: Client, spot: Spot, made: Result[ws.Wire, Error]) -> Result[Path, Error]:
+    let io = made?
+    if c.closed.get():
+        io.close()
+        return Err(Net(net.Error.Closed))
+    if not speaks_http2(io):
+        spot.plain.set(true)
+        return Ok(Path.Alone(io, false))
+    let link = Link(io=io, conn=rc(h2.open_client(65536)), calls=rc([]), writing=rc(false), dead=rc(false))
+    spot.links.update(fn(all: inout list[Link]): all.push(link))
+    let reading = link
+    let running = pull_frames(reading, spot)
+    return Ok(Path.Shared(link, false))
+
+## Gửi `r` trên một kết nối dùng lại, hoặc kết nối mới khi không có kết nối nào dùng được.
+## @internal
+async fn carry(c: Client, r: Request, u: Url, at: int) -> Result[http.Response, Error]:
+    let head = write_head(r, u, "keep-alive")?
+    let repeats = ["GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"].contains(r.method)
+    var max_age = IDLE_MS if repeats else FRESH_MS
+    for attempt in range(2):
+        let own = c
+        let spot = c.spot(r, u)
+        let place = spot
+        let to = u
+        let asked = Request(method=r.method, url="", headers=[], body=[], timeout_ms=0, max_body=0, max_redirects=0, ca_pem=r.ca_pem, identity=r.identity)
+        match (await pick(own, spot, to, asked, max_age, at))?:
+            Shared(link, reused) =>
+                match await call(link, frame_fields(r, u), r.body, r.max_body, r.method == "HEAD", at):
+                    Err(e) => return Err(e)
+                    Ok(Got(res)) => return Ok(res)
+                    Ok(Big) => return Err(TooLarge)
+                    Ok(Unprocessed) => pass
+                    Ok(Broken) =>
+                        if not reused or not repeats:
+                            return Err(Net(net.Error.Closed))
+            Alone(io, reused) =>
+                var bytes = bin.from_text(head)
+                bytes.extend(r.body)
+                let same = io
+                let sent = await io.write(bytes, left(at))
+                match await receive(same, r.method, r.max_body, at):
+                    Ok((res, lasts)) =>
+                        if lasts and sent.is_ok() and not c.closed.get():
+                            place.keep(io)
+                        else:
+                            io.close()
+                        place.release()
+                        return Ok(res)
+                    Err(e) =>
+                        io.close()
+                        place.release()
+                        if not is_lost(e) or not reused or not repeats:
+                            return Err(e)
+        max_age = 0
+    return Err(Net(net.Error.Closed))
+
+## @internal
+fn is_lost(e: Error) -> bool:
+    match e:
+        Net(TimedOut) => return false
+        Net(_) => return true
+        _ => return false
+
+## @internal
+fn speaks_http2(io: ws.Wire) -> bool:
+    match io:
+        Tcp(_) => return false
+        Tls(s) => return s.is_http2()
+
+## Kết nối rảnh mới nhất còn sống. Server đã đóng nó, hay gửi dữ liệu không ai hỏi, thì bỏ.
+## @internal
+async fn take_idle(spot: Spot, max_age: int) -> Option[ws.Wire]:
+    while not spot.idle.get().is_empty():
+        let last: Rc[Option[Idle]] = rc(None)
+        spot.idle.update(fn(all: inout list[Idle]): last.set(all.pop()))
+        match last.get():
+            None => return None
+            Some(one) =>
+                if time.now_ms() - one.since < max_age and await is_quiet(one.io):
+                    return Some(one.io)
+                one.io.close()
+    return None
+
+## @internal
+async fn is_quiet(io: ws.Wire) -> bool:
+    match await io.read(1, 0):
+        Err(TimedOut) => return true
+        _ => return false
+
+## @internal
+async fn call(l: Link, fields: list[(str, str)], body: list[u8], max_body: int, mute: bool, at: int) -> Result[Outcome, Error]:
+    let key = net.park_key_raw()
+    let out: Rc[Option[Outcome]] = rc(None)
+    let id = rc(0)
+    l.conn.update(fn(c: inout h2.Conn): id.set(h2.request(c, fields, body, max_body, mute)))
+    l.calls.update(fn(all: inout list[Call]): all.push(Call(id=id.get(), key=key, out=out)))
+    l.kick()
+    while out.get().is_none():
+        if await net.park_raw(key, at) != 0 and out.get().is_none():
+            l.conn.update(fn(c: inout h2.Conn): h2.reset(c, id.get(), h2.CANCEL))
+            l.finish(id.get(), Outcome.Broken)
+            l.kick()
+            return Err(Net(net.Error.TimedOut))
+    match out.replace(None):
+        Some(got) => return Ok(got)
+        None => return Ok(Outcome.Broken)
 
 ## Mở WebSocket tới `r.url` (`ws://` hay `wss://`), chạy `run` với kết nối đó rồi đóng êm. Lỗi trước khi mở xong là `Err`, sau đó thì
 ## `recv` trả `None`. `r` cho header, thời hạn bắt tay và CA; không theo chuyển hướng.
@@ -448,7 +888,7 @@ async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task
     let u = parse_url(asked.url)?
     let bytes = write_request(asked, u, "Upgrade")?
     let ca = asked.ca_pem
-    let io = (await open(u, ca, asked.identity, at))?
+    let io = (await open(u, ca, asked.identity, 0, at))?
     match await start_shake(io, bytes, key, opt, at):
         Err(e) =>
             io.close()
@@ -470,6 +910,6 @@ async fn shake(io: ws.Wire, bytes: list[u8], key: str, opt: ws.Options, at: int)
     match await io.write(bytes, left(at)):
         Err(e) => return Err(Net(e))
         Ok(_) => pass
-    let (res, early) = (await read_head(io, at))?
+    let (res, early, _) = (await read_head(io, at))?
     let agreed = accepted(res, key, opt)?
     return Ok((agreed, early))

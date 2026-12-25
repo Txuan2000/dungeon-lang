@@ -61,6 +61,111 @@ fn a_debugger_sees_dungeon_lines_and_variables() {
     }
 }
 
+const OPTIMIZED_SRC: &str = "struct Shape:
+    width: int
+    names: list[str]
+
+enum Move:
+    Stop
+    Walk(int)
+
+fn steps(shape: Shape, depth: int, last: Move) -> int:
+    if depth == 0:
+        return shape.width
+    let next = Move.Walk(depth - 1)
+    match next:
+        Stop =>
+            return 0
+        Walk(rest) =>
+            let below = steps(shape, rest, next)
+            return below + depth
+
+fn main():
+    let shape = Shape(width=3, names=[\"a\", \"b\"])
+    print(steps(shape, 4, Move.Stop))
+    let double = fn(x: int) -> int: x * 2
+    print(double(shape.names.len()))
+";
+
+fn build_and_run(dir: &Path, exe: &Path, flags: &[&str]) -> String {
+    let build = Command::new(env!("CARGO_BIN_EXE_dg"))
+        .current_dir(dir)
+        .args(["build", "steps.dg", "-o"])
+        .arg(exe)
+        .args(flags)
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&build.stderr);
+    assert!(build.status.success(), "{flags:?}: {errors}");
+    assert!(!errors.contains("ghi chú"), "{flags:?}: {errors}");
+    let ran = Command::new(exe).output().unwrap();
+    assert!(ran.status.success(), "{flags:?}");
+    String::from_utf8(ran.stdout).unwrap()
+}
+
+fn llvm_tool(name: &str) -> Option<Command> {
+    [
+        name.to_string(),
+        format!("C:/Program Files/LLVM/bin/{name}.exe"),
+    ]
+    .into_iter()
+    .find(|path| Command::new(path).arg("--version").output().is_ok())
+    .map(Command::new)
+}
+
+#[test]
+fn an_optimized_program_keeps_lines_names_and_types() {
+    if !cfg!(all(windows, target_arch = "x86_64")) || !zig_installed() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_llvm");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("steps.dg"), OPTIMIZED_SRC).unwrap();
+    let exe = |name: &str| dir.join(format!("{name}.exe"));
+    let plain = exe("plain");
+    let expected = build_and_run(&dir, &plain, &["--release"]);
+    assert_eq!(expected.replace('\r', ""), "13\n4\n");
+    assert!(!plain.with_extension("pdb").exists());
+
+    let through_c = exe("through_c");
+    let flags = ["-g", "--release", "--backend", "c"];
+    assert_eq!(build_and_run(&dir, &through_c, &flags), expected);
+    assert!(contains(&through_c.with_extension("pdb"), "_below"));
+
+    let debuggable = exe("debuggable");
+    let flags = ["-g", "--release", "--backend", "llvm"];
+    assert_eq!(build_and_run(&dir, &debuggable, &flags), expected);
+    let symbols = debuggable.with_extension("pdb");
+    for name in [
+        "steps.dg",
+        "below",
+        "Shape",
+        "width",
+        "names",
+        "Walk_0",
+        "list[str]",
+    ] {
+        assert!(contains(&symbols, name), "{name}");
+    }
+    assert!(!contains(&symbols, "$t\0"));
+
+    let Some(mut pdbutil) = llvm_tool("llvm-pdbutil") else {
+        return;
+    };
+    let dump = pdbutil.args(["dump", "-l"]).arg(&symbols).output().unwrap();
+    let said = String::from_utf8_lossy(&dump.stdout);
+    let (_, tables) = said.split_once("steps.dg (").expect("line table");
+    let table: Vec<&str> = tables
+        .lines()
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' '))
+        .collect();
+    let table = table.join("\n");
+    for line in [11, 12, 17, 18, 21, 23] {
+        assert!(table.contains(&format!(" {line} 0000")), "{line}: {table}");
+    }
+}
+
 #[test]
 fn debug_information_is_only_for_native_programs() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_js");

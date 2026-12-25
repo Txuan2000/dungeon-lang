@@ -17,17 +17,17 @@ Chạy: `bash tests/run_all.sh target/debug/dg tests/ffi`, `... c3_`, `cargo tes
 | Mảng cố định trong struct, union, hàm varargs | `tests/ffi/03_c_more` |
 | Handle mờ: `new` / dùng / `free` | `04_cases` (`handle`) |
 | Callback hàm thường; callback có `qsort` | `tests/run/55_c_qsort_callback`, `04_cases` (`callbacks`) |
-| Con trỏ hàm C làm giá trị `cfn(..)`: field struct, kết quả hàm, null, dựng từ tên hàm, gán lại field, đưa cho callback, gọi trong `unsafe:`; chạy giống nhau trên C, Cranelift, LLVM release | `04_cases` (`function_pointers`), `tests/run/97_cfn_values`, `dg-cbind::function_pointer_fields_and_results`, `dg-parse::cfn_types` |
-| `cfn`: gọi ngoài `unsafe:`, gán lambda, sai chữ ký đều bị từ chối | `tests/fail/c3_cfn_*` |
+| Con trỏ hàm C làm giá trị `cfn(..)`: field struct, kết quả hàm, `null_cfn()`, so sánh `==`, dựng từ tên hàm, gán lại field, đưa cho callback, gọi trong `unsafe:`; chạy giống nhau trên C, Cranelift, LLVM release | `04_cases` (`function_pointers`), `tests/run/97_cfn_values`, `a73_cfn_compare`, `dg-cbind::function_pointer_fields_and_results`, `dg-parse::cfn_types` |
+| `cfn`: gọi ngoài `unsafe:`, gán lambda, sai chữ ký, `<`, `null_cfn()` sai kiểu hoặc không rõ kiểu đều bị từ chối | `tests/fail/c3_cfn_*`, `c3_null_cfn_*` |
 | Hằng macro: số nguyên, âm, thực, chuỗi, ký tự | `04_cases` (`constants`) |
-| Macro là biểu thức số nguyên (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, ngoặc, ép kiểu, macro khác), cả biểu thức cùng một kiểu số nguyên; ngoài phạm vi kiểu, trộn kiểu hoặc ép sang kiểu không phải số nguyên thì bỏ qua, không panic | `dg-cbind::macro_expressions`, `small_snapshot`, `04_cases` |
+| Macro là biểu thức hằng (`\|`, `&`, `^`, `~`, `<<`, `>>`, `+ - * / %`, so sánh, `&&`, `\|\|`, `!`, `?:`, ngoặc, ép kiểu, macro khác) trên số nguyên và số thực, kiểu kết quả theo luật chuyển kiểu của C; tràn, ép làm đổi giá trị, chia cho 0 thì bỏ qua, không panic | `dg-cbind::macro_expressions`, `macros_with_floats_comparisons_and_choices`, `small_snapshot`, `04_cases` |
 | Hàm `static inline` trong header (gọi vào bản inline của header) | `small_snapshot`, `04_cases` (`dep_settings`) |
 | Enum `typedef` và có thẻ, giá trị tường minh (hằng là `i32`, tham số là `u32`: dùng `.to_u32()`) | `04_cases` (`enums`) |
 | Header của project (không qua `[c-deps]`) | `tests/fail/34_union_read_outside_unsafe` (cextra.h), `crates/dg/tests/lsp_c.rs` |
 | Header thiếu: lỗi nói rõ tên header | `c_deps_cases::a_missing_header_is_an_error` |
 
 **Chưa nhập được từ header (giới hạn đã biết, kiểm bằng thử):**
-- macro là biểu thức thực (float) hoặc dùng toán tử so sánh/logic/điều kiện `?:`.
+- macro có giá trị mà C làm tròn vòng (tràn số không dấu, số âm trộn với số không dấu, dịch phải số âm): bỏ qua, không đoán.
 
 ## F7 — `[c-deps]`
 

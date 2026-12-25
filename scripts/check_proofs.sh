@@ -11,7 +11,10 @@ zig="$(ls "$HOME"/.dg/toolchain/zig-*/zig "$HOME"/.dg/toolchain/zig-*/zig.exe 2>
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-"$dg" emit-c "$root/tests/proofs/containers.dg" > "$work/program.c" || exit 1
+for program in containers shared tasks; do
+    "$dg" emit-c "$root/tests/proofs/$program.dg" > "$work/program-$program.c" || exit 1
+done
+program_of() { case "$1" in shared) echo program-shared ;; tasks | net) echo program-tasks ;; *) echo program-containers ;; esac }
 
 flags=(--arch x86_64 --os linux --drop-unused-functions --sat-solver cadical --slice-formula
     --bounds-check --pointer-check --pointer-overflow-check --pointer-primitive-check
@@ -23,7 +26,9 @@ native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1
 prove() {
     local file=$1 name=$2 start=$SECONDS log="$work/$1-$2.log" unwind=12
     [[ "$name" =~ _u([0-9]+)$ ]] && unwind="${BASH_REMATCH[1]}"
-    timeout "${PROOF_TIMEOUT:-600}" "$cbmc" "$(native "$work/$file.i")" --function "$name" --unwind "$unwind" "${flags[@]}" > "$log" 2>&1
+    local memory=()
+    case "$file" in *-shared | *-tasks | *-net) memory=(--no-malloc-may-fail) ;; esac
+    timeout "${PROOF_TIMEOUT:-600}" "$cbmc" "$(native "$work/$file.i")" --function "$name" --unwind "$unwind" "${flags[@]}" "${memory[@]}" > "$log" 2>&1
     local code=$?
     if [ "$code" = 0 ]; then
         echo "PROVED $name ($((SECONDS - start))s)"
@@ -38,16 +43,17 @@ compile() {
     local program=$1 file=$2
     "$zig" cc -E -P -target x86_64-linux-musl -std=c11 -DPROGRAM="\"$program.c\"" -I "$(native "$work")" \
         "$(native "$root/tests/proofs/$file.c")" -o "$(native "$work/$program-$file.i")" || exit 1
-    sed -i -E 's/^(static _Noreturn [^{]*)\bdg_panic_(at|cstr_at|index|boundary)\(([^)]*\) \{)/\1printing_panic_\2(\3/
+    sed -i -E 's/^(static _Noreturn [^{]*)\bdg_panic_(at|cstr_at|cstr|index|boundary)\(([^)]*\) \{)/\1printing_panic_\2(\3/
         0,/^static inline uint64_t dg_hash_int\(uint64_t x\) \{$/s//static inline uint64_t real_hash_int(uint64_t x) {/' "$work/$program-$file.i"
 }
 
 must_fail() {
-    local name=$1 edit=$2 number=$3 file
-    sed -E "$edit" "$work/program.c" > "$work/broken$number.c"
+    local name=$1 edit=$2 number=$3 file program
     file="$(basename "$(grep -lE "\b$name\(void\)" "$root"/tests/proofs/*.c)" .c)"
+    program="$(program_of "$file")"
+    sed -E "$edit" "$work/$program.c" > "$work/broken$number.c"
     compile "broken$number" "$file"
-    if cmp -s "$work/program-$file.i" "$work/broken$number-$file.i"; then
+    if cmp -s "$work/$program-$file.i" "$work/broken$number-$file.i"; then
         echo "FAIL   $name: the edit in broken.txt no longer changes the runtime"
         return 1
     fi
@@ -66,10 +72,11 @@ throttle() {
 jobs_max="${PROOF_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 for source in "$root"/tests/proofs/*.c; do
     file="$(basename "$source" .c)"
-    compile program "$file"
-    for name in $(grep -oE '\bproof_[a-z0-9_]+\(void\) *\{' "$work/program-$file.i" | sed 's/(.*//' | sort -u); do
+    program="$(program_of "$file")"
+    compile "$program" "$file"
+    for name in $(grep -oE '\bproof_[a-z0-9_]+\(void\) *\{' "$work/$program-$file.i" | sed 's/(.*//' | sort -u); do
         [[ "$name" == *"$filter"* ]] || continue
-        prove "program-$file" "$name" &
+        prove "$program-$file" "$name" &
         throttle "$jobs_max"
     done
 done
