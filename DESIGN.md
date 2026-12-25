@@ -1051,7 +1051,7 @@ Header lấy từ `include` của crate nếu có sẵn `shapes.h`, không thì 
 - **S11:** cargo chạy `build.rs` và macro của crate với toàn quyền của người dùng, không có sandbox như script build của `dg`. Vì vậy phải cho phép rõ bằng
   `run = ["cargo"]` ở project gốc; thiếu thì dừng trước khi chạy cargo. Editor không chạy cargo (S15), chỉ đọc header đã sinh ở lần build trước.
 - **S10:** `--locked`, nên crate phải có `Cargo.lock` (cargo tự kiểm hash trong đó).
-- Cần cargo trên máy và `rustup target add <triple>`; Windows dùng `x86_64-pc-windows-gnu`, Linux dùng musl (hoặc gnu khi chọn target `-gnu`). Chưa có cho `wasm32` và windows-arm64.
+- Cần cargo trên máy và `rustup target add <triple>`; Windows x64 dùng `x86_64-pc-windows-gnu`, Windows arm64 dùng `aarch64-pc-windows-gnullvm`, wasm32 dùng `wasm32-wasip1`, Linux dùng musl (hoặc gnu khi chọn target `-gnu`).
 
 ### Gọi Python (F13, S9)
 

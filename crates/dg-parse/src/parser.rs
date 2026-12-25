@@ -16,7 +16,11 @@ pub struct Parser<'a> {
     pub next_id: NodeId,
     pub diags: Vec<Diag>,
     brace_reported: bool,
+    depth: usize,
+    height: usize,
 }
+
+pub const MAX_NESTING: usize = 500;
 
 const ITEM_HELP: &str = "ở cấp ngoài cùng chỉ có `fn`, `struct`, `enum`, `trait`, `impl`, `import`, `when`; câu lệnh phải nằm trong hàm, ví dụ `fn main():`";
 
@@ -46,7 +50,44 @@ impl<'a> Parser<'a> {
             next_id,
             diags: vec![],
             brace_reported: false,
+            depth: 0,
+            height: 0,
         }
+    }
+
+    fn inside(&self, toks: Vec<Token>, next_id: NodeId) -> Self {
+        Parser {
+            depth: self.depth,
+            ..Parser::new(self.src, self.file, toks, next_id)
+        }
+    }
+
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> P<T>) -> P<T> {
+        self.check_nesting()?;
+        let beside = std::mem::take(&mut self.height);
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        self.height = beside.max(self.height + 1);
+        r
+    }
+
+    fn taller(&mut self) -> P<()> {
+        self.height += 1;
+        self.check_nesting()
+    }
+
+    fn check_nesting(&mut self) -> P<()> {
+        if self.depth + self.height < MAX_NESTING {
+            return Ok(());
+        }
+        let span = self.cur_span();
+        self.pos = self.toks.len() - 1;
+        Err(self.err(
+            span,
+            format!("code lồng nhau hoặc nối tiếp quá {MAX_NESTING} tầng"),
+            "tách bớt ra biến hoặc hàm riêng",
+        ))
     }
 
     // ------------------------------------------------------------ token helpers
@@ -596,6 +637,9 @@ impl<'a> Parser<'a> {
     }
 
     fn ty(&mut self) -> P<TypeExpr> {
+        self.nested(|p| p.ty_inner())
+    }
+    fn ty_inner(&mut self) -> P<TypeExpr> {
         let lo = self.lo();
         if let Tok::Int(v) = *self.tok() {
             self.bump();
@@ -814,6 +858,9 @@ impl<'a> Parser<'a> {
     }
 
     fn stmt(&mut self) -> P<Stmt> {
+        self.nested(|p| p.stmt_inner())
+    }
+    fn stmt_inner(&mut self) -> P<Stmt> {
         let lo = self.lo();
         let span = self.cur_span();
         let next = self.nth(1).clone();
@@ -1035,6 +1082,7 @@ impl<'a> Parser<'a> {
             } else {
                 break;
             }
+            self.taller()?;
             let cond = self.expr()?;
             self.expect(":")?;
             branches.push((cond, self.block()?));
@@ -1090,6 +1138,9 @@ impl<'a> Parser<'a> {
     }
 
     fn pat_one(&mut self) -> P<Pat> {
+        self.nested(|p| p.pat_inner())
+    }
+    fn pat_inner(&mut self) -> P<Pat> {
         let lo = self.lo();
         let kind = match self.tok().clone() {
             Tok::Ident(s) if s == "_" => {
@@ -1183,6 +1234,9 @@ impl<'a> Parser<'a> {
     }
 
     pub fn expr(&mut self) -> P<Expr> {
+        self.nested(|p| p.expr_inner())
+    }
+    fn expr_inner(&mut self) -> P<Expr> {
         let t = self.or_expr()?;
         if self.eat("if") {
             let cond = self.or_expr()?;
@@ -1204,6 +1258,7 @@ impl<'a> Parser<'a> {
     fn or_expr(&mut self) -> P<Expr> {
         let mut l = self.and_expr()?;
         while self.eat("or") {
+            self.taller()?;
             let r = self.and_expr()?;
             l = self.bin(BinOp::Or, l, r);
         }
@@ -1212,6 +1267,7 @@ impl<'a> Parser<'a> {
     fn and_expr(&mut self) -> P<Expr> {
         let mut l = self.not_expr()?;
         while self.eat("and") {
+            self.taller()?;
             let r = self.not_expr()?;
             l = self.bin(BinOp::And, l, r);
         }
@@ -1220,7 +1276,7 @@ impl<'a> Parser<'a> {
     fn not_expr(&mut self) -> P<Expr> {
         let lo = self.lo();
         if self.eat("not") {
-            let e = self.not_expr()?;
+            let e = self.nested(|p| p.not_expr())?;
             return Ok(self.mk(ExprKind::Unary(UnOp::Not, Box::new(e)), lo));
         }
         let l = self.binary(0)?;
@@ -1267,6 +1323,7 @@ impl<'a> Parser<'a> {
         let mut l = self.binary(level + 1)?;
         while let Some(&(_, op)) = LEVELS[level].iter().find(|(s, _)| self.is(s)) {
             self.bump();
+            self.taller()?;
             let r = self.binary(level + 1)?;
             l = self.bin(op, l, r);
         }
@@ -1275,25 +1332,26 @@ impl<'a> Parser<'a> {
     fn unary(&mut self) -> P<Expr> {
         let lo = self.lo();
         if self.eat("-") {
-            let e = self.unary()?;
+            let e = self.nested(|p| p.unary())?;
             return Ok(self.mk(ExprKind::Unary(UnOp::Neg, Box::new(e)), lo));
         }
         if self.is("!") {
             let span = self.cur_span();
             self.err(span, "Dungeon không dùng `!` để phủ định", "dùng `not`");
             self.bump();
-            let e = self.unary()?;
+            let e = self.nested(|p| p.unary())?;
             return Ok(self.mk(ExprKind::Unary(UnOp::Not, Box::new(e)), lo));
         }
         if self.is("&") {
             self.no_ampersand()?;
-            return self.unary();
+            return self.nested(|p| p.unary());
         }
         if self.eat("await") {
             // `await f()?` is `(await f())?`: the `?` applies to the awaited value
             let e = self.postfix_ex(false)?;
             let mut a = self.mk(ExprKind::Await(Box::new(e)), lo);
             while self.eat("?") {
+                self.taller()?;
                 a = self.mk(ExprKind::Try(Box::new(a)), lo);
             }
             return Ok(a);
@@ -1307,6 +1365,9 @@ impl<'a> Parser<'a> {
         let lo = self.lo();
         let mut e = self.primary()?;
         loop {
+            if ["(", "[", ".", "?"].iter().any(|s| self.is(s)) {
+                self.taller()?;
+            }
             if self.eat(".") {
                 let name = match self.tok().clone() {
                     Tok::Int(v) => {
@@ -1498,7 +1559,7 @@ impl<'a> Parser<'a> {
                     }
                     let (toks, diags) = lex(self.file, self.src, a, b, true);
                     self.diags.extend(diags);
-                    let mut sub = Parser::new(self.src, self.file, toks, self.next_id);
+                    let mut sub = self.inside(toks, self.next_id);
                     if let Ok(expr) = sub.expr() {
                         if !matches!(sub.tok(), Tok::Eof) {
                             let what = if spec.is_some() {
@@ -1518,7 +1579,7 @@ impl<'a> Parser<'a> {
                                 at = nb + 1;
                                 let (toks, diags) = lex(self.file, self.src, na, nb, true);
                                 self.diags.extend(diags);
-                                let mut ns = Parser::new(self.src, self.file, toks, sub.next_id);
+                                let mut ns = self.inside(toks, sub.next_id);
                                 if let Ok(x) = ns.expr() {
                                     if !matches!(ns.tok(), Tok::Eof) {
                                         ns.unexpected("`}`");
@@ -1545,6 +1606,7 @@ impl<'a> Parser<'a> {
                             None => FPart::Expr(expr),
                         });
                     }
+                    self.height = self.height.max(sub.height);
                     self.next_id = sub.next_id;
                     self.diags.append(&mut sub.diags);
                 }

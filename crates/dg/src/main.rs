@@ -505,7 +505,21 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(1)
 }
 
+const COMPILER_STACK: usize = 256 << 20;
+
 fn main() -> ExitCode {
+    let worker = std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(COMPILER_STACK)
+        .spawn(run_command);
+    match worker.map(|w| w.join()) {
+        Ok(Ok(code)) => code,
+        Ok(Err(panic)) => std::panic::resume_unwind(panic),
+        Err(e) => fail(format!("không tạo được luồng biên dịch: {e}")),
+    }
+}
+
+fn run_command() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
         println!("{USAGE}");

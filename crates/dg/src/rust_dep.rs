@@ -5,8 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const TRIPLES: [(&str, &str); 8] = [
+const TRIPLES: [(&str, &str); 10] = [
     ("windows-x64", "x86_64-pc-windows-gnu"),
+    ("windows-arm64", "aarch64-pc-windows-gnullvm"),
+    ("wasm32", "wasm32-wasip1"),
     ("linux-x64", "x86_64-unknown-linux-musl"),
     ("linux-arm64", "aarch64-unknown-linux-musl"),
     ("linux-riscv64", "riscv64gc-unknown-linux-musl"),
@@ -149,4 +151,18 @@ fn output(mut cmd: Command, dep: &CDep, tool: &str, hint: &str) -> Result<String
         dep.name,
         why.trim_end()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_target_with_c_can_build_a_rust_crate() {
+        let known = |name| super::TRIPLES.iter().any(|(t, _)| *t == name);
+        let missing: Vec<_> = crate::TARGETS
+            .iter()
+            .map(|t| t.name)
+            .filter(|name| !known(*name))
+            .collect();
+        assert_eq!(missing, ["js"]);
+    }
 }

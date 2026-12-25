@@ -19,6 +19,21 @@ const FILES: [(&str, &str); 4] = [
     ),
 ];
 
+const WASM_FILES: [(&str, &str); 3] = [
+    (
+        "shapes/shapes.h",
+        "typedef struct { double x, y; } Point;\nPoint shapes_mid(Point a, Point b);\nint shapes_distinct(int upto);\nlong long shapes_total(int upto);\n",
+    ),
+    (
+        "shapes/src/lib.rs",
+        "#[repr(C)]\npub struct Point { pub x: f64, pub y: f64 }\n#[no_mangle]\npub extern \"C\" fn shapes_mid(a: Point, b: Point) -> Point { Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 } }\n#[no_mangle]\npub extern \"C\" fn shapes_distinct(upto: i32) -> i32 { (0..upto).map(|v| v % 3).collect::<std::collections::HashSet<_>>().len() as i32 }\n#[no_mangle]\npub extern \"C\" fn shapes_total(upto: i32) -> i64 { (1..=upto as i64).collect::<Vec<_>>().iter().sum() }\n",
+    ),
+    (
+        "src/main.dg",
+        "import rust \"shapes\" as rs\n\n@safe\nfn main():\n    unsafe:\n        let mid = rs.shapes_mid(rs.Point(x=0.0, y=2.0), rs.Point(x=4.0, y=4.0))\n        print(mid.x, mid.y)\n        print(rs.shapes_distinct(10), rs.shapes_total(3))\n",
+    ),
+];
+
 fn project(name: &str, manifest_tail: &str) -> common::TmpDir {
     let d = common::TmpDir::new(&std::env::temp_dir(), "rustdep_", name);
     for (path, text) in FILES {
@@ -70,6 +85,34 @@ fn a_crate_with_its_own_header() {
 fn cbindgen_writes_the_header() {
     let tail = "[permissions.shapes]\nrun = [\"cargo\", \"cbindgen\"]\n";
     runs_everywhere(&project("cbindgen", tail));
+}
+
+#[test]
+fn a_crate_runs_on_wasm32() {
+    let tail = "include = [\".\"]\n[permissions.shapes]\nrun = [\"cargo\"]\n";
+    let d = project("wasm", tail);
+    for (path, text) in WASM_FILES {
+        std::fs::write(d.join(path), text).unwrap();
+    }
+    let o = dg(&d, &["build", "--target", "wasm32", "-o", "app.wasm"]);
+    let err = text(&o.stderr);
+    if err.contains("rustup target add") && std::env::var("DG_TEST_RUST").is_err() {
+        eprintln!("SKIPPED rust_deps: {err}");
+        return;
+    }
+    assert!(o.status.success(), "{err}");
+    let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/wasi.js");
+    let Ok(o) = Command::new("node")
+        .arg("--no-warnings")
+        .arg(host)
+        .arg("app.wasm")
+        .current_dir(&*d)
+        .output()
+    else {
+        eprintln!("SKIPPED rust_deps: node not found");
+        return;
+    };
+    assert_eq!(text(&o.stdout), "2.0 3.0\n3 6\n", "{}", text(&o.stderr));
 }
 
 #[test]

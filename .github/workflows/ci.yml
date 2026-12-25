@@ -126,7 +126,7 @@ jobs:
           done
       - name: Rust crates as C dependencies
         run: |
-          rustup target add x86_64-unknown-linux-musl
+          rustup target add x86_64-unknown-linux-musl wasm32-wasip1
           cargo install cbindgen --version 0.29.4 --locked
           DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps
 

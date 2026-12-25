@@ -44,5 +44,11 @@ jobs:
         run: |
           cargo build -p dg
           (cd examples/raylib_game && ../../target/debug/dg build)
+      - name: Rust targets for `import rust`
+        if: matrix.host.name == 'windows-arm64' && matrix.part.name == 'cargo-test'
+        shell: bash
+        run: |
+          rustup target add aarch64-pc-windows-gnullvm wasm32-wasip1
+          echo DG_TEST_RUST=1 >> "$GITHUB_ENV"
       - shell: bash
         run: ${{ matrix.part.run }}
