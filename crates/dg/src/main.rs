@@ -816,24 +816,19 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     let mut objects = toolchain::build_objects(&deps, target, o.release)?;
     objects.extend(tls_dep::objects(&fe.program, target)?);
     if o.python {
-        let python_by_clif = !o.release && !o.c_only && target.name == "windows-x64";
-        let clif_unit = python_by_clif
-            .then(|| dg_clif::compile(&fe.program, dg_clif::Target::WindowsX64))
-            .transpose();
-        match clif_unit {
-            Ok(Some(unit)) => {
-                let glue = dg_cgen::emit_helper_unit_python(&fe.program, &unit.wraps, &module);
-                objects.push(toolchain::cache_clif_object(&unit.object)?);
-                let glue = count_allocs(o.alloc_check, glue);
-                toolchain::compile_python(&glue, &out, target, false, &env, &objects)?;
-            }
-            not_by_clif => {
-                if let Err(reason) = not_by_clif {
-                    let reason = reason.trim_start_matches("chưa hỗ trợ: ");
-                    eprintln!("ghi chú: backend clif chưa hỗ trợ ({reason}), dùng backend C");
-                }
-                toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
-            }
+        if o.release
+            || o.c_only
+            || !try_clif_python(
+                &fe.program,
+                &module,
+                target,
+                &env,
+                &objects,
+                &out,
+                o.alloc_check,
+            )?
+        {
+            toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
         }
     } else if o.debugger {
         toolchain::compile_c_for_debugger(&c, &out, target, o.release, &env, &objects)?;
@@ -947,6 +942,36 @@ fn try_clif(
             }
             Err(r) => r.trim_start_matches("chưa hỗ trợ: ").to_string(),
         },
+    };
+    eprintln!("ghi chú: backend clif chưa hỗ trợ ({reason}), dùng backend C");
+    Ok(false)
+}
+
+fn try_clif_python(
+    program: &dg_ir::Program,
+    module: &str,
+    target: &Target,
+    env: &CEnv,
+    objects: &[PathBuf],
+    out: &Path,
+    alloc_check: bool,
+) -> Result<bool, String> {
+    if target.name != "windows-x64" {
+        return Ok(false);
+    }
+    let reason = match dg_clif::compile(program, dg_clif::Target::WindowsX64) {
+        Err(reason) => reason.trim_start_matches("chưa hỗ trợ: ").to_string(),
+        Ok(unit) => {
+            let glue = dg_cgen::emit_helper_unit_python(program, &unit.wraps, module);
+            let glue = count_allocs(alloc_check, glue);
+            let mut objects = objects.to_vec();
+            objects.push(toolchain::cache_clif_object(&unit.object)?);
+            match toolchain::compile_python(&glue, out, target, false, env, &objects) {
+                Ok(()) => return Ok(true),
+                Err(_) if !program.c_headers.is_empty() => "layout/biên dịch header C".to_string(),
+                Err(e) => return Err(e),
+            }
+        }
     };
     eprintln!("ghi chú: backend clif chưa hỗ trợ ({reason}), dùng backend C");
     Ok(false)
