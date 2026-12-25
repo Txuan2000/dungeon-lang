@@ -182,7 +182,7 @@ fn an_optimized_linux_program_keeps_lines_names_and_types() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("steps.dg"), OPTIMIZED_SRC).unwrap();
     let exe = dir.join("steps");
-    let target = if cfg!(target_arch = "aarch64") {
+    let target = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         "linux-arm64"
     } else {
         "linux-x64"
