@@ -823,6 +823,19 @@ pub fn compile_python(
     )
 }
 
+pub fn cache_clif_object(bytes: &[u8]) -> Result<PathBuf, String> {
+    let dir = cache_root()?.join("clif");
+    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    let path = dir.join(format!("{}.user.o", &hex(&Sha256::digest(bytes))[..32]));
+    if !path.exists() {
+        let tmp = dir.join(format!("{}.user.tmp", uniq()));
+        fs::write(&tmp, bytes)
+            .and_then(|()| fs::rename(&tmp, &path))
+            .map_err(|e| format!("không ghi được {}: {e}", path.display()))?;
+    }
+    Ok(path)
+}
+
 /// Import library source for `python3.dll`: exactly the symbols the glue uses.
 fn python3_def() -> String {
     let mut d = String::from("LIBRARY python3.dll\nEXPORTS\n");

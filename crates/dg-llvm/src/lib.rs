@@ -13,9 +13,9 @@
 //! SROA turn the scalar ones into registers. No debug backtrace calls (release build).
 #![forbid(unsafe_code)]
 
-use dg_cgen::{Layouts, Wrap, WrapOp};
+use dg_cgen::{consumed_temps, CleanupFrame, Layouts, Wrap, WrapOp, FRAME_SIZE};
 use dg_ir::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 pub struct Compiled {
@@ -127,6 +127,7 @@ struct Cg<'a> {
     wraps: BTreeMap<String, Wrap>,
     stubs: BTreeSet<FuncId>,
     cbs: Vec<bool>,
+    cleanup: HashMap<FuncId, CleanupFrame>,
     /// Attach `!tbaa` tags (off when the program has C unions: they read one memory as several types).
     tbaa: bool,
 }
@@ -253,6 +254,8 @@ struct Fx<'a, 'b> {
     allocas: String,
     n: usize,
     slots: Vec<String>,
+    frame: Option<String>,
+    temps: HashSet<LocalId>,
     ret_ptr: Option<String>,
     loops: Vec<(String, String)>,
     /// The current block already ends in a terminator.
@@ -383,6 +386,52 @@ impl Fx<'_, '_> {
                 None
             }
         }
+    }
+
+    fn enter_cleanup_frame(&mut self, slots: &[LocalId]) {
+        let pairs = self.tmp(16 * slots.len() as u32 + 8, 8);
+        for (n, &l) in slots.iter().enumerate() {
+            let w = Wrap {
+                op: WrapOp::Drop,
+                args: vec![Ty::Ref(Box::new(self.f.locals[l].ty.clone()))],
+                ret: Ty::Unit,
+            };
+            let name = w.name();
+            self.cg.wraps.insert(name.clone(), w);
+            self.cg.declare(&name, "void", &["ptr"]);
+            self.store_at("ptr", &format!("@{name}"), &pairs, 16 * n as u32);
+            let slot = self.slots[l].clone();
+            self.store_at("ptr", &slot, &pairs, 16 * n as u32 + 8);
+        }
+        self.store_at("ptr", "null", &pairs, 16 * slots.len() as u32);
+        let frame = self.tmp(FRAME_SIZE, 8);
+        self.call(
+            "dg_w_fr_enter",
+            &[("ptr", frame.clone()), ("ptr", pairs)],
+            None,
+        );
+        self.frame = Some(frame);
+    }
+    fn leave_cleanup_frame(&mut self) {
+        if let Some(frame) = self.frame.clone() {
+            self.call("dg_w_fr_leave", &[("ptr", frame)], None);
+        }
+    }
+    fn rvalue_consuming_temps(&mut self, rv: &Rvalue) -> R<(Option<V>, Ty)> {
+        let mut registered = vec![];
+        for l in consumed_temps(rv, &self.temps) {
+            let t = self.f.locals[l].ty.clone();
+            let moved = self.tmp_for(&t);
+            let slot = std::mem::replace(&mut self.slots[l], moved.clone());
+            self.copy_ty(&moved, &slot, &t);
+            self.zero_ty(&slot, &t);
+            registered.push((l, slot));
+        }
+        let r = self.rvalue(rv);
+        for (l, slot) in registered {
+            self.slots[l] = slot;
+        }
+        r
     }
 
     /// Inline check: when `flag` (an `i1`) is set, call the (noreturn) panic wrapper from a cold block.
@@ -1420,14 +1469,14 @@ impl Fx<'_, '_> {
                 self.loc = Some(s.clone());
             }
             Stmt::Assign(place, rv) => {
-                let (v, _) = self.rvalue(rv)?;
+                let (v, _) = self.rvalue_consuming_temps(rv)?;
                 let (a, t) = self.place_addr(place)?;
                 if let Some(v) = v {
                     self.store(&t, &a, &v);
                 }
             }
             Stmt::Eval(rv) => {
-                self.rvalue(rv)?;
+                self.rvalue_consuming_temps(rv)?;
             }
             Stmt::Drop(place) => {
                 let (a, t) = self.place_addr(place)?;
@@ -1475,16 +1524,21 @@ impl Fx<'_, '_> {
                 self.br(&h);
             }
             Stmt::Return(None) => {
+                self.leave_cleanup_frame();
                 self.op("ret void");
                 self.term = true;
             }
             Stmt::Return(Some(op)) => {
                 let (v, t) = self.operand(op)?;
                 match v {
-                    V::S(x, ty) => self.op(format!("ret {ty} {x}")),
+                    V::S(x, ty) => {
+                        self.leave_cleanup_frame();
+                        self.op(format!("ret {ty} {x}"));
+                    }
                     V::M(src) => {
                         let dst = self.ret_ptr.clone().expect("aggregate return pointer");
                         self.copy_ty(&dst, &src, &t);
+                        self.leave_cleanup_frame();
                         self.op("ret void");
                     }
                 }
@@ -1556,6 +1610,8 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
         allocas: String::new(),
         n: 0,
         slots: vec![],
+        frame: None,
+        temps: HashSet::new(),
         ret_ptr: agg.then(|| "%ret".to_string()),
         loops: vec![],
         term: false,
@@ -1583,9 +1639,14 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
         let slot = fx.slots[c].clone();
         fx.store_at("ptr", &v, &slot, 0);
     }
+    if let Some(cleanup) = fx.cg.cleanup.remove(&fid) {
+        fx.enter_cleanup_frame(&cleanup.slots);
+        fx.temps = cleanup.temps;
+    }
     fx.block(&f.body)?;
     if !fx.term {
         if f.ret == Ty::Unit {
+            fx.leave_cleanup_frame();
             fx.op("ret void");
         } else {
             fx.call("dg_w_panic_unreachable", &[], None);
@@ -1647,6 +1708,9 @@ pub fn compile(p: &Program) -> Result<Compiled, String> {
     if !p.tests.is_empty() {
         return Err(unsupported("chế độ test"));
     }
+    if !p.exports.is_empty() {
+        return Err(unsupported("chế độ python"));
+    }
     let (funcs, cbs) = dg_clif::supported(p)?;
     let mut cg = Cg {
         p,
@@ -1657,6 +1721,7 @@ pub fn compile(p: &Program) -> Result<Compiled, String> {
         globals: String::new(),
         wraps: BTreeMap::new(),
         stubs: BTreeSet::new(),
+        cleanup: dg_cgen::cleanup_frames(p),
         cbs,
         tbaa: !p.types.iter().any(|t| t.c_union),
     };

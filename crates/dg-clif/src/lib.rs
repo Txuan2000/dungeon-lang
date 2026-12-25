@@ -27,9 +27,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{default_libcall_names, DataDescription, DataId, Linkage, Module};
 use cranelift_module::{FuncId as CFuncId, FuncOrDataId};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use dg_cgen::{Layouts, Wrap, WrapOp};
+use dg_cgen::{consumed_temps, CleanupFrame, Layouts, Wrap, WrapOp, FRAME_SIZE};
 use dg_ir::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -123,15 +123,13 @@ fn check_ty(p: &Program, t: &Ty, seen: &mut Vec<TypeId>) -> R<()> {
 /// not compiled), plus the `CFnPtr` targets (they get an exported C-ABI symbol).
 fn reachable(p: &Program) -> (Vec<FuncId>, Vec<bool>) {
     // Test mode: every test is a root (`p.entry` is unused then).
-    let roots: Vec<FuncId> = if p.tests.is_empty() {
+    let roots: Vec<FuncId> = if !p.exports.is_empty() {
+        p.exports.iter().map(|e| e.1).collect()
+    } else if p.tests.is_empty() {
         vec![p.entry]
     } else {
         p.tests.iter().map(|t| t.1).collect()
     };
-    reachable_from(p, roots)
-}
-
-fn reachable_from(p: &Program, roots: Vec<FuncId>) -> (Vec<FuncId>, Vec<bool>) {
     fn walk(stmts: &[Stmt], seen: &mut [bool], cbs: &mut [bool], todo: &mut Vec<FuncId>) {
         fn add(f: FuncId, seen: &mut [bool], todo: &mut Vec<FuncId>) {
             if !seen[f] {
@@ -166,6 +164,9 @@ fn reachable_from(p: &Program, roots: Vec<FuncId>) -> (Vec<FuncId>, Vec<bool>) {
     }
     let mut seen = vec![false; p.funcs.len()];
     let mut cbs = vec![false; p.funcs.len()];
+    for (_, exported) in &p.exports {
+        cbs[*exported] = true;
+    }
     for &r in &roots {
         seen[r] = true;
     }
@@ -192,6 +193,7 @@ struct Cg<'a> {
     wraps: BTreeMap<String, Wrap>,
     /// Closure entry stubs `void(env, ret, argv)` by target function (defined after all bodies).
     stubs: BTreeMap<FuncId, CFuncId>,
+    cleanup: HashMap<FuncId, CleanupFrame>,
 }
 
 impl Cg<'_> {
@@ -269,6 +271,8 @@ struct Fx<'a, 'b> {
     b: FunctionBuilder<'b>,
     f: &'a Func,
     slots: Vec<Value>,
+    frame: Option<Value>,
+    temps: HashSet<LocalId>,
     ret_ptr: Option<Value>,
     loops: Vec<(Block, Block)>,
     /// The current block already ends in a terminator.
@@ -546,6 +550,52 @@ impl Fx<'_, '_> {
             self.call_import("dg_bt_site", &[l], None)?;
         }
         Ok(())
+    }
+    fn enter_cleanup_frame(&mut self, slots: &[LocalId]) -> R<()> {
+        let pairs = self.tmp(16 * slots.len() as u32 + 8, 8);
+        for (n, &l) in slots.iter().enumerate() {
+            let w = Wrap {
+                op: WrapOp::Drop,
+                args: vec![Ty::Ref(Box::new(self.f.locals[l].ty.clone()))],
+                ret: Ty::Unit,
+            };
+            let name = w.name();
+            self.cg.wraps.insert(name.clone(), w);
+            let id = self.cg.import(&name, &[types::I64], None)?;
+            let fr = self.cg.m.declare_func_in_func(id, self.b.func);
+            let drop_fn = self.b.ins().func_addr(types::I64, fr);
+            self.store_at(drop_fn, pairs, 16 * n as u32);
+            self.store_at(self.slots[l], pairs, 16 * n as u32 + 8);
+        }
+        let end = self.b.ins().iconst(types::I64, 0);
+        self.store_at(end, pairs, 16 * slots.len() as u32);
+        let frame = self.tmp(FRAME_SIZE, 8);
+        self.call_import("dg_w_fr_enter", &[frame, pairs], None)?;
+        self.frame = Some(frame);
+        Ok(())
+    }
+    fn rvalue_consuming_temps(&mut self, rv: &Rvalue) -> R<(Option<V>, Ty)> {
+        let mut registered = vec![];
+        for l in consumed_temps(rv, &self.temps) {
+            let t = self.f.locals[l].ty.clone();
+            let (size, _) = self.cg.lay.size_align(&t);
+            let (slot, moved) = (self.slots[l], self.tmp_for(&t));
+            self.copy_mem(moved, slot, size)?;
+            self.zero_mem(slot, size)?;
+            self.slots[l] = moved;
+            registered.push((l, slot));
+        }
+        let r = self.rvalue(rv);
+        for (l, slot) in registered {
+            self.slots[l] = slot;
+        }
+        r
+    }
+    fn leave(&mut self) -> R<()> {
+        if let Some(frame) = self.frame {
+            self.call_import("dg_w_fr_leave", &[frame], None)?;
+        }
+        self.bt_leave()
     }
     /// Backtrace: pop this function's frame (before every return).
     fn bt_leave(&mut self) -> R<()> {
@@ -1369,14 +1419,14 @@ impl Fx<'_, '_> {
                 self.loc = Some(s.clone());
             }
             Stmt::Assign(place, rv) => {
-                let (v, _) = self.rvalue(rv)?;
+                let (v, _) = self.rvalue_consuming_temps(rv)?;
                 let (a, t) = self.place_addr(place)?;
                 if let Some(v) = v {
                     self.store(&t, a, v)?;
                 }
             }
             Stmt::Eval(rv) => {
-                self.rvalue(rv)?;
+                self.rvalue_consuming_temps(rv)?;
             }
             Stmt::Drop(place) => {
                 let (a, t) = self.place_addr(place)?;
@@ -1426,7 +1476,7 @@ impl Fx<'_, '_> {
                 self.jump(h);
             }
             Stmt::Return(None) => {
-                self.bt_leave()?;
+                self.leave()?;
                 self.b.ins().return_(&[]);
                 self.term = true;
             }
@@ -1434,14 +1484,14 @@ impl Fx<'_, '_> {
                 let (v, t) = self.operand(op)?;
                 match v {
                     V::S(x) => {
-                        self.bt_leave()?;
+                        self.leave()?;
                         self.b.ins().return_(&[x]);
                     }
                     V::M(src) => {
                         let dst = self.ret_ptr.expect("aggregate return pointer");
                         let (s, _) = self.cg.lay.size_align(&t);
                         self.copy_mem(dst, src, s)?;
-                        self.bt_leave()?;
+                        self.leave()?;
                         self.b.ins().return_(&[]);
                     }
                 }
@@ -1499,6 +1549,8 @@ fn compile_func(
         b,
         f,
         slots: vec![],
+        frame: None,
+        temps: HashSet::new(),
         ret_ptr: None,
         loops: vec![],
         term: false,
@@ -1539,10 +1591,14 @@ fn compile_func(
     name.push(0);
     let np = fx.data_ptr(name)?;
     fx.call_import("dg_bt_enter", &[np], None)?;
+    if let Some(cleanup) = fx.cg.cleanup.remove(&fid) {
+        fx.enter_cleanup_frame(&cleanup.slots)?;
+        fx.temps = cleanup.temps;
+    }
     fx.block(&f.body)?;
     if !fx.term {
         if f.ret == Ty::Unit {
-            fx.bt_leave()?;
+            fx.leave()?;
             fx.b.ins().return_(&[]);
         } else {
             fx.call_import("dg_w_panic_unreachable", &[], None)?;
@@ -1611,28 +1667,7 @@ fn define_stub(
 /// The subset checks shared with the LLVM IR backend (`dg-llvm`): `Err("chưa hỗ trợ: …")` when the
 /// program must stay on the C backend; else the reachable functions and the `CFnPtr` targets.
 pub fn supported(p: &Program) -> R<(Vec<FuncId>, Vec<bool>)> {
-    if !p.exports.is_empty() {
-        // shortcut: a Python extension is a glibc shared library whose glue calls the user
-        // functions by C name with by-value C structs; it stays on the C backend.
-        return Err(unsupported("chế độ python"));
-    }
     let (funcs, cbs) = reachable(p);
-    // The C backend registers owned locals of callback-reachable functions so a panic that
-    // longjmps out of the callback drops them; Cranelift code does not, so such programs stay on C.
-    let cb_roots: Vec<FuncId> = (0..cbs.len()).filter(|&f| cbs[f]).collect();
-    for fid in reachable_from(p, cb_roots).0 {
-        let f = &p.funcs[fid];
-        let owns = |t: &Ty| {
-            !(t.is_copy()
-                || matches!(t, Ty::JoinHandle(_))
-                || matches!(t, Ty::Adt(id) if p.types[*id].c_name.is_some()))
-        };
-        if f.extern_c.is_none() && f.locals.iter().any(|l| owns(&l.ty)) {
-            return Err(unsupported(
-                "callback C với giá trị sở hữu (rò rỉ khi panic)",
-            ));
-        }
-    }
     let mut seen = vec![];
     for &fid in &funcs {
         let f = &p.funcs[fid];
@@ -1697,6 +1732,7 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
         strs: HashMap::new(),
         wraps: BTreeMap::new(),
         stubs: BTreeMap::new(),
+        cleanup: dg_cgen::cleanup_frames(p),
     };
     for &fid in &funcs {
         let f = &p.funcs[fid];
@@ -1728,8 +1764,18 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
     for (fid, id) in stubs {
         define_stub(&mut cg, fid, id, &mut ctx, &mut fbc)?;
     }
-    // dg_clif_entry: the symbol the helper unit's `main` calls (test mode: `(i32 index)`).
-    let mut sig = Signature::new(cc);
+    if p.exports.is_empty() {
+        define_entry(&mut cg, &mut ctx, &mut fbc)?;
+    }
+    let wraps = cg.wraps.values().cloned().collect();
+    let object = cg.m.finish().emit().map_err(|e| e.to_string())?;
+    Ok(Compiled { object, wraps })
+}
+
+/// dg_clif_entry: the symbol the helper unit's `main` calls (test mode: `(i32 index)`).
+fn define_entry(cg: &mut Cg, ctx: &mut Context, fbc: &mut FunctionBuilderContext) -> R<()> {
+    let p = cg.p;
+    let mut sig = Signature::new(cg.cc);
     if !p.tests.is_empty() {
         sig.params.push(AbiParam::new(types::I32));
     }
@@ -1739,7 +1785,7 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
     ctx.clear();
     ctx.func.signature = sig;
     {
-        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
+        let mut b = FunctionBuilder::new(&mut ctx.func, fbc);
         let e = b.create_block();
         b.append_block_params_for_function_params(e);
         b.switch_to_block(e);
@@ -1768,10 +1814,8 @@ pub fn compile(p: &Program, target: Target) -> Result<Compiled, String> {
         b.seal_all_blocks();
         b.finalize(cg.m.isa().frontend_config());
     }
-    cg.m.define_function(id, &mut ctx)
+    cg.m.define_function(id, ctx)
         .map_err(|e| format!("cranelift: {e:?}"))?;
     let _ = FuncOrDataId::Func(id);
-    let wraps = cg.wraps.values().cloned().collect();
-    let object = cg.m.finish().emit().map_err(|e| e.to_string())?;
-    Ok(Compiled { object, wraps })
+    Ok(())
 }

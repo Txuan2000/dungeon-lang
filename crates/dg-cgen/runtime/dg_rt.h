@@ -87,6 +87,10 @@ static DG_COLD void dg_fr_unwind(dg_frame* base) {
 #define DG_FR_ENTER(...)
 #define DG_FR_LEAVE() ((void)0)
 #endif
+#ifdef DG_ALLOC_CHECK
+/* Test-only: count live allocations; main() reports leaks / double frees. */
+static int64_t dg_live_allocs = 0;
+#endif
 static _Thread_local int dg_cabi_depth; /* c_abi calls in flight on this thread */
 static _Thread_local int dg_cb_pend;
 static _Thread_local int64_t dg_cb_len;
@@ -293,6 +297,9 @@ static DG_COLD void dg_cb_reraise(void) {
     int64_t n = dg_cb_len;
     memcpy(buf, dg_cb_msg, (size_t)n);
     dg_cb_pend = 0;
+#ifdef DG_ALLOC_CHECK
+    fprintf(stderr, "dg: live allocations after callback panic: %lld\n", (long long)dg_live_allocs);
+#endif
 #ifdef DG_BT
     dg_bt_reraise = 1;
 #endif
@@ -435,8 +442,6 @@ static _Noreturn DG_COLD void dg_panic_oom(void) { dg_panic_cstr("hết bộ nh�
 /* ---------------------------------------------------------------- memory */
 
 #ifdef DG_ALLOC_CHECK
-/* Test-only: count live allocations; main() reports leaks / double frees. */
-static int64_t dg_live_allocs = 0;
 #define DG_COUNT(d) ((void)DG_ATOMIC_ADD(&dg_live_allocs, (d)))
 #else
 #define DG_COUNT(d) ((void)0)
@@ -666,23 +671,28 @@ static void dg_fmt_str(dg_sb* sb, const dg_str* v) {
 /* ---------------------------------------------------------------- checks */
 
 static _Noreturn DG_COLD void dg_panic_index(int64_t i, int64_t n, const char* L) {
-    dg_sb sb = { NULL, 0, 0 };
-    dg_sb_lit(&sb, "chỉ số ngoài phạm vi: ", (int64_t)strlen("chỉ số ngoài phạm vi: "));
-    dg_sb_i64(&sb, i);
-    dg_sb_lit(&sb, " (độ dài ", (int64_t)strlen(" (độ dài "));
-    dg_sb_i64(&sb, n);
-    dg_sb_byte(&sb, ')');
-    dg_panic_at(L, (const char*)(sb.mem + 2), sb.len);
+    char msg[128];
+    int len = snprintf(msg, sizeof msg, "chỉ số ngoài phạm vi: %lld (độ dài %lld)", (long long)i, (long long)n);
+    dg_panic_at(L, msg, len);
 }
 static inline int64_t dg_idx(int64_t i, int64_t n, const char* L) {
     if (i < 0 || i >= n) dg_panic_index(i, n, L);
     return i;
 }
+#ifndef DG_NO_CB_CATCH
+static void dg_fr_drop_sb(void** sb) { dg_free(((dg_sb*)sb)->mem); }
+#endif
+static _Noreturn DG_COLD void dg_panic_sb(const char* L, dg_sb* sb) {
+#ifndef DG_NO_CB_CATCH
+    dg_frame message = { dg_fr_top, dg_fr_drop_sb, (void**)sb };
+    dg_fr_top = &message;
+#endif
+    dg_panic_at(L, (const char*)(sb->mem + 2), sb->len);
+}
 static _Noreturn DG_COLD void dg_panic_boundary(int64_t i, const char* L) {
-    dg_sb sb = { NULL, 0, 0 };
-    dg_sb_lit(&sb, "chỉ số không nằm ở ranh giới ký tự: ", (int64_t)strlen("chỉ số không nằm ở ranh giới ký tự: "));
-    dg_sb_i64(&sb, i);
-    dg_panic_at(L, (const char*)(sb.mem + 2), sb.len);
+    char msg[128];
+    int len = snprintf(msg, sizeof msg, "chỉ số không nằm ở ranh giới ký tự: %lld", (long long)i);
+    dg_panic_at(L, msg, len);
 }
 
 /* Integer ops per type: K = suffix, T = type, UT = unsigned type for shifts, S = signed?, MIN, BITS. */
