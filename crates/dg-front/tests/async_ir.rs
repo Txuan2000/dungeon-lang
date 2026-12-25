@@ -81,3 +81,56 @@ fn lowering_gives_constructor_and_poll_and_validates() {
     assert!(polls.iter().all(|f| !f.captures.is_empty()));
     assert!(has_builtin(&p.funcs[p.entry].body, Builtin::RunLoop));
 }
+
+fn count_closures(stmts: &[Stmt]) -> usize {
+    stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Assign(_, Rvalue::Closure(..)) => 1,
+            Stmt::If { then, els, .. } => count_closures(then) + count_closures(els),
+            Stmt::Loop(body) => count_closures(body),
+            Stmt::Switch { cases, default, .. } => {
+                cases.iter().map(|(_, c)| count_closures(c)).sum::<usize>()
+                    + count_closures(default)
+            }
+            _ => 0,
+        })
+        .sum()
+}
+
+fn closures_in_poll(call: &str) -> usize {
+    let src = format!(
+        "import std.task
+
+fn apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+async fn slow(n: int) -> int:
+    await task.sleep_ms(1)
+    return n
+
+async fn work(k: int) -> int:
+    let a = await slow(1)
+    let b = {call}
+    let c = await slow(2)
+    return a + b + c + await slow(3)
+
+async fn main():
+    print(await work(5))
+"
+    );
+    let mut p = ok(&src);
+    dg_ir::asynclower::lower(&mut p);
+    let poll = p
+        .funcs
+        .iter()
+        .rfind(|f| f.name == "work" && !f.captures.is_empty())
+        .unwrap();
+    count_closures(&poll.body)
+}
+
+#[test]
+fn a_borrowed_closure_is_rebuilt_only_where_an_await_split_it_from_its_use() {
+    assert_eq!(closures_in_poll("apply(fn(x): x + k, 1)"), 1);
+    assert_eq!(closures_in_poll("apply(fn(x): x + k, await slow(9))"), 2);
+}

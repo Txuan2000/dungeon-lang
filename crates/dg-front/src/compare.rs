@@ -39,13 +39,7 @@ pub fn comparable(
 pub fn is_primitive(t: &Ty) -> bool {
     matches!(
         t,
-        Ty::Int(_)
-            | Ty::Float(_)
-            | Ty::Char
-            | Ty::Str
-            | Ty::Bool
-            | Ty::Ptr(_)
-            | Ty::CFn(..)
+        Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Str | Ty::Bool | Ty::Ptr(_) | Ty::CFn(..)
     )
 }
 

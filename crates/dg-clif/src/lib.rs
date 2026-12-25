@@ -1043,7 +1043,8 @@ impl Fx<'_, '_> {
             }
             Rvalue::Format(parts) => {
                 let sb = self.tmp(24, 8);
-                self.call_import("dg_w_sb_init", &[sb], None)?;
+                let at = self.loc_ptr()?;
+                self.call_import("dg_w_sb_init", &[sb, at], None)?;
                 for part in parts {
                     match part {
                         FmtPart::Lit(s) => {

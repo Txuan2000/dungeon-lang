@@ -99,16 +99,21 @@ impl Num {
             (Num::F32(_), _) | (_, Num::F32(_)) => "f32",
             (
                 Num::Int {
-                    bits: x,
-                    signed: s,
-                    ..
+                    bits: x, signed: s, ..
                 },
                 Num::Int {
-                    bits: y,
-                    signed: t,
-                    ..
+                    bits: y, signed: t, ..
                 },
-            ) => match (x.max(y), if x == y { s && t } else if x > y { s } else { t }) {
+            ) => match (
+                x.max(y),
+                if x == y {
+                    s && t
+                } else if x > y {
+                    s
+                } else {
+                    t
+                },
+            ) {
                 (32, true) => "i32",
                 (32, false) => "u32",
                 (_, true) => "i64",
@@ -194,7 +199,11 @@ impl Num {
         let Num::Int { bits, signed, v } = self.promoted() else {
             return None;
         };
-        let flipped = if signed { !v } else { !v & ((1i128 << bits) - 1) };
+        let flipped = if signed {
+            !v
+        } else {
+            !v & ((1i128 << bits) - 1)
+        };
         Num::int(bits, signed, flipped)
     }
 

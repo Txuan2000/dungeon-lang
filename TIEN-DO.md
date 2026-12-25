@@ -98,14 +98,14 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ không in vị trí | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
+| `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ in dòng đã cấp phát, trừ lần tạo khung của một `async fn` (bản debug vẫn có dòng gọi trong ngăn xếp) | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
 | Backtrace: chỉ bản debug (module Python đưa cả backtrace vào thông điệp của exception) | Vòng 64 khung mỗi thread | 6 |
 
 **Giai đoạn 5 — nợ từ MVP (cắt theo quyết định 06/12/2026)**
 
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
-| Async | Task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); task trên chuỗi panic không được dọn; mỗi vòng poll dựng lại env closure mượn (tốn chút chi phí) | 6 |
+| Async | Task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); mọi task đang treo được dọn khi panic, chỉ khung của task đang chạy dở trên stack là để hệ điều hành thu lại | 6 |
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và Linux glibc qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build), Linux musl tĩnh và macOS qua mbedTLS link sẵn; wasm trả `Err`, máy khách trình được chứng chỉ (`tls_connect_as`); máy chủ đòi được chứng chỉ máy khách (`tls_config_mutual`) và đọc được tên trong đó, chặn được chứng chỉ máy khách đã thu hồi (`TlsConfig.revoke`); chưa kiểm tra thu hồi chứng chỉ của máy chủ; JS `listen` dùng `net._createServerHandle` (hàm nội bộ mà mô-đun `cluster` của Node cũng dùng; Node chưa có API công khai mở cổng đồng bộ theo địa chỉ) | 6 |
 | Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
 | An toàn bộ nhớ | Chứng minh bằng CBMC chỉ trong giới hạn kích thước (bảng ở `DESIGN.md`), chưa phủ `Arc`/thread/async/mạng; ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |

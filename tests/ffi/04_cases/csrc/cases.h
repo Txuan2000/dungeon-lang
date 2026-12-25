@@ -13,6 +13,9 @@
 #define CASES_SHIFT (1 << 4)
 #define CASES_DERIVED (CASES_MAX * 2 + CASES_SHIFT)
 #define CASES_CHAR 'z'
+#define CASES_AREA (CASES_PI * 2 * 2)
+#define CASES_BIG (CASES_MAX > 50 && CASES_PI < 4)
+#define CASES_STEP (CASES_BIG ? 0.5f : 1)
 
 /* enums: typedef'd and tagged, with explicit values */
 typedef enum Color { COLOR_RED, COLOR_GREEN = 5, COLOR_BLUE } Color;

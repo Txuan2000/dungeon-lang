@@ -583,7 +583,7 @@ fn may_panic(s: &S) -> bool {
     target
         || match rv {
             Rvalue::Use(o) | Rvalue::Un(ir::UnOp::Not, o) => op_indexed(o),
-            Rvalue::Ref(p) | Rvalue::Tag(p) | Rvalue::Clone(p) => place_indexed(p),
+            Rvalue::Ref(p) | Rvalue::Tag(p) => place_indexed(p),
             Rvalue::Zero(_) => false,
             Rvalue::Bin(op, a, b) => {
                 !matches!(

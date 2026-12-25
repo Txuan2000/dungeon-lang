@@ -5879,8 +5879,11 @@ impl<'g> Cx<'g> {
             if !matches!(t, Ty::CFn(..) | Ty::Var(_) | Ty::Err) {
                 let tn = self.name(&t);
                 self.err(
-                    Diag::error(span, format!("`null_cfn()` là con trỏ hàm C, ở đây cần `{tn}`"))
-                        .help("con trỏ dữ liệu null viết là `null_ptr()`"),
+                    Diag::error(
+                        span,
+                        format!("`null_cfn()` là con trỏ hàm C, ở đây cần `{tn}`"),
+                    )
+                    .help("con trỏ dữ liệu null viết là `null_ptr()`"),
                 );
             }
         }

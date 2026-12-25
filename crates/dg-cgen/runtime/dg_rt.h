@@ -99,8 +99,8 @@ static _Thread_local char dg_py_msg[5120];
 #endif
 
 /* Source locations are static "file:line:col" C strings passed (as the last argument, `L`) only to the code that
-   can panic, so the happy path stores nothing. `dg_loc_p` is the exception: set just before the few non-inlined
-   runtime calls (extern_c fns, channel recv, spawn) whose deep panics have no `L`; read by `dg_panic_bytes`. */
+   can panic, so the happy path stores nothing. `dg_loc_p` is the exception: set just before the non-inlined runtime
+   calls (extern_c fns, channel recv, spawn, allocation) whose deep panics have no `L`; read by `dg_panic_bytes`. */
 static _Thread_local const char* dg_loc_p;
 static _Thread_local const char* dg_cb_loc;
 
@@ -256,6 +256,9 @@ static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_
         longjmp(*dg_py_jmp, 1);
     }
 #endif
+    static _Thread_local bool here;
+    if (here) _Exit(101);
+    here = true;
     static int panicking = 0;
     /* Only the first panicking thread reports and exits; others wait to be killed by exit(). */
     if (__atomic_exchange_n(&panicking, 1, __ATOMIC_ACQ_REL)) for (;;) {}
@@ -427,7 +430,7 @@ static void dg_stack_guard_init(void) {}
 static _Noreturn DG_COLD void dg_panic_overflow(const char* L) { dg_panic_cstr_at(L, "tràn số nguyên"); }
 static _Noreturn DG_COLD void dg_panic_div0(const char* L) { dg_panic_cstr_at(L, "chia cho 0"); }
 static _Noreturn DG_COLD void dg_panic_cast(const char* L) { dg_panic_cstr_at(L, "chuyển kiểu không vừa"); }
-static _Noreturn DG_COLD void dg_panic_oom(void) { dg_panic_cstr_at(NULL, "hết bộ nhớ"); }
+static _Noreturn DG_COLD void dg_panic_oom(void) { dg_panic_cstr("hết bộ nhớ"); }
 
 /* ---------------------------------------------------------------- memory */
 
@@ -439,13 +442,22 @@ static int64_t dg_live_allocs = 0;
 #define DG_COUNT(d) ((void)0)
 #endif
 
+#ifdef DG_ALLOC_BUDGET
+static int64_t dg_alloc_left = DG_ALLOC_BUDGET;
+#define DG_ALLOC_LIMIT(n) do { if (DG_ATOMIC_ADD(&dg_alloc_left, -(int64_t)(n)) < 0) dg_panic_oom(); } while (0)
+#else
+#define DG_ALLOC_LIMIT(n) ((void)0)
+#endif
+
 static void* dg_alloc(size_t n) {
+    DG_ALLOC_LIMIT(n);
     void* p = malloc(n ? n : 1);
     if (!p) dg_panic_oom();
     DG_COUNT(1);
     return p;
 }
 static void* dg_realloc(void* p, size_t n) {
+    DG_ALLOC_LIMIT(n);
     void* q = realloc(p, n ? n : 1);
     if (!q) dg_panic_oom();
     if (!p) DG_COUNT(1);
@@ -753,7 +765,7 @@ static int dg_str_cmp(dg_str a, dg_str b) {
    capacity, append in place and return a second reference to the same buffer: `a` keeps its own len, so
    neither it nor any alias observes the bytes past its end. Otherwise copy into a buffer whose capacity
    rounds up to a power of two >= 16, which makes repeated `s += x` amortized O(len(x)). */
-static dg_str dg_str_concat(dg_str a, dg_str b) {
+static dg_str dg_str_concat(dg_str a, dg_str b, const char* L) {
     if (a.rc && a.rc != b.rc && a.ptr == (const char*)(a.rc + 2) && __atomic_load_n(a.rc, __ATOMIC_ACQUIRE) == 1
         && a.len + b.len <= a.rc[1]) {
         if (b.len > 0) memcpy((char*)a.ptr + a.len, b.ptr, (size_t)b.len);
@@ -761,6 +773,7 @@ static dg_str dg_str_concat(dg_str a, dg_str b) {
         a.len += b.len;
         return a;
     }
+    dg_loc_p = L;
     dg_sb sb = { NULL, 0, 0 };
     dg_sb_reserve(&sb, a.len + b.len);
     dg_sb_str(&sb, a); dg_sb_str(&sb, b);
@@ -1711,7 +1724,7 @@ typedef struct dg_task {
     bool queued;
     bool eager;             /* running its first poll, inside the caller's call stack */
     bool cancelled;         /* resumed only to unwind: `dg_task_cancelled()` */
-    uint8_t mark;           /* panic path: 1 = on the chain of the panicking task, 2 = cancelled, 3 = chain, handled */
+    uint8_t mark;           /* 1 = running when the panic hit, 2 = cancelled */
     struct dg_group* grp;
     struct dg_task *gprev, *gnext, *parent;
     struct dg_task *aprev, *anext;
@@ -2292,9 +2305,8 @@ static void dg_park_end(void) {
    user code and frees what it owns. Sub-groups of a cancelled child (and a task it awaits directly) are
    cancelled first. Then the panic is re-raised in the group's awaiter, and so on up through enclosing
    groups: the language has no way to catch a panic, so the re-raise ends the process (code 101, the
-   message/location/backtrace printed are the child's). The tasks on that chain (the panicking one and
-   the awaiters above it) are left as they are. A panic in `main` or a detached task cancels only the
-   groups it is itself inside. */
+   message/location/backtrace printed are the child's). Every suspended task goes the same way after the panicking
+   task's own groups and the groups above it; only the tasks whose poll is on the C stack right now keep their frame. */
 static dg_task* dg_task_up(dg_task* y) { return y->grp ? y->grp->owner : (y->eager ? y->parent : NULL); }
 static void dg_task_cancel(dg_task* c) {
     c->mark = 2;
@@ -2305,6 +2317,7 @@ static void dg_task_cancel(dg_task* c) {
             if (!d) break;
             dg_task_cancel(d);
         }
+    for (dg_group* g = c->groups; g; g = g->up) g->pending = 0;
     if (c->waiting) { /* a task awaited directly (not through a group) goes with this one */
         dg_chan* w = c->waiting;
         c->waiting = NULL;
@@ -2316,13 +2329,20 @@ static void dg_task_cancel(dg_task* c) {
     c->cancelled = true;
     if (!dg_task_run(c)) dg_group_unlink(c); /* did not finish: stays allocated */
 }
+static void dg_tasks_cancel(void) {
+    for (;;) {
+        dg_task* t = dg_suspended;
+        while (t && t->mark) t = t->anext;
+        if (!t) return;
+        dg_task_cancel(t);
+    }
+}
 static void dg_task_cancel_on_panic(void) {
     dg_task* x = dg_cur_task;
     if (!x || dg_in_thread) return; /* a thread panic just ends the process: `dg_cur_task` is the executor's */
-    for (dg_task* y = x; y && !y->mark; y = dg_task_up(y)) y->mark = 1;
     dg_closing = true;
-    for (dg_task* y = x; y && y->mark == 1; y = dg_task_up(y)) {
-        y->mark = 3;
+    for (dg_task* y = x; y; y = y->eager ? y->parent : NULL) y->mark = 1;
+    for (dg_task* y = x; y; ) {
         for (dg_group* g = y->groups; g; g = g->up)
             for (;;) {
                 dg_task* d = g->children;
@@ -2330,7 +2350,12 @@ static void dg_task_cancel_on_panic(void) {
                 if (!d) break;
                 dg_task_cancel(d);
             }
+        dg_task* up = dg_task_up(y);
+        dg_group_unlink(y);
+        if (y->mark != 1) dg_task_cancel(y);
+        y = up;
     }
+    dg_tasks_cancel();
     while (dg_ntimers > 0) { dg_timer t = dg_timer_take(0); dg_drop_tx(&t.c); } /* stale sleepers */
     dg_park_end();
 #ifdef DG_ALLOC_CHECK
@@ -2421,12 +2446,7 @@ static bool dg_slot_drop(dg_chan** list, const dg_chan* c) {
 #endif
 static void dg_tasks_end(void) {
     dg_closing = true;
-    for (;;) {
-        dg_task* t = dg_suspended;
-        while (t && t->mark) t = t->anext;
-        if (!t) break;
-        dg_task_cancel(t);
-    }
+    dg_tasks_cancel();
 #if defined(DG_NET) && !defined(__wasm__)
     for (int64_t i = 0; i < dg_capslots; i++) { dg_slot_wake(&dg_slots[i].r); dg_slot_wake(&dg_slots[i].w); }
 #endif
@@ -2466,6 +2486,7 @@ static void dg_run_loop(dg_chan* rx) {
     for (;;) {
         dg_stop_deliver();
         dg_run_ready();
+        dg_loc_p = NULL;
         if (dg_chan_has(rx)) { dg_loop_end(); dg_tasks_end(); return; }
         int ext = dg_remote_state();
         if (ext == 0) continue;

@@ -295,6 +295,8 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
 - `ptr[T]`: kiểu Copy, T là số/bool/`ptr`/struct C. Method: `p.is_null() -> bool` (an toàn);
   `p.read() -> T`, `p.write(v)`, `p.offset(n: int) -> ptr[T]`, `p.to_str() -> str` (chỉ `ptr[u8]`) —
   unsafe. `null_ptr() -> ptr[T]` (T suy từ ngữ cảnh hoặc `null_ptr[i32]()`), an toàn.
+  `null_cfn()` và `==`/`!=` trên `cfn(..)` cũng an toàn: chỉ tạo và so địa chỉ, không gọi. **Ngoài `unsafe:` có gây UB được
+  không? Không**: gọi một `cfn` (kể cả null) vẫn chỉ được trong `unsafe:`.
   `xs.as_ptr() -> ptr[T]` trên `list[T]` (T số/bool/struct C), unsafe. Hiển thị `ptr(0x1a2b)`/`ptr(null)`.
 - Truyền đối số cho hàm C: số nguyên literal nhận kiểu tham số như hàm thường; `int` biến phải ép
   `x.to_i32()`. `str` vào tham số `str` của hàm C bình thường (backend lo NUL).
@@ -949,8 +951,9 @@ lib_dirs = ["/usr/lib"]      # -L
   thành công không ghi gì (đo: fib release C-backend về lại ~1.4x C, trước đó ~2x vì mỗi lệnh ghi hai biến TLS).
 - Ngoại lệ có chủ ý: vài hàm runtime không inline panic sâu bên trong mà không có tham số `L` (hàm `extern_c` như
   `random`/`io`, `Channel.recv`, `spawn`). Chỗ gọi chúng (và chỉ chúng) gán `dg_loc_p`/`curLoc` ngay trước lời gọi;
-  `dg_panic_bytes`/`dg_panic_cstr` đọc biến đó. `hết bộ nhớ` (`dg_panic_oom`) không in vị trí (không còn vị trí
-  "đặt gần nhất" để lấy).
+  `dg_panic_bytes`/`dg_panic_cstr` đọc biến đó. `hết bộ nhớ` (`dg_panic_oom`) cũng vậy: lệnh nào cấp phát thì ghi biến đó
+  trước khi cấp phát; `push`, `insert`, `extend`, chèn dict và nối chuỗi chỉ ghi ở nhánh phải nới bộ nhớ, nên đường nóng
+  không đổi. Test: `crates/dg/tests/oom_location.rs` (build với `DG_ALLOC_BUDGET`).
 - In ra (C `dg_panic_at`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
   Cùng một runtime cho C, Cranelift, `--release` và JS nên byte-giống nhau.
   Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).
@@ -1185,9 +1188,9 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Giá trị mượn qua điểm treo** (đã sửa): mọi local (kể cả temp của danh sách đối số) nằm trong khung heap nên `ref`/
   temp mượn sống qua `await`. Ca duy nhất trỏ ra ngoài khung là **môi trường của closure mượn** (`Rvalue::Closure`, ví dụ
   `f(fn(x): x + k, await g())`): giá trị `fn` nằm trong khung nhưng mảng môi trường của nó nằm trên stack C của lần poll đã
-  kết thúc. Các capture của nó là con trỏ vào khung (vẫn hợp lệ), nên `asynclower` dựng lại mọi `Closure` có capture ở đầu
-  mỗi vòng của poll (`closure_sites`) — mỗi lần vào lại (sau điểm treo hay goto) môi trường được tạo lại trên stack hiện tại
-  trước khi dùng. Không có trường hợp nào bị từ chối. Test: `tests/run/a55_async_borrowed_fn`.
+  kết thúc. Các capture của nó là con trỏ vào khung (vẫn hợp lệ), nên `asynclower` dựng lại các `Closure` có capture
+  (`closure_sites`) ở đầu mỗi khối dùng một giá trị `fn` được gán ở khối khác; khối gán rồi dùng tại chỗ, và khối không đụng
+  tới closure, không phải dựng lại. Không có trường hợp nào bị từ chối. Test: `tests/run/a55_async_borrowed_fn`.
 
 ### Runtime C (`dg_rt.h`, dưới `DG_THREADS`)
 - future = `dg_chan` (kênh có sẵn: drop glue theo kiểu, đếm tham chiếu) thêm `waiter` (task cần đánh thức), `group`
@@ -1198,8 +1201,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `dg_panic_at` (khi không có handler callback/Python) in thông điệp rồi gọi `dg_task_cancel_on_panic`: đánh dấu chuỗi
   từ task panic đi lên (`grp->owner`, hoặc `parent` nếu còn trong lần poll eager), với mỗi task trên chuỗi poll cưỡng bức
   mọi con chưa đánh dấu của các nhóm nó sở hữu với `cancelled = true` (đệ quy: nhóm con và task được `await` trực tiếp
-  trước), bỏ hàng đợi sẵn sàng, xả timer còn lại, rồi `exit(101)`. Task trên chuỗi (task panic và các nơi đang đợi nhóm)
-  không bị chạm tới. Build `DG_ALLOC_CHECK` in thêm `dg: live allocations after cancel: N` (test dùng để chứng minh
+  trước), rồi hủy chính các nơi đang đợi nhóm và mọi task còn treo, bỏ hàng đợi sẵn sàng, xả timer còn lại, rồi `exit(101)`.
+  Chỉ task đang chạy dở trên stack C giữ nguyên khung (không thể poll lại giữa chừng). Panic lần hai trong lúc dọn thì thoát ngay. Build `DG_ALLOC_CHECK` in thêm `dg: live allocations after cancel: N` (test dùng để chứng minh
   khung bị hủy không rò).
 - `main` xong: `dg_tasks_end` hủy cùng cách mọi task còn treo (danh sách `dg_suspended`), rồi xả waiter của socket và timer. Từ lúc bắt đầu hủy (`dg_closing`),
   `dg_task_wake` không làm gì nữa: hàng đợi sẵn sàng không bao giờ giữ con trỏ tới task vừa giải phóng. Test `tests/run/b88_tasks_left_at_exit` (ASan trong CI).
@@ -1454,7 +1457,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   2 giây.
 - **S1:** không `unsafe:` mới. C thêm vào là danh sách task đang ngủ, chỉ dùng trên thread của executor, và lời gọi ALPN của từng thư viện TLS.
 - **Đo (Windows, bản release, server Node cùng máy, HTTPS):** 500 request nối tiếp: 4801 ms → 101 ms; 2000 request, 50 cùng lúc: 14491 ms → 106 ms (HTTP/2).
-- **Giới hạn:** không giới hạn số kết nối HTTP/1.1 tới một server; không HTTP/2 qua `http://`; WebSocket vẫn dùng HTTP/1.1.
+- `client.max_connections` (mặc định 64) là số request HTTP/1.1 chạy cùng lúc tới một server; request đến sau xếp hàng theo thứ tự, thời gian đợi tính vào `timeout_ms`.
+- **Giới hạn:** không HTTP/2 qua `http://`; WebSocket vẫn dùng HTTP/1.1.
 
 ### WebSocket: `std.ws`
 - `app.ws(pattern, ws.options(), fn(s, r): talk(s))`: `talk` là `async fn` nhận `ws.Socket`; trả về thì kết nối đóng. `s.recv() -> Option[Message]`
@@ -1540,8 +1544,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - `()` nằm trong ô nhớ (phần tử list/kênh/`Rc`, field, biến) hạ thành `u8` 0 (`slot_ty`), giống future trả `()`; kết quả hàm vẫn là `Unit`.
 
 ### Giới hạn / nợ
-- Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); task trên chuỗi panic (task panic, nơi đang đợi
-  nhóm của nó) không được dọn khung; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
+- Hủy chỉ có hiệu lực tới khi tiến trình thoát (không bắt được panic); khung của task đang chạy lúc panic không được dọn; không `task.run` (chỉ `async fn main`); `std.thread` + async: xem "Thread và async".
 - Thứ tự `print` giữa các task chỉ bảo đảm khớp C = JS khi dựa vào timer/`await` (JS vi-nhiệm vụ và hàng đợi FIFO của C
   trùng nhau trong các mẫu thông dụng, không bảo đảm khi nhiều task cùng sẵn sàng sau chuỗi `await` dài khác nhau).
 - Test: `tests/run/a55_*` (thứ tự timer, kết quả con, nhóm lồng, `?`, đệ quy, `fn` mượn qua `await`), `tests/panic/a55_*`

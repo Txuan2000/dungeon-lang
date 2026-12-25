@@ -1223,7 +1223,8 @@ impl Fx<'_, '_> {
 
     fn format(&mut self, parts: &[FmtPart]) -> R<(Option<V>, Ty)> {
         let sb = self.tmp(24, 8);
-        self.call("dg_w_sb_init", &[("ptr", sb.clone())], None);
+        let at = self.loc_ptr();
+        self.call("dg_w_sb_init", &[("ptr", sb.clone()), ("ptr", at)], None);
         for part in parts {
             match part {
                 FmtPart::Lit(s) => {

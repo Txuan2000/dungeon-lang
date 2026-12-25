@@ -20,6 +20,8 @@
 
 use crate::validate::async_out;
 use crate::*;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 const U8: Ty = Ty::Int(IntTy::U8);
 const I64: Ty = Ty::Int(IntTy::I64);
@@ -140,6 +142,9 @@ struct Lw<'a> {
     loc: Option<String>,
     unit: bool,
     cond: Option<LocalId>,
+    set_once: HashSet<LocalId>,
+    set_here: RefCell<HashSet<(usize, LocalId)>>,
+    outside_closure: RefCell<HashSet<usize>>,
 }
 
 fn lcl(l: LocalId) -> Place {
@@ -206,13 +211,31 @@ impl<'a> Lw<'a> {
     // ---- rewriting original code: locals become frame slots
     fn rp(&self, p: &Place) -> Place {
         match p {
-            Place::Local(l) => Self::sp(*l),
+            Place::Local(l) => {
+                self.note_closure_use(*l);
+                Self::sp(*l)
+            }
             Place::Deref(b) => Place::Deref(Box::new(self.rp(b))),
             Place::Field(b, n) => Place::Field(Box::new(self.rp(b)), *n),
             Place::VariantField(b, v, n) => Place::VariantField(Box::new(self.rp(b)), *v, *n),
             Place::Index(b, o) => Place::Index(Box::new(self.rp(b)), Box::new(self.ro(o))),
             Place::IndexU(b, o) => Place::IndexU(Box::new(self.rp(b)), Box::new(self.ro(o))),
         }
+    }
+    fn note_closure_use(&self, l: LocalId) {
+        let Ty::Ref(t) = &self.locals[l].ty else {
+            return;
+        };
+        if matches!(**t, Ty::Fn(..)) && !self.set_here.borrow().contains(&(self.cur, l)) {
+            self.outside_closure.borrow_mut().insert(self.cur);
+        }
+    }
+    fn assign_closure(&self, l: LocalId, r: &Rvalue) -> Stmt {
+        let r = self.rr(r);
+        if self.set_once.contains(&l) {
+            self.set_here.borrow_mut().insert((self.cur, l));
+        }
+        Stmt::Assign(Self::sp(l), r)
     }
     fn ro(&self, o: &Operand) -> Operand {
         match o {
@@ -305,6 +328,9 @@ impl<'a> Lw<'a> {
             v
         };
         match s {
+            Stmt::Assign(Place::Local(l), r @ Rvalue::Closure(..)) => {
+                out.push(self.assign_closure(*l, r))
+            }
             Stmt::Assign(p, r) => out.push(Stmt::Assign(self.rp(p), self.rr(r))),
             Stmt::Eval(r) => out.push(Stmt::Eval(self.rr(r))),
             Stmt::Drop(p) => out.push(Stmt::Drop(self.rp(p))),
@@ -575,6 +601,24 @@ fn closure_sites(stmts: &[Stmt], lw: &Lw, out: &mut Vec<Stmt>) {
     }
 }
 
+fn count_sets(stmts: &[Stmt], out: &mut HashMap<LocalId, usize>) {
+    for s in stmts {
+        match s {
+            Stmt::Assign(Place::Local(l), _) => *out.entry(*l).or_default() += 1,
+            Stmt::If { then, els, .. } => {
+                count_sets(then, out);
+                count_sets(els, out);
+            }
+            Stmt::Loop(b) => count_sets(b, out),
+            Stmt::Switch { cases, default, .. } => {
+                cases.iter().for_each(|(_, b)| count_sets(b, out));
+                count_sets(default, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn setloc(l: &str) -> Stmt {
     Stmt::Eval(Rvalue::Builtin(
         Builtin::SetLoc,
@@ -600,6 +644,8 @@ fn lower_one(p: &mut Program, fid: FuncId) {
     let unit = out_ty == Ty::Unit;
     let elem = if unit { U8 } else { out_ty.clone() };
     let n = orig.locals.len();
+    let mut sets = HashMap::new();
+    count_sets(&orig.body, &mut sets);
     let mut lw = Lw {
         types: &mut p.types,
         locals: orig
@@ -620,6 +666,9 @@ fn lower_one(p: &mut Program, fid: FuncId) {
         loc: None,
         unit,
         cond: None,
+        set_once: sets.into_iter().filter(|s| s.1 == 1).map(|s| s.0).collect(),
+        set_here: RefCell::default(),
+        outside_closure: RefCell::default(),
     };
     lw.state = lw.slot("state", I64);
     lw.tx = lw.slot("tx", Ty::Sender(Box::new(elem.clone())));
@@ -641,11 +690,16 @@ fn lower_one(p: &mut Program, fid: FuncId) {
     let cond = lw.tmp("is_state", Ty::Bool);
     lw.cond = Some(cond);
     // A borrowed closure's environment lives on the C stack of the poll call, which is gone after a
-    // suspension; its captures are pointers into the frame, so rebuild every one on each (re)entry.
+    // suspension; its captures are pointers into the frame, so a block that uses one set elsewhere rebuilds them.
     let mut body = vec![];
-    closure_sites(&orig.body[1..], &lw, &mut body);
+    let rebuild_in = lw.outside_closure.take();
+    let mut closures = vec![];
+    closure_sites(&orig.body[1..], &lw, &mut closures);
     let blocks = std::mem::take(&mut lw.blocks);
-    for (k, b) in blocks.into_iter().enumerate() {
+    for (k, mut b) in blocks.into_iter().enumerate() {
+        if rebuild_in.contains(&k) {
+            b.splice(0..0, closures.iter().cloned());
+        }
         body.push(Stmt::Assign(
             lcl(cond),
             Rvalue::Bin(BinOp::Eq, cp(Lw::sp(lw.state)), int(k as i128)),

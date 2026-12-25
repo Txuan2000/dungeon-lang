@@ -5,7 +5,10 @@
 ## [Chưa phát hành]
 
 ### Thêm
-- `fetch.client()`: giữ kết nối giữa các request, dùng HTTP/2 khi server hỗ trợ.
+- `fetch.client()`: giữ kết nối giữa các request, dùng HTTP/2 khi server hỗ trợ; `max_connections` giới hạn số kết nối HTTP/1.1 tới một server (mặc định 64).
+- `null_cfn()` và `==`, `!=` cho con trỏ hàm C `cfn(..)`.
+- `import c` nhập macro là biểu thức số thực, so sánh, `&&`, `||`, `!` và `?:`.
+- Panic "hết bộ nhớ" in dòng đã cấp phát.
 - `net.TlsConfig.revoke(crl_pem)`: máy chủ từ chối máy khách có chứng chỉ đã bị thu hồi, đổi được danh sách khi đang chạy.
 - `std.http` phục vụ HTTP/2 (ALPN khi có TLS, hoặc khách gửi thẳng khi không có TLS); handler không phải sửa.
 - `[c-deps]` nhận nguồn C++ (`.cpp`, `.cc`, `.cxx`) qua lớp bọc `extern "C"`; libc++ được link sẵn.
