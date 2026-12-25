@@ -730,7 +730,12 @@ impl<'a, 'g> Lx<'a, 'g> {
     }
     fn tmp(&mut self, ty: &Ty) -> LocalId {
         let it = self.pb.slot_ty(ty);
-        self.new_local("t", it)
+        let name = if self.pb.sm.mark_statements {
+            "$t"
+        } else {
+            "t"
+        };
+        self.new_local(name, it)
     }
     fn ty(&self, e: &Expr) -> Ty {
         self.t.expr_ty[&e.id].clone()

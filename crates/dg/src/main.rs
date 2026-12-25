@@ -711,9 +711,9 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if js && (cmd == "emit-c" || o.clif || o.llvm) {
         return Err(Some("target js chỉ có `build`, `run` và `check`".into()));
     }
-    if o.debugger && (js || o.python || o.clif || o.llvm) {
+    if o.debugger && (js || o.python || o.clif || (o.llvm && !o.release)) {
         return Err(Some(
-            "`-g` chỉ dùng cho chương trình native qua backend C (không kèm --python, --target js, --backend clif)"
+            "`-g` chỉ dùng cho chương trình native qua backend C, hoặc LLVM khi có --release (không kèm --python, --target js, --backend clif)"
                 .into(),
         ));
     }
@@ -785,10 +785,11 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if o.release {
         dg_opt::optimize(&mut fe.program); // debug keeps the IR as written
     }
+    let debug_root = o.debugger.then(|| source_root(&input)).transpose()?;
     let c = if o.python {
         dg_cgen::emit_c_python(&fe.program, &module, o.release)
-    } else if o.debugger {
-        dg_cgen::emit_c_with_lines(&fe.program, &source_root(&input)?, o.release)
+    } else if let Some(root) = &debug_root {
+        dg_cgen::emit_c_with_lines(&fe.program, root, o.release)
     } else if o.release {
         dg_cgen::emit_c(&fe.program)
     } else {
@@ -822,14 +823,22 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     objects.extend(tls_dep::objects(&fe.program, target)?);
     if o.python {
         toolchain::compile_python(&c, &out, target, o.release, &env, &objects)?;
-    } else if o.debugger {
-        toolchain::compile_c_for_debugger(&c, &out, target, o.release, &env, &objects)?;
     } else if o.release
         && !o.c_only
         && !o.clif
-        && try_llvm(&fe.program, target, &env, &objects, &out, o.llvm)?
+        && try_llvm(
+            &fe.program,
+            target,
+            &env,
+            &objects,
+            &out,
+            o.llvm,
+            debug_root.as_deref(),
+        )?
     {
         // built by the LLVM IR backend (the default for windows-x64 release builds)
+    } else if o.debugger {
+        toolchain::compile_c_for_debugger(&c, &out, target, o.release, &env, &objects)?;
     } else if !o.release && !o.c_only && try_clif(&fe.program, target, &env, &objects, &out)? {
         // built by the Cranelift backend (the default for debug builds)
     } else {
@@ -932,6 +941,7 @@ fn try_llvm(
     objects: &[PathBuf],
     out: &Path,
     explicit: bool,
+    debug_root: Option<&str>,
 ) -> Result<bool, String> {
     let reason = if target.name != "windows-x64" {
         if !explicit {
@@ -939,7 +949,11 @@ fn try_llvm(
         }
         format!("target {}", target.name)
     } else {
-        match dg_llvm::compile(program) {
+        let compiled = match debug_root {
+            Some(root) => dg_llvm::compile_for_debugger(program, root),
+            None => dg_llvm::compile(program),
+        };
+        match compiled {
             Ok(c) => {
                 let helper = dg_cgen::emit_helper_unit_release(program, &c.wraps);
                 match toolchain::link_llvm(
@@ -950,6 +964,7 @@ fn try_llvm(
                     env,
                     &program.c_headers,
                     objects,
+                    debug_root.is_some(),
                 ) {
                     Ok(()) => return Ok(true),
                     Err(e)
