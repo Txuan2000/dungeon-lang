@@ -1722,7 +1722,8 @@ lẫn arm64. `linux-riscv64`, `wasm32` và `--backend c` giữ đường C.
   field đúng với mã. Enum là struct gồm `tag` và các field `<Biến thể>_<n>`. Biến tạm của front mang tên `$t` khi có `-g` để
   bỏ qua. Stub closure và `dg_clif_entry` cũng có `DISubprogram`, helper biên dịch với `-g`, vì hàm được inline vào nơi không
   có `DISubprogram` sẽ mất dòng. Vẫn `-O3` và vẫn gộp helper bằng `-mlink-builtin-bitcode`; chỉ khác bước link: zig/lld link
-  để có `.pdb` (linker riêng chưa viết PDB). `-g` không kèm `--release`, `--backend c` và target khác windows-x64 vẫn qua C với `#line`.
+  để có `.pdb` (linker riêng chưa viết PDB). Linux dùng cùng metadata nhưng ghi DWARF 4 ngay trong file chạy (zig link, vì linker riêng bỏ `.debug_*` ở bản release). `-g` không
+  kèm `--release`, `--backend c`, macOS và Windows arm64 vẫn qua C với `#line`.
   Tránh hiện giá trị sai: CodeView của LLVM ghi `S_CONSTANT` cho cả biến khi một phần của nó từng là hằng (số 0 lúc
   khởi tạo, số 0 sau khi move). Nên vô hướng Copy dùng `#dbg_declare` kèm `#dbg_value(poison)` ngay sau số 0 khởi tạo; các kiểu
   còn lại dùng `#dbg_value(.., DW_OP_deref)` trên địa chỉ: còn trong bộ nhớ thì hiện đúng, bị SROA tách thì mất hẳn.

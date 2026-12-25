@@ -15,6 +15,7 @@
 
 mod debug;
 
+pub use debug::DebugFormat;
 use debug::{DebugInfo, FuncDebug};
 use dg_cgen::{consumed_temps, CleanupFrame, Layouts, Wrap, WrapOp, FRAME_SIZE};
 use dg_ir::*;
@@ -121,6 +122,7 @@ enum V {
 pub struct Target {
     pub triple: &'static str,
     pub callers_widen_small_integers: bool,
+    pub debug_format: DebugFormat,
 }
 
 struct Cg<'a> {
@@ -1852,7 +1854,7 @@ fn compile_with(p: &Program, target: Target, debug: Option<DebugInfo>) -> Result
         ir.push_str(&tbaa_module());
     }
     if let Some(d) = &mut cg.debug {
-        ir.push_str(&d.module());
+        ir.push_str(&d.module(target.debug_format));
     }
     let wraps = cg.wraps.values().cloned().collect();
     Ok(Compiled { ir, wraps })

@@ -1362,10 +1362,11 @@ pub fn link_llvm(
     let program = compile(user_ll, "ll", &ir_flags, &mh, false)
         .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))?;
     let net = helper_c.contains("#define DG_NET 1"); // std.net: WinSock
-    if debuggable {
+    if debuggable && target.os == "windows" {
         return link_debuggable_pe(&zig, &dir, &program, objects, env, target, net, out_exe);
     }
-    if matches!(target.name, "windows-x64" | "linux-x64") && env.libs.is_empty() {
+    let own_linkable = matches!(target.name, "windows-x64" | "linux-x64") && env.libs.is_empty();
+    if own_linkable && !debuggable {
         let linked = fs::read(&program)
             .map_err(|e| format!("không đọc được {}: {e}", program.display()))
             .and_then(|data| match target.os {
@@ -1381,8 +1382,9 @@ pub fn link_llvm(
     fs::create_dir_all(&work).map_err(|e| format!("không tạo được {}: {e}", work.display()))?;
     let linked = (|| {
         let mut cmd = zig_command(&zig)?;
+        let symbols = if debuggable { "-g" } else { "-s" };
         cmd.current_dir(&work)
-            .args(["cc", "-O3", "-s", "-target", target.triple]);
+            .args(["cc", "-O3", symbols, "-target", target.triple]);
         match target.os {
             "windows" => cmd.args(["-Wl,-Brepro", "-Wl,--gc-sections"]),
             "linux" => cmd.arg("-Wl,--gc-sections"),

@@ -58,6 +58,12 @@ fn is_compiler_temporary(name: &str) -> bool {
     name.starts_with('$')
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum DebugFormat {
+    CodeView,
+    Dwarf,
+}
+
 pub struct FuncDebug {
     subprogram: usize,
     file: usize,
@@ -115,8 +121,11 @@ impl DebugInfo {
         d
     }
 
-    pub fn module(&mut self) -> String {
-        let format = self.node("!{i32 2, !\"CodeView\", i32 1}");
+    pub fn module(&mut self, format: DebugFormat) -> String {
+        let format = self.node(match format {
+            DebugFormat::CodeView => "!{i32 2, !\"CodeView\", i32 1}",
+            DebugFormat::Dwarf => "!{i32 7, !\"Dwarf Version\", i32 4}",
+        });
         let version = self.node("!{i32 2, !\"Debug Info Version\", i32 3}");
         format!(
             "!llvm.dbg.cu = !{{!{COMPILE_UNIT}}}\n!llvm.module.flags = !{{!{format}, !{version}}}\n{}",

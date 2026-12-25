@@ -1001,6 +1001,11 @@ fn llvm_target(target: &Target) -> Option<dg_llvm::Target> {
     Some(dg_llvm::Target {
         triple,
         callers_widen_small_integers,
+        debug_format: if target.os == "windows" {
+            dg_llvm::DebugFormat::CodeView
+        } else {
+            dg_llvm::DebugFormat::Dwarf
+        },
     })
 }
 
@@ -1016,7 +1021,7 @@ fn try_llvm(
     debug_root: Option<&str>,
 ) -> Result<bool, String> {
     let llvm_target = llvm_target(target).filter(|_| {
-        let debug_info_works = target.name == "windows-x64";
+        let debug_info_works = target.name == "windows-x64" || target.os == "linux";
         debug_root.is_none() || debug_info_works
     });
     let reason = if let Some(llvm_target) = llvm_target {

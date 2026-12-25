@@ -166,6 +166,58 @@ fn an_optimized_program_keeps_lines_names_and_types() {
     }
 }
 
+fn gdb(exe: &Path, commands: &[&str]) -> String {
+    let mut gdb = Command::new("gdb");
+    gdb.args(["-batch", "-nx"]);
+    for command in commands {
+        gdb.args(["-ex", command]);
+    }
+    let said = gdb.arg(exe).output().unwrap();
+    String::from_utf8_lossy(&said.stdout).into_owned()
+}
+
+#[test]
+fn an_optimized_linux_program_keeps_lines_names_and_types() {
+    if !zig_installed() || !gdb_installed() {
+        eprintln!("SKIPPED: needs zig + gdb");
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_dwarf");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("steps.dg"), OPTIMIZED_SRC).unwrap();
+    let exe = dir.join("steps");
+    let target = if cfg!(target_arch = "aarch64") {
+        "linux-arm64"
+    } else {
+        "linux-x64"
+    };
+    let build = Command::new(env!("CARGO_BIN_EXE_dg"))
+        .current_dir(&dir)
+        .args(["build", "steps.dg", "-g", "--release", "--backend", "llvm"])
+        .args(["--target", target, "-o"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&build.stderr);
+    assert!(build.status.success(), "{errors}");
+    assert!(!errors.contains("ghi chú"), "{errors}");
+
+    for line in [11, 12, 17, 18, 21, 23] {
+        let said = gdb(&exe, &[&format!("info line steps.dg:{line}")]);
+        assert!(said.contains("starts at address"), "{line}: {said}");
+    }
+    let said = gdb(&exe, &["ptype struct Shape"]);
+    assert!(said.contains("width;") && said.contains("names;"), "{said}");
+
+    if cfg!(target_os = "linux") {
+        let said = gdb(&exe, &["break steps.dg:11", "run", "backtrace"]);
+        assert!(said.contains("steps.dg:11"), "{said}");
+        assert!(said.contains("steps.dg:21"), "{said}");
+        let ran = Command::new(&exe).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "13\n4\n");
+    }
+}
+
 #[test]
 fn debug_information_is_only_for_native_programs() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_js");
