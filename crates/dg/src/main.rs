@@ -791,7 +791,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     lower_async(&mut fe.program)?;
     if o.release {
-        dg_opt::optimize(&mut fe.program); // debug keeps the IR as written
+        dg_opt::optimize(&mut fe.program);
+        still_valid(&fe.program, "tối ưu")?;
     }
     let debug_root = o.debugger.then(|| source_root(&input)).transpose()?;
     let c = if o.python {
@@ -899,14 +900,14 @@ fn source_root(input: &Input) -> Result<String, String> {
 /// `async fn` -> state machines (every backend but JS), then re-validate the IR.
 fn lower_async(p: &mut dg_ir::Program) -> Result<(), Option<String>> {
     dg_ir::asynclower::lower(p);
+    still_valid(p, "biến async thành máy trạng thái")
+}
+
+fn still_valid(p: &dg_ir::Program, step: &str) -> Result<(), Option<String>> {
     dg_ir::validate::validate(p).map_err(|e| {
         Some(format!(
-            "nội bộ: IR sau khi biến async thành máy trạng thái không hợp lệ:
-{}",
-            e.join(
-                "
-"
-            )
+            "nội bộ: IR sau khi {step} không hợp lệ:\n{}",
+            e.join("\n")
         ))
     })
 }
