@@ -11,6 +11,7 @@
 ## `fetch.get` và `fetch.send` mở một kết nối riêng (HTTP/1.1) cho mỗi request; gọi nhiều lần tới cùng server thì dùng `fetch.client()`
 ## để giữ kết nối và dùng HTTP/2. Chưa có: proxy, cookie.
 
+import std.base64
 import std.bin
 import std.gzip
 import std.h2
@@ -1129,7 +1130,7 @@ fn accepted(res: http.Response, key: str, opt: ws.Options) -> Result[(str, bool)
 ## @internal
 async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task[()]) -> Result[(), Error]:
     let at = time.now_ms() + math.max(r.timeout_ms, 1)
-    let key = ws.base64(random.secure_bytes(16))
+    let key = base64.encode(random.secure_bytes(16))
     var asked = r
     asked.url = web_url(r.url)
     if asked.url == "" or asked.method != "GET" or not asked.body.is_empty():

@@ -93,6 +93,7 @@ const HTTP_SRC: &str = include_str!("../std/http.dg");
 const WS_SRC: &str = include_str!("../std/ws.dg");
 const H2_SRC: &str = include_str!("../std/h2.dg");
 const FETCH_SRC: &str = include_str!("../std/fetch.dg");
+const BASE64_SRC: &str = include_str!("../std/base64.dg");
 const TOML_SRC: &str = include_str!("../std/toml.dg");
 const PYTHON_SRC: &str = include_str!("../std/python.dg");
 const REGEX_SRC: &str = include_str!("../std/regex.dg");
@@ -119,6 +120,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "ws" => Some(WS_SRC),
         "h2" => Some(H2_SRC),
         "fetch" => Some(FETCH_SRC),
+        "base64" => Some(BASE64_SRC),
         "toml" => Some(TOML_SRC),
         "python" => Some(PYTHON_SRC),
         "regex" => Some(REGEX_SRC),

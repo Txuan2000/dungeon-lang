@@ -29,6 +29,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("http", include_str!("../../dg-front/std/http.dg")),
     ("ws", include_str!("../../dg-front/std/ws.dg")),
     ("fetch", include_str!("../../dg-front/std/fetch.dg")),
+    ("base64", include_str!("../../dg-front/std/base64.dg")),
     ("toml", include_str!("../../dg-front/std/toml.dg")),
     ("python", include_str!("../../dg-front/std/python.dg")),
     ("regex", include_str!("../../dg-front/std/regex.dg")),

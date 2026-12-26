@@ -1,6 +1,7 @@
-## SHA-256, HMAC-SHA-256 và so sánh hằng thời gian.
+## SHA-256, HMAC-SHA-256, AES-GCM và so sánh hằng thời gian.
 
 import std.bin
+import std.math
 
 ## Hằng số của SHA-256 (FIPS 180-4).
 const ROUND_WORDS: array[u32, 64] = [
@@ -212,3 +213,386 @@ fn hex(data: list[u8]) -> str:
     for b in data:
         out += f"{b:02x}"
     return out
+
+## @internal
+fn swap_bits(q: inout array[u64, 8], i: int, j: int, low: u64, s: u64):
+    let a = q[i]
+    let b = q[j]
+    q[i] = (a & low) | ((b & low) << s)
+    q[j] = ((a >> s) & low) | (b & (low << s))
+
+## @internal
+fn slice_bits(q: inout array[u64, 8]):
+    for i in range(4):
+        swap_bits(q, i * 2, i * 2 + 1, 0x5555555555555555, 1)
+    for i in range(4):
+        let at = (i / 2) * 4 + i % 2
+        swap_bits(q, at, at + 2, 0x3333333333333333, 2)
+    for i in range(4):
+        swap_bits(q, i, i + 4, 0x0F0F0F0F0F0F0F0F, 4)
+
+## Hộp S của AES dưới dạng mạch logic (Boyar, Peralta): không tra bảng nên thời gian không phụ thuộc dữ liệu.
+## @internal
+fn substitute(q: inout array[u64, 8]):
+    let x0 = q[7]
+    let x1 = q[6]
+    let x2 = q[5]
+    let x3 = q[4]
+    let x4 = q[3]
+    let x5 = q[2]
+    let x6 = q[1]
+    let x7 = q[0]
+    let y14 = x3 ^ x5
+    let y13 = x0 ^ x6
+    let y9 = x0 ^ x3
+    let y8 = x0 ^ x5
+    let t0 = x1 ^ x2
+    let y1 = t0 ^ x7
+    let y4 = y1 ^ x3
+    let y12 = y13 ^ y14
+    let y2 = y1 ^ x0
+    let y5 = y1 ^ x6
+    let y3 = y5 ^ y8
+    let t1 = x4 ^ y12
+    let y15 = t1 ^ x5
+    let y20 = t1 ^ x1
+    let y6 = y15 ^ x7
+    let y10 = y15 ^ t0
+    let y11 = y20 ^ y9
+    let y7 = x7 ^ y11
+    let y17 = y10 ^ y11
+    let y19 = y10 ^ y8
+    let y16 = t0 ^ y11
+    let y21 = y13 ^ y16
+    let y18 = x0 ^ y16
+    let t2 = y12 & y15
+    let t3 = y3 & y6
+    let t4 = t3 ^ t2
+    let t5 = y4 & x7
+    let t6 = t5 ^ t2
+    let t7 = y13 & y16
+    let t8 = y5 & y1
+    let t9 = t8 ^ t7
+    let t10 = y2 & y7
+    let t11 = t10 ^ t7
+    let t12 = y9 & y11
+    let t13 = y14 & y17
+    let t14 = t13 ^ t12
+    let t15 = y8 & y10
+    let t16 = t15 ^ t12
+    let t17 = t4 ^ t14
+    let t18 = t6 ^ t16
+    let t19 = t9 ^ t14
+    let t20 = t11 ^ t16
+    let t21 = t17 ^ y20
+    let t22 = t18 ^ y19
+    let t23 = t19 ^ y21
+    let t24 = t20 ^ y18
+    let t25 = t21 ^ t22
+    let t26 = t21 & t23
+    let t27 = t24 ^ t26
+    let t28 = t25 & t27
+    let t29 = t28 ^ t22
+    let t30 = t23 ^ t24
+    let t31 = t22 ^ t26
+    let t32 = t31 & t30
+    let t33 = t32 ^ t24
+    let t34 = t23 ^ t33
+    let t35 = t27 ^ t33
+    let t36 = t24 & t35
+    let t37 = t36 ^ t34
+    let t38 = t27 ^ t36
+    let t39 = t29 & t38
+    let t40 = t25 ^ t39
+    let t41 = t40 ^ t37
+    let t42 = t29 ^ t33
+    let t43 = t29 ^ t40
+    let t44 = t33 ^ t37
+    let t45 = t42 ^ t41
+    let z0 = t44 & y15
+    let z1 = t37 & y6
+    let z2 = t33 & x7
+    let z3 = t43 & y16
+    let z4 = t40 & y1
+    let z5 = t29 & y7
+    let z6 = t42 & y11
+    let z7 = t45 & y17
+    let z8 = t41 & y10
+    let z9 = t44 & y12
+    let z10 = t37 & y3
+    let z11 = t33 & y4
+    let z12 = t43 & y13
+    let z13 = t40 & y5
+    let z14 = t29 & y2
+    let z15 = t42 & y9
+    let z16 = t45 & y14
+    let z17 = t41 & y8
+    let t46 = z15 ^ z16
+    let t47 = z10 ^ z11
+    let t48 = z5 ^ z13
+    let t49 = z9 ^ z10
+    let t50 = z2 ^ z12
+    let t51 = z2 ^ z5
+    let t52 = z7 ^ z8
+    let t53 = z0 ^ z3
+    let t54 = z6 ^ z7
+    let t55 = z16 ^ z17
+    let t56 = z12 ^ t48
+    let t57 = t50 ^ t53
+    let t58 = z4 ^ t46
+    let t59 = z3 ^ t54
+    let t60 = t46 ^ t57
+    let t61 = z14 ^ t57
+    let t62 = t52 ^ t58
+    let t63 = t49 ^ t58
+    let t64 = z4 ^ t59
+    let t65 = t61 ^ t62
+    let t66 = z1 ^ t63
+    let t67 = t64 ^ t65
+    let s3 = t53 ^ t66
+    q[7] = t59 ^ t63
+    q[6] = t64 ^ s3 ^ 0xFFFFFFFFFFFFFFFF
+    q[5] = t55 ^ t67 ^ 0xFFFFFFFFFFFFFFFF
+    q[4] = s3
+    q[3] = t51 ^ t66
+    q[2] = t47 ^ t65
+    q[1] = t56 ^ t62 ^ 0xFFFFFFFFFFFFFFFF
+    q[0] = t48 ^ t60 ^ 0xFFFFFFFFFFFFFFFF
+
+## @internal
+fn shift_rows(q: inout array[u64, 8]):
+    for i in range(8):
+        let x = q[i]
+        let a = (x & 0x000000000000FFFF) | ((x & 0x00000000FFF00000) >> 4) | ((x & 0x00000000000F0000) << 12)
+        let b = ((x & 0x0000FF0000000000) >> 8) | ((x & 0x000000FF00000000) << 8)
+        q[i] = a | b | ((x & 0xF000000000000000) >> 12) | ((x & 0x0FFF000000000000) << 4)
+
+## @internal
+fn mix_columns(q: inout array[u64, 8]):
+    let old = q
+    for i in range(8):
+        let x = old[i]
+        let r = (x >> 16) | (x << 48)
+        let before = old[(i + 7) % 8]
+        let carry = before ^ (before >> 16) ^ (before << 48)
+        let top = old[7] ^ (old[7] >> 16) ^ (old[7] << 48)
+        let y = x ^ r
+        q[i] = carry ^ r ^ (y << 32) ^ (y >> 32) ^ (top if i == 1 or i == 3 or i == 4 else 0)
+
+## @internal
+fn spread(w: u32) -> u64:
+    let x = w.to_u64()
+    let y = (x | (x << 16)) & 0x0000FFFF0000FFFF
+    return (y | (y << 8)) & 0x00FF00FF00FF00FF
+
+## @internal
+fn gather(q: u64) -> u32:
+    let x = q & 0x00FF00FF00FF00FF
+    let y = (x | (x >> 8)) & 0x0000FFFF0000FFFF
+    return ((y | (y >> 16)) & 0xFFFFFFFF).to_u32()
+
+## @internal
+fn substitute_word(w: u32) -> u32:
+    var q: array[u64, 8] = [w.to_u64(), 0, 0, 0, 0, 0, 0, 0]
+    slice_bits(q)
+    substitute(q)
+    slice_bits(q)
+    return (q[0] & 0xFFFFFFFF).to_u32()
+
+## @internal
+fn word_le(b: list[u8], at: int) -> u32:
+    return b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+
+## @internal
+fn expand_key(key: list[u8]) -> list[u64]:
+    let n = key.len() / 4
+    var w: list[u32] = []
+    for i in range(n):
+        w.push(word_le(key, i * 4))
+    var round: u32 = 1
+    for i in range(n, 4 * (n + 7)):
+        var t = w[i - 1]
+        if i % n == 0:
+            t = substitute_word((t << 24) | (t >> 8)) ^ round
+            round = (round << 1) ^ (0x11B if round >= 128 else 0)
+        elif n > 6 and i % n == 4:
+            t = substitute_word(t)
+        w.push(t ^ w[i - n])
+    var out: list[u64] = []
+    for i in range(n + 7):
+        let a = spread(w[i * 4]) | (spread(w[i * 4 + 2]) << 8)
+        let b = spread(w[i * 4 + 1]) | (spread(w[i * 4 + 3]) << 8)
+        var q: array[u64, 8] = [a, a, a, a, b, b, b, b]
+        slice_bits(q)
+        for x in q:
+            out.push(x)
+    return out
+
+## Bốn khối liên tiếp của dòng khóa CTR, đếm từ `counter`.
+## @internal
+fn key_stream(keys: list[u64], nonce: array[u32, 3], counter: u32) -> list[u32]:
+    var q: array[u64, 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(4):
+        let c = counter.wrapping_add(i.to_u32())
+        let last = (c << 24) | ((c & 0xFF00) << 8) | ((c >> 8) & 0xFF00) | (c >> 24)
+        q[i] = spread(nonce[0]) | (spread(nonce[2]) << 8)
+        q[i + 4] = spread(nonce[1]) | (spread(last) << 8)
+    slice_bits(q)
+    let rounds = keys.len() / 8 - 1
+    for i in range(8):
+        q[i] = q[i] ^ keys[i]
+    for r in range(1, rounds + 1):
+        substitute(q)
+        shift_rows(q)
+        if r < rounds:
+            mix_columns(q)
+        for i in range(8):
+            q[i] = q[i] ^ keys[r * 8 + i]
+    slice_bits(q)
+    var out: list[u32] = []
+    for i in range(4):
+        out.extend([gather(q[i]), gather(q[i + 4]), gather(q[i] >> 8), gather(q[i + 4] >> 8)])
+    return out
+
+## @internal
+fn crypt(keys: list[u64], nonce: array[u32, 3], data: list[u8]) -> list[u8]:
+    var out: list[u8] = []
+    var counter: u32 = 2
+    var at = 0
+    while at < data.len():
+        let stream = key_stream(keys, nonce, counter)
+        let end = math.min(at + 64, data.len())
+        for i in range(at, end):
+            let k = i - at
+            out.push(data[i] ^ ((stream[k / 4] >> (k % 4 * 8).to_u32()) & 255).to_u8())
+        counter = counter.wrapping_add(4)
+        at += 64
+    return out
+
+## Nhân không nhớ, 64 bit thấp; dùng phép nhân số nguyên có chừa chỗ trống nên không tra bảng.
+## @internal
+fn carryless(x: u64, y: u64) -> u64:
+    let m: u64 = 0x1111111111111111
+    let a = [x & m, x & (m << 1), x & (m << 2), x & (m << 3)]
+    let b = [y & m, y & (m << 1), y & (m << 2), y & (m << 3)]
+    var z: u64 = 0
+    for i in range(4):
+        var part: u64 = 0
+        for j in range(4):
+            part = part ^ a[j].wrapping_mul(b[(i + 4 - j) % 4])
+        z = z | (part & (m << i.to_u64()))
+    return z
+
+## @internal
+fn reverse_bits(v: u64) -> u64:
+    var x = v
+    x = ((x & 0x5555555555555555) << 1) | ((x >> 1) & 0x5555555555555555)
+    x = ((x & 0x3333333333333333) << 2) | ((x >> 2) & 0x3333333333333333)
+    x = ((x & 0x0F0F0F0F0F0F0F0F) << 4) | ((x >> 4) & 0x0F0F0F0F0F0F0F0F)
+    x = ((x & 0x00FF00FF00FF00FF) << 8) | ((x >> 8) & 0x00FF00FF00FF00FF)
+    x = ((x & 0x0000FFFF0000FFFF) << 16) | ((x >> 16) & 0x0000FFFF0000FFFF)
+    return (x << 32) | (x >> 32)
+
+## @internal
+struct Ghash:
+    h1: u64
+    h0: u64
+    y1: u64
+    y0: u64
+
+impl Ghash:
+    ## @internal
+    fn mix(inout self, high: u64, low: u64):
+        let y1 = self.y1 ^ high
+        let y0 = self.y0 ^ low
+        let h1 = self.h1
+        let h0 = self.h0
+        let (y1r, y0r, h1r, h0r) = (reverse_bits(y1), reverse_bits(y0), reverse_bits(h1), reverse_bits(h0))
+        let z0 = carryless(y0, h0)
+        let z1 = carryless(y1, h1)
+        let z2 = carryless(y0 ^ y1, h0 ^ h1) ^ z0 ^ z1
+        let t0 = carryless(y0r, h0r)
+        let t1 = carryless(y1r, h1r)
+        let t2 = carryless(y0r ^ y1r, h0r ^ h1r) ^ t0 ^ t1
+        let r0 = z0
+        let r1 = (reverse_bits(t0) >> 1) ^ z2
+        let r2 = z1 ^ (reverse_bits(t2) >> 1)
+        let r3 = reverse_bits(t1) >> 1
+        let v0 = r0 << 1
+        var v1 = (r1 << 1) | (r0 >> 63)
+        var v2 = (r2 << 1) | (r1 >> 63)
+        var v3 = (r3 << 1) | (r2 >> 63)
+        v2 = v2 ^ v0 ^ (v0 >> 1) ^ (v0 >> 2) ^ (v0 >> 7)
+        v1 = v1 ^ (v0 << 63) ^ (v0 << 62) ^ (v0 << 57)
+        v3 = v3 ^ v1 ^ (v1 >> 1) ^ (v1 >> 2) ^ (v1 >> 7)
+        v2 = v2 ^ (v1 << 63) ^ (v1 << 62) ^ (v1 << 57)
+        self.y1 = v3
+        self.y0 = v2
+
+    ## @internal
+    fn add(inout self, data: list[u8]):
+        var at = 0
+        while at < data.len():
+            var high: u64 = 0
+            var low: u64 = 0
+            for i in range(8):
+                high = (high << 8) | (data[at + i].to_u64() if at + i < data.len() else 0)
+                low = (low << 8) | (data[at + 8 + i].to_u64() if at + 8 + i < data.len() else 0)
+            self.mix(high, low)
+            at += 16
+
+## @internal
+fn swap_bytes(w: u32) -> u64:
+    return ((w << 24) | ((w & 0xFF00) << 8) | ((w >> 8) & 0xFF00) | (w >> 24)).to_u64()
+
+## @internal
+fn gcm_setup(key: list[u8], nonce: list[u8]) -> (list[u64], array[u32, 3]):
+    assert(key.len() == 32 or key.len() == 16, "khóa AES-GCM phải dài 32 byte (AES-256) hoặc 16 byte (AES-128)")
+    assert(nonce.len() == 12, "nonce của AES-GCM phải dài 12 byte")
+    let start: array[u32, 3] = [word_le(nonce, 0), word_le(nonce, 4), word_le(nonce, 8)]
+    return (expand_key(key), start)
+
+## @internal
+fn gcm_tag(keys: list[u64], nonce: array[u32, 3], sealed: list[u8], extra: list[u8]) -> list[u8]:
+    let h = key_stream(keys, [0, 0, 0], 0)
+    var g = Ghash(h1=(swap_bytes(h[0]) << 32) | swap_bytes(h[1]), h0=(swap_bytes(h[2]) << 32) | swap_bytes(h[3]), y1=0, y0=0)
+    g.add(extra)
+    g.add(sealed)
+    g.mix((extra.len() * 8).to_u64(), (sealed.len() * 8).to_u64())
+    let mask = key_stream(keys, nonce, 1)
+    let high = g.y1 ^ (swap_bytes(mask[0]) << 32) ^ swap_bytes(mask[1])
+    let low = g.y0 ^ (swap_bytes(mask[2]) << 32) ^ swap_bytes(mask[3])
+    var tag: list[u8] = []
+    for half in [high, low]:
+        for i in range(8):
+            tag.push(((half >> (56 - i * 8).to_u64()) & 255).to_u8())
+    return tag
+
+## Mã hóa và xác thực `data` bằng AES-GCM; trả bản mã kèm 16 byte thẻ xác thực ở cuối. `key` dài 32 byte (AES-256) hoặc 16 byte. `nonce` dài 12 byte và
+## **không bao giờ được dùng lại với cùng khóa**: lấy `random.secure_bytes(12)` cho mỗi lần rồi lưu cạnh bản mã (nó không bí mật). `extra` được xác thực nhưng không
+## mã hóa, ví dụ tên file. Thời gian chạy không phụ thuộc khóa hay nội dung.
+##
+##     let nonce = random.secure_bytes(12)
+##     let sealed = crypto.aes_gcm_seal(key, nonce, data, [])
+##     let back = crypto.aes_gcm_open(key, nonce, sealed, [])
+fn aes_gcm_seal(key: list[u8], nonce: list[u8], data: list[u8], extra: list[u8]) -> list[u8]:
+    let (keys, n) = gcm_setup(key, nonce)
+    assert(data.len() <= 68719476704, "dữ liệu quá dài cho một lần AES-GCM")
+    var out = crypt(keys, n, data)
+    out.extend(gcm_tag(keys, n, out, extra))
+    return out
+
+## Giải mã kết quả của `aes_gcm_seal`. `None` nếu khóa, nonce, `extra` hay bản mã không khớp; khi đó không có byte nào được trả ra.
+fn aes_gcm_open(key: list[u8], nonce: list[u8], sealed: list[u8], extra: list[u8]) -> Option[list[u8]]:
+    let (keys, n) = gcm_setup(key, nonce)
+    if sealed.len() < 16 or sealed.len() > 68719476720:
+        return None
+    let cut = sealed.len() - 16
+    let body = sealed.slice(0, cut)
+    let tag = gcm_tag(keys, n, body, extra)
+    var diff: u8 = 0
+    for i in range(16):
+        diff = diff | (tag[i] ^ sealed[cut + i])
+    if diff != 0:
+        return None
+    return Some(crypt(keys, n, body))
