@@ -52,3 +52,51 @@ fn emit_c_closed_pipe_exits_cleanly() {
     assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
     assert_ne!(out.status.code(), Some(101));
 }
+
+fn json_of(args: &[&str]) -> (i32, serde_json::Value) {
+    let out = dg(args);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    (out.status.code().unwrap(), value)
+}
+
+#[test]
+fn check_prints_diagnostics_as_json() {
+    let (code, bad) = json_of(&["check", "--json", "tests/fail/01_use_after_move.dg"]);
+    assert_eq!(
+        (code, &bad["schema"], &bad["ok"]),
+        (1, &1.into(), &false.into())
+    );
+    let first = &bad["diagnostics"][0];
+    assert_eq!(first["severity"], "error");
+    assert_eq!(first["file"], "tests/fail/01_use_after_move.dg");
+    let (line, start) = (&first["line"], &first["range"]["start"]);
+    assert_eq!(line.as_u64().unwrap(), start["line"].as_u64().unwrap() + 1);
+    let column = first["column"].as_u64().unwrap();
+    assert_eq!(column, start["character"].as_u64().unwrap() + 1);
+    for part in [first, &first["notes"][0]] {
+        assert!(!part["message"].as_str().unwrap().is_empty());
+    }
+
+    let (code, good) = json_of(&["check", "tests/run/c21_html.dg", "--json"]);
+    let clean = serde_json::json!({ "schema": 1, "ok": true, "diagnostics": [] });
+    assert_eq!((code, good), (0, clean));
+    assert!(!dg(&["build", "--json", "tests/run/c21_html.dg"])
+        .status
+        .success());
+}
+
+#[test]
+fn symbols_are_lsp_document_symbols() {
+    let (code, out) = json_of(&["symbols", "crates/dg-front/std/html.dg", "--json"]);
+    assert_eq!((code, &out["schema"]), (0, &1.into()));
+    let symbols: Vec<lsp_types::DocumentSymbol> =
+        serde_json::from_value(out["symbols"].clone()).unwrap();
+    let html = &symbols[0];
+    assert_eq!(
+        (html.name.as_str(), html.kind),
+        ("Html", lsp_types::SymbolKind::STRUCT)
+    );
+    assert_eq!(html.children.as_ref().unwrap()[0].name, "markup");
+    assert!(symbols.iter().any(|s| s.name == "safe_url"));
+}

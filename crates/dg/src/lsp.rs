@@ -103,7 +103,7 @@ fn handle_request(
             let params = serde_json::from_value::<DocumentSymbolParams>(request.params.clone())?;
             let symbols = documents
                 .get(&params.text_document.uri)
-                .map(|src| document_symbols(src))
+                .map(|src| document_symbols(src).unwrap_or_default())
                 .unwrap_or_default();
             serde_json::to_value(DocumentSymbolResponse::Nested(symbols))?
         }
@@ -655,15 +655,10 @@ fn parse_document(src: &str) -> Option<dg_ast::Module> {
     dg_parse::parse_file(0, src, &mut next_id).ok()
 }
 
-fn document_symbols(src: &str) -> Vec<DocumentSymbol> {
-    let Some(module) = parse_document(src) else {
-        return Vec::new();
-    };
-    module
-        .items
-        .iter()
-        .flat_map(|item| item_symbols(item, src))
-        .collect()
+pub fn document_symbols(src: &str) -> Option<Vec<DocumentSymbol>> {
+    let module = parse_document(src)?;
+    let symbols = module.items.iter().flat_map(|item| item_symbols(item, src));
+    Some(symbols.collect())
 }
 
 fn item_symbols(item: &Item, src: &str) -> Vec<DocumentSymbol> {
@@ -798,7 +793,7 @@ fn symbol(
     }
 }
 
-fn span_to_range(span: Span, src: &str) -> Range {
+pub fn span_to_range(span: Span, src: &str) -> Range {
     Range::new(
         offset_to_position(src, span.lo as usize),
         offset_to_position(src, span.hi.max(span.lo) as usize),

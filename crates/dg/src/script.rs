@@ -713,8 +713,7 @@ pub fn run(job: &Job) -> Result<(), String> {
         &env,
         &[],
         dg_front::Mode::Normal,
-        false,
-        false,
+        crate::Asked::default(),
     )
     .map_err(|e| {
         e.unwrap_or_else(|| {

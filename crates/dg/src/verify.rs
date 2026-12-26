@@ -1,6 +1,6 @@
 use crate::{
-    cdeps, deps_setup, enter_project_root, front, host_target, load_input, lower_async, main_dir,
-    python, source, toolchain, try_clif,
+    cdeps, deps_setup, enter_project_root, front, host_target, inspect, load_input, lower_async,
+    main_dir, python, source, toolchain, try_clif, Asked,
 };
 use dg_verify::{Finding, Report, Status, Verdict};
 use serde_json::{json, Map, Value as Json};
@@ -61,7 +61,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }
     let mode = dg_front::Mode::Verify;
-    let (fe, _) = front(&input, target, &env, &pkgs, mode, false, false)?;
+    let (fe, _) = front(&input, target, &env, &pkgs, mode, Asked::default())?;
     let to_verify = fe
         .to_verify
         .ok_or_else(|| Some("lỗi nội bộ: thiếu chương trình để kiểm chứng".to_string()))?;
@@ -201,7 +201,7 @@ fn to_json(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
         })
     }));
     json!({
-        "schema": 1,
+        "schema": inspect::SCHEMA,
         "verified": all_proven(checked, skipped),
         "not_checked": ["termination", "stack_overflow", "out_of_memory"],
         "functions": functions,
