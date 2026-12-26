@@ -4,6 +4,12 @@
 
 ## [Chưa phát hành]
 
+## [0.1.3] — 2026-12-27
+
+WebRTC đi được qua TURN, regex có lớp Unicode, `std.html`, và các lỗi tìm được khi rà soát mã nguồn. Nên nâng cấp từ `0.1.2` nếu dùng `async`, `std.sqlite` nhiều kết nối, hay `dg verify`.
+
+**Cần để ý khi nâng cấp:** `dg verify` nay exit 1 khi file không có gì để chứng minh; script CI dựa vào exit 0 ở trường hợp đó phải sửa lại.
+
 ### Thêm
 - `std.webrtc` đi qua máy chủ TURN khi hai bên không nối thẳng được: `Options.turn` nhận `turn:` (UDP), `turn:...?transport=tcp` và `turns:` (TLS); `Options.relay_only` chỉ đi qua TURN và không để lộ địa chỉ của mình.
   Phần giao thức nằm ở `std.turn`, không đụng tới socket.
