@@ -1,0 +1,6 @@
+@test
+fn hidden_find_index():
+    assert_eq(find_index([4, 7, 7], 7).unwrap_or(-1), 1)
+    assert_eq(find_index([4, 7], 4).unwrap_or(-1), 0)
+    assert_eq(find_index([4, 7], 9).unwrap_or(-1), -1)
+    assert_eq(find_index([], 9).unwrap_or(-1), -1)

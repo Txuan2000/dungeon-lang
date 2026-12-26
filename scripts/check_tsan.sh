@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ThreadSanitizer over every tests/run program that uses threads (std.thread / std.task / std.net), built by the
+# ThreadSanitizer over every tests/run and tests/panic program that uses threads (std.thread / std.task / std.net), built by the
 # pinned zig (`zig cc -fsanitize=thread`), Linux only (R-11: there was no TSan at all). A data race makes TSan print
 # "WARNING: ThreadSanitizer" and the program fails. usage: check_tsan.sh <dg-binary> [name-filter]
 set -u
@@ -15,7 +15,7 @@ case "$work" in /tmp/?*|"${TMPDIR:-/tmp}"/?*) ;; *) echo "refuse: temp dir $work
 trap 'rm -rf "$work"' EXIT
 cd "$repo_root" || exit 1
 pass=0; fail=0
-for f in $(grep -lE '^import std\.(thread|task|net)' tests/run/*.dg tests/panic/*callback*.dg); do
+for f in $(grep -lE '^import std\.(thread|task|net)' tests/run/*.dg tests/panic/*.dg); do
     [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
     [ -f "${f%.dg}.in" ] && continue
     "$dg" emit-c "$f" > "$work/main.c" 2> "$work/log" || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }

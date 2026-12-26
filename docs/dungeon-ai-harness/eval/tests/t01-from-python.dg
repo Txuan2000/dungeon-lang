@@ -1,0 +1,4 @@
+@test
+fn hidden_average():
+    assert(average([]).is_none())
+    assert_eq(average([1.0, 2.0, 6.0]).unwrap_or(0.0), 3.0)

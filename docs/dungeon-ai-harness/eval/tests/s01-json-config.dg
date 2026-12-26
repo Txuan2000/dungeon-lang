@@ -1,0 +1,15 @@
+@test
+fn hidden_config():
+    match read_config("{\"name\": \"a\", \"port\": 80}"):
+        Ok(c) =>
+            assert_eq(c.name, "a")
+            assert_eq(c.port, 80)
+        Err(e) => panic(e)
+    match read_config("{\"name\": \"b\"}"):
+        Ok(c) => assert_eq(c.port, 8080)
+        Err(e) => panic(e)
+    assert(read_config("{\"port\": 80}").is_err())
+    assert(read_config("{\"name\": 5}").is_err())
+    assert(read_config("{\"name\": \"a\", \"port\": \"80\"}").is_err())
+    assert(read_config("{hỏng").is_err())
+    assert(read_config("[]").is_err())

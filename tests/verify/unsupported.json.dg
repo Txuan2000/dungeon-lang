@@ -1,0 +1,12 @@
+@safe
+fn first_byte(p: ptr[u8]) -> int:
+    ensures result >= 0
+    unsafe:
+        return p.read().to_int()
+
+@no_panic
+fn unused[T](x: T) -> int:
+    return 1
+
+fn main():
+    print(1)

@@ -552,6 +552,29 @@ fn http_agent(https_only: bool, status_as_error: bool, silence: Duration) -> ure
         .into()
 }
 
+fn put_in_place(made: &Path, dir: &Path, complete: &dyn Fn() -> bool) -> Result<(), String> {
+    if complete() || fs::rename(made, dir).is_ok() || complete() {
+        return Ok(());
+    }
+    let _ = fs::remove_dir_all(dir);
+    match fs::rename(made, dir) {
+        Err(e) if !complete() => Err(format!("không đổi tên được {}: {e}", made.display())),
+        _ => Ok(()),
+    }
+}
+
+const MAX_DOWNLOAD: u64 = 1 << 30;
+const MAX_UNPACKED: u64 = 4 << 30;
+
+fn copy_within(r: &mut dyn Read, w: &mut dyn Write, room: &mut u64) -> Result<(), String> {
+    let got = std::io::copy(&mut r.take(*room + 1), w).map_err(|e| e.to_string())?;
+    if got > *room {
+        return Err("nội dung lớn hơn mức cho phép".into());
+    }
+    *room -= got;
+    Ok(())
+}
+
 fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Result<String, String> {
     let agent = http_agent(https_only, true, SILENT_SERVER);
     let mut resp = agent
@@ -569,6 +592,12 @@ fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Resu
             .map_err(|e| format!("lỗi khi tải {url}: {e}"))?;
         if n == 0 {
             break;
+        }
+        if got + n as u64 > MAX_DOWNLOAD {
+            return Err(format!(
+                "{url} lớn hơn {} MiB, dừng lại",
+                MAX_DOWNLOAD >> 20
+            ));
         }
         hasher.update(&buf[..n]);
         file.write_all(&buf[..n])
@@ -710,7 +739,7 @@ pub(crate) fn fetch_archive(
         let dest = root.join(&actual);
         if !dest.is_dir() {
             let x = tmp.join("x");
-            extract(&archive, url, &x)?;
+            extract(&archive, url, &x, MAX_UNPACKED)?;
             let mut top = fs::read_dir(&x)
                 .map_err(|e| e.to_string())?
                 .filter_map(|e| e.ok());
@@ -741,18 +770,17 @@ pub(crate) fn fetch_archive(
 
 /// Extracts .tar.gz/.tgz/.zip into `out`, refusing any entry that could land outside it
 /// (`..`, absolute paths, symlinks/hardlinks/devices).
-fn extract(archive: &Path, url: &str, out: &Path) -> Result<(), String> {
+fn extract(archive: &Path, url: &str, out: &Path, mut room: u64) -> Result<(), String> {
     let f = fs::File::open(archive).map_err(|e| e.to_string())?;
     let unsafe_entry = |name: &str| format!("file nén chứa mục không an toàn `{name}`, dừng lại");
     let io = |e: std::io::Error| format!("giải nén thất bại: {e}");
-    let write = |rel: &Path, r: &mut dyn Read| -> Result<(), String> {
+    let mut write = |rel: &Path, r: &mut dyn Read| -> Result<(), String> {
         let p = out.join(rel);
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent).map_err(io)?;
         }
         let mut f = fs::File::create(&p).map_err(io)?;
-        std::io::copy(r, &mut f).map_err(io)?;
-        Ok(())
+        copy_within(r, &mut f, &mut room).map_err(|e| format!("giải nén thất bại: {e}"))
     };
     if url.split(['?', '#']).next().unwrap_or("").ends_with(".zip") {
         let zerr = |e: zip::result::ZipError| format!("giải nén zip thất bại: {e}");
@@ -1933,20 +1961,9 @@ fn libc_dir(zig: &Path, triple: &str) -> Result<PathBuf, String> {
         }
         let _ = fs::remove_file(tmp.join("t.c"));
         let _ = fs::remove_file(tmp.join("t.out"));
-        // another process may have put a complete copy in place meanwhile and be linking with it
-        if FILES.iter().all(|f| dir.join(f).exists()) {
-            return Err(String::new());
-        }
-        fs::remove_dir_all(&dir).ok();
-        fs::rename(&tmp, &dir).map_err(|e| e.to_string())
+        put_in_place(&tmp, &dir, &|| FILES.iter().all(|f| dir.join(f).exists()))
     })();
-    if res.as_ref().is_err_and(|e| e.is_empty()) {
-        let _ = fs::remove_dir_all(&tmp);
-        return Ok(dir);
-    }
-    if res.is_err() {
-        let _ = fs::remove_dir_all(&tmp);
-    }
+    let _ = fs::remove_dir_all(&tmp);
     res.map(|()| dir)
 }
 
@@ -2091,19 +2108,9 @@ fn win_crt_dir(zig: &Path, triple: &str, image: &WindowsImage) -> Result<PathBuf
         let _ = fs::remove_file(tmp.join("t.exe"));
         let _ = fs::remove_file(tmp.join("t.pdb"));
         fs::write(tmp.join("done"), "").map_err(|e| e.to_string())?;
-        // another process may have completed the same copy meanwhile
-        if dir.join("done").exists() {
-            return Err(String::new());
-        }
-        fs::rename(&tmp, &dir).map_err(|e| e.to_string())
+        put_in_place(&tmp, &dir, &|| dir.join("done").exists())
     })();
-    if res.as_ref().is_err_and(|e| e.is_empty()) {
-        let _ = fs::remove_dir_all(&tmp);
-        return Ok(dir);
-    }
-    if res.is_err() {
-        let _ = fs::remove_dir_all(&tmp);
-    }
+    let _ = fs::remove_dir_all(&tmp);
     res.map(|()| dir)
 }
 
@@ -2946,6 +2953,37 @@ mod tests {
     }
 
     #[test]
+    fn builders_that_finish_together_share_one_copy() {
+        let root = std::env::temp_dir().join(format!("dg-place-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("kit");
+        let made = |n: usize| {
+            let made = root.join(format!("tmp{n}"));
+            fs::create_dir_all(&made).unwrap();
+            fs::write(made.join("done"), "").unwrap();
+            made
+        };
+        let complete = || dir.join("done").exists();
+
+        let first_look = std::cell::Cell::new(true);
+        let other_wins_after_the_first_look = || {
+            if first_look.replace(false) {
+                fs::rename(made(0), &dir).unwrap();
+                return false;
+            }
+            complete()
+        };
+        put_in_place(&made(1), &dir, &other_wins_after_the_first_look).unwrap();
+        assert!(complete());
+
+        fs::remove_file(dir.join("done")).unwrap();
+        fs::write(dir.join("half"), "").unwrap();
+        put_in_place(&made(2), &dir, &complete).unwrap();
+        assert!(complete() && !dir.join("half").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn extract_refuses_escapes() {
         use tar::EntryType::{Regular, Symlink};
         let dir = std::env::temp_dir().join(format!("dg-extract-{}", std::process::id()));
@@ -2955,7 +2993,7 @@ mod tests {
             let a = dir.join(name);
             fs::write(&a, bytes).unwrap();
             let out = dir.join(format!("{name}.out"));
-            extract(&a, &format!("https://x/{name}"), &out).map(|_| out)
+            extract(&a, &format!("https://x/{name}"), &out, 3).map(|_| out)
         };
         let ok = run("ok.tar.gz", tgz(&[("top/src/a.c", Regular)])).unwrap();
         assert_eq!(fs::read(ok.join("top/src/a.c")).unwrap(), b"hi");
@@ -2966,6 +3004,8 @@ mod tests {
         assert_eq!(fs::read(ok.join("top/a.h")).unwrap(), b"hi");
         assert!(run("dd.zip", zip_with(&["top/../../evil.c"])).is_err());
         assert!(run("abs.zip", zip_with(&["/evil.c"])).is_err());
+        assert!(run("big.tgz", tgz(&[("top/a", Regular), ("top/b", Regular)])).is_err());
+        assert!(run("big.zip", zip_with(&["top/a", "top/b"])).is_err());
         assert!(!dir.parent().unwrap().join("evil.c").exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3085,7 +3125,7 @@ mod tests {
             let work = base.join(i.to_string());
             fs::create_dir_all(&work).unwrap();
             fs::write(work.join("a"), &bytes).unwrap();
-            let _ = extract(&work.join("a"), url, &work.join("out"));
+            let _ = extract(&work.join("a"), url, &work.join("out"), MAX_UNPACKED);
             let mut names: Vec<_> = fs::read_dir(&work)
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

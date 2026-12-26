@@ -1,0 +1,12 @@
+@test
+fn hidden_inventory():
+    var bag = Inventory(items={})
+    bag.add("táo", 3)
+    bag.add("táo", 2)
+    assert_eq(bag.count("táo"), 5)
+    assert_eq(bag.count("lê"), 0)
+    assert(bag.take("táo", 6).is_err())
+    assert_eq(bag.count("táo"), 5)
+    assert(bag.take("lê", 1).is_err())
+    assert_eq(bag.take("táo", 5).unwrap_or(-1), 0)
+    assert_eq(bag.count("táo"), 0)

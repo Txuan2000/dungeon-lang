@@ -87,6 +87,7 @@ const JS_EXTERNS: &[&str] = &[
     "dg_tls_close",
     "dg_tls_http2",
     "dg_task_park_key",
+    "dg_loop_due",
     "dg_task_park",
     "dg_task_unpark",
     "dg_fs_write_text",

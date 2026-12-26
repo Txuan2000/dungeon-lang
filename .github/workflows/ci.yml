@@ -58,6 +58,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/setup
       - run: DG_TEST_WASM=1 bash scripts/ci_test.sh run-all
+      - run: python3 docs/dungeon-ai-harness/eval/run_eval.py --self-test --dg target/debug/dg
       - name: Raylib game in a virtual display
         shell: bash
         run: |

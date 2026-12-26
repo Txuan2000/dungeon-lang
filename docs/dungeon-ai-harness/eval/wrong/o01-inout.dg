@@ -1,0 +1,5 @@
+struct Counter:
+    value: int
+
+fn increment(c: inout Counter):
+    c.value += 2

@@ -32,6 +32,8 @@ Sau khi viết code, ưu tiên kiểm tra bằng compiler thật:
 
 ```bash
 dg check path/to/file.dg
+dg check path/to/file.dg --json     # lỗi, vị trí và cách sửa dạng JSON
+dg symbols path/to/file.dg --json   # các hàm, kiểu, field
 ```
 
 `dg check` là nguồn xác thực về kiểu, ownership và exhaustiveness. Sửa mọi dòng

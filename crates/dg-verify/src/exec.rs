@@ -9,11 +9,15 @@ const LARGEST_INLINE: usize = 60;
 const LOOP_ROUNDS: usize = 24;
 const OUT_OF_RANGE: &str = "chỉ số có thể ngoài phạm vi";
 
-pub(crate) struct Unsupported(pub(crate) String);
+pub(crate) struct Unsupported(pub(crate) &'static str, pub(crate) String);
 pub(crate) type R<T> = Result<T, Unsupported>;
 
 pub(crate) fn unsupported<T>(what: impl Into<String>) -> R<T> {
-    Err(Unsupported(what.into()))
+    unsupported_as("not_modelled", what)
+}
+
+fn unsupported_as<T>(code: &'static str, what: impl Into<String>) -> R<T> {
+    Err(Unsupported(code, what.into()))
 }
 
 pub(crate) struct Goal {
@@ -95,13 +99,13 @@ impl<'a> Exec<'a> {
     pub(crate) fn function(&mut self, f: FuncId, inputs: &mut Vec<Input>) -> R<String> {
         let func = &self.p.funcs[f];
         if is_async(func) {
-            return unsupported("hàm `async`");
+            return unsupported_as("async", "hàm `async`");
         }
         if func.extern_c.is_some() {
-            return unsupported("hàm không có thân");
+            return unsupported_as("no_body", "hàm không có thân");
         }
         if !func.captures.is_empty() {
-            return unsupported("lambda dùng biến bên ngoài");
+            return unsupported_as("captures", "lambda dùng biến bên ngoài");
         }
         let mut st = State {
             pc: "true".into(),
@@ -189,7 +193,12 @@ impl<'a> Exec<'a> {
 
     fn leaf(&mut self, sort: Sort, lifted: bool) -> R<String> {
         let name = self.script.declare(&sorted(sort, lifted));
-        name.ok_or_else(|| Unsupported("điều kiện quá phức tạp trong `all`/`any`".into()))
+        name.ok_or_else(|| {
+            Unsupported(
+                "too_complex",
+                "điều kiện quá phức tạp trong `all`/`any`".into(),
+            )
+        })
     }
 
     fn shape(&mut self, ty: &Ty, lifted: bool, inside: &mut Vec<TypeId>) -> R<Sym> {
@@ -747,7 +756,7 @@ impl<'a> Exec<'a> {
 
     fn repeat(&mut self, body: &[Stmt], st: State) -> R<Option<State>> {
         if self.script.bound.is_some() {
-            return unsupported("vòng lặp trong điều kiện của `all`/`any`");
+            return unsupported_as("too_complex", "vòng lặp trong điều kiện của `all`/`any`");
         }
         let mark = self.mark();
         let mut changed: BTreeSet<Written> = BTreeSet::new();
@@ -770,7 +779,7 @@ impl<'a> Exec<'a> {
             self.undo(&mark);
             changed.extend(new);
         }
-        unsupported("vòng lặp sửa quá nhiều chỗ khác nhau")
+        unsupported_as("too_complex", "vòng lặp sửa quá nhiều chỗ khác nhau")
     }
 
     fn at_any_iteration(
@@ -927,7 +936,9 @@ impl<'a> Exec<'a> {
             Rvalue::Builtin(b, args, ret) => return self.builtin(*b, args, ret, st),
             Rvalue::Call(f, args) => return self.call(*f, args, st),
             Rvalue::CallFn(o, args) => return self.call_value(o, args, st),
-            Rvalue::CFnPtr(_) | Rvalue::CallCFn(..) => return unsupported("con trỏ hàm C"),
+            Rvalue::CFnPtr(_) | Rvalue::CallCFn(..) => {
+                return unsupported_as("c_function_pointer", "con trỏ hàm C")
+            }
         }))
     }
 
@@ -1018,7 +1029,10 @@ impl<'a> Exec<'a> {
             return self.inline(f, args, st);
         }
         if self.script.bound.is_some() {
-            return unsupported("gọi hàm có vòng lặp trong điều kiện của `all`/`any`");
+            return unsupported_as(
+                "too_complex",
+                "gọi hàm có vòng lặp trong điều kiện của `all`/`any`",
+            );
         }
         self.called.insert(f);
         if args.iter().any(|a| matches!(a, Sym::Fun(..))) {
@@ -1331,10 +1345,10 @@ impl<'a> Exec<'a> {
                 Sym::Scalar(self.script.define("Bool", term), Sort::Bool)
             }
             AsyncFn | Await | TaskGroup | GroupSpawn | Sleep | Cancelled => {
-                return unsupported("`async`")
+                return unsupported_as("async", "`async`")
             }
             PtrRead | PtrWrite | PtrOffset | PtrToStr | ListAsPtr => {
-                return unsupported("con trỏ C")
+                return unsupported_as("c_pointer", "con trỏ C")
             }
             _ => {
                 if !dg_opt::never_panics(b) {

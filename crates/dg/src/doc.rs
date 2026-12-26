@@ -44,6 +44,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("task", include_str!("../../dg-front/std/task.dg")),
     ("net", include_str!("../../dg-front/std/net.dg")),
     ("http", include_str!("../../dg-front/std/http.dg")),
+    ("html", include_str!("../../dg-front/std/html.dg")),
     ("ws", include_str!("../../dg-front/std/ws.dg")),
     ("fetch", include_str!("../../dg-front/std/fetch.dg")),
     ("base64", include_str!("../../dg-front/std/base64.dg")),

@@ -1,0 +1,13 @@
+fn hidden_name(d: Direction) -> str:
+    match d:
+        Up => return "up"
+        Down => return "down"
+        Left => return "left"
+        Right => return "right"
+
+@test
+fn hidden_opposite():
+    assert_eq(hidden_name(opposite(Direction.Up)), "down")
+    assert_eq(hidden_name(opposite(Direction.Down)), "up")
+    assert_eq(hidden_name(opposite(Direction.Left)), "right")
+    assert_eq(hidden_name(opposite(Direction.Right)), "left")

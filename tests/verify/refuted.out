@@ -28,3 +28,4 @@ CHƯA ĐẠT        main.lambda0 (refuted.dg:71:13)
 CHƯA KIỂM ĐƯỢC  main.lambda1 (refuted.dg:77:13): lambda dùng biến bên ngoài
 CHƯA KIỂM ĐƯỢC  pick (refuted.dg:48:1): hàm generic chưa có nơi nào gọi
 kết quả: 0/12 hàm được chứng minh
+không kiểm: hàm có kết thúc hay không, hết ngăn xếp, hết bộ nhớ

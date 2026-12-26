@@ -13,7 +13,9 @@ dungeon-ai-harness/
 ├── examples/                   # 10 file .dg mẫu + dg.toml
 ├── tools/dg_lint.py           # linter bề mặt, không cần thư viện ngoài
 ├── eval/
-│   ├── tasks.jsonl             # 17 bài đánh giá
+│   ├── tasks.jsonl             # 22 bài đánh giá, chia bốn tầng
+│   ├── tests/                  # test ẩn, chạy trên câu trả lời
+│   ├── refs/, wrong/           # lời giải mẫu và lời giải sai, để kiểm chính bộ chấm
 │   └── run_eval.py             # chấm điểm model
 └── skill/SKILL.md              # skill cho Claude
 ```
@@ -62,6 +64,14 @@ python3 eval/run_eval.py --responses eval/out.jsonl
 Mỗi bài đạt khi: câu trả lời khớp mọi mẫu `must_match`, code không chứa mẫu `must_not_match`,
 và (nếu `lint: true`) code qua `dg_lint` không có lỗi. Có thể thêm `--dg PATH` để
 chạy `PATH check` trên từng khối code Dungeon.
+
+Mười một bài có test ẩn trong `eval/tests/`: với `--dg`, câu trả lời được biên dịch rồi **chạy** cùng test đó
+(bài `v01` còn phải qua `dg verify`). Đây là mã do model viết, nên hãy chạy trong container hoặc máy ảo.
+`--samples 5` hỏi mỗi bài 5 lần. Cuối cùng in `pass_at_1`, `pass_at_k`, `compile_rate`, `test_pass_rate`, số token
+và kết quả theo tầng; `--json FILE` ghi các số đó ra file.
+
+Thêm bài: thêm dòng vào `tasks.jsonl`, test vào `tests/`, một lời giải đúng vào `refs/`, một lời giải biên dịch được
+nhưng sai vào `wrong/`, rồi chạy `python3 eval/run_eval.py --self-test --dg dg`. CI chạy lệnh này.
 
 ## Giữ harness đồng bộ với đặc tả
 

@@ -3,6 +3,10 @@
 
 import std.thread
 
+## @internal
+@extern("dg_loop_due")
+fn due_raw() -> int
+
 when os != "none":
     ## Chạy `f` (tính toán nặng, hàm C, đọc ghi file, SQLite...) trên một thread nền rồi trả kết quả; các task khác vẫn chạy trong lúc đợi: `let n = await task.blocking(fn(): count(path))`. `f` chỉ bắt được giá trị `Send`; tối đa 64 việc chạy cùng lúc, việc thứ 65 xếp hàng. Panic trong `f` kết thúc chương trình. `main` xong thì chương trình vẫn đợi các việc đang chạy.
     async fn blocking[T](f: owned fn() -> T + Send) -> T:

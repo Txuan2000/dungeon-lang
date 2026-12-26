@@ -605,7 +605,12 @@ function fmt_str(s) {
   for (const ch of s) r += esc(ch.codePointAt(0), 34);
   return r + '"';
 }
-// C `%.{p}g` for the first precision p in [p0, p1] that round-trips, then normalized like dg_rt.h.
+function to_exp(v, digits) {
+  const up = v.toExponential(digits);
+  if (!v.toExponential(digits + 1).includes("5e")) return up;
+  const tie = new RegExp(`^(-?\\d(?:\\.\\d{${digits}})?)\\.?50*(e.*)$`).exec(v.toExponential(digits + 60));
+  return tie && "02468".includes(tie[1].at(-1)) ? tie[1] + tie[2] : up;
+}
 function fmt_float(v, p0, p1, rt) {
   if (v !== v) return "nan";
   if (v === Infinity) return "inf";
@@ -613,7 +618,7 @@ function fmt_float(v, p0, p1, rt) {
   if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
   let p = p0, s;
   for (;; p++) {
-    s = v.toExponential(p - 1);
+    s = to_exp(v, p - 1);
     if (p >= p1 || rt(parseFloat(s)) === v) break;
   }
   const m = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(s);
@@ -1420,7 +1425,7 @@ function x_dg_net_read(fd, max, out, msg) {
     if (o.eof) { out.o[out.k] = ""; return 0n; }
     return 10n;
   }
-  if (o.size < 4 && !o.eof && !o.err && max >= 4n) { // a lone incomplete character is held back until its tail arrives
+  if (o.size < 4 && !o.eof && !o.err) {
     const b = Buffer.concat(o.bufs);
     const need = b[0] >= 0xf0 ? 4 : b[0] >= 0xe0 ? 3 : b[0] >= 0xc0 ? 2 : 1;
     if (need > b.length && b.subarray(1).every((c) => (c & 0xc0) === 0x80)) { o.hold = o.size; return 10n; }
@@ -1433,7 +1438,7 @@ function x_dg_net_read(fd, max, out, msg) {
     const b = all[n - j];
     if ((b & 0xc0) === 0x80) continue;
     const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
-    if (need > j && n - j > 0) k = n - j;
+    if (need > j) k = n - j || Math.min(need, all.length);
     break;
   }
   out.o[out.k] = all.subarray(0, k).toString("utf8");
@@ -1550,6 +1555,15 @@ function x_dg_net_close(fd) {
   net_end(o);
 }
 const PARK = { last: 0n, waiting: new Map() };
+let loop_turned = -1;
+function x_dg_loop_due() {
+  const now = Date.now();
+  if (loop_turned < 0) {
+    loop_turned = now;
+    setImmediate(() => { loop_turned = -1; });
+  }
+  return now - loop_turned >= 5 ? 1n : 0n;
+}
 function x_dg_task_park_key() {
   return ++PARK.last;
 }

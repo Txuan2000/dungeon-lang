@@ -15,8 +15,10 @@
           "status": "refuted"
         }
       ],
+      "recursive": false,
       "status": "unproven",
-      "unsupported": null
+      "unsupported": null,
+      "unsupported_code": null
     },
     {
       "assumes_no_panic_in": [],
@@ -35,9 +37,17 @@
           "status": "proven"
         }
       ],
+      "recursive": false,
       "status": "proven",
-      "unsupported": null
+      "unsupported": null,
+      "unsupported_code": null
     }
   ],
+  "not_checked": [
+    "termination",
+    "stack_overflow",
+    "out_of_memory"
+  ],
+  "schema": 1,
   "verified": false
 }

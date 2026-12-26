@@ -107,6 +107,7 @@ const JSON_SRC: &str = include_str!("../std/json.dg");
 const MATH_SRC: &str = include_str!("../std/math.dg");
 const NET_SRC: &str = include_str!("../std/net.dg");
 const HTTP_SRC: &str = include_str!("../std/http.dg");
+const HTML_SRC: &str = include_str!("../std/html.dg");
 const WS_SRC: &str = include_str!("../std/ws.dg");
 const H2_SRC: &str = include_str!("../std/h2.dg");
 const FETCH_SRC: &str = include_str!("../std/fetch.dg");
@@ -152,6 +153,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "math" => Some(MATH_SRC),
         "net" => Some(NET_SRC),
         "http" => Some(HTTP_SRC),
+        "html" => Some(HTML_SRC),
         "ws" => Some(WS_SRC),
         "h2" => Some(H2_SRC),
         "fetch" => Some(FETCH_SRC),

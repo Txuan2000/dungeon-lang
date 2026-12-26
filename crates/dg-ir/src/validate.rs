@@ -24,26 +24,19 @@ pub fn async_out(f: &Func) -> Option<Ty> {
 
 pub fn validate(p: &Program) -> Result<(), Vec<String>> {
     let mut errs = Vec::new();
+    check_entry(p, &mut errs);
+    check_all(p, errs)
+}
+
+pub fn validate_without_entry(p: &Program) -> Result<(), Vec<String>> {
+    check_all(p, Vec::new())
+}
+
+fn check_all(p: &Program, mut errs: Vec<String>) -> Result<(), Vec<String>> {
     check_types(p, &mut errs);
     for (i, h) in p.c_headers.iter().enumerate() {
         if h.is_empty() || h.contains(['"', '\n', '\r', '\0']) || p.c_headers[..i].contains(h) {
             errs.push(format!("program: bad or duplicate c_header {h:?}"));
-        }
-    }
-    if p.entry >= p.funcs.len() {
-        errs.push(format!(
-            "program: entry FuncId {} out of range ({} funcs)",
-            p.entry,
-            p.funcs.len()
-        ));
-    } else if p.exports.is_empty() {
-        let e = &p.funcs[p.entry];
-        let unit_main = e.ret == Ty::Unit || async_out(e) == Some(Ty::Unit);
-        if !e.params.is_empty() || !unit_main || !e.captures.is_empty() {
-            errs.push(format!(
-                "{}: sig: entry function must take no params and return unit",
-                e.name
-            ));
         }
     }
     for (name, fid) in &p.tests {
@@ -288,6 +281,25 @@ fn fields_of(td: &TypeDef) -> Vec<&Ty> {
     match &td.kind {
         TypeDefKind::Struct { fields, .. } => fields.iter().map(|(_, t)| t).collect(),
         TypeDefKind::Enum { variants } => variants.iter().flat_map(|(_, ts)| ts.iter()).collect(),
+    }
+}
+
+fn check_entry(p: &Program, errs: &mut Vec<String>) {
+    if p.entry >= p.funcs.len() {
+        errs.push(format!(
+            "program: entry FuncId {} out of range ({} funcs)",
+            p.entry,
+            p.funcs.len()
+        ));
+    } else if p.exports.is_empty() {
+        let e = &p.funcs[p.entry];
+        let unit_main = e.ret == Ty::Unit || async_out(e) == Some(Ty::Unit);
+        if !e.params.is_empty() || !unit_main || !e.captures.is_empty() {
+            errs.push(format!(
+                "{}: sig: entry function must take no params and return unit",
+                e.name
+            ));
+        }
     }
 }
 

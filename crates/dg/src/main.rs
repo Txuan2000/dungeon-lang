@@ -7,6 +7,7 @@ mod bundled;
 mod cache;
 mod cdeps;
 mod doc;
+mod inspect;
 mod lsp;
 mod pkg;
 mod publish;
@@ -145,7 +146,8 @@ cách dùng:
   dg build [file.dg] [--release] [--target X] [-o out] [--deny-unsafe]
   dg build -g [file.dg] ...                       bản có thông tin gỡ lỗi (gdb, lldb, Visual Studio)
   dg build --python [file.dg] ...                 module CPython (.pyd/.so) từ các hàm @export_python
-  dg check [file.dg] [--target X] [--deny-unsafe] chỉ kiểm tra lỗi, không cần zig
+  dg check [file.dg] [--target X] [--deny-unsafe] [--json]   chỉ kiểm tra lỗi, không cần zig
+  dg symbols <file.dg> --json                     các hàm, kiểu và field của một file
   dg test [file.dg] [lọc]                         chạy các hàm @test
   dg verify [file.dg] [--json]                    chứng minh `requires`/`ensures`/`invariant`/`@no_panic` bằng bộ giải SMT
   dg fmt [--check] [file|thư mục...]               định dạng mã nguồn
@@ -173,6 +175,7 @@ struct Opts {
     deny_unsafe: bool,
     python: bool,
     debugger: bool,
+    json: bool,
     /// hidden test flag `--alloc-check`: the module exports `_dg_live_allocs()` (with `--python`), a
     /// program reports live allocations after a panic caught in a C callback and at exit
     alloc_check: bool,
@@ -196,6 +199,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         deny_unsafe: false,
         python: false,
         debugger: false,
+        json: false,
         alloc_check: false,
         clif: false,
         c_only: false,
@@ -213,6 +217,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--deny-unsafe" => o.deny_unsafe = true,
             "--python" => o.python = true,
             "-g" => o.debugger = true,
+            "--json" => o.json = true,
             "--alloc-check" => o.alloc_check = true,
             "--backend" => match it.next().map(String::as_str) {
                 Some("clif") => (o.clif, o.c_only, o.llvm) = (true, false, false),
@@ -385,6 +390,13 @@ fn main_dir(input: &Input) -> PathBuf {
 /// S6: (what, number of `unsafe:` blocks) for the project and each package.
 type UnsafeCounts = Vec<(String, usize)>;
 
+#[derive(Clone, Copy, Default)]
+struct Asked {
+    deny_unsafe: bool,
+    debugger: bool,
+    json: bool,
+}
+
 /// Front end (+ IR validation). Prints diagnostics; Err(None) means errors were already reported.
 /// `deny_unsafe`: every `unsafe:` block is an error (S6).
 fn front(
@@ -393,12 +405,11 @@ fn front(
     env: &CEnv,
     pkgs: &[pkg::Package],
     mode: dg_front::Mode,
-    deny_unsafe: bool,
-    debugger: bool,
+    asked: Asked,
 ) -> Result<(dg_front::Output, UnsafeCounts), Option<String>> {
     let mut sm = SourceMap {
         loc_root: input.base.clone(),
-        mark_statements: debugger,
+        mark_statements: asked.debugger,
         ..Default::default()
     };
     let id = sm.add(input.name.clone(), input.src.clone());
@@ -421,7 +432,7 @@ fn front(
     let runs = !matches!(mode, dg_front::Mode::Library | dg_front::Mode::Verify);
     let res = dg_front::compile_with(&mut sm, id, &info, loaders, mode);
     let res = res.and_then(|out| {
-        if !deny_unsafe || out.unsafe_blocks.is_empty() {
+        if !asked.deny_unsafe || out.unsafe_blocks.is_empty() {
             return Ok(out);
         }
         Err(out
@@ -437,14 +448,23 @@ fn front(
     });
     match res {
         Ok(mut out) => {
-            for w in &out.warnings {
-                eprint!("{}", w.render(&sm));
+            if !asked.json {
+                for w in &out.warnings {
+                    eprint!("{}", w.render(&sm));
+                }
             }
-            if let Err(errs) = dg_ir::validate::validate(&out.program) {
+            let valid = match runs {
+                true => dg_ir::validate::validate(&out.program),
+                false => dg_ir::validate::validate_without_entry(&out.program),
+            };
+            if let Err(errs) = valid {
                 return Err(Some(format!(
                     "lỗi nội bộ của dg: IR không hợp lệ (đây là bug của compiler, không phải lỗi trong code của bạn):\n  {}",
                     errs.join("\n  ")
                 )));
+            }
+            if asked.json {
+                println!("{:#}", inspect::diagnostics(&out.warnings, &sm));
             }
             if runs {
                 dg_ir::prune::prune(&mut out.program);
@@ -464,6 +484,10 @@ fn front(
                 counts[i].1 += 1;
             }
             Ok((out, counts))
+        }
+        Err(diags) if asked.json => {
+            println!("{:#}", inspect::diagnostics(&diags, &sm));
+            Err(None)
         }
         Err(diags) => {
             for d in &diags {
@@ -584,6 +608,7 @@ fn run_command() -> ExitCode {
             Err(None) => ExitCode::from(1),
         },
         "fmt" => fmt_cmd(rest).unwrap_or_else(fail),
+        "symbols" => inspect::symbols(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
         "doc" => doc::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
         "add" if add::is_package_spec(rest) => {
             add::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS)
@@ -706,6 +731,9 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         Some(t) => find_target(t)?,
         None => host_target()?,
     };
+    if o.json && cmd != "check" {
+        return Err(Some(format!("`--json` không dùng được với `dg {cmd}`")));
+    }
     if o.python && !matches!(cmd, "build" | "check" | "emit-c") {
         return Err(Some(format!("`--python` không dùng được với `dg {cmd}`")));
     }
@@ -761,8 +789,12 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     } else {
         dg_front::Mode::Normal
     };
-    let (mut fe, unsafe_counts) =
-        front(&input, target, &env, &pkgs, mode, o.deny_unsafe, o.debugger)?;
+    let asked = Asked {
+        deny_unsafe: o.deny_unsafe,
+        debugger: o.debugger,
+        json: o.json,
+    };
+    let (mut fe, unsafe_counts) = front(&input, target, &env, &pkgs, mode, asked)?;
     if cmd == "check" {
         return Ok(ExitCode::SUCCESS);
     }
@@ -791,7 +823,8 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     lower_async(&mut fe.program)?;
     if o.release {
-        dg_opt::optimize(&mut fe.program); // debug keeps the IR as written
+        dg_opt::optimize(&mut fe.program);
+        still_valid(&fe.program, "tối ưu")?;
     }
     let debug_root = o.debugger.then(|| source_root(&input)).transpose()?;
     let c = if o.python {
@@ -899,14 +932,14 @@ fn source_root(input: &Input) -> Result<String, String> {
 /// `async fn` -> state machines (every backend but JS), then re-validate the IR.
 fn lower_async(p: &mut dg_ir::Program) -> Result<(), Option<String>> {
     dg_ir::asynclower::lower(p);
+    still_valid(p, "biến async thành máy trạng thái")
+}
+
+fn still_valid(p: &dg_ir::Program, step: &str) -> Result<(), Option<String>> {
     dg_ir::validate::validate(p).map_err(|e| {
         Some(format!(
-            "nội bộ: IR sau khi biến async thành máy trạng thái không hợp lệ:
-{}",
-            e.join(
-                "
-"
-            )
+            "nội bộ: IR sau khi {step} không hợp lệ:\n{}",
+            e.join("\n")
         ))
     })
 }
@@ -1143,8 +1176,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
         &env,
         &pkgs,
         dg_front::Mode::Tests,
-        false,
-        false,
+        Asked::default(),
     )?;
     lower_async(&mut fe.program)?;
     let c = dg_cgen::emit_c_debug(&fe.program);

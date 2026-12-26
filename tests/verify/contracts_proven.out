@@ -26,3 +26,4 @@
 ĐÃ CHỨNG MINH   order_right (contracts_proven.dg:186:1): 7 điều kiện
 ĐÃ CHỨNG MINH   in_loop (contracts_proven.dg:191:1): 6 điều kiện
 kết quả: 27/27 hàm được chứng minh
+không kiểm: hàm có kết thúc hay không, hết ngăn xếp, hết bộ nhớ

@@ -1,0 +1,24 @@
+import std.json
+
+struct Config:
+    name: str
+    port: int
+
+fn read_config(text: str) -> Result[Config, str]:
+    match json.parse(text):
+        Err(e) => return Err("JSON hỏng")
+        Ok(v) =>
+            let name = json.get(v, "name")
+            var port = 8080
+            match json.get(v, "port"):
+                None => pass
+                Some(p) =>
+                    match json.as_num(p):
+                        None => return Err("`port` phải là số")
+                        Some(n) => port = n.to_int()
+            match name:
+                None => return Err("thiếu `name`")
+                Some(n) =>
+                    match json.as_str(n):
+                        None => return Err("`name` phải là chuỗi")
+                        Some(s) => return Ok(Config(name=s, port=port))

@@ -1,0 +1,12 @@
+enum Direction:
+    Up
+    Down
+    Left
+    Right
+
+fn opposite(d: Direction) -> Direction:
+    match d:
+        Up => return Direction.Down
+        Down => return Direction.Up
+        Left => return Direction.Right
+        Right => return Direction.Left

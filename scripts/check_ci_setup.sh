@@ -62,3 +62,9 @@ if [ -n "$deep" ]; then
     exit 1
 fi
 echo "no std match is deep enough to overflow a small stack"
+
+if grep -rnE '<std>/[a-z0-9_]+\.dg:[0-9]+' crates/*/tests tests --include=*.rs --include=*.out --include=*.dg; then
+    echo "FAIL a line number inside std changes with every edit there; look it up in the std source instead"
+    exit 1
+fi
+echo "no test pins a line number inside std"

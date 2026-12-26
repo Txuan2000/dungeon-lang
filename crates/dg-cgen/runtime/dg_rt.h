@@ -2292,6 +2292,12 @@ static dg_chan* dg_task_sleep(int64_t ms) {
 enum { DG_PARK_BUCKETS = 256 };
 static dg_parked* dg_park_tab[DG_PARK_BUCKETS];
 static int64_t dg_park_last;
+static int64_t dg_loop_turned = -1;
+static int64_t dg_loop_due(void) {
+    int64_t now = dg_now_ms();
+    if (dg_loop_turned < 0) dg_loop_turned = now;
+    return now - dg_loop_turned >= 5;
+}
 static int64_t dg_task_park_key(void) { dg_exec_only(); return ++dg_park_last; }
 static dg_chan* dg_park_remove(dg_parked* p) {
     dg_chan* c = p->c;
@@ -2555,7 +2561,7 @@ static void dg_run_loop(dg_chan* rx) {
 #endif
         dg_io_wait(wait);
         now = dg_now_ms();
-        dg_loop_now = now;
+        dg_loop_now = dg_loop_turned = now;
         int64_t turn = dg_timer_seq;
         while (dg_ntimers > 0 && dg_timers[0].at <= now && dg_timers[0].seq < turn) {
             dg_timer t = dg_timer_take(0);
@@ -6239,6 +6245,7 @@ static int64_t dg_utf8_cut(const char* b, int64_t n) {
     }
     return n;
 }
+static size_t dg_utf8_first(unsigned char c) { return c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; }
 static int64_t dg_net_read(int64_t fd, int64_t max, dg_str* out, dg_str* msg) {
     fd = dg_net_os(fd);
     char buf[65536];
@@ -6253,7 +6260,7 @@ static int64_t dg_net_read(int64_t fd, int64_t max, dg_str* out, dg_str* msg) {
         return dg_net_again(e) ? 10 : dg_net_fail(e, msg);
     }
     int64_t k = held + n;
-    if (n > 0 && max >= 4) {
+    if (n > 0) {
         k = dg_utf8_cut(buf, held + n);
         if (k < held + n) dg_part_put(fd, buf + k, (int)(held + n - k));
         if (k == 0) return 10;
@@ -6963,8 +6970,9 @@ static int64_t dg_tls_take(int64_t fd, int64_t max, dg_str* out, void* bytes, dg
                 break;
             }
             if (k == 0 && n > 0) {
-                if (n < (size_t)max && !t->eof) goto more; /* only a character's first bytes: wait for the rest */
-                k = n;
+                k = dg_utf8_first(p[0]);
+                if (k > avail && !t->eof) goto more;
+                if (k > avail) k = avail;
             }
             if (bytes) dg_u8s_set(bytes, (const char*)p, (int64_t)k);
             else {
@@ -7630,8 +7638,9 @@ static int64_t dg_tls_take(int64_t fd, int64_t max, dg_str* out, void* bytes, dg
                 break;
             }
             if (k == 0 && n > 0) {
-                if (n < (size_t)max && !t->eof) goto more; /* only a character's first bytes: wait for the rest */
-                k = n; /* max smaller than the character, or end of stream: hand out what there is */
+                k = dg_utf8_first(p[0]);
+                if (k > avail && !t->eof) goto more;
+                if (k > avail) k = avail;
             }
             if (bytes) dg_u8s_set(bytes, (const char*)p, (int64_t)k);
             else {

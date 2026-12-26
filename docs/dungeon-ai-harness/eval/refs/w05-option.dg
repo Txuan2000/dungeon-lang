@@ -1,0 +1,5 @@
+fn find_index(xs: list[int], wanted: int) -> Option[int]:
+    for i in range(xs.len()):
+        if xs[i] == wanted:
+            return Some(i)
+    return None

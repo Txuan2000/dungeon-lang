@@ -4,7 +4,7 @@
 ## Địa chỉ dạng `"127.0.0.1:8080"` / `"[::1]:0"` (cổng 0 = hệ điều hành chọn). `connect` phân giải tên máy ở nền (không
 ## chặn task khác) và thử lần lượt mọi địa chỉ của tên đó; `listen` phân giải đồng bộ.
 ## Mỗi thao tác chờ có bản `*_timeout(.., ms)`: quá `ms` mili giây thì trả `Err(TimedOut)`, socket vẫn mở.
-## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự trừ khi `max` nhỏ hơn số byte của ký tự đó.
+## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự: `max` nhỏ hơn số byte của ký tự kế tiếp thì trả đúng ký tự đó.
 ## Dữ liệu nhị phân: `read_bytes` / `write_bytes` trên `list[u8]` (không đổi byte nào).
 ## UDP: `net.udp_bind(addr)` rồi `u.send_to(addr, data)`, `u.recv_from(max)`.
 ## Dùng một socket sau `close` luôn trả `Err(Closed)`, kể cả khi hệ điều hành đã cấp lại số hiệu đó cho kết nối khác.
@@ -199,6 +199,8 @@ fn listen(addr: str) -> Result[Listener, Error]:
 
 ## @internal
 async fn accept_fd(fd: int, at: int) -> Result[Stream, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var s = -1
         var msg = ""
@@ -336,6 +338,8 @@ fn connect_timeout(addr: str, ms: int) -> task.Task[Result[Stream, Error]]:
 
 ## @internal
 async fn read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out = ""
         var msg = ""
@@ -353,6 +357,8 @@ async fn write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
     var off = 0
     let total = data.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = write_raw(fd, data, off, n, msg)
@@ -367,6 +373,8 @@ async fn write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
 
 ## @internal
 async fn read_bytes_fd(fd: int, max: int, at: int) -> Result[list[u8], Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out: list[u8] = []
         var msg = ""
@@ -385,6 +393,8 @@ async fn write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Error]:
     var off = 0
     let total = buf.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = write_bytes_raw(fd, buf, off, n, msg)
@@ -427,6 +437,8 @@ fn udp_bind(addr: str) -> Result[Udp, Error]:
 
 ## @internal
 async fn udp_recv(fd: int, max: int, at: int) -> Result[Datagram, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out: list[u8] = []
         var sender = ""
@@ -442,6 +454,8 @@ async fn udp_recv(fd: int, max: int, at: int) -> Result[Datagram, Error]:
 
 ## @internal
 async fn udp_send(fd: int, addr: str, data: list[u8]) -> Result[int, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     var buf = data
     var id = -1
     var msg = ""
@@ -599,6 +613,8 @@ fn tls_connect_as(addr: str, server_name: str, ca_pem: str, identity: TlsConfig)
 
 ## @internal
 async fn tls_read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out = ""
         var msg = ""
@@ -613,6 +629,8 @@ async fn tls_read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
 
 ## @internal
 async fn tls_read_bytes_fd(fd: int, max: int, at: int) -> Result[list[u8], Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out: list[u8] = []
         var msg = ""
@@ -644,6 +662,8 @@ async fn tls_write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Err
     var off = 0
     let total = buf.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = tls_write_bytes_raw(fd, buf, off, n, msg)
@@ -661,6 +681,8 @@ async fn tls_write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
     var off = 0
     let total = data.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = tls_write_raw(fd, data, off, n, msg)

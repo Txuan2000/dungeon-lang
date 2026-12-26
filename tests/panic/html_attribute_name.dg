@@ -1,0 +1,5 @@
+# expect-panic: tên thuộc tính HTML không hợp lệ
+import std.html
+
+fn main():
+    print(html.attr("x onclick", "alert(1)").markup)

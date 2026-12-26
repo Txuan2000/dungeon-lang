@@ -1,0 +1,15 @@
+fn hidden_port(s: str) -> int:
+    match parse_port(s):
+        Ok(p) => return p
+        Err(e) => return -1
+
+@test
+fn hidden_parse_port():
+    assert_eq(hidden_port("1"), 1)
+    assert_eq(hidden_port("65535"), 65535)
+    assert_eq(hidden_port("0"), -1)
+    assert_eq(hidden_port("65536"), -1)
+    assert_eq(hidden_port("-5"), -1)
+    assert_eq(hidden_port("abc"), -1)
+    assert_eq(hidden_port(""), -1)
+    assert_eq(hidden_port("99999999999999999999999"), -1)

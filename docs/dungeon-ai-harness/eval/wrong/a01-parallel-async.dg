@@ -1,0 +1,11 @@
+import std.task
+
+async fn slow_square(x: int) -> int:
+    await task.sleep_ms(100)
+    return x * x
+
+async fn slow_squares(xs: list[int]) -> list[int]:
+    var out: list[int] = []
+    for x in xs:
+        out.push(await slow_square(x))
+    return out

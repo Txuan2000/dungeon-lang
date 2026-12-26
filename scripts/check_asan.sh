@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ASan + UBSan + LSan (gcc) over every tests/run program, like the CI `sanitize` job, with DG_ALLOC_CHECK on.
+# ASan + UBSan + LSan (gcc) over tests/run, tests/panic and tests/ffi, like the CI `sanitize` job, with DG_ALLOC_CHECK on.
 # Linux only (gcc with libasan). usage: check_asan.sh <dg-binary> [name-filter]
 set -u
 [ "$#" -ge 1 ] || { echo "usage: $0 <dg-binary> [name-filter]" >&2; exit 2; }
@@ -31,15 +31,35 @@ for f in tests/run/*.dg; do
     fi
     n=$((n + 1))
 done
-for f in tests/panic/*callback*.dg; do
+for f in tests/panic/*.dg; do
     [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
     "$dg" emit-c "$f" >"$work/m.c" 2>/dev/null || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
     gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
         || { echo "FAIL compile $f"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
-    ASAN_OPTIONS=detect_leaks=0 timeout 120 "$work/p" >"$work/o" 2>"$work/e" </dev/null
+    ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" </dev/null
     rc=$?
     if [ "$rc" != 101 ] || grep -qE 'Sanitizer|runtime error' "$work/e"; then
         echo "FAIL exit $rc $f"; head -30 "$work/e"; fail=$((fail + 1))
+    fi
+    n=$((n + 1))
+done
+for d in tests/ffi/0[1-5]_*; do
+    [ -z "$filter" ] || [[ "$d" == *"$filter"* ]] || continue
+    (cd "$d" && "$dg" emit-c) >"$work/g.c" 2>"$work/e" || { echo "FAIL emit $d"; tail -3 "$work/e"; fail=$((fail + 1)); continue; }
+    { printf '#define DG_ALLOC_CHECK 1\n'; cat "$work/g.c"; } >"$work/m.c"
+    flags=(-fsanitize=address,undefined -fno-sanitize-recover=all -g "-I$d/csrc")
+    for define in $(sed -n 's/^defines = \[\(.*\)\]/\1/p' "$d/dg.toml" | tr -d '",'); do flags+=("-D$define"); done
+    rm -f "$work"/*.o
+    for source in "$work/m.c" "$d"/csrc/*.c "$d"/csrc/*.cpp; do
+        [ -f "$source" ] || continue
+        cc=gcc; [[ "$source" == *.cpp ]] && cc=g++
+        "$cc" "${flags[@]}" -c "$source" -o "$work/$(basename "$source").o" 2>"$work/cl" || { echo "FAIL compile $source"; head -3 "$work/cl"; }
+    done
+    g++ "${flags[@]}" "$work"/*.o -o "$work/p" -lm -pthread 2>"$work/cl" || { echo "FAIL link $d"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
+    ASAN_OPTIONS=detect_leaks=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" </dev/null
+    rc=$?
+    if [ "$rc" != 0 ] || ! cmp -s <(tr -d '\r' <"$work/o") <(tr -d '\r' <"$d/expected.out"); then
+        echo "FAIL exit $rc $d"; head -30 "$work/e"; fail=$((fail + 1))
     fi
     n=$((n + 1))
 done

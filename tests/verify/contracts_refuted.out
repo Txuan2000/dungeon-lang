@@ -56,3 +56,4 @@ CHƯA ĐẠT        order_wrong (contracts_refuted.dg:114:1)
     chạy thử: LỖI THẬT
   không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
 kết quả: 2/21 hàm được chứng minh, 7 hàm còn dựa trên giả định
+không kiểm: hàm có kết thúc hay không, hết ngăn xếp, hết bộ nhớ

@@ -44,7 +44,8 @@ async fn session(addr: str, ca: str, name: str, body: str) -> str:
             let w = await s.write(body + \"\\n\")
             var got = \"\"
             while true:
-                match await s.read(4096):
+                let size = 1 if got.len() < 40 else 4096
+                match await s.read(size):
                     Ok(part) =>
                         if part == \"\":
                             break

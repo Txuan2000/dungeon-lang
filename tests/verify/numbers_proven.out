@@ -35,3 +35,4 @@
 ĐÃ CHỨNG MINH   f34 (numbers_proven.dg:166:1): 2 điều kiện
 ĐÃ CHỨNG MINH   f35 (numbers_proven.dg:171:1): 2 điều kiện
 kết quả: 36/36 hàm được chứng minh
+không kiểm: hàm có kết thúc hay không, hết ngăn xếp, hết bộ nhớ

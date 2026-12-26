@@ -127,3 +127,4 @@ CHƯA ĐẠT        f35 (numbers_refuted.dg:158:1)
     chạy thử: LỖI THẬT
   không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
 kết quả: 0/36 hàm được chứng minh
+không kiểm: hàm có kết thúc hay không, hết ngăn xếp, hết bộ nhớ

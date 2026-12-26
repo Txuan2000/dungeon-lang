@@ -1,0 +1,7 @@
+fn average(xs: list[float]) -> Option[float]:
+    if xs.is_empty():
+        return None
+    var sum = 0.0
+    for x in xs:
+        sum += x
+    return Some(sum / xs.len().to_float())

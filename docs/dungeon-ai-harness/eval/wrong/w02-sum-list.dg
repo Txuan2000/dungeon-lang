@@ -1,0 +1,5 @@
+fn total(xs: list[int]) -> int:
+    var sum = 1
+    for x in xs:
+        sum += x
+    return sum

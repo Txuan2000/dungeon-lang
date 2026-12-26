@@ -48,11 +48,18 @@ impl Finding {
 }
 
 #[derive(Clone, Debug)]
+pub struct Reason {
+    pub code: &'static str,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct Report {
     pub func: FuncId,
     pub findings: Vec<Finding>,
-    pub unsupported: Option<String>,
+    pub unsupported: Option<Reason>,
     pub taken_on_trust: Vec<String>,
+    pub recursive: bool,
     pub never_returns: bool,
 }
 
@@ -90,7 +97,7 @@ struct Subject {
     trusted: Vec<String>,
     called: Vec<FuncId>,
     reached: Option<String>,
-    unsupported: Option<String>,
+    unsupported: Option<Reason>,
 }
 
 pub fn verify(
@@ -134,6 +141,7 @@ pub fn verify(
             findings: vec![],
             unsupported: s.unsupported.clone(),
             taken_on_trust: s.trusted.clone(),
+            recursive: calls_itself(&subjects, s.func),
             never_returns: false,
         })
         .collect();
@@ -150,6 +158,16 @@ pub fn verify(
     let called: Vec<&[FuncId]> = subjects.iter().map(|s| s.called.as_slice()).collect();
     assume_unproven_callees(p, &called, &mut reports);
     Ok(reports)
+}
+
+fn calls_itself(subjects: &[Subject], f: FuncId) -> bool {
+    let (mut seen, mut next) = (BTreeSet::new(), vec![f]);
+    while let Some(at) = next.pop() {
+        for s in subjects.iter().filter(|s| s.func == at) {
+            next.extend(s.called.iter().filter(|c| seen.insert(**c)));
+        }
+    }
+    seen.contains(&f)
 }
 
 fn unknown(answer: &str) -> Verdict {
@@ -217,7 +235,8 @@ fn subject(p: &Program, has_contract: &[bool], f: FuncId) -> Subject {
         Ok(reached) => (Some(reached), None),
         Err(e) => {
             let place = exec.loc.as_ref().map(|l| format!(" ({l})"));
-            (None, Some(format!("{}{}", e.0, place.unwrap_or_default())))
+            let text = format!("{}{}", e.1, place.unwrap_or_default());
+            (None, Some(Reason { code: e.0, text }))
         }
     };
     if unsupported.is_some() {
@@ -417,6 +436,7 @@ mod tests {
                 }],
                 unsupported: None,
                 taken_on_trust: vec![],
+                recursive: false,
                 never_returns: false,
             };
             assert_eq!(report.status(), Status::Unproven);

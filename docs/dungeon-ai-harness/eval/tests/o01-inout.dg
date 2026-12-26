@@ -1,0 +1,7 @@
+@test
+fn hidden_increment():
+    var c = Counter(value=41)
+    increment(c)
+    assert_eq(c.value, 42)
+    increment(c)
+    assert_eq(c.value, 43)
