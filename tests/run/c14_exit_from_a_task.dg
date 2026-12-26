@@ -1,0 +1,12 @@
+import std.os
+import std.task
+
+async fn leave():
+    await task.sleep_ms(1)
+    print("x".repeat(200000).len(), "rồi thoát")
+    os.exit(0)
+
+async fn main():
+    let leaving = leave()
+    await task.sleep_ms(3600000)
+    print("không bao giờ in")

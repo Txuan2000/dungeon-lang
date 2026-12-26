@@ -1712,3 +1712,9 @@ function net_shutdown() {
   NET.h.clear();
   for (const all of PARK.waiting.values()) for (const w of all) clearTimeout(w.timer);
 }
+function leave() {
+  ABORT = true;
+  net_shutdown();
+  flush();
+  process.stdout.write("", () => process.stderr.write("", () => process.exit()));
+}

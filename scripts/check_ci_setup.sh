@@ -22,7 +22,7 @@ if [ -n "$missing" ]; then
 fi
 echo "every CI job that runs dg has zig installed"
 
-timed='a56_net_concurrent|a58_net_bytes|a58_net_full_duplex|a58_net_timeout|a60_http_server|a61_http_drain|a62_ws_server|b88_tasks_left_at_exit'
+timed='a56_net_concurrent|a58_net_bytes|a58_net_full_duplex|a58_net_timeout|a60_http_server|a61_http_drain|a62_ws_server|b88_tasks_left_at_exit|c13_tasks_outlive_main'
 guessing=$(grep -lE 'import std\.(net|http|ws|fetch)' tests/run/*.dg | grep -vE "/($timed)\.dg$" |
     xargs grep -nE 'sleep_ms\(([2-9]|[0-9]{2,})\)' || true)
 if [ -n "$guessing" ]; then

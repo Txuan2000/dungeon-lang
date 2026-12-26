@@ -176,7 +176,7 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
         );
     }
     if async_main || !p.tests.is_empty() {
-        out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === PANIC || stack_crash(e)) {\n    flush();\n    process.exit(process.exitCode || 101);\n  }\n  throw e;\n});\nmain().then(() => { flush(); net_shutdown(); }, (e) => {\n  net_shutdown();\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n  flush();\n});\n");
+        out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === PANIC || stack_crash(e)) {\n    process.exitCode ??= 101;\n    leave();\n    return;\n  }\n  throw e;\n});\nmain().then(leave, (e) => {\n  if (e !== PANIC && !stack_crash(e)) {\n    net_shutdown();\n    flush();\n    throw e;\n  }\n  leave();\n});\n");
     } else {
         out.push_str("try {\n  main();\n} catch (e) {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n}\nflush();\n");
     }

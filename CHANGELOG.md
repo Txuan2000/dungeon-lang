@@ -33,6 +33,7 @@
 - **`async` không còn bị bỏ đói:** khi thread nền hay chương trình con báo về liên tục, hoặc một task lặp `task.sleep_ms(0)`, các `sleep_ms`, thời hạn và socket khác từng đứng yên cho tới khi hết dồn dập. Bản 0.1.1 có lỗi này.
 - **Mỗi lệnh `dg` trên Windows chậm khoảng 6 giây** từ ngày thứ hai sau khi cài: việc dọn cache mỗi ngày một lần lại chạy ở mọi lệnh. Bản 0.1.1 có lỗi này.
 - `std.regex`: `[[:alpha:]]` và `[a&&b]` trước đây bị hiểu sai mà không báo; nay cái đầu được hỗ trợ, cái sau là lỗi biên dịch mẫu.
+- Chạy bằng JavaScript, chương trình `async` thoát ngay khi `main` xong, như bản native; trước đây một task nền lặp mãi hay đang `sleep_ms` lâu giữ nó chạy tiếp. `os.exit(0)` gọi từ task nền không còn thoát với mã 101.
 - Chạy bằng JavaScript, `io.read_line()` không còn đợi hết stdin mới trả dòng đầu tiên.
 - `scripts/install.ps1` không còn lỗi khi Windows chưa kịp nhả file chương trình vừa chạy xong.
 - `dg verify` chọn số bộ giải chạy cùng lúc theo RAM còn trống và để hệ điều hành ép trần 2 GB mỗi bộ giải; trước đây máy nhiều CPU có thể hết RAM. Bộ giải hết bộ nhớ được báo riêng, không lẫn với hết giờ.
