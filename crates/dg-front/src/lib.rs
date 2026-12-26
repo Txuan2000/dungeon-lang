@@ -85,6 +85,7 @@ const TIME_SRC: &str = include_str!("../std/time.dg");
 const WIDTH_SRC: &str = include_str!("../std/width.dg");
 const KEYS_SRC: &str = include_str!("../std/keys.dg");
 const EDITOR_SRC: &str = include_str!("../std/editor.dg");
+const DTLS_SRC: &str = include_str!("../std/dtls.dg");
 const TERM_SRC: &str = include_str!("../std/term.dg");
 const PROCESS_SRC: &str = include_str!("../std/process.dg");
 const GZIP_SRC: &str = include_str!("../std/gzip.dg");
@@ -116,6 +117,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "width" => Some(WIDTH_SRC),
         "keys" => Some(KEYS_SRC),
         "editor" => Some(EDITOR_SRC),
+        "dtls" => Some(DTLS_SRC),
         "term" => Some(TERM_SRC),
         "process" => Some(PROCESS_SRC),
         "crypto" => Some(CRYPTO_SRC),

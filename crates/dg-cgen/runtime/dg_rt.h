@@ -5182,6 +5182,112 @@ static int64_t dg_term_key(void) { return dg_term.key; }
 #endif
 #endif
 
+#ifdef DG_DTLS
+#ifdef __wasm__
+static int64_t dg_dtls_new(void* print) { dg_u8s_set(print, NULL, 0); return -1; }
+static int64_t dg_dtls_start(int64_t id, int64_t client, void* peer) { (void)id; (void)client; (void)peer; return 6; }
+static int64_t dg_dtls_step(int64_t id, void* in, int64_t now) { (void)id; (void)in; (void)now; return 6; }
+static int64_t dg_dtls_read(int64_t id, void* in, int64_t now, void* out) { (void)id; (void)in; (void)now; (void)out; return 6; }
+static int64_t dg_dtls_write(int64_t id, void* data, int64_t now) { (void)id; (void)data; (void)now; return 6; }
+static int64_t dg_dtls_take(int64_t id, void* out) { (void)id; (void)out; return 10; }
+static int64_t dg_dtls_timer(int64_t id) { (void)id; return 0; }
+static void dg_dtls_error(int64_t id, dg_str* out) { (void)id; dg_set_owned_str(out, dg_str_copy_n("DTLS không có trên wasm32", (int64_t)strlen("DTLS không có trên wasm32"))); }
+static void dg_dtls_bye(int64_t id) { (void)id; }
+static void dg_dtls_close(int64_t id) { (void)id; }
+#else
+void* dgd_new(void);
+void dgd_free(void* s);
+const unsigned char* dgd_fingerprint(void* s);
+int dgd_start(void* s, int client, const unsigned char* peer);
+int dgd_handshake(void* s, const unsigned char* in, size_t n, int64_t now);
+int dgd_read(void* s, const unsigned char* in, size_t n, int64_t now, unsigned char* p, size_t cap, size_t* got);
+int dgd_more(void* s);
+int dgd_write(void* s, const unsigned char* p, size_t n, int64_t now);
+const unsigned char* dgd_take(void* s, size_t* n);
+int64_t dgd_timer(void* s);
+void dgd_bye(void* s);
+void dgd_error(void* s, char* b, size_t cap);
+typedef struct { void* c; uint32_t gen; } dg_dtls_slot;
+static dg_dtls_slot* dg_dtls_slots;
+static int64_t dg_dtls_n;
+static void* dg_dtls_get(int64_t id) {
+    dg_exec_only();
+    int64_t at = id & 0xffffffff;
+    return id >= 0 && at < dg_dtls_n && dg_dtls_slots[at].gen == (uint32_t)(id >> 32) ? dg_dtls_slots[at].c : NULL;
+}
+static int64_t dg_dtls_new(void* print) {
+    dg_exec_only();
+    void* c = dgd_new();
+    if (!c) { dg_u8s_set(print, NULL, 0); return -1; }
+    int64_t at = 0;
+    while (at < dg_dtls_n && (dg_dtls_slots[at].c || dg_dtls_slots[at].gen == 0x7fffffff)) at++;
+    if (at == dg_dtls_n) {
+        int64_t n = dg_dtls_n ? dg_dtls_n * 2 : 8;
+        dg_dtls_slots = (dg_dtls_slot*)realloc(dg_dtls_slots, (size_t)n * sizeof *dg_dtls_slots);
+        if (!dg_dtls_slots) dg_panic_oom();
+        memset(dg_dtls_slots + dg_dtls_n, 0, (size_t)(n - dg_dtls_n) * sizeof *dg_dtls_slots);
+        dg_dtls_n = n;
+    }
+    dg_dtls_slots[at].c = c;
+    dg_dtls_slots[at].gen++;
+    dg_u8s_set(print, (const char*)dgd_fingerprint(c), 32);
+    return (int64_t)dg_dtls_slots[at].gen << 32 | at;
+}
+static int64_t dg_dtls_start(int64_t id, int64_t client, void* peer) {
+    void* c = dg_dtls_get(id);
+    dg_u8s* p = (dg_u8s*)peer;
+    return c && p->len == 32 && dgd_start(c, client != 0, p->data) ? 0 : 6;
+}
+static int64_t dg_dtls_step(int64_t id, void* in, int64_t now) {
+    void* c = dg_dtls_get(id);
+    dg_u8s* p = (dg_u8s*)in;
+    return c ? dgd_handshake(c, p->data, (size_t)p->len, now) : 6;
+}
+static int64_t dg_dtls_read(int64_t id, void* in, int64_t now, void* out) {
+    void* c = dg_dtls_get(id);
+    dg_u8s* p = (dg_u8s*)in;
+    unsigned char b[16384];
+    size_t n = 0;
+    int64_t rc = c ? dgd_read(c, p->data, (size_t)p->len, now, b, sizeof b, &n) : 6;
+    dg_u8s_set(out, (const char*)b, (int64_t)n);
+    return rc;
+}
+static int64_t dg_dtls_write(int64_t id, void* data, int64_t now) {
+    void* c = dg_dtls_get(id);
+    dg_u8s* p = (dg_u8s*)data;
+    return c ? dgd_write(c, p->data, (size_t)p->len, now) : 6;
+}
+static int64_t dg_dtls_take(int64_t id, void* out) {
+    void* c = dg_dtls_get(id);
+    size_t n = 0;
+    const unsigned char* p = c ? dgd_take(c, &n) : NULL;
+    if (!p) return 10;
+    dg_u8s_set(out, (const char*)p, (int64_t)n);
+    return 0;
+}
+static int64_t dg_dtls_timer(int64_t id) {
+    void* c = dg_dtls_get(id);
+    return c ? dgd_timer(c) : 0;
+}
+static void dg_dtls_error(int64_t id, dg_str* out) {
+    void* c = dg_dtls_get(id);
+    char b[320] = "kết nối DTLS đã đóng";
+    if (c) dgd_error(c, b, sizeof b);
+    dg_set_owned_str(out, dg_str_copy_n(b, (int64_t)strlen(b)));
+}
+static void dg_dtls_bye(int64_t id) {
+    void* c = dg_dtls_get(id);
+    if (c) dgd_bye(c);
+}
+static void dg_dtls_close(int64_t id) {
+    void* c = dg_dtls_get(id);
+    if (!c) return;
+    dgd_free(c);
+    dg_dtls_slots[id & 0xffffffff].c = NULL;
+}
+#endif
+#endif
+
 /* ---------------------------------------------------------------- std.net (TCP, non-blocking, DG_NET) */
 /* Every socket is non-blocking. The Dungeon side (std/net.dg) loops: try the operation, and on
    "not ready" (10) await `dg_net_wait(fd, ev)`, a future the event loop completes when `poll` /

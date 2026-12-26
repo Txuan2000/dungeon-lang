@@ -12,15 +12,20 @@ runtime="$repo_root/crates/dg-cgen/runtime"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 flags=(-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all)
-config=("-I$library/include" "-I$library/library" "-I$runtime" '-DMBEDTLS_USER_CONFIG_FILE="dg_mbedtls_config.h"')
+config=("-I$library/include" "-I$library/library" "-I$runtime" '-DMBEDTLS_USER_CONFIG_FILE="dg_mbedtls_config.h"' -DDGM_DTLS=1)
 objects=()
-for source in "$library"/library/*.c "$runtime/dg_mbedtls.c"; do
+for source in "$library"/library/*.c "$runtime/dg_mbedtls.c" "$runtime/dg_mbedtls_dtls.c"; do
     object="$work/$(basename "$source").o"
     objects+=("$object")
     while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
     gcc "${flags[@]}" "${config[@]}" -c "$source" -o "$object" &
 done
 wait
+"$dg" emit-c "$repo_root/tests/ffi/06_dtls/src/main.dg" >"$work/dtls.c"
+gcc -std=c11 "${flags[@]}" "$work/dtls.c" "${objects[@]}" -o "$work/dtls" -lm -pthread -ldl
+ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/dtls" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/06_dtls/expected.out" "$work/out" \
+    || { echo "FAIL dtls"; tail -60 "$work/out"; exit 1; }
+echo "ok dtls mbedtls"
 for path in server/srv server/web server/wss mutual/mutual; do
     programs="$built/net_tls_$(dirname "$path")"
     program="$(basename "$path")"
