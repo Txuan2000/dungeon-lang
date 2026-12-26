@@ -2,7 +2,7 @@ use crate::{
     cdeps, deps_setup, enter_project_root, front, host_target, load_input, lower_async, main_dir,
     python, source, toolchain, try_clif,
 };
-use dg_verify::{Finding, Report, Verdict};
+use dg_verify::{Finding, Report, Status, Verdict};
 use serde_json::{json, Map, Value as Json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -28,10 +28,7 @@ struct Checked {
 
 impl Checked {
     fn proven(&self) -> bool {
-        let all = |f: &Finding| f.verdict == Verdict::Proven;
-        self.report.unsupported.is_none()
-            && !self.report.never_returns
-            && self.report.findings.iter().all(all)
+        self.report.status() == Status::Proven
     }
 }
 
@@ -163,10 +160,11 @@ fn to_json(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
         .map(|c| {
             let obligations = c.report.findings.iter().zip(&c.replayed);
             let obligations: Vec<Json> = obligations.map(|(f, r)| finding_json(p, f, r)).collect();
-            let status = match (&c.report.unsupported, c.proven()) {
-                (Some(_), _) => "unsupported",
-                (_, true) => "proven",
-                (_, false) => "unproven",
+            let status = match c.report.status() {
+                Status::Proven => "proven",
+                Status::Conditional => "conditional",
+                Status::Unproven => "unproven",
+                Status::Unsupported => "unsupported",
             };
             json!({
                 "name": c.name,
@@ -229,24 +227,24 @@ fn to_text(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
         out.push_str(&line);
         out.push('\n');
     };
-    let mut proven = 0;
     for c in checked {
         let r = &c.report;
         if let Some(why) = &r.unsupported {
             say(format!("CHƯA KIỂM ĐƯỢC  {} ({}): {why}", c.name, c.loc));
             continue;
         }
-        if c.proven() {
-            proven += 1;
-            say(format!(
-                "ĐÃ CHỨNG MINH   {} ({}): {} điều kiện",
-                c.name,
-                c.loc,
-                r.findings.len()
-            ));
-        } else {
-            say(format!("CHƯA ĐẠT        {} ({})", c.name, c.loc));
-        }
+        let conditions = r.findings.len();
+        say(match r.status() {
+            Status::Proven => format!(
+                "ĐÃ CHỨNG MINH   {} ({}): {conditions} điều kiện",
+                c.name, c.loc
+            ),
+            Status::Conditional => format!(
+                "CÒN GIẢ ĐỊNH    {} ({}): {conditions} điều kiện đúng, nếu giả định dưới đây đúng",
+                c.name, c.loc
+            ),
+            _ => format!("CHƯA ĐẠT        {} ({})", c.name, c.loc),
+        });
         for (f, replayed) in r.findings.iter().zip(&c.replayed) {
             let loc = f.loc.as_deref().unwrap_or(&c.loc);
             match &f.verdict {
@@ -277,7 +275,7 @@ fn to_text(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
         }
         if !r.taken_on_trust.is_empty() {
             say(format!(
-                "  tin là không panic (chưa kiểm): {}",
+                "  giả định chưa chứng minh, không panic: {}",
                 r.taken_on_trust.join(", ")
             ));
         }
@@ -288,7 +286,17 @@ fn to_text(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
     let all = checked.len() + skipped.len();
     say(match all {
         0 => "không có hàm nào mang `requires`, `ensures`, `invariant` hoặc `@no_panic`".into(),
-        _ => format!("kết quả: {proven}/{all} hàm được chứng minh"),
+        _ => {
+            let count = |s: Status| checked.iter().filter(|c| c.report.status() == s).count();
+            let proven = format!(
+                "kết quả: {}/{all} hàm được chứng minh",
+                count(Status::Proven)
+            );
+            match count(Status::Conditional) {
+                0 => proven,
+                n => format!("{proven}, {n} hàm còn dựa trên giả định"),
+            }
+        }
     });
     out
 }

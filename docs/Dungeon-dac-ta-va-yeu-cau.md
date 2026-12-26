@@ -268,7 +268,7 @@ Các lệnh bổ sung đã có:
 | --- | --- |
 | `dg check [file.dg]` | Chỉ kiểm tra lỗi, không cần Zig |
 | `dg test [file.dg] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
-| `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh hợp đồng và `@no_panic` cho mọi đầu vào; exit 0 chỉ khi mọi hàm được chứng minh |
+| `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh hợp đồng và `@no_panic` cho mọi đầu vào; exit 0 chỉ khi mọi hàm được chứng minh mà không cần giả định; hàm còn dựa vào hàm được gọi chưa chứng minh thì báo riêng và exit 1 |
 | `dg emit-c [file.dg] [--release]` | In mã C sinh ra |
 | `dg build --python` | Sinh module CPython từ các hàm `@export_python` |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn |

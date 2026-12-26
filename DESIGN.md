@@ -2048,9 +2048,12 @@ Không thêm `unsafe`, không đổi runtime C.
   vòng lặp và không có hợp đồng thì được thay bằng thân của nó.
 - **Phản ví dụ được chạy thật:** đầu vào mà bộ giải tìm ra được gọi trong một chương trình riêng, giới hạn 5 giây và 1 GB. Panic thì báo là lỗi thật; không panic thì báo là còn thiếu `invariant` hoặc
   `ensures`. Chỉ chạy khi hàm không chạm file, mạng, tiến trình, thread hay mã C.
-- `--json` cho công cụ và agent: từng nghĩa vụ với `status` (`proven`, `refuted`, `unproven`, `unknown`), vị trí, phản ví dụ, kết quả chạy thử. Exit 0 chỉ khi mọi hàm được chứng minh.
-- **Không bảo đảm:** hàm có kết thúc hay không, hết bộ nhớ, hết ngăn xếp. Hàm được gọi mà không có hợp đồng và không thay thân được thì được *tin* là không panic, và báo cáo liệt kê tên chúng.
+- `--json` cho công cụ và agent: từng nghĩa vụ với `status` (`proven`, `refuted`, `unproven`, `unknown`), vị trí, phản ví dụ, kết quả chạy thử. Exit 0 và `"verified": true` chỉ khi mọi hàm là `proven`.
+- **Trạng thái của hàm:** `proven` (không cần giả định nào), `conditional` (nghĩa vụ của chính hàm đã chứng minh nhưng còn giả định hàm được gọi không panic), `unproven`, `unsupported`. Có hợp đồng
+  không có nghĩa là không panic: mọi lời gọi không được thay thân đều là giả định, và chỉ được gỡ khi hàm được gọi là `proven` trong cùng lần chạy. Phép gỡ lặp tới điểm dừng, nên giả định truyền
+  ngược qua cả chuỗi gọi. Hàm gọi đệ quy lẫn nhau được chứng minh cùng nhau (đúng theo độ sâu lời gọi); một hàm trong vòng hỏng thì cả vòng mất `proven`.
+- **Không bảo đảm:** hàm có kết thúc hay không, hết bộ nhớ, hết ngăn xếp. Hàm chỉ `conditional` thì chưa được chứng minh là không panic; báo cáo liệt kê tên từng hàm được giả định.
 - **Chưa kiểm được:** `async fn`, con trỏ C, nội dung `dict`, nội dung `str`, list lồng list (phần bên trong), hàm generic chưa có nơi gọi. Báo cáo nói rõ từng hàm.
 - **`requires` mâu thuẫn** làm mọi thứ thành đúng; `dg verify` hỏi thêm một câu cho mỗi hàm và báo khi không đầu vào nào chạy tới cuối hàm.
-- **Kiểm chứng:** `scripts/fuzz_verify.py` so với Python: mọi phép tính và mọi cặp chuyển kiểu số ở giá trị biên, thao tác ngẫu nhiên trên list và struct, và hàm ngẫu nhiên có vòng lặp mà bản được
-  chứng minh thì chạy với mọi cặp `i8`. Cài lỗi cố ý vào bộ mã hóa thì bộ này phát hiện. CI chạy nó ở mỗi PR.
+- **Kiểm chứng:** `scripts/fuzz_verify.py` so với Python: mọi phép tính và mọi cặp chuyển kiểu số ở giá trị biên, thao tác ngẫu nhiên trên list và struct, hàm ngẫu nhiên có vòng lặp, và hàm ngẫu nhiên gọi
+  hàm khác (có hoặc không có hợp đồng, có vòng lặp, thân lớn): bản được chứng minh thì chạy với mọi cặp `i8`. Cài lỗi cố ý vào bộ mã hóa thì bộ này phát hiện. CI chạy nó ở mỗi PR.

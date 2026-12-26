@@ -33,10 +33,9 @@ Tự kiểm tra bằng `dg check file.dg`: đây là kiểm tra có thẩm quy�
 và exhaustiveness; sửa mọi dòng `lỗi:`. Dùng `dg run file.dg` để biên dịch và chạy.
 `python3 tools/dg_lint.py file.dg` chỉ là phương án dự phòng khi binary chưa có.
 
-Lambda/closure, `thread`, `dg test` và `dg fmt` đã được hỗ trợ. Closure chỉ được truyền
-trực tiếp làm đối số cho tham số kiểu `fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`,
-`import rust`/`import py` (giai đoạn 6), `@export_python`, trait có tham số kiểu,
-và lưu closure.
+Đã hỗ trợ: lambda (cả lưu vào biến, field và trả về, khi bắt theo giá trị), `thread`, `async`/`await`,
+`import rust`, `import py`, `@export_python`, trait có tham số kiểu, `Rc`/`Arc`/`Weak`, `@no_panic`, hợp đồng
+với `dg verify`, `dg test`, `dg fmt`. Chưa hỗ trợ: `const` trong mã Dungeon.
 
 Với FFI C, wrap mọi lời gọi C trong một hàm `@safe` có khối `unsafe:` tối thiểu;
 không gọi binding C trực tiếp từ logic game hoặc business logic.
@@ -59,10 +58,8 @@ AI phải coi Dungeon là ngôn ngữ chưa từng thấy, và chỉ dùng cú p
 10. Chạy `dg check` và sửa mọi dòng `lỗi:` trước khi trả kết quả; nếu binary chưa có,
     dùng `dg_lint.py` làm kiểm tra dự phòng.
 11. Viết hàm `@test` và chạy `dg test`; chạy `dg fmt` trước khi hoàn tất.
-12. Closure không thoát: chỉ truyền trực tiếp cho tham số kiểu `fn`, không lưu lại.
+12. Lambda truyền cho tham số `fn` thì mượn chỉ đọc; lambda được lưu, trả về hoặc truyền cho `owned fn` thì bắt theo giá trị.
 13. Chỉ chia sẻ dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.
-
-Các mục ghi **(đề xuất)** trong spec của harness, chưa có trong tài liệu chính: `if/elif/else`, `for`, `while`, `and/or/not`, `trait`, `impl Type:` / `impl Trait for Type:`, phương thức với `self` / `inout self` / `owned self`.
 
 ## 3. Thói quen sai
 

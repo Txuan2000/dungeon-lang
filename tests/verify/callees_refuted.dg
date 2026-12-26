@@ -1,0 +1,93 @@
+fn bad(x: int) -> int:
+    requires x >= 0
+    return 10 / x
+
+fn caller() -> int:
+    ensures result == result
+    return bad(0)
+
+fn above() -> int:
+    ensures result == result
+    return caller()
+
+fn promises(x: int) -> int:
+    ensures result > x
+    return x
+
+fn trusts_promise() -> int:
+    ensures result > 1
+    return promises(1)
+
+fn wrong_loop(n: int) -> int:
+    var i = 0
+    while i < n:
+        invariant i <= 5
+        i += 1
+    return i
+
+fn runs_wrong_loop() -> int:
+    ensures result == result
+    return wrong_loop(9)
+
+fn large(x: int) -> int:
+    let a = x.wrapping_add(1)
+    let b = a.wrapping_mul(3)
+    let c = b.wrapping_add(a)
+    let d = c.wrapping_mul(5)
+    let e = d.wrapping_add(b)
+    let f = e.wrapping_mul(7)
+    let g = f.wrapping_add(c)
+    let h = g.wrapping_mul(9)
+    let i = h.wrapping_add(d)
+    let j = i.wrapping_mul(11)
+    let k = j.wrapping_add(e)
+    let l = k.wrapping_mul(13)
+    let m = l.wrapping_add(f)
+    let n = m.wrapping_mul(15)
+    let o = n.wrapping_add(g)
+    let p = o.wrapping_mul(17)
+    let q = p.wrapping_add(h)
+    let r = q.wrapping_mul(19)
+    let s = r.wrapping_add(i)
+    let t = s.wrapping_mul(21)
+    let u = t.wrapping_add(j)
+    let v = u.wrapping_mul(23)
+    let w = v.wrapping_add(k)
+    let y = w.wrapping_mul(25)
+    return y / x
+
+fn calls_large() -> int:
+    ensures result == result
+    return large(0)
+
+fn plain_loop(xs: list[int], n: int) -> int:
+    var s = 0
+    for i in range(0, n):
+        s = s.wrapping_add(xs[i])
+    return s
+
+fn calls_loop() -> int:
+    ensures result == result
+    return plain_loop([1], 2)
+
+fn even(n: int) -> bool:
+    requires n >= 0
+    return true if n == 0 else odd(n - 1)
+
+fn odd(n: int) -> bool:
+    requires n >= 0
+    if n == 7:
+        return 1 / (n - 7) == 0
+    return false if n == 0 else even(n - 1)
+
+fn good(x: int) -> int:
+    requires x > 0
+    ensures result >= 0
+    return 10 / x
+
+fn calls_good() -> int:
+    ensures result >= 0
+    return good(3)
+
+fn main():
+    print(calls_good())

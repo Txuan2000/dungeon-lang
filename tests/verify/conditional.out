@@ -1,0 +1,9 @@
+CÒN GIẢ ĐỊNH    calls_unchecked (conditional.dg:7:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: sum
+CÒN GIẢ ĐỊNH    above (conditional.dg:11:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: calls_unchecked
+CÒN GIẢ ĐỊNH    apply (conditional.dg:15:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: hàm truyền vào qua biến
+CÒN GIẢ ĐỊNH    gives_function (conditional.dg:19:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: hàm truyền cho apply, apply
+kết quả: 0/4 hàm được chứng minh, 4 hàm còn dựa trên giả định

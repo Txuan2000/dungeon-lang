@@ -25,8 +25,8 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 
 - **Ngôn ngữ:** thụt lề, `struct`/`enum`/`match` đủ trường hợp, tuple, `list`, `dict` giữ thứ tự chèn,
   f-string có định dạng, chuỗi `"""`, generic, `trait` + method mặc định, `Option`/`Result`/`?`,
-  ownership `inout`/`owned` không có lifetime, `ref struct`, `when os/arch`, lambda không thoát
-  (bắt biến chỉ đọc), `std.thread.scope` + `channel` + kiểm `Send`/`Sync`. Tràn số, vượt biên, ép kiểu
+  ownership `inout`/`owned` không có lifetime, `Rc`/`Arc`/`Weak`, `ref struct`, `when os/arch`, lambda (mượn
+  chỉ đọc, hoặc bắt theo giá trị khi được lưu hay trả về), `@no_panic`, `requires`/`ensures`/`invariant`, `std.thread.scope` + `channel` + kiểm `Send`/`Sync`. Tràn số, vượt biên, ép kiểu
   sai đều panic ở cả debug lẫn release. Ép kiểu số là method (`x.to_i32()`), không có `x as T`.
 - **FFI C:** `import c "x.h"` qua `zig translate-c` (cả macro hằng), callback (`fn(...)` → tên hàm
   top-level), hàm varargs (`@c_varargs`), union (`@c_union`, đọc field trong `unsafe:`), mảng cố định
@@ -80,9 +80,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **25/12/2026 (thu hồi chứng chỉ):** `TlsConfig.revoke(crl_pem)` chặn máy khách có chứng chỉ bị thu hồi, thay được danh sách khi máy chủ đang chạy; thiếu, hết hạn hay sai chữ ký đều từ chối, giống nhau trên Schannel, OpenSSL, mbedTLS và Node.
 - **25/12/2026 (HTTP/2):** `std.http` phục vụ HTTP/2 qua TLS (ALPN) hoặc trực tiếp, handler không phải sửa; giới hạn chống rapid reset, bom HPACK và ngập CONTINUATION; đối chiếu với client của Node và rustls. Đo trên Windows, một kết nối 64 request song song: khoảng 30 nghìn request/s, cùng client đó với HTTP/1.1 khoảng 12 nghìn (client Node là nút thắt).
 - **Công cụ:** `run`, `build`, `check`, `test` (`@test`, `assert`, `assert_eq`), `fmt` (một kiểu, có
-  `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`; 8 target; build tái lập;
+  `--check`), `add` (`raylib`, `sqlite`), `new`, `targets`, `bindgen`, `emit-c`, `verify`, `publish`; 11 target (gồm `wasm32` và `js`); build tái lập;
   Zig ghim hash; hardening PIE/RELRO/NX/stack protector; `--deny-unsafe`; LSP: lỗi khi gõ, hover,
-  outline, nhảy định nghĩa, gợi ý.
+  outline, nhảy định nghĩa, gợi ý, tham chiếu, đổi tên, inlay hint.
 
 ## Giới hạn đã biết — xử lý ở giai đoạn sau
 
@@ -95,7 +95,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | --- | --- | --- |
 | View (`ref struct` có field `ref`): field chỉ đọc, không `inout`, không ở giữa biểu thức (`f(view(xs))`), lambda và `async fn` không trả được | Đặt vào `let` trước; sửa bằng `c = skip(c, 1)` | — |
 | `@no_panic`: không theo dõi giá trị trong field và phần tử, độ dài `str`, quan hệ giữa đối số và kết quả của hàm được gọi; từ chối hàm truyền qua tham số, `async`, luồng, `Rc`/`Arc`; không bao gồm hết bộ nhớ và hết ngăn xếp | Chép giá trị ra biến cục bộ rồi `if`; viết vòng lặp thay cho `map` | — |
-| `dg verify`: không chứng minh hàm có kết thúc; `async fn`, con trỏ C, nội dung `dict` và `str`, list lồng list không được mô tả; hàm được gọi không có hợp đồng thì được tin là không panic; chưa có bộ giải cho macOS x86_64 và Windows ARM64 | Báo cáo nêu từng hàm chưa kiểm và từng hàm được tin; thêm `ensures` cho hàm được gọi | — |
+| `dg verify`: không chứng minh hàm có kết thúc; `async fn`, con trỏ C, nội dung `dict` và `str`, list lồng list không được mô tả; hàm gọi hàm chưa được chứng minh thì chỉ là "còn giả định" (exit 1); chưa có bộ giải cho macOS x86_64 và Windows ARM64 | Báo cáo nêu từng hàm chưa kiểm và từng hàm được giả định; thêm hợp đồng hoặc `@no_panic` cho hàm được gọi | — |
 
 **Thread / runtime**
 
@@ -111,7 +111,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Async | Task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); mọi task đang treo được dọn khi panic, chỉ khung của task đang chạy dở trên stack là để hệ điều hành thu lại | 6 |
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và Linux glibc qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build), Linux musl tĩnh và macOS qua mbedTLS link sẵn; wasm trả `Err`, máy khách trình được chứng chỉ (`tls_connect_as`); máy chủ đòi được chứng chỉ máy khách (`tls_config_mutual`) và đọc được tên trong đó, chặn được chứng chỉ máy khách đã thu hồi (`TlsConfig.revoke`); chưa kiểm tra thu hồi chứng chỉ của máy chủ; JS `listen` dùng `net._createServerHandle` (hàm nội bộ mà mô-đun `cluster` của Node cũng dùng; Node chưa có API công khai mở cổng đồng bộ theo địa chỉ) | 6 |
 | Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
-| An toàn bộ nhớ | Chứng minh bằng CBMC chỉ trong giới hạn kích thước (bảng ở `DESIGN.md`), chưa phủ `Arc`/thread/async/mạng; ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |
+| An toàn bộ nhớ | Chứng minh bằng CBMC chỉ trong giới hạn kích thước (bảng ở `DESIGN.md`); xen kẽ thread tổng quát chỉ do TSan kiểm; ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |
 | Linux | Đã kiểm lại 23/12 trên WSL2 (`make verify`): toàn bộ test đạt (kể cả test tái lập có gói phụ thuộc). CI kiểm Linux trên mỗi PR | — |
 | CI | Chạy tự động trên GitHub cho mỗi PR và mỗi lần push vào `main` (Linux x64/arm64, Windows x64/arm64, macOS Intel/arm64, wasm32 qua node, CPython 3.8–3.14, QEMU, sanitizer, fuzz); `make verify` là bản kiểm nhanh tại máy | Job macOS hay phải chờ máy của GitHub |
 

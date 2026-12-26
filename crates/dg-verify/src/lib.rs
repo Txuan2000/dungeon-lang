@@ -54,6 +54,29 @@ pub struct Report {
     pub never_returns: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Proven,
+    Conditional,
+    Unproven,
+    Unsupported,
+}
+
+impl Report {
+    pub fn status(&self) -> Status {
+        let proven = |f: &Finding| f.verdict == Verdict::Proven;
+        if self.unsupported.is_some() {
+            Status::Unsupported
+        } else if self.never_returns || !self.findings.iter().all(proven) {
+            Status::Unproven
+        } else if !self.taken_on_trust.is_empty() {
+            Status::Conditional
+        } else {
+            Status::Proven
+        }
+    }
+}
+
 struct Subject {
     func: FuncId,
     lines: Vec<String>,
@@ -63,6 +86,7 @@ struct Subject {
     inputs: Vec<Input>,
     strings: Vec<String>,
     trusted: Vec<String>,
+    called: Vec<FuncId>,
     reached: Option<String>,
     unsupported: Option<String>,
 }
@@ -116,7 +140,31 @@ pub fn verify(p: &Program, functions: &[FuncId], solve: &Solve) -> Result<Vec<Re
             None => reports[s].never_returns = verdict == Verdict::Proven,
         }
     }
+    let called: Vec<&[FuncId]> = subjects.iter().map(|s| s.called.as_slice()).collect();
+    assume_unproven_callees(p, &called, &mut reports);
     Ok(reports)
+}
+
+fn assume_unproven_callees(p: &Program, called: &[&[FuncId]], reports: &mut [Report]) {
+    loop {
+        let proven: BTreeSet<FuncId> = reports
+            .iter()
+            .filter(|r| r.status() == Status::Proven)
+            .map(|r| r.func)
+            .collect();
+        for (r, called) in reports.iter_mut().zip(called) {
+            for f in called.iter().filter(|f| !proven.contains(f)) {
+                let name = &p.funcs[*f].name;
+                if !r.taken_on_trust.contains(name) {
+                    r.taken_on_trust.push(name.clone());
+                }
+            }
+        }
+        let still = reports.iter().filter(|r| r.status() == Status::Proven);
+        if still.count() == proven.len() {
+            return;
+        }
+    }
 }
 
 fn in_parallel<T: Send>(
@@ -171,6 +219,7 @@ fn subject(p: &Program, has_contract: &[bool], f: FuncId) -> Subject {
         inputs,
         strings: exec.strings,
         trusted: exec.taken_on_trust.into_iter().collect(),
+        called: exec.called.into_iter().collect(),
         reached: reached.filter(|_| p.funcs[f].ret != Ty::Never),
         unsupported,
     }

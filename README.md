@@ -70,31 +70,34 @@ Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.1
 | `dg fmt [--check] [file\|thư mục...]` | Định dạng mã nguồn chuẩn | Có |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dg` (mặc định vào `dg-doc/`) | Có |
 | `dg test [file.dg] [lọc]` | Chạy các hàm `@test` | Có |
-| `dg verify [file.dg] [--json]` | Chứng minh `requires`, `ensures`, `invariant`, `@no_panic` cho mọi đầu vào bằng bộ giải SMT; điều kiện sai thì in phản ví dụ và chạy thử | Có |
+| `dg verify [file.dg] [--json]` | Chứng minh `requires`, `ensures`, `invariant`, `@no_panic` cho mọi đầu vào bằng bộ giải SMT; điều kiện sai thì in phản ví dụ và chạy thử. Exit 0 chỉ khi mọi hàm được chứng minh mà không cần giả định | Có |
 | `dg add <gói\|raylib\|sqlite>` | Thêm C dep có sẵn hoặc gói `@chủ/tên` từ registry | Có |
 | `dg update [@chủ/tên]` | Giải lại phiên bản registry và cập nhật `dg.lock` | Có |
 | `dg audit` | Kiểm tra lỗ hổng từ `dg.lock` | Có |
+| `dg publish @chủ/tên --url URL` | Kiểm và đóng gói để đăng lên registry; không tải gì lên | Có |
+| `dg bindgen <header.h> [--target X]` | In binding Dungeon sinh từ header C | Có |
 | `dg lsp` | Language server cho editor qua stdio | Có |
 | `dg self-update [--check]` | Cập nhật `dg` kèm kiểm tra checksum + chữ ký Ed25519 | Có |
 
-`dg run --target X` không được hỗ trợ; dùng `dg build --target X` rồi chạy binary cho target đó. Không có file `.dg` được truyền, CLI tìm `dg.toml` và `src/main.dg`.
+`dg run --target X` chỉ nhận `js` và máy hiện tại; với target khác, dùng `dg build --target X` rồi chạy binary cho target đó. Không có file `.dg` được truyền, CLI tìm `dg.toml` và `src/main.dg`.
 
 ## Trạng thái theo lộ trình
 
 Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md).
 
-Đo ngày 16/12/2026 (Windows, số mới nhất luôn ở [TIEN-DO.md](TIEN-DO.md)): `cargo test --workspace` 485/485, `tests/run_all.sh` 558/558, clippy `-D warnings` sạch. `examples/raylib_game` build trên windows-x64 (chạy thật là test opt-in).
+Cột "Đã có" chỉ ghi phần có mã nguồn và có test chạy trong CI (`tests/`, `crates/*/tests/`). "Một phần" là có mã nhưng còn giới hạn hoặc chưa thử trên máy thật.
+Số đo và kết quả kiểm gần nhất nằm ở [TIEN-DO.md](TIEN-DO.md).
 
-| Giai đoạn | Đã chạy được | Chưa làm |
-| --- | --- | --- |
-| 1 — Lõi ngôn ngữ | ✅ **Hoàn thành. Mốc: `dg run fizzbuzz.dg`.** Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, biểu thức `a if cond else b`, `while`, `for`, `pass`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng lồng, chuỗi `"""` và chuỗi thô `r"..."`, panic khi tràn số / vượt biên / khóa vắng | Xuống dòng trong `{...}` của f-string |
-| 2 — Hệ kiểu | ✅ **Hoàn thành. Mốc: báo lỗi dùng biến sau khi move.** Suy luận kiểu cục bộ, generic (đơn hình hóa) + tham số kiểu tường minh `f[int]()`, `trait`/`impl` + method mặc định + tham số kiểu, `impl Stack[T]:`, `Option`/`Result`/`?`, `inout`/`owned`, độc quyền & đóng băng, `ref struct`, `-> ref T`, `@unchecked`, `when`, closure thoát | `Rc[T]`/`Arc[T]` |
-| 3 — FFI C | ✅ **Hoàn thành. Mốc: `examples/raylib_game` build được trên Windows.** `import c "x.h"` qua `zig translate-c`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dg.lock`, `ptr[T]` + `p.cast[U]()`, callback C, varargs, union, mảng cố định `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dg bindgen` | Bảng raylib cho macOS; test chạy GUI raylib là opt-in |
-| 4 — Toolchain một binary | ✅ **Đạt mốc thu hẹp** (`dg` tĩnh trong `FROM scratch` cho linux-x64/arm64). Đủ CLI (`run`/`build`/`check`/`emit-c`/`new`/`targets`/`test`/`fmt`/`doc`/`self-update`), debug mặc định dùng Cranelift + linker ELF/PE tự viết cho `windows-x64`/`linux-x64`, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile 11 target | N1 chưa trọn: vẫn cần Zig cho helper C, LLVM/CRT và các target ngoài x64 |
-| 5 — Trải nghiệm lập trình | ✅ **MVP xong:** `@export_python`, `std.random`/`crypto`/`json`/`process`/`net`, `async`/`await` (`task.group`, `task.sleep_ms`), `dg lsp` + extension VS Code (gợi ý member, tham chiếu, đổi tên, format, code action), gói `[deps]` + `dg add`/`update`/`audit` | Đăng gói (`dg publish`), `epoll`/`kqueue`, TLS POSIX/server, inlay hint |
-| 6 — Mở rộng | ✅ **MVP xong (windows-x64):** release mặc định qua LLVM IR (`dg-llvm`) + linker PE (`dg-link`) có section GC, `dg-opt` (gộp dict, bỏ kiểm biên trong `range(len)`), `--target js` chạy trên Node (`dg-jsgen`) | `import rust`/`import py`/C++ (F13, S9); backend tự viết cho macOS/ARM64; JS cho trình duyệt |
-| 7 — Backend web | ✅ MVP xong (24/12/2026): `std.http` (định tuyến, JSON, middleware, file tĩnh, HTTPS), ứng dụng mẫu [`examples/web_todo`](examples/web_todo/README.md) có REST API và SQLite ([kế hoạch](docs/KE-HOACH-GIAI-DOAN-7.md)) | Pool cơ sở dữ liệu bất đồng bộ (executor một thread), HTTP/2, nén, `Range` |
-| 8 — Server game | Đang làm đợt 1 (`std.bin` `put_*` đã merge); kế hoạch chi tiết tại [docs/KE-HOACH-GIAI-DOAN-8.md](docs/KE-HOACH-GIAI-DOAN-8.md) | `std.bin` phần đọc/float/str, `read_bytes`/`write_bytes`, UDP, HTTP/WebSocket, tắt êm, tải 1000 người chơi |
+| Giai đoạn | Đã có, có test | Một phần | Chưa hỗ trợ |
+| --- | --- | --- | --- |
+| 1 — Lõi ngôn ngữ | Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, biểu thức `a if cond else b`, `while`, `for`, `pass`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng lồng, chuỗi `"""` và chuỗi thô `r"..."`, panic khi tràn số / vượt biên / khóa vắng | — | Xuống dòng trong `{...}` của f-string; `const` trong mã Dungeon |
+| 2 — Hệ kiểu | Suy luận kiểu cục bộ, generic (đơn hình hóa) + tham số kiểu tường minh `f[int]()`, `trait`/`impl` + method mặc định + tham số kiểu, `Option`/`Result`/`?`, `inout`/`owned`, `Rc[T]`/`Arc[T]`/`Weak[..]` (`tests/run/98_*`), `ref struct`, `-> ref T`, `@unchecked`, `when`, closure thoát, `@no_panic`, hợp đồng `requires`/`ensures`/`invariant` | `dg verify`: không mô tả `async fn`, con trỏ C, nội dung `dict` và `str`; chưa chạy trên macOS x64 và Windows ARM64 | Lifetime tường minh (cố ý không có) |
+| 3 — FFI C | `import c "x.h"`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dg.lock`, nguồn C++ qua lớp bọc `extern "C"`, `ptr[T]` + `p.cast[U]()`, `cfn(..)`, callback C, varargs, union, `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dg bindgen` | `examples/raylib_game`: CI chạy thật trên Linux (màn hình ảo); chưa chạy trên máy Mac thật | Gọi thẳng API C++ (class, template) |
+| 4 — Toolchain một binary | Đủ CLI, debug dùng Cranelift + linker ELF/PE tự viết, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile, `dg` tĩnh chạy trong `FROM scratch` (linux-x64/arm64) | N1: vẫn tải Zig để biên dịch C, làm bản release và link macOS/riscv64 (quyết định giữ) | Gói npm cho macOS và ARM64 |
+| 5 — Trải nghiệm lập trình | `@export_python`, `std.random`/`crypto`/`json`/`process`/`net` (TCP, UDP, TLS hai phía; IOCP, epoll, kqueue), `async`/`await`, `dg lsp` (gợi ý, tham chiếu, đổi tên, format, code action, inlay hint) + extension VS Code, gói `[deps]` + `dg add`/`update`/`audit`/`publish` | `dg publish` kiểm và đóng gói, không tải lên; registry duyệt gói bằng tay | Kiểm thu hồi chứng chỉ của máy chủ; TLS trên wasm |
+| 6 — Mở rộng | Release qua LLVM IR cho Windows, Linux, macOS; linker tự viết cho Windows và Linux x64/ARM64; `dg-opt`; `--target js` trên Node; `import rust` (`tests/rust_deps.rs`) và `import py` (`tests/python_call.rs`) | `import py` chỉ trao đổi dữ liệu và cần Python trên máy; `wasm32` release đi qua C | JavaScript chạy trong trình duyệt; linker riêng cho macOS (quyết định không làm) |
+| 7 — Backend web | `std.http` (định tuyến, JSON, middleware, file tĩnh, `Range`, gzip, HTTPS, HTTP/2), `std.fetch`, `std.pool`, ứng dụng mẫu [`examples/web_todo`](examples/web_todo/README.md) có REST API và SQLite | `std.pool` mở mỗi kết nối trên một thread; phần `async` chạy trên một thread | — |
+| 8 — Server game | `std.bin`, UDP, `read_bytes`/`write_bytes`, `std.ws`, tắt êm (`os.stop_signal`, `Server.drain`), mẫu `examples/game_server` với 1000 bot | — | Executor `async` đa luồng (F26, dời) |
 
 ## Cấu trúc repository
 
@@ -104,8 +107,8 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 - `crates/dg-front/`: resolve tên, kiểu, ownership, hạ xuống IR và thư viện std nhúng.
 - `crates/dg-cgen/`: sinh C11 và runtime C nhúng.
 - `crates/dg-clif/`: backend debug Cranelift (mặc định cho `windows-x64`, `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`).
-- `crates/dg-llvm/`: backend LLVM IR cho `--release` (`windows-x64`).
-- `crates/dg-link/`: linker ELF (`linux-x64`) và PE/COFF (`windows-x64`) tự viết.
+- `crates/dg-llvm/`: backend LLVM IR cho `--release` (Windows, Linux, macOS; `wasm32` đi qua C).
+- `crates/dg-link/`: linker ELF (`linux-x64`, `linux-arm64`) và PE/COFF (`windows-x64`, `windows-arm64`) tự viết.
 - `crates/dg-opt/`: pass tối ưu IR (`--release`).
 - `crates/dg-verify/`: sinh câu hỏi SMT cho `dg verify`.
 - `crates/dg-jsgen/`: backend JavaScript (`--target js`).
@@ -121,11 +124,12 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 ## Chạy test
 
 ```sh
-cargo test --workspace
-bash tests/run_all.sh <dg>
+make verify                          # kiểm nhanh tại máy
+bash tests/run_all.sh target/debug/dg # chỉ các chương trình .dg
+cargo test --workspace               # đầy đủ, CI chạy ở mỗi PR
 ```
 
-Trong CI, path thường dùng là `target/debug/dg`, ví dụ `bash tests/run_all.sh target/debug/dg`. Script kiểm tra test thường, panic và lỗi có span/hint.
+`run_all.sh` kiểm chương trình thường, panic, lỗi biên dịch có vị trí và gợi ý, `dg verify`, JS và FFI.
 
 Đối với parser fuzzing:
 
@@ -161,4 +165,4 @@ Sau đó reload VS Code.
 - Quyết định triển khai và phạm vi: `DESIGN.md`
 - AI harness, spec ngôn ngữ, ví dụ và công cụ: `docs/dungeon-ai-harness/`
 
-**Tóm tắt:** các giai đoạn 1–5 và MVP giai đoạn 6 (`--release` LLVM, linker PE/ELF, `--target js`, `dg-opt`) đã chạy được; còn lại `import rust`/`import py`/C++ (F13) và Giai đoạn 8 (Server game, đang ở đợt 1).
+**Tóm tắt:** cả 8 giai đoạn đã có bản chạy được. Giới hạn còn lại của từng phần nằm ở cột "Một phần" và "Chưa hỗ trợ" phía trên, chi tiết ở [TIEN-DO.md](TIEN-DO.md).

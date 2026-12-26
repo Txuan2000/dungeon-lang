@@ -342,6 +342,30 @@ def loop_cases(r, count):
     return "", cases
 
 
+def call_cases(r, count):
+    cases = {}
+    for i in range(count):
+        callee = Loops(r)
+        given = ["b > 0", "a >= 0", "a.to_int() < xs.len()", "a < 20 and b < 20", callee.test()]
+        requires = [r.choice(given)] if r.random() < 0.5 else []
+        ensures = [f"result {r.choice(['<=', '>=', '!='])} {callee.atom()}"] if r.random() < 0.3 else []
+        body = ["var s = 0"]
+        for _ in range(r.randint(1, 2)):
+            body += callee.statement(1)
+        if r.random() < 0.3:
+            body += ["s = s.wrapping_mul(3)"] * 60
+        body.append(f"return {callee.value()}")
+        source = function(f"g{i}", "a: i8, b: i8, xs: list[int]", "i8", requires, ensures, body)
+        caller = Loops(r)
+        args = f"{caller.atom()}, {caller.atom()}, xs"
+        guard = caller.test()
+        body = [f"if {guard}:", f"    return g{i}({args})", f"return {caller.atom()}"]
+        source += "\n" + function(f"f{i}", "a: i8, b: i8, xs: list[int]", "i8", ["true"], ["result == result"], body)
+        source += f"\nfn ok{i}(a: i8, b: i8, xs: list[int]) -> bool:\n    return true\n"
+        cases[f"f{i}"] = Case(source, None, False)
+    return "", cases
+
+
 def program(helpers, cases, main):
     return helpers + "\n".join(c.source for c in cases) + f"\nfn main():\n{main}"
 
@@ -363,7 +387,7 @@ def accepted_by_compiler(dg, path, helpers, cases):
         for place in check.stderr.split("--> ")[1:]:
             at = int(place.split("\n")[0].rsplit(":", 2)[1])
             owner = next(line for line in reversed(lines[:at]) if line.startswith("fn "))
-            wrong.add("f" + owner.split("(")[0][3:].lstrip("okf"))
+            wrong.add("f" + owner.split("(")[0][3:].lstrip("okfg"))
         if not wrong & kept.keys():
             sys.exit(f"{path}: {check.stderr[:800]}")
         kept = {n: c for n, c in kept.items() if n not in wrong}
@@ -388,7 +412,7 @@ def compare(kind, cases, found):
     wrong, agreed, undecided = [], 0, 0
     for f in found:
         case = cases[f["name"]]
-        proven = f["status"] == "proven"
+        proven = f["status"] in ("proven", "conditional")
         replays = {o.get("replay") for o in f["obligations"]}
         real = "panicked" in replays
         if case.proven is None:
@@ -416,12 +440,12 @@ def main():
     parser.add_argument("work")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--only", choices=["numbers", "lists", "loops"])
+    parser.add_argument("--only", choices=["numbers", "lists", "loops", "calls"])
     args = parser.parse_args()
     dg = os.path.abspath(args.dg)
     os.makedirs(args.work, exist_ok=True)
     os.chdir(args.work)
-    kinds = {"numbers": (number_cases, 0), "lists": (list_cases, 200), "loops": (loop_cases, 120)}
+    kinds = {"numbers": (number_cases, 0), "lists": (list_cases, 200), "loops": (loop_cases, 120), "calls": (call_cases, 120)}
     good = True
     for seed in range(args.seed, args.seed + args.rounds):
         for kind, (make, count) in kinds.items():
@@ -429,16 +453,16 @@ def main():
                 continue
             helpers, cases = make(random.Random(seed), count)
             path = f"{kind}_{seed}.dg"
-            cases = accepted_by_compiler(dg, path, helpers, cases) if kind == "loops" else cases
+            cases = accepted_by_compiler(dg, path, helpers, cases) if kind in ("loops", "calls") else cases
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(program(helpers, cases.values(), "    print(1)\n"))
             done = run_dg(dg, "verify", path, "--json")
             if not done.stdout.startswith("{"):
                 sys.exit(f"{path}: {done.stderr[:2000]}")
-            found = json.loads(done.stdout)["functions"]
+            found = [f for f in json.loads(done.stdout)["functions"] if f["name"] in cases]
             good &= compare(f"{kind} (seed {seed})", cases, found)
-            safe = [f["name"] for f in found if all(o["status"] == "proven" for o in f["obligations"])]
-            if kind == "loops" and safe:
+            safe = [f["name"] for f in found if f["status"] == "proven"]
+            if kind in ("loops", "calls") and safe:
                 panic = never_panics(dg, f"run_{path}", helpers, cases, safe)
                 if panic:
                     print(f"run_{path}: a proven function panics: {panic}")

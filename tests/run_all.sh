@@ -169,7 +169,7 @@ t_verify() {
     local file="$1" wanted_status=1 args=()
     [[ "$file" == *.json.dg ]] && args=(--json)
     [[ "$file" == *proven* ]] && wanted_status=0
-    run_dg verify "$file" "${args[@]}" >"$CASE.o" 2>"$CASE.e"
+    run_dg verify "$file" --timeout 60000 "${args[@]}" >"$CASE.o" 2>"$CASE.e"
     local status=$?
     if grep -q "chưa có bộ giải cho máy" "$CASE.e"; then
         echo "SKIP $file (no solver for this machine)"

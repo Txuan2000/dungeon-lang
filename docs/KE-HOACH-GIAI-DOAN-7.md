@@ -3,8 +3,6 @@
 Mục tiêu: dùng Dungeon để xây dựng và triển khai ứng dụng web phía server. Giai đoạn này tạo trải nghiệm web tổng quát; server game nhiều người chơi thuộc giai đoạn 8.
 
 **Trạng thái (24/12/2026): MVP xong; pool bất đồng bộ (`std.pool`) thêm ngày 25/12/2026.** `std.http` và `examples/web_todo`; thiết kế ở `DESIGN.md`, mục `std.http`.
-Pool chưa làm vì executor chạy trên một thread và thread nền chỉ sống trong `thread.scope`, nên nhiều kết nối SQLite không cho
-thêm song song. Mỗi câu lệnh chạy đồng bộ trên một kết nối (WAL).
 
 ## Phạm vi MVP
 

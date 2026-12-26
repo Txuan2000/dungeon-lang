@@ -1,0 +1,31 @@
+CHƯA ĐẠT        bad (callees_refuted.dg:1:1)
+  callees_refuted.dg:3:12: số chia của `/` có thể bằng 0
+    chạy thử: LỖI THẬT
+CÒN GIẢ ĐỊNH    caller (callees_refuted.dg:5:1): 2 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: bad
+CÒN GIẢ ĐỊNH    above (callees_refuted.dg:9:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: caller
+CHƯA ĐẠT        promises (callees_refuted.dg:13:1)
+  callees_refuted.dg:14:5: có thể vi phạm `ensures` của `promises`: result > x
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CÒN GIẢ ĐỊNH    trusts_promise (callees_refuted.dg:17:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: promises
+CHƯA ĐẠT        wrong_loop (callees_refuted.dg:21:1)
+  callees_refuted.dg:24:9: có thể vi phạm `invariant` của `wrong_loop`: i <= 5 (sau một lần lặp)
+    chạy thử: LỖI THẬT
+CÒN GIẢ ĐỊNH    runs_wrong_loop (callees_refuted.dg:28:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: wrong_loop
+CÒN GIẢ ĐỊNH    calls_large (callees_refuted.dg:59:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: large
+CÒN GIẢ ĐỊNH    calls_loop (callees_refuted.dg:69:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: plain_loop
+CÒN GIẢ ĐỊNH    even (callees_refuted.dg:73:1): 2 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: odd
+CHƯA ĐẠT        odd (callees_refuted.dg:77:1)
+  callees_refuted.dg:80:16: số chia của `/` có thể bằng 0
+    chạy thử: LỖI THẬT
+  giả định chưa chứng minh, không panic: even
+ĐÃ CHỨNG MINH   good (callees_refuted.dg:83:1): 3 điều kiện
+ĐÃ CHỨNG MINH   calls_good (callees_refuted.dg:88:1): 2 điều kiện
+kết quả: 2/13 hàm được chứng minh, 7 hàm còn dựa trên giả định
