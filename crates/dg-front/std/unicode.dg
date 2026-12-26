@@ -1,0 +1,375 @@
+## Các tập ký tự của Unicode 17.0 theo loại (`L`, `Lu`, `Nd`, `Punctuation`...) và theo hệ chữ viết (`Latin`, `Han`, `Greek`...).
+##
+##     import std.unicode
+##
+##     match unicode.ranges("Lu"):
+##         Some(upper) => print(unicode.contains(upper, 'Đ'))
+##         None => print("không có tên này")
+
+## Các khoảng điểm mã của `name`, tăng dần và không chồng nhau; `None` khi không có tên đó. Không phân biệt hoa thường, bỏ qua dấu cách, `_` và `-`.
+fn ranges(name: str) -> Option[list[(int, int)]]:
+    let key = short_name(name.to_lower().replace("_", "").replace("-", "").replace(" ", ""))
+    var out: list[(int, int)] = []
+    if key == "any":
+        return Some([(0, 0x10FFFF)])
+    if key == "cn":
+        for part in ["l", "m", "n", "p", "s", "z"]:
+            out.extend(ranges(part).unwrap_or([]))
+        for part in ["cc", "cf", "co"]:
+            unpack(table(part), out)
+        out.push((0xD800, 0xDFFF))
+        return Some(complement(merge(out)))
+    if key == "c":
+        for part in ["cc", "cf", "co"]:
+            unpack(table(part), out)
+        out.extend(ranges("cn").unwrap_or([]))
+        return Some(merge(out))
+    for part in members(key):
+        unpack(table(part), out)
+    if out.is_empty():
+        return None
+    return Some(merge(out))
+
+## `true` khi `c` nằm trong một khoảng của `sorted` (tăng dần, không chồng nhau, như `ranges` trả về).
+fn contains(sorted: list[(int, int)], c: char) -> bool:
+    let n = c.to_int()
+    var lo = 0
+    var hi = sorted.len()
+    while lo < hi:
+        let mid = (lo + hi) / 2
+        let (a, b) = sorted[mid]
+        if n < a:
+            hi = mid
+        elif n > b:
+            lo = mid + 1
+        else:
+            return true
+    return false
+
+## Sắp xếp và gộp các khoảng chồng hoặc liền nhau.
+fn merge(xs: list[(int, int)]) -> list[(int, int)]:
+    var keys: list[int] = []
+    for (lo, hi) in xs:
+        keys.push(lo * 0x200000 + hi)
+    keys.sort()
+    var out: list[(int, int)] = []
+    for k in keys:
+        let lo = k / 0x200000
+        var hi = k % 0x200000
+        if out.len() > 0:
+            let (a, b) = out[out.len() - 1]
+            if lo <= b + 1:
+                out[out.len() - 1] = (a, hi if hi > b else b)
+                continue
+        out.push((lo, hi))
+    return out
+
+## Phần bù trong toàn bộ Unicode của các khoảng đã `merge`.
+fn complement(sorted: list[(int, int)]) -> list[(int, int)]:
+    var out: list[(int, int)] = []
+    var at = 0
+    for (lo, hi) in sorted:
+        if lo > at:
+            out.push((at, lo - 1))
+        at = hi + 1
+    if at <= 0x10FFFF:
+        out.push((at, 0x10FFFF))
+    return out
+
+## @internal
+fn members(key: str) -> list[str]:
+    match key:
+        "l" => return ["lu", "ll", "lt", "lm", "lo"]
+        "lc" => return ["lu", "ll", "lt"]
+        "m" => return ["mn", "mc", "me"]
+        "n" => return ["nd", "nl", "no"]
+        "p" => return ["pc", "pd", "ps", "pe", "pi", "pf", "po"]
+        "s" => return ["sm", "sc", "sk", "so"]
+        "z" => return ["zs", "zl", "zp"]
+        _ => return [key]
+
+## @internal
+fn unpack(packed: str, out: inout list[(int, int)]):
+    var at = 0
+    var from = -1
+    var value = 0
+    var shift = 0
+    for c in packed.chars():
+        let n = c.to_int()
+        let digit = n - 65 if n >= 65 and n <= 90 else (n - 71 if n >= 97 else (n + 4 if n >= 48 else (62 if n == 43 else 63)))
+        value += (digit & 31) << shift
+        shift += 5
+        if digit < 32:
+            if from < 0:
+                from = at + value
+            else:
+                out.push((from, from + value))
+                at = from + value + 1
+                from = -1
+            value = 0
+            shift = 0
+
+## @internal
+fn entry(rows: list[str], name: str) -> str:
+    for row in rows:
+        match row.strip_prefix(name + " "):
+            Some(value) => return value
+            None => pass
+    return ""
+
+# scripts/gen_unicode.py
+## @internal
+fn short_name(name: str) -> str:
+    let found = entry(
+        [
+            "casedletter lc",
+            "closepunctuation pe",
+            "connectorpunctuation pc",
+            "control cc",
+            "currencysymbol sc",
+            "dashpunctuation pd",
+            "decimalnumber nd",
+            "enclosingmark me",
+            "finalpunctuation pf",
+            "format cf",
+            "initialpunctuation pi",
+            "letter l",
+            "letternumber nl",
+            "lineseparator zl",
+            "lowercaseletter ll",
+            "mark m",
+            "mathsymbol sm",
+            "modifierletter lm",
+            "modifiersymbol sk",
+            "nonspacingmark mn",
+            "number n",
+            "openpunctuation ps",
+            "other c",
+            "otherletter lo",
+            "othernumber no",
+            "otherpunctuation po",
+            "othersymbol so",
+            "paragraphseparator zp",
+            "privateuse co",
+            "punctuation p",
+            "separator z",
+            "spaceseparator zs",
+            "spacingmark mc",
+            "symbol s",
+            "titlecaseletter lt",
+            "unassigned cn",
+            "uppercaseletter lu",
+        ],
+        name,
+    )
+    return name if found == "" else found
+
+## @internal
+fn table(name: str) -> str:
+    return entry(
+        [
+            "adlam go6DrCEJEB",
+            "ahom g4lCaCOEW",
+            "anatolianhieroglyphs ggxCmS",
+            "arabic gwBEBFBNBCBfBJLZBrDBhBwCvBwHhBFqCBcwy8BtPCvEgBPwDEBmEj7DejCFIIhBFg43BDBaBBBACABJBDBABAGAEABABABCBBBACABABABABABBBACDBGBDBDBABJBQFCBEBQ0BB",
+            "armenian xpBlBCxBCCjs9BE",
+            "avestan g4iC1BDG",
+            "balinese g4GsCBxB",
+            "bamum g1pB3CoowB4R",
+            "bassavah w26CdCF",
+            "batak g+GzBID",
+            "bengali gsCDBHCBCVBGBADDCICBCDIAEBBECY",
+            "beriaerfe g17CYCY",
+            "bhaiksuki ggnCIBsBBNKc",
+            "bopomofo qXB5wLqBwDf",
+            "brahmi ggkCtCEjBJA",
+            "braille ggK/H",
+            "buginese gwGbCB",
+            "buhid g6FT",
+            "canadianaboriginal ggF/TwRlC6tgCP",
+            "carian g1gCwB",
+            "caucasianalbanian wphCzBLA",
+            "cc Af/CgB",
+            "cf tFAyqBFWAgGAxBAgMBwCAr5DA8/BEaExBEBJv03BA5HChmEAPAi7IPgjiBDvmFHm0rYAe/C",
+            "chakma gokC0BBR",
+            "cham gwqB2BJNCJCD",
+            "cherokee g9E1CCFy7lBvC",
+            "chorasmian w9jCb",
+            "co gg4B/nGg4hc9//BC9//B",
+            "common AgCaFauBBOBEXAfAhOmBFECT0DAJAGABA9TAGAOADAgBA8EAkQAhEB5mBA1MDiJAvvBCnCBrGBBAtmBANAHDBFBCCAlYLC2CBKDKBORhB+BlBBCCFBaBQpBCE5UWKV/cgIzTCpEgQ9CyMUBABYPHED7CBDA6CBzEPgBlBJAwB/BfwCvBA4CnFguG/BgoWhBmDClFJ0HAgFArMAOByuUBwGJWiBBSBDzEABfaFaKKAtBBgCGBGKEiICEsBDIwCMzBsBkHaktuBD86D8HDzNGWPQ/CzD8B1HKmBC9BDQIBHdE8B1GTMTM2CJYnE0CBmCBBCACBCDBLBABGBgCBDCHBGBbBDBEBADGBzKCjJCxBxjFjCsC8BiWrBEjDMOCOBOBkBKtF4BZBBNrBEIHBOF6E4eDQDMD5GGLEAPLE3BIJGnBIdCLEBOInB3KINCMDKD4BBAEPCLEJHyEBmDmghYAe/C",
+            "coptic ifNwkKzDFG",
+            "cuneiform ggoC5cmDuDBELjG",
+            "cypriot ggiCFCABrBBBDACA",
+            "cyprominoan w8rCiD",
+            "cyrillic ggBkECoFw6FKgFAsCAnjEfgie/Cu8VBgw4B9BhBA",
+            "deseret gghCvC",
+            "devanagari goCwCEOCZg7nBfgwcJ",
+            "divesakuru gomCGCACHBBBdBBCLJJ",
+            "dogra ggmC7B",
+            "duployan ggvDqDFMDIHJCD",
+            "egyptianhieroglyphs ggsC1iBK68D",
+            "elbasan gohCnB",
+            "elymaic g/jCW",
+            "ethiopic gwEoCBDCGBABDCoBBDCgBBDCGBABDCOB4BBDCiCCfDZmvGWJGBGBGBGBGBGBGBGipfFCFCFJGBGxlvCGBDBBBO",
+            "garay gqjClBDcIB",
+            "georgian glElBBAFACqBBDw8CqBCCgiElBBAFA",
+            "glagolitic ggL/Cg9sDGBQCGBBBE",
+            "gothic w5gCa",
+            "grantha g4kCDBHCBCVBGBBBECICBCCCAGAFGCGDE",
+            "greek wbDBCCDBAEABABCBABTB+BOPmpGEyBEEE0CAgKVCFClBCFCHBABABABeC0BBOBNCFBSCCBInJA+xiBA6uVuCRA/i0BlC",
+            "gujarati h0CCBIBCBVBGBBBECJBCBCCAPDCLHG",
+            "gunjalagondi grnCFBBBkBBBBFHJ",
+            "gurmukhi hwCCBFEBCVBGBBBBBBCABEEBCCDAHDBAHQ",
+            "gurungkhema go4C5B",
+            "han g0LZB4CM1GvBABAZIODke/tGgC/vUgoWtLCpDoodBMGpgkB/2pBgB9oECt0FCwpHPtTitC9QivBq6EFppI",
+            "hangul goE/HuxHBhI9CxDehCeh3dcjUj9KMWEwBk9JeDFCFCFCC",
+            "hanifirohingya gojCnBIJ",
+            "hanunoo g5FU",
+            "hatran gniCSBBFE",
+            "hebrew xsB2BIaEFop9BZBEBABBBBBJ",
+            "hiragana hiM1CGCh7/C+ISAdCtlQA",
+            "imperialaramaic giiCVBI",
+            "inherited gYvD1IBkOKaAgXD7qEtBCLkPCBMBGEAGADBmG/BsQBiGgB55DDrDBlrzBPQNveAiHA6iEAk+uBtBCWgRCRHCGeDy6rYvH",
+            "inscriptionalpahlavi g7iCSFH",
+            "inscriptionalparthian g6iCVCH",
+            "javanese gsqBtCCJEB",
+            "kaithi gkkCiCKA",
+            "kannada gkDMBCBWBJBECIBCBDHBFCBDCJBC",
+            "katakana hlM5CCCwHPwGuBB3CugzBJBsByisBDBGBBBA/ICyBAOD",
+            "kawi g4nCQBoBDc",
+            "kayahli goqBtBBA",
+            "kharoshthi gwiCDBBFHBCBcCCEJHI",
+            "khitansmallscript k/7CA74G1OpBA",
+            "khmer g8F9CCJGJmPf",
+            "khojki gwkCRBuB",
+            "khudawadi w1kC6BFJ",
+            "kiratrai gq7C5B",
+            "lao h0DBBABEBXBABWCEBABGBJCD",
+            "latin hCZGZvBAPAFWBeBgOnBE7wGlBGwBFDFMBlChC/HxLANAQMtEBGAbARoB32Cfi1elDDxCUOwZqBBIBD28TG6gBZGZlhCFBpBBIl61BeGF",
+            "lepcha ggH3BDODC",
+            "limbu goGeBLELEADL",
+            "lineara gwhC2JJVKH",
+            "linearb gggCLBZBSBBBOCNiB6D",
+            "lisu wmpBvBw1eA",
+            "ll hDZ6BApBXBHBABABABABABABABABABABABABABABABABABABABABABABABABABABABBBABABABABABABABBBABABABABABABABABABABABABABABABABABABABABABABACABABCCABACADBEACADCCACABABACABBBACADABACBCCGACACABABABABABABABABBBABABABABABABABABBCABADABABABABABABABABABABABABABABABABABABABABABABABABABABABABABGCACBBAEABABABABkCCZhGABADADCSAbiBBBDCBABABABABABABABABABABABEBACACBzBvBBABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABACABABABABABABBBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAwBoBn6CqBCC4XFikCIBA1DrB/BMBhBmDABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABIBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABIIFKHIHIFKHIHINCHIHIHIEBBGADCBBIDCBIHKCBByIADBDAbAEAEACBIDEA1BAr1CvBBADBBABABAEABBBFFABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABBHABAEAMlBBAFAzoeABABABABABABABABABABABABABABABABABABABABABABATABABABABABABABABABABABABABAnEABABABABABABCBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABHBABACABABABABAEABACABCBABABABABABABABABABAFAFABABABABABABABAEABACABABABABABABABAaADA1ZqBFIHvCg6TGMEphBZtmBnBoEjB7EKBOBGBBj4ByB9DV65CfgsVf7BYmqZZaGBRaZaDBABGBKaZaZaZaZaZaZaZaZabcYBFaYBFaYBFaYBFaYBFBA05BJBTGF3vChB",
+            "lm wVRELOEHABAlEAFA+OAmHAkFBtIBEAfAJADAgFAnFA0mBA/DA1RA62BArDAjTAwOFuF+BNAiBkBxVANAQM/+CBxHA/FA1OArBEFAhDB9CC24bAinBFuIAyDAcB5DIwCAXAoDDDB1OAWApEAsDAVBnDDJAmgVAtBBg/BFBpBBIzsBAgBA1KAz4DAmrTD8PCoBBmRMgCBBAOB8/PDBGBBxhM9BpGGtdAzQArSA",
+            "lo qFAPAgIAEDwGB6ZaEDtBfBJjBBBiDBAYBKCCAQABdd4CLAYgBVVqBYHKFXBGQoB7B1BDASAHJQOEHCBCVBGBADDDAQANBBCOBKAIFEBCVBGBBBBBBfDBATCQIBCBVBGBBBEDASAPBXALHCBCVBGBBBEDAeBBCPARABFDCBDDBBABBDBDCDLWA0BHBCBWBPDAaCBBCBeAEHBCBWBJBEDAeCBBPBRIBCBoBCAQAFCICYFFRDXBIBACG6BvBBBMF7BBBABEBXBABJBBJACEXDgBA/BHBjBbEzDqBUAQFEDDADBHCEMMAxDoKBDCGBABDCoBBDCgBBDCGBABDCOB4BBDCiClBPxDrTCQBZFqCGHHRNSOROMBCPzBoBAjCiBB0BHEChBBAFlCKexBdCELrBEZ2BWJ0BwFuBRH2BdNBKrBajBpBCKdxDDBFBBDA6hBD3/C3BYWJGBGBGBGBGBGBGBGnRA1BAE1CIAB5CEAFqBB9CRfwBPgQ/tGgC0wUB2jBjCnBIrIEPKBiCAxBlCpFAnDADGBCBDBWdzBOxB+BFDABBLbKWZcHuBtBECIKEBoBXCBHUPBFDADxBBADBCECABAYBDKHAOFCFCFJGBGxEiBdj9KMWEwBkoItLCpDjCABJBMBEBABBBBBrDhBqLS/BC1BoBL0DEBmEpDJBsBCeDFCFCFCCjBLBZBSBBBOCNiB6DlMcDwBvBfNTBHGlBKdCjBEHgEtCiDnBIzB8CzBM2JJVKH4EFCABrBBBDACWKWJehCSBBKVKZGZmB3BGBgCAPDBCBcqBcDcjBHBbb1BKVKSNRuDoC3FjBmBDBAwJpBGBQCBB4BcKAIVqBRuBUbWM0B5BBCANsBgBYajBdACAIiBDAMvBODVABAjBRBYTB/BGBABDBOBJHuBmBHCBCVBGBBBEDASAMEeJBACABlBBAZABAsB0BSDUCevBUBBA4FuBpBDkBvBUA7BqBNAnCalBG5FrBzGHCACHBBBXPABA+CHCmBQABAcAKnBHAVALtBTASoCnGgBfIBkBRAxBdwDGBBBlBVAZFBBBfOAXoBBBkISPABMBhB8DAvC5cmHjGsyCgDPvhBRFZ68DFmS51Gdi3B4RHeRuCRdSvBzBUFSzNnB1MqCFAvF1mHpBfhDyDtwIiJPAdCCAODIrMkoCqDFMDIHJwzIA1PsBhBAhKdSrBkPalHdCAvGeBCBBBGCEJAhHGBDBBBOBkG7pBDBaBBBACABJBDBABAGAEABABABCBBBACABABABABABBBACDBGBDBDBABJBQFCBEBQkqE/2pBgB9oECt0FCwpHPtTitC9QivBq6EFppI",
+            "lt lOACACAmBA1sHHIHIHMAPAvBA",
+            "lu hCZlDWBGhBABABABABABABABABABABABABABABABABABABABABABABABABABABABACABABABABABABABACABABABABABABABABABABABABABABABABABABABABABABABBBABADBBABBBCCDBBBCDBBBBABABBBACABBBCBABBDAHACACACABABABABABABABACABABABABABABABABACACABCBABABABABABABABABABABABABABABABABABABABABABABABABABABABABAHBBBCABDBABABABAhJABADAIAGABCBABBBQBIjBACCDABABABABABABABABABABABAFACABBCyBwBABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABABBBABABABABABACABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAClBp6ClBBAFAyW1CzkCAGqBCCgKABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAJHIFKHIHIFLABABABAIHoCDMDMDMELDmIAEADCCCCADEGABABABDCDKBFA9BA8zCvBwBABCCABABABDBACAICBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAIABAEAtqeABABABABABABABABABABABABABABABABABABABABABABATABABABABABABABABABABABABABAnEABABABABABABADABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAKABABBBABABABAEABACABADABABABABABABABABABABEBEBABABABABABABABDBABBBABABABABABABABAYAr5VZlmBnBoEjB8EKBOBGBBq3ByB9EV65CfgsVfgCYnqZZaZaZaABBCACBCDBHaZaBBDCHBGbBBDBEBADGbZaZaZaZaZaZeYhBYhBYhBYhBYhBA1pEhB",
+            "lycian g0gCc",
+            "lydian gpiCZFA",
+            "mahajani wqkCmB",
+            "makasar g3nCY",
+            "malayalam goDMBCByBBCBFEPCZ",
+            "mandaic giCbCA",
+            "manichaean g2iCmBEL",
+            "marchen wjnCfCVBN",
+            "masaramgondi gonCGBBBrBDABBBIIJ",
+            "mc joCA3BACCIDBByBB6BCGBCBKArBA6BCiCA6BCIABB1BB6BABAGBCBKAmDBBBDCBCKApBC9BD9BB6BABECBBBJBcAOB6BCFCBCKAqBBrCCGHSBqKB/BArFBEAGACBZBKCCGVBCFCAKC4zBAeAhEAHHBB6KDCCEBBFgHB6BABAJABBIFxEAwBAFABEBB9BAeAEBCA8BACCBADBwBHIBrFAVA25EBz/dBCA4CByBPuEBvBAwBBEBCCuDBCBYAtBABAtDACBFAtHBBBBBBAzgZABA/DAtBCEBzDAYB7BAwBCJBNA9CCDBBAqFCfB6BBBDCBCCJAKB0CCHACABDBBBAlDCIBDAqDCGABDCAtHCGDCAxDCIBBAtDABBGAnDABBEAlICJA3HFBBEACABAuECIDEA0CAdB+BApGADABAnGAOAqDAHACA1GEEBBA+KBMAwBBIBBAovQCkxD2BoDBzrYBGF",
+            "me okBB0xFA+wBDBCrshBC",
+            "medefaidrin gy7C6C",
+            "meeteimayek g3qBWpGtBCJ",
+            "mendekikakui gg6DkGCP",
+            "meroiticcursive gtiCXETCtB",
+            "meroitichieroglyphs gsiCf",
+            "miao g47CqCE4BHQ",
+            "mn gYvDzIEpIsBBABBBBBAoCKwBUQAlDGCFCBBDjBAea7CK6BIJAYDBIBCBErBC7BIqBXBf3BABAEHEADGKBdA6BAEDIAUBaACB5BAEBEBCCDAeBDALB5BAEEBBEAUBWFBA6BACABDIAHBLBeA9BAMAyBADA3BABCFCBDHBLBdA6BACAGAFBUBcB5BBEDIAUBdAoCAHCBA6CACGMHiDACILGpCBbABABA3BNBEBBFKBjBJAmDDBFBBCBZBECQDNACBGAPA/VCydCdBeBeBgCBBGIACKJAtBCBA1DBiBA2DCEBJAGC7GBCA6BABGBABACHGJCAwBNBeCLUDwBABEBAFAoBIMBgBDCBBC4BABBDABC6BHCB4ECBMBGEAGADBmG/BwWMEADL+/CCtEAgDfqRDrDB0udAEJgBBwCBwIADAEAZBFA3EBaRNAmBHZKuBCwBACDCBnBAjCFCBCBMAIAvBAzBABCCBFBBAqBBIAuHACAEAw5TAhXPQPteAiHA1EEm0BCBBFDoBCEAlFB9RDhCE9JBtCFmCKxBD7DA2BOpBACBKCxBDCBHA9BCkBEBH+BAMB0BIKDCA/CCCABBGACA9EADHVB5BBDAlBGDEmCFNABABAOB1CHCCBAXA0CFBAEBBBuHDGBBBbB1CHCABBqDABACFBAlDABACDBEjIIBBgIBBAEAwEDCBEAgBJoBFCDIAJFCCuBMBBmGABCBApGGBFBAyCVCGBBBB6DFDABBBGBAoCBDABA7KBLB0BEFABAXAlnFAGOomLLDCguCE7BG4gBA/BDxCA4lTBhzEtBCWgRCRHCGeD0EC79B2BExBIAOAWEBOwqBGBQCGBBBEkDAgFG3LA9BD8PD+HBzHACAHBFA6OGtDG19lYvH",
+            "modi gwlCkCLJ",
+            "mongolian ggGBCABTG4CHqB1t/BM",
+            "mro gy6CeBJEB",
+            "multani g0kCGBABDBOBK",
+            "myanmar ggE/EgqmBehDfwibT",
+            "nabataean gkiCeII",
+            "nagmundari wm5DpB",
+            "nandinagari gtmCHCtBCK",
+            "nd wBJmxBJmEJmGJ8MJ2DJ2DJ2DJ2DJ2DJ2DJ2DJ2DJ2DJgDJ2DJmCJ2IJmCJm6BJmBJsJJgEJmFJGJ2FJ2CJmEJGJmuiBJmVJmBJmGJWJ2CJ2MJ24UJmsBJmkCJGJ8YJgEJ8BJwEJ2IJ2KJ2DJ2LJmDJGTsCJmNJmDJ2UJ2CJ2HJmCJ2BJmLJ2uQJmpCJ2CJmEJ2QJ27XJ02CxBgqCJmNJ2PJ3HJ1aJ20EJ",
+            "newa gglC7CBE",
+            "newtailue gsGrBEZGKDB",
+            "nko g+B6BCC",
+            "nl u3FCvzCiBCD+zDAZIOCr1dJwyW0BsOAIAmEEqhIuDl8SC",
+            "no yFBFACC1pCF4LF4DClEG5GGRIxNJ1hBTzjBJgPA10BADFGJmGPpBA2W7BuCV2TdprBA0kBDqEJeHBOgBJnBOwrdFxmWsBhCDRB1KakBD0pBHZGnBIrCEWFgFBCPCtBgCI0BBeCrCEoDHYHpBGqKFgLe+EJqBDwDGmET7LTlqBBuNInbSzaUm8SG+YWphZTMTsDYuqFIhd6BBCBDsCsBBOieM",
+            "nushu h/7CAusQrM",
+            "nyiakengpuachuehmong go4DsBDNCJEB",
+            "ogham g0Fc",
+            "olchiki wiHvB",
+            "oldhungarian gkjCyBNyBHF",
+            "olditalic g4gCjBJC",
+            "oldnortharabian g0iCf",
+            "oldpermic w6gCqB",
+            "oldpersian g9gCjBEN",
+            "oldsogdian g4jCnB",
+            "oldsoutharabian gziCf",
+            "oldturkic ggjCoC",
+            "olduyghur w7jCZ",
+            "olonal wu5DqBEA",
+            "oriya h4CCBHCBCVBGBBBECICBCCHCEBBECR",
+            "osage wlhCjBEjB",
+            "osmanya gkhCdCJ",
+            "pahawhhmong g46ClCKJBGBUFS",
+            "palmyrene gjiCf",
+            "paucinhau g2mC4B",
+            "pc /CA/+HBTA+u3BBYCvHA",
+            "pd tBA8qBAzBAhyDAlgBApgCFhwDACAfBEAcA+NATAvDAwszBBlBAKApFAgzDA+JA",
+            "pe pBAzBAfA91DABA+6BAptCA3BAPA6TABAeA+hBABABABABABABAwCAgBABABABABA0MABABABABABABABABABABAgCABAhBAlhBABABABAsBABABABAsNABABABABADABABABACB+ozBA5GAdABABABABABABABADARABABAqFAzBAfACACA",
+            "pf 7FA96HADAcAouDABAEACAPADA",
+            "phagspa giqB3B",
+            "phoenician goiCbDA",
+            "pi rFAs7HACBCAZAouDABAEACAPADA",
+            "po hBCBCCABABBKBDBbAkCAFAOBHA+VAIAyOFpBA2BACACAsBBUBBBNABCqCDmDArBNpHC2BOfAlIBKAsEA4DA5DAmMAMAvLA6CAKBoFOBAwDAqCEEBvDFrFAkTIlYA8DCnCB9ECBClBFBD5JB4GBgEGBFgFBKGcC8DD7BE+BBgCHLAiaBIHIICDCCDKBABJ6kDDBBwDAvEBECCACIBBBACBKEBJCDBABMCCsNC5BA9FAigdBtICjDAKAzDF8LD2CBoBCBAxBBvBAhDMQB8DD+DBQB5HAkxUGCAWAUBCDDCBDHCGABB1ECBCCABABBKBDBbAkBACB6MC8UAwBA+MAnXAnGAfAwIImBAwDGiCG5CDzZAkEEsBD9FGtDBBD+DDwBBvCDEANABC4CFrDAqJBBByDEKBBAoDA6HWpDCcMsCAiEC8HAoIC7EA8CHzCCBE9CJ3GA/CEqBBlUBqCMvFAwjBE87CB7zOBlEAhCEIAoRCnJDnKA8lTAnvHEz7CA+aB",
+            "ps oBAyBAfA+1DABA+6BA+rCADAmBA3BAPA6TABAeA+hBABABABABABABAwCAgBABABABABA0MABABABABABABABABABABAgCABAhBAlhBABABABAZASABABABAsNABABABABADABABABACAhpzBA3GAdABABABABABABABADARABABAqFAyBAfADACA",
+            "psalterpahlavi g8iCRHDMG",
+            "rejang wpqBjBLA",
+            "runic g1FqCDK",
+            "samaritan ggCtBCO",
+            "saurashtra gkqBlCIL",
+            "sc kBA9DDpnBA7DAyPByPBHA1HAnIAlSA7sCAkmChB27hBAjuVAsDA6EA7GBDB2/HD+4wBAwtCA",
+            "sharada gskC/CgsCH",
+            "shavian wihCvB",
+            "siddham gslC1BClB",
+            "sidetic gqiCZ",
+            "signwriting gg2DrUPEBO",
+            "sinhala hsDCBRDXBIBACGDAEFBABHGJCCs/gCT",
+            "sk +CABAnCAGAEADApQDMNFGBABQ1DAOBioBA05FABCLCNCNCNB8kEBjzdWJBnDBweAOBmiUQ7bABAiFA3g9BE",
+            "sm rBAQC9BABAtBAEAlBAfA+XAvQC7xGANAnBCNCrEAnBEGAkCEFBEACACAHAfBCABAfrIgBB6CAeYoBF1OAJA2BHvDAwKECeKPgIiEW+BEfChIwBUCF8+zBA4ZABCkFAQC9BABAjEAGDhtDBgrwBAw+BAZAfAZAfAZAfAZAfAZAs5FB+uCI",
+            "so mFACAEABAxeAqIB/DBuGAKATB3HAjQA1LAiEFBAkEAvGApBAnMCPABCCFUABABAlEHBFBBFDlGBwXJzWAyWA9EhBhLJJIjsBBBDBBKABBGFBABABAEALBOABBBA6BBJECDBBBBBGBeCBBABesIHETCGCwCBdZnBGnCWKxCtCW2FBIB1BIuDB3HsBrBgC/HgQvBVBGmBCpElHFlLBuBZB4CM1GaPEANBMAVBGBwKBEJgBlBJAQeLdIAPfKmBP/JguG/Bw0V2BhbDKBBA9RCpqUPtLPgCB2BHtBCkPADAEBNB5JI5BQCCBMDAvBsB6zBBvSAogBHmjCA1kCHEQq6SDFA2qUAj7DvHKCDzNGWPPgDzD8B1HKmBC7BFCWBHdE8BVhCDA6F2CplB/P3BDyBHBNBBo2BA86CAhEAxWrBEjDMOCOBOBkBXgF4BcNrBEIHBOF6E6HF4WDQDMD5GGLEAPLE3BIJGnBIdCLEB+B3KINCMDKD4BBAEPCLEJHyEB7CKA",
+            "sogdian w5jCpB",
+            "sorasompeng wmkCYHJ",
+            "soyombo wymCyC",
+            "sundanese g8G/BgIH",
+            "sunuwar g+mChBOJ",
+            "sylotinagri ggqBsB",
+            "syriac g4BNB7BCCwIK",
+            "tagalog g4FVJA",
+            "tagbanwa g7FMBCBB",
+            "taile wqGdCE",
+            "taitham gxG+BBcCKGJGN",
+            "taiviet g0qBiCYE",
+            "taiyo g25DeBVIB",
+            "takri g0lC5BGJ",
+            "tamil i8CBBFDCBDDBBABBDBDCDLEEDCBDCAGAOUl+kCxBNA",
+            "tangsa wz6CuCBJ",
+            "tangut g/7CAf/3GgQehDyD",
+            "telugu ggDMBCBWBPCIBCBDHBBCBBCDCJHI",
+            "thaana g8BxB",
+            "thai hwD5BFb",
+            "tibetan g4DnCBjBEmBBjBBOBGEB",
+            "tifinagh wpL3BHBOA",
+            "tirhuta gklCnCIJ",
+            "todhri guhCzB",
+            "tolongsiki wtnCrBEJ",
+            "toto w04De",
+            "tulutigalari g8kCJBACABlBBJBACABDBJBBIB",
+            "ugaritic g8gCdBA",
+            "vai gopBrJ",
+            "vithkuqi wrhCKBOBGBBBKBOBGBB",
+            "wancho g24D5BFA",
+            "warangciti glmCyCMA",
+            "yezidi g0jCpBBCCB",
+            "yi ggoBskBD2B",
+            "zanabazarsquare gwmCnC",
+            "zl ohIA",
+            "zp phIA",
+            "zs gBA/DA/uFA/rCKkBAvBAg9DA",
+        ],
+        name,
+    )

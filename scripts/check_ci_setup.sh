@@ -50,3 +50,15 @@ if grep -nE 'cmp -s "\$work/o" <\(tr -d' scripts/*.sh | grep -v '^scripts/check_
     exit 1
 fi
 echo "expected output is compared the same way on both sides"
+
+deep=$(awk '
+    FNR == 1 { arms = 0 }
+    /^ *"[^"]*" => / { if (++arms == 100) print FILENAME ":" FNR }
+    !/^ *"[^"]*" => / { arms = 0 }
+' "${STD_DIR:-crates/dg-front/std}"/*.dg)
+if [ -n "$deep" ]; then
+    echo "FAIL a match nests once per arm and overflows a 2 MB stack; look the text up in a list instead:"
+    echo "$deep"
+    exit 1
+fi
+echo "no std match is deep enough to overflow a small stack"

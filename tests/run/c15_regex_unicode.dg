@@ -1,0 +1,42 @@
+import std.regex
+import std.unicode
+
+fn show(pattern: str, s: str):
+    match regex.compile(pattern):
+        Err(e) => print(pattern, "=>", e)
+        Ok(re) =>
+            var out: list[str] = []
+            for m in re.find_all(s):
+                out.push(m.text)
+            print(pattern, "=>", out.join("|").replace("\n", "⏎"))
+
+fn main():
+    show("\\p{L}+", "Đắk Lắk 12 你好 _x")
+    show("\\p{Lu}\\p{Ll}*", "Đắk Lắk aB")
+    show("\\pN+", "a12 Ⅷ ½")
+    show("\\P{L}+", "ab12, cd")
+    show("\\p{^L}+", "ab12, cd")
+    show("[\\p{Han}\\d]+", "a你好12b")
+    show("[^\\P{L}a]+", "abc1")
+    show("\\p{script=Latin}+|\\p{sc=Greek}+|\\p{ Cyrillic }", "abcαβγд")
+    show("(?i)\\p{Lu}+", "abC1")
+    show("(?i)\\P{Lu}+", "abC12")
+    show("\\p{Cn}|\\p{Any}", "a")
+    show("\\Aab", "abab\nab")
+    show("(?m)\\Aab|ab\\z", "ab\nab\nab")
+    show("a(?i)b|c", "aB ab C AB")
+    show("a(?i:b)c", "aBc abC")
+    show("(?i)a(?-i)b", "Ab AB")
+    show("((?i)a)b", "Ab AB")
+    show("(?i)a(?-i:b)c", "AbC ABC")
+    show("x(?s:.)y.", "x\nyz")
+    show("(?s).(?-s).", "\n\n\na")
+    for bad in ["\\p{Lạ}", "\\p", "\\p{L", "(?i", "(?)a", "(?-)a", "(?i-i-i)a", "(?i)*", "(?q:a)", "[a-\\p{L}]", "[\\A]", "\\Z", "\\p{x=L}"]:
+        show(bad, "")
+    show("(?i)(\\p{L}{0,100}){0,100}x", "")
+    match regex.compile("[\\p{L}]".repeat(400)):
+        Err(e) => print(e)
+        Ok(_) => print("SAI")
+    match unicode.ranges("Lu"):
+        Some(xs) => print(xs.len(), unicode.contains(xs, 'Đ'), unicode.contains(xs, 'đ'))
+        None => print("SAI")

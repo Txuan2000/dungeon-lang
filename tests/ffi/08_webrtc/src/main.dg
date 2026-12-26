@@ -1,3 +1,4 @@
+import relay
 import std.net
 import std.sdp
 import std.task
@@ -139,11 +140,58 @@ async fn one_of_many(i: int) -> bool:
             let why = await running
             return good
 
+async fn through(url: str, password: str) -> str:
+    var opt = webrtc.options()
+    opt.turn = [webrtc.Turn(url=url, username="ann", password=password, ca_pem="")]
+    opt.relay_only = true
+    opt.connect_ms = 8000
+    match await webrtc.offer(opt):
+        Err(e) => return e
+        Ok(a) =>
+            if a.sdp.contains(" typ host") or a.sdp.contains("192.0.2.77") or not a.sdp.contains(" typ relay"):
+                await a.close()
+                return "không có đúng một loại ứng viên relay"
+            match await webrtc.answer(a.sdp, webrtc.options()):
+                Err(e) => return e
+                Ok(b) =>
+                    let accepted = a.accept(b.sdp)
+                    let other = b
+                    let running = echo(other)
+                    let ch = await until_open(a, "vòng")
+                    let mine = a
+                    let pouring = pour(mine, ch, 10)
+                    var good = 0
+                    for i in range(10):
+                        match await receive(a):
+                            Bytes(_, d) =>
+                                if d.len() == 60000 and d[0].to_int() == i:
+                                    good += 1
+                            _ => pass
+                    let poured = await pouring
+                    await a.close()
+                    let why = await running
+                    return f"{good} tin"
+
+async fn relayed():
+    match await relay.start():
+        Err(e) => print("relay", e.text())
+        Ok(r) =>
+            print("TURN qua UDP:", await through("turn:" + r.port, "mở cửa"))
+            let first = r.carried.get()
+            print("đi qua máy chủ", first > 0)
+            print("TURN qua TCP:", await through("turn:" + r.line_port + "?transport=tcp", "mở cửa"))
+            print("đi qua máy chủ", r.carried.get() > first)
+            print("sai mật khẩu TURN:", await through("turn:" + r.port, "sai"))
+            relay.stop(r)
+    for url in ["turn:", "http://x", "turn:a:1?transport=sctp", "turn:a:b:c", "turn:[::1"]:
+        print(url, await through(url, "x"))
+
 async fn main():
     print("SDP hỏng", (await webrtc.answer("v=0\r\n", webrtc.options())).is_err())
     await chat()
     await flood()
     await wrong_identity()
+    await relayed()
     var all: list[task.Task[bool]] = []
     for i in range(12):
         all.push(one_of_many(i))

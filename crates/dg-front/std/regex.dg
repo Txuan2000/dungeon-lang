@@ -9,9 +9,13 @@
 ##                 Some(m) => print(m.text, m.named("ten"), m.group(2))
 ##                 None => print("không thấy")
 ##
-## Cú pháp: `. [a-z] [^a-z] [[:alpha:]] \d \w \s \D \W \S \b \B ^ $ ( ) (?: ) (?P<tên> ) | * + ? {m,n}`, thêm `?` sau phép lặp để lấy ít nhất.
-## Đầu mẫu có thể có cờ: `(?i)` không phân biệt hoa thường, `(?m)` cho `^ $` khớp từng dòng, `(?s)` cho `.` khớp cả xuống dòng.
+## Cú pháp: `. [a-z] [^a-z] [[:alpha:]] \d \w \s \D \W \S \b \B ^ $ \A \z ( ) (?: ) (?P<tên> ) | * + ? {m,n}`, thêm `?` sau phép lặp để lấy ít nhất.
+## `\p{L}`, `\p{Lu}`, `\p{Han}`, `\pN` là loại ký tự hoặc hệ chữ viết của Unicode (tên như `std.unicode`), `\P{..}` hoặc `\p{^..}` là phần bù; dùng được cả trong `[..]`.
+## Cờ: `(?i)` không phân biệt hoa thường, `(?m)` cho `^ $` khớp từng dòng, `(?s)` cho `.` khớp cả xuống dòng. Cờ có tác dụng từ chỗ viết tới hết nhóm chứa nó;
+## `(?i:...)` chỉ áp cho phần trong ngoặc, `(?-i)` tắt cờ. `\A` và `\z` luôn là đầu và cuối văn bản, kể cả khi có `(?m)`.
 ## Không có tham chiếu ngược (`\1`) và nhìn trước/sau (`(?=..)`) vì chúng làm mất bảo đảm tuyến tính.
+
+import std.unicode
 
 ## @internal
 enum Look:
@@ -24,13 +28,14 @@ enum Look:
 
 ## @internal
 struct Set:
+    classes: list[int]
     ranges: list[(int, int)]
     negated: bool
 
 ## @internal
 enum Tree:
     Nothing
-    One(Set)
+    One(int)
     Seq(list[Tree])
     Any(list[Tree])
     Loop(list[Tree], int, int, bool)
@@ -39,7 +44,7 @@ enum Tree:
 
 ## @internal
 enum Step:
-    Take(Set)
+    Take(int)
     Fork(int, int)
     Jump(int)
     Save(int)
@@ -50,10 +55,13 @@ enum Step:
 struct Parser:
     cs: list[char]
     pos: int
+    sets: list[Set]
+    weight: int
     names: list[str]
     fold: bool
     lines: bool
     dot_all: bool
+    mixed_case: bool
     depth: int
     error: str
 
@@ -61,6 +69,8 @@ struct Parser:
 struct Regex:
     ## @internal
     steps: list[Step]
+    ## @internal
+    sets: list[Set]
     ## @internal
     names: list[str]
     ## @internal
@@ -87,6 +97,10 @@ struct Scratch:
     stack: list[int]
     slots: list[int]
 
+## @internal
+fn parser(pattern: str) -> Parser:
+    return Parser(cs=pattern.chars(), pos=0, sets=[], weight=0, names=[""], fold=false, lines=false, dot_all=false, mixed_case=false, depth=0, error="")
+
 impl Match:
     ## Phần khớp của nhóm thứ `i` (nhóm 0 là toàn bộ); `None` khi nhóm không tham gia hoặc không có nhóm đó.
     fn group(self, i: int) -> Option[str]:
@@ -112,7 +126,6 @@ fn fail(p: inout Parser, msg: str):
     if p.error == "":
         p.error = f"mẫu sai ở ký tự {p.pos + 1}: {msg}"
 
-## Mã âm trong `ranges` là một lớp ký tự: (-1, c) với c = `d`, `w`, `s`, viết hoa là phần bù.
 ## @internal
 fn class_of(c: char) -> bool:
     return c == 'd' or c == 'w' or c == 's' or c == 'D' or c == 'W' or c == 'S'
@@ -138,14 +151,10 @@ fn in_class(kind: int, c: char) -> bool:
 
 ## @internal
 fn holds(s: Set, c: char) -> bool:
-    let n = c.to_int()
-    for (lo, hi) in s.ranges:
-        if lo < 0:
-            if in_class(hi, c):
-                return not s.negated
-        elif lo <= n and n <= hi:
+    for kind in s.classes:
+        if in_class(kind, c):
             return not s.negated
-    return s.negated
+    return unicode.contains(s.ranges, c) != s.negated
 
 ## @internal
 fn push_range(p: Parser, out: inout list[(int, int)], lo: int, hi: int):
@@ -159,6 +168,52 @@ fn push_range(p: Parser, out: inout list[(int, int)], lo: int, hi: int):
                 for o in other.chars():
                     if o != c:
                         out.push((o.to_int(), o.to_int()))
+
+## @internal
+fn add(p: inout Parser, s: Set) -> Tree:
+    let set = Set(classes=s.classes, ranges=unicode.merge(s.ranges), negated=s.negated)
+    p.weight += set.ranges.len()
+    if p.weight > 200000:
+        fail(p, "mẫu dùng quá nhiều tập ký tự lớn")
+        return Nothing
+    p.sets.push(set)
+    return One(p.sets.len() - 1)
+
+## @internal
+fn property(p: inout Parser) -> list[(int, int)]:
+    var negated = look_ahead(p, 0) == 'P'
+    p.pos += 1
+    var name = f"{look_ahead(p, 0)}"
+    if name == "{":
+        p.pos += 1
+        if look_ahead(p, 0) == '^':
+            negated = not negated
+            p.pos += 1
+        name = ""
+        while more(p) and p.cs[p.pos] != '}':
+            name += f"{p.cs[p.pos]}"
+            p.pos += 1
+    if not more(p):
+        fail(p, "thiếu tên sau `\\p`")
+        return []
+    p.pos += 1
+    match name.find("="):
+        Some(i) =>
+            if ["gc", "sc", "script", "general_category"].contains(name.slice(0, i).to_lower()):
+                name = name.slice(i + 1, name.len())
+        None => pass
+    match unicode.ranges(name):
+        None =>
+            fail(p, f"Unicode không có loại hay hệ chữ `{name}`")
+            return []
+        Some(found) =>
+            var out = found
+            if p.fold:
+                var folded: list[(int, int)] = []
+                for (lo, hi) in found:
+                    push_range(p, folded, lo, hi)
+                out = unicode.merge(folded)
+            return unicode.complement(out) if negated else out
 
 ## Ký tự sau `\`; -1 khi không phải một ký tự đơn.
 ## @internal
@@ -238,7 +293,7 @@ fn posix_class(p: inout Parser, out: inout list[(int, int)]):
 
 ## @internal
 fn bracket(p: inout Parser) -> Set:
-    var s = Set(ranges=[], negated=false)
+    var s = Set(classes=[], ranges=[], negated=false)
     if look_ahead(p, 0) == '^':
         s.negated = true
         p.pos += 1
@@ -261,8 +316,11 @@ fn bracket(p: inout Parser) -> Set:
         var lo = c.to_int()
         if c == '\\':
             if class_of(look_ahead(p, 0)):
-                s.ranges.push((-1, look_ahead(p, 0).to_int()))
+                s.classes.push(look_ahead(p, 0).to_int())
                 p.pos += 1
+                continue
+            if look_ahead(p, 0) == 'p' or look_ahead(p, 0) == 'P':
+                s.ranges.extend(property(p))
                 continue
             if look_ahead(p, 0) == 'b':
                 lo = 8
@@ -276,7 +334,7 @@ fn bracket(p: inout Parser) -> Set:
             p.pos += 1
             hi = d.to_int()
             if d == '\\':
-                if class_of(look_ahead(p, 0)):
+                if class_of(look_ahead(p, 0)) or look_ahead(p, 0) == 'p' or look_ahead(p, 0) == 'P':
                     fail(p, "khoảng ký tự không hợp lệ")
                     return s
                 hi = escape(p)
@@ -298,13 +356,48 @@ fn number(p: inout Parser) -> int:
     return n
 
 ## @internal
-fn single(p: Parser, n: int) -> Tree:
+fn single(p: inout Parser, n: int) -> Tree:
     var ranges: list[(int, int)] = []
     push_range(p, ranges, n, n)
-    return One(Set(ranges=ranges, negated=false))
+    return add(p, Set(classes=[], ranges=ranges, negated=false))
+
+## Đọc cờ `ims-ims` rồi `)` hoặc `:`; `true` khi là `:`, tức cờ chỉ áp cho nhóm này.
+## @internal
+fn flags(p: inout Parser) -> bool:
+    let before = p.fold
+    var on = true
+    var count = 0
+    while more(p) and p.cs[p.pos] != ')' and p.cs[p.pos] != ':':
+        let c = p.cs[p.pos]
+        if c == 'i':
+            p.fold = on
+        elif c == 'm':
+            p.lines = on
+        elif c == 's':
+            p.dot_all = on
+        elif c == '-' and on:
+            on = false
+            count = -1
+        else:
+            fail(p, "cờ không hỗ trợ (chỉ có `i`, `m`, `s`)")
+        count += 1
+        p.pos += 1
+    if not more(p):
+        fail(p, "thiếu `)`")
+        return false
+    if count == 0:
+        fail(p, "thiếu cờ")
+    let scoped = p.cs[p.pos] == ':'
+    if p.fold != before and (scoped or p.depth > 1 or p.sets.len() > 0):
+        p.mixed_case = true
+    p.pos += 1
+    return scoped
 
 ## @internal
 fn group(p: inout Parser) -> Tree:
+    let fold = p.fold
+    let lines = p.lines
+    let dot_all = p.dot_all
     var index = 0
     if look_ahead(p, 0) == '?':
         if look_ahead(p, 1) == ':':
@@ -320,6 +413,10 @@ fn group(p: inout Parser) -> Tree:
             p.pos += 1
             index = p.names.len()
             p.names.push(name)
+        elif more(p) and "ims-".contains(f"{look_ahead(p, 1)}") and look_ahead(p, 1) != '\0':
+            p.pos += 1
+            if not flags(p):
+                return Nothing
         else:
             fail(p, "không hỗ trợ kiểu nhóm này")
     else:
@@ -329,6 +426,9 @@ fn group(p: inout Parser) -> Tree:
     if look_ahead(p, 0) != ')' or not more(p):
         fail(p, "thiếu `)`")
     p.pos += 1
+    p.fold = fold
+    p.lines = lines
+    p.dot_all = dot_all
     return inner if index == 0 else Group([inner], index)
 
 ## @internal
@@ -338,9 +438,10 @@ fn atom(p: inout Parser) -> Tree:
     if c == '(':
         return group(p)
     if c == '[':
-        return One(bracket(p))
+        let s = bracket(p)
+        return add(p, s)
     if c == '.':
-        return One(Set(ranges=[] if p.dot_all else [(10, 10)], negated=true))
+        return add(p, Set(classes=[], ranges=[] if p.dot_all else [(10, 10)], negated=true))
     if c == '^':
         return At(LineStart if p.lines else Start)
     if c == '$':
@@ -354,9 +455,15 @@ fn atom(p: inout Parser) -> Tree:
         if d == 'b' or d == 'B':
             p.pos += 1
             return At(Word if d == 'b' else NotWord)
+        if d == 'A' or d == 'z':
+            p.pos += 1
+            return At(Start if d == 'A' else End)
         if class_of(d):
             p.pos += 1
-            return One(Set(ranges=[(-1, d.to_int())], negated=false))
+            return add(p, Set(classes=[d.to_int()], ranges=[], negated=false))
+        if d == 'p' or d == 'P':
+            let found = property(p)
+            return add(p, Set(classes=[], ranges=found, negated=false))
         let n = escape(p)
         return single(p, n)
     return single(p, c.to_int())
@@ -364,6 +471,9 @@ fn atom(p: inout Parser) -> Tree:
 ## @internal
 fn repeat(p: inout Parser) -> Tree:
     var t = atom(p)
+    match t:
+        Nothing => return t
+        _ => pass
     var loops = 0
     while more(p):
         let c = p.cs[p.pos]
@@ -486,37 +596,21 @@ fn emit(b: inout Builder, t: Tree):
                     b.steps[h] = fork(greedy, h + 1, b.steps.len())
 
 ## @internal
-fn first_char(steps: list[Step]) -> Option[char]:
+fn first_char(steps: list[Step], sets: list[Set]) -> Option[char]:
     for s in steps:
         match s:
             Save(_) => pass
-            Take(set) =>
-                if set.negated or set.ranges.len() != 1:
+            Take(k) =>
+                if sets[k].negated or sets[k].classes.len() > 0 or sets[k].ranges.len() != 1:
                     return None
-                let (lo, hi) = set.ranges[0]
-                return Some(lo.to_char()) if lo >= 0 and lo == hi else None
+                let (lo, hi) = sets[k].ranges[0]
+                return Some(lo.to_char()) if lo == hi else None
             _ => return None
     return None
 
 ## Biên dịch `pattern`; `Err` kèm lý do và vị trí khi mẫu sai hoặc quá lớn.
 fn compile(pattern: str) -> Result[Regex, str]:
-    var p = Parser(cs=pattern.chars(), pos=0, names=[""], fold=false, lines=false, dot_all=false, depth=0, error="")
-    while look_ahead(p, 0) == '(' and look_ahead(p, 1) == '?' and "ims".contains(f"{look_ahead(p, 2)}") and look_ahead(p, 2) != '\0':
-        p.pos += 2
-        while more(p) and p.cs[p.pos] != ')':
-            let c = p.cs[p.pos]
-            if c == 'i':
-                p.fold = true
-            elif c == 'm':
-                p.lines = true
-            elif c == 's':
-                p.dot_all = true
-            else:
-                fail(p, "cờ không hỗ trợ (chỉ có `i`, `m`, `s`)")
-            p.pos += 1
-        if not more(p):
-            fail(p, "thiếu `)`")
-        p.pos += 1
+    var p = parser(pattern)
     let tree = choice(p)
     if more(p):
         fail(p, "thừa `)`")
@@ -528,8 +622,8 @@ fn compile(pattern: str) -> Result[Regex, str]:
         return Err("mẫu quá lớn sau khi khai triển các phép lặp")
     b.steps.push(Save(1))
     b.steps.push(Done)
-    let first = first_char(b.steps)
-    return Ok(Regex(steps=b.steps, names=p.names, first=first))
+    let first = first_char(b.steps, p.sets)
+    return Ok(Regex(steps=b.steps, sets=p.sets, names=p.names, first=first))
 
 ## @internal
 fn passes(l: Look, cs: list[char], i: int) -> bool:
@@ -628,8 +722,8 @@ fn advance(re: Regex, now: inout Threads, next: inout Threads, cs: list[char], i
     for k in range(now.pcs.len()):
         let pc = now.pcs[k]
         match re.steps[pc]:
-            Take(s) =>
-                if i < cs.len() and holds(s, cs[i]):
+            Take(k_set) =>
+                if i < cs.len() and holds(re.sets[k_set], cs[i]):
                     for g in range(width):
                         m.slots[g] = now.slots[k * width + g]
                     spawn(re, next, pc + 1, cs, i + 1, m)

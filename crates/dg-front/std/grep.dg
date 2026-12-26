@@ -273,25 +273,18 @@ fn better(a: Req, b: Req) -> bool:
 
 ## @internal
 fn char_of(s: regex.Set, fold: bool) -> int:
-    if s.negated:
+    if s.negated or s.classes.len() > 0 or s.ranges.len() == 0 or s.ranges.len() > 2:
         return -1
-    var first = -1
-    var second = -1
-    for (lo, hi) in s.ranges:
-        if lo < 0 or lo != hi:
-            return -1
-        if first < 0 or first == lo:
-            first = lo
-        elif second < 0 or second == lo:
-            second = lo
-        else:
-            return -1
-    if first < 0 or first == 10:
+    let (first, end) = s.ranges[0]
+    if first != end or first == 10:
         return -1
-    if second < 0:
+    if s.ranges.len() == 1:
         if fold and first >= 65 and first <= 90:
             return first + 32
         return first
+    let (second, last) = s.ranges[1]
+    if second != last:
+        return -1
     if fold and first < 128 and second < 128 and (first ^ second) == 32 and ((first | 32) >= 97 and (first | 32) <= 122):
         return first | 32
     return -1
@@ -315,17 +308,17 @@ fn flatten(ts: list[regex.Tree], out: inout list[regex.Tree]):
             _ => out.push(t)
 
 ## @internal
-fn req_of(t: regex.Tree, fold: bool) -> Req:
+fn req_of(sets: list[regex.Set], t: regex.Tree, fold: bool) -> Req:
     match t:
         One(s) =>
-            let c = char_of(s, fold)
+            let c = char_of(sets[s], fold)
             return Req(alts=[bytes_of_cp(c)]) if c >= 0 else no_req()
-        Seq(ts) => return seq_req(ts, fold)
-        Group(ts, _) => return req_of(ts[0], fold)
+        Seq(ts) => return seq_req(sets, ts, fold)
+        Group(ts, _) => return req_of(sets, ts[0], fold)
         Any(ts) =>
             var alts: list[list[u8]] = []
             for x in ts:
-                let r = req_of(x, fold)
+                let r = req_of(sets, x, fold)
                 if r.alts.len() == 0 or min_len(r) == 0:
                     return no_req()
                 for a in r.alts:
@@ -333,11 +326,11 @@ fn req_of(t: regex.Tree, fold: bool) -> Req:
                 if alts.len() > 16:
                     return no_req()
             return Req(alts=alts)
-        Loop(ts, lo, _, _) => return req_of(ts[0], fold) if lo >= 1 else no_req()
+        Loop(ts, lo, _, _) => return req_of(sets, ts[0], fold) if lo >= 1 else no_req()
         _ => return no_req()
 
 ## @internal
-fn seq_req(ts: list[regex.Tree], fold: bool) -> Req:
+fn seq_req(sets: list[regex.Set], ts: list[regex.Tree], fold: bool) -> Req:
     var flat: list[regex.Tree] = []
     flatten(ts, flat)
     var best = no_req()
@@ -345,7 +338,7 @@ fn seq_req(ts: list[regex.Tree], fold: bool) -> Req:
     for t in flat:
         var c = -1
         match t:
-            One(s) => c = char_of(s, fold)
+            One(s) => c = char_of(sets[s], fold)
             _ => pass
         if c >= 0:
             for b in bytes_of_cp(c):
@@ -356,7 +349,7 @@ fn seq_req(ts: list[regex.Tree], fold: bool) -> Req:
             if better(r, best):
                 best = r
             run = []
-        let r = req_of(t, fold)
+        let r = req_of(sets, t, fold)
         if better(r, best):
             best = r
     if run.len() > 0:
@@ -366,7 +359,7 @@ fn seq_req(ts: list[regex.Tree], fold: bool) -> Req:
     return best
 
 ## @internal
-fn pure_literal(t: regex.Tree, fold: bool) -> list[u8]:
+fn pure_literal(sets: list[regex.Set], t: regex.Tree, fold: bool) -> list[u8]:
     var flat: list[regex.Tree] = []
     match t:
         Seq(ts) => flatten(ts, flat)
@@ -375,7 +368,7 @@ fn pure_literal(t: regex.Tree, fold: bool) -> list[u8]:
     for x in flat:
         match x:
             One(s) =>
-                let c = char_of(s, fold)
+                let c = char_of(sets[s], fold)
                 if c < 0:
                     return []
                 for b in bytes_of_cp(c):
@@ -384,26 +377,14 @@ fn pure_literal(t: regex.Tree, fold: bool) -> list[u8]:
     return out
 
 ## @internal
-fn parse_tree(pattern: str) -> Option[(regex.Tree, bool)]:
-    var p = regex.Parser(cs=pattern.chars(), pos=0, names=[""], fold=false, lines=false, dot_all=false, depth=0, error="")
-    while regex.look_ahead(p, 0) == '(' and regex.look_ahead(p, 1) == '?' and "ims".contains(f"{regex.look_ahead(p, 2)}") and regex.look_ahead(p, 2) != '\0':
-        p.pos += 2
-        while regex.more(p) and p.cs[p.pos] != ')':
-            let c = p.cs[p.pos]
-            if c == 'i':
-                p.fold = true
-            elif c == 'm':
-                p.lines = true
-            elif c == 's':
-                p.dot_all = true
-            p.pos += 1
-        p.pos += 1
+fn parse_tree(pattern: str) -> Option[(regex.Tree, list[regex.Set], bool)]:
+    var p = regex.parser(pattern)
     let tree = regex.choice(p)
-    if regex.more(p) or p.error != "":
+    if regex.more(p) or p.error != "" or p.mixed_case:
         return None
-    return Some((tree, p.fold))
+    return Some((tree, p.sets, p.fold))
 
-## Biên dịch `pattern` (cú pháp `std.regex`) với smart case; `Err` kèm lý do tiếng Việt khi mẫu sai.
+## Biên dịch `pattern` (cú pháp `std.regex`, mỗi dòng là một văn bản nên `\A`, `\z` là đầu và cuối dòng) với smart case; `Err` kèm lý do tiếng Việt khi mẫu sai.
 fn compile(pattern: str) -> Result[Matcher, str]:
     let (any_literal, any_upper) = analyze(pattern.chars())
     let plain = rewrite(pattern)?
@@ -423,12 +404,12 @@ fn compile(pattern: str) -> Result[Matcher, str]:
     var fold = false
     var exact = false
     match parse_tree(full):
-        Some((tree, f)) =>
+        Some((tree, sets, f)) =>
             fold = f
-            let r = req_of(tree, f)
+            let r = req_of(sets, tree, f)
             if min_len(r) > 0:
                 alts = r.alts
-                let whole = pure_literal(tree, f)
+                let whole = pure_literal(sets, tree, f)
                 exact = whole.len() > 0 and alts.len() == 1 and alts[0].len() == whole.len()
         None => pass
     var cut: list[list[u8]] = []

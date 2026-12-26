@@ -1,0 +1,199 @@
+import std.bin
+import std.crypto
+import std.ice
+import std.random
+import std.turn
+
+struct Server:
+    key: list[u8]
+    nonce: str
+    lifetime: int
+    allocated: bool
+    refreshed: int
+    released: int
+    binds: int
+    deny_peer: str
+    peers: dict[int, str]
+    echoed: list[str]
+
+fn server(password: str, lifetime: int) -> Server:
+    return Server(key=turn.md5(bin.from_text("ann:phòng:" + password)), nonce="n1", lifetime=lifetime, allocated=false, refreshed=0, released=0, binds=0, deny_peer="", peers={}, echoed=[])
+
+fn find(m: ice.Stun, kind: int) -> list[u8]:
+    for (t, v) in m.attrs:
+        if t == kind:
+            return v
+    return []
+
+fn word(n: int) -> list[u8]:
+    var out: list[u8] = []
+    bin.put_u32_be(out, n)
+    return out
+
+impl Server:
+    fn refuse(self, m: ice.Stun, code: int) -> list[u8]:
+        var all = [(0x0009, [0, 0, (code / 100).to_u8(), (code % 100).to_u8()])]
+        if code == 401 or code == 438:
+            all.push((0x0014, bin.from_text("phòng")))
+            all.push((0x0015, bin.from_text(self.nonce)))
+        return ice.build(m.kind + 0x0110, m.txid, all, [], false, false)
+
+    fn reply(inout self, data: list[u8]) -> list[list[u8]]:
+        if data[0].to_int() >= 64:
+            let id = ice.be16(data, 0)
+            let peer = self.peers.get(id).unwrap_or("?")
+            let body = data.slice(4, 4 + ice.be16(data, 2))
+            self.echoed.push(f"{peer}={bin.lossy_text(body)}")
+            return [data]
+        match ice.decode(data):
+            Err(e) => return []
+            Ok(m) =>
+                if m.kind == 0x0011:
+                    return []
+                if find(m, 0x0015).is_empty() or not ice.check_integrity(data, m, self.key):
+                    return [self.refuse(m, 401)]
+                if find(m, 0x0015) != bin.from_text(self.nonce):
+                    return [self.refuse(m, 438)]
+                var all: list[(int, list[u8])] = []
+                if m.kind == 0x0003:
+                    self.allocated = true
+                    all.push((0x0016, ice.xor_mapped([198, 51, 100, 9], 50000, m.txid)))
+                    all.push((0x0020, ice.xor_mapped([203, 0, 113, 4], 6000, m.txid)))
+                    all.push((0x000D, word(self.lifetime)))
+                elif m.kind == 0x0004:
+                    if find(m, 0x000D) == [0, 0, 0, 0]:
+                        self.released += 1
+                    else:
+                        self.refreshed += 1
+                    all.push((0x000D, word(self.lifetime)))
+                elif m.kind == 0x0009:
+                    let raw = find(m, 0x0012)
+                    let peer = ice.read_addr(raw, raw.len(), m.txid, true)
+                    if peer == self.deny_peer:
+                        return [self.refuse(m, 403)]
+                    self.binds += 1
+                    self.peers[ice.be16(find(m, 0x000C), 0)] = peer
+                return [ice.build(m.kind + 0x0100, m.txid, all, self.key, true, false)]
+
+fn run(c: inout turn.Client, s: inout Server, from: int, until: int, loss: int, rng: inout random.Rng) -> list[str]:
+    var got: list[str] = []
+    var now = from
+    while now <= until:
+        c.poll(now)
+        while true:
+            let sending = c.take_out()
+            if sending.is_empty():
+                break
+            for data in sending:
+                if rng.next_int(0, 99) < loss:
+                    continue
+                for back in s.reply(data):
+                    if rng.next_int(0, 99) < loss:
+                        continue
+                    match c.handle(back, now):
+                        Relayed(peer, body) => got.push(f"{peer}={bin.lossy_text(body)}")
+                        _ => pass
+        let next = c.next_timer()
+        if next < 0:
+            break
+        now = next if next > now else now + 1
+    return got
+
+fn check(name: str, ok: bool):
+    print(name, "ok" if ok else "LỖI")
+
+fn digests():
+    for t in ["", "a", "abc", "message digest", "abcdefghijklmnopqrstuvwxyz", "12345678901234567890123456789012345678901234567890123456789012345678901234567890"]:
+        print("md5", crypto.hex(turn.md5(bin.from_text(t))))
+
+fn happy(loss: int, seed: int, reliable: bool) -> bool:
+    var s = server("mật khẩu", 600)
+    var c = turn.client("ann", "mật khẩu", reliable, seed)
+    var rng = random.rng(seed)
+    c.start(1000)
+    let nothing = run(c, s, 1000, 60000, loss, rng)
+    if not c.ready() or c.relayed != "198.51.100.9:50000" or c.mapped != "203.0.113.4:6000":
+        return false
+    c.send("192.0.2.1:7000", bin.from_text("một"), 60000)
+    c.send("[2001:db8::1]:7001", bin.from_text("hai!"), 60000)
+    c.send("192.0.2.1:7000", bin.from_text("ba"), 60000)
+    let got = run(c, s, 60000, 100000, loss, rng)
+    if loss == 0 and got != ["192.0.2.1:7000=một", "192.0.2.1:7000=ba", "[2001:db8::1]:7001=hai!"]:
+        print(got)
+        return false
+    return s.binds >= 2
+
+fn main():
+    digests()
+    check("cấp chỗ, mở đường, chuyển tiếp", happy(0, 1, false))
+    check("qua TCP", happy(0, 2, true))
+    var lossy = 0
+    for seed in range(1, 101):
+        if happy(20, seed, false):
+            lossy += 1
+    check("mất gói 20%, 100 hạt", lossy == 100)
+
+    var rng = random.rng(5)
+    var s = server("đúng", 600)
+    var wrong = turn.client("ann", "sai", false, 5)
+    wrong.start(0)
+    let a = run(wrong, s, 0, 60000, 0, rng)
+    check("sai mật khẩu", wrong.lost() and not s.allocated)
+    print(wrong.why)
+
+    var alone = turn.client("ann", "đúng", false, 6)
+    alone.start(0)
+    let b = run(alone, s, 0, 120000, 100, rng)
+    check("không ai trả lời", alone.lost())
+    print(alone.why)
+
+    var c = turn.client("ann", "đúng", false, 7)
+    c.start(0)
+    let d = run(c, s, 0, 1000, 0, rng)
+    c.send("192.0.2.1:7000", [120], 1000)
+    let e = run(c, s, 1000, 200000, 0, rng)
+    s.nonce = "n2"
+    let f = run(c, s, 200000, 3600000, 0, rng)
+    check("gia hạn một giờ, nonce đổi giữa chừng", c.ready() and s.refreshed >= 6 and s.refreshed <= 8 and s.binds >= 14 and s.binds <= 17)
+
+    s.deny_peer = "10.0.0.1:1"
+    c.send("10.0.0.1:1", [120], 3600000)
+    let g = run(c, s, 3600000, 3601000, 0, rng)
+    c.send("10.0.0.1:1", [120], 3601000)
+    c.send("192.0.2.1:7000", [121], 3601000)
+    let h = run(c, s, 3601000, 3602000, 0, rng)
+    check("một địa chỉ bị cấm không hỏng cả kết nối", c.ready() and h == ["192.0.2.1:7000=y"])
+
+    var forged = turn.client("ann", "đúng", false, 8)
+    forged.start(0)
+    for data in forged.take_out():
+        for back in s.reply(data):
+            let r = forged.handle(back, 1)
+    for data in forged.take_out():
+        match ice.decode(data):
+            Err(_) => pass
+            Ok(m) =>
+                let fake = ice.build(0x0103, m.txid, [(0x0016, ice.xor_mapped([6, 6, 6, 6], 666, m.txid))], bin.from_text("khóa khác"), true, false)
+                let r = forged.handle(fake, 2)
+    check("trả lời giả mạo bị bỏ", not forged.ready() and forged.relayed == "")
+
+    var junk = 0
+    for n in range(4000):
+        var data: list[u8] = []
+        for i in range(n % 40):
+            data.push(rng.next_int(0, 255).to_u8())
+        if n % 3 == 0 and data.len() > 1:
+            data[0] = 0x40
+            data[1] = (n % 5).to_u8()
+        match c.handle(data, 3602000):
+            Relayed(_, _) => junk += 1
+            _ => pass
+        let size = turn.frame_size(data)
+    check("gói rác", c.ready() and junk < 4000)
+
+    c.stop(3602000)
+    for data in c.take_out():
+        let r = s.reply(data)
+    check("trả chỗ khi đóng", s.released == 1 and c.lost() and c.next_timer() < 0)
+
+    print(turn.frame_size([]), turn.frame_size([0, 1, 0, 8]), turn.frame_size([0x40, 0, 0, 5]), turn.frame_size([0x40, 0, 0, 0]), turn.frame_size([22, 3, 3, 0]))

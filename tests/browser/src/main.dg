@@ -1,0 +1,167 @@
+import std.bin
+import std.fetch
+import std.fs
+import std.http
+import std.json
+import std.os
+import std.process
+import std.task
+import std.webrtc
+
+struct Desk:
+    waiting: Rc[list[webrtc.Peer]]
+    browser: Rc[list[process.Child]]
+
+fn setting(name: str) -> str:
+    return os.env(name).unwrap_or("")
+
+fn cases() -> list[str]:
+    return ["direct"] if setting("TURN_HOST") == "" else ["direct", "relay-udp", "relay-tcp", "relay-tls"]
+
+fn tuned(name: str) -> webrtc.Options:
+    var opt = webrtc.options()
+    let host = setting("TURN_HOST")
+    var url = ""
+    match name:
+        "relay-udp" => url = "turn:" + host
+        "relay-tcp" => url = f"turn:{host}?transport=tcp"
+        "relay-tls" => url = "turns:" + host
+        _ => pass
+    if url != "":
+        opt.relay_only = true
+        opt.turn = [webrtc.Turn(url=url, username="ann", password="open-sesame", ca_pem=fs.read_text(setting("TURN_CA")).unwrap_or(""))]
+    return opt
+
+fn ice_servers() -> json.Value:
+    let host = setting("TURN_HOST")
+    if host == "":
+        return json.Value.Arr([])
+    return json.Value.Arr([json.Value.Obj({"urls": json.Value.Str("turn:" + host), "username": json.Value.Str("ann"), "credential": json.Value.Str("open-sesame")})])
+
+async fn echo(p: webrtc.Peer, label: str):
+    while true:
+        match await p.next():
+            None => break
+            Some(Connected) =>
+                if label != "":
+                    let opened = p.open_channel(label)
+            Some(Text(ch, t)) =>
+                let sent = await p.send_text(ch, t)
+            Some(Bytes(ch, b)) =>
+                let sent = await p.send_bytes(ch, b)
+            Some(_) => pass
+    await p.close()
+
+async fn answer(r: http.Request) -> http.Response:
+    match await webrtc.answer(r.text().unwrap_or(""), tuned(r.param("case"))):
+        Err(e) => return http.text(500, e)
+        Ok(p) =>
+            let sdp = p.sdp
+            let running = echo(p, "")
+            return http.text(200, sdp)
+
+async fn offer(desk: Desk, r: http.Request) -> http.Response:
+    match await webrtc.offer(tuned(r.param("case"))):
+        Err(e) => return http.text(500, e)
+        Ok(p) =>
+            let id = desk.waiting.get().len()
+            let sdp = p.sdp
+            desk.waiting.update(fn(all: inout list[webrtc.Peer]): all.push(p))
+            return http.json(200, json.Value.Obj({"id": json.Value.Num(id.to_float()), "sdp": json.Value.Str(sdp)}))
+
+async fn accept(desk: Desk, r: http.Request) -> http.Response:
+    let p = desk.waiting.get()[r.param("id").parse_int().unwrap_or(0)]
+    match p.accept(r.text().unwrap_or("")):
+        Err(e) => return http.text(500, e)
+        Ok(_) =>
+            let running = echo(p, "dungeon")
+            return http.text(200, "")
+
+async fn leave(desk: Desk, ms: int, code: int):
+    await task.sleep_ms(ms)
+    if ms > 1000:
+        print("không có kết quả sau", ms / 1000, "giây")
+    for child in desk.browser.get():
+        child.kill()
+    os.exit(code)
+
+async fn finish(desk: Desk, r: http.Request) -> http.Response:
+    print(r.text().unwrap_or("?"))
+    let leaving = leave(desk, 300, 0 if r.param("how") == "ok" else 1)
+    return http.empty(204)
+
+async fn browse(desk: Desk, url: str, command: list[str]):
+    if command.is_empty():
+        return
+    await task.sleep_ms(500)
+    var args = command.slice(1, command.len())
+    args.push(url)
+    match process.start(command[0], args, process.launch()):
+        Err(e) => print("không mở được trình duyệt", e)
+        Ok(child) => desk.browser.update(fn(all: inout list[process.Child]): all.push(child))
+
+async fn host(addr: str, command: list[str]):
+    let desk = Desk(waiting=rc([]), browser=rc([]))
+    let same = desk
+    let last = desk
+    let one = desk
+    let two = desk
+    var app = http.app()
+    app.get("/", fn(r): http.html(200, fs.read_text("src/page.html").unwrap_or("thiếu src/page.html")))
+    app.get("/cases", fn(r): http.json(200, json.Value.Arr(cases().map(fn(c): json.Value.Str(c)))))
+    app.get("/ice", fn(r): http.json(200, ice_servers()))
+    app.on_async("POST", "/answer/:case", answer)
+    app.on_async("POST", "/offer/:case", fn(r): offer(desk, r))
+    app.on_async("POST", "/accept/:id", fn(r): accept(same, r))
+    app.on_async("POST", "/result/:how", fn(r): finish(last, r))
+    let opening = browse(one, f"http://{addr}/", command)
+    let limit = leave(two, 400000, 1)
+    let e = await http.serve(addr, app)
+    print(e.text())
+
+async fn dial(url: str, family: str) -> Result[int, str]:
+    let p = (await webrtc.offer(webrtc.options()))?
+    var ask = fetch.request("POST", url)
+    ask.body = bin.from_text(p.sdp)
+    let reply = (await fetch.send(ask)).map_err(fn(e): e.text())?
+    let sdp = reply.text().unwrap_or("")
+    if reply.status != 200:
+        return Err(sdp)
+    for line in (p.sdp + sdp).split("\r\n"):
+        if line.starts_with("a=candidate:"):
+            print(line)
+            if line.split(" ")[4].contains(":") != (family == "ipv6"):
+                return Err("có địa chỉ khác họ " + family)
+    let accepted = p.accept(sdp)?
+    var good = 0
+    while true:
+        match await p.next():
+            None => return Err("đứt giữa chừng")
+            Some(Ended(why)) => return Err(why)
+            Some(Connected) =>
+                let opened = p.open_channel("dial")?
+            Some(Opened(ch, _)) =>
+                for i in range(50):
+                    let sent = (await p.send_text(ch, f"tin {i} " + "x".repeat(50000)))?
+            Some(Text(_, t)) =>
+                if t != f"tin {good} " + "x".repeat(50000):
+                    return Err(f"tin thứ {good} sai")
+                good += 1
+                if good == 50:
+                    break
+            Some(_) => pass
+    await p.close()
+    return Ok(good)
+
+async fn main():
+    let args = os.args()
+    if args.len() >= 2 and args[0] == "dial":
+        match await dial(args[1], args[2] if args.len() > 2 else "ipv4"):
+            Ok(n) => print("PASS", n, "tin")
+            Err(e) =>
+                print("FAIL", e)
+                os.exit(1)
+    elif args.len() >= 2 and args[0] == "host":
+        await host(args[1], args.slice(2, args.len()))
+    else:
+        print("browser host <địa chỉ> [lệnh mở trình duyệt...] | browser dial <url>/answer/direct [ipv4|ipv6]")

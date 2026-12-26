@@ -160,24 +160,15 @@ fn main():
     var o_54968 = grep.options()
     o_54968.max_line = 20
     show("\\w+", o_54968, files, "max_line=20 \\w+")
-    print("== unsupported " + "\\p{L}")
-    match grep.compile("\\p{L}"):
-        Err(_) => print("Err")
-        Ok(_) => print("ok")
+    show("\\p{Lu}in ch\\p{Ll}o", grep.options(), files, "\\p{Lu}in ch\\p{Ll}o")
     print("== unsupported " + "[a-z&&[^a]]")
     match grep.compile("[a-z&&[^a]]"):
         Err(_) => print("Err")
         Ok(_) => print("ok")
-    print("== unsupported " + "\\Afn")
-    match grep.compile("\\Afn"):
-        Err(_) => print("Err")
-        Ok(_) => print("ok")
+    show("\\Aalpha", grep.options(), files, "\\Aalpha")
     print("== unsupported " + "\\<fn\\>")
     match grep.compile("\\<fn\\>"):
         Err(_) => print("Err")
         Ok(_) => print("ok")
-    print("== unsupported " + "(?i)a(?-i)b")
-    match grep.compile("(?i)a(?-i)b"):
-        Err(_) => print("Err")
-        Ok(_) => print("ok")
+    show("a(?i)LPHA BETA", grep.options(), files, "a(?i)LPHA BETA")
     let _ = fs.remove_all(root())

@@ -4,6 +4,16 @@
 
 ## [Chưa phát hành]
 
+### Thêm
+- `std.webrtc` đi qua máy chủ TURN khi hai bên không nối thẳng được: `Options.turn` nhận `turn:` (UDP), `turn:...?transport=tcp` và `turns:` (TLS); `Options.relay_only` chỉ đi qua TURN và không để lộ địa chỉ của mình.
+  Phần giao thức nằm ở `std.turn`, không đụng tới socket.
+- `std.regex`: `\p{..}` và `\P{..}` với mọi loại và hệ chữ của Unicode 17 (`\p{L}`, `\p{Lu}`, `\p{Han}`), `\A`, `\z`, và cờ ở giữa mẫu (`(?i)`, `(?i:..)`, `(?-i)`). `std.grep` nhận cùng cú pháp; `\A` và `\z` ở đó là đầu và cuối dòng.
+- `std.unicode`: các khoảng mã của một loại hoặc hệ chữ Unicode.
+- Trên Windows, `std.fs`, `std.sqlite` và chương trình của `std.process` dùng được đường dẫn dài hơn 260 ký tự mà không cần chỉnh Windows. Riêng thư mục làm việc của chương trình con vẫn không quá 258 ký tự: Windows không cho, nay báo lỗi rõ.
+
+### Sửa
+- `std.webrtc`: kết nối do Dungeon gọi (`offer`) hỏng khi trình duyệt bắt tay trước lúc `accept` nhận được answer. Bản 0.1.2 có lỗi này.
+
 ## [0.1.2] — 2026-12-26
 
 Thư viện đủ để viết một công cụ dòng lệnh dài hơi, và `dg verify` để chứng minh hợp đồng của hàm. Nên nâng cấp từ `0.1.1`: bản đó có hai lỗi đọc sai bộ nhớ từ code an toàn, và mỗi lệnh `dg` trên Windows chậm khoảng 6 giây (xem mục Sửa).

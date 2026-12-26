@@ -1,0 +1,386 @@
+## Phía client của TURN (RFC 8656) cho `std.webrtc`, không đụng tới socket: khi hai bên không nối thẳng được, máy chủ TURN chuyển tiếp hộ.
+## Người gọi đưa gói nhận được từ máy chủ vào `handle`, gọi `poll` đúng giờ `next_timer`, và gửi các gói của `take_out` tới máy chủ.
+## Dữ liệu chuyển tiếp vẫn được DTLS mã hóa đầu cuối: máy chủ TURN không đọc được.
+
+import std.bin
+import std.ice
+import std.random
+
+## @internal
+const HELD_LIMIT: int = 16
+## @internal
+const PEER_LIMIT: int = 128
+## @internal
+const RENEW_MS: int = 240000
+
+## Kết quả của `handle`: gói không phải của TURN, gói điều khiển đã xử lý xong, hoặc dữ liệu `(địa chỉ bên kia, nội dung)`.
+enum Got:
+    Foreign
+    Handled
+    Relayed(str, list[u8])
+
+## @internal
+enum State:
+    Asking
+    Ready
+    Lost
+
+## @internal
+struct Route:
+    peer: str
+    ready: bool
+    dead: bool
+    renew_at: int
+    held: list[list[u8]]
+
+## @internal
+struct Ask:
+    kind: int
+    attrs: list[(int, list[u8])]
+    route: int
+    id: list[u8]
+    packet: list[u8]
+    signed: bool
+    tries: int
+    sent: int
+    rto: int
+    next_at: int
+
+## Một chỗ chuyển tiếp trên một máy chủ TURN. Tạo bằng `client`, bắt đầu bằng `start`.
+struct Client:
+    username: str
+    password: str
+    ## `true` khi nối tới máy chủ bằng TCP hoặc TLS: không gửi lại gói.
+    reliable: bool
+    ## Địa chỉ `ip:port` máy chủ cấp cho mình; rỗng khi chưa có.
+    relayed: str
+    ## Địa chỉ của mình mà máy chủ nhìn thấy.
+    mapped: str
+    ## Lý do khi không dùng được.
+    why: str
+    ## @internal
+    state: State
+    ## @internal
+    realm: list[u8]
+    ## @internal
+    nonce: list[u8]
+    ## @internal
+    key: list[u8]
+    ## @internal
+    routes: list[Route]
+    ## @internal
+    asks: list[Ask]
+    ## @internal
+    out: list[list[u8]]
+    ## @internal
+    refresh_at: int
+    ## @internal
+    expires_at: int
+    ## @internal
+    quiet_at: int
+    ## @internal
+    rng: random.Rng
+
+## Client mới; `seed` là hạt giống cho mã giao dịch, nên lấy từ `random.secure_int`.
+fn client(username: str, password: str, reliable: bool, seed: int) -> Client:
+    return Client(username=username, password=password, reliable=reliable, relayed="", mapped="", why="", state=State.Asking, realm=[], nonce=[], key=[], routes=[], asks=[], out=[], refresh_at=-1, expires_at=-1, quiet_at=-1, rng=random.rng(seed))
+
+## @internal
+fn md5_constants() -> list[int]:
+    return [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    ]
+
+## MD5 (RFC 1321), chỉ để tính khóa đăng nhập mà TURN quy định; không dùng cho mục đích khác.
+fn md5(data: list[u8]) -> list[u8]:
+    let k = md5_constants()
+    let turns = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+    var msg = data
+    msg.push(128)
+    while msg.len() % 64 != 56:
+        msg.push(0)
+    bin.put_u64_le(msg, data.len() * 8)
+    var h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
+    var at = 0
+    while at < msg.len():
+        var a = h[0]
+        var b = h[1]
+        var c = h[2]
+        var d = h[3]
+        for i in range(64):
+            var f = c ^ (b | (d ^ 0xFFFFFFFF))
+            var g = 7 * i % 16
+            if i < 16:
+                f = (b & c) | ((b ^ 0xFFFFFFFF) & d)
+                g = i
+            elif i < 32:
+                f = (d & b) | ((d ^ 0xFFFFFFFF) & c)
+                g = (5 * i + 1) % 16
+            elif i < 48:
+                f = b ^ c ^ d
+                g = (3 * i + 5) % 16
+            let word = msg[at + g * 4].to_int() | (msg[at + g * 4 + 1].to_int() << 8) | (msg[at + g * 4 + 2].to_int() << 16) | (msg[at + g * 4 + 3].to_int() << 24)
+            let sum = (a + f + k[i] + word) & 0xFFFFFFFF
+            a = d
+            d = c
+            c = b
+            b = (b + ice.rotl(sum, turns[i / 16 * 4 + i % 4])) & 0xFFFFFFFF
+        h = [(h[0] + a) & 0xFFFFFFFF, (h[1] + b) & 0xFFFFFFFF, (h[2] + c) & 0xFFFFFFFF, (h[3] + d) & 0xFFFFFFFF]
+        at += 64
+    var out: list[u8] = []
+    for x in h:
+        bin.put_u32_le(out, x)
+    return out
+
+## Độ dài của gói đầu tiên trong `buf` khi đọc TURN qua TCP hay TLS: 0 khi chưa đủ byte để biết, -1 khi không phải TURN.
+fn frame_size(buf: list[u8]) -> int:
+    if buf.len() < 4:
+        return 0
+    let first = buf[0].to_int()
+    if first < 4:
+        return 20 + ice.be16(buf, 2)
+    if first >= 64 and first < 80:
+        return 4 + (ice.be16(buf, 2) + 3) / 4 * 4
+    return -1
+
+## @internal
+fn attr(m: ice.Stun, kind: int) -> list[u8]:
+    for (t, v) in m.attrs:
+        if t == kind:
+            return v
+    return []
+
+impl Client:
+    ## Xin máy chủ một địa chỉ chuyển tiếp.
+    fn start(inout self, now: int):
+        self.ask(0x0003, [(0x0019, [17, 0, 0, 0])], -1, 0, now)
+
+    ## Đã có địa chỉ chuyển tiếp và còn dùng được.
+    fn ready(self) -> bool:
+        return self.state == State.Ready
+
+    ## Máy chủ đã từ chối, không trả lời, hoặc thôi chuyển tiếp; lý do ở `why`.
+    fn lost(self) -> bool:
+        return self.state == State.Lost
+
+    ## @internal
+    fn ask(inout self, kind: int, attrs: list[(int, list[u8])], route: int, tries: int, now: int):
+        var id: list[u8] = []
+        for _ in range(12):
+            id.push(self.rng.next_int(0, 255).to_u8())
+        var all = attrs
+        if route >= 0:
+            match ice.split_addr(self.routes[route].peer):
+                None => pass
+                Some((ip, port)) =>
+                    all.push((0x000C, [0x40, route.to_u8(), 0, 0]))
+                    all.push((0x0012, ice.xor_mapped(ip, port, id)))
+        let signed = not self.key.is_empty()
+        if signed:
+            all.push((0x0006, bin.from_text(self.username)))
+            all.push((0x0014, self.realm))
+            all.push((0x0015, self.nonce))
+        let packet = ice.build(kind, id, all, self.key, signed, false)
+        self.asks.push(Ask(kind=kind, attrs=attrs, route=route, id=id, packet=packet, signed=signed, tries=tries, sent=1, rto=500, next_at=now + (10000 if self.reliable else 500)))
+        self.push(packet, now)
+
+    ## @internal
+    fn push(inout self, packet: list[u8], now: int):
+        self.out.push(packet)
+        self.quiet_at = now + 15000
+
+    ## @internal
+    fn lose(inout self, why: str):
+        if self.state != State.Lost:
+            self.state = State.Lost
+            self.why = why
+            self.asks = []
+            self.routes = []
+
+    ## Gửi `data` tới `peer` qua máy chủ. Vài gói đầu được giữ lại trong lúc xin máy chủ mở đường tới `peer`.
+    fn send(inout self, peer: str, data: list[u8], now: int):
+        if self.state != State.Ready or data.len() > 65000:
+            return
+        var r = -1
+        for i in range(self.routes.len()):
+            if self.routes[i].peer == peer:
+                r = i
+                break
+        if r < 0:
+            if self.routes.len() >= PEER_LIMIT:
+                return
+            self.routes.push(Route(peer=peer, ready=false, dead=false, renew_at=-1, held=[]))
+            r = self.routes.len() - 1
+            self.open_route(r, now)
+        if self.routes[r].dead:
+            return
+        if self.routes[r].ready:
+            self.push(self.wrap(r, data), now)
+        elif self.routes[r].held.len() < HELD_LIMIT:
+            self.routes[r].held.push(data)
+
+    ## @internal
+    fn wrap(self, r: int, data: list[u8]) -> list[u8]:
+        var packet: list[u8] = []
+        bin.put_u16_be(packet, 0x4000 + r)
+        bin.put_u16_be(packet, data.len())
+        packet.extend(data)
+        while self.reliable and packet.len() % 4 != 0:
+            packet.push(0)
+        return packet
+
+    ## @internal
+    fn open_route(inout self, r: int, now: int):
+        match ice.split_addr(self.routes[r].peer):
+            None => self.routes[r].dead = true
+            Some(_) => self.ask(0x0009, [], r, 0, now)
+
+    ## Nhận một gói từ máy chủ.
+    fn handle(inout self, data: list[u8], now: int) -> Got:
+        if data.len() < 4 or self.state == State.Lost:
+            return Foreign
+        let first = data[0].to_int()
+        if first >= 64 and first < 80:
+            let r = ice.be16(data, 0) - 0x4000
+            let size = ice.be16(data, 2)
+            if r >= self.routes.len() or size > data.len() - 4 or self.routes[r].dead:
+                return Handled
+            return Relayed(self.routes[r].peer, data.slice(4, 4 + size))
+        match ice.decode(data):
+            Err(_) => return Foreign
+            Ok(m) =>
+                if m.kind == 0x0017:
+                    let from = attr(m, 0x0012)
+                    let peer = ice.read_addr(from, from.len(), m.txid, true)
+                    for r in self.routes:
+                        if r.peer == peer and not r.dead:
+                            return Relayed(peer, attr(m, 0x0013))
+                    return Handled
+                for i in range(self.asks.len()):
+                    if self.asks[i].id == m.txid and (m.kind == self.asks[i].kind + 0x0100 or m.kind == self.asks[i].kind + 0x0110):
+                        self.answered(i, m, data, now)
+                        return Handled
+        return Foreign
+
+    ## @internal
+    fn answered(inout self, i: int, m: ice.Stun, data: list[u8], now: int):
+        let asked = self.asks[i]
+        let good = m.kind == asked.kind + 0x0100
+        if not good and (m.error == 401 or m.error == 438):
+            let gone = self.asks.remove(i)
+            let nonce = attr(m, 0x0015)
+            let realm = attr(m, 0x0014)
+            if nonce.is_empty() or realm.is_empty() or asked.tries >= 3 or (m.error == 401 and asked.signed):
+                self.refused(asked, "máy chủ TURN không nhận tên đăng nhập hoặc mật khẩu", now)
+                return
+            self.nonce = nonce
+            self.realm = realm
+            var text = bin.from_text(self.username + ":")
+            text.extend(realm)
+            text.extend(bin.from_text(":" + self.password))
+            self.key = md5(text)
+            self.ask(asked.kind, asked.attrs, asked.route, asked.tries + 1, now)
+            return
+        if asked.signed and not ice.check_integrity(data, m, self.key):
+            return
+        let gone = self.asks.remove(i)
+        if not good:
+            self.refused(asked, f"máy chủ TURN từ chối (mã {m.error})", now)
+            return
+        if asked.kind == 0x0009:
+            let r = asked.route
+            self.routes[r].ready = true
+            self.routes[r].renew_at = now + RENEW_MS
+            let held = self.routes[r].held
+            self.routes[r].held = []
+            for d in held:
+                self.push(self.wrap(r, d), now)
+            return
+        if asked.kind == 0x0003:
+            let a = attr(m, 0x0016)
+            self.relayed = ice.read_addr(a, a.len(), m.txid, true)
+            self.mapped = m.mapped
+            if self.relayed == "":
+                self.lose("máy chủ TURN trả lời thiếu địa chỉ")
+                return
+            self.state = State.Ready
+        let life = attr(m, 0x000D)
+        let seconds = ice.be32(life, 0) if life.len() == 4 else 600
+        self.expires_at = now + seconds * 1000
+        self.refresh_at = now + (seconds * 1000 - 60000 if seconds >= 120 else seconds * 500)
+
+    ## @internal
+    fn refused(inout self, asked: Ask, why: str, now: int):
+        if asked.kind == 0x0009:
+            if not self.routes[asked.route].ready:
+                self.routes[asked.route].dead = true
+                self.routes[asked.route].held = []
+            else:
+                self.routes[asked.route].renew_at = now + 30000
+        elif asked.kind == 0x0003 or now >= self.expires_at or why.contains("437"):
+            self.lose(why)
+        else:
+            self.refresh_at = now + 5000
+
+    ## Làm mọi việc đến hạn: gửi lại, gia hạn chỗ chuyển tiếp và các đường, giữ đường ra qua NAT.
+    fn poll(inout self, now: int):
+        var i = 0
+        while i < self.asks.len():
+            if now < self.asks[i].next_at:
+                i += 1
+            elif self.reliable or self.asks[i].sent >= 7:
+                let asked = self.asks.remove(i)
+                self.refused(asked, "máy chủ TURN không trả lời", now)
+            else:
+                self.asks[i].sent += 1
+                self.asks[i].rto = self.asks[i].rto * 2
+                self.asks[i].next_at = now + (8000 if self.asks[i].sent >= 7 else self.asks[i].rto)
+                let packet = self.asks[i].packet
+                self.push(packet, now)
+                i += 1
+        if self.state != State.Ready:
+            return
+        if self.refresh_at >= 0 and now >= self.refresh_at:
+            self.refresh_at = -1
+            self.ask(0x0004, [], -1, 0, now)
+        for r in range(self.routes.len()):
+            if self.routes[r].renew_at >= 0 and now >= self.routes[r].renew_at:
+                self.routes[r].renew_at = -1
+                self.open_route(r, now)
+        if not self.reliable and now >= self.quiet_at:
+            var id: list[u8] = []
+            for _ in range(12):
+                id.push(self.rng.next_int(0, 255).to_u8())
+            self.push(ice.build(0x0011, id, [], [], false, false), now)
+
+    ## Thời điểm cần gọi `poll` tiếp theo, hoặc -1.
+    fn next_timer(self) -> int:
+        var t = -1
+        for a in self.asks:
+            t = ice.soonest(t, a.next_at)
+        if self.state == State.Ready:
+            t = ice.soonest(t, self.refresh_at)
+            for r in self.routes:
+                t = ice.soonest(t, r.renew_at)
+            if not self.reliable:
+                t = ice.soonest(t, self.quiet_at)
+        return t
+
+    ## Trả lại chỗ chuyển tiếp; gửi nốt các gói của `take_out` rồi có thể đóng socket.
+    fn stop(inout self, now: int):
+        if self.state == State.Ready:
+            self.ask(0x0004, [(0x000D, [0, 0, 0, 0])], -1, 0, now)
+        self.lose("đã đóng")
+
+    ## Lấy và xóa các gói cần gửi tới máy chủ.
+    fn take_out(inout self) -> list[list[u8]]:
+        let o = self.out
+        self.out = []
+        return o

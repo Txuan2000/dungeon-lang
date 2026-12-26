@@ -1264,64 +1264,6 @@ __declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int, unsigned l
 
 static void dg_set_owned(dg_str* dst, dg_sb* sb) { dg_drop_str(dst); *dst = dg_sb_finish(sb); }
 
-/* std/fs.dg `read_file_raw`: 0 ok, 1 not found, 2 io error. `path` is borrowed. */
-static int64_t dg_fs_read_file(dg_str path, dg_str* out, dg_str* err) {
-    dg_sb msg = { NULL, 0, 0 };
-    char* cpath = (char*)dg_alloc((size_t)path.len + 1);
-    if (path.len > 0) memcpy(cpath, path.ptr, (size_t)path.len);
-    cpath[path.len] = 0;
-    FILE* f = NULL;
-    if ((int64_t)strlen(cpath) == path.len) {
-#ifdef _WIN32
-        int wn = MultiByteToWideChar(65001, 0, cpath, -1, NULL, 0);
-        if (wn > 0) {
-            wchar_t* w = (wchar_t*)dg_alloc((size_t)wn * sizeof(wchar_t));
-            MultiByteToWideChar(65001, 0, cpath, -1, w, wn);
-            errno = 0;
-            f = _wfopen(w, L"rb");
-            dg_free(w);
-        }
-#else
-        errno = 0;
-        f = fopen(cpath, "rb");
-#endif
-    } else {
-        errno = EINVAL;
-    }
-    if (!f) {
-        int e = errno;
-        dg_free(cpath);
-        if (e == ENOENT) {
-            dg_sb_str(&msg, path);
-            dg_set_owned(err, &msg);
-            return 1;
-        }
-        dg_sb_str(&msg, path);
-        dg_sb_lit(&msg, ": ", 2);
-        const char* es = strerror(e);
-        dg_sb_lit(&msg, es, (int64_t)strlen(es));
-        dg_set_owned(err, &msg);
-        return 2;
-    }
-    dg_free(cpath);
-    dg_sb data = { NULL, 0, 0 };
-    char buf[65536];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) dg_sb_lit(&data, buf, (int64_t)n);
-    bool bad = ferror(f) != 0;
-    fclose(f);
-    if (bad || !dg_utf8_valid(data.mem ? (const unsigned char*)(data.mem + 2) : (const unsigned char*)"", data.len)) {
-        dg_free(data.mem);
-        dg_sb_str(&msg, path);
-        if (bad) dg_sb_lit(&msg, ": lỗi đọc file", (int64_t)strlen(": lỗi đọc file"));
-        else dg_sb_lit(&msg, ": không phải UTF-8 hợp lệ", (int64_t)strlen(": không phải UTF-8 hợp lệ"));
-        dg_set_owned(err, &msg);
-        return 2;
-    }
-    dg_set_owned(out, &data);
-    return 0;
-}
-
 /* ---------------------------------------------------------------- closures, list slice */
 
 typedef void (*dg_code)(void); /* generic code pointer; cast back to the real signature to call */
@@ -3045,6 +2987,8 @@ __declspec(dllimport) int __stdcall QueryPerformanceFrequency(dg_li*);
 __declspec(dllimport) void __stdcall GetSystemTimeAsFileTime(dg_filetime*);
 __declspec(dllimport) void __stdcall Sleep(unsigned long);
 __declspec(dllimport) wchar_t* __stdcall GetCommandLineW(void);
+__declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t*, unsigned long, wchar_t*, wchar_t**);
+__declspec(dllimport) unsigned long __stdcall GetCurrentDirectoryW(unsigned long, wchar_t*);
 #else
 typedef LARGE_INTEGER dg_li;
 typedef FILETIME dg_filetime;
@@ -3095,7 +3039,7 @@ static dg_str dg_str_from_w(const wchar_t* w, int n) { /* UTF-16 -> owned UTF-8 
 #endif
 
 /* NUL-terminated native copy of a path / name; NULL when it holds a NUL (or is not UTF-8 on Windows). */
-static dg_pc* dg_pc_new(dg_str p) {
+static dg_pc* dg_pc_raw(dg_str p) {
     if (p.len > 0 && memchr(p.ptr, 0, (size_t)p.len)) return NULL;
 #ifdef _WIN32
     int n = (p.len > 0 && p.len < 0x7fffffff) ? MultiByteToWideChar(65001, 8 /* MB_ERR_INVALID_CHARS */, p.ptr, (int)p.len, NULL, 0) : 0;
@@ -3110,6 +3054,83 @@ static dg_pc* dg_pc_new(dg_str p) {
     c[p.len] = 0;
     return c;
 #endif
+}
+
+#ifdef _WIN32
+static bool dg_is_verbatim(const wchar_t* w) { return wcsncmp(w, L"\\\\?\\", 4) == 0; }
+static bool dg_has_wildcard(const wchar_t* w) { return wcspbrk(w + (dg_is_verbatim(w) ? 4 : 0), L"*?") != NULL; }
+static wchar_t* dg_verbatim(const wchar_t* w) {
+    unsigned long cap = GetFullPathNameW(w, 0, NULL, NULL);
+    wchar_t* full = (wchar_t*)dg_alloc(((size_t)cap + 8) * sizeof(wchar_t));
+    unsigned long n = cap ? GetFullPathNameW(w, cap, full + 7, NULL) : 0;
+    if (n == 0 || n >= cap) { dg_free(full); return NULL; }
+    wchar_t* p = full + 7;
+    if (!dg_is_verbatim(p) && wcsncmp(p, L"\\\\.\\", 4)) {
+        bool share = p[0] == L'\\' && p[1] == L'\\';
+        p -= share ? 6 : 4;
+        memcpy(p, L"\\\\?\\UNC", (share ? 7 : 4) * sizeof(wchar_t));
+    }
+    memmove(full, p, (wcslen(p) + 1) * sizeof(wchar_t));
+    return full;
+}
+static wchar_t* dg_reachable(wchar_t* w) {
+    bool absolute = (w[0] && w[1] == L':' && DG_IS_SEP(w[2])) || (DG_IS_SEP(w[0]) && DG_IS_SEP(w[1]));
+    if (dg_is_verbatim(w) || wcslen(w) + (absolute ? 0 : GetCurrentDirectoryW(0, NULL)) < 240) return w;
+    wchar_t* full = dg_verbatim(w);
+    if (!full) return w;
+    dg_free(w);
+    return full;
+}
+static dg_pc* dg_pc_new(dg_str p) {
+    dg_pc* w = dg_pc_raw(p);
+    return w ? dg_reachable(w) : NULL;
+}
+#else
+static dg_pc* dg_pc_new(dg_str p) { return dg_pc_raw(p); }
+#endif
+
+static int64_t dg_fs_read_file(dg_str path, dg_str* out, dg_str* err) {
+    dg_sb msg = { NULL, 0, 0 };
+    dg_pc* pc = dg_pc_new(path);
+    FILE* f = NULL;
+    errno = EINVAL;
+#ifdef _WIN32
+    if (pc) f = _wfopen(pc, L"rb");
+#else
+    if (pc) f = fopen(pc, "rb");
+#endif
+    if (!f) {
+        int e = errno;
+        dg_free(pc);
+        if (e == ENOENT) {
+            dg_sb_str(&msg, path);
+            dg_set_owned(err, &msg);
+            return 1;
+        }
+        dg_sb_str(&msg, path);
+        dg_sb_lit(&msg, ": ", 2);
+        const char* es = strerror(e);
+        dg_sb_lit(&msg, es, (int64_t)strlen(es));
+        dg_set_owned(err, &msg);
+        return 2;
+    }
+    dg_free(pc);
+    dg_sb data = { NULL, 0, 0 };
+    char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) dg_sb_lit(&data, buf, (int64_t)n);
+    bool bad = ferror(f) != 0;
+    fclose(f);
+    if (bad || !dg_utf8_valid(data.mem ? (const unsigned char*)(data.mem + 2) : (const unsigned char*)"", data.len)) {
+        dg_free(data.mem);
+        dg_sb_str(&msg, path);
+        if (bad) dg_sb_lit(&msg, ": lỗi đọc file", (int64_t)strlen(": lỗi đọc file"));
+        else dg_sb_lit(&msg, ": không phải UTF-8 hợp lệ", (int64_t)strlen(": không phải UTF-8 hợp lệ"));
+        dg_set_owned(err, &msg);
+        return 2;
+    }
+    dg_set_owned(out, &data);
+    return 0;
 }
 
 static const char* dg_errno_vi(int e) {
@@ -3295,7 +3316,11 @@ static int64_t dg_fs_create_dir_all(dg_str path, dg_str* err) {
     DG_PC_OR_FAIL(pc, path, err);
     size_t n = 0;
     while (pc[n]) n++;
-    for (size_t i = 1; i <= n; i++) {
+    size_t from = 1;
+#ifdef _WIN32
+    if (dg_is_verbatim(pc)) from = 4;
+#endif
+    for (size_t i = from; i <= n; i++) {
         bool sep = i < n && DG_IS_SEP(pc[i]);
         if (!(sep || i == n)) continue;
         if (sep && (DG_IS_SEP(pc[i - 1])
@@ -3354,7 +3379,6 @@ __declspec(dllimport) int __stdcall CloseHandle(void*);
 __declspec(dllimport) int __stdcall GetFileInformationByHandle(void*, void*);
 __declspec(dllimport) int __stdcall RemoveDirectoryW(const wchar_t*);
 __declspec(dllimport) int __stdcall DeleteFileW(const wchar_t*);
-__declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t*, unsigned long, wchar_t*, wchar_t**);
 __declspec(dllimport) unsigned long __stdcall GetFinalPathNameByHandleW(void*, wchar_t*, unsigned long, unsigned long);
 #endif
 typedef struct { uint32_t attributes, times[6], size[2], tag, reserved; wchar_t name[260], short_name[14]; } dg_find;
@@ -3369,7 +3393,7 @@ static int64_t dg_fs_is_link(dg_str path) {
     dg_pc* pc = dg_pc_new(path);
     if (!pc) return 0;
     dg_find f;
-    void* h = wcspbrk(pc, L"*?") ? DG_BAD_HANDLE : FindFirstFileW(pc, (void*)&f);
+    void* h = dg_has_wildcard(pc) ? DG_BAD_HANDLE : FindFirstFileW(pc, (void*)&f);
     dg_free(pc);
     if (h == DG_BAD_HANDLE) return 0;
     FindClose(h);
@@ -3410,22 +3434,16 @@ static int dg_fs_rm_dir(const wchar_t* p) {
 }
 static int64_t dg_fs_remove_all(dg_str path, dg_str* err) {
     DG_PC_OR_FAIL(pc, path, err);
-    unsigned long cap = GetFullPathNameW(pc, 0, NULL, NULL);
-    wchar_t* full = (wchar_t*)dg_alloc(((size_t)cap + 8) * sizeof(wchar_t));
-    unsigned long n = cap ? GetFullPathNameW(pc, cap, full + 7, NULL) : 0;
+    wchar_t* p = dg_verbatim(pc);
     dg_free(pc);
-    int e = n > 0 && n < cap ? 0 : EINVAL;
+    int e = p ? 0 : EINVAL;
     if (!e) {
-        wchar_t* p = full + 7;
-        while (n > 3 && p[n - 1] == L'\\') p[--n] = 0;
-        if (wcsncmp(p, L"\\\\?\\", 4) && wcsncmp(p, L"\\\\.\\", 4)) {
-            if (p[0] == L'\\' && p[1] == L'\\') { p -= 6; memcpy(p, L"\\\\?\\UNC", 7 * sizeof(wchar_t)); }
-            else { p -= 4; memcpy(p, L"\\\\?\\", 4 * sizeof(wchar_t)); }
-        }
+        size_t n = wcslen(p);
+        while (n > 7 && p[n - 1] == L'\\') p[--n] = 0;
         e = dg_fs_rm_dir(p);
         if (e == ENOTDIR) e = DeleteFileW(p) ? 0 : dg_win_errno();
     }
-    dg_free(full);
+    dg_free(p);
     return e ? dg_fs_fail(path, e, err) : 0;
 }
 static int64_t dg_fs_real_path(dg_str path, dg_str* out, dg_str* err) {
@@ -3524,7 +3542,7 @@ static int64_t dg_fs_entries(dg_str path, dg_list_str* out, dg_str* err) {
     dg_list_str l = { NULL, 0, 0 };
 #ifdef _WIN32
     size_t n = wcslen(pc);
-    if (wcspbrk(pc + (wcsncmp(pc, L"\\\\?\\", 4) == 0 ? 4 : 0), L"*?")) { dg_free(pc); return dg_fs_fail(path, ENOENT, err); }
+    if (dg_has_wildcard(pc)) { dg_free(pc); return dg_fs_fail(path, ENOENT, err); }
     wchar_t* pat = (wchar_t*)dg_alloc((n + 3) * sizeof(wchar_t));
     memcpy(pat, pc, n * sizeof(wchar_t));
     if (n > 0 && !DG_IS_SEP(pc[n - 1]) && pc[n - 1] != L':') pat[n++] = L'\\';
@@ -3705,7 +3723,7 @@ static void dg_os_args(dg_list_str* out) {
 }
 /* 1 and the value in `out`, or 0 when the variable is not set. */
 static int64_t dg_os_env(dg_str name, dg_str* out) {
-    dg_pc* pc = dg_pc_new(name);
+    dg_pc* pc = dg_pc_raw(name);
     if (!pc || !pc[0]) { dg_free(pc); return 0; }
     int64_t r = 0;
 #ifdef _WIN32
@@ -3974,6 +3992,7 @@ static wchar_t* dg_proc_find(const wchar_t* c, size_t cn) {
             k += cn;
             if (!ext) { memcpy(f + k, L".exe", 4 * sizeof(wchar_t)); k += 4; }
             f[k] = 0;
+            f = dg_reachable(f);
             if (dg_proc_isfile(f)) return f;
             dg_free(f);
         }
@@ -4098,8 +4117,8 @@ static int64_t dg_proc_prepare(dg_str cmd, dg_str args, dg_str cwd, dg_str env, 
     wchar_t* dir = cwd.len > 0 ? dg_proc_wide(cwd.ptr, cwd.len, &dn) : NULL;
     unsigned long da = dir ? GetFileAttributesW(dir) : 0;
     wchar_t* block = env.len > 0 ? dg_proc_env(env) : NULL;
-    if ((cwd.len > 0 && (!dir || da == INVALID_FILE_ATTRIBUTES || !(da & FILE_ATTRIBUTE_DIRECTORY))) || (env.len > 0 && !block)) {
-        const char* why = env.len > 0 && !block ? "biến môi trường không hợp lệ" : "thư mục làm việc không tồn tại";
+    if ((cwd.len > 0 && (!dir || dn >= 258 || da == INVALID_FILE_ATTRIBUTES || !(da & FILE_ATTRIBUTE_DIRECTORY))) || (env.len > 0 && !block)) {
+        const char* why = env.len > 0 && !block ? "biến môi trường không hợp lệ" : dn >= 258 ? "Windows không cho thư mục làm việc dài quá 258 ký tự" : "thư mục làm việc không tồn tại";
         dg_free(line); dg_free(exe); dg_free(dir); dg_free(block);
         return dg_proc_fail(4, cmd, why, msg);
     }
@@ -4629,8 +4648,7 @@ static bool dg_kid_std(dg_kid* k, int i, int64_t mode, dg_str file, HANDLE* thei
         if (h && h != INVALID_HANDLE_VALUE && DuplicateHandle(me, h, me, theirs, 0, TRUE, DUPLICATE_SAME_ACCESS)) return true;
     }
     if (mode == DG_KID_FILE) {
-        size_t n = 0;
-        wchar_t* path = memchr(file.ptr, 0, (size_t)file.len) ? NULL : dg_proc_wide(file.ptr, file.len, &n);
+        wchar_t* path = dg_pc_new(file);
         if (!path) return false;
         *theirs = CreateFileW(path, FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         dg_free(path);
@@ -5413,7 +5431,17 @@ static int64_t dg_sqlite_fail(dg_str* msg, int rc, char* why) {
     return rc;
 }
 static int64_t dg_sqlite_open(dg_str path, int64_t* id, dg_str* msg) {
-    char* c = dg_sqlite_cstr(path);
+    char* c = NULL;
+#ifdef _WIN32
+    wchar_t* w = path.len > 0 && path.ptr[0] != ':' ? dg_pc_new(path) : NULL;
+    if (w && dg_is_verbatim(w)) {
+        dg_str full = dg_str_from_w(w, (int)wcslen(w));
+        c = dg_sqlite_cstr(full);
+        dg_drop_str(&full);
+    }
+    dg_free(w);
+#endif
+    if (!c) c = dg_sqlite_cstr(path);
     if (!c) { dg_sqlite_say(msg, "đường dẫn chứa byte 0"); return 21; }
     void* db = NULL;
     char* why = NULL;

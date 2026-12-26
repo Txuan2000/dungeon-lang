@@ -36,7 +36,9 @@ Err(sqlite.Error(code=14, text="unable to open database file")) Err(sqlite.Error
 Err(sqlite.Error(code=21, text="cơ sở dữ liệu đã đóng")) Err(sqlite.Error(code=21, text="cơ sở dữ liệu đã đóng")) 0 0
 true [[Int(1)]]
 Ok(true)
+thư mục sâu true
 200 200 200 200
 [[Int(800), Int(4)]]
 đóng khi đang dùng true
+dọn true
 Ok(true)

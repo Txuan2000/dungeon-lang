@@ -54,7 +54,10 @@ fn add(db: sqlite.Db, who: int) -> int:
     return done
 
 fn threads() -> Result[bool, sqlite.Error]:
-    let path = os.temp_dir() + f"/dg-sqlite-{os.pid()}.db"
+    let folder = os.temp_dir() + f"/dg-sqlite-{os.pid()}"
+    let deep = folder + ("/" + "x".repeat(60)).repeat(5)
+    print("thư mục sâu", fs.create_dir_all(deep).is_ok())
+    let path = deep + "/a.db"
     let db = sqlite.open(path)?
     let made = db.script("pragma journal_mode = wal; pragma synchronous = off; create table n(who, i)")?
     let second = sqlite.open(path)?
@@ -76,8 +79,7 @@ fn threads() -> Result[bool, sqlite.Error]:
         let got = t.join()
         print("đóng khi đang dùng", got == 200 or got == -21)
     )
-    for end in ["", "-wal", "-shm"]:
-        let gone = fs.remove(path + end)
+    print("dọn", fs.remove_all(folder).is_ok())
     return Ok(true)
 
 fn main():

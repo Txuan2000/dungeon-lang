@@ -1,0 +1,168 @@
+import std.bin
+import std.ice
+import std.net
+import std.turn
+
+struct Seat:
+    who: str
+    udp: net.Udp
+    peers: Rc[dict[int, str]]
+    lines: list[net.Stream]
+
+struct Relay:
+    port: str
+    line_port: str
+    udp: net.Udp
+    listener: net.Listener
+    seats: Rc[list[Seat]]
+    carried: Rc[int]
+    open: Rc[bool]
+
+fn find(m: ice.Stun, kind: int) -> list[u8]:
+    for (t, v) in m.attrs:
+        if t == kind:
+            return v
+    return []
+
+fn home() -> str:
+    for ip in net.local_ips():
+        if not ip.contains(":"):
+            return ip
+    return "127.0.0.1"
+
+fn port_of(addr: str) -> int:
+    let parts = addr.split(":")
+    return parts[parts.len() - 1].parse_int().unwrap_or(0)
+
+fn known(r: Relay, who: str) -> Option[Seat]:
+    for s in r.seats.get():
+        if s.who == who:
+            return Some(s)
+    return None
+
+async fn back(r: Relay, s: Seat, packet: list[u8]):
+    if s.lines.is_empty():
+        let sent = await r.udp.send_to(s.who, packet)
+    else:
+        let sent = await s.lines[0].write_bytes(packet)
+
+async fn inbound(r: Relay, s: Seat):
+    while r.open.get():
+        match await s.udp.recv_from_timeout(65536, 200):
+            Err(_) => pass
+            Ok(d) =>
+                let peers = s.peers.get()
+                for id in peers.keys():
+                    if peers.get(id) == Some(d.sender):
+                        var packet: list[u8] = []
+                        bin.put_u16_be(packet, id)
+                        bin.put_u16_be(packet, d.data.len())
+                        packet.extend(d.data)
+                        while not s.lines.is_empty() and packet.len() % 4 != 0:
+                            packet.push(0)
+                        r.carried.set(r.carried.get() + 1)
+                        let where = s
+                        let own = r
+                        await back(own, where, packet)
+
+async fn serve(r: Relay, who: str, lines: list[net.Stream], data: list[u8]):
+    if data[0].to_int() >= 64:
+        match known(r, who):
+            None => pass
+            Some(s) =>
+                match s.peers.get().get(ice.be16(data, 0)):
+                    None => pass
+                    Some(peer) =>
+                        let sent = await s.udp.send_to(peer, data.slice(4, 4 + ice.be16(data, 2)))
+        return
+    match ice.decode(data):
+        Err(_) => pass
+        Ok(m) =>
+            let key = turn.md5(bin.from_text("ann:dg:mở cửa"))
+            var all: list[(int, list[u8])] = []
+            var good = true
+            if m.kind == 0x0011:
+                return
+            if find(m, 0x0015).is_empty() or not ice.check_integrity(data, m, key):
+                good = false
+                all = [(0x0009, [0, 0, 4, 1]), (0x0014, bin.from_text("dg")), (0x0015, bin.from_text("n"))]
+            elif m.kind == 0x0003:
+                match net.udp_bind(home() + ":0"):
+                    Err(_) => return
+                    Ok(u) =>
+                        let seat = Seat(who=who, udp=u, peers=rc({}), lines=lines)
+                        r.seats.update(fn(all: inout list[Seat]): all.push(seat))
+                        let own = r
+                        let place = seat
+                        let running = inbound(own, place)
+                        all = [(0x0016, ice.xor_mapped(ice.parse_ip(home()).unwrap_or([]), port_of(u.local_addr()), m.txid)), (0x0020, ice.xor_mapped([192, 0, 2, 77], 9, m.txid)), (0x000D, [0, 0, 2, 88])]
+            elif m.kind == 0x0009:
+                match known(r, who):
+                    None => return
+                    Some(s) =>
+                        let raw = find(m, 0x0012)
+                        let peer = ice.read_addr(raw, raw.len(), m.txid, true)
+                        let id = ice.be16(find(m, 0x000C), 0)
+                        s.peers.update(fn(d: inout dict[int, str]):
+                            d[id] = peer
+                        )
+            let reply = ice.build(m.kind + (0x0100 if good else 0x0110), m.txid, all, key, good, false)
+            if lines.is_empty():
+                let sent = await r.udp.send_to(who, reply)
+            else:
+                let sent = await lines[0].write_bytes(reply)
+
+async fn datagrams(r: Relay):
+    while r.open.get():
+        match await r.udp.recv_from_timeout(65536, 200):
+            Err(_) => pass
+            Ok(d) =>
+                let who = d.sender
+                let data = d.data
+                let own = r
+                await serve(own, who, [], data)
+
+async fn line(r: Relay, s: net.Stream, who: str):
+    var buf: list[u8] = []
+    while r.open.get():
+        match await s.read_bytes_timeout(1000, 200):
+            Err(TimedOut) => pass
+            Err(_) => break
+            Ok(more) =>
+                if more.is_empty():
+                    break
+                buf.extend(more)
+                while true:
+                    let size = turn.frame_size(buf)
+                    if size <= 0 or buf.len() < size:
+                        break
+                    let packet = buf.slice(0, size)
+                    buf = buf.slice(size, buf.len())
+                    let from = who
+                    let own = r
+                    await serve(own, from, [s], packet)
+    s.close()
+
+async fn lines(r: Relay):
+    var n = 0
+    while r.open.get():
+        match await r.listener.accept_timeout(200):
+            Err(_) => pass
+            Ok(s) =>
+                n += 1
+                let own = r
+                let one = s
+                let running = line(own, one, f"tcp{n}")
+
+async fn start() -> Result[Relay, net.Error]:
+    let udp = net.udp_bind(home() + ":0")?
+    let listener = net.listen(home() + ":0")?
+    let r = Relay(port=udp.local_addr(), line_port=listener.local_addr(), udp=udp, listener=listener, seats=rc([]), carried=rc(0), open=rc(true))
+    let a = r
+    let b = r
+    let first = datagrams(a)
+    let second = lines(b)
+    return Ok(r)
+
+fn stop(r: Relay):
+    r.open.set(false)

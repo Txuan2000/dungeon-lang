@@ -386,13 +386,22 @@ sha256 6ba055385b88d494a1a2880baeeec0b72a703b24d01cf4d0217182161dbd0ae0
 == max_line=20 \w+
 6397 hits in 13 files truncated=false
 sha256 30839315a71448308b4ebc173f895dc9d446414f40865ff9ab11bf1c57bd9877
-== unsupported \p{L}
-Err
+== \p{Lu}in ch\p{Ll}o
+1 hits in 1 files
+docs/readme.md:4:Xin chào thế giới, Dungeon là ngôn ngữ mới.
+
 == unsupported [a-z&&[^a]]
 Err
-== unsupported \Afn
-Err
+== \Aalpha
+5 hits in 3 files
+a.txt:1:alpha at root
+docs/crlf.txt:1:alpha line
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+misc/Upper.TXT:2:alpha beta gamma
+misc/Upper.TXT:3:AlPhA
+
 == unsupported \<fn\>
 Err
-== unsupported (?i)a(?-i)b
-Err
+== a(?i)LPHA BETA
+6294 hits in 2 files
+sha256 315998e87363bc8b0abc1034203be9ef61d55f9a7ffcd1f4c9e3d20bf99b3ea1
