@@ -1,0 +1,10 @@
+# expect-panic: vi phạm `invariant` của `sum`: total <= 5
+fn sum(xs: list[int]) -> int:
+    var total = 0
+    for i in range(0, xs.len()):
+        invariant total <= 5
+        total += xs[i]
+    return total
+
+fn main():
+    print(sum([1, 2, 3, 4]))

@@ -96,6 +96,7 @@ impl F {
             c_abi: false,
             c_varargs: false,
             captures: self.captures,
+            read_only: vec![],
         }
     }
 }

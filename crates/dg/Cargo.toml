@@ -16,6 +16,7 @@ dg-cbind = { path = "../dg-cbind" }
 dg-fmt = { path = "../dg-fmt" }
 dg-jsgen = { path = "../dg-jsgen" }
 dg-opt = { path = "../dg-opt" }
+dg-verify = { path = "../dg-verify" }
 lsp-server = "0.7"
 lsp-types = "0.97"
 serde_json = "1"

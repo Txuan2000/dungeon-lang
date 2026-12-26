@@ -1,6 +1,6 @@
 # Dungeon — tham chiếu ngôn ngữ cho AI
 
-Phiên bản đặc tả: khớp compiler 0.1.0. Mục ghi **(đề xuất)** là chưa chốt.
+Phiên bản đặc tả: khớp compiler 0.1.1 và các thay đổi chưa phát hành trong `CHANGELOG.md`. Mục ghi **(đề xuất)** là chưa chốt.
 
 ## 1. Tệp và cấu trúc
 
@@ -17,8 +17,6 @@ fn  let  var  return  struct  enum  trait  impl  for  in  while  break  continue
 if  elif  else  match  when  import  as  unsafe  inout  owned  ref  async  await
 and  or  not  true  false
 ```
-
-`if/elif/else`, `for`, `while`, `and/or/not`, `impl ... for`, `trait`: **(đề xuất)** theo kiểu Python.
 
 ## 3. Biến
 
@@ -137,7 +135,7 @@ impl Area for Shape:
             Empty => 0.0
 ```
 
-Phương thức nằm trong `impl Type:` hoặc `impl Trait for Type:` **(đề xuất)**;
+Phương thức nằm trong `impl Type:` hoặc `impl Trait for Type:`;
 `self` mượn đọc, `inout self` mượn sửa, `owned self` nhận quyền sở hữu.
 
 ## 8. Điều khiển luồng
@@ -238,6 +236,36 @@ fn fast_sum(xs: list[float]) -> float:
 ```
 
 Thuộc tính: `@export_python`, `@safe` (wrapper an toàn quanh FFI), `@unchecked` (tắt kiểm tra tràn trong một hàm), `@no_panic` (lỗi biên dịch nếu compiler không chứng minh được hàm không panic; đọc `cách sửa` trong lỗi rồi thêm `if` trên biến cục bộ, hoặc trả `Option`/`Result`).
+
+### Hợp đồng và `dg verify`
+
+```dg
+fn largest(xs: list[int]) -> int:
+    requires xs.len() > 0
+    ensures xs.all(fn(x): x <= result)
+    var best = xs[0]
+    for i in range(1, xs.len()):
+        invariant xs.slice(0, i).all(fn(x): x <= best)
+        if xs[i] > best:
+            best = xs[i]
+    return best
+```
+
+- `requires`, `ensures` là các dòng đầu tiên của thân hàm; `invariant` là các dòng đầu tiên của thân vòng lặp. Mỗi dòng một biểu thức `bool` chỉ đọc.
+- Trong `ensures`: `result` là giá trị trả về, `old(x)` là giá trị lúc vào hàm (kiểu Copy, ví dụ `old(xs.len())`).
+- Với `for i in range(..)`, `invariant` dùng được `i`; khi hết vòng `i` bằng cận trên. Với `for x in xs`, không dùng được `x`.
+- Hợp đồng luôn được kiểm lúc chạy. Tránh `slice`/`all` trong `invariant` của vòng lặp cần nhanh.
+
+`dg verify file.dg --json` chứng minh cho mọi đầu vào. Exit 0 và `"verified": true` chỉ khi mọi hàm có `status` là `proven`. `status` của hàm:
+- `proven`: mọi nghĩa vụ đã chứng minh, không cần giả định nào.
+- `conditional`: nghĩa vụ của chính hàm đã chứng minh, nhưng còn *giả định* các hàm trong `assumes_no_panic_in` không panic. Không được coi là đã chứng minh. Thêm hợp đồng hoặc `@no_panic` cho hàm được gọi rồi chứng minh nó.
+- `unproven`: còn nghĩa vụ chưa chứng minh. `unsupported`: `dg verify` chưa mô tả được hàm này.
+
+Với hàm `unproven`, đọc các nghĩa vụ có `status` khác `proven`:
+- `refuted`: `counterexample` làm chương trình panic thật (`panic`). Sửa code, hoặc thêm `requires` nếu đầu vào đó không hợp lệ.
+- `unproven` với `replay` là `did_not_panic`: code chưa chắc sai; thêm `invariant` cho vòng lặp hoặc `ensures` cho hàm được gọi.
+- `unknown`: bộ giải chưa kết luận được; tách hàm nhỏ hơn hoặc tăng `--timeout`.
+- Không làm yếu `ensures` hay thêm `requires` vô lý chỉ để qua; `never_returns: true` nghĩa là `requires` có thể mâu thuẫn.
 
 ### Import C
 

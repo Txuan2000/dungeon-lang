@@ -67,6 +67,7 @@ fn func(name: &str, ret: Ty, params: Vec<usize>, locals: Vec<Ty>, body: Vec<Stmt
         c_abi: false,
         c_varargs: false,
         captures: vec![],
+        read_only: vec![],
     }
 }
 

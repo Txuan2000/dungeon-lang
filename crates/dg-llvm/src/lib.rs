@@ -1566,6 +1566,7 @@ impl Fx<'_, '_> {
                 }
                 self.start(&m);
             }
+            Stmt::Contract(..) => unreachable!("dg_ir::contract::flatten runs first"),
             Stmt::Loop(body) => {
                 let (h, x) = (self.label(), self.label());
                 self.br(&h);

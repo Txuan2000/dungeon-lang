@@ -1,0 +1,8 @@
+[package]
+name = "dg-verify"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dg-ir = { path = "../dg-ir" }
+dg-opt = { path = "../dg-opt" }

@@ -23,6 +23,13 @@ pub struct Output {
     pub warnings: Vec<Diag>,
     /// Span of every `unsafe:` block in user code (main file), in source order (S6).
     pub unsafe_blocks: Vec<Span>,
+    pub to_verify: Option<ToVerify>,
+}
+
+pub struct ToVerify {
+    pub program: dg_ir::Program,
+    pub functions: Vec<(dg_ir::FuncId, String)>,
+    pub never_instantiated: Vec<(String, String)>,
 }
 
 pub struct HoverInfo {
@@ -192,6 +199,7 @@ pub enum Mode {
     /// A file with no `main` (a module imported by others, opened on its own in the editor):
     /// checked like a program but a missing `main` is not an error. Never built or run.
     Library,
+    Verify,
 }
 
 /// Like `compile`/`compile_tests`/`compile_python` (by `mode`), with user-module loading.
@@ -506,7 +514,7 @@ fn run_pipeline(
             }
             Some(*f)
         }
-        _ if test_mode || mode == Mode::Python || mode == Mode::Library => None,
+        _ if test_mode || matches!(mode, Mode::Python | Mode::Library | Mode::Verify) => None,
         _ => {
             diags.push(
                 Diag::error(
@@ -699,11 +707,15 @@ fn run_pipeline(
         (true, _) => tests[0].1,
         (false, Some(e)) => ids[&(e, vec![])],
         // `Mode::Library` has no program to run: `entry` is a placeholder
-        (false, None) if mode == Mode::Library => 0,
+        (false, None) if matches!(mode, Mode::Library | Mode::Verify) => 0,
         (false, None) => exports[0].1,
     };
     let spans_of_locs = pb.spans_of_locs.take();
-    let program = dg_ir::Program {
+    let locs: Vec<String> = match mode {
+        Mode::Verify => g.fns.iter().map(|f| pb.loc(f.decl.span)).collect(),
+        _ => vec![],
+    };
+    let mut program = dg_ir::Program {
         c_headers: c_header_list,
         tests,
         exports,
@@ -718,11 +730,14 @@ fn run_pipeline(
             return (Err(finish(diags)), hovers, Extra { refs, members });
         }
     }
+    let to_verify = (mode == Mode::Verify).then(|| what_to_verify(&g, &program, &order, &locs));
+    dg_ir::contract::flatten(&mut program);
     (
         Ok(Output {
             program,
             warnings: finish(diags),
             unsafe_blocks,
+            to_verify,
         }),
         hovers,
         Extra {
@@ -730,6 +745,53 @@ fn run_pipeline(
             members,
         },
     )
+}
+
+fn has_contract(body: &dg_ast::Block) -> bool {
+    use dg_ast::StmtKind::*;
+    body.stmts.iter().any(|s| match &s.kind {
+        Contract(..) => true,
+        If { branches, else_ } => {
+            branches.iter().any(|(_, b)| has_contract(b))
+                || else_.as_ref().is_some_and(has_contract)
+        }
+        While { body, .. } | For { body, .. } | When { body, .. } | Unsafe(body) => {
+            has_contract(body)
+        }
+        Match { arms, .. } => arms.iter().any(|a| has_contract(&a.body)),
+        _ => false,
+    })
+}
+
+fn what_to_verify(
+    g: &resolve::Globals,
+    program: &dg_ir::Program,
+    instances: &[(resolve::FnId, Vec<types::Ty>)],
+    locs: &[String],
+) -> ToVerify {
+    let marked = |f: resolve::FnId| {
+        let body = g.fns[f].decl.body.as_ref();
+        g.fns[f].no_panic || body.is_some_and(has_contract)
+    };
+    let functions = instances.iter().enumerate();
+    let lambdas = program.funcs.iter().enumerate().skip(instances.len());
+    let never = (0..g.fns.len()).filter(|&f| !instances.iter().any(|(i, _)| *i == f));
+    ToVerify {
+        program: program.clone(),
+        functions: functions
+            .filter(|(_, (f, _))| marked(*f))
+            .map(|(i, (f, _))| (i, locs[*f].clone()))
+            .chain(
+                lambdas
+                    .filter(|(_, f)| dg_ir::contract::is_in(&f.body))
+                    .map(|(i, f)| (i, dg_ir::contract::first_location(&f.body))),
+            )
+            .collect(),
+        never_instantiated: never
+            .filter(|&f| marked(f))
+            .map(|f| (g.fns[f].name.clone(), locs[f].clone()))
+            .collect(),
+    }
 }
 
 fn check_no_panic(

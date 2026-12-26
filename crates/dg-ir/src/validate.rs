@@ -537,6 +537,7 @@ impl<'a> Cx<'a> {
                 self.block(then, &format!("{path}.then"));
                 self.block(els, &format!("{path}.els"));
             }
+            Stmt::Contract(..) => return Err("contract clause was not flattened".into()),
             Stmt::Loop(body) => {
                 self.loops += 1;
                 self.block(body, &format!("{path}.loop"));

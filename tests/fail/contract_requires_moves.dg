@@ -1,0 +1,11 @@
+# expect-error-line: 7
+# hint: chỉ được đọc
+fn eat(xs: owned list[int]) -> bool:
+    return xs.len() > 0
+
+fn b(xs: owned list[int]):
+    requires eat(xs)
+    print(xs)
+
+fn main():
+    print(1)

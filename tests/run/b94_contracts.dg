@@ -1,0 +1,115 @@
+struct Box:
+    v: int
+    tag: str
+
+fn at(xs: list[int], i: int) -> int:
+    requires i >= 0 and i < xs.len()
+    ensures result == xs[i]
+    return xs[i]
+
+fn bump(b: inout Box, by: int):
+    requires by >= 0 and by < 1000
+    ensures b.v == old(b.v) + by
+    b.v = b.v + by
+
+fn cut(xs: owned list[int]) -> list[int]:
+    ensures result.len() <= old(xs.len())
+    ensures result.all(fn(x): x > 0)
+    if xs.len() == 0:
+        return xs
+    return xs.filter(fn(x): x > 0)
+
+fn total(xs: list[int]) -> int:
+    var sum = 0
+    var i = 0
+    while i < xs.len():
+        invariant i >= 0 and i <= xs.len()
+        invariant sum >= 0
+        sum += xs[i].abs()
+        i += 1
+    return sum
+
+fn count(n: int) -> int:
+    requires n >= 0
+    ensures result == n
+    var k = 0
+    for i in range(n):
+        invariant k == i
+        if i % 2 == 0:
+            k += 1
+            continue
+        k += 1
+    return k
+
+fn half(x: int) -> Result[int, str]:
+    ensures result.is_ok() or x < 0
+    if x < 0:
+        return Err("âm")
+    return Ok(x / 2)
+
+fn quarter(x: int) -> Result[int, str]:
+    ensures result.is_err() == (x < 0)
+    let h = half(x)?
+    return Ok(h / 2)
+
+trait Shape:
+    fn area(self) -> int
+
+struct Sq:
+    side: int
+
+impl Shape for Sq:
+    fn area(self) -> int:
+        requires self.side >= 0
+        ensures result >= 0
+        return self.side * self.side
+
+fn biggest[T: Ord](xs: list[T]) -> Option[T]:
+    ensures result.is_none() == (xs.len() == 0)
+    if xs.len() == 0:
+        return None
+    var best = xs[0]
+    for x in xs:
+        if x > best:
+            best = x
+    return Some(best)
+
+fn first_ref(xs: list[str]) -> ref str:
+    requires xs.len() > 0
+    ensures result.len() == xs[0].len()
+    return xs[0]
+
+async fn twice(n: int) -> int:
+    requires n < 100
+    ensures result == old(n) * 2
+    return n * 2
+
+fn drain(xs: owned list[int]) -> int:
+    var ys = xs
+    var n = 0
+    while ys.len() > 0:
+        invariant n >= 0
+        ys.pop()
+        n += 1
+    return n
+
+fn wrap(i: u64, xs: list[int]) -> int:
+    requires i < xs.len().to_u64()
+    if i < xs.len().to_u64():
+        return 1
+    return 0
+
+async fn main():
+    let xs = [3, -4, 5]
+    print(at(xs, 1), total(xs), count(7))
+    var b = Box(v=1, tag="a")
+    bump(b, 4)
+    print(b.v, cut([1, -2, 3]), cut([]))
+    print(quarter(9), quarter(-1))
+    print(Sq(side=3).area())
+    print(biggest([3, 9, 2]))
+    let words = ["ab", "c"]
+    print(first_ref(words))
+    print(await twice(4))
+    print(drain([1, 2, 3]))
+    print(wrap(1, [1, 2]))

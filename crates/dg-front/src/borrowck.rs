@@ -246,7 +246,7 @@ fn each_part<'a>(s: &'a Stmt, f: &mut dyn FnMut(Part<'a>)) {
             exprs.extend([target, value]);
         }
         StmtKind::Return(value) => exprs.extend(value),
-        StmtKind::Expr(e) => exprs.push(e),
+        StmtKind::Expr(e) | StmtKind::Contract(_, e) => exprs.push(e),
         StmtKind::If { branches, else_ } => {
             for (cond, body) in branches {
                 exprs.push(cond);

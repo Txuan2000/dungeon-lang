@@ -1,0 +1,12 @@
+# expect-error-line: 8
+# hint: chỉ được đọc
+fn push(xs: inout list[int]) -> bool:
+    xs.push(1)
+    return true
+
+fn a(xs: inout list[int]):
+    requires push(xs)
+    xs.push(2)
+
+fn main():
+    print(1)

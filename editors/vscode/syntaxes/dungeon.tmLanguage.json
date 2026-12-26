@@ -51,6 +51,9 @@
             "include": "#import-c"
         },
         {
+            "include": "#contract-keyword"
+        },
+        {
             "include": "#keyword"
         },
         {
@@ -238,6 +241,10 @@
         "builtin-type": {
             "name": "support.type.dungeon",
             "match": "\\b(?:int|i8|i16|i32|i64|u8|u16|u32|u64|float|f32|bool|char|str|list|dict|Option|Result|Rc|Arc|ptr)\\b"
+        },
+        "contract-keyword": {
+            "name": "keyword.control.dungeon",
+            "match": "^\\s*(?:requires|ensures|invariant)\\b(?=\\s+[^\\s=+\\-*/%.,:)\\]])"
         },
         "const-keyword": {
             "name": "storage.modifier.dungeon",

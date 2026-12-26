@@ -80,6 +80,111 @@ const ZIG_DISTS: &[ZigDist] = &[
     },
 ];
 
+pub const SOLVER_VERSION: &str = "0.11.1";
+const SOLVER_MEMORY_MB: u32 = 2048;
+
+struct SolverDist {
+    host: &'static str,
+    asset: &'static str,
+    sha256: &'static str,
+    exe_sha256: &'static str,
+}
+
+const SOLVER_DISTS: &[SolverDist] = &[
+    SolverDist {
+        host: "x86_64-windows",
+        asset: "Win64-x86_64",
+        sha256: "09f3ba3303907e3e2d9745de93f0f1539daf5dc4fb9d58acbf66698de000578e",
+        exe_sha256: "50049456d9ca1350c69b3f52c55c04c220d0e3b4dfa4b5197693e76ed0b1690d",
+    },
+    SolverDist {
+        host: "x86_64-linux",
+        asset: "Linux-x86_64",
+        sha256: "d826fd0ea337f30f988657b44ce3e4867fc81f093f54c8b92178093fad3b4cbb",
+        exe_sha256: "050b8eaa325a867150b0f0a357aa8c18f38e6dc379862bcc9c05e1aa53cc7e33",
+    },
+    SolverDist {
+        host: "aarch64-linux",
+        asset: "Linux-arm64",
+        sha256: "e44163ff95be98cbaf787990db9a38a7076e2b84dbdafda9007c366e6e031ddd",
+        exe_sha256: "df678cff514ff8019211575a04834e72780c1ae52e09391a28194f65af1cf9ae",
+    },
+    SolverDist {
+        host: "aarch64-macos",
+        asset: "macOS-arm64",
+        sha256: "3fd4d94b30c1bfd0b61a735519b1d4a10af9991c2270424f19d7240085eaf4de",
+        exe_sha256: "5248dbff1b6fbd7a9742324f16ee1d38f5ed54632bc144596595bbb22d78bda3",
+    },
+];
+
+pub fn ensure_solver() -> Result<PathBuf, String> {
+    let dist = SOLVER_DISTS
+        .iter()
+        .find(|d| d.host == host_key())
+        .ok_or_else(|| format!("`dg verify` chưa có bộ giải cho máy `{}`", host_key()))?;
+    let url = format!(
+        "https://github.com/bitwuzla/bitwuzla/releases/download/{SOLVER_VERSION}/Bitwuzla-{}-static.zip",
+        dist.asset
+    );
+    let root = dg_home()?.join("toolchain").join("bitwuzla");
+    let (dir, _) = fetch_archive(&root, &url, Some(dist.sha256), true, None)?;
+    let exe = dir.join("bin").join(match cfg!(windows) {
+        true => "bitwuzla.exe",
+        false => "bitwuzla",
+    });
+    let actual = file_sha256(&exe)?;
+    if actual != dist.exe_sha256 {
+        return Err(format!(
+            "bộ giải {} đã bị thay đổi hoặc hỏng (SHA-256 không khớp bản chính thức), dừng lại\n  mong đợi: {}\n  nhận được: {actual}\n  cài lại: xóa thư mục {} rồi chạy lại `dg verify`",
+            exe.display(),
+            dist.exe_sha256,
+            dir.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("không cho phép chạy được {}: {e}", exe.display()))?;
+    }
+    Ok(exe)
+}
+
+pub fn solve(exe: &Path, script: &str, timeout_ms: u64) -> Result<String, String> {
+    let broken = |e: std::io::Error| format!("không chạy được bộ giải {}: {e}", exe.display());
+    let mut child = spawn_built(
+        Command::new(exe)
+            .env_clear()
+            .args(["-t", &timeout_ms.to_string()])
+            .args(["-M", &SOLVER_MEMORY_MB.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(broken)?;
+    let sent = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(script.as_bytes()),
+        None => Ok(()),
+    };
+    let out = child.wait_with_output().map_err(broken)?;
+    let answer = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if ["sat", "unsat", "unknown"]
+        .iter()
+        .any(|a| answer.starts_with(a))
+    {
+        return Ok(answer);
+    }
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if said.contains("[error]") {
+        return Err(format!("lỗi nội bộ của dg verify: bộ giải báo {said}"));
+    }
+    sent.or_else(|e| match out.status.success() {
+        true => Err(broken(e)),
+        false => Ok(()),
+    })?;
+    Ok("unknown".into())
+}
+
 const MARKER: &str = ".dg-sha256";
 const ZIG_CHECKED: &str = ".dg-exe-ok";
 

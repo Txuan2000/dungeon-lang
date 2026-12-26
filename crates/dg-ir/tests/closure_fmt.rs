@@ -36,6 +36,7 @@ fn func(
         c_abi: false,
         c_varargs: false,
         captures: caps,
+        read_only: vec![],
     }
 }
 fn prog(funcs: Vec<Func>) -> Program {

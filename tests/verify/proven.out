@@ -1,0 +1,10 @@
+ĐÃ CHỨNG MINH   first (proven.dg:1:1): 1 điều kiện
+ĐÃ CHỨNG MINH   clamp (proven.dg:5:1): 6 điều kiện
+ĐÃ CHỨNG MINH   sum_to (proven.dg:15:1): 22 điều kiện
+ĐÃ CHỨNG MINH   search (proven.dg:24:1): 15 điều kiện
+ĐÃ CHỨNG MINH   all_pos (proven.dg:40:1): 11 điều kiện
+ĐÃ CHỨNG MINH   fill (proven.dg:51:1): 11 điều kiện
+ĐÃ CHỨNG MINH   largest (proven.dg:60:1): 16 điều kiện
+ĐÃ CHỨNG MINH   opt (proven.dg:72:1): 4 điều kiện
+ĐÃ CHỨNG MINH   name (proven.dg:78:1): 1 điều kiện
+kết quả: 9/9 hàm được chứng minh

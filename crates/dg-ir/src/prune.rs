@@ -47,7 +47,7 @@ pub fn each_function(body: &mut [Stmt], visit: &mut dyn FnMut(&mut FuncId)) {
                 each_function(then, visit);
                 each_function(els, visit);
             }
-            Stmt::Loop(body) => each_function(body, visit),
+            Stmt::Loop(body) | Stmt::Contract(_, body) => each_function(body, visit),
             Stmt::Switch { cases, default, .. } => {
                 for (_, body) in cases {
                     each_function(body, visit);

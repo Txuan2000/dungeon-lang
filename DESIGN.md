@@ -2014,3 +2014,46 @@ giống hệt khi không ghi, nên bộ chứng minh sai thì hậu quả là m�
   được kiểm ở từng bản có nơi gọi; chưa có nơi gọi thì compiler cảnh báo là chưa kiểm.
 - **Kiểm chứng:** 76.500 hàm `i8`/`u8` sinh ngẫu nhiên, khoảng 9.400 hàm được chấp nhận, mỗi hàm chạy với mọi cặp đầu vào 8 bit trên bốn danh sách, không hàm nào panic. Làm sai cố ý
   ba chỗ trong bộ chứng minh thì cả ba bị phát hiện. `crates/dg-front/tests/no_panic.rs` giữ điều kiện: `main` của mọi chương trình trong `tests/panic` phải bị từ chối.
+
+## Hợp đồng `requires`/`ensures`/`invariant` và `dg verify` (26/12/2026)
+
+```dg
+fn at(xs: list[int], i: int) -> int:
+    requires i >= 0 and i < xs.len()
+    ensures result == xs[i]
+    return xs[i]
+```
+
+**Ngoài `unsafe:` có thể gây UB không? Không.** Hợp đồng chỉ thêm phép kiểm lúc chạy, và chúng luôn được chạy ở debug lẫn release, mọi backend. Kết quả của
+`dg verify` **không** được dùng để bỏ phép kiểm nào, kể cả khi đã chứng minh: bộ chứng minh hay bộ giải sai thì hậu quả là một panic, không phải lỗi bộ nhớ.
+Không thêm `unsafe`, không đổi runtime C.
+
+**Ngữ nghĩa**
+- `requires`, `ensures` đứng ở đầu thân hàm; `invariant` đứng ở đầu thân vòng lặp. Ba từ này chỉ là từ khóa ở đúng chỗ đó, nơi khác vẫn đặt tên biến được.
+- `requires` kiểm lúc vào hàm; `ensures` kiểm ở mọi `return`, kể cả `?`; `invariant` kiểm đầu mỗi vòng và lúc rời vòng do điều kiện sai. Vi phạm thì panic, in đúng dòng của điều kiện.
+- Trong `ensures`: `result` là giá trị trả về, `old(x)` là giá trị của `x` lúc vào hàm (chỉ kiểu Copy, nên không có bản sao ngầm). Tham số `owned` chỉ đọc được qua `old`.
+- Điều kiện là một biểu thức `bool` chỉ đọc: không move, không truyền `inout`, không `?`, không `await`.
+- **Chi phí:** một điều kiện tốn đúng bằng biểu thức của nó. `xs.slice(0, i).all(..)` trong `invariant` chép list ở mỗi vòng, tức O(n²).
+
+**Cách làm:** front end hạ mỗi điều kiện thành `Stmt::Contract(loại, lệnh kiểm)`. `dg_ir::contract::flatten` gỡ lớp bọc trước khi tới backend, nên không backend nào phải biết hợp đồng.
+`dg_opt::expose` là phép biến đổi riêng cho chứng minh: trong hàm thì `requires` được giả định; ở nơi gọi thì `requires` phải chứng minh và `ensures` được giả định; vòng lặp thì
+`invariant` phải đúng lúc vào và sau mỗi vòng. `@no_panic` dùng nó, nên `requires i < xs.len()` làm `xs[i]` được chấp nhận.
+
+**`dg verify`** (`crates/dg-verify`)
+- Kiểm mọi hàm có `requires`, `ensures`, `invariant` hoặc `@no_panic`. Mỗi thao tác có thể panic và mỗi điều kiện thành một câu hỏi SMT-LIB cho Bitwuzla 0.11.1.
+- Bitwuzla được tải khi chạy lần đầu, ghim SHA-256 của gói và của file chạy như zig, chạy ở tiến trình riêng với môi trường rỗng, giới hạn 10 giây (`--timeout`) và 2 GB. Chưa có bản cho macOS x86_64
+  và Windows ARM64: lệnh báo rõ là không chạy được.
+- Số nguyên và số thực được mô tả chính xác từng bit. List là độ dài cộng một mảng; `str` chỉ biết độ dài và bằng nhau. `all`, `any`, `contains` trên list thành lượng từ, được thế vào các chỉ số đang dùng.
+- Vòng lặp: chỉ biết điều `invariant` nói, cộng hai điều tự suy ra được cho biến đếm (chỉ tăng hoặc chỉ giảm; không vượt cận của `range`). Hàm được gọi: biết điều `ensures` nói; hàm nhỏ không có
+  vòng lặp và không có hợp đồng thì được thay bằng thân của nó.
+- **Phản ví dụ được chạy thật:** đầu vào mà bộ giải tìm ra được gọi trong một chương trình riêng, giới hạn 5 giây và 1 GB. Panic thì báo là lỗi thật; không panic thì báo là còn thiếu `invariant` hoặc
+  `ensures`. Chỉ chạy khi hàm không chạm file, mạng, tiến trình, thread hay mã C.
+- `--json` cho công cụ và agent: từng nghĩa vụ với `status` (`proven`, `refuted`, `unproven`, `unknown`), vị trí, phản ví dụ, kết quả chạy thử. Exit 0 và `"verified": true` chỉ khi mọi hàm là `proven`.
+- **Trạng thái của hàm:** `proven` (không cần giả định nào), `conditional` (nghĩa vụ của chính hàm đã chứng minh nhưng còn giả định hàm được gọi không panic), `unproven`, `unsupported`. Có hợp đồng
+  không có nghĩa là không panic: mọi lời gọi không được thay thân đều là giả định, và chỉ được gỡ khi hàm được gọi là `proven` trong cùng lần chạy. Phép gỡ lặp tới điểm dừng, nên giả định truyền
+  ngược qua cả chuỗi gọi. Hàm gọi đệ quy lẫn nhau được chứng minh cùng nhau (đúng theo độ sâu lời gọi); một hàm trong vòng hỏng thì cả vòng mất `proven`.
+- **Không bảo đảm:** hàm có kết thúc hay không, hết bộ nhớ, hết ngăn xếp. Hàm chỉ `conditional` thì chưa được chứng minh là không panic; báo cáo liệt kê tên từng hàm được giả định.
+- **Chưa kiểm được:** `async fn`, con trỏ C, nội dung `dict`, nội dung `str`, list lồng list (phần bên trong), hàm generic chưa có nơi gọi. Báo cáo nói rõ từng hàm.
+- **`requires` mâu thuẫn** làm mọi thứ thành đúng; `dg verify` hỏi thêm một câu cho mỗi hàm và báo khi không đầu vào nào chạy tới cuối hàm.
+- **Kiểm chứng:** `scripts/fuzz_verify.py` so với Python: mọi phép tính và mọi cặp chuyển kiểu số ở giá trị biên, thao tác ngẫu nhiên trên list và struct, hàm ngẫu nhiên có vòng lặp, và hàm ngẫu nhiên gọi
+  hàm khác (có hoặc không có hợp đồng, có vòng lặp, thân lớn): bản được chứng minh thì chạy với mọi cặp `i8`. Cài lỗi cố ý vào bộ mã hóa thì bộ này phát hiện. CI chạy nó ở mỗi PR.

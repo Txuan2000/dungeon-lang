@@ -17,6 +17,7 @@ pub fn panics_in(p: &Program, roots: &[FuncId]) -> Vec<Vec<MayPanic>> {
         return vec![];
     }
     let mut p = p.clone();
+    expose(&mut p);
     keep_bodies_reached_from(&mut p, roots);
     optimize(&mut p);
     let never: Vec<bool> = p.funcs.iter().map(|f| f.ret == Ty::Never).collect();
@@ -56,7 +57,8 @@ impl Calls<'_> {
             }
         }
         let report = inspect(
-            &self.program.funcs[f],
+            f,
+            &self.program.funcs,
             &self.program.types,
             self.never,
             &self.returns_of,

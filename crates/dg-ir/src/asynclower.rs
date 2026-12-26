@@ -79,6 +79,7 @@ fn push_loop_entry(p: &mut Program, target: FuncId, name: String) -> FuncId {
         c_abi: false,
         c_varargs: false,
         captures: vec![],
+        read_only: vec![],
     });
     p.funcs.len() - 1
 }
@@ -340,6 +341,7 @@ impl<'a> Lw<'a> {
                 els: blk(self, els, in_loop),
             }),
             Stmt::Loop(b) => out.push(Stmt::Loop(blk(self, b, in_loop + 1))),
+            Stmt::Contract(..) => unreachable!("dg_ir::contract::flatten runs first"),
             Stmt::Break | Stmt::Continue if in_loop == 0 => {
                 let &(brk, cont) = self.loops.last().expect("break outside a loop");
                 let k = if matches!(s, Stmt::Break) { brk } else { cont };
@@ -638,6 +640,7 @@ fn lower_one(p: &mut Program, fid: FuncId) {
         c_abi: false,
         c_varargs: false,
         captures: vec![],
+        read_only: vec![],
     };
     let orig = std::mem::replace(&mut p.funcs[fid], empty);
     let out_ty = async_out(&orig).expect("async function");
@@ -739,6 +742,7 @@ fn lower_one(p: &mut Program, fid: FuncId) {
         c_abi: false,
         c_varargs: false,
         captures: order.iter().map(|&j| env[j]).collect(),
+        read_only: vec![],
     };
     let tup = find_or_add(
         &mut p.types,
@@ -831,5 +835,6 @@ fn lower_one(p: &mut Program, fid: FuncId) {
         c_abi: false,
         c_varargs: false,
         captures: vec![],
+        read_only: vec![],
     };
 }

@@ -1,0 +1,7 @@
+# expect-panic: vi phạm `requires` của `at`: i >= 0 and i < xs.len()
+fn at(xs: list[int], i: int) -> int:
+    requires i >= 0 and i < xs.len()
+    return xs[i]
+
+fn main():
+    print(at([1, 2], 2))

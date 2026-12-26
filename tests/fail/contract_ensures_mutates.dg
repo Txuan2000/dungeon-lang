@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: chỉ được đọc
+fn a(xs: inout list[int]) -> int:
+    ensures xs.pop().is_none()
+    return 1
+
+fn main():
+    print(1)

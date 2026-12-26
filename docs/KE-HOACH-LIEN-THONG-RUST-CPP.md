@@ -1,6 +1,6 @@
 # Kế hoạch liên thông Rust / C++ (F13, S9)
 
-Soạn 16/12/2026. Mục 1 (C++) đã có (25/12/2026, `tests/ffi/05_cpp`); các mục khác chưa có code. Yêu cầu trong đặc tả: F13 "Gọi thư viện Rust (cbindgen), Python, C++ tập con", S7 (hàm
+Soạn 16/12/2026. **Trạng thái (25/12/2026):** cả ba phần đã có: C++ qua `[c-deps]` (`tests/ffi/05_cpp`), `import rust` (`crates/dg/tests/rust_deps.rs`), `import py` (`crates/dg/tests/python_call.rs`). Phần dưới là kế hoạch lúc soạn. Yêu cầu trong đặc tả: F13 "Gọi thư viện Rust (cbindgen), Python, C++ tập con", S7 (hàm
 nhập từ ngoài mặc định `unsafe`), §10 (mọi thứ quy về C ABI). F13 bị dời từ giai đoạn 6 (xem `TIEN-DO.md`). Python
 (Dungeon xuất module) đã xong; phần còn lại ở đây là **Dungeon gọi Rust**, **Dungeon gọi C++**, **Dungeon gọi Python**.
 

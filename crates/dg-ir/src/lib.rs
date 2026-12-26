@@ -198,6 +198,7 @@ pub struct Func {
     /// A function with captures is only ever called through `Rvalue::CallFn` on a closure made
     /// by `Rvalue::Closure`; one with no captures may also be the target of `Closure`.
     pub captures: Vec<LocalId>,
+    pub read_only: Vec<LocalId>,
 }
 
 #[derive(Clone, Debug)]
@@ -515,8 +516,18 @@ pub enum Stmt {
         cases: Vec<(u32, Vec<Stmt>)>,
         default: Vec<Stmt>,
     },
+    Contract(Clause, Vec<Stmt>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clause {
+    Requires,
+    Old,
+    Ensures(Option<LocalId>),
+    Invariant,
 }
 
 pub mod asynclower;
+pub mod contract;
 pub mod prune;
 pub mod validate;

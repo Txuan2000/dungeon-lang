@@ -44,6 +44,7 @@ fn func(name: &str, params: Vec<usize>, ret: Ty, ls: &[Ty], body: Vec<Stmt>) -> 
         c_abi: false,
         c_varargs: false,
         captures: vec![],
+        read_only: vec![],
     }
 }
 
@@ -1511,6 +1512,7 @@ fn exports_signature_checked() {
             c_abi: false,
             c_varargs: false,
             captures: vec![],
+            read_only: vec![],
         }
     };
     let prog = |func: Func, names: &[&str]| Program {

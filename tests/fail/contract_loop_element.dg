@@ -1,0 +1,9 @@
+# expect-error-line: 5
+# hint: x
+fn h(xs: list[int]):
+    for x in xs:
+        invariant x > 0
+        print(x)
+
+fn main():
+    print(1)

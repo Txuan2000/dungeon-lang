@@ -1,0 +1,30 @@
+CHƯA ĐẠT        at (refuted.dg:1:1)
+  refuted.dg:3:5: chỉ số có thể ngoài phạm vi
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        mid_bad (refuted.dg:5:1)
+  refuted.dg:7:13: phép `+` có thể tràn số
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        wrong (refuted.dg:9:1)
+  refuted.dg:11:5: có thể vi phạm `ensures` của `wrong`: result > x
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        largest_wrong (refuted.dg:14:1)
+  refuted.dg:16:5: có thể vi phạm `ensures` của `largest_wrong`: xs.all(fn(x): x <= result)
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        deposit (refuted.dg:28:1)
+  refuted.dg:32:35: phép `+` có thể tràn số
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        div (refuted.dg:38:1)
+  refuted.dg:40:5: có thể vi phạm `ensures` của `div`: result >= 0.0
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        contradiction (refuted.dg:43:1)
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        drain (refuted.dg:52:1)
+  refuted.dg:58:9: phép `+` có thể tràn số
+    chạy thử: không panic; có lẽ thiếu `invariant` ở vòng lặp hoặc `ensures` ở hàm được gọi
+CHƯA KIỂM ĐƯỢC  later (refuted.dg:61:7): hàm `async`
+CHƯA ĐẠT        main.lambda0 (refuted.dg:71:13)
+  refuted.dg:70:13: có thể vi phạm `invariant` của `main.lambda0`: i <= 5 (sau một lần lặp)
+    chạy thử: LỖI THẬT
+CHƯA KIỂM ĐƯỢC  main.lambda1 (refuted.dg:77:13): lambda dùng biến bên ngoài
+CHƯA KIỂM ĐƯỢC  pick (refuted.dg:48:1): hàm generic chưa có nơi nào gọi
+kết quả: 0/12 hàm được chứng minh

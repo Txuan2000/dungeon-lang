@@ -310,9 +310,10 @@ pub fn unsafe_spans(b: &Block, out: &mut Vec<Span>) {
                 out.push(s.span);
                 unsafe_spans(u, out);
             }
-            StmtKind::Let { value: e, .. } | StmtKind::Expr(e) | StmtKind::Return(Some(e)) => {
-                expr(e, out)
-            }
+            StmtKind::Let { value: e, .. }
+            | StmtKind::Expr(e)
+            | StmtKind::Return(Some(e))
+            | StmtKind::Contract(_, e) => expr(e, out),
             StmtKind::Assign { target, value, .. } => {
                 expr(target, out);
                 expr(value, out);

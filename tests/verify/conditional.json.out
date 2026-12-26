@@ -1,0 +1,22 @@
+{
+  "functions": [
+    {
+      "assumes_no_panic_in": [
+        "sum"
+      ],
+      "location": "conditional.json.dg:7:1",
+      "name": "total",
+      "never_returns": false,
+      "obligations": [
+        {
+          "location": "conditional.json.dg:8:5",
+          "message": "có thể vi phạm `ensures` của `total`: result == result",
+          "status": "proven"
+        }
+      ],
+      "status": "conditional",
+      "unsupported": null
+    }
+  ],
+  "verified": false
+}

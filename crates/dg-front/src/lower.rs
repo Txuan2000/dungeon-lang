@@ -8,13 +8,14 @@
 //! Frames are blocks (owned locals) and per-statement temp frames; leaving a frame normally
 //! drops its owned locals in reverse order, early exits drop every frame being left. A moved
 //! value is zeroed, and Drop of a zero value is a no-op, so drops never need move tracking.
+use crate::borrowck::children;
 use crate::check::*;
 use crate::compare::{is_primitive, Cmp};
 use crate::resolve::*;
 use crate::types::Ty;
 use dg_ast::{
-    AssignOp, BinOp, Block, Expr, ExprKind, FPart, Lit, ParamMode, Pat, PatKind, Stmt, StmtKind,
-    UnOp,
+    AssignOp, BinOp, Block, ContractKind, Expr, ExprKind, FPart, Lit, NodeId, ParamMode, Pat,
+    PatKind, Stmt, StmtKind, UnOp,
 };
 use dg_ir as ir;
 use dg_ir::{Const, FmtPart, LocalId, Operand, Place, Rvalue, Stmt as S};
@@ -53,7 +54,7 @@ impl<'g> ProgB<'g> {
         self.g
     }
     /// `file:line:col` of a span start, as the file name was given to the compiler.
-    fn loc(&self, span: dg_ast::Span) -> String {
+    pub fn loc(&self, span: dg_ast::Span) -> String {
         let (line, col) = self.sm.line_col(span.file, span.lo);
         format!("{}:{line}:{col}", self.sm.loc_name(span.file))
     }
@@ -242,6 +243,8 @@ struct Lx<'a, 'g> {
     /// (`SetLoc`) in the current straight-line run of statements
     cur: Option<dg_ast::Span>,
     last_loc: Option<String>,
+    ensures: Vec<&'g Stmt>,
+    olds: HashMap<NodeId, LocalId>,
 }
 
 pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String) -> ir::Func {
@@ -265,6 +268,7 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
     lx.ret_ref = ret_ref;
     let _ = targs;
     let mut params = vec![];
+    let mut read_only = vec![];
     let mut owned = vec![];
     for (k, p) in fd.params.iter().enumerate() {
         let ty = &t.vars[k].ty;
@@ -281,6 +285,9 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
         };
         let l = lx.new_local(&p.name, lt);
         lx.vars[k] = Some((l, ps == Pass::Ref));
+        if ps == Pass::Ref && p.mode == ParamMode::Borrow {
+            read_only.push(l);
+        }
         params.push(l);
         if ps == Pass::Owned && !g.is_copy(ty) {
             owned.push(l);
@@ -288,7 +295,11 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
     }
     if let Some(body) = &fd.decl.body {
         lx.frames.push(Frame { owned, block: true });
+        lx.enter_contract(body);
         lx.block(body);
+        if t.ret == Ty::Unit {
+            lx.check_ensures(None);
+        }
         lx.pop_frame();
     }
     let mut body = lx.bufs.pop().unwrap();
@@ -307,6 +318,7 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
         c_abi: fd.c_abi,
         c_varargs: fd.c_varargs,
         captures: vec![],
+        read_only,
     }
 }
 
@@ -370,6 +382,7 @@ fn lower_lambda(
         c_abi: false,
         c_varargs: false,
         captures,
+        read_only: vec![],
     }
 }
 
@@ -449,6 +462,7 @@ fn lower_async_lambda(
         c_abi: false,
         c_varargs: false,
         captures: vec![],
+        read_only: vec![],
     });
 
     let mut lx = Lx::new(pb, t, ret.clone(), info.ret.clone(), name.clone(), false);
@@ -490,6 +504,7 @@ fn lower_async_lambda(
         c_abi: false,
         c_varargs: false,
         captures: own,
+        read_only: vec![],
     }
 }
 
@@ -558,6 +573,7 @@ fn lower_fn_value(
         c_abi: false,
         c_varargs: false,
         captures: vec![],
+        read_only: vec![],
     }
 }
 
@@ -642,6 +658,14 @@ fn simple(s: &S) -> bool {
     }
 }
 
+fn is_contract(s: &Stmt) -> bool {
+    matches!(s.kind, StmtKind::Contract(..))
+}
+
+fn has_contract(body: &Block) -> bool {
+    body.stmts.first().is_some_and(is_contract)
+}
+
 fn panic_stmt(msg: &str) -> S {
     S::Eval(Rvalue::Builtin(
         ir::Builtin::Panic,
@@ -695,6 +719,8 @@ impl<'a, 'g> Lx<'a, 'g> {
             unchecked,
             cur: None,
             last_loc: None,
+            ensures: vec![],
+            olds: HashMap::new(),
         }
     }
 
@@ -1009,6 +1035,85 @@ impl<'a, 'g> Lx<'a, 'g> {
         cp(local(n))
     }
 
+    fn enter_contract(&mut self, body: &'g Block) {
+        for s in body.stmts.iter().take_while(|s| is_contract(s)) {
+            if matches!(s.kind, StmtKind::Contract(ContractKind::Requires, _)) {
+                self.clause(ir::Clause::Requires, s);
+            } else {
+                self.ensures.push(s);
+            }
+        }
+        let mut olds = vec![];
+        for s in &self.ensures {
+            if let StmtKind::Contract(_, cond) = &s.kind {
+                self.find_olds(cond, &mut olds);
+            }
+        }
+        for e in olds {
+            let ExprKind::Call { args, .. } = &e.kind else {
+                unreachable!()
+            };
+            let ty = self.ty(e);
+            let l = self.tmp(&ty);
+            let keep = self.sub(|s| {
+                s.push_frame(false);
+                let v = s.expr(&args[0].value);
+                let op = s.read(v, &ty);
+                s.emit(S::Assign(local(l), Rvalue::Use(op)));
+                s.pop_frame();
+            });
+            self.emit(S::Contract(ir::Clause::Old, keep));
+            self.olds.insert(e.id, l);
+        }
+    }
+
+    fn find_olds(&self, e: &'g Expr, out: &mut Vec<&'g Expr>) {
+        if matches!(self.t.res.get(&e.id), Some(Res::Call(CallRes::Old))) {
+            out.push(e);
+            return;
+        }
+        for c in children(e) {
+            self.find_olds(c, out);
+        }
+    }
+
+    fn check_ensures(&mut self, ret: Option<LocalId>) {
+        if let (Some(v), Some(l)) = (self.t.result, ret) {
+            self.vars[v] = Some((l, self.ret_ref));
+        }
+        for s in self.ensures.clone() {
+            self.clause(ir::Clause::Ensures(ret), s);
+        }
+    }
+
+    fn check_invariants(&mut self, body: &Block) {
+        for s in body.stmts.iter().take_while(|s| is_contract(s)) {
+            self.clause(ir::Clause::Invariant, s);
+        }
+    }
+
+    fn clause(&mut self, clause: ir::Clause, s: &Stmt) {
+        let StmtKind::Contract(kind, cond) = &s.kind else {
+            unreachable!()
+        };
+        let src = &self.pb.sm.get(s.span.file).src;
+        let words = src[s.span.lo as usize..s.span.hi as usize].split_whitespace();
+        let text = words.skip(1).collect::<Vec<_>>().join(" ");
+        let msg = format!("vi phạm `{}` của `{}`: {text}", kind.word(), self.name);
+        let prev = self.cur.replace(s.span);
+        let checks = self.sub(|s| {
+            let ok = s.cond(cond);
+            let els = s.sub(|s| s.emit(panic_stmt(&msg)));
+            s.emit(S::If {
+                cond: ok,
+                then: vec![],
+                els,
+            });
+        });
+        self.cur = prev;
+        self.emit(S::Contract(clause, checks));
+    }
+
     // ------------------------------------------------------------ statements
 
     fn block(&mut self, b: &Block) {
@@ -1127,6 +1232,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             }
             StmtKind::Return(Some(e)) => self.ret(e),
             StmtKind::Return(None) => {
+                self.check_ensures(None);
                 self.exit_drops(0);
                 self.emit(S::Return(None));
             }
@@ -1139,13 +1245,14 @@ impl<'a, 'g> Lx<'a, 'g> {
                     S::Continue
                 });
             }
-            StmtKind::Pass => {}
+            StmtKind::Pass | StmtKind::Contract(..) => {}
             StmtKind::If { branches, else_ } => self.lower_if(branches, else_.as_ref()),
             StmtKind::While { cond, body } => {
                 let depth = self.frames.len();
                 let infinite = matches!(cond.kind, ExprKind::Lit(Lit::Bool(true)));
                 let b = self.sub(|s| {
                     s.loop_depths.push(depth);
+                    s.check_invariants(body);
                     if !infinite {
                         let c = s.cond(cond);
                         s.emit(S::If {
@@ -1242,6 +1349,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             let _ = self.expr(e);
         } else if self.ret_ir == ir::Ty::Unit {
             let _ = self.expr(e);
+            self.check_ensures(None);
             self.exit_drops(0);
             self.emit(S::Return(None));
         } else if self.ret_ref {
@@ -1249,6 +1357,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             let p = self.place_of(v, &ty);
             let r = self.new_local("ret", self.ret_ir.clone());
             self.emit(S::Assign(local(r), Rvalue::Ref(p)));
+            self.check_ensures(Some(r));
             self.exit_drops(0);
             self.emit(S::Return(Some(cp(local(r)))));
         } else {
@@ -1260,6 +1369,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             };
             let r = self.new_local("ret", self.ret_ir.clone());
             self.emit(S::Assign(local(r), Rvalue::Use(op)));
+            self.check_ensures(Some(r));
             self.exit_drops(0);
             self.emit(S::Return(Some(cp(local(r)))));
         }
@@ -1363,6 +1473,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 ));
                 let b = self.sub(|s| {
                     s.loop_depths.push(depth);
+                    s.check_invariants(body);
                     let n = s.new_local("n", ir::Ty::Int(ir::IntTy::I64));
                     let len = match &lty {
                         Ty::Array(_, k) => {
@@ -1421,8 +1532,13 @@ impl<'a, 'g> Lx<'a, 'g> {
         let end = self.new_local("end", ir::Ty::Int(it));
         self.emit(S::Assign(local(cur), Rvalue::Use(lo)));
         self.emit(S::Assign(local(end), Rvalue::Use(hi)));
+        let has_invariant = has_contract(body);
         let b = self.sub(|s| {
             s.loop_depths.push(depth);
+            if has_invariant {
+                s.bind_pat(pat, local(cur));
+                s.check_invariants(body);
+            }
             let c = s.new_local("c", ir::Ty::Bool);
             s.emit(S::Assign(
                 local(c),
@@ -1433,7 +1549,9 @@ impl<'a, 'g> Lx<'a, 'g> {
                 then: vec![],
                 els: vec![S::Break],
             });
-            s.bind_pat(pat, local(cur));
+            if !has_invariant {
+                s.bind_pat(pat, local(cur));
+            }
             s.emit(S::Assign(
                 local(cur),
                 Rvalue::Bin(
@@ -2240,6 +2358,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             };
             let r = s.new_local("ret", s.ret_ir.clone());
             s.emit(S::Assign(local(r), Rvalue::Variant(rtid, 1, ops)));
+            s.check_ensures(Some(r));
             s.exit_drops(0);
             s.emit(S::Return(Some(cp(local(r)))));
         });
@@ -2515,6 +2634,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let it = self.pb.ir_ty(ty);
                 self.assign_temp(ty, Rvalue::Builtin(ir::Builtin::ChannelNew, vec![], it))
             }
+            CallRes::Old => Val::Op(cp(local(self.olds[&e.id]))),
             CallRes::Assert => {
                 let c = self.expr(&args[0].value);
                 let c = self.read(c, &Ty::Bool);
