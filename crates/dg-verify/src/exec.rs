@@ -48,6 +48,7 @@ struct Mark {
     returns: usize,
     roots: usize,
     trusted: BTreeSet<String>,
+    called: BTreeSet<FuncId>,
 }
 
 pub(crate) struct Exec<'a> {
@@ -57,6 +58,7 @@ pub(crate) struct Exec<'a> {
     pub(crate) goals: Vec<Goal>,
     pub(crate) strings: Vec<String>,
     pub(crate) taken_on_trust: BTreeSet<String>,
+    pub(crate) called: BTreeSet<FuncId>,
     pub(crate) loc: Option<String>,
     roots: Vec<Root>,
     base: usize,
@@ -77,6 +79,7 @@ impl<'a> Exec<'a> {
             goals: vec![],
             strings: vec![String::new()],
             taken_on_trust: BTreeSet::new(),
+            called: BTreeSet::new(),
             loc: None,
             roots: vec![],
             base: 0,
@@ -726,6 +729,7 @@ impl<'a> Exec<'a> {
             returns: self.returns.last().map_or(0, Vec::len),
             roots: self.roots.len(),
             trusted: self.taken_on_trust.clone(),
+            called: self.called.clone(),
         }
     }
 
@@ -738,6 +742,7 @@ impl<'a> Exec<'a> {
         }
         self.roots.truncate(mark.roots);
         self.taken_on_trust = mark.trusted.clone();
+        self.called = mark.called.clone();
     }
 
     fn repeat(&mut self, body: &[Stmt], st: State) -> R<Option<State>> {
@@ -1015,9 +1020,7 @@ impl<'a> Exec<'a> {
         if self.script.bound.is_some() {
             return unsupported("gọi hàm có vòng lặp trong điều kiện của `all`/`any`");
         }
-        if !self.has_contract[f] {
-            self.taken_on_trust.insert(func.name.clone());
-        }
+        self.called.insert(f);
         if args.iter().any(|a| matches!(a, Sym::Fun(..))) {
             let what = format!("hàm truyền cho {}", func.name);
             self.taken_on_trust.insert(what);

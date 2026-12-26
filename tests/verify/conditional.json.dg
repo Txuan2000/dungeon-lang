@@ -1,0 +1,12 @@
+fn sum(xs: list[int]) -> int:
+    var s = 0
+    for x in xs:
+        s = s.wrapping_add(x)
+    return s
+
+fn total() -> int:
+    ensures result == result
+    return sum([1, 2])
+
+fn main():
+    print(total())

@@ -1,0 +1,24 @@
+fn sum(xs: list[int]) -> int:
+    var s = 0
+    for x in xs:
+        s = s.wrapping_add(x)
+    return s
+
+fn calls_unchecked() -> int:
+    ensures result == result
+    return sum([1, 2])
+
+fn above() -> int:
+    ensures result == result
+    return calls_unchecked()
+
+fn apply(f: fn(int) -> int, x: int) -> int:
+    ensures result == result
+    return f(x)
+
+fn gives_function() -> int:
+    ensures result == result
+    return apply(fn(x): 10 / x, 0)
+
+fn main():
+    print(above(), apply(fn(x): x, 1))

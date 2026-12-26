@@ -1,0 +1,58 @@
+CHƯA ĐẠT        stale (contracts_refuted.dg:5:1)
+  contracts_refuted.dg:6:5: có thể vi phạm `ensures` của `stale`: x == old(x)
+    chạy thử: LỖI THẬT
+CÒN GIẢ ĐỊNH    trusts_stale (contracts_refuted.dg:9:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: stale
+CHƯA ĐẠT        half_swap (contracts_refuted.dg:15:1)
+  contracts_refuted.dg:17:5: có thể vi phạm `ensures` của `half_swap`: b == old(a)
+    chạy thử: LỖI THẬT
+CÒN GIẢ ĐỊNH    trusts_half_swap (contracts_refuted.dg:20:1): 3 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: half_swap
+CHƯA ĐẠT        touches_both (contracts_refuted.dg:27:1)
+  contracts_refuted.dg:29:5: có thể vi phạm `ensures` của `touches_both`: p.b == old(p.b)
+    chạy thử: LỖI THẬT
+CÒN GIẢ ĐỊNH    trusts_other_field (contracts_refuted.dg:33:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: touches_both
+CHƯA ĐẠT        second_is_false (contracts_refuted.dg:38:1)
+  contracts_refuted.dg:40:5: có thể vi phạm `ensures` của `second_is_false`: result > x
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CÒN GIẢ ĐỊNH    trusts_second (contracts_refuted.dg:43:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: second_is_false
+CHƯA ĐẠT        one_bad_branch (contracts_refuted.dg:47:1)
+  contracts_refuted.dg:48:5: có thể vi phạm `ensures` của `one_bad_branch`: result > 0
+    chạy thử: LỖI THẬT
+CÒN GIẢ ĐỊNH    trusts_branch (contracts_refuted.dg:55:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: one_bad_branch
+CÒN GIẢ ĐỊNH    divides_on_trust (contracts_refuted.dg:59:1): 3 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: one_bad_branch
+CHƯA ĐẠT        impossible (contracts_refuted.dg:63:1)
+  contracts_refuted.dg:64:5: có thể vi phạm `ensures` của `impossible`: result < x and result > x
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        after_impossible (contracts_refuted.dg:67:1)
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+  giả định chưa chứng minh, không panic: impossible
+CÒN GIẢ ĐỊNH    above (contracts_refuted.dg:72:1): 1 điều kiện đúng, nếu giả định dưới đây đúng
+  giả định chưa chứng minh, không panic: after_impossible
+ĐÃ CHỨNG MINH   set_next (contracts_refuted.dg:76:1): 3 điều kiện
+CHƯA ĐẠT        same_variable_twice (contracts_refuted.dg:81:1)
+  contracts_refuted.dg:82:5: có thể vi phạm `ensures` của `same_variable_twice`: result == 5
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        shared (contracts_refuted.dg:87:1)
+  contracts_refuted.dg:88:5: có thể vi phạm `ensures` của `shared`: result == 1
+    chạy thử: LỖI THẬT
+  giả định chưa chứng minh, không panic: thao tác RcGet của thư viện chạy, thao tác RcNew của thư viện chạy, thao tác RcSet của thư viện chạy
+CHƯA ĐẠT        elements (contracts_refuted.dg:94:1)
+  contracts_refuted.dg:96:5: có thể vi phạm `ensures` của `elements`: xs[i] == 1 and xs[j] == 2
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        list_copy_wrong (contracts_refuted.dg:100:1)
+  contracts_refuted.dg:102:5: có thể vi phạm `ensures` của `list_copy_wrong`: result
+    chạy thử: LỖI THẬT
+ĐÃ CHỨNG MINH   bump (contracts_refuted.dg:107:1): 4 điều kiện
+CHƯA ĐẠT        order_wrong (contracts_refuted.dg:114:1)
+  contracts_refuted.dg:115:5: có thể vi phạm `ensures` của `order_wrong`: result == 33
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+kết quả: 2/21 hàm được chứng minh, 7 hàm còn dựa trên giả định

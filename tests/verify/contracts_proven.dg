@@ -1,0 +1,201 @@
+struct Pair:
+    a: int
+    b: int
+
+struct Nest:
+    p: Pair
+    xs: list[int]
+    n: int
+
+fn swap(a: inout int, b: inout int):
+    ensures a == old(b)
+    ensures b == old(a)
+    let t = a
+    a = b
+    b = t
+
+fn swap_locals() -> int:
+    ensures result == 12
+    var x = 1
+    var y = 2
+    swap(x, y)
+    return x + y * 10
+
+fn swap_twice(a: inout int, b: inout int):
+    ensures a == old(a)
+    ensures b == old(b)
+    swap(a, b)
+    swap(b, a)
+
+fn swap_fields(p: inout Pair):
+    ensures p.a == old(p.b) and p.b == old(p.a)
+    var a = p.a
+    var b = p.b
+    swap(a, b)
+    p.a = a
+    p.b = b
+
+fn only_a(p: inout Pair, v: int):
+    ensures p.a == v
+    ensures p.b == old(p.b)
+    p.a = v
+
+fn keeps_the_rest(n: inout Nest):
+    ensures n.p.a == 7
+    ensures n.p.b == old(n.p.b)
+    ensures n.xs.len() == old(n.xs.len())
+    ensures n.n == old(n.n)
+    only_a(n.p, 7)
+
+fn moved(x: int, y: inout int):
+    ensures y == old(y) or y == x
+    if x > y:
+        y = x
+
+fn copy_and_change() -> int:
+    ensures result == 5
+    var x = 5
+    moved(x, x)
+    return x
+
+fn sign(x: int) -> int:
+    ensures result >= -1 and result <= 1
+    ensures(result == 0) == (x == 0)
+    ensures(result == 1) == (x > 0)
+    if x == 0:
+        return 0
+    if x < 0:
+        return -1
+    return 1
+
+fn clamp_into(x: inout int, lo: int, hi: int) -> bool:
+    requires lo <= hi
+    ensures x >= lo and x <= hi
+    ensures result == (x != old(x))
+    ensures result or x == old(x)
+    if x < lo:
+        x = lo
+        return true
+    if x > hi:
+        x = hi
+        return true
+    return false
+
+fn uses_clamp(v: int) -> int:
+    ensures result >= 0 and result <= 9
+    var x = v
+    if clamp_into(x, 0, 9):
+        return x
+    return x
+
+fn grow(xs: inout list[int], v: int):
+    requires xs.len() < 1000
+    ensures xs.len() == old(xs.len()) + 1
+    ensures xs[xs.len() - 1] == v
+    xs.push(v)
+
+fn grows_twice(xs: inout list[int]) -> int:
+    requires xs.len() < 100
+    ensures result == old(xs.len()) + 2
+    grow(xs, 1)
+    grow(xs, 2)
+    return xs.len()
+
+fn old_of_changed(x: inout int) -> int:
+    requires x < 1000 and x > -1000
+    ensures x == old(x) + 3
+    ensures result == old(x)
+    let before = x
+    x += 1
+    x += 2
+    return before
+
+struct Box:
+    n: int
+    m: int
+
+fn set_next(a: int, b: inout int):
+    requires a < 100
+    ensures b == a + 1
+    b = a + 1
+
+fn plain() -> int:
+    ensures result == 6
+    var x = 5
+    set_next(x, x)
+    return x
+
+fn through_field(s: inout Box):
+    requires s.n < 100
+    ensures s.n == old(s.n) + 1
+    ensures s.m == old(s.m)
+    set_next(s.n, s.n)
+
+fn through_param(x: inout int):
+    requires x < 100
+    ensures x == old(x) + 1
+    set_next(x, x)
+
+fn through_element(xs: inout list[int]):
+    requires xs.len() > 0 and xs[0] < 100
+    ensures xs[0] == old(xs[0]) + 1
+    set_next(xs[0], xs[0])
+
+fn thrice() -> int:
+    ensures result == 3
+    var x = 0
+    for i in range(3):
+        invariant x == i
+        set_next(x, x)
+    return x
+
+fn elements_apart(xs: inout list[int], i: int, j: int):
+    requires i >= 0 and i < xs.len() and j >= 0 and j < xs.len()
+    requires i != j
+    ensures xs[i] == 1 and xs[j] == 2
+    xs[i] = 1
+    xs[j] = 2
+
+fn copies(p: Pair) -> int:
+    ensures result == p.a
+    var q = p
+    q.a = q.a.wrapping_add(1)
+    return p.a
+
+fn list_copy(xs: inout list[int]) -> bool:
+    requires xs.len() > 0
+    ensures result
+    ensures xs[0] == 9
+    let before = xs
+    xs[0] = 9
+    return before.len() == xs.len()
+
+fn bump(x: inout int) -> int:
+    requires x < 100
+    ensures x == old(x) + 1
+    ensures result == x
+    x += 1
+    return x
+
+fn order() -> int:
+    ensures result == 22
+    var x = 1
+    let a = bump(x) * 10
+    return a + bump(x) - 1
+
+fn order_right() -> int:
+    ensures result == 23
+    var x = 1
+    return bump(x) * 10 + bump(x)
+
+fn in_loop(n: int) -> int:
+    requires n >= 0 and n < 50
+    ensures result == n
+    var x = 0
+    for i in range(n):
+        invariant x == i
+        let r = bump(x)
+    return x
+
+fn main():
+    print(swap_locals(), copy_and_change(), uses_clamp(77), plain(), thrice(), order(), in_loop(3))

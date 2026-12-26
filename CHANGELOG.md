@@ -24,12 +24,13 @@
 - Trang npm của ba gói `@dungeon2k/dng*` có liên kết tới kho mã nguồn và nơi báo lỗi.
 - `@no_panic` trước một hàm: compiler báo lỗi cho mọi thao tác nó không chứng minh được là không panic, kể cả trong hàm được gọi, kèm cách sửa. Không bao gồm hết bộ nhớ và hết ngăn xếp.
 - Hợp đồng: `requires`, `ensures` (với `result`, `old(x)`) ở đầu hàm và `invariant` ở đầu vòng lặp. Luôn được kiểm lúc chạy, ở debug lẫn release và mọi backend; `@no_panic` dùng chúng để suy luận.
-- `dg verify [--json]`: chứng minh hợp đồng, chỉ số trong biên, không tràn số, không chia cho 0 cho mọi đầu vào bằng bộ giải Bitwuzla (tự tải lần đầu, khoảng 6 MB). Điều kiện sai thì in phản ví dụ và chạy thử nó để xác nhận là lỗi thật.
+- `dg verify [--json]`: chứng minh hợp đồng, chỉ số trong biên, không tràn số, không chia cho 0 cho mọi đầu vào bằng bộ giải Bitwuzla (tự tải lần đầu, khoảng 6 MB). Điều kiện sai thì in phản ví dụ và chạy thử nó để xác nhận là lỗi thật. Hàm còn dựa vào hàm được gọi chưa chứng minh được báo riêng là "còn giả định" (`conditional`) và lệnh exit 1.
 
 ### Sửa
 - `std.regex`: `[[:alpha:]]` và `[a&&b]` trước đây bị hiểu sai mà không báo; nay cái đầu được hỗ trợ, cái sau là lỗi biên dịch mẫu.
 - Chạy bằng JavaScript, `io.read_line()` không còn đợi hết stdin mới trả dòng đầu tiên.
 - `scripts/install.ps1` không còn lỗi khi Windows chưa kịp nhả file chương trình vừa chạy xong.
+- `dg verify` chọn số bộ giải chạy cùng lúc theo RAM còn trống và để hệ điều hành ép trần 2 GB mỗi bộ giải; trước đây máy nhiều CPU có thể hết RAM. Bộ giải hết bộ nhớ được báo riêng, không lẫn với hết giờ.
 - **An toàn bộ nhớ:** code an toàn có thể đọc bộ nhớ đã giải phóng qua `ref struct` có field `ref`: gán view cho biến sống lâu hơn nguồn, trả view nằm trong `ref struct` khác, trả view từ lambda hay `async fn`, sửa view lồng qua `inout`, hoặc sửa nguồn trong chính lời tạo view. Nay là lỗi biên dịch. Bản 0.1.1 có lỗi này.
 
 ## [0.1.1] — 2026-12-26
