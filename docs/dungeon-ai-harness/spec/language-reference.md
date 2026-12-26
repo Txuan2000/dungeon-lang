@@ -237,7 +237,7 @@ fn fast_sum(xs: list[float]) -> float:
     return total
 ```
 
-Thuộc tính: `@export_python`, `@safe` (wrapper an toàn quanh FFI), `@unchecked` (tắt kiểm tra tràn trong một hàm).
+Thuộc tính: `@export_python`, `@safe` (wrapper an toàn quanh FFI), `@unchecked` (tắt kiểm tra tràn trong một hàm), `@no_panic` (lỗi biên dịch nếu compiler không chứng minh được hàm không panic; đọc `cách sửa` trong lỗi rồi thêm `if` trên biến cục bộ, hoặc trả `Option`/`Result`).
 
 ### Import C
 

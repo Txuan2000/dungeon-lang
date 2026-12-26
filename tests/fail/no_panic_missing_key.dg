@@ -1,0 +1,8 @@
+# expect-error-line: 5
+# hint: khi chưa chắc có khóa
+@no_panic
+fn key(d: dict[str, int]) -> int:
+    return d["a"]
+
+fn main():
+    print(1)

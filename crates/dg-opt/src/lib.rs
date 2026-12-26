@@ -10,6 +10,9 @@ use dg_ir::*;
 
 mod facts;
 mod fuse;
+mod no_panic;
+
+pub use no_panic::{panics_in, MayPanic};
 
 /// Work done per pass over a whole program (see `optimize_stats`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -422,7 +425,7 @@ fn branch_fold(body: &mut Vec<Stmt>) {
 fn diverges(s: &Stmt, never: &[bool]) -> bool {
     let call_never = |rv: &Rvalue| match rv {
         Rvalue::Call(f, _) => never[*f],
-        Rvalue::Builtin(Builtin::Panic, ..) => true,
+        Rvalue::Builtin(Builtin::Panic | Builtin::Unreachable, ..) => true,
         _ => false,
     };
     match s {

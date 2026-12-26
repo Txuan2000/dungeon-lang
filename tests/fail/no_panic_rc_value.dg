@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: dùng giá trị kiểu
+@no_panic
+fn held(x: Rc[int]) -> int:
+    return x.get()
+
+fn main():
+    print(1)

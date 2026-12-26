@@ -350,6 +350,7 @@ pub enum Builtin {
     CharIsSpace, // (c) -> bool
     // ---- process
     Panic, // (msg: str) -> never; prints "panic: <msg>" to stderr, exit code 101
+    Unreachable,
     /// (loc: str literal "file:line:col") -> unit; a compile-time marker, never run: it names the source
     /// location of the operations that follow in the same straight-line run of statements (it ends at the
     /// start/end of any nested block). Backends bake it into the panic path of each op that can panic (a

@@ -1,0 +1,10 @@
+# expect-error-line: 6
+# hint: chỉ số có thể ngoài phạm vi
+@no_panic
+fn at(xs: list[int], i: int) -> int:
+    if i < xs.len():
+        return xs[i]
+    return 0
+
+fn main():
+    print(1)

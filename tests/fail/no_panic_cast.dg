@@ -1,0 +1,8 @@
+# expect-error-line: 5
+# hint: chuyển kiểu có thể không vừa
+@no_panic
+fn narrow(x: int) -> u8:
+    return x.to_u8()
+
+fn main():
+    print(1)

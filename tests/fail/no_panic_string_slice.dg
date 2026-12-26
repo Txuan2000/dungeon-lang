@@ -1,0 +1,8 @@
+# expect-error-line: 5
+# hint: theo vị trí byte
+@no_panic
+fn cut(s: str) -> str:
+    return s.slice(0, 2)
+
+fn main():
+    print(1)

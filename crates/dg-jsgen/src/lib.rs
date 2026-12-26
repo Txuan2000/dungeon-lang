@@ -1146,7 +1146,7 @@ impl<'a> Gen<'a> {
         let v = |g: &mut Self, i: usize| g.operand_val(f, &args[i]).0;
         match b {
             PrintStr => format!("wout({} + \"\\n\")", v(self, 0)),
-            Panic => format!("panic({}, {})", v(self, 0), self.loc),
+            Panic | Unreachable => format!("panic({}, {})", v(self, 0), self.loc),
             SetLoc => unreachable!("SetLoc is a compile-time marker handled in stmt()"),
             StrLen => format!("BigInt(blen({}))", v(self, 0)),
             StrAt => format!("s_at({}, {}, {})", v(self, 0), v(self, 1), self.loc),
