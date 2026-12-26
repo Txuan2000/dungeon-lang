@@ -13,6 +13,11 @@
 - `crypto.aes_gcm_seal`, `crypto.aes_gcm_open` (AES-128/256-GCM, thời gian không phụ thuộc dữ liệu) và `std.base64`.
 - `std.sqlite`: SQLite 3.54.1 có FTS5, không cần `unsafe` hay `[c-deps]`. `dg add sqlite` cũng bật FTS5.
 - `std.dtls`: DTLS 1.2 (mbedTLS) cho WebRTC, thuần gói tin, chứng chỉ tự ký, kiểm fingerprint.
+- `std.webrtc`: kênh dữ liệu WebRTC nói chuyện thẳng với trình duyệt hay điện thoại (`answer`, `offer`), kèm `std.ice`, `std.sctp`, `std.sdp`. Không có âm thanh, hình ảnh và TURN.
+- `std.ignore` (duyệt cây thư mục theo `.gitignore`), `std.globs` (khớp glob, nhiều mẫu một lượt), `std.grep` (tìm nội dung file song song).
+- `fs.entries(path)`: các mục trong thư mục kèm loại, kích thước, giờ sửa trong một lần hỏi hệ điều hành.
+- `net.local_ips()` và `net.resolve("tên:cổng", ms)`.
+- `std.regex` hiểu lớp POSIX trong ngoặc vuông: `[[:alpha:]]`, `[^[:space:]]`.
 - `std.yaml` (YAML 1.2), `std.qr` (mã QR ra SVG hoặc terminal), `std.diff` (diff theo dòng, `unified`, tỉ lệ giống nhau).
 - Hàm trả về được `ref struct` có field `ref` (`fn view(xs: list[str]) -> View`), kể cả trong tuple, qua method và trait. View mượn từ tham số mượn duy nhất của hàm; nguồn bị đóng băng tới khi view không còn dùng.
 - Biến `var` giữ view gán lại được bằng view cùng nguồn (`c = skip(c, 1)`), và field `ref` tạo được từ field `ref` của view khác (`Cursor(text=c.text, ..)`).
@@ -22,6 +27,7 @@
 - `dg verify [--json]`: chứng minh hợp đồng, chỉ số trong biên, không tràn số, không chia cho 0 cho mọi đầu vào bằng bộ giải Bitwuzla (tự tải lần đầu, khoảng 6 MB). Điều kiện sai thì in phản ví dụ và chạy thử nó để xác nhận là lỗi thật.
 
 ### Sửa
+- `std.regex`: `[[:alpha:]]` và `[a&&b]` trước đây bị hiểu sai mà không báo; nay cái đầu được hỗ trợ, cái sau là lỗi biên dịch mẫu.
 - Chạy bằng JavaScript, `io.read_line()` không còn đợi hết stdin mới trả dòng đầu tiên.
 - `scripts/install.ps1` không còn lỗi khi Windows chưa kịp nhả file chương trình vừa chạy xong.
 - **An toàn bộ nhớ:** code an toàn có thể đọc bộ nhớ đã giải phóng qua `ref struct` có field `ref`: gán view cho biến sống lâu hơn nguồn, trả view nằm trong `ref struct` khác, trả view từ lambda hay `async fn`, sửa view lồng qua `inout`, hoặc sửa nguồn trong chính lời tạo view. Nay là lỗi biên dịch. Bản 0.1.1 có lỗi này.

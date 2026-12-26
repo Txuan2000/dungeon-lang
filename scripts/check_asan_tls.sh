@@ -28,6 +28,11 @@ gcc -std=c11 "${flags[@]}" "$work/dtls.c" "${objects[@]}" -o "$work/dtls" -lm -p
 ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/dtls" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/06_dtls/expected.out" "$work/out" \
     || { echo "FAIL dtls"; tail -60 "$work/out"; exit 1; }
 echo "ok dtls mbedtls"
+"$dg" emit-c "$repo_root/tests/ffi/08_webrtc/src/main.dg" >"$work/webrtc.c"
+gcc -std=c11 "${flags[@]}" "$work/webrtc.c" "${objects[@]}" -o "$work/webrtc" -lm -pthread -ldl
+ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/webrtc" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/08_webrtc/expected.out" "$work/out" \
+    || { echo "FAIL webrtc"; tail -60 "$work/out"; exit 1; }
+echo "ok webrtc"
 sqlite="$(dirname "$(find "$HOME/.dg/cache/src" -name sqlite3.c | head -1)")"
 "$dg" emit-c "$repo_root/tests/ffi/07_sqlite/src/main.dg" >"$work/sqlite_test.c"
 gcc "${flags[@]}" -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_FTS5 -DSQLITE_DQS=0 "-I$sqlite" -w "$work/sqlite_test.c" "$runtime/dg_sqlite.c" "$sqlite/sqlite3.c" -o "$work/sqlite_test" -lm -pthread -ldl

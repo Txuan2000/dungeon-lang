@@ -2074,4 +2074,9 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
 - **`std.sqlite`**: SQLite được biên dịch vào chương trình khi có dùng. Bảng số hiệu có khóa và đếm lượt dùng, nên `close()` trong lúc thread khác đang truy vấn thì kết nối chỉ được giải phóng khi truy vấn đó xong. Mỗi truy vấn giữ khóa của kết nối
   từ lúc chuẩn bị tới lúc lấy thông báo lỗi. Bật `DEFENSIVE`, tắt `TRUSTED_SCHEMA`, bỏ nạp extension. Lớp bọc cũ trong `examples/web_todo` giữ con trỏ thô trong `struct` chép được, nên dùng bản sao sau `close()` là
   use-after-free; ví dụ đã chuyển sang `std.sqlite` và không còn `unsafe`.
-- **Không có trên WebAssembly và JavaScript**: DTLS, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.
+- **`std.webrtc`**: `std.sdp`, `std.ice`, `std.sctp` thuần Dungeon và không đụng tới socket hay đồng hồ, nên kiểm được bằng mạng giả tất định; `std.webrtc` nối chúng với `std.dtls` và một socket UDP cho mỗi địa chỉ IP.
+  Mọi gói tới từ mạng là dữ liệu không tin được: gói sai bị bỏ, bộ nhớ nhận có trần (cửa sổ SCTP 1 MiB, 1024 tin và 256 KiB chờ ứng dụng). Socket luôn được đọc kể cả khi ứng dụng chậm lấy tin; bên kia bị chặn bằng cửa sổ SCTP, vì
+  ngừng đọc socket thì mất cả gói xác nhận và hai bên khóa nhau. Kết nối hết thì socket và phiên DTLS được trả ngay, không đợi `close()`.
+- **`std.ignore`, `std.globs`, `std.grep`**: thuần Dungeon. Glob chạy bằng máy trạng thái không quay lui nên mẫu hiểm độc không làm treo. `fs.entries` lấy loại và kích thước ngay từ lần liệt kê, thay cho ba lời gọi hệ điều hành mỗi file;
+  không đi theo symlink hay junction. `std.grep` không tạo thread khi chạy trên JavaScript.
+- **Không có trên WebAssembly và JavaScript**: DTLS, WebRTC, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.

@@ -867,6 +867,20 @@ function x_dg_fs_list_dir(path, out, err) {
   out.o[out.k] = names;
   return 0n;
 }
+function x_dg_fs_entries(path, out, err) {
+  const byte_order = (a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+  const all = [];
+  try {
+    for (const name of fsm().readdirSync(path).sort(byte_order)) {
+      let st;
+      try { st = fsm().lstatSync(require("path").join(path, name)); } catch (e) { continue; }
+      const kind = st.isSymbolicLink() ? "l" : st.isDirectory() ? "d" : st.isFile() ? "f" : "o";
+      all.push(`${name}\0${kind} ${kind === "f" ? st.size : 0} ${Math.floor(st.mtimeMs / 1000) * 1000}`);
+    }
+  } catch (e) { return fs_fail(err, path, e); }
+  out.o[out.k] = all;
+  return 0n;
+}
 function x_dg_fs_create_dir_all(path, err) {
   try {
     fsm().mkdirSync(path, { recursive: true });

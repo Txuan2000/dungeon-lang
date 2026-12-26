@@ -1,0 +1,566 @@
+import std.bin
+import std.crypto
+import std.ice
+import std.random
+import std.sdp
+
+## @internal
+fn ip_cases() -> list[str]:
+    return [
+        "1.2.3.4",
+        "0.0.0.0",
+        "255.255.255.255",
+        "256.1.1.1",
+        "1.2.3",
+        "1.2.3.4.5",
+        "01.2.3.4",
+        "1.2.3.-4",
+        "a.b.c.d",
+        "",
+        "::",
+        "::1",
+        "1::",
+        "1:2:3:4:5:6:7:8",
+        "1:2:3:4:5:6:7::",
+        "::2:3:4:5:6:7:8",
+        "1::8",
+        "2001:DB8::1",
+        "2001:0db8:0000:0000:0000:ff00:0042:8329",
+        "::ffff:1.2.3.4",
+        "::ffff:102:304",
+        "64:ff9b::192.0.2.33",
+        "1:2:3:4:5:6:7:8:9",
+        "1::2::3",
+        ":::",
+        "12345::1",
+        "g::1",
+        ":1:2:3:4:5:6:7",
+        "1:2:3:4:5:6:7:",
+        "fe80::1",
+        "2001:db8:0:0:1:0:0:1",
+        "2001:db8:0:1:0:0:0:1",
+        "0:0:1:0:0:1:0:0",
+        "1:0:0:2:0:0:0:3",
+        "::1.2.3.4",
+        "1.2.3.4::",
+        "1:2:3:4:5:6:1.2.3.4",
+        "1:2:3:4:5:1.2.3.4",
+        "1::1.2.3.4",
+        "0000:0000:0000:452F:0000:0000:0000:0000",
+        "0000:87f3:0000:0000:0000:5272:0007:fa93",
+        "0000:0000:495d:00e3:2e81:00f6:0000:0000",
+        "0000:00CE:0000:0070:0000:0000:0000:0000",
+        "::ca1:0:0:ae:c2e2:0",
+        "54:6c::18",
+        "0000:0000:0000:43a8:10ee:0000:0000:0000",
+        "0:af:e4b2:8362::a0:0",
+        "0000:0000:0000:428C:005E:0000:0000:0000",
+        "0000:66dc:0000:bcbb:0ce5:0000:0000:0000",
+        "0000:dceb:0000:0000:b9b4:0000:0000:0000",
+        "0000:3B75:0000:00F4:0000:0000:3DCA:0000",
+        "::8cab:0:0:0",
+        "0000:751E:0000:0000:00D1:0000:51BA:0000",
+        "0000:0091:0000:0000:0000:0000:0000:866C",
+        "7817::97:3de0:0:94:0",
+        "::44:0:0:bbf4",
+        "0000:0074:0000:00ea:0000:3d25:af57:0000",
+        "71B9:0000:00BB:F845:0000:0002:0000:0615",
+        "::734:38:0:0:ec:0",
+        "::9d:0:76d:ec:66cc:0",
+        "0:a888::e34f:7a11",
+        "A474:00FE:01DF:0000:0000:E9D0:0000:0000",
+        "0000:B0D2:06D9:0024:0000:00B1:0000:0000",
+        "0000:0000:3b13:009e:0000:00f9:3a86:0000",
+        "::40:47",
+        "0000:0006:1efe:0000:0000:0000:0010:0025",
+        "0000:0000:0000:0000:0000:0000:0000:006D",
+        "0000:0083:0000:0000:0000:0000:0000:0000",
+        "::299a:0:0:6279:0:0",
+        "0000:0000:0000:0000:0067:0000:0000:0000",
+        "0:aa::87:0",
+        "0000:0000:ABD5:00F7:0000:0000:004B:6EEC",
+        "fdaa:0039:0000:0000:0000:00f3:00dd:0000",
+        "0000:0000:0020:0000:009c:0000:066b:198c",
+        "0000:7381:0000:00D5:0000:0000:0000:0000",
+        "f2aa:5807:0000:0000:0000:06bd:0053:0000",
+        "BFF0:0000:0000:0000:0000:301C:0000:9044",
+        "0000:0000:0000:0000:00aa:0000:00c3:0000",
+        "0000:00f1:0000:0000:d5a1:8fba:0000:0000",
+        "125.45.122.213",
+        "123.96.74.123",
+        "187.60.154.77",
+        "195.53.21.244",
+        "146.121.123.193",
+        "137.38.100.88",
+        "22.200.96.58",
+        "86.166.150.40",
+        "68.210.253.222",
+        "139.56.153.107",
+        "81.246.126.168",
+        "206.43.58.16",
+        "200.124.193.142",
+        "123.140.182.141",
+        "88.179.58.237",
+    ]
+
+## @internal
+fn hash_cases() -> list[str]:
+    return [
+        "",
+        "616263",
+        "61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "fcf78dcb4fb0db885ab12e56131a75db6f75caf573bbb693346d39afc33ed15a75516fd168f38618c906b65abaaeea70d8c205f7cdaa3eaa09245f95daa00031cf064aad65fe80a52e33b0de5451d5576cd03ecb31ee77e2d5003b3ae395d73bcbd971bc2dc10af1f0b5d6f6ee7723227784aaf25a9d3a5207192822de1fc6b51e54986f94f9e355c6a782593562166d3271351d28a42d8e5f1ccdf91ffca4462457edc73881db91f6c37ac00743477c55cf00e253ddbfcc81a88f06bf5d9bb5c43e0510b5982cc438ff5cba4a72760809aec9e4e38412909017c85237976ccdfc5384d404961b8edd339eb14d23226b95e2fddefef1b431c0e7db77542a6be55ef3c4f9215beb3972ecc1b6e3ec6dbae3fc7ebabfd14dec3f6e15eb3f69dbf62f8a95a483029b56ba467c03ae506d417b1be74156dcc0378bb301fdcd02a6b65f22282fa84e67ea82e0b21773ca9715f75b61ffe9e1b61c9091c06b13ac1bdbb48e2aee09e5ac29500efb323f82d3b1b3da9bbb36a7a1991ca7b36626a95ed6b2db61b748acc91206535174194e0032465fbfd507445cefa001716cefb883c17b03831df4128690c218e365c148d61aa45fbc6f1794f2586a11ef5489b1c0009c855604f9ddd5326888a817508c44caf7ea55caade44c017cce2e0c62de49ffe5b72e9bd8bbbf16ceddfd16bc3d8545d8b0fe640262cf80e0c0d9d663d8e348120dec18f51da3bed8153bc12600f3afc13f32a52fc25aa751123c05c6615be8147632438b78a6d2c0356c1f33ebd26ccf71954f763e67dc5dcd8441c2b999eb646a8efba11702d654d91d40ce468345a62281cfa9b26dc974a4e742f016634241c968058288875262492855f697f72b3d28dad95dc11e5c303f699524ee5ac90e71e9a2995bd9b51384af067facb2dff97c1528d94d9a31a9d7babc894c384dce208970dff927c115ef5b13ddec05e92dcf9020fade0dfa16bdbd832f57bfe0b599f452d015ea0414b3d04b6121704edc766dd841792820f2d416ac668b62e55767b663e30e00b2409f47f240022f69c66fcc6a280bfed0fb0bcba3f150896c7dd678343a82cb44fa9c628ba0aa4818dda168a9e111f0f856d9c4cb91c91c80cdeac727fcbe64fab71041a621f958240c8f1de54f43f0356cb7a9cbeaf196a7ea0dedd2ff4958902bb836fa4d8d78255483c38eb5c05f30bc8d810c6dfc0b05f88a0b2ca046c866be40f042e44f167f65f4f7353b2c400a84eaefc8b5d4bc265271a2ab6d880cbb0c3111e7fd97ce9c859648718203bd29ea7b0c1492981330caaf0c671da8b843571f52aa0ed3c736cb091fde83c0d9c462caaf6af2f3caceaac12bf005e8c790fe0eed978f7ea7047050e1d1e89f50eecbc1912fc8b6a50c7edebf4b67f8f10c",
+        "bebd19d2dc80d1d98386904338a95d1525b964dd2314a2f77ef35ad75877f39ef279fa4b5c26143d29bbdc47590d25c1f4ad39478fb269b0237d5f10c98b8b9fdbae04071bb56e42a40469b5460ad091daa0a6ea21f4bd969bfabc1dbc9290a36285d655ec13f3024d0b36d131aaae4ff6",
+        "3da073018be06a278c285eb196cafa00c33df6986bbc26ea33aa3ba1c5d139cf8f9bed096ba13c61e324fa371110d262f9944bfb5b2e319437ccc4b271754f7c5d7ee809ffb8518a44294439c85de87d31731a26552ad43ad8a4f3326bfc0b480bc0ce225fdc2b67487f194beaaa6edf816a337485d9407cf0d0ddb0b701900bbb0f15df5c2de116cac2501f629823ec00b5f31f2fcccdc12dd174e38bb52f25475323c200005e8ad6d938b66e4864",
+        "83bf369a0c745498faa1942073634beab72725689d517f431142803f560c02157353340f1b31af7f8d9464fbb47ae0",
+        "5dcb8610e43f443373c47c255c478fd7c994df",
+        "0a4895c41db4fc4618717a3fea8698354512e743fb16c34c3254094f88ed16c34e42ebe7be7b5103b5788215024677f500880ffc19716c55b53a653f6ac545973fdcb37ad2de80e6461283ab7313055a6c20baa1a61f981644bcf5adfbd887e822b6dcd41d49d87510",
+        "7f65a676f37b9084ee0964251ac596dd4f35851cec3b5ce06e71b3fa187f7f1d8fc36f1eb5b2bfffe4bec4d0e36c3e0f7d3994db90c9c893cc33c27af8d1de1b55e7721400b8be046ada98504d8d9f0b4caa20ff524d98d64926270990aadc456eb77d105022e250f884723d4420f81c925dc70fb68a7e07dc85f951390a4305b6951db6862e84928a15e0",
+        "0dd111307e76a4e75b440ac87e138e46c7c603de144afe69b554b3317e54f2d6f59282d7c892d3adfc8eca36437d3058933aac50faeb01f63cf74d8be946e05de84b8ef650ddccc9e685cc7c45bcc8e362b756f2e59a0cd6059bcd8c75d25072efd8ff41ebf9e0bbf1313caf8a497a18db21666ebef2e8",
+        "2c8ba770fe2bfbb16b4d820bacd93cc31a0bd073e351b2a8d550eab3670b57e8b2a5a16564d1c7bd2250c41735a34e6cb0de5e26d4d430d8f4347141",
+        "0348117c1288eb64e51fdd481acf0ecc741961b180e1149c03f55a966777a1663d9520a9befea726a95379e4daafa04e30900a10ad267809f5d80022cf5f995499b28812f202232c4d911a5abb13bc491943abba0db6ba05c0d5d41b4c66a66cfb07d91b06bd0eb071c9a9f8d6e3494c40a8e3a82e3adac24be88d9773c8c94730d80f54da4d3290119cc57716d4e4c1838654e2fa660d63b4fa7e5050",
+        "9ada59b05f52b2ce01ad26732687ddf3c28af81aaa702c4d2bf5a66f196695c3f6c3",
+    ]
+
+## @internal
+fn hmac_cases() -> list[str]:
+    return [
+        ":",
+        ":616263",
+        ":61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        ":6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        ":616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        ":0348117c1288eb64e51fdd481acf0ecc741961b180e1149c03f55a966777a1663d9520a9befea726a95379e4daafa04e30900a10ad267809f5d80022cf5f995499b28812f202232c4d911a5abb13bc491943abba0db6ba05c0d5d41b4c66a66cfb07d91b06bd0eb071c9a9f8d6e3494c40a8e3a82e3adac24be88d9773c8c94730d80f54da4d3290119cc57716d4e4c1838654e2fa660d63b4fa7e5050",
+        ":9ada59b05f52b2ce01ad26732687ddf3c28af81aaa702c4d2bf5a66f196695c3f6c3",
+        "6b6579:",
+        "6b6579:616263",
+        "6b6579:61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6579:6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6579:616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6579:0348117c1288eb64e51fdd481acf0ecc741961b180e1149c03f55a966777a1663d9520a9befea726a95379e4daafa04e30900a10ad267809f5d80022cf5f995499b28812f202232c4d911a5abb13bc491943abba0db6ba05c0d5d41b4c66a66cfb07d91b06bd0eb071c9a9f8d6e3494c40a8e3a82e3adac24be88d9773c8c94730d80f54da4d3290119cc57716d4e4c1838654e2fa660d63b4fa7e5050",
+        "6b6579:9ada59b05f52b2ce01ad26732687ddf3c28af81aaa702c4d2bf5a66f196695c3f6c3",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:616263",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:0348117c1288eb64e51fdd481acf0ecc741961b180e1149c03f55a966777a1663d9520a9befea726a95379e4daafa04e30900a10ad267809f5d80022cf5f995499b28812f202232c4d911a5abb13bc491943abba0db6ba05c0d5d41b4c66a66cfb07d91b06bd0eb071c9a9f8d6e3494c40a8e3a82e3adac24be88d9773c8c94730d80f54da4d3290119cc57716d4e4c1838654e2fa660d63b4fa7e5050",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:9ada59b05f52b2ce01ad26732687ddf3c28af81aaa702c4d2bf5a66f196695c3f6c3",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:616263",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:0348117c1288eb64e51fdd481acf0ecc741961b180e1149c03f55a966777a1663d9520a9befea726a95379e4daafa04e30900a10ad267809f5d80022cf5f995499b28812f202232c4d911a5abb13bc491943abba0db6ba05c0d5d41b4c66a66cfb07d91b06bd0eb071c9a9f8d6e3494c40a8e3a82e3adac24be88d9773c8c94730d80f54da4d3290119cc57716d4e4c1838654e2fa660d63b4fa7e5050",
+        "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b:9ada59b05f52b2ce01ad26732687ddf3c28af81aaa702c4d2bf5a66f196695c3f6c3",
+        "b614e9ae8cef2f947f465deed010487dba32008e:",
+        "b614e9ae8cef2f947f465deed010487dba32008e:616263",
+        "b614e9ae8cef2f947f465deed010487dba32008e:61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "b614e9ae8cef2f947f465deed010487dba32008e:6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "b614e9ae8cef2f947f465deed010487dba32008e:616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "b614e9ae8cef2f947f465deed010487dba32008e:0348117c1288eb64e51fdd481acf0ecc741961b180e1149c03f55a966777a1663d9520a9befea726a95379e4daafa04e30900a10ad267809f5d80022cf5f995499b28812f202232c4d911a5abb13bc491943abba0db6ba05c0d5d41b4c66a66cfb07d91b06bd0eb071c9a9f8d6e3494c40a8e3a82e3adac24be88d9773c8c94730d80f54da4d3290119cc57716d4e4c1838654e2fa660d63b4fa7e5050",
+        "b614e9ae8cef2f947f465deed010487dba32008e:9ada59b05f52b2ce01ad26732687ddf3c28af81aaa702c4d2bf5a66f196695c3f6c3",
+        "564f6b4a7862526c31526d5478556b2f57764a784274:",
+        "564f6b4a7862526c31526d5478556b2f57764a784274:616263",
+        "564f6b4a7862526c31526d5478556b2f57764a784274:61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "564f6b4a7862526c31526d5478556b2f57764a784274:6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "564f6b4a7862526c31526d5478556b2f57764a784274:616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161",
+        "564f6b4a7862526c31526d5478556b2f57764a784274:0348117c1288eb64e51fdd481acf0ecc741961b180e1149c03f55a966777a1663d9520a9befea726a95379e4daafa04e30900a10ad267809f5d80022cf5f995499b28812f202232c4d911a5abb13bc491943abba0db6ba05c0d5d41b4c66a66cfb07d91b06bd0eb071c9a9f8d6e3494c40a8e3a82e3adac24be88d9773c8c94730d80f54da4d3290119cc57716d4e4c1838654e2fa660d63b4fa7e5050",
+        "564f6b4a7862526c31526d5478556b2f57764a784274:9ada59b05f52b2ce01ad26732687ddf3c28af81aaa702c4d2bf5a66f196695c3f6c3",
+    ]
+
+struct Wire:
+    at: int
+    to: int
+    socket: str
+    from: str
+    data: list[u8]
+
+struct Sim:
+    a: ice.Agent
+    b: ice.Agent
+    aa: list[str]
+    ba: list[str]
+    wires: list[Wire]
+    rng: random.Rng
+    loss: list[int]
+    now: int
+    up: list[int]
+    down: list[str]
+    sel: list[str]
+    stun: str
+    stun_seen: int
+    done: list[int]
+    capture: bool
+    log: list[list[u8]]
+    logd: list[int]
+
+fn names() -> list[str]:
+    return ["s0", "s1", "s2", "s3"]
+
+fn make_cfg(ctrl: bool, ufrag: str, pwd: str, seed: int, stun: list[str], connect_ms: int) -> ice.Config:
+    var c = ice.config(ctrl, ufrag, pwd, seed)
+    c.stun_servers = stun
+    c.connect_ms = connect_ms
+    return c
+
+fn make(seed: int, loss: int, a_ctrl: bool, b_ctrl: bool, aa: list[str], ba: list[str], stun: str, connect_ms: int) -> Sim:
+    var a = ice.agent(make_cfg(a_ctrl, "aaaa", "aaaaaaaaaaaaaaaaaaaaaa", seed * 2 + 1, [stun] if stun != "" else [], connect_ms))
+    var b = ice.agent(make_cfg(b_ctrl, "bbbb", "bbbbbbbbbbbbbbbbbbbbbb", seed * 2 + 2, [], connect_ms))
+    for i in range(aa.len()):
+        match ice.split_addr(aa[i]):
+            Some((ip, port)) =>
+                let r = a.add_host(names()[i], ice.format_ip(ip), port)
+            None => pass
+    for i in range(ba.len()):
+        match ice.split_addr(ba[i]):
+            Some((ip, port)) =>
+                let r = b.add_host(names()[i], ice.format_ip(ip), port)
+            None => pass
+    return Sim(a=a, b=b, aa=aa, ba=ba, wires=[], rng=random.rng(seed), loss=[loss, loss], now=1000, up=[-1, -1], down=["", ""], sel=["", ""], stun=stun, stun_seen=0, done=[-1, -1], capture=false, log=[], logd=[])
+
+fn start(s: inout Sim, tell_b_about_a: bool):
+    s.a.start_gathering(s.now)
+    s.b.start_gathering(s.now)
+
+fn exchange(s: inout Sim, tell_b_about_a: bool):
+    s.a.set_remote("bbbb", "bbbbbbbbbbbbbbbbbbbbbb", s.b.local_candidates(), s.now)
+    if tell_b_about_a:
+        s.b.set_remote("aaaa", "aaaaaaaaaaaaaaaaaaaaaa", s.a.local_candidates(), s.now)
+    else:
+        s.b.set_remote("aaaa", "aaaaaaaaaaaaaaaaaaaaaa", [], s.now)
+
+fn index_of(xs: list[str], x: str) -> int:
+    for i in range(xs.len()):
+        if xs[i] == x:
+            return i
+    return -1
+
+fn send(s: inout Sim, from: int, o: ice.Out):
+    let mine = s.aa if from == 0 else s.ba
+    let theirs = s.ba if from == 0 else s.aa
+    let si = index_of(names(), o.socket)
+    if si < 0 or si >= mine.len():
+        return
+    if o.remote == s.stun:
+        s.stun_seen += 1
+        if s.rng.next_int(0, 99) < s.loss[from]:
+            return
+        match ice.decode(o.data):
+            Ok(m) =>
+                let resp = ice.build(0x0101, m.txid, [(0x0020, ice.xor_mapped([198, 51, 100, 7], 40000 + si, m.txid))], [], false, false)
+                s.wires.push(Wire(at=s.now + 15, to=from, socket=o.socket, from=s.stun, data=resp))
+            Err(_) => pass
+        return
+    let ti = index_of(theirs, o.remote)
+    if ti < 0:
+        return
+    if s.capture:
+        s.log.push(o.data)
+        s.logd.push(1 - from)
+    if s.rng.next_int(0, 99) < s.loss[from]:
+        return
+    let copies = 2 if s.rng.next_int(0, 99) < 5 else 1
+    for _ in range(copies):
+        let at = s.now + 20 + s.rng.next_int(0, 60)
+        s.wires.push(Wire(at=at, to=1 - from, socket=names()[ti], from=mine[si], data=o.data))
+
+fn events(s: inout Sim, who: int, es: list[ice.Event]):
+    for e in es:
+        match e:
+            Up(sock, to) =>
+                s.up[who] = s.now
+                s.sel[who] = to
+            Moved(sock, to) => s.sel[who] = to
+            Down(why) =>
+                s.down[who] = why
+                s.done[who] = s.now
+            GatherDone => pass
+            NewCandidate(c) => pass
+
+fn pump(s: inout Sim):
+    for o in s.a.take_out():
+        send(s, 0, o)
+    for o in s.b.take_out():
+        send(s, 1, o)
+    let ea = s.a.take_events()
+    events(s, 0, ea)
+    let eb = s.b.take_events()
+    events(s, 1, eb)
+
+fn step(s: inout Sim) -> bool:
+    pump(s)
+    var t = -1
+    for w in s.wires:
+        t = ice.soonest(t, w.at)
+    t = ice.soonest(t, s.a.next_timer())
+    t = ice.soonest(t, s.b.next_timer())
+    if t < 0:
+        return false
+    if t > s.now:
+        s.now = t
+    var due: list[Wire] = []
+    var rest: list[Wire] = []
+    for w in s.wires:
+        if w.at <= s.now:
+            due.push(w)
+        else:
+            rest.push(w)
+    s.wires = rest
+    for w in due:
+        if w.to == 0:
+            let r = s.a.handle(w.socket, w.from, w.data, s.now)
+        else:
+            let r = s.b.handle(w.socket, w.from, w.data, s.now)
+    s.a.poll(s.now)
+    s.b.poll(s.now)
+    pump(s)
+    return true
+
+fn run_for(s: inout Sim, ms: int):
+    let end = s.now + ms
+    var n = 0
+    while s.now < end and n < 3000000:
+        if not step(s):
+            s.now = end
+            return
+        n += 1
+
+fn both_up(s: Sim) -> bool:
+    return s.up[0] >= 0 and s.up[1] >= 0
+
+fn run_until(s: inout Sim, limit: int, want: fn(Sim) -> bool):
+    var n = 0
+    while not want(s) and s.now < limit and n < 3000000:
+        if not step(s):
+            return
+        n += 1
+
+fn unhex(s: str) -> list[u8]:
+    var out: list[u8] = []
+    var i = 0
+    while i + 1 < s.len():
+        let hi = sdp.hex_value(s.chars()[i])
+        let lo = sdp.hex_value(s.chars()[i + 1])
+        out.push((hi * 16 + lo).to_u8())
+        i += 2
+    return out
+
+fn check(name: str, ok: bool):
+    print(name, "ok" if ok else "LỖI")
+
+fn vectors():
+    for c in ip_cases():
+        var shown = c
+        if c == "":
+            shown = "(rỗng)"
+        match ice.parse_ip(c):
+            None => print("ip", shown, "invalid")
+            Some(b) => print("ip", shown, ice.format_ip(b))
+    var n = 0
+    for h in hash_cases():
+        let data = unhex(h)
+        print("sha1", n, crypto.hex(ice.sha1(data)))
+        print("crc32", n, ice.crc32(data))
+        n += 1
+    var k = 0
+    for h in hmac_cases():
+        let parts = h.split(":")
+        print("hmac", k, crypto.hex(ice.hmac_sha1(unhex(parts[0]), unhex(parts[1]))))
+        k += 1
+
+fn rfc5769():
+    let key = bin.from_text("VOkJxbRl1RmTxUk/WvJxBt")
+    let req = unhex("000100582112a442b7e7a701bc34d686fa87dfae802200105354554e207465737420636c69656e7400240004" + "6e0001ff80290008932ff9b151263b36000600096576746a3a68367659202020" + "000800149aeaa70cbfd8cb56781ef2b5b2d3f249c1b571a280280004e57a3bcf")
+    match ice.decode(req):
+        Err(e) => print("5769 yêu cầu", e)
+        Ok(m) =>
+            print("5769 yêu cầu", m.kind, m.username, m.priority, m.controlled, m.controlling, crypto.hex(ice.u64_attr(m.tiebreaker)), ice.check_integrity(req, m, key), ice.check_integrity(req, m, bin.from_text("khác")))
+    let r6 = unhex("010100482112a442b7e7a701bc34d686fa87dfae8022000b7465737420766563746f7220" + "00200014" + "0002a1470113a9faa5d3f179bc25f4b5bed2b9d9" + "00080014a382954e4be67bf11784c97c8292c275bfe3ed4180280004c8fb0b4c")
+    match ice.decode(r6):
+        Err(e) => print("5769 IPv6", e)
+        Ok(m) => print("5769 IPv6", m.kind, m.mapped, ice.check_integrity(r6, m, key))
+    var bad_fp = req
+    bad_fp[req.len() - 1] = bad_fp[req.len() - 1] ^ 1
+    print("5769 FINGERPRINT sai", ice.decode(bad_fp).is_err())
+    var bad_mi = req
+    bad_mi[req.len() - 20] = bad_mi[req.len() - 20] ^ 1
+    var fp_fixed = bad_mi
+    let crc = ice.crc32(fp_fixed.slice(0, fp_fixed.len() - 8)) ^ 0x5354554E
+    var tail: list[u8] = []
+    bin.put_u32_be(tail, crc)
+    for i in range(4):
+        fp_fixed[fp_fixed.len() - 4 + i] = tail[i]
+    match ice.decode(fp_fixed):
+        Ok(m) => print("5769 MESSAGE-INTEGRITY sai", ice.check_integrity(fp_fixed, m, key))
+        Err(e) => print("5769 MESSAGE-INTEGRITY sai", e)
+    let rebuilt = ice.build(0x0001, req.slice(8, 20), [(0x8022, bin.from_text("STUN test client")), (0x0024, ice.u32_attr(0x6e0001ff)), (0x8029, unhex("932ff9b151263b36")), (0x0006, bin.from_text("evtj:h6vY"))], key, true, true)
+    match ice.decode(rebuilt):
+        Err(e) => print("5769 dựng lại", e)
+        Ok(m) => print("5769 dựng lại", m.username, m.priority, crypto.hex(ice.u64_attr(m.tiebreaker)), ice.check_integrity(rebuilt, m, key), rebuilt.len() == req.len())
+
+fn classes():
+    var line = ""
+    for b in [0, 1, 3, 4, 15, 16, 19, 20, 22, 63, 64, 79, 80, 127, 128, 191, 192, 255]:
+        let c = ice.classify([b.to_u8(), 0, 0])
+        var name = "?"
+        match c:
+            StunPacket => name = "stun"
+            ZrtpPacket => name = "zrtp"
+            DtlsPacket => name = "dtls"
+            TurnPacket => name = "turn"
+            RtpPacket => name = "rtp"
+            UnknownPacket => name = "khác"
+        line += f"{b}={name} "
+    print("rfc7983", line)
+    print("rfc7983 rỗng", ice.classify([]) == ice.Class.UnknownPacket)
+
+fn credentials_check():
+    var bytes: list[u8] = []
+    for i in range(32):
+        bytes.push((i * 8).to_u8())
+    match ice.credentials(bytes):
+        Ok((u, p)) => print("credentials", u.len(), p.len(), sdp.is_ice_text(u, 4, 256), sdp.is_ice_text(p, 22, 256), u, p)
+        Err(e) => print(e)
+    print("credentials thiếu byte", ice.credentials([1, 2, 3]).is_err())
+
+fn sim_connect(seed: int, loss: int, a_ctrl: bool, b_ctrl: bool, tell_b: bool, limit: int) -> Sim:
+    var s = make(seed, loss, a_ctrl, b_ctrl, ["10.0.0.1:5000"], ["10.0.0.2:6000"], "", 120000)
+    start(s, true)
+    exchange(s, tell_b)
+    run_until(s, s.now + limit, both_up)
+    return s
+
+fn consistent(s: Sim) -> bool:
+    return both_up(s) and s.sel[0] == "10.0.0.2:6000" and s.sel[1] == "10.0.0.1:5000" and s.a.controlling != s.b.controlling and s.down[0] == "" and s.down[1] == ""
+
+fn roles() -> bool:
+    var all = true
+    var k = 0
+    for ca in [true, false]:
+        for cb in [true, false]:
+            for seed in range(1, 30):
+                let s = sim_connect(seed + k * 100, 0, ca, cb, true, 20000)
+                if not consistent(s):
+                    all = false
+            k += 1
+    return all
+
+fn lossy(count: int, loss: int) -> bool:
+    var good = 0
+    for seed in range(1, count + 1):
+        let s = sim_connect(seed, loss, seed % 3 != 0, seed % 3 != 1, true, 100000)
+        if consistent(s):
+            good += 1
+    return good == count
+
+fn prflx() -> bool:
+    let s = sim_connect(3, 0, true, false, false, 20000)
+    var found = false
+    for r in s.b.remotes:
+        if r.cand.kind == "prflx" and r.addr == "10.0.0.1:5000":
+            found = true
+    return consistent(s) and found
+
+fn stun_gather() -> bool:
+    var s = make(4, 0, true, false, ["10.0.0.1:5000", "10.0.1.1:5001"], ["10.0.0.2:6000"], "203.0.113.5:3478", 120000)
+    start(s, true)
+    run_for(s, 1000)
+    let done = s.a.gathering_done() and s.b.gathering_done()
+    var kinds: list[str] = []
+    for c in s.a.local_candidates():
+        kinds.push(f"{c.kind} {c.ip}:{c.port} {c.raddr}")
+    return done and s.stun_seen >= 2 and kinds == ["host 10.0.0.1:5000 ", "host 10.0.1.1:5001 ", "srflx 198.51.100.7:40000 10.0.0.1", "srflx 198.51.100.7:40001 10.0.1.1"]
+
+fn stun_timeout() -> bool:
+    var s = make(5, 100, true, false, ["10.0.0.1:5000"], [], "203.0.113.5:3478", 120000)
+    start(s, true)
+    run_for(s, 5000)
+    return s.a.gathering_done() and s.a.local_candidates().len() == 1
+
+fn wrong_password() -> bool:
+    var s = make(6, 0, true, false, ["10.0.0.1:5000"], ["10.0.0.2:6000"], "", 20000)
+    start(s, true)
+    s.a.set_remote("bbbb", "xxxxxxxxxxxxxxxxxxxxxx", s.b.local_candidates(), s.now)
+    s.b.set_remote("aaaa", "aaaaaaaaaaaaaaaaaaaaaa", s.a.local_candidates(), s.now)
+    run_for(s, 60000)
+    return s.up[0] < 0 and s.up[1] < 0 and s.down[0] != "" and s.down[1] != "" and s.a.status() == ice.State.Failed
+
+fn consent() -> bool:
+    var s = sim_connect(7, 20, true, false, true, 30000)
+    if not consistent(s):
+        return false
+    run_for(s, 300000)
+    let alive = s.down[0] == "" and s.down[1] == "" and s.a.status() == ice.State.Connected
+    let cut_at = s.now
+    s.loss = [100, 100]
+    run_for(s, 60000)
+    let dt = s.done[0] - cut_at
+    return alive and s.done[0] >= 0 and s.done[1] >= 0 and dt > 25000 and dt < 45000 and s.down[0] == "hết hạn consent (RFC 7675)"
+
+fn routing() -> bool:
+    var s = sim_connect(8, 0, true, false, true, 20000)
+    if not consistent(s):
+        return false
+    let ok = s.a.handle("s0", "10.0.0.2:6000", [22, 254, 253], s.now) == ice.Route.ToDtls
+    let stranger = s.a.handle("s0", "10.9.9.9:1", [22, 254, 253], s.now) == ice.Route.Dropped
+    let junk = s.a.handle("s0", "10.0.0.2:6000", [200, 1, 2], s.now) == ice.Route.Dropped
+    let rtp = s.a.handle("s0", "10.0.0.2:6000", [128, 1, 2], s.now) == ice.Route.Dropped
+    let badstun = s.a.handle("s0", "10.0.0.2:6000", [0, 1, 0, 0, 1, 2], s.now) == ice.Route.Dropped
+    let badaddr = s.a.handle("s0", "nonsense", [22], s.now) == ice.Route.Dropped
+    return ok and stranger and junk and rtp and badstun and badaddr
+
+fn ipv6() -> bool:
+    var s = make(9, 10, true, false, ["[fd00::1]:5000"], ["[fd00::2]:6000"], "", 120000)
+    start(s, true)
+    exchange(s, true)
+    run_until(s, s.now + 60000, both_up)
+    return both_up(s) and s.sel[0] == "[fd00::2]:6000" and s.sel[1] == "[fd00::1]:5000"
+
+fn mixed_candidates() -> bool:
+    var s = make(10, 0, true, false, ["10.0.0.1:5000", "[fd00::1]:5001"], ["10.0.0.2:6000", "[fd00::2]:6001"], "", 120000)
+    start(s, true)
+    let junk = [sdp.Candidate(foundation="1", component=1, protocol="udp", priority=2130706431, ip="a1b2c3d4-0000-4000-8000-0123456789ab.local", port=5555, kind="host", raddr="", rport=0), sdp.Candidate(foundation="2", component=1, protocol="tcp", priority=2105458943, ip="10.0.0.2", port=9, kind="host", raddr="", rport=0), sdp.Candidate(foundation="3", component=2, protocol="udp", priority=1, ip="10.0.0.2", port=6000, kind="host", raddr="", rport=0), sdp.Candidate(foundation="4", component=1, protocol="udp", priority=1, ip="fe80::1", port=6000, kind="host", raddr="", rport=0), sdp.Candidate(foundation="5", component=1, protocol="udp", priority=9999999999, ip="10.0.0.2", port=0, kind="host", raddr="", rport=0)]
+    var cands = junk
+    for c in s.b.local_candidates():
+        cands.push(c)
+    s.a.set_remote("bbbb", "bbbbbbbbbbbbbbbbbbbbbb", cands, s.now)
+    s.b.set_remote("aaaa", "aaaaaaaaaaaaaaaaaaaaaa", s.a.local_candidates(), s.now)
+    run_until(s, s.now + 20000, both_up)
+    return both_up(s) and s.a.remotes.len() == 2 and s.a.pairs.len() == 2 and s.a.selected >= 0
+
+fn best_pair() -> bool:
+    var s = make(11, 0, true, false, ["10.0.0.1:5000", "10.0.1.1:5001"], ["10.0.0.2:6000", "10.0.1.2:6001"], "", 120000)
+    start(s, true)
+    exchange(s, true)
+    run_until(s, s.now + 20000, both_up)
+    var best = -1
+    var best_priority = -1
+    for i in range(s.a.pairs.len()):
+        if s.a.pairs[i].priority > best_priority:
+            best_priority = s.a.pairs[i].priority
+            best = i
+    return both_up(s) and s.a.selected == best and s.a.pairs.len() == 4 and s.sel[0] != "" and s.sel[1] != ""
+
+fn main():
+    vectors()
+    rfc5769()
+    classes()
+    credentials_check()
+    check("vai trò mọi tổ hợp, mất 0%", roles())
+    check("mất gói 20%, 200 hạt", lossy(200, 20))
+    check("mất gói 40%, 40 hạt", lossy(40, 40))
+    check("peer-reflexive", prflx())
+    check("server-reflexive qua STUN", stun_gather())
+    check("STUN không trả lời thì vẫn xong gom ứng viên", stun_timeout())
+    check("sai mật khẩu thì không kết nối", wrong_password())
+    check("consent 300 giây rồi phát hiện đứt", consent())
+    check("phân loại gói theo cặp đã xác thực", routing())
+    check("IPv6", ipv6())
+    check("bỏ qua mDNS, TCP, link-local, cổng 0", mixed_candidates())
+    check("chọn cặp ưu tiên cao nhất", best_pair())

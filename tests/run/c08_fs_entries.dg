@@ -1,0 +1,15 @@
+import std.fs
+import std.os
+import std.time
+
+fn main():
+    let d = os.temp_dir() + f"/dg_entries_{os.pid()}"
+    print(fs.create_dir_all(d + "/con/cháu"), fs.write_text(d + "/a.b", "xyz"), fs.write_text(d + "/a", ""), fs.write_text(d + "/ệ", "12345"))
+    match fs.entries(d):
+        Err(e) => print(e)
+        Ok(all) =>
+            for e in all:
+                print(e.name, e.kind, e.size, (time.unix_ms() - e.modified).abs() < 60000)
+            print(fs.list_dir(d).unwrap_or([]) == all.map(fn(e): e.name))
+    print(fs.entries(d + "/a").is_err(), fs.entries(d + "/không có").is_err(), fs.entries(d + "/*").is_err(), fs.entries(d + "/con/cháu").unwrap_or([]).len())
+    print(fs.remove_all(d))

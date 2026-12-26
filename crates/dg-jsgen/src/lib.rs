@@ -101,6 +101,7 @@ const JS_EXTERNS: &[&str] = &[
     "dg_bin_text",
     "dg_bin_set",
     "dg_fs_list_dir",
+    "dg_fs_entries",
     "dg_fs_create_dir_all",
     "dg_fs_remove",
     "dg_fs_rename",

@@ -3505,6 +3505,63 @@ static int64_t dg_fs_remove_all(dg_str path, dg_str* err) {
     return e ? dg_fs_fail(path, e, err) : 0;
 }
 #endif
+static void dg_fs_entry(dg_list_str* l, dg_str name, char kind, int64_t size, int64_t modified) {
+    char rest[64];
+    int n = snprintf(rest + 1, sizeof rest - 1, "%c %lld %lld", kind, (long long)size, (long long)modified);
+    rest[0] = 0;
+    dg_sb sb = { NULL, 0, 0 };
+    dg_sb_str(&sb, name);
+    dg_sb_lit(&sb, rest, n + 1);
+    dg_drop_str(&name);
+    dg_str whole = { 0 };
+    dg_set_owned(&whole, &sb);
+    dg_lstr_push(l, whole);
+}
+static int64_t dg_fs_entries(dg_str path, dg_list_str* out, dg_str* err) {
+    DG_PC_OR_FAIL(pc, path, err);
+    dg_list_str l = { NULL, 0, 0 };
+#ifdef _WIN32
+    size_t n = wcslen(pc);
+    if (wcspbrk(pc, L"*?")) { dg_free(pc); return dg_fs_fail(path, ENOENT, err); }
+    wchar_t* pat = (wchar_t*)dg_alloc((n + 3) * sizeof(wchar_t));
+    memcpy(pat, pc, n * sizeof(wchar_t));
+    if (n > 0 && !DG_IS_SEP(pc[n - 1]) && pc[n - 1] != L':') pat[n++] = L'\\';
+    pat[n++] = L'*';
+    pat[n] = 0;
+    dg_find f;
+    void* it = FindFirstFileW(pat, (void*)&f);
+    int e = it == DG_BAD_HANDLE ? dg_win_errno() : 0;
+    dg_free(pat);
+    dg_free(pc);
+    if (e) return dg_fs_fail(path, e == ENOENT && dg_fs_exists(path) ? ENOTDIR : e, err);
+    do {
+        if (!wcscmp(f.name, L".") || !wcscmp(f.name, L"..")) continue;
+        bool dir = (f.attributes & 0x10) != 0;
+        int64_t ticks = (int64_t)(((uint64_t)f.times[5] << 32) | f.times[4]);
+        int64_t size = dir ? 0 : (int64_t)(((uint64_t)f.size[0] << 32) | f.size[1]);
+        dg_fs_entry(&l, dg_str_from_w(f.name, (int)wcslen(f.name)), dg_find_is_link(&f) ? 'l' : dir ? 'd' : 'f', size, ticks / 10000 - 11644473600000LL);
+    } while (FindNextFileW(it, (void*)&f));
+    FindClose(it);
+#else
+    errno = 0;
+    DIR* d = opendir(pc);
+    int e = errno;
+    dg_free(pc);
+    if (!d) return dg_fs_fail(path, e ? e : EIO, err);
+    struct dirent* de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        struct stat st;
+        if (fstatat(dirfd(d), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+        char kind = S_ISLNK(st.st_mode) ? 'l' : S_ISDIR(st.st_mode) ? 'd' : S_ISREG(st.st_mode) ? 'f' : 'o';
+        dg_fs_entry(&l, dg_str_copy_n(de->d_name, (int64_t)strlen(de->d_name)), kind, kind == 'f' ? (int64_t)st.st_size : 0, (int64_t)st.st_mtime * 1000);
+    }
+    closedir(d);
+#endif
+    if (l.len > 1) qsort(l.data, (size_t)l.len, sizeof(dg_str), dg_name_cmp);
+    *out = l;
+    return 0;
+}
 static int64_t dg_fs_rename(dg_str from, dg_str to, dg_str* err) {
     dg_pc* a = dg_pc_new(from);
     dg_pc* b = dg_pc_new(to);

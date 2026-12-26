@@ -353,7 +353,7 @@ fn main():
 
 ### 10.2. `std.process`
 
-`import std.process` chạy chương trình con, không qua shell: `process.run(cmd, args)` trả `Result[Output, Error]`, `Output` gồm `code`, `stdout`, `stderr`; `process.run_timeout(cmd, args, ms)` giết tiến trình khi quá hạn. Mã thoát khác 0 vẫn là `Ok`. Lỗi: `NotFound`, `PermissionDenied`, `TimedOut`, `Other`.
+`import std.process` chạy chương trình con, không qua shell: `process.run(cmd, args)` trả `Result[Output, Error]`, `Output` gồm `code`, `stdout`, `stderr`; `process.run_timeout(cmd, args, ms)` giết tiến trình khi quá hạn. Mã thoát khác 0 vẫn là `Ok`. Lỗi: `NotFound`, `PermissionDenied`, `TimedOut`, `Other`. `process.start(..)` chạy chương trình con song song với các task `async`: ghi stdin, đọc stdout/stderr dần, đợi có hạn, giết cả cây tiến trình.
 
 ```dg
 import std.process
