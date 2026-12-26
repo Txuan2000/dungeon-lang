@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>std.webrtc</title>
+<script>
+const text = "xin chào 🐉"
+
+const post = async (path, body) => {
+    const response = await fetch(path, { method: "POST", body })
+    const answer = await response.text()
+    if (!response.ok) throw new Error(path + ": " + answer)
+    return answer
+}
+
+const gathered = pc => new Promise(done => {
+    const check = () => pc.iceGatheringState === "complete" && done()
+    pc.addEventListener("icegatheringstatechange", check)
+    check()
+})
+
+const within = (promise, what) => Promise.race([
+    promise,
+    new Promise((_, fail) => setTimeout(() => fail(new Error("quá 40 giây: " + what)), 40000)),
+])
+
+const exchange = channel => new Promise((done, fail) => {
+    channel.binaryType = "arraybuffer"
+    const start = () => {
+        channel.send(text)
+        channel.send("")
+        for (let i = 0; i < 20; i++) channel.send(new Uint8Array(60000).fill(i))
+    }
+    let seen = 0
+    channel.onmessage = ({ data }) => {
+        const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : null
+        const good = seen === 0 ? data === text
+            : seen === 1 ? data === ""
+            : bytes !== null && bytes.length === 60000 && bytes[0] === seen - 2 && bytes[59999] === seen - 2
+        if (!good) fail(new Error("tin thứ " + seen + " sai"))
+        seen += 1
+        if (seen === 22) done()
+    }
+    channel.onclose = () => fail(new Error("kênh đóng sớm, đã nhận " + seen))
+    if (channel.readyState === "open") start()
+    else channel.onopen = start
+})
+
+const kinds = async pc => {
+    const stats = await pc.getStats()
+    for (const pair of stats.values())
+        if (pair.type === "candidate-pair" && pair.state === "succeeded" && pair.nominated)
+            return stats.get(pair.remoteCandidateId)?.candidateType ?? "?"
+    return "?"
+}
+
+const pageOffers = async (name, pc) => {
+    const talking = exchange(pc.createDataChannel("trang"))
+    await pc.setLocalDescription(await pc.createOffer())
+    await within(gathered(pc), "tìm địa chỉ")
+    await pc.setRemoteDescription({ type: "answer", sdp: await post("/answer/" + name, pc.localDescription.sdp) })
+    await within(talking, "trò chuyện")
+}
+
+const pageAnswers = async (name, pc) => {
+    const talking = new Promise((done, fail) => {
+        pc.ondatachannel = event => exchange(event.channel).then(done, fail)
+    })
+    const offer = JSON.parse(await post("/offer/" + name, ""))
+    await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp })
+    await pc.setLocalDescription(await pc.createAnswer())
+    await within(gathered(pc), "tìm địa chỉ")
+    await post("/accept/" + offer.id, pc.localDescription.sdp)
+    await within(talking, "trò chuyện")
+}
+
+const main = async () => {
+    const lines = [navigator.userAgent]
+    let good = true
+    for (const name of await (await fetch("/cases")).json()) {
+        for (const [who, run] of [["trang gọi", pageOffers], ["Dungeon gọi", pageAnswers]]) {
+            const pc = new RTCPeerConnection()
+            try {
+                await run(name, pc)
+                const kind = await kinds(pc)
+                const right = name === "direct" || kind !== "host"
+                good &&= right
+                lines.push(`${right ? "PASS" : "FAIL"} ${name}, ${who}: ứng viên của Dungeon là ${kind}`)
+            } catch (error) {
+                good = false
+                lines.push(`FAIL ${name}, ${who}: ${error}`)
+            }
+            pc.close()
+        }
+    }
+    await post("/result/" + (good ? "ok" : "failed"), lines.join("\n"))
+}
+
+main().catch(error => post("/result/failed", String(error)))
+</script>

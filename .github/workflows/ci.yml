@@ -241,6 +241,30 @@ jobs:
       - name: Check dg verify against Python and against real runs
         run: python3 scripts/fuzz_verify.py target/debug/dg fuzz-verify --rounds 3
 
+  browsers:
+    name: browsers (${{ matrix.host.name }})
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - { name: "Chrome, Firefox, TURN, IPv6", runner: ubuntu-latest }
+          - { name: Safari, runner: macos-latest }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - name: Install a TURN server
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y coturn
+          sudo systemctl stop coturn || true
+      - name: Build dg
+        run: cargo build -p dg
+      - name: Talk to real browsers
+        run: bash scripts/check_browsers.sh target/debug/dg
+
   sanitize:
     runs-on: ubuntu-latest
     steps:

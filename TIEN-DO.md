@@ -87,7 +87,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   outline, nhảy định nghĩa, gợi ý, tham chiếu, đổi tên, inlay hint.
 - **26/12/2026 (thư viện cho agent):** tiến trình con chạy song song (`process.start`), `fetch.stream` (SSE), terminal tương tác (`std.term`, `keys`,
   `editor`, `width`), AES-GCM, `std.base64`, SQLite có FTS5, YAML, QR, diff, DTLS 1.2 và kênh dữ liệu WebRTC (`std.webrtc`, đã nói chuyện với Chrome và
-  aiortc; chưa thử Firefox, Safari và UDP IPv6 thật; không có TURN), duyệt và tìm trong mã nguồn (`std.ignore`, `globs`, `grep`).
+  aiortc), duyệt và tìm trong mã nguồn (`std.ignore`, `globs`, `grep`).
+- **Sau 0.1.2 (chưa phát hành):** WebRTC qua TURN (UDP, TCP, TLS), regex có lớp Unicode và cờ giữa mẫu, đường dẫn dài trên Windows. CI có job `browsers`
+  nói chuyện với Chrome, Firefox, Safari, coturn và qua UDP IPv6 giữa hai mạng ảo (`scripts/check_browsers.sh`). WebRTC chưa có âm thanh và hình ảnh.
 
 ## Giới hạn đã biết — xử lý ở giai đoạn sau
 
