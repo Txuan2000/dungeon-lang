@@ -1,0 +1,5 @@
+# expect-panic: giá trị của thuộc tính `onclick` là mã
+import std.html
+
+fn main():
+    print(html.attr("onClick", "save()").markup)

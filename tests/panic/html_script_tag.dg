@@ -1,0 +1,5 @@
+# expect-panic: nội dung của thẻ `script` là mã
+import std.html
+
+fn main():
+    print(html.tag("script", [], [html.text("alert(1)")]).markup)

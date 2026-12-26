@@ -533,7 +533,7 @@ fn accepts_gzip(accepted: str) -> bool:
 fn redirect(url: str) -> Response:
     return empty(303).with_header("Location", url)
 
-## Thay `& < > " '` để ghép chữ vào HTML an toàn.
+## Thay `& < > " '`: đủ cho nội dung và thuộc tính **có dấu nháy**. Không lọc `javascript:` trong `href`, không dùng trong `<script>`; `std.html` dựng đúng cho từng chỗ.
 fn escape_html(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 

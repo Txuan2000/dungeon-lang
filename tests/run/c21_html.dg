@@ -1,0 +1,17 @@
+import std.html
+import std.json
+
+fn attacks() -> list[str]:
+    return ["<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "' onmouseover='alert(1)", "x onclick=alert(1)", "</script><script>alert(1)</script>", "&lt;b&gt;", "`${alert(1)}`", "tên & \"tuổi\""]
+
+fn addresses() -> list[str]:
+    return ["/a/b?x=1&y=2", "../up", "trang:1", "https://a.example/?q=\"><b>", "HTTPS://A.example", "mailto:a@b.example", "javascript:alert(1)", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "java\nscript:alert(1)", "java\tscript:alert(1)", "\0javascript:alert(1)", "&#106;avascript:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:x", ":x", "?u=javascript:x", "#javascript:x", ""]
+
+fn main():
+    for s in attacks():
+        print(html.tag("p", [html.attr("title", s)], [html.text(s)]).markup)
+        print(html.json_data("d", json.Value.Str(s)).markup)
+    for s in addresses():
+        print(html.tag("a", [html.attr("href", s)], []).markup)
+    let row = html.tag("BR", [], [html.text("bỏ qua")])
+    print(html.join([html.raw("<b>sẵn</b>"), row, html.tag("img", [html.attr("SRC", "javascript:x"), html.attr("data-id", "javascript:x")], [])]).markup)

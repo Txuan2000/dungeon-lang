@@ -1,0 +1,36 @@
+<p title="&lt;script&gt;alert(1)&lt;/script&gt;">&lt;script&gt;alert(1)&lt;/script&gt;</p>
+<script type="application/json" id="d">"\u003cscript\u003ealert(1)\u003c/script\u003e"</script>
+<p title="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;">&quot;&gt;&lt;img src=x onerror=alert(1)&gt;</p>
+<script type="application/json" id="d">"\"\u003e\u003cimg src=x onerror=alert(1)\u003e"</script>
+<p title="&#39; onmouseover=&#39;alert(1)">&#39; onmouseover=&#39;alert(1)</p>
+<script type="application/json" id="d">"' onmouseover='alert(1)"</script>
+<p title="x onclick=alert(1)">x onclick=alert(1)</p>
+<script type="application/json" id="d">"x onclick=alert(1)"</script>
+<p title="&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;">&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;</p>
+<script type="application/json" id="d">"\u003c/script\u003e\u003cscript\u003ealert(1)\u003c/script\u003e"</script>
+<p title="&amp;lt;b&amp;gt;">&amp;lt;b&amp;gt;</p>
+<script type="application/json" id="d">"\u0026lt;b\u0026gt;"</script>
+<p title="`${alert(1)}`">`${alert(1)}`</p>
+<script type="application/json" id="d">"`${alert(1)}`"</script>
+<p title="tên &amp; &quot;tuổi&quot;">tên &amp; &quot;tuổi&quot;</p>
+<script type="application/json" id="d">"tên \u0026 \"tuổi\""</script>
+<a href="/a/b?x=1&amp;y=2"></a>
+<a href="../up"></a>
+<a href="#"></a>
+<a href="https://a.example/?q=&quot;&gt;&lt;b&gt;"></a>
+<a href="HTTPS://A.example"></a>
+<a href="mailto:a@b.example"></a>
+<a href="#"></a>
+<a href="#"></a>
+<a href="#"></a>
+<a href="#"></a>
+<a href="#"></a>
+<a href="#"></a>
+<a href="&amp;#106;avascript:alert(1)"></a>
+<a href="#"></a>
+<a href="#"></a>
+<a href="#"></a>
+<a href="?u=javascript:x"></a>
+<a href="#javascript:x"></a>
+<a href=""></a>
+<b>sẵn</b><br><img src="#" data-id="javascript:x">

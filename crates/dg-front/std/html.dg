@@ -1,0 +1,107 @@
+## Dựng HTML mà dữ liệu lạ không chèn được mã (XSS): mỗi chỗ đặt dữ liệu có cách thoát riêng.
+##
+##     import std.html
+##
+##     let row = html.tag("li", [html.attr("title", name)], [html.text(name)])
+##     let link = html.tag("a", [html.attr("href", address)], [html.text("Trang chủ")])
+##     let state = html.json_data("state", value)
+##
+## `text` cho nội dung, `attr` cho thuộc tính (kèm lọc URL), `json_data` để đưa dữ liệu cho JavaScript. Chỉ `raw` là không thoát gì.
+## Gửi đi: `http.html(200, "<!doctype html>" + page.markup)`.
+
+import std.bin
+import std.json
+
+## Một đoạn HTML đã an toàn. `markup` là chữ HTML.
+struct Html:
+    markup: str
+
+## Một thuộc tính đã an toàn.
+struct Attr:
+    markup: str
+
+## Chữ thường: mọi ký tự hiện ra đúng như đã viết.
+fn text(s: str) -> Html:
+    return Html(markup=escape(s))
+
+## HTML viết sẵn, chèn nguyên văn. Đừng bao giờ đưa dữ liệu của người dùng vào đây.
+fn raw(trusted: str) -> Html:
+    return Html(markup=trusted)
+
+## Nhiều đoạn nối liền nhau.
+fn join(parts: list[Html]) -> Html:
+    var out = ""
+    for p in parts:
+        out += p.markup
+    return Html(markup=out)
+
+## Thuộc tính `name="value"`. `href`, `src`, `action` và các thuộc tính URL khác đi qua `safe_url`.
+## Panic nếu `name` không phải tên hợp lệ, hoặc là `on...`, `style`, `srcdoc`: giá trị của chúng là mã, hãy viết cả thẻ bằng `raw`.
+fn attr(name: str, value: str) -> Attr:
+    let low = name.to_lower()
+    if not is_name(low):
+        panic("tên thuộc tính HTML không hợp lệ")
+    if low.starts_with("on") or low == "style" or low == "srcdoc":
+        panic("giá trị của thuộc tính `" + low + "` là mã, không nhận dữ liệu")
+    if ["href", "src", "action", "formaction", "poster", "cite", "data", "ping", "background", "manifest", "xlink:href"].contains(low):
+        return Attr(markup=" " + low + "=\"" + escape(safe_url(value)) + "\"")
+    return Attr(markup=" " + low + "=\"" + escape(value) + "\"")
+
+## Một thẻ cùng thuộc tính và nội dung. Thẻ không có nội dung (`br`, `img`, `input`...) bỏ qua `children`.
+## Panic nếu `name` không phải tên hợp lệ, hoặc là `script`, `style`: dùng `json_data` cho dữ liệu và `raw` cho mã viết sẵn.
+fn tag(name: str, attrs: list[Attr], children: list[Html]) -> Html:
+    let low = name.to_lower()
+    if not is_name(low):
+        panic("tên thẻ HTML không hợp lệ")
+    if low == "script" or low == "style":
+        panic("nội dung của thẻ `" + low + "` là mã, không nhận dữ liệu")
+    var out = "<" + low
+    for a in attrs:
+        out += a.markup
+    out += ">"
+    if ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"].contains(low):
+        return Html(markup=out)
+    for c in children:
+        out += c.markup
+    return Html(markup=out + "</" + low + ">")
+
+## Dữ liệu cho JavaScript của trang, đọc bằng `JSON.parse(document.getElementById(id).textContent)`.
+fn json_data(id: str, value: json.Value) -> Html:
+    let body = json.to_str(value).replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return Html(markup="<script type=\"application/json\" id=\"" + escape(id) + "\">" + body + "</script>")
+
+## `url` nếu nó là đường dẫn tương đối hoặc `http`, `https`, `mailto`, `tel`; còn lại (`javascript:`, `data:`...) thành `#`.
+fn safe_url(url: str) -> str:
+    let clean = url.replace("\t", "").replace("\n", "").replace("\r", "")
+    var scheme = ""
+    for b in bin.from_text(clean):
+        let c = b.to_int()
+        if c < 33 and scheme == "":
+            return "#"
+        if c == 47 or c == 63 or c == 35:
+            return clean
+        if c == 58:
+            return clean if ["http", "https", "mailto", "tel"].contains(scheme) else "#"
+        scheme += lower_letter(c)
+    return clean
+
+## @internal
+fn lower_letter(c: int) -> str:
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    let at = c - 65 if c >= 65 and c <= 90 else c - 97
+    return letters.slice(at, at + 1) if at >= 0 and at < 26 else "?"
+
+## @internal
+fn is_name(low: str) -> bool:
+    var first = true
+    for b in bin.from_text(low):
+        let c = b.to_int()
+        let letter = c >= 97 and c <= 122
+        if not letter and (first or not ((c >= 48 and c <= 57) or c == 45 or c == 95 or c == 58)):
+            return false
+        first = false
+    return not first
+
+## @internal
+fn escape(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
