@@ -1,0 +1,46 @@
+import std.net
+import std.task
+
+fn fill(n: int) -> list[u8]:
+    var out: list[u8] = []
+    for i in range(n):
+        out.push(7)
+    return out
+
+async fn feed(l: net.Listener):
+    match await l.accept():
+        Err(e) => print(e.text())
+        Ok(s) =>
+            let sent = await s.write_bytes(fill(60000))
+            s.close()
+
+async fn beat(n: Rc[int], on: Rc[bool]):
+    while on.get():
+        await task.sleep_ms(5)
+        n.set(n.get() + 1)
+
+async fn main():
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let at = l.local_addr()
+            let feeding = feed(l)
+            match await net.connect(at):
+                Err(e) => print(e.text())
+                Ok(s) =>
+                    await feeding
+                    let n = rc(0)
+                    let on = rc(true)
+                    let same = n
+                    let still = on
+                    let beating = beat(same, still)
+                    var total = 0
+                    while true:
+                        let part = (await s.read_bytes(1)).unwrap_or([])
+                        if part.is_empty():
+                            break
+                        total += part.len()
+                    print("đủ dữ liệu", total)
+                    print("task khác vẫn chạy", n.get() >= 3)
+                    on.set(false)
+                    await beating

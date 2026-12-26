@@ -199,6 +199,8 @@ fn listen(addr: str) -> Result[Listener, Error]:
 
 ## @internal
 async fn accept_fd(fd: int, at: int) -> Result[Stream, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var s = -1
         var msg = ""
@@ -336,6 +338,8 @@ fn connect_timeout(addr: str, ms: int) -> task.Task[Result[Stream, Error]]:
 
 ## @internal
 async fn read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out = ""
         var msg = ""
@@ -358,6 +362,8 @@ async fn write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
         let r = write_raw(fd, data, off, n, msg)
         if r == 0:
             off += n
+            if task.due_raw() != 0:
+                await task.sleep_ms(0)
         elif r == 10:
             if await wait_raw(fd, 1, at) != 0:
                 return Err(TimedOut)
@@ -367,6 +373,8 @@ async fn write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
 
 ## @internal
 async fn read_bytes_fd(fd: int, max: int, at: int) -> Result[list[u8], Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out: list[u8] = []
         var msg = ""
@@ -390,6 +398,8 @@ async fn write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Error]:
         let r = write_bytes_raw(fd, buf, off, n, msg)
         if r == 0:
             off += n
+            if task.due_raw() != 0:
+                await task.sleep_ms(0)
         elif r == 10:
             if await wait_raw(fd, 1, at) != 0:
                 return Err(TimedOut)
@@ -427,6 +437,8 @@ fn udp_bind(addr: str) -> Result[Udp, Error]:
 
 ## @internal
 async fn udp_recv(fd: int, max: int, at: int) -> Result[Datagram, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out: list[u8] = []
         var sender = ""
@@ -458,6 +470,8 @@ async fn udp_send(fd: int, addr: str, data: list[u8]) -> Result[int, Error]:
     resolve_free_raw(id)
     if r != 0:
         return Err(to_error(r, msg))
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     return Ok(buf.len())
 
 impl Udp:
@@ -599,6 +613,8 @@ fn tls_connect_as(addr: str, server_name: str, ca_pem: str, identity: TlsConfig)
 
 ## @internal
 async fn tls_read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out = ""
         var msg = ""
@@ -613,6 +629,8 @@ async fn tls_read_fd(fd: int, max: int, at: int) -> Result[str, Error]:
 
 ## @internal
 async fn tls_read_bytes_fd(fd: int, max: int, at: int) -> Result[list[u8], Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var out: list[u8] = []
         var msg = ""
@@ -649,6 +667,8 @@ async fn tls_write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Err
         let r = tls_write_bytes_raw(fd, buf, off, n, msg)
         if r == 0:
             off += n
+            if task.due_raw() != 0:
+                await task.sleep_ms(0)
         elif r == 10 or r == 11:
             if await tls_wait(fd, r, at) != 0:
                 return Err(TimedOut)
@@ -666,6 +686,8 @@ async fn tls_write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
         let r = tls_write_raw(fd, data, off, n, msg)
         if r == 0:
             off += n
+            if task.due_raw() != 0:
+                await task.sleep_ms(0)
         elif r == 10 or r == 11:
             if await tls_wait(fd, r, at) != 0:
                 return Err(TimedOut)

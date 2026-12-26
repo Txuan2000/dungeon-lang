@@ -265,6 +265,8 @@ async fn feed(id: int, bytes: list[u8]) -> bool:
         let r = write_raw(id, data, off, n)
         if r == 0:
             off += n
+            if task.due_raw() != 0:
+                await task.sleep_ms(0)
         elif r == 10:
             let woken = await park_raw(key_raw(id), NEVER)
         else:
@@ -273,6 +275,8 @@ async fn feed(id: int, bytes: list[u8]) -> bool:
 
 ## @internal
 async fn next_part(r: Reader, max: int) -> list[u8]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var part: list[u8] = []
         let state = read_raw(r.id, r.which, max, part)
@@ -287,6 +291,8 @@ async fn any_line(r: Reader) -> Option[str]:
 
 ## @internal
 async fn next_line(r: Reader, at: int) -> Result[Option[str], Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var line = ""
         let state = line_raw(r.id, r.which, line)

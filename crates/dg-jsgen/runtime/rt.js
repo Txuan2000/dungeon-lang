@@ -1550,6 +1550,15 @@ function x_dg_net_close(fd) {
   net_end(o);
 }
 const PARK = { last: 0n, waiting: new Map() };
+let loop_turned = -1;
+function x_dg_loop_due() {
+  const now = Date.now();
+  if (loop_turned < 0) {
+    loop_turned = now;
+    setImmediate(() => { loop_turned = -1; });
+  }
+  return now - loop_turned >= 5 ? 1n : 0n;
+}
 function x_dg_task_park_key() {
   return ++PARK.last;
 }

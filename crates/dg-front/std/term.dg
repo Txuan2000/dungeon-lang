@@ -102,6 +102,8 @@ fn split_ready(input: Arc[Input], bytes: list[u8], quiet: bool):
 
 ## @internal
 async fn next_event(input: Arc[Input]) -> Option[keys.Event]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     while true:
         var state = input.replace(no_input())
         let first = state.ready.pop()

@@ -2292,6 +2292,12 @@ static dg_chan* dg_task_sleep(int64_t ms) {
 enum { DG_PARK_BUCKETS = 256 };
 static dg_parked* dg_park_tab[DG_PARK_BUCKETS];
 static int64_t dg_park_last;
+static int64_t dg_loop_turned = -1;
+static int64_t dg_loop_due(void) {
+    int64_t now = dg_now_ms();
+    if (dg_loop_turned < 0) dg_loop_turned = now;
+    return now - dg_loop_turned >= 5;
+}
 static int64_t dg_task_park_key(void) { dg_exec_only(); return ++dg_park_last; }
 static dg_chan* dg_park_remove(dg_parked* p) {
     dg_chan* c = p->c;
@@ -2555,7 +2561,7 @@ static void dg_run_loop(dg_chan* rx) {
 #endif
         dg_io_wait(wait);
         now = dg_now_ms();
-        dg_loop_now = now;
+        dg_loop_now = dg_loop_turned = now;
         int64_t turn = dg_timer_seq;
         while (dg_ntimers > 0 && dg_timers[0].at <= now && dg_timers[0].seq < turn) {
             dg_timer t = dg_timer_take(0);
