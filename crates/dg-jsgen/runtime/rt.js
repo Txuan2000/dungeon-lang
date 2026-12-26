@@ -605,7 +605,12 @@ function fmt_str(s) {
   for (const ch of s) r += esc(ch.codePointAt(0), 34);
   return r + '"';
 }
-// C `%.{p}g` for the first precision p in [p0, p1] that round-trips, then normalized like dg_rt.h.
+function to_exp(v, digits) {
+  const up = v.toExponential(digits);
+  if (!v.toExponential(digits + 1).includes("5e")) return up;
+  const tie = new RegExp(`^(-?\\d(?:\\.\\d{${digits}})?)\\.?50*(e.*)$`).exec(v.toExponential(digits + 60));
+  return tie && "02468".includes(tie[1].at(-1)) ? tie[1] + tie[2] : up;
+}
 function fmt_float(v, p0, p1, rt) {
   if (v !== v) return "nan";
   if (v === Infinity) return "inf";
@@ -613,7 +618,7 @@ function fmt_float(v, p0, p1, rt) {
   if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
   let p = p0, s;
   for (;; p++) {
-    s = v.toExponential(p - 1);
+    s = to_exp(v, p - 1);
     if (p >= p1 || rt(parseFloat(s)) === v) break;
   }
   const m = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(s);
