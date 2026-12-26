@@ -81,7 +81,8 @@ const ZIG_DISTS: &[ZigDist] = &[
 ];
 
 pub const SOLVER_VERSION: &str = "0.11.1";
-const SOLVER_MEMORY_MB: u32 = 2048;
+pub const SOLVER_MEMORY_MB: u64 = 2048;
+const LEAST_SOLVER_MEMORY_MB: u64 = 256;
 
 struct SolverDist {
     host: &'static str,
@@ -150,39 +151,185 @@ pub fn ensure_solver() -> Result<PathBuf, String> {
     Ok(exe)
 }
 
-pub fn solve(exe: &Path, script: &str, timeout_ms: u64) -> Result<String, String> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolverShare {
+    pub at_once: usize,
+    pub memory_mb: u64,
+}
+
+pub fn solver_share() -> SolverShare {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    share_of(free_memory_mb(), cpus)
+}
+
+fn share_of(free_mb: Option<u64>, cpus: usize) -> SolverShare {
+    let usable = free_mb.map_or(SOLVER_MEMORY_MB, |mb| mb / 4 * 3);
+    let fit = usize::try_from(usable / SOLVER_MEMORY_MB).unwrap_or(usize::MAX);
+    SolverShare {
+        at_once: fit.clamp(1, cpus.max(1)),
+        memory_mb: usable.clamp(LEAST_SOLVER_MEMORY_MB, SOLVER_MEMORY_MB),
+    }
+}
+
+#[cfg(windows)]
+fn free_memory_mb() -> Option<u64> {
+    #[repr(C)]
+    struct Status {
+        length: u32,
+        load: u32,
+        total_and_free: [u64; 7],
+    }
+    extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut Status) -> i32;
+    }
+    let mut status = Status {
+        length: std::mem::size_of::<Status>() as u32,
+        load: 0,
+        total_and_free: [0; 7],
+    };
+    // SAFETY: `Status` has the layout of MEMORYSTATUSEX and `length` says so.
+    let read = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
+    let [_, free_physical, _, free_commit, ..] = status.total_and_free;
+    read.then_some(free_physical.min(free_commit) >> 20)
+}
+
+#[cfg(target_os = "macos")]
+fn free_memory_mb() -> Option<u64> {
+    let out = Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    let total: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    Some((total >> 20) / 2)
+}
+
+#[cfg(target_os = "linux")]
+fn free_memory_mb() -> Option<u64> {
+    let host = free_in_meminfo(&fs::read_to_string("/proc/meminfo").ok()?)?;
+    let own = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let container = free_in_cgroups(Path::new("/sys/fs/cgroup"), &own);
+    Some(container.map_or(host, |mb| mb.min(host)))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn free_memory_mb() -> Option<u64> {
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn free_in_meminfo(text: &str) -> Option<u64> {
+    let line = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kb: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb >> 10)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn free_in_cgroups(root: &Path, own: &str) -> Option<u64> {
+    let own = own.lines().find_map(|l| l.strip_prefix("0::/"))?;
+    let read = |dir: &Path, name: &str| fs::read_to_string(root.join(dir).join(name)).ok();
+    let number = |text: String| text.trim().parse::<u64>().ok();
+    let free = |dir: &Path| {
+        let max = number(read(dir, "memory.max")?)?;
+        let used = number(read(dir, "memory.current")?)?;
+        let stat = read(dir, "memory.stat").unwrap_or_default();
+        let cached = stat
+            .lines()
+            .find_map(|l| l.strip_prefix("inactive_file "))
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or(0);
+        Some(max.saturating_sub(used.saturating_sub(cached)) >> 20)
+    };
+    Path::new(own).ancestors().filter_map(free).min()
+}
+
+pub fn solve(exe: &Path, script: &str, timeout_ms: u64, memory_mb: u64) -> Result<String, String> {
     let broken = |e: std::io::Error| format!("không chạy được bộ giải {}: {e}", exe.display());
-    let mut child = spawn_built(
-        Command::new(exe)
-            .env_clear()
-            .args(["-t", &timeout_ms.to_string()])
-            .args(["-M", &SOLVER_MEMORY_MB.to_string()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-    )
-    .map_err(broken)?;
+    let mut cmd = Command::new(exe);
+    cmd.env_clear()
+        .args(["-t", &timeout_ms.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    cap_address_space(&mut cmd, memory_mb);
+    let mut child = spawn_built(&mut cmd).map_err(broken)?;
+    #[cfg(windows)]
+    let job = match memcap::apply(&child, memory_mb) {
+        Ok(job) => job,
+        Err(e) => {
+            let _ = child.kill();
+            return Err(e);
+        }
+    };
+    let out = drain(child.stdout.take().unwrap());
+    let err = drain(child.stderr.take().unwrap());
     let sent = match child.stdin.take() {
         Some(mut stdin) => stdin.write_all(script.as_bytes()),
         None => Ok(()),
     };
-    let out = child.wait_with_output().map_err(broken)?;
-    let answer = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    #[cfg(not(target_os = "macos"))]
+    let (status, over_memory) = (child.wait().map_err(broken)?, false);
+    #[cfg(target_os = "macos")]
+    let (status, over_memory) = wait_below(&mut child, memory_mb).map_err(broken)?;
+    #[cfg(windows)]
+    drop(job);
+    let answer = out.join().unwrap_or_default().trim().to_string();
+    let said = err.join().unwrap_or_default().trim().to_string();
     if ["sat", "unsat", "unknown"]
         .iter()
         .any(|a| answer.starts_with(a))
     {
         return Ok(answer);
     }
-    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if over_memory || ran_out_of_memory(&said, status) {
+        return Ok(dg_verify::OUT_OF_MEMORY.into());
+    }
     if said.contains("[error]") {
         return Err(format!("lỗi nội bộ của dg verify: bộ giải báo {said}"));
     }
-    sent.or_else(|e| match out.status.success() {
+    sent.or_else(|e| match status.success() {
         true => Err(broken(e)),
         false => Ok(()),
     })?;
     Ok("unknown".into())
+}
+
+fn ran_out_of_memory(said: &str, status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    let killed = std::os::unix::process::ExitStatusExt::signal(&status) == Some(9);
+    #[cfg(not(unix))]
+    let killed = {
+        const STACK_COULD_NOT_GROW: i32 = 0xC000_00FD_u32 as i32;
+        status.code() == Some(STACK_COULD_NOT_GROW)
+    };
+    let said = said.to_lowercase();
+    let signs = ["bad_alloc", "out of memory", "allocate memory"];
+    !status.success() && (killed || signs.iter().any(|s| said.contains(s)))
+}
+
+#[cfg(target_os = "macos")]
+fn wait_below(
+    child: &mut std::process::Child,
+    memory_mb: u64,
+) -> std::io::Result<(std::process::ExitStatus, bool)> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok((status, false));
+        }
+        if memory_of(child.id() as i32) > memory_mb << 20 {
+            child.kill()?;
+            return Ok((child.wait()?, true));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut b = vec![];
+        let _ = r.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
+    })
 }
 
 const MARKER: &str = ".dg-sha256";
@@ -2163,8 +2310,7 @@ mod script_group {
 }
 
 #[cfg(target_os = "macos")]
-fn group_memory(pgid: u32) -> u64 {
-    const PROC_PGRP_ONLY: u32 = 2;
+fn memory_of(pid: i32) -> u64 {
     #[repr(C)]
     #[derive(Default)]
     struct Usage {
@@ -2176,25 +2322,31 @@ fn group_memory(pgid: u32) -> u64 {
         start_and_exit: [u64; 2],
     }
     extern "C" {
-        fn proc_listpids(kind: u32, info: u32, buffer: *mut i32, bytes: i32) -> i32;
         fn proc_pid_rusage(pid: i32, flavor: i32, usage: *mut Usage) -> i32;
+    }
+    let mut usage = Usage::default();
+    // SAFETY: `Usage` has the layout of `rusage_info_v0`, which flavor 0 fills.
+    let read = unsafe { proc_pid_rusage(pid, 0, &mut usage) } == 0;
+    if read {
+        usage.footprint
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn group_memory(pgid: u32) -> u64 {
+    const PROC_PGRP_ONLY: u32 = 2;
+    extern "C" {
+        fn proc_listpids(kind: u32, info: u32, buffer: *mut i32, bytes: i32) -> i32;
     }
     let mut pids = [0i32; 256];
     let bytes = std::mem::size_of_val(&pids) as i32;
     // SAFETY: the kernel writes at most `bytes` bytes into `pids`.
     let written = unsafe { proc_listpids(PROC_PGRP_ONLY, pgid, pids.as_mut_ptr(), bytes) };
     let count = (written.max(0) as usize / 4).min(pids.len());
-    let footprint = |pid: &i32| {
-        let mut usage = Usage::default();
-        // SAFETY: `Usage` has the layout of `rusage_info_v0`, which flavor 0 fills.
-        let read = unsafe { proc_pid_rusage(*pid, 0, &mut usage) } == 0;
-        read.then_some(usage.footprint)
-    };
-    pids[..count]
-        .iter()
-        .filter_map(footprint)
-        .max()
-        .unwrap_or(0)
+    let used = pids[..count].iter().map(|pid| memory_of(*pid));
+    used.max().unwrap_or(0)
 }
 
 #[cfg(windows)]
@@ -2263,6 +2415,33 @@ mod memcap {
     }
 }
 
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+fn cap_address_space(cmd: &mut Command, mb: u64) {
+    use std::os::unix::process::CommandExt;
+    #[repr(C)]
+    struct Rlimit {
+        cur: u64,
+        max: u64,
+    }
+    extern "C" {
+        fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
+    }
+    let bytes = mb.saturating_mul(1 << 20);
+    // SAFETY: setrlimit is async-signal-safe and touches no memory of ours.
+    unsafe {
+        cmd.pre_exec(move || {
+            let r = Rlimit {
+                cur: bytes,
+                max: bytes,
+            };
+            if setrlimit(9, &r) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 fn spawn_built(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     const TRIES: u32 = 50;
     for _ in 1..TRIES {
@@ -2300,29 +2479,7 @@ pub fn run_script_limited(
     }
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     if limits.memory_mb > 0 {
-        use std::os::unix::process::CommandExt;
-        #[repr(C)]
-        struct Rlimit {
-            cur: u64,
-            max: u64,
-        }
-        extern "C" {
-            fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
-        }
-        let bytes = limits.memory_mb.saturating_mul(1 << 20);
-        // SAFETY: setrlimit is async-signal-safe and touches no memory of ours.
-        unsafe {
-            cmd.pre_exec(move || {
-                let r = Rlimit {
-                    cur: bytes,
-                    max: bytes,
-                };
-                if setrlimit(9, &r) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        cap_address_space(&mut cmd, limits.memory_mb);
     }
     #[cfg(not(any(
         windows,
@@ -2353,13 +2510,6 @@ pub fn run_script_limited(
             return Err(e);
         }
     };
-    fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
-        std::thread::spawn(move || {
-            let mut b = vec![];
-            let _ = r.read_to_end(&mut b);
-            String::from_utf8_lossy(&b).into_owned()
-        })
-    }
     let out = drain(child.stdout.take().unwrap());
     let err = drain(child.stderr.take().unwrap());
     let deadline = (limits.timeout_s > 0)
@@ -2611,6 +2761,85 @@ fn replace_exe(exe: &Path, bin: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solvers_running_at_once_fit_in_the_free_memory() {
+        let share = |free, cpus| {
+            let s = share_of(free, cpus);
+            (s.at_once, s.memory_mb)
+        };
+        assert_eq!(share(Some(8 << 10), 64), (3, 2048));
+        assert_eq!(share(Some(1 << 20), 64), (64, 2048));
+        assert_eq!(share(Some(1 << 20), 4), (4, 2048));
+        assert_eq!(share(Some(2000), 64), (1, 1500));
+        assert_eq!(share(Some(0), 64), (1, 256));
+        assert_eq!(share(None, 64), (1, 2048));
+        for free in (400..200_000).step_by(37) {
+            for cpus in [1, 2, 12, 256] {
+                let s = share_of(Some(free), cpus);
+                assert!((1..=cpus).contains(&s.at_once));
+                assert!(s.at_once as u64 * s.memory_mb <= free);
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn free_memory_of_this_machine_is_known() {
+        let mb = free_memory_mb().unwrap();
+        assert!((64..1 << 30).contains(&mb), "{mb}");
+    }
+
+    #[test]
+    fn a_container_limit_counts_before_the_memory_of_the_host() {
+        let host = "MemTotal: 65536000 kB\nMemFree: 1024 kB\nMemAvailable:   20480000 kB\n";
+        assert_eq!(free_in_meminfo(host), Some(20000));
+        assert_eq!(free_in_meminfo("MemTotal: 1 kB\n"), None);
+
+        let root = std::env::temp_dir().join(format!("dg-cgroup-{}", std::process::id()));
+        let inner = root.join("a/b");
+        fs::create_dir_all(&inner).unwrap();
+        let set = |dir: &Path, name: &str, text: String| fs::write(dir.join(name), text).unwrap();
+        set(&inner, "memory.max", "max\n".into());
+        set(&inner, "memory.current", "5\n".into());
+        assert_eq!(free_in_cgroups(&root, "0::/a/b\n"), None);
+        set(
+            &root.join("a"),
+            "memory.max",
+            format!("{}\n", 4096_u64 << 20),
+        );
+        set(
+            &root.join("a"),
+            "memory.current",
+            format!("{}\n", 3000_u64 << 20),
+        );
+        assert_eq!(free_in_cgroups(&root, "0::/a/b\n"), Some(1096));
+        let stat = format!("anon 7\ninactive_file {}\n", 1000_u64 << 20);
+        set(&root.join("a"), "memory.stat", stat);
+        assert_eq!(free_in_cgroups(&root, "1:cpu:/\n0::/a/b\n"), Some(2096));
+        assert_eq!(free_in_cgroups(&root, "1:memory:/a\n"), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_solver_over_its_memory_is_stopped_and_says_so() {
+        let solver = match ensure_solver() {
+            Err(e) if e.contains("chưa có bộ giải cho máy") => return,
+            solver => solver.unwrap(),
+        };
+        let script = |bits: u32| {
+            format!(
+                "(set-logic QF_BV)(declare-const a (_ BitVec {bits}))(declare-const b (_ BitVec {bits}))\
+                 (assert (= (bvmul a b) (bvadd (bvmul a a) (_ bv7 {bits}))))(assert (not (= a b)))(check-sat)"
+            )
+        };
+        let least = LEAST_SOLVER_MEMORY_MB;
+        assert_eq!(solve(&solver, &script(8), 60_000, least).unwrap(), "sat");
+        for bits in [512, 1024, 2048] {
+            let answer = solve(&solver, &script(bits), 60_000, least).unwrap();
+            assert_eq!(answer, dg_verify::OUT_OF_MEMORY, "{bits}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

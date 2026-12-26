@@ -264,7 +264,7 @@ fn largest(xs: list[int]) -> int:
 Với hàm `unproven`, đọc các nghĩa vụ có `status` khác `proven`:
 - `refuted`: `counterexample` làm chương trình panic thật (`panic`). Sửa code, hoặc thêm `requires` nếu đầu vào đó không hợp lệ.
 - `unproven` với `replay` là `did_not_panic`: code chưa chắc sai; thêm `invariant` cho vòng lặp hoặc `ensures` cho hàm được gọi.
-- `unknown`: bộ giải chưa kết luận được; tách hàm nhỏ hơn hoặc tăng `--timeout`.
+- `unknown`: bộ giải chưa kết luận được; tách hàm nhỏ hơn hoặc tăng `--timeout` (mili giây cho mỗi câu hỏi, mặc định 10000). Có `"reason": "out_of_memory"` thì bộ giải hết bộ nhớ: tăng `--timeout` không giúp, hãy tách hàm hoặc giải phóng RAM.
 - Không làm yếu `ensures` hay thêm `requires` vô lý chỉ để qua; `never_returns: true` nghĩa là `requires` có thể mâu thuẫn.
 
 ### Import C

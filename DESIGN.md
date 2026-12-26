@@ -2043,6 +2043,9 @@ Không thêm `unsafe`, không đổi runtime C.
 - Kiểm mọi hàm có `requires`, `ensures`, `invariant` hoặc `@no_panic`. Mỗi thao tác có thể panic và mỗi điều kiện thành một câu hỏi SMT-LIB cho Bitwuzla 0.11.1.
 - Bitwuzla được tải khi chạy lần đầu, ghim SHA-256 của gói và của file chạy như zig, chạy ở tiến trình riêng với môi trường rỗng, giới hạn 10 giây (`--timeout`) và 2 GB. Chưa có bản cho macOS x86_64
   và Windows ARM64: lệnh báo rõ là không chạy được.
+- **Giới hạn RAM:** hệ điều hành ép trần của từng bộ giải (Job Object trên Windows, `RLIMIT_AS` trên Linux, theo dõi rồi dừng trên macOS), vì cờ `-M` của Bitwuzla không giữ được trần đã đặt. Số bộ giải chạy cùng lúc là
+  3/4 RAM trống chia cho 2 GB, ít nhất 1, không quá số CPU. RAM trống tính cả giới hạn cgroup v2; trên macOS lấy nửa tổng RAM. Máy còn ít hơn thì chạy một bộ giải với trần thấp hơn (ít nhất 256 MB) và in cảnh báo.
+  Bộ giải hết bộ nhớ là `unknown` kèm `"reason": "out_of_memory"`, không bao giờ thành `proven`. RAM trống chỉ đo một lần lúc bắt đầu.
 - Số nguyên và số thực được mô tả chính xác từng bit. List là độ dài cộng một mảng; `str` chỉ biết độ dài và bằng nhau. `all`, `any`, `contains` trên list thành lượng từ, được thế vào các chỉ số đang dùng.
 - Vòng lặp: chỉ biết điều `invariant` nói, cộng hai điều tự suy ra được cho biến đếm (chỉ tăng hoặc chỉ giảm; không vượt cận của `range`). Hàm được gọi: biết điều `ensures` nói; hàm nhỏ không có
   vòng lặp và không có hợp đồng thì được thay bằng thân của nó.
