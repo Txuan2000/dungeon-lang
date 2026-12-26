@@ -551,7 +551,7 @@ impl<'a> Parser<'a> {
         let span = self.since(lo);
         let body = if self.is(":") {
             self.bump();
-            Some(self.block()?)
+            Some(self.block_with(&[ContractKind::Requires, ContractKind::Ensures])?)
         } else if allow_no_body && matches!(self.tok(), Tok::Newline) {
             self.bump();
             None
@@ -841,12 +841,59 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------------ statements
 
     fn block(&mut self) -> P<Block> {
+        self.block_with(&[])
+    }
+
+    fn block_with(&mut self, contracts: &[ContractKind]) -> P<Block> {
         let lo = self.last_hi;
-        let stmts = self.indented(|p| p.stmt())?;
+        let mut at_start = true;
+        let stmts = self.indented(|p| {
+            let kind = p.contract_word().filter(|k| contracts.contains(k));
+            at_start &= kind.is_some();
+            match kind {
+                Some(kind) if at_start => p.contract(kind),
+                _ => p.stmt(),
+            }
+        })?;
         Ok(Block {
             stmts,
             span: self.sp(lo, self.last_hi),
         })
+    }
+
+    fn contract_word(&self) -> Option<ContractKind> {
+        let Tok::Ident(word) = self.tok() else {
+            return None;
+        };
+        let kind = ContractKind::ALL.into_iter().find(|k| k.word() == word)?;
+        let used_as_a_name = matches!(
+            self.nth(1),
+            Tok::Newline
+                | Tok::Dedent
+                | Tok::Eof
+                | Tok::Sym(
+                    "=" | "+="
+                        | "-="
+                        | "*="
+                        | "/="
+                        | "%="
+                        | "."
+                        | "["
+                        | ":"
+                        | ","
+                        | ")"
+                        | "?"
+                        | "=="
+                )
+        );
+        (!used_as_a_name).then_some(kind)
+    }
+
+    fn contract(&mut self, kind: ContractKind) -> P<Stmt> {
+        let lo = self.bump().lo;
+        let cond = self.expr()?;
+        self.end_stmt()?;
+        Ok(self.mk_stmt(StmtKind::Contract(kind, cond), lo))
     }
 
     fn mk_stmt(&mut self, kind: StmtKind, lo: usize) -> Stmt {
@@ -875,7 +922,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let cond = self.expr()?;
                 self.expect(":")?;
-                let body = self.block()?;
+                let body = self.block_with(&[ContractKind::Invariant])?;
                 Ok(self.mk_stmt(StmtKind::While { cond, body }, lo))
             }
             Tok::Kw("for") => {
@@ -884,7 +931,7 @@ impl<'a> Parser<'a> {
                 self.expect("in")?;
                 let iter = self.expr()?;
                 self.expect(":")?;
-                let body = self.block()?;
+                let body = self.block_with(&[ContractKind::Invariant])?;
                 Ok(self.mk_stmt(StmtKind::For { pat, iter, body }, lo))
             }
             Tok::Kw("match") => {
@@ -927,6 +974,16 @@ impl<'a> Parser<'a> {
                 "đưa `async fn` ra cấp ngoài cùng của file",
             )),
             Tok::Ident(s) => match s.as_str() {
+                "requires" | "ensures" if next_is_word => Err(self.err(
+                    span,
+                    format!("`{s}` chỉ đứng ở đầu thân hàm có tên"),
+                    "đưa dòng này lên ngay dưới chữ ký hàm, trước mọi câu lệnh khác",
+                )),
+                "invariant" if next_is_word => Err(self.err(
+                    span,
+                    "`invariant` chỉ đứng ở đầu thân vòng lặp",
+                    "đưa dòng này lên ngay dưới `while ...:` hoặc `for ...:`, trước mọi câu lệnh khác",
+                )),
                 "def" => Err(self.err(
                     span,
                     "Dungeon không có `def`",

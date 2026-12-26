@@ -421,9 +421,29 @@ pub enum StmtKind {
         cond: Expr,
         body: Block,
     },
+    Contract(ContractKind, Expr),
     /// Local fn / struct / ... declared inside a `when` inside a function body is not
     /// supported; only statements.
     Expr(Expr),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContractKind {
+    Requires,
+    Ensures,
+    Invariant,
+}
+
+impl ContractKind {
+    pub const ALL: [ContractKind; 3] = [Self::Requires, Self::Ensures, Self::Invariant];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Requires => "requires",
+            Self::Ensures => "ensures",
+            Self::Invariant => "invariant",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -1,0 +1,83 @@
+fn first(xs: list[int]) -> int:
+    requires xs.len() > 0
+    return xs[0]
+
+fn clamp(x: int, lo: int, hi: int) -> int:
+    requires lo <= hi
+    ensures result >= lo and result <= hi
+    ensures result == x or result == lo or result == hi
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+fn sum_to(n: int) -> int:
+    requires n >= 0 and n <= 1000
+    ensures result == n * (n + 1) / 2
+    var s = 0
+    for i in range(0, n):
+        invariant s == i * (i + 1) / 2
+        s += i + 1
+    return s
+
+fn search(xs: list[int], x: int) -> int:
+    ensures result >= -1 and result < xs.len()
+    ensures result == -1 or xs[result] == x
+    var lo = 0
+    var hi = xs.len()
+    while lo < hi:
+        invariant lo >= 0 and lo <= hi and hi <= xs.len()
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] == x:
+            return mid
+        if xs[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return -1
+
+fn all_pos(xs: list[int]) -> bool:
+    ensures result == xs.all(fn(x): x > 0)
+    var i = 0
+    while i < xs.len():
+        invariant i >= 0 and i <= xs.len()
+        invariant xs.slice(0, i).all(fn(x): x > 0)
+        if xs[i] <= 0:
+            return false
+        i += 1
+    return true
+
+fn fill(xs: inout list[int]):
+    ensures xs.all(fn(x): x == 0)
+    ensures xs.len() == old(xs.len())
+    let n = xs.len()
+    for i in range(0, n):
+        invariant xs.len() == n
+        invariant xs.slice(0, i).all(fn(x): x == 0)
+        xs[i] = 0
+
+fn largest(xs: list[int]) -> int:
+    requires xs.len() > 0
+    ensures xs.all(fn(x): x <= result)
+    ensures xs.any(fn(x): x == result)
+    var best = xs[0]
+    for i in range(1, xs.len()):
+        invariant xs.slice(0, i).all(fn(x): x <= best)
+        invariant xs.slice(0, i).any(fn(x): x == best)
+        if xs[i] > best:
+            best = xs[i]
+    return best
+
+fn opt(xs: list[int]) -> Option[int]:
+    ensures result.is_none() == (xs.len() == 0)
+    if xs.len() == 0:
+        return None
+    return Some(xs[xs.len() - 1])
+
+fn name(s: str) -> str:
+    ensures result.len() >= s.len()
+    return s + "!"
+
+fn main():
+    print(1)

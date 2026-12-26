@@ -24,6 +24,10 @@ const LIMIT_VALUE: &str = "chặn khoảng giá trị bằng `if` trên biến c
 const CHECK_INDEX: &str =
     "đọc chỉ số vào biến cục bộ và kiểm `if i >= 0 and i < xs.len():` trước khi dùng";
 const CHECK_DIVISOR: &str = "kiểm `if b <= 0:` và trả về trước khi chia";
+const MEET_REQUIRES: &str =
+    "kiểm điều kiện đó bằng `if` trước khi gọi, hoặc thêm nó vào `requires` của hàm này";
+const MEET_ENSURES: &str = "sửa thân hàm cho đúng `ensures`, hoặc viết `ensures` đúng với thân hàm";
+const MEET_INVARIANT: &str = "điều kiện phải đúng khi vào vòng lặp và sau mỗi lần lặp; bổ sung `invariant` về các biến mà vòng lặp thay đổi";
 const RETURN_INSTEAD: &str = "trả `Option`/`Result` thay cho panic";
 const LOOK_UP: &str = "dùng `d.get(khóa)`, nó trả `Option`";
 const SPLIT_OUT: &str = "tách phần này ra ngoài hàm `@no_panic`";
@@ -46,6 +50,7 @@ pub(crate) struct Report {
 }
 
 pub(super) struct Prover<'a> {
+    funcs: &'a [Func],
     returns_of: &'a HashMap<FuncId, Bounds>,
     first_bounds: HashMap<usize, Bounds>,
     at: Option<String>,
@@ -53,14 +58,16 @@ pub(super) struct Prover<'a> {
 }
 
 pub(crate) fn inspect(
-    f: &Func,
+    f: FuncId,
+    funcs: &[Func],
     types: &[TypeDef],
     never: &[bool],
     returns_of: &HashMap<FuncId, Bounds>,
 ) -> Report {
-    let mut f = f.clone();
+    let mut f = funcs[f].clone();
     let mut pass = Pass::new(Shape::new(&mut f, types), never);
     pass.prover = Some(Prover {
+        funcs,
         returns_of,
         first_bounds: HashMap::new(),
         at: None,
@@ -181,7 +188,7 @@ fn symbol_of(op: BinOp) -> &'static str {
     }
 }
 
-fn never_panics(b: Builtin) -> bool {
+pub fn never_panics(b: Builtin) -> bool {
     use Builtin::*;
     matches!(
         b,
@@ -236,6 +243,19 @@ fn risk_of(b: Builtin) -> Risk {
     }
 }
 
+fn risk_of_panic(args: &[Operand]) -> Risk {
+    let Some(Operand::Const(Const::Str(msg))) = args.first() else {
+        return risk_of(Builtin::Panic);
+    };
+    let fix = match msg.strip_prefix("vi phạm `") {
+        Some(clause) if clause.starts_with("requires") => MEET_REQUIRES,
+        Some(clause) if clause.starts_with("ensures") => MEET_ENSURES,
+        Some(clause) if clause.starts_with("invariant") => MEET_INVARIANT,
+        _ => return risk_of(Builtin::Panic),
+    };
+    risk(format!("có thể {msg}"), fix)
+}
+
 fn own_places(s: &mut Stmt, f: &mut dyn FnMut(&mut Place)) {
     let mut each = |n: Node| {
         if let Node::Place(p) = n {
@@ -250,7 +270,7 @@ fn own_places(s: &mut Stmt, f: &mut dyn FnMut(&mut Place)) {
         Stmt::Eval(rv) => walk_rv(rv, &mut each),
         Stmt::Drop(p) | Stmt::Switch { scrut: p, .. } => walk_place(p, &mut each),
         Stmt::If { cond: o, .. } | Stmt::Return(Some(o)) => walk_op(o, &mut each),
-        Stmt::Return(None) | Stmt::Loop(_) | Stmt::Break | Stmt::Continue => {}
+        Stmt::Return(None) | Stmt::Loop(_) | Stmt::Contract(..) | Stmt::Break | Stmt::Continue => {}
     }
 }
 
@@ -402,6 +422,28 @@ impl Pass<'_> {
             || (by == 0 && st.is_less(below, above))
     }
 
+    pub(super) fn decide(&self, c: Cond, st: &State) -> Option<bool> {
+        self.prover.as_ref()?;
+        let (a, b) = (self.bounds_of_value(c.a, st), self.bounds_of_value(c.b, st));
+        let least = |x: Val, y: Val| st.least_difference(x, y).unwrap_or(i128::MIN);
+        let low = least(c.a, c.b).max(a.0 - b.1);
+        let high = (a.1 - b.0).min(least(c.b, c.a).saturating_neg());
+        let differ = low > 0
+            || high < 0
+            || matches!(c.b, Val::Int(k) if st.is_apart(c.a, k))
+            || matches!(c.a, Val::Int(k) if st.is_apart(c.b, k));
+        let answer = |yes: bool, no: bool| (yes || no).then_some(yes);
+        match c.op {
+            BinOp::Lt => answer(high < 0, low >= 0),
+            BinOp::Le => answer(high <= 0, low > 0),
+            BinOp::Gt => answer(low > 0, high <= 0),
+            BinOp::Ge => answer(low >= 0, high < 0),
+            BinOp::Eq => answer(low == 0 && high == 0, differ),
+            BinOp::Ne => answer(differ, low == 0 && high == 0),
+            _ => None,
+        }
+    }
+
     fn in_range(&mut self, index: &Operand, len: Option<Val>, end: i128, st: &mut State) -> bool {
         let Some((low, high)) = self.bounds(index, st) else {
             return false;
@@ -528,6 +570,7 @@ impl Pass<'_> {
             Builtin::ListRemove | Builtin::ListInsert | Builtin::ListSlice => {
                 risk("chỉ số có thể ngoài phạm vi", CHECK_INDEX)
             }
+            Builtin::Panic => risk_of_panic(args),
             b => risk_of(b),
         })
     }
@@ -704,6 +747,20 @@ impl Pass<'_> {
             BinOp::Shr | BinOp::BitAnd if x.0 >= 0 && y.0 >= 0 => st.assume_at_most(result, a),
             _ => {}
         }
+    }
+
+    pub(super) fn only_reads_its_arguments(&self, rv: &Rvalue) -> bool {
+        let (Some(prover), Rvalue::Call(f, _)) = (&self.prover, rv) else {
+            return false;
+        };
+        let f = &prover.funcs[*f];
+        f.params.iter().all(|x| {
+            f.read_only.contains(x)
+                || matches!(
+                    f.locals[*x].ty,
+                    Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Str
+                )
+        })
     }
 
     pub(super) fn default_is_unreachable(&self, scrut: &Place, covered: usize) -> bool {

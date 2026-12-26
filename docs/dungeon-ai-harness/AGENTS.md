@@ -45,7 +45,7 @@ Linter chỉ bắt lỗi cú pháp phổ biến, không thay cho compiler. Dùng
 path/to/file.dg` để biên dịch và chạy chương trình.
 
 Đã hỗ trợ: lambda (cả lưu vào biến, field và trả về, khi bắt theo giá trị), `thread`, `async`/`await`, `import py`, `import rust`, `@export_python`,
-trait có tham số kiểu, `@no_panic`. Chưa hỗ trợ: `const` trong mã Dungeon (dùng hàm trả về giá trị).
+trait có tham số kiểu, `@no_panic`, hợp đồng `requires`/`ensures`/`invariant` (kiểm lúc chạy, chứng minh bằng `dg verify --json`). Chưa hỗ trợ: `const` trong mã Dungeon (dùng hàm trả về giá trị).
 
 Khi viết code, thêm hàm `@test` và chạy `dg test`; chạy `dg fmt` trước khi hoàn tất.
 Chỉ chia sẻ dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.

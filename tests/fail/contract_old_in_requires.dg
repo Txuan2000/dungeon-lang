@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: chỉ dùng trong `ensures`
+fn d(x: int) -> int:
+    requires old(x) == 1
+    return x
+
+fn main():
+    print(1)

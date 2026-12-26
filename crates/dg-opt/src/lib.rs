@@ -8,10 +8,13 @@
 
 use dg_ir::*;
 
+mod contracts;
 mod facts;
 mod fuse;
 mod no_panic;
 
+pub use contracts::expose;
+pub use facts::no_panic::never_panics;
 pub use no_panic::{panics_in, MayPanic};
 
 /// Work done per pass over a whole program (see `optimize_stats`).
@@ -106,7 +109,7 @@ fn each_block(b: &mut Vec<Stmt>, f: &mut dyn FnMut(&mut Vec<Stmt>)) {
                 each_block(then, f);
                 each_block(els, f);
             }
-            Stmt::Loop(b) => each_block(b, f),
+            Stmt::Loop(b) | Stmt::Contract(_, b) => each_block(b, f),
             Stmt::Switch { cases, default, .. } => {
                 for c in cases {
                     each_block(&mut c.1, f);
@@ -213,7 +216,7 @@ fn walk(b: &mut [Stmt], f: &mut dyn FnMut(Node)) {
                 walk(then, f);
                 walk(els, f);
             }
-            Stmt::Loop(b) => walk(b, f),
+            Stmt::Loop(b) | Stmt::Contract(_, b) => walk(b, f),
             Stmt::Return(Some(o)) => walk_op(o, f),
             Stmt::Return(None) | Stmt::Break | Stmt::Continue => {}
             Stmt::Switch {

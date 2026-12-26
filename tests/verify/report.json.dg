@@ -1,0 +1,11 @@
+fn at(xs: list[int], i: int) -> int:
+    requires i >= 0
+    return xs[i]
+
+fn next(x: int) -> int:
+    requires x < 10
+    ensures result > x
+    return x + 1
+
+fn main():
+    print(at([1], 0), next(1))

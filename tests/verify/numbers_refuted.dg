@@ -1,0 +1,163 @@
+fn f0(a: i16, b: i16) -> i16:
+    requires a == 3 and b == (-2)
+    ensures result == 2
+    return a + b
+
+fn f1(a: u64, b: u64) -> u64:
+    requires a == 1 and b == 7
+    ensures result == 2
+    return a & b
+
+fn f2(a: i8, b: i8) -> i8:
+    requires a == 7 and b == (-127)
+    ensures result == 2
+    return a & b
+
+fn f3(a: u32, b: u32) -> u32:
+    requires a == 4294967295 and b == 4294967295
+    ensures result == 4294967294
+    return a | b
+
+fn f4(x: u32) -> u8:
+    requires x >= 0 and x <= 256
+    return x.to_u8()
+
+fn f5(x: i32) -> u32:
+    requires x >= (-1) and x <= 2147483647
+    return x.to_u32()
+
+fn f6(x: int) -> u16:
+    requires x >= 0 and x <= 65536
+    return x.to_u16()
+
+fn f7(x: int) -> i8:
+    requires x >= (-128) and x <= 128
+    return x.to_i8()
+
+fn f8(x: int) -> u64:
+    requires x >= (-1) and x <= 9223372036854775807
+    return x.to_u64()
+
+fn f9(a: int, b: int) -> int:
+    requires a == 7 and b == 9223372036854775807
+    ensures result == 8
+    return a % b
+
+fn f10(x: i32) -> i16:
+    requires x >= (-32768) and x <= 32768
+    return x.to_i16()
+
+fn f11(a: i32, b: i32) -> i32:
+    requires a == 7 and b == (-1)
+    ensures result == 1
+    return a % b
+
+fn f12(a: i8, b: i8) -> i8:
+    requires a == 42 and b == 42
+    ensures result == 1
+    return a ^ b
+
+fn f13(x: float) -> int:
+    requires x >= (-9223372036854777856.0) and x <= (9223372036854774784.0)
+    return x.to_int()
+
+fn f14(x: u64) -> int:
+    requires x >= 0 and x <= 9223372036854775808
+    return x.to_int()
+
+fn f15(a: u16, b: u16) -> u16:
+    requires a == 1 and b == 1
+    ensures result == 3
+    return a << b
+
+fn f16(a: u32, b: u32) -> u32:
+    requires a == 7 and b == 18
+    ensures result == 1
+    return a >> b
+
+fn f17(x: int) -> u32:
+    requires x >= 0 and x <= 4294967296
+    return x.to_u32()
+
+fn f18(x: float) -> u64:
+    requires x >= (-1.0) and x <= (18446744073709549568.0)
+    return x.to_u64()
+
+fn f19(a: u16, b: u16) -> u16:
+    requires a == 65535 and b == 21845
+    ensures result == 4
+    return a / b
+
+fn f20(a: u32, b: u32) -> u32:
+    requires a == 4294967295 and b == 7
+    ensures result == 4
+    return a % b
+
+fn f21(x: int) -> i32:
+    requires x >= (-2147483649) and x <= 2147483647
+    return x.to_i32()
+
+fn f22(a: u8, b: u8) -> u8:
+    requires a == 1 and b == 234
+    ensures result == 236
+    return a ^ b
+
+fn f23(a: u64, b: u64) -> u64:
+    requires a == 7 and b == 3
+    ensures result == 3
+    return a / b
+
+fn f24(a: u8, b: u8) -> u8:
+    requires a == 85 and b == 242
+    ensures result == 86
+    return a % b
+
+fn f25(x: float) -> u32:
+    requires x >= (-1.0) and x <= (4294967295.9999995231628417968750000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)
+    return x.to_u32()
+
+fn f26(a: u64, b: u64) -> u64:
+    requires a == 0 and b == 0
+    return a % b
+
+fn f27(a: u16, b: u16) -> u16:
+    requires a == 21845 and b == 65535
+    return a * b
+
+fn f28(x: u32) -> i16:
+    requires x >= 0 and x <= 32768
+    return x.to_i16()
+
+fn f29(a: i32, b: i32) -> i32:
+    requires a == (-2147483648) and b == 2147483646
+    ensures result == (-1)
+    return a ^ b
+
+fn f30(x: u16) -> i8:
+    requires x >= 0 and x <= 128
+    return x.to_i8()
+
+fn f31(a: u8, b: u8) -> u8:
+    requires a == 85 and b == 238
+    ensures result == 1
+    return a / b
+
+fn f32(x: i16) -> u8:
+    requires x >= (-1) and x <= 255
+    return x.to_u8()
+
+fn f33(a: i8, b: i8) -> i8:
+    requires a == 2 and b == (-127)
+    ensures result == 1
+    return a / b
+
+fn f34(x: float) -> u8:
+    requires x >= (-0.9999999999999998889776975374843459576368331909179687500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000) and x <= (256.0)
+    return x.to_u8()
+
+fn f35(a: int, b: int) -> int:
+    requires a == 1 and b == 3074457345618258602
+    return a << b
+
+fn main():
+    print(1)

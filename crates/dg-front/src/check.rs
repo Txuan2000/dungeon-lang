@@ -92,6 +92,7 @@ pub enum CallRes {
     JobCount,
     /// `assert(cond)` / `assert(cond, msg)`
     Assert,
+    Old,
     /// `assert_eq(a, b)`
     AssertEq,
 }
@@ -143,6 +144,7 @@ pub struct Tables {
     /// For statements over `range(..)`.
     pub range_for: HashSet<NodeId>,
     pub lambdas: HashMap<NodeId, LambdaInfo>,
+    pub result: Option<VarId>,
     pub ret: Ty,
 }
 
@@ -309,6 +311,7 @@ pub struct Cx<'g> {
     task_sends: Vec<(Ty, Span)>,
     /// argument types computed early to choose between overloaded trait methods
     pre: HashMap<NodeId, Ty>,
+    contract: Option<(ContractKind, VarId)>,
 }
 
 /// Check one function instance. Returns the tables (None if this instance had errors) and
@@ -399,6 +402,7 @@ fn check_fn_in(
         ret_direct: None,
         task_sends: vec![],
         pre: HashMap::new(),
+        contract: None,
     };
     cx.t.ret = match fd.ret.subst(targs) {
         Ty::Task(t) if fd.decl.is_async => *t,
@@ -481,6 +485,7 @@ fn check_fn_in(
         );
     }
     if let Some(body) = &fd.decl.body {
+        cx.function_contracts(body);
         cx.block(body, true);
         let ret = cx.t.ret.clone();
         if cx.reachable && ret != Ty::Unit && !ret.is_err() {
@@ -500,6 +505,13 @@ fn check_fn_in(
     } else {
         (Some(cx.t), hovers, members)
     }
+}
+
+fn contracts(body: &Block) -> impl Iterator<Item = (ContractKind, &Expr)> {
+    body.stmts.iter().map_while(|s| match &s.kind {
+        StmtKind::Contract(kind, cond) => Some((*kind, cond)),
+        _ => None,
+    })
 }
 
 impl<'g> Cx<'g> {
@@ -1178,7 +1190,7 @@ impl<'g> Cx<'g> {
                 }
                 self.reachable = false;
             }
-            StmtKind::Pass => {}
+            StmtKind::Pass | StmtKind::Contract(..) => {}
             StmtKind::If { branches, else_ } => {
                 let mut outs = vec![];
                 for (c, b) in branches {
@@ -1200,6 +1212,7 @@ impl<'g> Cx<'g> {
             StmtKind::While { cond, body } => {
                 let infinite = matches!(cond.kind, ExprKind::Lit(Lit::Bool(true)));
                 self.expect(cond, &Ty::Bool);
+                self.invariants(body);
                 let has_break = self.loop_body(body, None);
                 if infinite && !has_break {
                     self.reachable = false;
@@ -1261,8 +1274,15 @@ impl<'g> Cx<'g> {
                         }
                     }
                 };
+                let over_range = self.t.range_for.contains(&s.id);
+                if !over_range {
+                    self.invariants(body);
+                }
                 self.scopes.push(vec![]);
                 self.bind_pat(pat, &elem, PatMode::Loop);
+                if over_range {
+                    self.invariants(body);
+                }
                 self.loop_body(body, root.map(|r| (r, iter.span)));
                 self.scopes.pop();
             }
@@ -1653,6 +1673,120 @@ impl<'g> Cx<'g> {
         }
     }
 
+    fn function_contracts(&mut self, body: &'g Block) {
+        for (kind, cond) in contracts(body) {
+            if kind == ContractKind::Requires {
+                self.clause(kind, cond);
+            }
+        }
+        if !contracts(body).any(|(kind, _)| kind == ContractKind::Ensures) {
+            return;
+        }
+        let decl = &self.g.fns[self.f].decl;
+        if let Some(p) = decl.params.iter().find(|p| p.name == "result") {
+            self.err(
+                Diag::error(
+                    p.span,
+                    "hàm có `ensures` không được có tham số tên `result`",
+                )
+                .help("trong `ensures`, `result` là giá trị trả về; đổi tên tham số này"),
+            );
+            return;
+        }
+        let mut scope = vec![];
+        if self.t.ret != Ty::Unit {
+            let ret = self.t.ret.clone();
+            let v = self.new_var("result", ret, false, VKind::Bind, decl.span);
+            self.t.result = Some(v);
+            scope.push(("result".to_string(), v));
+        }
+        self.scopes.push(scope);
+        for (kind, cond) in contracts(body) {
+            if kind == ContractKind::Ensures {
+                self.clause(kind, cond);
+            }
+        }
+        self.scopes.pop();
+    }
+
+    fn invariants(&mut self, body: &'g Block) {
+        for (kind, cond) in contracts(body) {
+            self.clause(kind, cond);
+        }
+    }
+
+    fn clause(&mut self, kind: ContractKind, cond: &'g Expr) {
+        self.contract = Some((kind, self.t.vars.len()));
+        self.expect(cond, &Ty::Bool);
+        self.contract = None;
+    }
+
+    fn not_in_contract(&mut self, span: Span, what: &str) {
+        if let Some((kind, _)) = self.contract {
+            let m = format!("không dùng `{what}` trong `{}` được", kind.word());
+            self.err(
+                Diag::error(span, m)
+                    .help("điều kiện của hợp đồng phải là một biểu thức `bool` tính xong ngay"),
+            );
+        }
+    }
+
+    fn only_reads(&mut self, v: VarId, span: Span) -> bool {
+        let Some((kind, watermark)) = self.contract else {
+            return true;
+        };
+        if v >= watermark {
+            return true;
+        }
+        let (n, word) = (self.t.vars[v].name.clone(), kind.word());
+        self.err(
+            Diag::error(span, format!("`{word}` chỉ được đọc, không được sửa hay move `{n}`"))
+                .help("điều kiện của hợp đồng không được làm thay đổi chương trình; gọi hàm nhận tham số mượn, hoặc truyền bản sao"),
+        );
+        false
+    }
+
+    fn not_owned_at_exit(&mut self, v: VarId, span: Span) {
+        let ensures = matches!(self.contract, Some((ContractKind::Ensures, _)));
+        if ensures && matches!(self.t.vars[v].kind, VKind::Param(ParamMode::Owned)) {
+            let n = self.t.vars[v].name.clone();
+            self.err(
+                Diag::error(span, format!("`ensures` không đọc được tham số `owned {n}`"))
+                    .help(format!("lúc hàm trả về, `{n}` có thể đã bị move hay gán lại; dùng giá trị lúc vào hàm: `old({n})`, `old({n}.len())`...")),
+            );
+        }
+    }
+
+    fn old_value(&mut self, e: &Expr, args: &'g [Arg]) -> Ty {
+        let in_ensures = matches!(self.contract, Some((ContractKind::Ensures, _)));
+        if !in_ensures || !self.lambdas.is_empty() || args.len() != 1 {
+            self.err(
+                Diag::error(
+                    e.span,
+                    "`old(x)` chỉ dùng trong `ensures`, với đúng 1 đối số",
+                )
+                .help("`old(x)` là giá trị của `x` lúc vào hàm; không dùng được trong lambda"),
+            );
+            return Ty::Err;
+        }
+        let at_exit = self.scopes.split_off(1);
+        let contract = self.contract;
+        self.contract = contract.map(|(_, watermark)| (ContractKind::Requires, watermark));
+        let t = self.expr(&args[0].value);
+        self.contract = contract;
+        self.scopes.extend(at_exit);
+        let known = self.inf.shallow(&t);
+        if !self.is_copy(&known) && !known.is_err() {
+            let m = format!("`old` cần kiểu Copy, nhận `{}`", self.name(&known));
+            self.err(
+                Diag::error(args[0].value.span, m)
+                    .help("giữ lại phần cần so sánh, ví dụ `old(xs.len())` hoặc `old(p.x)`"),
+            );
+        }
+        self.t.res.insert(e.id, Res::Call(CallRes::Old));
+        t
+    }
+
     /// Returns whether the loop has a `break`.
     fn loop_body(&mut self, body: &'g Block, frozen: Option<(VarId, Span)>) -> bool {
         let entry = self.state();
@@ -1836,6 +1970,9 @@ impl<'g> Cx<'g> {
             }
             return;
         };
+        if !self.only_reads(v, e.span) {
+            return;
+        }
         let vi = self.t.vars[v].clone();
         let n = &vi.name;
         let tyn = self.name(&vi.ty);
@@ -1934,6 +2071,9 @@ impl<'g> Cx<'g> {
     }
 
     fn do_move(&mut self, v: VarId, span: Span) {
+        if !self.only_reads(v, span) {
+            return;
+        }
         if let Some((_, sp)) = self.frozen.iter().rev().find(|(r, _)| *r == v).copied() {
             let n = self.t.vars[v].name.clone();
             self.err(
@@ -2495,6 +2635,7 @@ impl<'g> Cx<'g> {
                 Ty::Err
             }
             ExprKind::Await(inner) => {
+                self.not_in_contract(e.span, "await");
                 if !self.in_async() {
                     self.err(
                         Diag::error(e.span, "`await` chỉ dùng được trong thân `async fn`")
@@ -2919,6 +3060,7 @@ impl<'g> Cx<'g> {
         if let Some(v) = self.lookup_var(n) {
             self.t.res.insert(e.id, Res::Var(v));
             self.use_var(v, e.span);
+            self.not_owned_at_exit(v, e.span);
             self.touch(v, e.span);
             self.record_hover(e.span, PendingHoverKind::Variable(v));
             self.note_var(e.span, v);
@@ -3086,6 +3228,7 @@ impl<'g> Cx<'g> {
     }
 
     fn try_expr(&mut self, e: &'g Expr, x: &'g Expr) -> Ty {
+        self.not_in_contract(e.span, "?");
         let t = self.expr(x);
         let ret = self.inf.shallow(&self.t.ret);
         let g = self.g;
@@ -3261,6 +3404,7 @@ impl<'g> Cx<'g> {
                         self.t.res.insert(e.id, Res::Call(CallRes::JobCount));
                         return Ty::Unit;
                     }
+                    "old" if self.contract.is_some() => return self.old_value(e, args),
                     "assert" => {
                         self.record_hover(
                             callee.span,

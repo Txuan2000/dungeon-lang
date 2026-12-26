@@ -1,0 +1,129 @@
+CHƯA ĐẠT        f0 (numbers_refuted.dg:1:1)
+  numbers_refuted.dg:3:5: có thể vi phạm `ensures` của `f0`: result == 2
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f1 (numbers_refuted.dg:6:1)
+  numbers_refuted.dg:8:5: có thể vi phạm `ensures` của `f1`: result == 2
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f2 (numbers_refuted.dg:11:1)
+  numbers_refuted.dg:13:5: có thể vi phạm `ensures` của `f2`: result == 2
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f3 (numbers_refuted.dg:16:1)
+  numbers_refuted.dg:18:5: có thể vi phạm `ensures` của `f3`: result == 4294967294
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f4 (numbers_refuted.dg:21:1)
+  numbers_refuted.dg:23:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f5 (numbers_refuted.dg:25:1)
+  numbers_refuted.dg:27:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f6 (numbers_refuted.dg:29:1)
+  numbers_refuted.dg:31:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f7 (numbers_refuted.dg:33:1)
+  numbers_refuted.dg:35:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f8 (numbers_refuted.dg:37:1)
+  numbers_refuted.dg:39:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f9 (numbers_refuted.dg:41:1)
+  numbers_refuted.dg:43:5: có thể vi phạm `ensures` của `f9`: result == 8
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f10 (numbers_refuted.dg:46:1)
+  numbers_refuted.dg:48:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f11 (numbers_refuted.dg:50:1)
+  numbers_refuted.dg:52:5: có thể vi phạm `ensures` của `f11`: result == 1
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f12 (numbers_refuted.dg:55:1)
+  numbers_refuted.dg:57:5: có thể vi phạm `ensures` của `f12`: result == 1
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f13 (numbers_refuted.dg:60:1)
+  numbers_refuted.dg:62:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f14 (numbers_refuted.dg:64:1)
+  numbers_refuted.dg:66:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f15 (numbers_refuted.dg:68:1)
+  numbers_refuted.dg:70:5: có thể vi phạm `ensures` của `f15`: result == 3
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f16 (numbers_refuted.dg:73:1)
+  numbers_refuted.dg:75:5: có thể vi phạm `ensures` của `f16`: result == 1
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f17 (numbers_refuted.dg:78:1)
+  numbers_refuted.dg:80:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f18 (numbers_refuted.dg:82:1)
+  numbers_refuted.dg:84:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f19 (numbers_refuted.dg:86:1)
+  numbers_refuted.dg:88:5: có thể vi phạm `ensures` của `f19`: result == 4
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f20 (numbers_refuted.dg:91:1)
+  numbers_refuted.dg:93:5: có thể vi phạm `ensures` của `f20`: result == 4
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f21 (numbers_refuted.dg:96:1)
+  numbers_refuted.dg:98:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f22 (numbers_refuted.dg:100:1)
+  numbers_refuted.dg:102:5: có thể vi phạm `ensures` của `f22`: result == 236
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f23 (numbers_refuted.dg:105:1)
+  numbers_refuted.dg:107:5: có thể vi phạm `ensures` của `f23`: result == 3
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f24 (numbers_refuted.dg:110:1)
+  numbers_refuted.dg:112:5: có thể vi phạm `ensures` của `f24`: result == 86
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f25 (numbers_refuted.dg:115:1)
+  numbers_refuted.dg:117:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f26 (numbers_refuted.dg:119:1)
+  numbers_refuted.dg:121:12: số chia của `%` có thể bằng 0
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f27 (numbers_refuted.dg:123:1)
+  numbers_refuted.dg:125:12: phép `*` có thể tràn số
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f28 (numbers_refuted.dg:127:1)
+  numbers_refuted.dg:129:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f29 (numbers_refuted.dg:131:1)
+  numbers_refuted.dg:133:5: có thể vi phạm `ensures` của `f29`: result == (-1)
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f30 (numbers_refuted.dg:136:1)
+  numbers_refuted.dg:138:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f31 (numbers_refuted.dg:140:1)
+  numbers_refuted.dg:142:5: có thể vi phạm `ensures` của `f31`: result == 1
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f32 (numbers_refuted.dg:145:1)
+  numbers_refuted.dg:147:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f33 (numbers_refuted.dg:149:1)
+  numbers_refuted.dg:151:5: có thể vi phạm `ensures` của `f33`: result == 1
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+CHƯA ĐẠT        f34 (numbers_refuted.dg:154:1)
+  numbers_refuted.dg:156:12: chuyển kiểu có thể không vừa
+    chạy thử: LỖI THẬT
+CHƯA ĐẠT        f35 (numbers_refuted.dg:158:1)
+  numbers_refuted.dg:160:12: số bit dịch của `<<` có thể ngoài 0..64
+    chạy thử: LỖI THẬT
+  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi
+kết quả: 0/36 hàm được chứng minh

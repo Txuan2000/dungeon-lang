@@ -95,6 +95,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | --- | --- | --- |
 | View (`ref struct` có field `ref`): field chỉ đọc, không `inout`, không ở giữa biểu thức (`f(view(xs))`), lambda và `async fn` không trả được | Đặt vào `let` trước; sửa bằng `c = skip(c, 1)` | — |
 | `@no_panic`: không theo dõi giá trị trong field và phần tử, độ dài `str`, quan hệ giữa đối số và kết quả của hàm được gọi; từ chối hàm truyền qua tham số, `async`, luồng, `Rc`/`Arc`; không bao gồm hết bộ nhớ và hết ngăn xếp | Chép giá trị ra biến cục bộ rồi `if`; viết vòng lặp thay cho `map` | — |
+| `dg verify`: không chứng minh hàm có kết thúc; `async fn`, con trỏ C, nội dung `dict` và `str`, list lồng list không được mô tả; hàm được gọi không có hợp đồng thì được tin là không panic; chưa có bộ giải cho macOS x86_64 và Windows ARM64 | Báo cáo nêu từng hàm chưa kiểm và từng hàm được tin; thêm `ensures` cho hàm được gọi | — |
 
 **Thread / runtime**
 

@@ -239,6 +239,31 @@ fn fast_sum(xs: list[float]) -> float:
 
 Thuộc tính: `@export_python`, `@safe` (wrapper an toàn quanh FFI), `@unchecked` (tắt kiểm tra tràn trong một hàm), `@no_panic` (lỗi biên dịch nếu compiler không chứng minh được hàm không panic; đọc `cách sửa` trong lỗi rồi thêm `if` trên biến cục bộ, hoặc trả `Option`/`Result`).
 
+### Hợp đồng và `dg verify`
+
+```dg
+fn largest(xs: list[int]) -> int:
+    requires xs.len() > 0
+    ensures xs.all(fn(x): x <= result)
+    var best = xs[0]
+    for i in range(1, xs.len()):
+        invariant xs.slice(0, i).all(fn(x): x <= best)
+        if xs[i] > best:
+            best = xs[i]
+    return best
+```
+
+- `requires`, `ensures` là các dòng đầu tiên của thân hàm; `invariant` là các dòng đầu tiên của thân vòng lặp. Mỗi dòng một biểu thức `bool` chỉ đọc.
+- Trong `ensures`: `result` là giá trị trả về, `old(x)` là giá trị lúc vào hàm (kiểu Copy, ví dụ `old(xs.len())`).
+- Với `for i in range(..)`, `invariant` dùng được `i`; khi hết vòng `i` bằng cận trên. Với `for x in xs`, không dùng được `x`.
+- Hợp đồng luôn được kiểm lúc chạy. Tránh `slice`/`all` trong `invariant` của vòng lặp cần nhanh.
+
+`dg verify file.dg --json` chứng minh cho mọi đầu vào. Vòng làm việc: đọc các nghĩa vụ có `status` khác `proven`.
+- `refuted`: `counterexample` làm chương trình panic thật (`panic`). Sửa code, hoặc thêm `requires` nếu đầu vào đó không hợp lệ.
+- `unproven` với `replay` là `did_not_panic`: code chưa chắc sai; thêm `invariant` cho vòng lặp hoặc `ensures` cho hàm được gọi.
+- `unknown`: bộ giải hết giờ; tách hàm nhỏ hơn hoặc tăng `--timeout`.
+- Không làm yếu `ensures` hay thêm `requires` vô lý chỉ để qua; `never_returns: true` nghĩa là `requires` có thể mâu thuẫn.
+
 ### Import C
 
 `import c "x.h"` nạp một binding C được sinh từ header. Không có alias, các tên binding

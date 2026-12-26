@@ -38,7 +38,7 @@ Hoặc cài làm skill: chép `skill/SKILL.md` thành `.claude/skills/dungeon-la
 - Dùng `dg run file.dg` để biên dịch và chạy chương trình.
 
 Đã hỗ trợ: lambda (cả lưu lại, khi bắt theo giá trị), `thread`, `async`/`await`, `import py`, `import rust`, `@export_python`, trait có tham số kiểu,
-`@no_panic`, `dg test`, `dg fmt`.
+`@no_panic`, hợp đồng `requires`/`ensures`/`invariant` với `dg verify`, `dg test`, `dg fmt`.
 
 AI nên viết hàm `@test` và chạy `dg test`, chạy `dg fmt` trước khi hoàn tất, đồng thời chỉ chia sẻ
 dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.

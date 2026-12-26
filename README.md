@@ -70,6 +70,7 @@ Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.1
 | `dg fmt [--check] [file\|thư mục...]` | Định dạng mã nguồn chuẩn | Có |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dg` (mặc định vào `dg-doc/`) | Có |
 | `dg test [file.dg] [lọc]` | Chạy các hàm `@test` | Có |
+| `dg verify [file.dg] [--json]` | Chứng minh `requires`, `ensures`, `invariant`, `@no_panic` cho mọi đầu vào bằng bộ giải SMT; điều kiện sai thì in phản ví dụ và chạy thử | Có |
 | `dg add <gói\|raylib\|sqlite>` | Thêm C dep có sẵn hoặc gói `@chủ/tên` từ registry | Có |
 | `dg update [@chủ/tên]` | Giải lại phiên bản registry và cập nhật `dg.lock` | Có |
 | `dg audit` | Kiểm tra lỗ hổng từ `dg.lock` | Có |
@@ -106,6 +107,7 @@ Chi tiết (đã làm, chưa làm, việc đang chờ): [TIEN-DO.md](TIEN-DO.md)
 - `crates/dg-llvm/`: backend LLVM IR cho `--release` (`windows-x64`).
 - `crates/dg-link/`: linker ELF (`linux-x64`) và PE/COFF (`windows-x64`) tự viết.
 - `crates/dg-opt/`: pass tối ưu IR (`--release`).
+- `crates/dg-verify/`: sinh câu hỏi SMT cho `dg verify`.
 - `crates/dg-jsgen/`: backend JavaScript (`--target js`).
 - `crates/dg-cbind/` & `crates/dg-fmt/`: sinh binding C (`import c`) và `dg fmt`.
 - `crates/dg/`: CLI, LSP, package manager, công cụ tải và chạy Zig.

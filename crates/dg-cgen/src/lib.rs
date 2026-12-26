@@ -2040,6 +2040,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 }
                 let _ = writeln!(o, "{pad}}}");
             }
+            Stmt::Contract(..) => unreachable!("dg_ir::contract::flatten runs first"),
             Stmt::Loop(body) => {
                 let _ = writeln!(o, "{pad}for (;;) {{");
                 self.block(f, body, ind + 1, o);
@@ -3149,6 +3150,7 @@ mod python_tests {
             c_abi: false,
             c_varargs: false,
             captures: vec![],
+            read_only: vec![],
         };
         Program {
             types: vec![],

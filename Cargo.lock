@@ -428,6 +428,7 @@ dependencies = [
  "dg-llvm",
  "dg-opt",
  "dg-parse",
+ "dg-verify",
  "ed25519-dalek",
  "flate2",
  "lsp-server",
@@ -536,6 +537,14 @@ name = "dg-parse"
 version = "0.1.1"
 dependencies = [
  "dg-ast",
+]
+
+[[package]]
+name = "dg-verify"
+version = "0.1.1"
+dependencies = [
+ "dg-ir",
+ "dg-opt",
 ]
 
 [[package]]

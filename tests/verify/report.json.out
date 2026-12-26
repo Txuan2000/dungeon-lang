@@ -1,0 +1,43 @@
+{
+  "functions": [
+    {
+      "assumes_no_panic_in": [],
+      "location": "report.json.dg:1:1",
+      "name": "at",
+      "never_returns": false,
+      "obligations": [
+        {
+          "counterexample": {
+          },
+          "location": "report.json.dg:3:5",
+          "message": "chỉ số có thể ngoài phạm vi",
+          "replay": "panicked",
+          "status": "refuted"
+        }
+      ],
+      "status": "unproven",
+      "unsupported": null
+    },
+    {
+      "assumes_no_panic_in": [],
+      "location": "report.json.dg:5:1",
+      "name": "next",
+      "never_returns": false,
+      "obligations": [
+        {
+          "location": "report.json.dg:8:12",
+          "message": "phép `+` có thể tràn số",
+          "status": "proven"
+        },
+        {
+          "location": "report.json.dg:7:5",
+          "message": "có thể vi phạm `ensures` của `next`: result > x",
+          "status": "proven"
+        }
+      ],
+      "status": "proven",
+      "unsupported": null
+    }
+  ],
+  "verified": false
+}

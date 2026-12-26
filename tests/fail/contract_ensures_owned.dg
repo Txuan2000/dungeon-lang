@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: không đọc được tham số `owned
+fn c(xs: owned list[int]) -> int:
+    ensures result == xs.len()
+    return xs.len()
+
+fn main():
+    print(1)

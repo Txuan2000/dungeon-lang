@@ -1,0 +1,79 @@
+fn at(xs: list[int], i: int) -> int:
+    requires i >= 0
+    return xs[i]
+
+fn mid_bad(a: int, b: int) -> int:
+    ensures result >= a or result >= b
+    return (a + b) / 2
+
+fn wrong(x: int) -> int:
+    requires x > 0 and x < 100
+    ensures result > x
+    return x * 2 - 1
+
+fn largest_wrong(xs: list[int]) -> int:
+    requires xs.len() > 0
+    ensures xs.all(fn(x): x <= result)
+    var best = xs[0]
+    for i in range(1, xs.len() - 1):
+        invariant xs.slice(0, i).all(fn(x): x <= best)
+        if xs[i] > best:
+            best = xs[i]
+    return best
+
+struct Account:
+    total: int
+    limit: int
+
+fn deposit(a: inout Account, amount: int) -> bool:
+    requires a.total >= 0 and a.total <= a.limit
+    requires amount >= 0
+    ensures a.total >= 0 and a.total <= a.limit
+    ensures result == (a.total == old(a.total) + amount)
+    if amount > a.limit - a.total:
+        return false
+    a.total += amount
+    return true
+
+fn div(a: float, b: float) -> float:
+    requires b > 0.0 and a >= 0.0
+    ensures result >= 0.0
+    return a / b
+
+fn contradiction(x: int) -> int:
+    requires x > 3 and x < 2
+    ensures result == 7
+    return 0
+
+fn pick[T](xs: list[T], i: int) -> int:
+    requires i >= 0 and i < xs.len()
+    return i
+
+fn drain(xs: owned list[int]) -> int:
+    var ys = xs
+    var n = 0
+    while ys.len() > 0:
+        invariant n >= 0
+        ys.pop()
+        n += 1
+    return n
+
+async fn later(x: int) -> int:
+    requires x > 0
+    return x
+
+fn main():
+    let most = 3
+    let count = fn(n: int) -> int:
+        var i = 0
+        while i < n:
+            invariant i <= 5
+            i += 1
+        return i
+    let capped = fn(n: int) -> int:
+        var i = 0
+        while i < most:
+            invariant i <= 5
+            i += 1
+        return i + n
+    print(count(1), capped(3))

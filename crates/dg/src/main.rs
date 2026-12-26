@@ -18,6 +18,7 @@ mod source;
 mod tls_dep;
 #[allow(unsafe_code)]
 mod toolchain;
+mod verify;
 
 use cdeps::{valid_name, CEnv, Manifest, Resolved};
 use dg_ast::{Diag, Severity, SourceMap};
@@ -146,6 +147,7 @@ cách dùng:
   dg build --python [file.dg] ...                 module CPython (.pyd/.so) từ các hàm @export_python
   dg check [file.dg] [--target X] [--deny-unsafe] chỉ kiểm tra lỗi, không cần zig
   dg test [file.dg] [lọc]                         chạy các hàm @test
+  dg verify [file.dg] [--json]                    chứng minh `requires`/`ensures`/`invariant`/`@no_panic` bằng bộ giải SMT
   dg fmt [--check] [file|thư mục...]               định dạng mã nguồn
   dg doc [--out thư mục]                           sinh tài liệu Markdown của thư viện chuẩn
   dg add <tên>                                   thêm C dep có sẵn (raylib, sqlite)
@@ -416,7 +418,7 @@ fn front(
             .as_deref()
             .filter(|_| !matches!(mode, dg_front::Mode::Python)),
     };
-    let runs = !matches!(mode, dg_front::Mode::Library);
+    let runs = !matches!(mode, dg_front::Mode::Library | dg_front::Mode::Verify);
     let res = dg_front::compile_with(&mut sm, id, &info, loaders, mode);
     let res = res.and_then(|out| {
         if !deny_unsafe || out.unsafe_blocks.is_empty() {
@@ -572,6 +574,11 @@ fn run_command() -> ExitCode {
             Err(None) => ExitCode::from(1),
         },
         "test" => match test_cmd(rest) {
+            Ok(code) => code,
+            Err(Some(msg)) => fail(msg),
+            Err(None) => ExitCode::from(1),
+        },
+        "verify" => match verify::run(rest) {
             Ok(code) => code,
             Err(Some(msg)) => fail(msg),
             Err(None) => ExitCode::from(1),

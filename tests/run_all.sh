@@ -165,6 +165,27 @@ t_fail() {
     fi
 }
 
+t_verify() {
+    local file="$1" wanted_status=1 args=()
+    [[ "$file" == *.json.dg ]] && args=(--json)
+    [[ "$file" == *proven* ]] && wanted_status=0
+    run_dg verify "$file" "${args[@]}" >"$CASE.o" 2>"$CASE.e"
+    local status=$?
+    if grep -q "chưa có bộ giải cho máy" "$CASE.e"; then
+        echo "SKIP $file (no solver for this machine)"
+        return
+    fi
+    tr -d '\r' <"$CASE.o" | sed -E '/phản ví dụ:/d; s/(LỖI THẬT).*/\1/; /^ {12}"[a-z]+": "/d; /"panic": /d' >"$CASE.actual"
+    tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
+    if [ "$status" -eq "$wanted_status" ] && cmp -s "$CASE.actual" "$CASE.expected"; then
+        pass "$file"
+    else
+        fail "$file (exit $status)"
+        diff -u "$CASE.expected" "$CASE.actual" | head -n 20
+        head -n 20 "$CASE.e"
+    fi
+}
+
 t_test_cmd() {
     local file="$1" wanted_status=1
     run_dg test "$file" >"$CASE.o" 2>&1
@@ -303,6 +324,9 @@ done
 for file in tests/test_cmd/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_test_cmd "$file"
 done
+for file in tests/verify/*.dg; do
+    [ -e "$file" ] && matches_filter "$file" && spawn t_verify "$file"
+done
 for file in tests/fmt/*.in.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_fmt "$file"
 done
@@ -330,10 +354,6 @@ elif ! command -v node >/dev/null; then
 else
     while IFS= read -r file; do
         matches_filter "$file" || continue
-        if [ -n "$exe" ] && [[ "$file" = tests/run/81_std_fs.dg || "$file" = tests/run/a64_fs_tree.dg ]]; then
-            spawn echo "SKIP wasm $file (node on Windows cannot list directories)"
-            continue
-        fi
         spawn t_wasm "$file"
     done < <(grep -LE '^import (c |std\.(thread|net|http|ws|process))' examples/02_fizzbuzz.dg tests/run/*.dg)
 fi

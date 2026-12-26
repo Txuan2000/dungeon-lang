@@ -1,0 +1,8 @@
+# expect-panic: vi phạm `ensures` của `half`: result * 2 == x
+fn half(x: int) -> int:
+    ensures result * 2 == x
+    return x / 2
+
+fn main():
+    print(half(4))
+    print(half(5))

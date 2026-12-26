@@ -1,0 +1,9 @@
+# expect-error-line: 5
+# hint: đầu
+fn f(x: int) -> int:
+    print(x)
+    requires x > 0
+    return x
+
+fn main():
+    print(1)

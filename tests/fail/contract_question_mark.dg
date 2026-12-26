@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: hợp đồng phải là
+fn d(x: int) -> Option[int]:
+    requires Some(x)? == 1
+    return Some(x)
+
+fn main():
+    print(1)

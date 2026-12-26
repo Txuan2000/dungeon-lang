@@ -235,6 +235,8 @@ jobs:
         run: cargo build -p dg
       - name: Prove the C runtime within bounds, and catch every deliberately broken one
         run: bash scripts/check_proofs.sh target/debug/dg
+      - name: Check dg verify against Python and against real runs
+        run: python3 scripts/fuzz_verify.py target/debug/dg fuzz-verify --rounds 3
 
   sanitize:
     runs-on: ubuntu-latest

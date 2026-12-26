@@ -1,0 +1,14 @@
+fn largest(xs: list[int]) -> int:
+    requires xs.len() > 0
+    ensures xs.all(fn(x): x <= result)
+    ensures xs.contains(result)
+    var best = xs[0]
+    for i in range(1, xs.len()):
+        invariant xs.slice(0, i).all(fn(x): x <= best)
+        invariant xs.slice(0, i).contains(best)
+        if xs[i] > best:
+            best = xs[i]
+    return best
+
+fn main():
+    print(largest([3, 9, 2]))

@@ -652,6 +652,7 @@ impl<'a> Gen<'a> {
                 }
                 let _ = writeln!(o, "{pad}}}");
             }
+            Stmt::Contract(..) => unreachable!("dg_ir::contract::flatten runs first"),
             Stmt::Loop(body) => {
                 let _ = writeln!(o, "{pad}for (;;) {{");
                 self.block(f, body, ind + 1, o);

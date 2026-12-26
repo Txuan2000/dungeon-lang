@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: result
+fn g(x: int):
+    ensures result == x
+    print(x)
+
+fn main():
+    print(1)

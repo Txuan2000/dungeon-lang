@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: vòng lặp
+fn g(x: int):
+    invariant x > 0
+    print(x)
+
+fn main():
+    print(1)

@@ -102,6 +102,8 @@ Các cú pháp sau đã được cài đặt và thuộc về ngôn ngữ, dù c
 | Câu lệnh rỗng | `pass` | Thân khối không làm gì (`if`, `while`, nhánh `match`); `pass` là từ khóa nên không đặt tên biến/hàm là `pass` |
 | Tắt kiểm tràn số | `@unchecked` trước `fn` | Hàm đó quay vòng số nguyên thay vì panic (S3) |
 | Hàm không panic | `@no_panic` trước `fn` | Compiler từ chối mọi thao tác không chứng minh được là không panic, kể cả trong hàm được gọi; không bao gồm hết bộ nhớ và hết ngăn xếp |
+| Hợp đồng của hàm | `requires cond`, `ensures cond` ở đầu thân hàm | Biểu thức `bool` chỉ đọc; luôn kiểm lúc chạy, sai thì panic; `ensures` có `result` và `old(x)`; `dg verify` chứng minh cho mọi đầu vào |
+| Bất biến vòng lặp | `invariant cond` ở đầu thân `while`/`for` | Kiểm đầu mỗi vòng và lúc hết vòng; là điều `dg verify` biết về vòng lặp |
 | Khối không an toàn | `unsafe:` | Bắt buộc cho thao tác con trỏ thô và hàm C; hàm tự kiểm tra an toàn được đánh dấu `@safe` (mục 10) |
 | Test | `@test` trước `fn name():` | Không tham số, không giá trị trả về, không generic; chạy bằng `dg test` |
 | Khẳng định | `assert(cond)`, `assert(cond, "lời nhắn")`, `assert_eq(a, b)` | Thất bại thì panic, in cả hai giá trị với `assert_eq` |
@@ -266,6 +268,7 @@ Các lệnh bổ sung đã có:
 | --- | --- |
 | `dg check [file.dg]` | Chỉ kiểm tra lỗi, không cần Zig |
 | `dg test [file.dg] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
+| `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh hợp đồng và `@no_panic` cho mọi đầu vào; exit 0 chỉ khi mọi hàm được chứng minh |
 | `dg emit-c [file.dg] [--release]` | In mã C sinh ra |
 | `dg build --python` | Sinh module CPython từ các hàm `@export_python` |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn |

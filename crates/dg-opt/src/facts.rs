@@ -25,6 +25,7 @@ struct Cond {
 struct Meaning {
     when_true: Vec<Cond>,
     when_false: Vec<Cond>,
+    known: Option<bool>,
 }
 
 impl Meaning {
@@ -32,6 +33,7 @@ impl Meaning {
         Meaning {
             when_true: vec![c],
             when_false: vec![negated(c)],
+            known: None,
         }
     }
 
@@ -39,6 +41,7 @@ impl Meaning {
         Meaning {
             when_true: self.when_false,
             when_false: self.when_true,
+            known: self.known.map(|k| !k),
         }
     }
 }
@@ -620,6 +623,7 @@ impl<'a> Pass<'a> {
             Rvalue::Ref(p) => {
                 st.variants.remove(&root(p));
             }
+            rv if self.only_reads_its_arguments(rv) => {}
             rv if !changes_only_its_target(rv) => {
                 if let Rvalue::Call(_, args) = rv {
                     for arg in args {
@@ -860,6 +864,12 @@ impl<'a> Pass<'a> {
                     learned.len = st.lens.get(y).copied().filter(|_| self.shape.list[*y]);
                     learned.variant = st.variants.get(y).copied();
                 }
+                if let (Operand::Const(Const::Bool(k)), true) = (o, self.prover.is_some()) {
+                    learned.cond = Some(Meaning {
+                        known: Some(*k),
+                        ..Meaning::default()
+                    });
+                }
             }
             Rvalue::Clone(Place::Local(y)) => {
                 learned.variant = st.variants.get(y).copied();
@@ -888,7 +898,10 @@ impl<'a> Pass<'a> {
                             }
                         }
                         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
-                            learned.cond = Some(Meaning::of(Cond { op: *op, a, b }))
+                            let cond = Cond { op: *op, a, b };
+                            let mut meaning = Meaning::of(cond);
+                            meaning.known = self.decide(cond, st);
+                            learned.cond = Some(meaning);
                         }
                         _ => {}
                     }
@@ -1012,11 +1025,19 @@ impl<'a> Pass<'a> {
                             self.assume_condition(*c, &mut st_els);
                         }
                     }
-                    let after_then = self.nested(then, st_then);
-                    let after_els = self.nested(els, st_els);
+                    let known = before.as_ref().and_then(|m| m.known);
+                    let mut arm = |b: &mut Vec<Stmt>, st: State, taken: bool| match known {
+                        Some(k) if k != taken => None,
+                        _ => self.nested(b, st),
+                    };
+                    let after_then = arm(then, st_then, true);
+                    let after_els = arm(els, st_els, false);
                     let combined = tested.filter(|_| lazy_and != lazy_or).and_then(|x| {
                         let arm = if lazy_and { &after_then } else { &after_els };
-                        let last = arm.as_ref()?.conds.get(&x).cloned();
+                        let Some(arm) = arm else {
+                            return before.map(|m| (x, m));
+                        };
+                        let last = arm.conds.get(&x).cloned();
                         Some((x, combine(before, last, lazy_and)))
                     });
                     let mut after = self.join(after_then, after_els);
@@ -1113,7 +1134,14 @@ impl Learned {
 
 fn combine(first: Option<Meaning>, second: Option<Meaning>, lazy_and: bool) -> Meaning {
     let (first, second) = (first.unwrap_or_default(), second.unwrap_or_default());
-    let mut both = Meaning::default();
+    let mut both = Meaning {
+        known: match (first.known, second.known) {
+            (Some(k), _) | (_, Some(k)) if k != lazy_and => Some(k),
+            (Some(_), Some(k)) => Some(k),
+            _ => None,
+        },
+        ..Meaning::default()
+    };
     if lazy_and {
         both.when_true = [first.when_true, second.when_true].concat();
         both.when_true.truncate(CONDITION_LIMIT);

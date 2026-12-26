@@ -587,6 +587,7 @@ static void dg_run_job_x(dg_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }
             c_abi: false,
             c_varargs: false,
             captures: vec![],
+            read_only: vec![],
         };
         let has_out = !matches!(w.ret, Ty::Unit | Ty::Never);
         let mut params = vec![];

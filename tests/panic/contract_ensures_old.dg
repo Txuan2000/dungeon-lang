@@ -1,0 +1,10 @@
+# expect-panic: vi phạm `ensures` của `add`: xs.len() == old(xs.len()) + 1
+fn add(xs: inout list[int], x: int):
+    ensures xs.len() == old(xs.len()) + 1
+    if x > 0:
+        xs.push(x)
+
+fn main():
+    var xs = [1]
+    add(xs, 2)
+    add(xs, 0)
