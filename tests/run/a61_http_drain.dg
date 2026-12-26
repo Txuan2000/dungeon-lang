@@ -3,8 +3,10 @@ import std.net
 import std.task
 import std.time
 
-async fn slow(r: http.Request) -> http.Response:
-    await task.sleep_ms(150)
+async fn slow(r: http.Request, started: Rc[bool], finish: Rc[bool]) -> http.Response:
+    started.set(true)
+    while not finish.get():
+        await task.sleep_ms(1)
     return http.text(200, "trả lời đủ")
 
 async fn read_all(s: net.Stream) -> str:
@@ -29,7 +31,11 @@ async fn ask(addr: str) -> str:
 
 async fn main():
     var app = http.app()
-    app.on_async("GET", "/cham", fn(r): slow(r))
+    let started = rc(false)
+    let finish = rc(false)
+    let tell = started
+    let go = finish
+    app.on_async("GET", "/cham", fn(r): slow(r, tell, go))
     match http.bind("127.0.0.1:0", http.options()):
         Err(e) => print(e.text())
         Ok(server) =>
@@ -41,14 +47,16 @@ async fn main():
                 Ok(idle) =>
                     let b = addr
                     let answer = ask(b)
-                    await task.sleep_ms(50)
+                    while not started.get():
+                        await task.sleep_ms(1)
                     let start = time.now_ms()
-                    await server.drain(5000)
+                    let drained = server.drain(5000)
+                    finish.set(true)
+                    await drained
                     print("đợi request, không đợi kết nối rảnh:", time.now_ms() - start < 3000)
                     let text = await answer
                     print(text.starts_with("HTTP/1.1 200"), text.to_lower().contains("connection: close"), text.ends_with("trả lời đủ"))
                     idle.close()
-                    await task.sleep_ms(50)
             print((await running).text())
             match await net.connect(addr):
                 Err(_) => print("không nhận khách mới")
