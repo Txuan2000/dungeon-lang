@@ -1,6 +1,16 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 #include "sqlite3.h"
 
 typedef struct { unsigned char* p; size_t len, cap; int full; } dgs_buf;
@@ -78,11 +88,55 @@ static char* dgs_text(const char* p) {
     return s;
 }
 
+static int64_t dgs_now_ms(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#endif
+}
+
+enum { DGS_GIVE_UP_MS = 5000, DGS_STARVED_MS = 500, DGS_FILES = 64 };
+static atomic_int dgs_starved[DGS_FILES];
+static _Thread_local atomic_int* dgs_starved_here;
+
+static atomic_int* dgs_starved_on(sqlite3* c) {
+    const char* path = sqlite3_db_filename(c, "main");
+    uint32_t h = 2166136261u;
+    while (path && *path) h = (h ^ (unsigned char)*path++) * 16777619u;
+    return &dgs_starved[h % DGS_FILES];
+}
+
+static int dgs_wait_for_lock(void* starved, int earlier_tries) {
+    static _Thread_local int64_t since;
+    if (earlier_tries == 0) since = dgs_now_ms();
+    int64_t waited = dgs_now_ms() - since;
+    if (waited >= DGS_GIVE_UP_MS) return 0;
+    if (waited >= DGS_STARVED_MS && !dgs_starved_here) {
+        dgs_starved_here = (atomic_int*)starved;
+        atomic_fetch_add(dgs_starved_here, 1);
+    }
+    sqlite3_sleep(1);
+    return 1;
+}
+
+static void dgs_statement_ended(sqlite3* c, int wrote) {
+    if (dgs_starved_here) {
+        atomic_fetch_sub(dgs_starved_here, 1);
+        dgs_starved_here = NULL;
+    }
+    if (!wrote || !sqlite3_get_autocommit(c)) return;
+    atomic_int* starved = dgs_starved_on(c);
+    for (int i = 0; i < 4 && atomic_load(starved) > 0; i++) sqlite3_sleep(1);
+}
+
 int dgs_open(const char* path, void** db, char** why) {
     sqlite3* c = NULL;
     int rc = sqlite3_open_v2(path, &c, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
     if (rc == SQLITE_OK) rc = sqlite3_extended_result_codes(c, 1);
-    if (rc == SQLITE_OK) rc = sqlite3_busy_timeout(c, 5000);
+    if (rc == SQLITE_OK) rc = sqlite3_busy_handler(c, dgs_wait_for_lock, dgs_starved_on(c));
     if (rc == SQLITE_OK) rc = sqlite3_db_config(c, SQLITE_DBCONFIG_DEFENSIVE, 1, (int*)NULL);
     if (rc == SQLITE_OK) rc = sqlite3_db_config(c, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, (int*)NULL);
     if (rc == SQLITE_OK) { *db = c; return 0; }
@@ -115,15 +169,21 @@ int dgs_query(void* db, const char* sql, const dgs_values* in, dgs_values* out, 
         rc = dgs_full(out) ? SQLITE_NOMEM : rc == SQLITE_DONE ? SQLITE_OK : rc;
     }
     if (rc != SQLITE_OK) *why = dgs_text(wrong ? wrong : dgs_full(out) ? sqlite3_errstr(rc) : sqlite3_errmsg(c));
+    int wrote = st && !sqlite3_stmt_readonly(st);
     sqlite3_finalize(st);
+    dgs_statement_ended(c, wrote);
     sqlite3_mutex_leave(sqlite3_db_mutex(c));
     if (rc != SQLITE_OK) dgs_free(out);
     return rc;
 }
 
 int dgs_script(void* db, const char* sql, char** why) {
+    sqlite3* c = (sqlite3*)db;
     char* e = NULL;
-    int rc = sqlite3_exec((sqlite3*)db, sql, NULL, NULL, &e);
+    sqlite3_mutex_enter(sqlite3_db_mutex(c));
+    int rc = sqlite3_exec(c, sql, NULL, NULL, &e);
+    dgs_statement_ended(c, 1);
+    sqlite3_mutex_leave(sqlite3_db_mutex(c));
     if (rc != SQLITE_OK) *why = dgs_text(e ? e : sqlite3_errstr(rc));
     sqlite3_free(e);
     return rc;

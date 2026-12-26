@@ -20,6 +20,7 @@
 - `dg verify` không còn báo `"verified": true` và exit 0 cho file không có gì để chứng minh (nay exit 1), và chạy được với module không có `main`.
 - `read(max)` với `max` nhỏ hơn 4 không còn làm hỏng ký tự nhiều byte.
 - JavaScript in vài số thực (như `1e15 + 0.3`) lệch chữ số cuối so với bản native.
+- `std.sqlite`: khi hai kết nối trong cùng chương trình ghi liên tục vào một file, một bên có thể bị bỏ đói tới hết 5 giây rồi nhận lỗi 5 (`database is locked`). Nay bên đợi quá nửa giây được nhường lượt. Bản 0.1.2 có lỗi này.
 - Hai lần build đầu tiên chạy song song không còn làm một bên bỏ bộ link riêng và in ghi chú "linker riêng không link được".
 - Tải gói dừng ở 1 GiB và giải nén dừng ở 4 GiB, thay vì ghi tới khi đầy ổ đĩa.
 

@@ -27,5 +27,16 @@ for f in $(grep -lE '^import std\.(thread|task|net)' tests/run/*.dg tests/panic/
         echo "FAIL tsan $f"; head -n 30 "$work/err"; fail=$((fail + 1))
     else pass=$((pass + 1)); fi
 done
+if [[ tests/ffi/07_sqlite == *"$filter"* ]]; then
+    test=tests/ffi/07_sqlite
+    if "$dg" build "$test/src/main.dg" -o "$work/fetch" > "$work/log" 2>&1 \
+        && sqlite="$(dirname "$(find "$HOME/.dg/cache/src" -name sqlite3.c | head -1)")" \
+        && "$dg" emit-c "$test/src/main.dg" > "$work/main.c" 2> "$work/log" \
+        && "$zig" cc -std=c11 -fno-strict-aliasing -g -O1 -fsanitize=thread -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_FTS5 -DSQLITE_DQS=0 \
+            "-I$sqlite" -w "$work/main.c" crates/dg-cgen/runtime/dg_sqlite.c "$sqlite/sqlite3.c" -o "$work/prog" -lm -lpthread -ldl > "$work/log" 2>&1; then
+        if timeout 300 "$work/prog" </dev/null > "$work/out" 2> "$work/err" && diff "$test/expected.out" "$work/out"; then pass=$((pass + 1))
+        else echo "FAIL tsan $test"; head -n 40 "$work/err"; fail=$((fail + 1)); fi
+    else echo "FAIL build $test"; tail -n 5 "$work/log"; fail=$((fail + 1)); fi
+fi
 echo "tsan: $pass clean, $fail failed"
 [ "$fail" = 0 ]
