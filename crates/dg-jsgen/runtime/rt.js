@@ -1362,7 +1362,21 @@ function x_dg_net_resolve(addr, id, msg) {
   return 0n;
 }
 function x_dg_net_resolve_wait(id, at) {
-  return Promise.resolve(0n);
+  const a = NET.names.get(Number(id));
+  if (!a) return Promise.resolve(0n);
+  const left = Number(at - x_dg_time_now_ms());
+  return new Promise((res) => {
+    const late = left < 0x7fffffff ? setTimeout(() => res(1n), Math.max(left, 0)) : null;
+    require("dns").lookup(a.host === "" ? "127.0.0.1" : a.host, { all: true }, (e, all) => {
+      clearTimeout(late);
+      a.found = e ? [] : all;
+      res(0n);
+    });
+  });
+}
+function x_dg_net_resolved(id, out) {
+  const a = NET.names.get(Number(id));
+  if (a?.found) out.o[out.k] = a.found.map((f) => (f.family === 6 ? `[${f.address}]:${a.port}` : `${f.address}:${a.port}`)).join("\n");
 }
 function x_dg_net_resolve_free(id) {
   NET.names.delete(Number(id));
@@ -1437,6 +1451,10 @@ function x_dg_net_write_bytes(fd, data, off, n, msg) {
 function net_ip(host, any) {
   const h = host === "" ? any : host === "localhost" ? "127.0.0.1" : host;
   return { h, v: require("net").isIP(h) };
+}
+function x_dg_net_local_ips(out) {
+  const all = Object.values(require("os").networkInterfaces()).flat();
+  out.o[out.k] = all.filter((a) => !a.internal && !/^(fe[89ab]|169\.254\.)/i.test(a.address)).map((a) => a.address).join("\n");
 }
 function x_dg_net_udp_bind(addr, fd, msg) {
   const a = net_parse(addr, msg);

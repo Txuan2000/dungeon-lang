@@ -120,6 +120,6 @@ impl Db:
     fn last_id(self) -> int:
         return last_id_raw(self.id)
 
-    ## Đóng kết nối; mọi lời gọi sau đó, kể cả từ bản sao, trả lỗi. Lời gọi đang chạy ở thread khác được làm xong trước.
+    ## Đóng kết nối; mọi lời gọi sau đó, kể cả từ bản sao, trả lỗi. Lời gọi đang chạy ở thread khác vẫn chạy nốt.
     fn close(self):
         close_raw(self.id)

@@ -5456,6 +5456,7 @@ static int64_t dg_net_write(int64_t fd, dg_str d, int64_t off, int64_t* n, dg_st
 static void dg_net_close(int64_t fd) { (void)fd; }
 static void dg_net_finish(int64_t fd) { (void)fd; }
 static void dg_net_abort(int64_t fd) { (void)fd; }
+static void dg_net_local_ips(dg_str* out) { (void)out; }
 static dg_chan* dg_net_done(void) {
     dg_chan* c = dg_chan_new(8, NULL);
     dg_chan* tx = c;
@@ -5468,6 +5469,7 @@ static dg_chan* dg_net_wait(int64_t fd, int64_t ev, int64_t at) { (void)fd; (voi
 static int64_t dg_net_resolve(dg_str a, int64_t* id, dg_str* msg) { (void)a; (void)id; return dg_net_fail_str(msg, "std.net không có trên wasm32"); }
 static dg_chan* dg_net_resolve_wait(int64_t id, int64_t at) { (void)id; (void)at; return dg_net_done(); }
 static void dg_net_resolve_free(int64_t id) { (void)id; }
+static void dg_net_resolved(int64_t id, dg_str* out) { (void)id; (void)out; }
 #else
 #ifdef _WIN32
 typedef SOCKET dg_sock;
@@ -5479,6 +5481,8 @@ typedef SOCKET dg_sock;
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <netdb.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -5974,11 +5978,78 @@ static void dg_net_addr_text(const struct sockaddr_storage* ss, socklen_t n, dg_
     snprintf(b, sizeof b, ss->ss_family == AF_INET6 ? "[%s]:%s" : "%s:%s", h, sv);
     dg_net_text(out, b);
 }
+static void dg_net_resolved(int64_t id, dg_str* out) {
+    dg_dns* d = dg_dns_get(id);
+    if (!d || !__atomic_load_n(&d->done, __ATOMIC_ACQUIRE) || d->rc != 0) return;
+    dg_sb sb = { NULL, 0, 0 };
+    for (const struct addrinfo* a = d->res; a; a = a->ai_next) {
+        if (a->ai_family != AF_INET && a->ai_family != AF_INET6) continue;
+        struct sockaddr_storage ss;
+        memset(&ss, 0, sizeof ss);
+        memcpy(&ss, a->ai_addr, (size_t)a->ai_addrlen);
+        dg_str one = { 0 };
+        dg_net_addr_text(&ss, (socklen_t)a->ai_addrlen, &one);
+        dg_sb_str(&sb, one);
+        dg_sb_byte(&sb, '\n');
+        dg_drop_str(&one);
+    }
+    dg_set_owned(out, &sb);
+}
 static void dg_net_local_addr(int64_t fd, dg_str* out) {
     fd = dg_net_os(fd);
     struct sockaddr_storage ss;
     socklen_t n = (socklen_t)sizeof ss;
     if (getsockname((dg_sock)fd, (struct sockaddr*)&ss, &n) == 0) dg_net_addr_text(&ss, n, out);
+}
+static void dg_net_ip_add(dg_sb* sb, const struct sockaddr* a) {
+    if (!a || (a->sa_family != AF_INET && a->sa_family != AF_INET6)) return;
+    if (a->sa_family == AF_INET) {
+        uint32_t ip = ntohl(((const struct sockaddr_in*)a)->sin_addr.s_addr);
+        if (ip == 0 || ip >> 24 == 127 || ip >> 16 == 0xA9FE) return;
+    } else {
+        const struct in6_addr* ip = &((const struct sockaddr_in6*)a)->sin6_addr;
+        if (IN6_IS_ADDR_LOOPBACK(ip) || IN6_IS_ADDR_LINKLOCAL(ip) || IN6_IS_ADDR_UNSPECIFIED(ip)) return;
+    }
+    char h[256];
+    socklen_t n = a->sa_family == AF_INET ? (socklen_t)sizeof(struct sockaddr_in) : (socklen_t)sizeof(struct sockaddr_in6);
+    if (getnameinfo(a, n, h, sizeof h, NULL, 0, NI_NUMERICHOST) != 0) return;
+    dg_sb_lit(sb, h, (int64_t)strlen(h));
+    dg_sb_byte(sb, '\n');
+}
+static void dg_net_ip_route(dg_sb* sb, int family, const char* there) {
+    struct addrinfo hints, *to = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = family;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_flags = AI_NUMERICHOST;
+    if (getaddrinfo(there, "9", &hints, &to) != 0) return;
+    dg_sock s = socket(family, SOCK_DGRAM, 0);
+    struct sockaddr_storage me;
+    socklen_t n = (socklen_t)sizeof me;
+    if (s != DG_BADSOCK && connect(s, to->ai_addr, (socklen_t)to->ai_addrlen) == 0 && getsockname(s, (struct sockaddr*)&me, &n) == 0) dg_net_ip_add(sb, (struct sockaddr*)&me);
+    if (s != DG_BADSOCK) dg_sock_close(s);
+    freeaddrinfo(to);
+}
+static void dg_net_local_ips(dg_str* out) {
+    dg_net_init();
+    dg_sb sb = { NULL, 0, 0 };
+    dg_net_ip_route(&sb, AF_INET, "192.0.2.1");
+    dg_net_ip_route(&sb, AF_INET6, "2001:db8::1");
+#ifdef _WIN32
+    char name[256];
+    struct addrinfo* all = NULL;
+    if (gethostname(name, sizeof name) == 0 && getaddrinfo(name, NULL, NULL, &all) == 0) {
+        for (struct addrinfo* a = all; a; a = a->ai_next) dg_net_ip_add(&sb, a->ai_addr);
+        freeaddrinfo(all);
+    }
+#else
+    struct ifaddrs* all = NULL;
+    if (getifaddrs(&all) == 0) {
+        for (struct ifaddrs* a = all; a; a = a->ifa_next) if (a->ifa_flags & IFF_UP) dg_net_ip_add(&sb, a->ifa_addr);
+        freeifaddrs(all);
+    }
+#endif
+    dg_set_owned(out, &sb);
 }
 static int64_t dg_net_accept(int64_t fd, int64_t* out, dg_str* msg) {
     fd = dg_net_os(fd);

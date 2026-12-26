@@ -2054,3 +2054,24 @@ Không thêm `unsafe`, không đổi runtime C.
 - **`requires` mâu thuẫn** làm mọi thứ thành đúng; `dg verify` hỏi thêm một câu cho mỗi hàm và báo khi không đầu vào nào chạy tới cuối hàm.
 - **Kiểm chứng:** `scripts/fuzz_verify.py` so với Python: mọi phép tính và mọi cặp chuyển kiểu số ở giá trị biên, thao tác ngẫu nhiên trên list và struct, và hàm ngẫu nhiên có vòng lặp mà bản được
   chứng minh thì chạy với mọi cặp `i8`. Cài lỗi cố ý vào bộ mã hóa thì bộ này phát hiện. CI chạy nó ở mỗi PR.
+
+### Thư viện cho ứng dụng dòng lệnh dài hơi (26/12/2026)
+
+Mục tiêu: viết lại được một AI agent (gọi API nhận dần, chạy lệnh, terminal tương tác, lưu SQLite, điều khiển từ điện thoại qua WebRTC) mà mã ứng dụng không có `unsafe`.
+
+**Ngoài `unsafe:` có thể gây UB không? Không.** Mọi hàm C mới chỉ gọi được từ std (test `tests/fail/std_extern_*_raw.dg`), và mọi tài nguyên của hệ điều hành hay thư viện C được giữ sau
+một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đóng, đóng hai lần, hay dùng bản sao cũ sau khi ô được cấp lại đều trả lỗi, không chạm bộ nhớ đã giải phóng.
+
+- **Chương trình con (`process.start`)**: mỗi tiến trình con có thread riêng bơm dữ liệu qua bộ đệm có giới hạn (256 KiB, tăng tới 16 MiB cho một dòng dài), khóa riêng cho từng tiến trình; thread chỉ báo
+  cho vòng lặp `async` qua hàng đợi có khóa. Windows dùng job object, POSIX dùng process group, nên giết là giết cả cây.
+- **`os.interrupt`**: trình xử lý tín hiệu chỉ đặt cờ nguyên tử và đánh thức vòng lặp.
+- **`std.term`**: một thread chỉ *đợi* bàn phím, còn đọc thì thread chính đọc, nên không có dữ liệu dùng chung. Việc trả terminal về chạy ở `atexit`, đường tràn ngăn xếp, trình xử lý tín hiệu và Ctrl+Break;
+  nó chỉ gọi `write` và `tcsetattr` (an toàn trong tín hiệu). Bị giết thẳng thì không trả về được. `std.keys`, `std.editor`, `std.width` thuần Dungeon.
+- **AES-GCM**: thuần Dungeon, dạng bitslice và nhân GHASH không tra bảng theo khóa, nên thời gian không phụ thuộc khóa hay dữ liệu; thẻ được so bằng `constant_time_eq` và sai thẻ thì không trả dữ liệu nào.
+  Khoảng 47 MB/s, đủ cho tin nhắn điều khiển, không dành cho file lớn.
+- **`std.dtls`**: mbedTLS 3.6.8 đã ghim, dùng trên cả Windows. Không mở socket và không có đồng hồ riêng: chương trình đưa gói và thời gian vào. Bên kia được nhận bằng fingerprint SHA-256, không bằng CA; sai fingerprint thì
+  bắt tay thất bại. Chỉ chạy trên thread của `main`, gọi từ thread khác thì panic.
+- **`std.sqlite`**: SQLite được biên dịch vào chương trình khi có dùng. Bảng số hiệu có khóa và đếm lượt dùng, nên `close()` trong lúc thread khác đang truy vấn thì kết nối chỉ được giải phóng khi truy vấn đó xong. Mỗi truy vấn giữ khóa của kết nối
+  từ lúc chuẩn bị tới lúc lấy thông báo lỗi. Bật `DEFENSIVE`, tắt `TRUSTED_SCHEMA`, bỏ nạp extension. Lớp bọc cũ trong `examples/web_todo` giữ con trỏ thô trong `struct` chép được, nên dùng bản sao sau `close()` là
+  use-after-free; ví dụ đã chuyển sang `std.sqlite` và không còn `unsafe`.
+- **Không có trên WebAssembly và JavaScript**: DTLS, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.
