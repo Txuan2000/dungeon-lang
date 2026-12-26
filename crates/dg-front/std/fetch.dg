@@ -407,6 +407,260 @@ async fn run(r: Request, via: Option[Client]) -> Result[http.Response, Error]:
     return Err(TooManyRedirects)
 
 ## @internal
+struct Flow:
+    raw: list[u8]
+    chunks: http.Chunks
+    left: int
+    text: list[u8]
+    at: int
+    seen: int
+    done: bool
+    limit: int
+    fresh: bool
+    last_id: str
+
+## @internal
+fn no_flow() -> Flow:
+    return Flow(raw=[], chunks=http.Chunks(pos=0, trailer=0, ending=false, body=[]), left=0, text=[], at=0, seen=0, done=true, limit=0, fresh=false, last_id="")
+
+impl Flow:
+    ## @internal
+    fn decode(inout self) -> Result[(), Error]:
+        if self.done:
+            return Ok(())
+        if self.at > 0:
+            self.text = self.text.slice(self.at, self.text.len())
+            self.at = 0
+        if self.left == -1:
+            var chunks = self.chunks
+            let state = http.read_chunks(self.raw, chunks, self.limit, 65536)
+            if state == 413:
+                return Err(TooLarge)
+            if state > 1:
+                return Err(Protocol("nội dung chia khúc"))
+            self.text.extend(chunks.body)
+            self.raw = self.raw.slice(chunks.pos, self.raw.len())
+            self.chunks = http.Chunks(pos=0, trailer=chunks.trailer, ending=chunks.ending, body=[])
+            self.done = state == 0
+            return Ok(())
+        let n = self.raw.len() if self.left == -2 else math.min(self.left, self.raw.len())
+        self.text.extend(self.raw.slice(0, n))
+        self.raw = []
+        if self.left >= 0:
+            self.left -= n
+            self.done = self.left == 0
+        return Ok(())
+
+    ## @internal
+    fn take_line(inout self) -> Option[str]:
+        var end = self.at + self.seen
+        while end < self.text.len() and self.text[end] != 10:
+            end += 1
+        if end >= self.text.len():
+            self.seen = end - self.at
+            if not self.done or self.seen == 0:
+                return None
+        let stop = end - 1 if end < self.text.len() and end > self.at and self.text[end - 1] == 13 else end
+        let line = bin.lossy_text(self.text.slice(self.at, stop))
+        self.at = math.min(end + 1, self.text.len())
+        self.seen = 0
+        return Some(line)
+
+## Một sự kiện của `text/event-stream` (SSE).
+struct Event:
+    ## Loại sự kiện; server không ghi thì là `message`.
+    name: str
+    data: str
+    ## `id` gần nhất server đã gửi.
+    id: str
+
+## Response đang nhận dần, tạo bằng `fetch.stream`. Bản sao cùng chỉ một kết nối, và đưa vào task khác được: `close()` ở task kia làm lời đọc đang đợi trả về lỗi
+## ngay, đó là cách hủy giữa chừng.
+struct Stream:
+    status: int
+    ## Tên header viết thường.
+    headers: list[(str, str)]
+    ## @internal
+    io: ws.Wire
+    ## @internal
+    flow: Arc[Flow]
+    ## @internal
+    quiet_ms: int
+
+## @internal
+async fn pull(s: Stream) -> Result[bool, Error]:
+    var flow = s.flow.replace(no_flow())
+    let decoded = flow.decode()
+    let ready = flow.text.len() - flow.at > flow.seen or flow.done
+    let left = flow.left
+    let done = flow.done
+    s.flow.set(flow)
+    if decoded.is_err() or ready:
+        return decoded.map(fn(_): not done)
+    match await s.io.read(65536, s.quiet_ms):
+        Err(e) => return Err(Net(e))
+        Ok(part) =>
+            var next = s.flow.replace(no_flow())
+            next.raw.extend(part)
+            if part.len() == 0:
+                next.done = true
+            s.flow.set(next)
+            if part.len() == 0 and left != -2:
+                return Err(Net(net.Error.Closed))
+            return Ok(true)
+
+## @internal
+async fn next_bytes(s: Stream) -> Result[list[u8], Error]:
+    while true:
+        var flow = s.flow.replace(no_flow())
+        let part = flow.text.slice(flow.at, flow.text.len())
+        flow.text = []
+        flow.at = 0
+        flow.seen = 0
+        let done = flow.done
+        s.flow.set(flow)
+        if part.len() > 0 or done:
+            return Ok(part)
+        let same = s
+        let more = (await pull(same))?
+    return Ok([])
+
+## @internal
+async fn next_line(s: Stream) -> Result[Option[str], Error]:
+    while true:
+        var flow = s.flow.replace(no_flow())
+        let line = flow.take_line()
+        let done = flow.done
+        let long = flow.seen > flow.limit
+        s.flow.set(flow)
+        if line.is_some() or done:
+            return Ok(line)
+        if long:
+            return Err(TooLarge)
+        let same = s
+        let more = (await pull(same))?
+    return Ok(None)
+
+## @internal
+async fn next_event(s: Stream) -> Result[Option[Event], Error]:
+    var name = ""
+    var data: list[str] = []
+    var size = 0
+    while true:
+        let same = s
+        match (await next_line(same))?:
+            None => return Ok(None)
+            Some(read) =>
+                var flow = s.flow.replace(no_flow())
+                let line = read.strip_prefix("\u{FEFF}").unwrap_or(read) if flow.fresh else read
+                flow.fresh = false
+                let colon = http.find_or(line, ":", line.len())
+                let value = line.slice(math.min(colon + 1, line.len()), line.len())
+                let value = value.strip_prefix(" ").unwrap_or(value)
+                let id = flow.last_id
+                match line.slice(0, colon):
+                    "event" => name = value
+                    "data" => data.push(value)
+                    "id" => flow.last_id = value
+                    _ => pass
+                size += line.len()
+                let long = size > flow.limit
+                s.flow.set(flow)
+                if long:
+                    return Err(TooLarge)
+                if line == "":
+                    if data.len() > 0:
+                        return Ok(Some(Event(name="message" if name == "" else name, data=data.join("\n"), id=id)))
+                    name = ""
+                    size = 0
+    return Ok(None)
+
+## @internal
+async fn all_bytes(s: Stream) -> Result[list[u8], Error]:
+    var all: list[u8] = []
+    let limit = s.flow.get().limit
+    while true:
+        let same = s
+        let part = (await next_bytes(same))?
+        if part.len() == 0:
+            return Ok(all)
+        all.extend(part)
+        if all.len() > limit:
+            return Err(TooLarge)
+    return Ok(all)
+
+impl Stream:
+    ## Phần tiếp theo của nội dung, có gì trả nấy; list rỗng là hết.
+    fn read(self) -> task.Task[Result[list[u8], Error]]:
+        return next_bytes(self)
+
+    ## Dòng tiếp theo (bỏ `\n`, `\r\n`); `None` là hết. Dùng cho JSON theo dòng. Dòng dài hơn `max_body` là lỗi `TooLarge`.
+    fn read_line(self) -> task.Task[Result[Option[str], Error]]:
+        return next_line(self)
+
+    ## Sự kiện SSE tiếp theo; `None` là hết.
+    fn event(self) -> task.Task[Result[Option[Event], Error]]:
+        return next_event(self)
+
+    ## Đọc hết phần còn lại, tối đa `max_body`; hợp để đọc thông báo lỗi khi `status` khác 200.
+    fn rest(self) -> task.Task[Result[list[u8], Error]]:
+        return all_bytes(self)
+
+    ## Ngắt kết nối. Luôn gọi khi dùng xong; gọi giữa chừng là hủy request.
+    fn close(self):
+        self.io.close()
+
+## Gửi `r` và trả về ngay khi có header, để đọc nội dung dần: SSE, JSON theo dòng, file lớn.
+##
+##     let s = (await fetch.stream(r))?
+##     while true:
+##         match (await s.event())?:
+##             None => break
+##             Some(e) => print(e.data)
+##     s.close()
+##
+## `timeout_ms` là thời hạn tới khi có header, rồi là thời gian im lặng tối đa giữa hai lần nhận; tổng thời gian không giới hạn. Mỗi lời gọi mở một kết nối HTTP/1.1
+## riêng và không nhận nén.
+fn stream(r: Request) -> task.Task[Result[Stream, Error]]:
+    return start_stream(r)
+
+## @internal
+async fn start_stream(r: Request) -> Result[Stream, Error]:
+    let at = time.now_ms() + math.max(r.timeout_ms, 1)
+    var cur = r
+    if http.lookup_or(r.headers, "accept-encoding", "") == "":
+        cur.headers.push(("Accept-Encoding", "identity"))
+    for hop in range(math.max(r.max_redirects, 0) + 1):
+        let u = parse_url(cur.url)?
+        let bytes = write_request(cur, u, "close")?
+        let ca = cur.ca_pem
+        let to = u
+        let io = (await open(to, ca, cur.identity, 0, at))?
+        let sent = await io.write(bytes, left(at))
+        let same = io
+        match await read_head(same, at):
+            Err(e) =>
+                io.close()
+                return Err(e)
+            Ok((res, early, _)) =>
+                let length = length_of(res, cur.method)
+                if res.status == 101 or length == -3:
+                    io.close()
+                    return Err(Protocol(f"mã trạng thái {res.status}" if res.status == 101 else "độ dài nội dung"))
+                let location = http.lookup_or(res.headers, "location", "")
+                if r.max_redirects <= 0 or location == "" or not [301, 302, 303, 307, 308].contains(res.status):
+                    var flow = no_flow()
+                    flow.raw = early
+                    flow.left = length
+                    flow.done = length == 0
+                    flow.limit = r.max_body
+                    flow.fresh = true
+                    return Ok(Stream(status=res.status, headers=res.headers, io=io, flow=arc(flow), quiet_ms=math.max(r.timeout_ms, 1)))
+                io.close()
+                cur = follow(cur, u, res.status, location)?
+    return Err(TooManyRedirects)
+
+## @internal
 const IDLE_MS: int = 90000
 
 ## Server hay đóng kết nối rảnh sau vài giây, nên request không gửi lại được (POST) chỉ dùng kết nối vừa mới rảnh.

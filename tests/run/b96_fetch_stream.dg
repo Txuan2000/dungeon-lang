@@ -1,0 +1,129 @@
+import std.bin
+import std.fetch
+import std.http
+import std.net
+import std.task
+import std.time
+
+async fn events(url: str):
+    var r = fetch.request("POST", url)
+    r.body = bin.from_text("{}")
+    match await fetch.stream(r):
+        Err(e) => print(e.text())
+        Ok(s) =>
+            print(s.status, http.lookup_or(s.headers, "content-type", ""))
+            while true:
+                match await s.event():
+                    Err(e) =>
+                        print(e.text())
+                        break
+                    Ok(None) =>
+                        print("hết")
+                        break
+                    Ok(Some(e)) => print(e.name, e.id, e.data.split("\n"))
+            s.close()
+
+async fn lines(url: str):
+    match await fetch.stream(fetch.request("GET", url)):
+        Err(e) => print(e.text())
+        Ok(s) =>
+            var n = 0
+            while true:
+                match (await s.read_line()).unwrap_or(None):
+                    None => break
+                    Some(l) =>
+                        n += 1
+                        if l.len() < 30:
+                            print(l)
+            print("dòng", n)
+            s.close()
+
+async fn stop_later(s: fetch.Stream):
+    await task.sleep_ms(100)
+    s.close()
+
+async fn stop_midway(url: str):
+    match await fetch.stream(fetch.request("GET", url)):
+        Err(e) => print(e.text())
+        Ok(s) =>
+            let first = await s.event()
+            print(first.is_ok())
+            let began = time.now_ms()
+            let other = s
+            await task.group(fn(g):
+                g.spawn(stop_later(other))
+                g.spawn(expect_end(s))
+            )
+            print(time.now_ms() - began < 5000)
+
+async fn expect_end(s: fetch.Stream):
+    print((await s.event()).is_err())
+
+async fn raw(reply: list[str], max_body: int):
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) =>
+            let served = answer(l, reply)
+            var r = fetch.request("GET", f"http://{l.local_addr()}/")
+            r.max_body = max_body
+            r.timeout_ms = 3000
+            match await fetch.stream(r):
+                Err(e) => print("lỗi đầu:", e.text())
+                Ok(s) =>
+                    match await s.rest():
+                        Err(e) => print("lỗi:", e.text())
+                        Ok(b) => print(b.len(), bin.lossy_text(b))
+                    s.close()
+            await served
+            l.close()
+
+async fn answer(l: net.Listener, parts: list[str]):
+    match await l.accept():
+        Err(e) => print(e.text())
+        Ok(c) =>
+            let got = await c.read(65536)
+            for p in parts:
+                let sent = await c.write(p)
+                await task.sleep_ms(20)
+            c.finish()
+            let rest = await c.read_timeout(65536, 1000)
+            c.close()
+
+async fn main():
+    var app = http.app()
+    app.on("POST", "/su-kien", fn(r): http.stream(200, "text/event-stream", async fn(w):
+        for part in [": chào\n\n", "data: m", "ột\n\nid: 7\nevent: tin", "\ndata:hai\ndata:  ba\r\n\r\n", "data\n\n", "event: bỏ\n\n", "data: cuối\n\ndata: dở"]:
+            if not await w.write(part):
+                return
+            await task.sleep_ms(10)
+    ))
+    app.get("/dong", fn(r): http.stream(200, "application/x-ndjson", async fn(w):
+        for i in range(3):
+            if not await w.write(f"dòng {i}\n" + "x".repeat(100000) + "\r\n"):
+                return
+        let last = await w.write("không xuống dòng")
+    ))
+    app.get("/mai", fn(r): http.stream(200, "text/event-stream", async fn(w):
+        while await w.write("data: nữa\n\n"):
+            await task.sleep_ms(20000)
+    ))
+    app.on("POST", "/chuyen", fn(r): http.empty(307).with_header("Location", "/su-kien"))
+    var o = http.options()
+    match http.bind("127.0.0.1:0", o):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let running = server.run(app)
+            let base = "http://" + server.local_addr()
+            await events(base + "/chuyen")
+            await lines(base + "/dong")
+            await stop_midway(base + "/mai")
+            await events(base + "/khong")
+            server.close()
+    await raw(["HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nab", "cd", "efTHỪA"], 100)
+    await raw(["HTTP/1.1 200 OK\r\n\r\ntới khi", " đóng"], 100)
+    await raw(["HTTP/1.1 200 OK\r\nContent-Length: 60\r\n\r\ncụt"], 100)
+    await raw(["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab", "c\r\n2;x=1\r\nde\r\n0\r\n", "\r\n"], 100)
+    await raw(["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcX"], 100)
+    await raw(["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nfff\r\n"], 100)
+    await raw(["HTTP/1.1 200 OK\r\n\r\n" + "x".repeat(300)], 100)
+    await raw(["rác\r\n\r\n"], 100)
