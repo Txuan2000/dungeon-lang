@@ -90,6 +90,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   aiortc), duyệt và tìm trong mã nguồn (`std.ignore`, `globs`, `grep`).
 - **Sau 0.1.2 (chưa phát hành):** WebRTC qua TURN (UDP, TCP, TLS), regex có lớp Unicode và cờ giữa mẫu, đường dẫn dài trên Windows. CI có job `browsers`
   nói chuyện với Chrome, Firefox, Safari, coturn và qua UDP IPv6 giữa hai mạng ảo (`scripts/check_browsers.sh`). WebRTC chưa có âm thanh và hình ảnh.
+- **27/12/2026 (rà soát theo review, PR #39, chưa phát hành):** vòng lặp I/O async tự nhường lượt, `read` không cắt đôi ký tự UTF-8, `std.html`,
+  `dg check --json`, `dg symbols --json`, `dg verify` thoát 1 khi không có gì để chứng minh và kiểm được module không có `main`, giới hạn dung lượng
+  tải và giải nén gói. ASan và TSan nay chạy cả `tests/panic`. Báo cáo và lộ trình: `docs/review-2026-12/`. Bộ đo AI Harness chưa đo mô hình nào.
 
 ## Giới hạn đã biết — xử lý ở giai đoạn sau
 
