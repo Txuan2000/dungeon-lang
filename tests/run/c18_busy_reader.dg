@@ -16,7 +16,7 @@ async fn feed(l: net.Listener):
 
 async fn beat(n: Rc[int], on: Rc[bool]):
     while on.get():
-        await task.sleep_ms(5)
+        await task.sleep_ms(1)
         n.set(n.get() + 1)
 
 async fn main():

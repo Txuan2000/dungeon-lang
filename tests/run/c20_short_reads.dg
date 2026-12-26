@@ -10,7 +10,7 @@ async fn send(l: net.Listener):
                 let start: list[u8] = [240, 159]
                 let rest: list[u8] = [152, 128, 196]
                 let first = await s.write_bytes(start)
-                await task.sleep_ms(20)
+                await task.sleep_ms(1)
                 let last = await s.write_bytes(rest)
                 s.close()
 
