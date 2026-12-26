@@ -420,7 +420,8 @@ return {cname}({args}); }}
     };
     let net = calls_runtime("dg_net_") || calls_runtime("dg_tls_");
     let python = calls_runtime("dg_py_");
-    if net || python {
+    let outside_events = ["dg_child_", "dg_term_", "dg_os_interrupt_"];
+    if net || python || outside_events.into_iter().any(calls_runtime) {
         g.threads = true;
     }
     if g.threads || g.arcs || os_random {

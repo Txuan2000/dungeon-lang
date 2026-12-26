@@ -8,7 +8,7 @@ enum Error:
     Io(str)
 
 @extern("dg_fs_read_file")
-fn read_file_raw(path: str, out: inout str, err: inout str) -> int   # 0 ok, 1 not found, 2 io
+fn read_file_raw(path: str, out: inout str, err: inout str) -> int  # 0 ok, 1 not found, 2 io
 
 ## Đọc toàn bộ file văn bản UTF-8.
 fn read_text(path: str) -> Result[str, Error]:
@@ -114,6 +114,18 @@ fn is_dir(path: str) -> bool:
 ## `true` nếu `path` là liên kết (symlink, junction của Windows), dù nơi nó trỏ tới có tồn tại hay không.
 fn is_link(path: str) -> bool:
     return is_link_raw(path) != 0
+
+@extern("dg_fs_real_path")
+fn real_path_raw(path: str, out: inout str, err: inout str) -> int
+
+## Đường dẫn tuyệt đối thật của `path`, đã đi qua mọi liên kết và bỏ `.`, `..`; `path` phải tồn tại. Dùng để kiểm một đường dẫn có nằm trong thư mục cho phép hay không. Không có trên wasm32.
+fn real_path(path: str) -> Result[str, Error]:
+    var out = ""
+    var msg = ""
+    let code = real_path_raw(path, out, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(out)
 
 ## Ghi (đè) `data` vào file.
 fn write_bytes(path: str, data: list[u8]) -> Result[(), Error]:

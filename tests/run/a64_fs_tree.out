@@ -25,6 +25,8 @@ nối được
 /*/ => /a /d [x] /rỗng
 /a/**/c/4.txt => /a/b/c/4.txt
 false false
+/a/b/3.dg true false
+true true true
 file được
 file lần hai không thấy
 cây được

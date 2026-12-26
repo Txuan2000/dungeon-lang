@@ -1,4 +1,6 @@
 import std.fs
+import std.os
+import std.path
 import std.time
 
 fn say(name: str, r: Result[(), fs.Error]):
@@ -34,6 +36,10 @@ fn main():
     for p in ["/*.dg", "/**/*.dg", "/a/**", "/?/b/*", "/a/[!a-z2].dg", "/d [[]x]/*", "/a/.*", "/none/*", "/a/b", "/*/", "/a/**/c/4.txt"]:
         show(root, p)
     print(fs.is_link(root), fs.is_link(root + "/khong"))
+    let top = fs.real_path(root).unwrap_or("?")
+    let file = fs.real_path(root + "/a/../a/b/./3.dg").unwrap_or("?")
+    print(file.replace(top, "").replace("\\", "/"), path.is_absolute(top), top.contains("?"))
+    print(fs.real_path(root + "/khong").is_err(), fs.is_dir(os.temp_dir()), os.pid() > 0)
     say("file", fs.remove_all(root + "/1.dg"))
     say("file lần hai", fs.remove_all(root + "/1.dg"))
     say("cây", fs.remove_all(root + "/"))

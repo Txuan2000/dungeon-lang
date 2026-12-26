@@ -1358,7 +1358,7 @@ enum { DG_GROUPS = 1024, DG_GROUP_STARTING = -1, DG_GROUP_HIT = -100 };
 static int dg_groups[DG_GROUPS];
 static int dg_group_die;
 static void (*dg_group_quiet)(int);
-static struct sigaction dg_group_old[3];
+static struct sigaction dg_group_old[4];
 static pthread_once_t dg_group_once = PTHREAD_ONCE_INIT;
 static bool dg_groups_forward(int sig) {
     int e = errno;
@@ -1380,7 +1380,7 @@ static void dg_groups_die(int sig) {
     __atomic_store_n(&dg_group_die, sig, __ATOMIC_RELEASE);
     if (!dg_groups_forward(sig)) dg_die_by(sig);
 }
-static int dg_group_index(int sig) { return sig == SIGINT ? 0 : sig == SIGQUIT ? 1 : 2; }
+static int dg_group_index(int sig) { return sig == SIGINT ? 0 : sig == SIGQUIT ? 1 : sig == SIGHUP ? 2 : 3; }
 static void dg_group_signal(int sig, siginfo_t* info, void* ctx) {
     struct sigaction* old = &dg_group_old[dg_group_index(sig)];
     if (!(old->sa_flags & SA_SIGINFO) && old->sa_handler == SIG_DFL) { dg_groups_die(sig); return; }
@@ -1389,8 +1389,8 @@ static void dg_group_signal(int sig, siginfo_t* info, void* ctx) {
     else old->sa_handler(sig);
 }
 static void dg_group_install(void) {
-    int sigs[3] = { SIGINT, SIGQUIT, SIGHUP };
-    for (int i = 0; i < 3; i++) {
+    int sigs[4] = { SIGINT, SIGQUIT, SIGHUP, SIGTERM };
+    for (int i = 0; i < 4; i++) {
         struct sigaction* old = &dg_group_old[i];
         if (sigaction(sigs[i], NULL, old) != 0) continue;
         if (!(old->sa_flags & SA_SIGINFO) && (old->sa_handler == SIG_IGN || (dg_group_quiet && old->sa_handler == dg_group_quiet))) continue;
@@ -1820,6 +1820,8 @@ static dg_task* dg_rhead;
 static dg_job *dg_job_head, *dg_job_tail;
 static int64_t dg_jobs, dg_jobs_queued, dg_job_threads, dg_job_idle, dg_job_limit = 64;
 static bool dg_wk_up;
+static int64_t* dg_posted;
+static int64_t dg_nposted, dg_capposted, dg_sources;
 #ifdef _WIN32
 static HANDLE dg_wk_event;
 #elif !defined(__wasm__)
@@ -1879,6 +1881,27 @@ static void dg_wake(void* p) {
     t->rnext = dg_rhead;
     dg_rhead = t;
     if (dg_wk_up) dg_wk_signal();
+    dg_unlock(&dg_rmx);
+}
+static void dg_source_count(int64_t by) {
+    dg_wk_init();
+    dg_lock(&dg_rmx);
+    dg_sources += by;
+    dg_unlock(&dg_rmx);
+}
+static void dg_key_post(int64_t key) {
+    dg_lock(&dg_rmx);
+    bool known = false;
+    for (int64_t i = 0; i < dg_nposted && !known; i++) known = dg_posted[i] == key;
+    if (!known) {
+        if (dg_nposted == dg_capposted) {
+            dg_capposted = dg_capposted ? dg_capposted * 2 : 16;
+            dg_posted = (int64_t*)realloc(dg_posted, (size_t)dg_capposted * sizeof *dg_posted);
+            if (!dg_posted) dg_panic_oom();
+        }
+        dg_posted[dg_nposted++] = key;
+        dg_wk_signal();
+    }
     dg_unlock(&dg_rmx);
 }
 static void dg_job_done(void) {
@@ -1974,11 +1997,21 @@ static void dg_job_start(dg_clo* c, void (*run)(dg_clo*)) {
 }
 static void dg_run_job_c(dg_clo* c) { ((void (*)(void**))c->code)(c->env); }
 static int dg_stop_hit;
-static bool dg_stop_on;
+static int dg_stop_on;
 static dg_chan** dg_stop_ws;
 static int64_t dg_nstop, dg_capstop;
+static int dg_int_on, dg_int_hit;
+static int64_t dg_int_key;
+static bool dg_int_take(void) {
+    if (!__atomic_load_n(&dg_int_on, __ATOMIC_ACQUIRE)) return false;
+    __atomic_store_n(&dg_int_hit, 1, __ATOMIC_RELEASE);
+    dg_wk_signal();
+    return true;
+}
 #ifdef _WIN32
 static BOOL WINAPI dg_stop_handler(DWORD ev) {
+    if (ev == CTRL_C_EVENT && dg_int_take()) return TRUE;
+    if (!__atomic_load_n(&dg_stop_on, __ATOMIC_ACQUIRE)) return FALSE;
     if (__atomic_exchange_n(&dg_stop_hit, 1, __ATOMIC_ACQ_REL)) return FALSE;
     dg_wk_signal();
     if (ev != CTRL_C_EVENT && ev != CTRL_BREAK_EVENT) Sleep(INFINITE);
@@ -1986,6 +2019,12 @@ static BOOL WINAPI dg_stop_handler(DWORD ev) {
 }
 #elif !defined(__wasm__)
 static void dg_stop_handler(int sig) {
+    if (sig == SIGINT && dg_int_take()) return;
+    if (!__atomic_load_n(&dg_stop_on, __ATOMIC_ACQUIRE)) {
+        if (sig == SIGINT) dg_groups_die(sig);
+        else dg_die_by(sig);
+        return;
+    }
     bool again = __atomic_exchange_n(&dg_stop_hit, 1, __ATOMIC_ACQ_REL);
     if (again && sig == SIGINT) dg_groups_die(sig);
     else if (again) dg_die_by(sig);
@@ -2004,23 +2043,28 @@ static void dg_stop_deliver(void) {
         dg_drop_tx(&c);
     }
 }
+static void dg_stop_listen(void) {
+    static bool on;
+    if (on) return;
+    on = true;
+    dg_wk_init();
+#ifdef _WIN32
+    SetConsoleCtrlHandler(NULL, FALSE);
+    SetConsoleCtrlHandler(dg_stop_handler, TRUE);
+#elif !defined(__wasm__)
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_handler = dg_stop_handler;
+    dg_group_quiet = dg_stop_handler;
+    a.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &a, NULL);
+    sigaction(SIGTERM, &a, NULL);
+#endif
+}
 static dg_chan* dg_os_stop_wait(void) {
     dg_exec_only();
-    if (!dg_stop_on) {
-        dg_wk_init();
-        dg_stop_on = true;
-#ifdef _WIN32
-        SetConsoleCtrlHandler(dg_stop_handler, TRUE);
-#elif !defined(__wasm__)
-        struct sigaction a;
-        memset(&a, 0, sizeof a);
-        a.sa_handler = dg_stop_handler;
-        dg_group_quiet = dg_stop_handler;
-        a.sa_flags = SA_RESTART;
-        sigaction(SIGINT, &a, NULL);
-        sigaction(SIGTERM, &a, NULL);
-#endif
-    }
+    dg_stop_listen();
+    __atomic_store_n(&dg_stop_on, 1, __ATOMIC_RELEASE);
     dg_chan* c = dg_chan_new(8, NULL);
     if (dg_nstop == dg_capstop) {
         dg_capstop = dg_capstop ? dg_capstop * 2 : 4;
@@ -2033,7 +2077,7 @@ static dg_chan* dg_os_stop_wait(void) {
 }
 static int dg_remote_state(void) {
     dg_lock(&dg_rmx);
-    int r = dg_rhead ? 0 : dg_jobs > 0 || (dg_nstop > 0 && dg_wk_up) ? 1 : 2;
+    int r = dg_rhead || dg_nposted > 0 ? 0 : dg_jobs > 0 || dg_sources > 0 || (dg_nstop > 0 && dg_wk_up) ? 1 : 2;
     dg_unlock(&dg_rmx);
     return r;
 }
@@ -2087,11 +2131,18 @@ static void dg_io_wait(int64_t ms) {
     nanosleep(&ts, NULL);
 #endif
 }
+static void dg_task_unpark(int64_t key);
 static void dg_remote_drain(void) {
     dg_lock(&dg_rmx);
     dg_task* t = dg_rhead;
     dg_rhead = NULL;
+    int64_t* keys = dg_posted;
+    int64_t nkeys = dg_nposted;
+    dg_posted = NULL;
+    dg_nposted = dg_capposted = 0;
     dg_unlock(&dg_rmx);
+    for (int64_t i = 0; i < nkeys; i++) dg_task_unpark(keys[i]);
+    free(keys);
     dg_task* rev = NULL; /* the list is LIFO: restore arrival order */
     while (t) { dg_task* n = t->rnext; t->rnext = rev; rev = t; t = n; }
     while (rev) { dg_task* n = rev->rnext; rev->rnext = NULL; dg_task_wake(rev); rev = n; }
@@ -2330,6 +2381,22 @@ static void dg_task_unpark(int64_t key) {
         dg_drop_tx(&c);
     }
 }
+static int64_t dg_os_interrupt_key(void) {
+    if (!dg_int_key) {
+        dg_int_key = dg_task_park_key();
+        dg_stop_listen();
+        dg_source_count(1);
+        __atomic_store_n(&dg_int_on, 1, __ATOMIC_RELEASE);
+    }
+    return dg_int_key;
+}
+static int64_t dg_os_interrupt_take(void) {
+    dg_exec_only();
+    return __atomic_exchange_n(&dg_int_hit, 0, __ATOMIC_ACQ_REL) ? 0 : 10;
+}
+static void dg_int_deliver(void) {
+    if (dg_int_key && __atomic_load_n(&dg_int_hit, __ATOMIC_ACQUIRE)) dg_task_unpark(dg_int_key);
+}
 static void dg_park_end(void) {
     for (int i = 0; i < DG_PARK_BUCKETS; i++)
         while (dg_park_tab[i]) { dg_chan* c = dg_park_remove(dg_park_tab[i]); dg_drop_tx(&c); }
@@ -2521,6 +2588,7 @@ static bool dg_wk_net_post(void) { return false; }
 static void dg_run_loop(dg_chan* rx) {
     for (;;) {
         dg_stop_deliver();
+        dg_int_deliver();
         dg_run_ready();
         dg_loc_p = NULL;
         if (dg_chan_has(rx)) { dg_loop_end(); dg_tasks_end(); return; }
@@ -3280,6 +3348,7 @@ __declspec(dllimport) int __stdcall GetFileInformationByHandle(void*, void*);
 __declspec(dllimport) int __stdcall RemoveDirectoryW(const wchar_t*);
 __declspec(dllimport) int __stdcall DeleteFileW(const wchar_t*);
 __declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t*, unsigned long, wchar_t*, wchar_t**);
+__declspec(dllimport) unsigned long __stdcall GetFinalPathNameByHandleW(void*, wchar_t*, unsigned long, unsigned long);
 #endif
 typedef struct { uint32_t attributes, times[6], size[2], tag, reserved; wchar_t name[260], short_name[14]; } dg_find;
 _Static_assert(sizeof(dg_find) == 592, "WIN32_FIND_DATAW");
@@ -3352,8 +3421,44 @@ static int64_t dg_fs_remove_all(dg_str path, dg_str* err) {
     dg_free(full);
     return e ? dg_fs_fail(path, e, err) : 0;
 }
+static int64_t dg_fs_real_path(dg_str path, dg_str* out, dg_str* err) {
+    DG_PC_OR_FAIL(pc, path, err);
+    void* h = CreateFileW(pc, 0, 7 /* SHARE_READ | SHARE_WRITE | SHARE_DELETE */, NULL, 3 /* OPEN_EXISTING */, 0x02000000 /* BACKUP_SEMANTICS */, NULL);
+    int e = h == DG_BAD_HANDLE ? dg_win_errno() : 0;
+    dg_free(pc);
+    if (e) return dg_fs_fail(path, e, err);
+    wchar_t* b = (wchar_t*)dg_alloc(32768 * sizeof(wchar_t));
+    unsigned long n = GetFinalPathNameByHandleW(h, b, 32768, 0);
+    if (n == 0 || n >= 32768) e = n ? ENAMETOOLONG : dg_win_errno();
+    CloseHandle(h);
+    if (!e) {
+        wchar_t* p = b;
+        if (!wcsncmp(p, L"\\\\?\\UNC\\", 8)) { p += 6; p[0] = L'\\'; }
+        else if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
+        dg_set_owned_str(out, dg_str_from_w(p, (int)(n - (unsigned long)(p - b))));
+    }
+    dg_free(b);
+    return e ? dg_fs_fail(path, e, err) : 0;
+}
 #else
 #include <fcntl.h>
+static int64_t dg_fs_real_path(dg_str path, dg_str* out, dg_str* err) {
+#ifdef __wasi__
+    (void)out;
+    return dg_fs_fail(path, ENOSYS, err);
+#else
+    DG_PC_OR_FAIL(pc, path, err);
+    char* real = realpath(pc, NULL);
+    int e = errno;
+    dg_free(pc);
+    if (!real) return dg_fs_fail(path, e, err);
+    int64_t n = (int64_t)strlen(real);
+    bool text = dg_utf8_valid((const unsigned char*)real, n);
+    if (text) dg_set_owned_str(out, dg_str_copy_n(real, n));
+    free(real);
+    return text ? 0 : dg_fs_fail(path, EILSEQ, err);
+#endif
+}
 static int64_t dg_fs_is_link(dg_str path) {
     dg_pc* pc = dg_pc_new(path);
     if (!pc) return 0;
@@ -3652,7 +3757,17 @@ static void dg_time_sleep_ms(int64_t n) {
 #endif
 #if defined(_WIN32) && !defined(DG_WINDOWS_H)
 __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void*, wchar_t*, unsigned long);
+__declspec(dllimport) unsigned long __stdcall GetCurrentProcessId(void);
 #endif
+static int64_t dg_os_pid(void) {
+#if defined(_WIN32)
+    return (int64_t)GetCurrentProcessId();
+#elif defined(__wasi__)
+    return 0;
+#else
+    return (int64_t)getpid();
+#endif
+}
 static void dg_os_exe_path(dg_str* out) {
 #if defined(_WIN32)
     wchar_t* b = (wchar_t*)dg_alloc(32768 * sizeof(wchar_t));
@@ -3698,6 +3813,12 @@ static dg_str dg_proc_text(dg_sb* raw) {
     }
     dg_free(raw->mem);
     return dg_sb_finish(&o);
+}
+static void dg_bin_lossy(void* list, dg_str* out) {
+    const dg_u8s* l = (const dg_u8s*)list;
+    dg_sb raw = { NULL, 0, 0 };
+    if (l->len > 0) dg_sb_lit(&raw, (const char*)l->data, l->len);
+    dg_set_owned_str(out, dg_proc_text(&raw));
 }
 static int64_t dg_proc_fail(int64_t rc, dg_str cmd, const char* why, dg_str* msg) {
     dg_sb sb = { NULL, 0, 0 };
@@ -3841,7 +3962,7 @@ static wchar_t* dg_proc_env(dg_str env) {
     FreeEnvironmentStringsW(mine);
     return block;
 }
-static BOOL dg_proc_create(wchar_t* exe, wchar_t* line, wchar_t* env, wchar_t* dir, HANDLE in, HANDLE out, HANDLE err, HANDLE job, PROCESS_INFORMATION* pi) {
+static BOOL dg_proc_create(wchar_t* exe, wchar_t* line, wchar_t* env, wchar_t* dir, HANDLE in, HANDLE out, HANDLE err, HANDLE job, unsigned long flags, PROCESS_INFORMATION* pi) {
     STARTUPINFOEXW si;
     memset(&si, 0, sizeof si);
     si.StartupInfo.cb = sizeof si;
@@ -3857,8 +3978,8 @@ static BOOL dg_proc_create(wchar_t* exe, wchar_t* line, wchar_t* env, wchar_t* d
     if (ok) {
         si.lpAttributeList = list;
         ok = UpdateProcThreadAttribute(list, 0, 0x00020002 /* HANDLE_LIST */, inherit, sizeof inherit, NULL, NULL) &&
-             UpdateProcThreadAttribute(list, 0, 0x0002000D /* JOB_LIST */, &job, sizeof job, NULL, NULL) &&
-             CreateProcessW(exe, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env, dir, &si.StartupInfo, pi);
+             (!job || UpdateProcThreadAttribute(list, 0, 0x0002000D /* JOB_LIST */, &job, sizeof job, NULL, NULL)) &&
+             CreateProcessW(exe, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | flags, env, dir, &si.StartupInfo, pi);
         DWORD e = GetLastError();
         DeleteProcThreadAttributeList(list);
         SetLastError(e);
@@ -3866,7 +3987,14 @@ static BOOL dg_proc_create(wchar_t* exe, wchar_t* line, wchar_t* env, wchar_t* d
     dg_free(list);
     return ok;
 }
-static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+typedef struct { wchar_t *exe, *line, *env, *dir; } dg_cmdline;
+static void dg_proc_unprepare(dg_cmdline* cl) {
+    dg_free(cl->line);
+    dg_free(cl->exe);
+    dg_free(cl->dir);
+    dg_free(cl->env);
+}
+static int64_t dg_proc_prepare(dg_str cmd, dg_str args, dg_str cwd, dg_str env, dg_cmdline* cl, dg_str* msg) {
     if ((args.len > 0 && args.ptr[args.len - 1] != 0) || (env.len > 0 && env.ptr[env.len - 1] != 0)) return dg_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
     if (cwd.len > 0 && memchr(cwd.ptr, 0, (size_t)cwd.len)) return dg_proc_fail(4, cmd, "thư mục làm việc không hợp lệ", msg);
     size_t cn = 0;
@@ -3911,6 +4039,20 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
         dg_free(line); dg_free(exe); dg_free(dir); dg_free(block);
         return dg_proc_fail(4, cmd, why, msg);
     }
+    *cl = (dg_cmdline){ exe, line, block, dir };
+    return 0;
+}
+static int64_t dg_proc_start_error(dg_str cmd, unsigned long le, dg_str* msg) {
+    if (le == ERROR_FILE_NOT_FOUND || le == ERROR_PATH_NOT_FOUND) return dg_proc_fail(1, cmd, NULL, msg);
+    if (le == ERROR_ACCESS_DENIED) return dg_proc_fail(2, cmd, "không có quyền thực thi", msg);
+    char why[64];
+    snprintf(why, sizeof why, "không chạy được (mã lỗi %lu)", le);
+    return dg_proc_fail(4, cmd, why, msg);
+}
+static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+    dg_cmdline cl;
+    int64_t bad = dg_proc_prepare(cmd, args, cwd, env, &cl, msg);
+    if (bad) return bad;
     SECURITY_ATTRIBUTES sa;
     memset(&sa, 0, sizeof sa);
     sa.nLength = sizeof sa;
@@ -3931,24 +4073,17 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
     ok = ok && job;
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof pi);
-    BOOL created = ok && dg_proc_create(exe, line, block, dir, in, wr[0], wr[1], job, &pi);
+    BOOL created = ok && dg_proc_create(cl.exe, cl.line, cl.env, cl.dir, in, wr[0], wr[1], job, 0, &pi);
     unsigned long le = GetLastError();
     HANDLE all[3] = { in, wr[0], wr[1] };
     for (int i = 0; i < 3; i++) if (all[i] && all[i] != INVALID_HANDLE_VALUE) CloseHandle(all[i]);
-    dg_free(line);
-    dg_free(exe);
-    dg_free(dir);
-    dg_free(block);
+    dg_proc_unprepare(&cl);
     if (!created) {
         for (int i = 0; i < 2; i++) if (rd[i]) CloseHandle(rd[i]);
         if (feed) CloseHandle(feed);
         if (job) CloseHandle(job);
         if (!ok) return dg_proc_fail(4, cmd, "không tạo được pipe", msg);
-        if (le == ERROR_FILE_NOT_FOUND || le == ERROR_PATH_NOT_FOUND) return dg_proc_fail(1, cmd, NULL, msg);
-        if (le == ERROR_ACCESS_DENIED) return dg_proc_fail(2, cmd, "không có quyền thực thi", msg);
-        char why[64];
-        snprintf(why, sizeof why, "không chạy được (mã lỗi %lu)", le);
-        return dg_proc_fail(4, cmd, why, msg);
+        return dg_proc_start_error(cmd, le, msg);
     }
     CloseHandle(pi.hThread);
     dg_sb bufs[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
@@ -4050,7 +4185,15 @@ static ssize_t dg_proc_feed(int fd, const char* p, size_t n) {
     errno = e;
     return w;
 }
-static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+typedef struct { char *cmd, *prog, *dir; char **argv, **env; } dg_cmdline;
+static void dg_proc_unprepare(dg_cmdline* cl) {
+    if (cl->env != DG_ENVIRON) dg_free(cl->env);
+    if (cl->prog != cl->cmd) dg_free(cl->prog);
+    dg_free(cl->dir);
+    dg_free(cl->cmd);
+    dg_free(cl->argv);
+}
+static int64_t dg_proc_prepare(dg_str cmd, dg_str args, dg_str cwd, dg_str env, dg_cmdline* cl, dg_str* msg) {
     if ((args.len > 0 && args.ptr[args.len - 1] != 0) || (env.len > 0 && env.ptr[env.len - 1] != 0)) return dg_proc_fail(4, cmd, "tham số thiếu NUL kết thúc", msg); /* S1: raw entry point */
     if (cwd.len > 0 && memchr(cwd.ptr, 0, (size_t)cwd.len)) return dg_proc_fail(4, cmd, "thư mục làm việc không hợp lệ", msg);
     if (cmd.len == 0 || memchr(cmd.ptr, 0, (size_t)cmd.len)) return dg_proc_fail(4, cmd, "tên lệnh rỗng hoặc không hợp lệ", msg);
@@ -4081,28 +4224,41 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
             memcpy(prog + hl + 1, c, cl + 1);
         }
     }
+    *cl = (dg_cmdline){ c, prog, dir, argv, env.len > 0 ? dg_proc_env(env) : DG_ENVIRON };
+    return 0;
+}
+static int64_t dg_proc_start_error(dg_str cmd, int rc, dg_str* msg) {
+    if (rc == ENOENT || rc == ENOTDIR) return dg_proc_fail(1, cmd, NULL, msg);
+    if (rc == EACCES || rc == EPERM) return dg_proc_fail(2, cmd, "không có quyền thực thi", msg);
+    return dg_proc_fail(4, cmd, strerror(rc), msg);
+}
+static void dg_proc_chdir(posix_spawn_file_actions_t* fa, const char* dir) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    if (dir) posix_spawn_file_actions_addchdir_np(fa, dir);
+#pragma GCC diagnostic pop
+}
+static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str cwd, dg_str env, dg_str input, int64_t* code, dg_str* out, dg_str* err, dg_str* msg) {
+    dg_cmdline cl;
+    int64_t bad = dg_proc_prepare(cmd, args, cwd, env, &cl, msg);
+    if (bad) return bad;
     int p6[6] = { -1, -1, -1, -1, -1, -1 };
     bool piped = pipe(p6) == 0 && pipe(p6 + 2) == 0 && (input.len == 0 || pipe(p6 + 4) == 0);
     if (!piped) {
         for (int i = 0; i < 6; i++) if (p6[i] >= 0) close(p6[i]);
-        if (prog != c) dg_free(prog);
-        dg_free(c); dg_free(argv); dg_free(dir);
+        dg_proc_unprepare(&cl);
         return dg_proc_fail(4, cmd, "không tạo được pipe", msg);
     }
     int *po = p6, *pe = p6 + 2, *pi = p6 + 4;
     for (int i = 0; i < 6; i++) if (p6[i] >= 0) fcntl(p6[i], F_SETFD, FD_CLOEXEC);
     if (pi[1] >= 0) fcntl(pi[1], F_SETFL, O_NONBLOCK);
-    char** envp = env.len > 0 ? dg_proc_env(env) : DG_ENVIRON;
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     if (pi[0] >= 0) posix_spawn_file_actions_adddup2(&fa, pi[0], 0);
     else posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_adddup2(&fa, po[1], 1);
     posix_spawn_file_actions_adddup2(&fa, pe[1], 2);
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-    if (dir) posix_spawn_file_actions_addchdir_np(&fa, dir);
-#pragma GCC diagnostic pop
+    dg_proc_chdir(&fa, cl.dir);
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);
     if (timeout_ms >= 0) {
@@ -4112,7 +4268,7 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
     fflush(stdout);
     pid_t pid = 0;
     int slot = timeout_ms >= 0 ? dg_group_reserve() : -1;
-    int rc = posix_spawnp(&pid, prog, &fa, &at, argv, envp);
+    int rc = posix_spawnp(&pid, cl.prog, &fa, &at, cl.argv, cl.env);
     dg_group_set(slot, rc == 0 ? (int)pid : 0);
     posix_spawnattr_destroy(&at);
     posix_spawn_file_actions_destroy(&fa);
@@ -4120,17 +4276,11 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
     close(pe[1]);
     if (pi[0] >= 0) close(pi[0]);
     if (rc != 0 && pi[1] >= 0) close(pi[1]);
-    if (envp != DG_ENVIRON) dg_free(envp);
-    if (prog != c) dg_free(prog);
-    dg_free(dir);
-    dg_free(c);
-    dg_free(argv);
+    dg_proc_unprepare(&cl);
     if (rc != 0) {
         close(po[0]);
         close(pe[0]);
-        if (rc == ENOENT || rc == ENOTDIR) return dg_proc_fail(1, cmd, NULL, msg);
-        if (rc == EACCES || rc == EPERM) return dg_proc_fail(2, cmd, "không có quyền thực thi", msg);
-        return dg_proc_fail(4, cmd, strerror(rc), msg);
+        return dg_proc_start_error(cmd, rc, msg);
     }
     dg_sb bufs[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
     int fds[3] = { po[0], pe[0], pi[1] };
@@ -4188,6 +4338,557 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
     dg_set_owned_str(err, dg_proc_text(&bufs[1]));
     return 0;
 }
+#endif
+
+/* ---------------------------------------------------------------- std.process: children that run alongside the program */
+#ifdef DG_THREADS
+#ifdef __wasm__
+static int64_t dg_child_start(dg_str cmd, dg_str args, dg_str cwd, dg_str env, int64_t modes, dg_str outf, dg_str errf, int64_t* id, dg_str* msg) {
+    (void)args; (void)cwd; (void)env; (void)modes; (void)outf; (void)errf; (void)id;
+    return dg_proc_fail(4, cmd, "wasi không hỗ trợ chạy tiến trình con", msg);
+}
+static int64_t dg_child_key(int64_t id) { (void)id; return 0; }
+static int64_t dg_child_pid(int64_t id) { (void)id; return 0; }
+static int64_t dg_child_read(int64_t id, int64_t which, int64_t max, void* out) { (void)id; (void)which; (void)max; (void)out; return 1; }
+static int64_t dg_child_line(int64_t id, int64_t which, dg_str* out) { (void)id; (void)which; (void)out; return 1; }
+static int64_t dg_child_write(int64_t id, void* data, int64_t off, int64_t* n) { (void)id; (void)data; (void)off; (void)n; return 1; }
+static void dg_child_end_input(int64_t id) { (void)id; }
+static int64_t dg_child_status(int64_t id, int64_t* code) { (void)id; (void)code; return 2; }
+static void dg_child_kill(int64_t id) { (void)id; }
+static void dg_child_close(int64_t id) { (void)id; }
+#else
+enum { DG_KID_CAP = 1 << 18, DG_KID_LINE = 1 << 24, DG_KID_CHUNK = 1 << 16, DG_KID_NOTHING = 0, DG_KID_PIPED, DG_KID_INHERIT, DG_KID_FILE };
+typedef struct { char* p; int64_t head, len, cap, limit, seen; } dg_kbuf;
+typedef struct dg_kid {
+    int64_t refs, key, pid, code;
+    dg_mutex m;
+    dg_kbuf buf[3];
+    bool live[3];
+    bool end_in, exited, closing, outlive;
+#ifdef _WIN32
+    HANDLE proc, job, wake, pipe[3];
+#else
+    int pipe[3], wake[2], slot;
+    bool group, lost;
+#endif
+} dg_kid;
+typedef struct { dg_kid* k; uint32_t gen; } dg_kid_slot;
+static dg_kid_slot* dg_kids;
+static int64_t dg_nkids;
+
+static void dg_kbuf_add(dg_kbuf* b, const char* p, int64_t n) {
+    if (b->head > 0 && b->head + b->len + n > b->cap && b->head >= b->len) {
+        memcpy(b->p, b->p + b->head, (size_t)b->len);
+        b->head = 0;
+    }
+    if (b->head + b->len + n > b->cap) {
+        int64_t cap = b->cap ? b->cap : 4096;
+        while (cap < b->head + b->len + n) cap *= 2;
+        b->p = (char*)realloc(b->p, (size_t)cap);
+        if (!b->p) dg_panic_oom();
+        b->cap = cap;
+    }
+    memcpy(b->p + b->head + b->len, p, (size_t)n);
+    b->len += n;
+}
+static void dg_kbuf_drop(dg_kbuf* b, int64_t n) {
+    b->len -= n;
+    b->head = b->len > 0 ? b->head + n : 0;
+    b->seen = 0;
+}
+static void dg_kid_wake(dg_kid* k) {
+#ifdef _WIN32
+    SetEvent(k->wake);
+#else
+    ssize_t n = write(k->wake[1], "", 1);
+    (void)n;
+#endif
+}
+static void dg_kid_release(dg_kid* k) {
+    if (DG_ATOMIC_ADD(&k->refs, -1) != 0) return;
+#ifdef _WIN32
+    if (k->proc) CloseHandle(k->proc);
+    if (k->job) CloseHandle(k->job);
+    if (k->wake) CloseHandle(k->wake);
+#else
+    int st;
+    dg_group_set(k->slot, 0);
+    if (k->pid > 0 && !k->lost) while (waitpid((pid_t)k->pid, &st, 0) < 0 && errno == EINTR) {}
+    close(k->wake[0]);
+    close(k->wake[1]);
+#endif
+    for (int i = 0; i < 3; i++) free(k->buf[i].p);
+    dg_mutex_destroy(&k->m);
+    free(k);
+}
+static void dg_kid_os_close(dg_kid* k, int i) {
+#ifdef _WIN32
+    if (k->pipe[i]) CloseHandle(k->pipe[i]);
+    k->pipe[i] = NULL;
+#else
+    if (k->pipe[i] >= 0) close(k->pipe[i]);
+    k->pipe[i] = -1;
+#endif
+}
+static void dg_kid_shut(dg_kid* k, int i) {
+    dg_lock(&k->m);
+    k->live[i] = false;
+    if (i == 0) k->buf[0].head = k->buf[0].len = 0;
+    dg_unlock(&k->m);
+    dg_kid_os_close(k, i);
+    dg_key_post(k->key);
+}
+static void dg_kid_exited(dg_kid* k, int64_t code) {
+    dg_lock(&k->m);
+    k->exited = true;
+    k->code = code;
+    dg_unlock(&k->m);
+    dg_key_post(k->key);
+}
+static void dg_kid_got(dg_kid* k, int i, const char* p, int64_t n) {
+    if (n <= 0) return;
+    dg_lock(&k->m);
+    dg_kbuf_add(&k->buf[i], p, n);
+    dg_unlock(&k->m);
+    dg_key_post(k->key);
+}
+static void dg_kid_pump_end(dg_kid* k) {
+    for (int i = 0; i < 3; i++) if (k->live[i]) dg_kid_shut(k, i);
+    dg_source_count(-1);
+    dg_key_post(k->key);
+    dg_kid_release(k);
+}
+#ifdef _WIN32
+static void dg_kid_kill(dg_kid* k) { if (k->job) TerminateJobObject(k->job, 1); else if (!k->exited) TerminateProcess(k->proc, 1); }
+static bool dg_kid_begin(dg_kid* k, int i, char* buf, int64_t n, OVERLAPPED* ov) {
+    HANDLE ev = ov->hEvent;
+    memset(ov, 0, sizeof *ov);
+    ov->hEvent = ev;
+    BOOL ok = i ? ReadFile(k->pipe[i], buf, DG_KID_CHUNK, NULL, ov) : WriteFile(k->pipe[i], buf, (DWORD)n, NULL, ov);
+    if (ok || GetLastError() == ERROR_IO_PENDING) return true;
+    dg_kid_shut(k, i);
+    return false;
+}
+static DWORD WINAPI dg_kid_pump(LPVOID arg) {
+    dg_kid* k = (dg_kid*)arg;
+    char* bufs = (char*)malloc((size_t)DG_KID_CHUNK * 3);
+    OVERLAPPED ov[3];
+    memset(ov, 0, sizeof ov);
+    bool busy[3] = { false, false, false }, exited = false;
+    for (int i = 0; i < 3; i++) ov[i].hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!bufs || !ov[0].hEvent || !ov[1].hEvent || !ov[2].hEvent) dg_panic_oom();
+    for (;;) {
+        int64_t n = 0;
+        bool begin[3];
+        dg_lock(&k->m);
+        bool closing = k->closing, end_in = false;
+        if (k->live[0] && !busy[0]) {
+            n = k->buf[0].len < DG_KID_CHUNK ? k->buf[0].len : DG_KID_CHUNK;
+            if (n > 0) {
+                memcpy(bufs, k->buf[0].p + k->buf[0].head, (size_t)n);
+                dg_kbuf_drop(&k->buf[0], n);
+            } else end_in = k->end_in;
+        }
+        begin[0] = n > 0;
+        for (int i = 1; i < 3; i++) begin[i] = k->live[i] && !busy[i] && k->buf[i].len < k->buf[i].limit;
+        dg_unlock(&k->m);
+        if (closing) break;
+        if (end_in) dg_kid_shut(k, 0);
+        if (n > 0) dg_key_post(k->key);
+        for (int i = 0; i < 3; i++) if (begin[i]) busy[i] = dg_kid_begin(k, i, bufs + (size_t)i * DG_KID_CHUNK, n, &ov[i]);
+        if (exited && !k->live[1] && !k->live[2]) break;
+        HANDLE hs[5] = { k->wake };
+        int which[5] = { -1 };
+        DWORD nh = 1;
+        if (!exited) { which[nh] = -2; hs[nh++] = k->proc; }
+        for (int i = 0; i < 3; i++) if (busy[i]) { which[nh] = i; hs[nh++] = ov[i].hEvent; }
+        DWORD at = WaitForMultipleObjects(nh, hs, FALSE, INFINITE);
+        if (at >= nh) break;
+        int i = which[at];
+        if (i == -2) {
+            DWORD ec = 1;
+            GetExitCodeProcess(k->proc, &ec);
+            exited = true;
+            dg_kid_exited(k, (int64_t)ec);
+        } else if (i >= 0) {
+            DWORD got = 0;
+            BOOL ok = GetOverlappedResult(k->pipe[i], &ov[i], &got, FALSE);
+            busy[i] = false;
+            if (!ok) dg_kid_shut(k, i);
+            else if (i > 0) dg_kid_got(k, i, bufs + (size_t)i * DG_KID_CHUNK, (int64_t)got);
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        DWORD got;
+        if (busy[i]) { CancelIoEx(k->pipe[i], &ov[i]); GetOverlappedResult(k->pipe[i], &ov[i], &got, TRUE); }
+        CloseHandle(ov[i].hEvent);
+    }
+    free(bufs);
+    dg_kid_pump_end(k);
+    return 0;
+}
+static bool dg_kid_pipe(bool we_read, HANDLE* ours, HANDLE* theirs) {
+    static int64_t seq;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    char name[96];
+    wchar_t wide[96];
+    int n = snprintf(name, sizeof name, "\\\\.\\pipe\\dg-%lu-%lld-%lld", (unsigned long)GetCurrentProcessId(), (long long)DG_ATOMIC_ADD(&seq, 1), (long long)now.QuadPart);
+    for (int i = 0; i <= n; i++) wide[i] = (wchar_t)name[i];
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    HANDLE a = CreateNamedPipeW(wide, (we_read ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 65536, 0, NULL);
+    if (a == INVALID_HANDLE_VALUE) return false;
+    HANDLE b = CreateFileW(wide, we_read ? GENERIC_WRITE : GENERIC_READ, 0, &sa, OPEN_EXISTING, 0, NULL);
+    if (b == INVALID_HANDLE_VALUE) { CloseHandle(a); return false; }
+    *ours = a;
+    *theirs = b;
+    return true;
+}
+static bool dg_kid_std(dg_kid* k, int i, int64_t mode, dg_str file, HANDLE* theirs) {
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    if (mode == DG_KID_PIPED) return k->live[i] = dg_kid_pipe(i > 0, &k->pipe[i], theirs);
+    if (mode == DG_KID_INHERIT) {
+        HANDLE h = GetStdHandle(i == 0 ? STD_INPUT_HANDLE : i == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE), me = GetCurrentProcess();
+        if (h && h != INVALID_HANDLE_VALUE && DuplicateHandle(me, h, me, theirs, 0, TRUE, DUPLICATE_SAME_ACCESS)) return true;
+    }
+    if (mode == DG_KID_FILE) {
+        size_t n = 0;
+        wchar_t* path = memchr(file.ptr, 0, (size_t)file.len) ? NULL : dg_proc_wide(file.ptr, file.len, &n);
+        if (!path) return false;
+        *theirs = CreateFileW(path, FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        dg_free(path);
+    } else *theirs = CreateFileW(L"NUL", i ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    if (*theirs != INVALID_HANDLE_VALUE) return true;
+    *theirs = NULL;
+    return false;
+}
+static int64_t dg_kid_open(dg_kid* k, dg_str cmd, dg_str args, dg_str cwd, dg_str env, const int64_t* mode, const dg_str* file, dg_str* msg) {
+    dg_cmdline cl;
+    int64_t bad = dg_proc_prepare(cmd, args, cwd, env, &cl, msg);
+    if (bad) return bad;
+    HANDLE std[3] = { NULL, NULL, NULL };
+    const char* why = NULL;
+    fflush(stdout);
+    for (int i = 0; i < 3 && !why; i++)
+        if (!dg_kid_std(k, i, mode[i], file[i], &std[i])) why = mode[i] == DG_KID_FILE ? "không mở được file đầu ra" : "không tạo được pipe";
+    k->wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!k->outlive) k->job = CreateJobObjectW(NULL, NULL);
+    if (k->job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        memset(&li, 0, sizeof li);
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(k->job, JobObjectExtendedLimitInformation, &li, sizeof li);
+    }
+    if (!why && (!k->wake || (!k->outlive && !k->job))) why = "không tạo được pipe";
+    bool own = mode[0] != DG_KID_INHERIT && mode[1] != DG_KID_INHERIT && mode[2] != DG_KID_INHERIT;
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof pi);
+    BOOL ok = !why && dg_proc_create(cl.exe, cl.line, cl.env, cl.dir, std[0], std[1], std[2], k->job, own ? CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP : 0, &pi);
+    unsigned long le = GetLastError();
+    for (int i = 0; i < 3; i++) if (std[i]) CloseHandle(std[i]);
+    dg_proc_unprepare(&cl);
+    if (why) return dg_proc_fail(4, cmd, why, msg);
+    if (!ok) return dg_proc_start_error(cmd, le, msg);
+    CloseHandle(pi.hThread);
+    k->proc = pi.hProcess;
+    k->pid = (int64_t)pi.dwProcessId;
+    return 0;
+}
+static void dg_kid_threads(dg_kid* k) {
+    k->refs++;
+    HANDLE h = CreateThread(NULL, 0, dg_kid_pump, k, 0, NULL);
+    if (!h) dg_panic_cstr("không tạo được thread");
+    CloseHandle(h);
+}
+#else
+static void dg_kid_kill(dg_kid* k) {
+    if (k->lost) return;
+    if (k->group) kill(-(pid_t)k->pid, SIGKILL);
+    kill((pid_t)k->pid, SIGKILL);
+}
+static void* dg_kid_reaper(void* arg) {
+    dg_kid* k = (dg_kid*)arg;
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    int rc;
+    do rc = waitid(P_PID, (id_t)k->pid, &si, WEXITED | WNOWAIT);
+    while (rc < 0 && errno == EINTR);
+    if (rc < 0) {
+        dg_lock(&k->m);
+        k->lost = true;
+        dg_unlock(&k->m);
+    }
+    dg_kid_exited(k, rc < 0 ? 1 : si.si_code == CLD_EXITED ? si.si_status : 128 + si.si_status);
+    dg_kid_wake(k);
+    dg_kid_release(k);
+    return NULL;
+}
+static void dg_kid_feed(dg_kid* k) {
+    dg_lock(&k->m);
+    dg_kbuf* b = &k->buf[0];
+    ssize_t n = b->len > 0 ? write(k->pipe[0], b->p + b->head, (size_t)b->len) : 0;
+    bool broken = n < 0 && errno != EAGAIN && errno != EINTR;
+    if (n > 0) dg_kbuf_drop(b, n);
+    dg_unlock(&k->m);
+    if (broken) dg_kid_shut(k, 0);
+    else if (n > 0) dg_key_post(k->key);
+}
+static void* dg_kid_pump(void* arg) {
+    dg_kid* k = (dg_kid*)arg;
+    sigset_t all;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, NULL);
+    char* buf = (char*)malloc(DG_KID_CHUNK);
+    if (!buf) dg_panic_oom();
+    for (;;) {
+        dg_lock(&k->m);
+        bool closing = k->closing, exited = k->exited, end_in = k->live[0] && k->end_in && k->buf[0].len == 0;
+        struct pollfd p[4] = { { k->wake[0], POLLIN, 0 }, { k->live[0] ? k->pipe[0] : -1, k->buf[0].len > 0 ? POLLOUT : 0, 0 }, { -1, POLLIN, 0 }, { -1, POLLIN, 0 } };
+        for (int i = 1; i < 3; i++) if (k->live[i] && k->buf[i].len < k->buf[i].limit) p[i + 1].fd = k->pipe[i];
+        dg_unlock(&k->m);
+        if (closing || (exited && !k->live[1] && !k->live[2])) break;
+        if (end_in) { dg_kid_shut(k, 0); continue; }
+        if (poll(p, 4, -1) < 0) continue;
+        if (p[0].revents) {
+            ssize_t n = read(k->wake[0], buf, 64);
+            (void)n;
+        }
+        if (p[1].revents & (POLLERR | POLLNVAL)) dg_kid_shut(k, 0);
+        else if (p[1].revents) dg_kid_feed(k);
+        for (int i = 1; i < 3; i++) {
+            if (p[i + 1].fd < 0 || !p[i + 1].revents) continue;
+            ssize_t n = read(k->pipe[i], buf, DG_KID_CHUNK);
+            if (n > 0) dg_kid_got(k, i, buf, n);
+            else if (n == 0 || (errno != EAGAIN && errno != EINTR)) dg_kid_shut(k, i);
+        }
+    }
+    free(buf);
+    dg_kid_pump_end(k);
+    return NULL;
+}
+static bool dg_kid_wire(int p[2]) {
+    if (pipe(p) != 0) { p[0] = p[1] = -1; return false; }
+    for (int i = 0; i < 2; i++) fcntl(p[i], F_SETFD, FD_CLOEXEC);
+    return true;
+}
+static void dg_kid_at_exit(void) { dg_groups_forward(SIGKILL); }
+static bool dg_kid_std(dg_kid* k, int i, int64_t mode, dg_str file, int* theirs) {
+    if (mode == DG_KID_INHERIT) return true;
+    if (mode == DG_KID_PIPED) {
+        int p[2];
+        if (!dg_kid_wire(p)) return false;
+        *theirs = p[i > 0];
+        k->pipe[i] = p[i == 0];
+        fcntl(k->pipe[i], F_SETFL, O_NONBLOCK);
+        return k->live[i] = true;
+    }
+    if (mode == DG_KID_FILE) {
+        if (memchr(file.ptr, 0, (size_t)file.len)) return false;
+        char* path = (char*)dg_pc_new(file);
+        *theirs = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        dg_free(path);
+    } else *theirs = open("/dev/null", (i ? O_WRONLY : O_RDONLY) | O_CLOEXEC);
+    return *theirs >= 0;
+}
+static int64_t dg_kid_open(dg_kid* k, dg_str cmd, dg_str args, dg_str cwd, dg_str env, const int64_t* mode, const dg_str* file, dg_str* msg) {
+    dg_cmdline cl;
+    int64_t bad = dg_proc_prepare(cmd, args, cwd, env, &cl, msg);
+    if (bad) return bad;
+    int std[3] = { -1, -1, -1 };
+    const char* why = NULL;
+    fflush(stdout);
+    for (int i = 0; i < 3 && !why; i++)
+        if (!dg_kid_std(k, i, mode[i], file[i], &std[i])) why = mode[i] == DG_KID_FILE ? "không mở được file đầu ra" : "không tạo được pipe";
+    if (!why && !dg_kid_wire(k->wake)) why = "không tạo được pipe";
+    if (!why) for (int i = 0; i < 2; i++) fcntl(k->wake[i], F_SETFL, O_NONBLOCK);
+    int rc = 0;
+    pid_t pid = 0;
+    if (!why) {
+        static bool hooked;
+        if (!hooked) { hooked = true; atexit(dg_kid_at_exit); }
+        k->group = mode[0] != DG_KID_INHERIT && mode[1] != DG_KID_INHERIT && mode[2] != DG_KID_INHERIT;
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        for (int i = 0; i < 3; i++) if (std[i] >= 0) posix_spawn_file_actions_adddup2(&fa, std[i], i);
+        dg_proc_chdir(&fa, cl.dir);
+        posix_spawnattr_t at;
+        posix_spawnattr_init(&at);
+        if (k->group) {
+            posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+            posix_spawnattr_setpgroup(&at, 0);
+        }
+        if (k->group && !k->outlive) k->slot = dg_group_reserve();
+        rc = posix_spawnp(&pid, cl.prog, &fa, &at, cl.argv, cl.env);
+        dg_group_set(k->slot, rc == 0 ? (int)pid : 0);
+        posix_spawnattr_destroy(&at);
+        posix_spawn_file_actions_destroy(&fa);
+    }
+    for (int i = 0; i < 3; i++) if (std[i] >= 0) close(std[i]);
+    dg_proc_unprepare(&cl);
+    if (why) return dg_proc_fail(4, cmd, why, msg);
+    if (rc != 0) { k->slot = -1; return dg_proc_start_error(cmd, rc, msg); }
+    k->pid = (int64_t)pid;
+    return 0;
+}
+static void dg_kid_threads(dg_kid* k) {
+    pthread_attr_t a;
+    pthread_t th;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&a, (size_t)1 << 20);
+    k->refs += 2;
+    if (pthread_create(&th, &a, dg_kid_pump, k) != 0 || pthread_create(&th, &a, dg_kid_reaper, k) != 0) dg_panic_cstr("không tạo được thread");
+    pthread_attr_destroy(&a);
+}
+#endif
+static dg_kid* dg_kid_get(int64_t id) {
+    dg_exec_only();
+    int64_t at = id & 0xffffffff;
+    return id >= 0 && at < dg_nkids && dg_kids[at].gen == (uint32_t)(id >> 32) ? dg_kids[at].k : NULL;
+}
+static int64_t dg_kid_put(dg_kid* k) {
+    int64_t at = 0;
+    while (at < dg_nkids && (dg_kids[at].k || dg_kids[at].gen == 0x7fffffff)) at++;
+    if (at == dg_nkids) {
+        int64_t n = dg_nkids ? dg_nkids * 2 : 8;
+        dg_kids = (dg_kid_slot*)realloc(dg_kids, (size_t)n * sizeof *dg_kids);
+        if (!dg_kids) dg_panic_oom();
+        memset(dg_kids + dg_nkids, 0, (size_t)(n - dg_nkids) * sizeof *dg_kids);
+        dg_nkids = n;
+    }
+    dg_kids[at].k = k;
+    dg_kids[at].gen++;
+    return (int64_t)dg_kids[at].gen << 32 | at;
+}
+static int64_t dg_child_start(dg_str cmd, dg_str args, dg_str cwd, dg_str env, int64_t modes, dg_str outf, dg_str errf, int64_t* id, dg_str* msg) {
+    dg_exec_only();
+    dg_wk_init();
+    dg_kid* k = (dg_kid*)calloc(1, sizeof *k);
+    if (!k) dg_panic_oom();
+    dg_mutex_init(&k->m);
+    k->refs = 1;
+    for (int i = 0; i < 3; i++) k->buf[i].limit = DG_KID_CAP;
+    k->outlive = (modes >> 6 & 1) != 0;
+#ifndef _WIN32
+    k->slot = k->pipe[0] = k->pipe[1] = k->pipe[2] = k->wake[0] = k->wake[1] = -1;
+#endif
+    int64_t mode[3] = { modes & 3, modes >> 2 & 3, modes >> 4 & 3 };
+    dg_str file[3] = { outf, outf, errf };
+    if (mode[0] == DG_KID_FILE) mode[0] = DG_KID_NOTHING;
+    int64_t rc = dg_kid_open(k, cmd, args, cwd, env, mode, file, msg);
+    if (rc != 0) {
+        for (int i = 0; i < 3; i++) dg_kid_os_close(k, i);
+        dg_kid_release(k);
+        return rc;
+    }
+    k->key = dg_task_park_key();
+    dg_source_count(1);
+    dg_kid_threads(k);
+    *id = dg_kid_put(k);
+    return 0;
+}
+static int64_t dg_child_key(int64_t id) {
+    dg_kid* k = dg_kid_get(id);
+    return k ? k->key : 0;
+}
+static int64_t dg_child_pid(int64_t id) {
+    dg_kid* k = dg_kid_get(id);
+    return k ? k->pid : 0;
+}
+static int64_t dg_child_read(int64_t id, int64_t which, int64_t max, void* out) {
+    dg_kid* k = dg_kid_get(id);
+    if (!k || (which != 1 && which != 2)) return 1;
+    dg_lock(&k->m);
+    dg_kbuf* b = &k->buf[which];
+    bool full = b->len >= b->limit;
+    int64_t n = b->len < max ? b->len : max < 1 ? 1 : max;
+    int64_t rc = b->len > 0 ? 0 : k->live[which] ? 10 : 1;
+    if (rc == 0) {
+        dg_u8s_set(out, b->p + b->head, n);
+        dg_kbuf_drop(b, n);
+    }
+    dg_unlock(&k->m);
+    if (full) dg_kid_wake(k);
+    return rc;
+}
+static int64_t dg_child_line(int64_t id, int64_t which, dg_str* out) {
+    dg_kid* k = dg_kid_get(id);
+    if (!k || (which != 1 && which != 2)) return 1;
+    dg_lock(&k->m);
+    dg_kbuf* b = &k->buf[which];
+    const char* from = b->len > b->seen ? b->p + b->head : NULL;
+    const char* end = from ? (const char*)memchr(from + b->seen, '\n', (size_t)(b->len - b->seen)) : NULL;
+    bool full = b->len >= b->limit;
+    int64_t rc = 0, n = end ? end - from : b->len, skip = end ? n + 1 : n;
+    if (!end && k->live[which] && (b->len < b->limit || b->limit < DG_KID_LINE)) {
+        b->seen = b->len;
+        if (full) b->limit *= 2;
+        rc = 10;
+    } else if (b->len == 0) rc = 1;
+    dg_sb line = { NULL, 0, 0 };
+    if (rc == 0) {
+        dg_sb_lit(&line, b->p + b->head, n > 0 && end && end[-1] == '\r' ? n - 1 : n);
+        dg_kbuf_drop(b, skip);
+        b->limit = DG_KID_CAP;
+    }
+    dg_unlock(&k->m);
+    if (rc == 0) dg_set_owned_str(out, dg_proc_text(&line));
+    if (full) dg_kid_wake(k);
+    return rc;
+}
+static int64_t dg_child_write(int64_t id, void* data, int64_t off, int64_t* n) {
+    const dg_u8s* l = (const dg_u8s*)data;
+    dg_kid* k = dg_kid_get(id);
+    if (!k || off < 0 || off > l->len) return 1;
+    dg_lock(&k->m);
+    int64_t room = DG_KID_CAP - k->buf[0].len, left = l->len - off;
+    int64_t rc = !k->live[0] || k->end_in ? 1 : room <= 0 ? 10 : 0;
+    if (rc == 0) {
+        *n = left < room ? left : room;
+        dg_kbuf_add(&k->buf[0], (const char*)l->data + off, *n);
+    }
+    dg_unlock(&k->m);
+    if (rc == 0) dg_kid_wake(k);
+    return rc;
+}
+static void dg_child_end_input(int64_t id) {
+    dg_kid* k = dg_kid_get(id);
+    if (!k) return;
+    dg_lock(&k->m);
+    k->end_in = true;
+    dg_unlock(&k->m);
+    dg_kid_wake(k);
+}
+static int64_t dg_child_status(int64_t id, int64_t* code) {
+    dg_kid* k = dg_kid_get(id);
+    if (!k) return 2;
+    dg_lock(&k->m);
+    int64_t rc = k->exited ? 0 : 10;
+    if (rc == 0) *code = k->code;
+    dg_unlock(&k->m);
+    return rc;
+}
+static void dg_child_kill(int64_t id) {
+    dg_kid* k = dg_kid_get(id);
+    if (!k) return;
+    dg_lock(&k->m);
+    dg_kid_kill(k);
+    dg_unlock(&k->m);
+}
+static void dg_child_close(int64_t id) {
+    dg_kid* k = dg_kid_get(id);
+    if (!k) return;
+    dg_kids[id & 0xffffffff].k = NULL;
+    dg_lock(&k->m);
+    k->closing = true;
+    if (!k->outlive) dg_kid_kill(k);
+    dg_unlock(&k->m);
+    dg_kid_wake(k);
+    dg_task_unpark(k->key);
+    dg_kid_release(k);
+}
+#endif
 #endif
 
 /* ---------------------------------------------------------------- std.net (TCP, non-blocking, DG_NET) */

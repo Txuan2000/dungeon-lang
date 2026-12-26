@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: hàm nội bộ của module std
+import std.os
+
+fn main():
+    var code = 0
+    var o = ""
+    let r = os.interrupt_take_raw()
+    print(r)

@@ -6,11 +6,11 @@ import std.task
 fn args_raw(out: inout list[str])
 
 @extern("dg_os_env")
-fn env_raw(name: str, out: inout str) -> int   # 1 = set, 0 = not set
+fn env_raw(name: str, out: inout str) -> int  # 1 = set, 0 = not set
 
 ## Xả stdout / stderr rồi kết thúc tiến trình với mã `code`.
 @extern("dg_os_exit")
-fn exit(code: int)   # flushes stdout/stderr, ends the process
+fn exit(code: int)  # flushes stdout/stderr, ends the process
 
 @extern("dg_os_name")
 fn name_raw(out: inout str)
@@ -52,9 +52,41 @@ fn exe_path() -> str:
     exe_path_raw(s)
     return s
 
+@extern("dg_os_pid")
+fn pid_raw() -> int
+
+## Số hiệu tiến trình của chương trình này; 0 trên wasm32.
+fn pid() -> int:
+    return pid_raw()
+
+## Thư mục cho file tạm: biến môi trường `TMPDIR` (Windows: `TEMP`, `TMP`), không có thì `/tmp` (Windows: `C:\\Windows\\Temp`).
+fn temp_dir() -> str:
+    let windows = name() == "windows"
+    for key in ["TEMP", "TMP"] if windows else ["TMPDIR"]:
+        let dir = env(key).unwrap_or("")
+        if dir != "":
+            return dir
+    return "C:\\Windows\\Temp" if windows else "/tmp"
+
 @extern("dg_os_stop_wait")
 fn stop_wait_raw() -> task.Task[int]
 
 ## Đợi yêu cầu dừng: Ctrl+C hoặc SIGTERM (Windows: Ctrl+C, Ctrl+Break, đóng cửa sổ console, tắt máy). Dùng để tắt êm: `await os.stop_signal()` rồi đóng máy chủ, lưu dữ liệu và trả về từ `main`. Từ lời gọi đầu tiên, tín hiệu thứ nhất không giết chương trình nữa mà đánh thức mọi task đang đợi; lời gọi sau đó trả về ngay. Tín hiệu thứ hai giết chương trình như thường.
 async fn stop_signal():
     await stop_wait_raw()
+
+@extern("dg_os_interrupt_key")
+fn interrupt_key_raw() -> int
+
+@extern("dg_os_interrupt_take")
+fn interrupt_take_raw() -> int  # 0 = there was one, 10 = not yet
+
+@extern("dg_task_park")
+fn park_raw(key: int, at: int) -> task.Task[int]
+
+## Đợi một lần bấm Ctrl+C (POSIX: SIGINT); gọi lại để đợi lần kế tiếp. Từ lời gọi đầu tiên, Ctrl+C không bao giờ tự kết thúc chương trình nữa: dùng cho console
+## tương tác, nơi Ctrl+C chỉ hủy việc đang chạy. Các lần bấm trong lúc không ai đợi được gộp thành một. Muốn chương trình dừng khi bị yêu cầu thì dùng `stop_signal`.
+async fn interrupt():
+    let key = interrupt_key_raw()
+    while interrupt_take_raw() != 0:
+        let woken = await park_raw(key, 9223372036854775807)

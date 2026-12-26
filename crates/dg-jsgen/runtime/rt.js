@@ -821,6 +821,9 @@ function x_dg_fs_write_bytes(path, data, append, err) {
   } catch (e) { return fs_fail(err, path, e); }
   return 0n;
 }
+function x_dg_fs_real_path(path, out, err) {
+  try { out.o[out.k] = fsm().realpathSync.native(path); return 0n; } catch (e) { return fs_fail(err, path, e); }
+}
 function x_dg_fs_is_link(path) {
   try { return fsm().lstatSync(path).isSymbolicLink() ? 1n : 0n; } catch (e) { return 0n; }
 }
@@ -853,6 +856,7 @@ function x_dg_bin_text(buf, out) {
     return 1n;
   } catch (e) { return 0n; }
 }
+function x_dg_bin_lossy(buf, out) { out.o[out.k] = Buffer.from(buf.o[buf.k]).toString("utf8"); }
 function x_dg_bin_set(buf, s) {
   buf.o[buf.k] = Array.from(Buffer.from(s, "utf8"));
 }
@@ -880,32 +884,40 @@ function x_dg_fs_rename(from, to, err) {
   try { fsm().renameSync(from, to); } catch (e) { return fs_fail(err, from, e); }
   return 0n;
 }
-let STDIN = null, STDIN_POS = 0;
-function stdin_buf() {
-  if (STDIN === null) {
-    try { STDIN = fsm().readFileSync(0); } catch (e) { STDIN = Buffer.alloc(0); }
+let STDIN = Buffer.alloc(0), STDIN_POS = 0;
+function stdin_more() {
+  const part = Buffer.alloc(65536);
+  for (;;) {
+    try {
+      const n = fsm().readSync(0, part, 0, part.length, null);
+      if (n > 0) STDIN = Buffer.concat([STDIN.subarray(STDIN_POS), part.subarray(0, n)]);
+      if (n > 0) STDIN_POS = 0;
+      return n > 0;
+    } catch (e) {
+      if (e.code !== "EAGAIN") return false;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
   }
-  return STDIN;
 }
 function stdin_text(b) {
   try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b); }
   catch (e) { return panic("stdin không phải UTF-8 hợp lệ"); }
 }
 function x_dg_io_read_line(out) {
-  const b = stdin_buf();
-  if (STDIN_POS >= b.length) return 0n;
-  let nl = b.indexOf(10, STDIN_POS);
-  let end = nl < 0 ? b.length : nl;
-  const next = nl < 0 ? b.length : nl + 1;
-  if (nl >= 0 && end > STDIN_POS && b[end - 1] === 13) end--;
-  out.o[out.k] = stdin_text(b.subarray(STDIN_POS, end));
+  let nl = STDIN.indexOf(10, STDIN_POS);
+  for (let left = STDIN.length - STDIN_POS; nl < 0 && stdin_more(); left = STDIN.length) nl = STDIN.indexOf(10, left);
+  if (STDIN_POS >= STDIN.length) return 0n;
+  let end = nl < 0 ? STDIN.length : nl;
+  const next = nl < 0 ? STDIN.length : nl + 1;
+  if (nl >= 0 && end > STDIN_POS && STDIN[end - 1] === 13) end--;
+  out.o[out.k] = stdin_text(STDIN.subarray(STDIN_POS, end));
   STDIN_POS = next;
   return 1n;
 }
 function x_dg_io_read_all(out) {
-  const b = stdin_buf();
-  out.o[out.k] = stdin_text(b.subarray(STDIN_POS));
-  STDIN_POS = b.length;
+  const parts = [STDIN.subarray(STDIN_POS)];
+  for (STDIN_POS = STDIN.length; stdin_more(); STDIN_POS = STDIN.length) parts.push(STDIN);
+  out.o[out.k] = stdin_text(Buffer.concat(parts));
 }
 function x_dg_io_write(s) { wout(s); }
 function x_dg_io_flush() { flush(); }
@@ -949,9 +961,24 @@ function x_dg_os_stop_wait() {
   });
   return STOP.wait;
 }
+const INTERRUPT = { key: 0n, hit: false };
+function x_dg_os_interrupt_key() {
+  if (INTERRUPT.key === 0n) {
+    INTERRUPT.key = x_dg_task_park_key();
+    setInterval(() => {}, 0x7fffffff).unref();
+    process.on("SIGINT", () => { INTERRUPT.hit = true; x_dg_task_unpark(INTERRUPT.key); });
+  }
+  return INTERRUPT.key;
+}
+function x_dg_os_interrupt_take() {
+  if (!INTERRUPT.hit) return 10n;
+  INTERRUPT.hit = false;
+  return 0n;
+}
+function x_dg_os_pid() { return BigInt(process.pid); }
 function x_dg_os_exe_path(out) { out.o[out.k] = process.argv[1] ? require("path").resolve(process.argv[1]) : ""; }
 // std.process: no shell (`shell: false`), stdin empty, output captured; see dg_proc_run in dg_rt.h.
-function x_dg_proc_run(cmd, packed, timeout, cwd, env, input, code, out, err, msg) {
+function proc_prepare(cmd, packed, cwd, env, msg) {
   const fail = (rc, why) => { msg.o[msg.k] = why === undefined ? cmd : cmd + ": " + why; return rc; };
   if (cmd === "" || cmd.includes("\0")) return fail(4n, "tên lệnh rỗng hoặc không hợp lệ");
   if (process.platform === "win32" && /\.(bat|cmd)$|[. ]$/i.test(cmd)) {
@@ -982,22 +1009,164 @@ function x_dg_proc_run(cmd, packed, timeout, cwd, env, input, code, out, err, ms
     if (!hit) return fail(1n);
     cmd = hit;
   }
-  const r = require("child_process").spawnSync(cmd, args, {
-    shell: false, stdio: [input === "" ? "ignore" : "pipe", "pipe", "pipe"], input: input === "" ? undefined : input, cwd: cwd || undefined, env: vars, maxBuffer: Infinity, windowsHide: true,
+  return { cmd, args, vars };
+}
+function proc_failure(cmd, e, msg) {
+  const fail = (rc, why) => { msg.o[msg.k] = why === undefined ? cmd : cmd + ": " + why; return rc; };
+  if (e.code === "ENOENT" || e.code === "ENOTDIR") return fail(1n);
+  if (e.code === "EACCES" || e.code === "EPERM") return fail(2n, "không có quyền thực thi");
+  return fail(4n, String(e.message));
+}
+function exit_code(status, signal) {
+  return BigInt(status === null ? 128 + ((signal && require("os").constants.signals[signal]) || 0) : status);
+}
+function x_dg_proc_run(cmd, packed, timeout, cwd, env, input, code, out, err, msg) {
+  const p = proc_prepare(cmd, packed, cwd, env, msg);
+  if (typeof p === "bigint") return p;
+  const r = require("child_process").spawnSync(p.cmd, p.args, {
+    shell: false, stdio: [input === "" ? "ignore" : "pipe", "pipe", "pipe"], input: input === "" ? undefined : input, cwd: cwd || undefined, env: p.vars, maxBuffer: Infinity, windowsHide: true,
     killSignal: "SIGKILL", timeout: timeout < 0n ? undefined : Math.max(Number(timeout), 1),
   });
   if (r.error && !((r.error.code === "EPIPE" || r.error.code === "EOF") && r.status !== null)) {
-    const c = r.error.code;
-    if (c === "ETIMEDOUT") return 3n;
-    if (c === "ENOENT" || c === "ENOTDIR") return fail(1n);
-    if (c === "EACCES" || c === "EPERM") return fail(2n, "không có quyền thực thi");
-    return fail(4n, String(r.error.message));
+    return r.error.code === "ETIMEDOUT" ? 3n : proc_failure(cmd, r.error, msg);
   }
-  const sig = r.signal ? require("os").constants.signals[r.signal] : 0;
-  code.o[code.k] = BigInt(r.status === null ? 128 + (sig || 0) : r.status);
+  code.o[code.k] = exit_code(r.status, r.signal);
   out.o[out.k] = r.stdout.toString("utf8");
   err.o[err.k] = r.stderr.toString("utf8");
   return 0n;
+}
+const KIDS = new Map();
+let KID_LAST = 0n;
+const KID_CAP = 1 << 18, KID_LINE = 1 << 24;
+function kid_part(k, which) { return k && (which === 1n || which === 2n) ? k.from[which] : undefined; }
+function kid_joined(part) {
+  if (part.bufs.length > 1) part.bufs = [Buffer.concat(part.bufs)];
+  return part.bufs[0];
+}
+function kid_drop(part, n) {
+  const rest = kid_joined(part).subarray(n);
+  part.bufs = rest.length ? [rest] : [];
+  part.size = rest.length;
+  part.seen = 0;
+  if (part.size < part.limit) part.stream.resume();
+}
+function x_dg_child_start(cmd, packed, cwd, env, modes, outf, errf, id, msg) {
+  const p = proc_prepare(cmd, packed, cwd, env, msg);
+  if (typeof p === "bigint") return p;
+  const fs = require("fs"), files = [];
+  const wire = (at, file) => {
+    const mode = Number((modes >> BigInt(at * 2)) & 3n);
+    if (mode === 1) return "pipe";
+    if (mode === 2) return "inherit";
+    if (mode === 0 || at === 0) return "ignore";
+    files.push(fs.openSync(file, "a"));
+    return files[files.length - 1];
+  };
+  let stdio;
+  try { stdio = [wire(0, ""), wire(1, outf), wire(2, errf)]; }
+  catch (e) {
+    for (const f of files) fs.closeSync(f);
+    msg.o[msg.k] = cmd + ": không mở được file đầu ra";
+    return 4n;
+  }
+  const outlive = (modes & 64n) !== 0n, group = !stdio.includes("inherit");
+  const child = require("child_process").spawn(p.cmd, p.args, {
+    shell: false, stdio, cwd: cwd || undefined, env: p.vars, windowsHide: true, detached: group && (outlive || process.platform !== "win32"),
+  });
+  for (const f of files) fs.closeSync(f);
+  const k = { child, group, outlive, key: x_dg_task_park_key(), code: null, closed: false, from: {} };
+  if (child.pid === undefined) {
+    child.on("error", () => {});
+    return proc_failure(cmd, { code: fs.existsSync(p.cmd) || process.platform !== "win32" && /\//.test(p.cmd) ? "EACCES" : "ENOENT" }, msg);
+  }
+  const wake = () => x_dg_task_unpark(k.key);
+  child.on("error", wake);
+  child.on("exit", (status, signal) => { k.code = exit_code(status, signal); wake(); });
+  for (const [which, stream] of [[1, child.stdout], [2, child.stderr]]) {
+    const part = k.from[which] = { bufs: [], size: 0, seen: 0, limit: KID_CAP, open: stream !== null, stream };
+    if (!stream) continue;
+    stream.on("data", (d) => {
+      part.bufs.push(d);
+      part.size += d.length;
+      if (part.size >= part.limit) stream.pause();
+      wake();
+    });
+    stream.on("error", () => {});
+    stream.on("close", () => { part.open = false; wake(); });
+  }
+  if (child.stdin) {
+    child.stdin.on("error", wake);
+    child.stdin.on("drain", wake);
+    child.stdin.on("close", wake);
+  }
+  if (KID_LAST === 0n) process.on("exit", () => { for (const k of KIDS.values()) if (!k.outlive) kid_kill(k); });
+  id.o[id.k] = ++KID_LAST;
+  KIDS.set(KID_LAST, k);
+  return 0n;
+}
+function kid_kill(k) {
+  if (k.code !== null && process.platform === "win32") return;
+  try {
+    if (process.platform === "win32") require("child_process").spawnSync("taskkill", ["/T", "/F", "/PID", String(k.child.pid)], { windowsHide: true });
+    else process.kill(k.group ? -k.child.pid : k.child.pid, "SIGKILL");
+  } catch (e) {}
+}
+function x_dg_child_key(id) { return KIDS.has(id) ? KIDS.get(id).key : 0n; }
+function x_dg_child_pid(id) { return KIDS.has(id) ? BigInt(KIDS.get(id).child.pid) : 0n; }
+function x_dg_child_read(id, which, max, out) {
+  const part = kid_part(KIDS.get(id), which);
+  if (!part) return 1n;
+  if (part.size === 0) return part.open ? 10n : 1n;
+  const n = Math.min(part.size, Math.max(Number(max), 1));
+  out.o[out.k] = Array.from(kid_joined(part).subarray(0, n));
+  kid_drop(part, n);
+  return 0n;
+}
+function x_dg_child_line(id, which, out) {
+  const part = kid_part(KIDS.get(id), which);
+  if (!part) return 1n;
+  if (part.size === 0) return part.open ? 10n : 1n;
+  const all = kid_joined(part), end = all.indexOf(10, part.seen);
+  if (end < 0 && part.open && part.size < KID_LINE) {
+    part.seen = part.size;
+    if (part.size >= part.limit) { part.limit *= 2; part.stream.resume(); }
+    return 10n;
+  }
+  const n = end < 0 ? part.size : end;
+  out.o[out.k] = all.subarray(0, end > 0 && all[end - 1] === 13 ? n - 1 : n).toString("utf8");
+  part.limit = KID_CAP;
+  kid_drop(part, end < 0 ? n : n + 1);
+  return 0n;
+}
+function x_dg_child_write(id, data, off, n) {
+  const k = KIDS.get(id), to = k && k.child.stdin, all = data.o[data.k];
+  if (!to || !to.writable || off < 0n || off > BigInt(all.length)) return 1n;
+  if (to.writableNeedDrain) return 10n;
+  const part = all.slice(Number(off), Number(off) + KID_CAP);
+  to.write(Uint8Array.from(part));
+  n.o[n.k] = BigInt(part.length);
+  return 0n;
+}
+function x_dg_child_end_input(id) {
+  const k = KIDS.get(id);
+  if (k && k.child.stdin) k.child.stdin.end();
+}
+function x_dg_child_status(id, code) {
+  const k = KIDS.get(id);
+  if (!k) return 2n;
+  if (k.code === null) return 10n;
+  code.o[code.k] = k.code;
+  return 0n;
+}
+function x_dg_child_kill(id) { if (KIDS.has(id)) kid_kill(KIDS.get(id)); }
+function x_dg_child_close(id) {
+  const k = KIDS.get(id);
+  if (!k) return;
+  KIDS.delete(id);
+  if (!k.outlive) kid_kill(k);
+  for (const s of [k.child.stdin, k.child.stdout, k.child.stderr]) if (s) s.destroy();
+  k.child.unref();
+  x_dg_task_unpark(k.key);
 }
 function x_dg_time_now_ms() { return process.hrtime.bigint() / 1000000n; }
 function x_dg_time_unix_ms() { return BigInt(Date.now()); }
