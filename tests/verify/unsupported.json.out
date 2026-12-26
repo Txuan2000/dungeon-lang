@@ -1,0 +1,30 @@
+{
+  "functions": [
+    {
+      "assumes_no_panic_in": [],
+      "location": "unsupported.json.dg:2:1",
+      "name": "first_byte",
+      "never_returns": false,
+      "obligations": [],
+      "recursive": false,
+      "status": "unsupported",
+      "unsupported": "con trỏ C (unsupported.json.dg:5:16)",
+      "unsupported_code": "c_pointer"
+    },
+    {
+      "location": "unsupported.json.dg:8:1",
+      "name": "unused",
+      "obligations": [],
+      "status": "unsupported",
+      "unsupported": "hàm generic chưa có nơi nào gọi",
+      "unsupported_code": "never_instantiated"
+    }
+  ],
+  "not_checked": [
+    "termination",
+    "stack_overflow",
+    "out_of_memory"
+  ],
+  "schema": 1,
+  "verified": false
+}

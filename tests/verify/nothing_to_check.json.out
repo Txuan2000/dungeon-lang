@@ -1,0 +1,10 @@
+{
+  "functions": [],
+  "not_checked": [
+    "termination",
+    "stack_overflow",
+    "out_of_memory"
+  ],
+  "schema": 1,
+  "verified": false
+}

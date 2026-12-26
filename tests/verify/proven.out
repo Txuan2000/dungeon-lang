@@ -8,3 +8,4 @@
 ĐÃ CHỨNG MINH   opt (proven.dg:72:1): 4 điều kiện
 ĐÃ CHỨNG MINH   name (proven.dg:78:1): 1 điều kiện
 kết quả: 9/9 hàm được chứng minh
+không kiểm: hàm có kết thúc hay không, hết ngăn xếp, hết bộ nhớ

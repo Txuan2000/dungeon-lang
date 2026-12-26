@@ -110,8 +110,11 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
         true => println!("{:#}", to_json(program, &checked, skipped)),
         false => print!("{}", to_text(program, &checked, skipped)),
     }
-    let ok = skipped.is_empty() && checked.iter().all(Checked::proven);
-    Ok(ExitCode::from(u8::from(!ok)))
+    Ok(ExitCode::from(u8::from(!all_proven(&checked, skipped))))
+}
+
+fn all_proven(checked: &[Checked], skipped: &[(String, String)]) -> bool {
+    !checked.is_empty() && skipped.is_empty() && checked.iter().all(Checked::proven)
 }
 
 fn replay(
@@ -178,7 +181,9 @@ fn to_json(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
                 "name": c.name,
                 "location": c.loc,
                 "status": status,
-                "unsupported": c.report.unsupported,
+                "unsupported": c.report.unsupported.as_ref().map(|r| &r.text),
+                "unsupported_code": c.report.unsupported.as_ref().map(|r| r.code),
+                "recursive": c.report.recursive,
                 "never_returns": c.report.never_returns,
                 "assumes_no_panic_in": c.report.taken_on_trust,
                 "obligations": obligations,
@@ -191,11 +196,14 @@ fn to_json(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
             "location": loc,
             "status": "unsupported",
             "unsupported": GENERIC,
+            "unsupported_code": "never_instantiated",
             "obligations": [],
         })
     }));
     json!({
-        "verified": skipped.is_empty() && checked.iter().all(Checked::proven),
+        "schema": 1,
+        "verified": all_proven(checked, skipped),
+        "not_checked": ["termination", "stack_overflow", "out_of_memory"],
         "functions": functions,
     })
 }
@@ -208,9 +216,10 @@ fn finding_json(p: &dg_ir::Program, f: &Finding, r: &Replayed) -> Json {
         Verdict::Proven => out["status"] = json!("proven"),
         Verdict::Unknown { out_of_memory } => {
             out["status"] = json!("unknown");
-            if *out_of_memory {
-                out["reason"] = json!("out_of_memory");
-            }
+            out["reason"] = json!(match out_of_memory {
+                true => "out_of_memory",
+                false => "no_answer",
+            });
         }
         Verdict::Refuted(inputs) => {
             let inputs = inputs
@@ -243,7 +252,10 @@ fn to_text(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
     for c in checked {
         let r = &c.report;
         if let Some(why) = &r.unsupported {
-            say(format!("CHƯA KIỂM ĐƯỢC  {} ({}): {why}", c.name, c.loc));
+            say(format!(
+                "CHƯA KIỂM ĐƯỢC  {} ({}): {}",
+                c.name, c.loc, why.text
+            ));
             continue;
         }
         let conditions = r.findings.len();
@@ -289,6 +301,9 @@ fn to_text(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
         if r.never_returns {
             say("  không đầu vào nào chạy tới cuối hàm: `requires` mâu thuẫn, hoặc hàm luôn panic hay lặp mãi".into());
         }
+        if r.recursive {
+            say("  có đệ quy: không kiểm được là nó dừng trước khi hết ngăn xếp".into());
+        }
         if !r.taken_on_trust.is_empty() {
             say(format!(
                 "  giả định chưa chứng minh, không panic: {}",
@@ -301,16 +316,17 @@ fn to_text(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
     }
     let all = checked.len() + skipped.len();
     say(match all {
-        0 => "không có hàm nào mang `requires`, `ensures`, `invariant` hoặc `@no_panic`".into(),
+        0 => "không có hàm nào mang `requires`, `ensures`, `invariant` hoặc `@no_panic`, nên chưa có gì được chứng minh".into(),
         _ => {
+            const LIMITS: &str = "không kiểm: hàm có kết thúc hay không, hết ngăn xếp, hết bộ nhớ";
             let count = |s: Status| checked.iter().filter(|c| c.report.status() == s).count();
             let proven = format!(
                 "kết quả: {}/{all} hàm được chứng minh",
                 count(Status::Proven)
             );
             match count(Status::Conditional) {
-                0 => proven,
-                n => format!("{proven}, {n} hàm còn dựa trên giả định"),
+                0 => format!("{proven}\n{LIMITS}"),
+                n => format!("{proven}, {n} hàm còn dựa trên giả định\n{LIMITS}"),
             }
         }
     });
