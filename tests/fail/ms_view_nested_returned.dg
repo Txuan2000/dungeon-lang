@@ -1,0 +1,24 @@
+# expect-error-line: 15
+# hint: không trả được
+ref struct View:
+    item: ref str
+
+ref struct Outer:
+    v: View
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mkstr(s: str) -> str:
+    return s + " du dai de nam tren heap, khong nam trong bien"
+
+fn mk() -> Outer:
+    let xs = [mkstr("a")]
+    let v = View(item=first(xs))
+    let o = Outer(v=v)
+    return o
+
+fn main():
+    let o = mk()
+    let junk = [mkstr("b"), mkstr("c")]
+    print(o.v.item, junk.len())

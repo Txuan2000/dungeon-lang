@@ -1,0 +1,24 @@
+# expect-error-line: 22
+# hint: không gán được view này vào
+ref struct View:
+    item: ref str
+
+ref struct Outer:
+    v: View
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mkstr(s: str) -> str:
+    return s + " du dai de nam tren heap, khong nam trong bien"
+
+fn main():
+    let ys = [mkstr("y")]
+    let v = View(item=first(ys))
+    var w = v
+    if ys.len() > 0:
+        let zs = [mkstr("z")]
+        let u = View(item=first(zs))
+        w = u
+    let junk = [mkstr("b"), mkstr("c")]
+    print(w.item, junk.len())

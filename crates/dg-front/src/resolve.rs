@@ -1353,9 +1353,25 @@ impl Globals {
 
     /// A value of `t` holds a borrow from a `-> ref T` result (a `ref struct` with `ref` fields).
     pub fn has_ref_field(&self, t: &Ty) -> bool {
+        self.has_ref_field_in(t, &mut vec![])
+    }
+
+    fn has_ref_field_in(&self, t: &Ty, seen: &mut Vec<AdtId>) -> bool {
         match t {
-            Ty::Adt(a, _) => self.adts[*a].ref_fields.iter().any(|&r| r),
-            Ty::Tuple(ts) => ts.iter().any(|t| self.has_ref_field(t)),
+            Ty::Adt(a, _) if self.adts[*a].is_ref => {
+                if seen.contains(a) {
+                    return false;
+                }
+                seen.push(*a);
+                let ad = &self.adts[*a];
+                ad.ref_fields.contains(&true)
+                    || ad
+                        .fields
+                        .iter()
+                        .any(|(_, t)| self.has_ref_field_in(t, seen))
+            }
+            Ty::Tuple(ts) => ts.iter().any(|t| self.has_ref_field_in(t, seen)),
+            Ty::Task(t) => self.has_ref_field_in(t, seen),
             _ => false,
         }
     }

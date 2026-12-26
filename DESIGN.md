@@ -791,7 +791,16 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để `toolchain.rs` quay v�
   (project); `import game.world` → `game/world.dg`, dùng `world.f`. Frontend nhận callback nạp module
   (`compile_with`/`analyze_with`); `main.rs`/`lsp.rs` đọc file. Lỗi: vòng lặp import, thiếu file, trùng tên std.
 - **`ref struct` chứa tham chiếu:** field `item: ref T`; tạo bằng `let v = View(item=first(xs))` (bất biến,
-  đối số là lời gọi `-> ref`), khóa gốc của đối số tới lần dùng cuối; field chỉ đọc; không trả về, không `inout`.
+  đối số là lời gọi `-> ref`), khóa gốc của đối số tới lần dùng cuối; field chỉ đọc; không `inout`.
+- **Nguồn gốc của view (26/12/2026):** compiler ghi cho mỗi biến giữ view (kiểu chứa field `ref`, kể cả lồng trong `ref struct` khác, tuple, `Task`)
+  tập nguồn nó mượn. Một nguồn là *ô nhớ của biến* `x` (view trỏ vào chính `x`) hoặc *xuyên qua view* `x` (view trỏ tới thứ `x` đang mượn).
+  - `return v` hợp lệ khi mọi nguồn của `v` là tham số mượn non-Copy duy nhất của hàm; tham số đó là view thì phải *xuyên qua* nó, không trỏ vào field thường
+    của nó. Nhờ vậy nơi gọi chỉ cần giữ khóa của nguồn cũ: `d = skip(c, 1)` không khóa `c`, nên `c = d` viết được.
+  - `w = v` hợp lệ khi nguồn của `v` nằm trong nguồn của `w` lúc khai báo; khóa của `w` đã phủ chúng tới lần dùng cuối của `w`.
+  - View chỉ được tạo hoặc nhận từ lời gọi trong `let`, `return` hoặc phép gán, và nguồn không được sửa hay move trong cùng biểu thức.
+  - Lambda, `async fn` và hàm dùng như giá trị không trả được view, vì nơi gọi không biết nguồn.
+  - Ngoài `unsafe:` có thể gây UB không? Không: view không sống lâu hơn nguồn (trả về và gán đều kiểm nguồn), nguồn không đổi khi view còn dùng (khóa), và
+    trường hợp compiler không biết nguồn thì bị từ chối. Test: `tests/run/b90_*`, `b91_*`, `tests/fail/ms_view_*`, `tests/panic/view_reassigned_to_shorter_list`.
 - **Khóa của `let r = f(x)` (25/12/2026):** `x` bị khóa (không sửa, không move) tới hết câu lệnh cuối cùng của khối còn nhắc tới `r` hoặc tới một biến có thể
   giữ tham chiếu lấy từ `r` (`let s = g(r)`, `View(item=..)`, bản chép của `View`); `borrowck::Loan`. Kiểu giữ được tham chiếu là mọi kiểu không chắc chắn
   là dữ liệu thuần; `r` nằm trong lambda, hoặc được gán vào biến có kiểu như vậy, thì khóa tới hết khối. Ngoài `unsafe:` có thể gây UB không? Không: sau câu lệnh

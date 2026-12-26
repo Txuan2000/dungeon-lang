@@ -106,11 +106,9 @@ fn main():
 #[test]
 fn view_restrictions() {
     let main = "fn main():\n    var xs = [1]\n";
-    fails(
-        &format!("{VIEW}\n{main}    var w = View(item=first(xs), label=\"a\")\n"),
-        "chỉ tạo được bằng `let v = View(...)`",
-        13,
-    );
+    ok(&format!(
+        "{VIEW}\n{main}    var w = View(item=first(xs), label=\"a\")\n    w.label = \"b\"\n"
+    ));
     fails(
         &format!("{VIEW}\n{main}    let w = View(item=xs[0], label=\"a\")\n"),
         "chỉ nhận kết quả của hàm `-> ref T`",
@@ -121,11 +119,9 @@ fn view_restrictions() {
         "field `ref` chỉ đọc",
         14,
     );
-    fails(
-        &format!("{VIEW}\nfn mk(xs: list[int]) -> View:\n    return View(item=first(xs), label=\"a\")\nfn main():\n    print(1)\n"),
-        "không trả được `ref struct` có field `ref`",
-        11,
-    );
+    ok(&format!(
+        "{VIEW}\nfn mk(xs: list[int]) -> View:\n    return View(item=first(xs), label=\"a\")\nfn main():\n    print(1)\n"
+    ));
     fails(
         "struct S:\n    x: ref int\nfn main():\n    print(1)\n",
         "field `ref` chỉ dùng được trong `ref struct`",
