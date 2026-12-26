@@ -2031,13 +2031,11 @@ static BOOL WINAPI dg_stop_handler(DWORD ev) {
 static void dg_stop_handler(int sig) {
     if (sig == SIGINT && dg_int_take()) return;
     if (!__atomic_load_n(&dg_stop_on, __ATOMIC_ACQUIRE)) {
-        if (sig == SIGINT) dg_groups_die(sig);
-        else dg_die_by(sig);
+        dg_groups_die(sig);
         return;
     }
     bool again = __atomic_exchange_n(&dg_stop_hit, 1, __ATOMIC_ACQ_REL);
-    if (again && sig == SIGINT) dg_groups_die(sig);
-    else if (again) dg_die_by(sig);
+    if (again) dg_groups_die(sig);
     else {
         if (sig == SIGINT) dg_groups_forward(sig);
         dg_wk_signal();
@@ -3074,6 +3072,7 @@ typedef struct stat dg_stat_t;
 
 static void dg_set_owned_str(dg_str* dst, dg_str v) { dg_drop_str(dst); *dst = v; }
 static dg_str dg_str_copy_n(const char* p, int64_t n) {
+    if (!dg_utf8_valid((const unsigned char*)p, n)) return dg_array_to_str(p, n);
     dg_sb sb = { NULL, 0, 0 };
     dg_sb_lit(&sb, p, n);
     return dg_sb_finish(&sb);
@@ -3525,7 +3524,7 @@ static int64_t dg_fs_entries(dg_str path, dg_list_str* out, dg_str* err) {
     dg_list_str l = { NULL, 0, 0 };
 #ifdef _WIN32
     size_t n = wcslen(pc);
-    if (wcspbrk(pc, L"*?")) { dg_free(pc); return dg_fs_fail(path, ENOENT, err); }
+    if (wcspbrk(pc + (wcsncmp(pc, L"\\\\?\\", 4) == 0 ? 4 : 0), L"*?")) { dg_free(pc); return dg_fs_fail(path, ENOENT, err); }
     wchar_t* pat = (wchar_t*)dg_alloc((n + 3) * sizeof(wchar_t));
     memcpy(pat, pc, n * sizeof(wchar_t));
     if (n > 0 && !DG_IS_SEP(pc[n - 1]) && pc[n - 1] != L':') pat[n++] = L'\\';
@@ -4297,6 +4296,19 @@ static int64_t dg_proc_start_error(dg_str cmd, int rc, dg_str* msg) {
     if (rc == EACCES || rc == EPERM) return dg_proc_fail(2, cmd, "không có quyền thực thi", msg);
     return dg_proc_fail(4, cmd, strerror(rc), msg);
 }
+static bool dg_pipe(int p[2]) {
+#ifdef __linux__
+    extern int pipe2(int[2], int);
+    if (pipe2(p, O_CLOEXEC) == 0) return true;
+#else
+    if (pipe(p) == 0) {
+        for (int i = 0; i < 2; i++) fcntl(p[i], F_SETFD, FD_CLOEXEC);
+        return true;
+    }
+#endif
+    p[0] = p[1] = -1;
+    return false;
+}
 static void dg_proc_chdir(posix_spawn_file_actions_t* fa, const char* dir) {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
@@ -4308,14 +4320,13 @@ static int64_t dg_proc_run(dg_str cmd, dg_str args, int64_t timeout_ms, dg_str c
     int64_t bad = dg_proc_prepare(cmd, args, cwd, env, &cl, msg);
     if (bad) return bad;
     int p6[6] = { -1, -1, -1, -1, -1, -1 };
-    bool piped = pipe(p6) == 0 && pipe(p6 + 2) == 0 && (input.len == 0 || pipe(p6 + 4) == 0);
+    bool piped = dg_pipe(p6) && dg_pipe(p6 + 2) && (input.len == 0 || dg_pipe(p6 + 4));
     if (!piped) {
         for (int i = 0; i < 6; i++) if (p6[i] >= 0) close(p6[i]);
         dg_proc_unprepare(&cl);
         return dg_proc_fail(4, cmd, "không tạo được pipe", msg);
     }
     int *po = p6, *pe = p6 + 2, *pi = p6 + 4;
-    for (int i = 0; i < 6; i++) if (p6[i] >= 0) fcntl(p6[i], F_SETFD, FD_CLOEXEC);
     if (pi[1] >= 0) fcntl(pi[1], F_SETFL, O_NONBLOCK);
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
@@ -4732,17 +4743,12 @@ static void* dg_kid_pump(void* arg) {
     dg_kid_pump_end(k);
     return NULL;
 }
-static bool dg_kid_wire(int p[2]) {
-    if (pipe(p) != 0) { p[0] = p[1] = -1; return false; }
-    for (int i = 0; i < 2; i++) fcntl(p[i], F_SETFD, FD_CLOEXEC);
-    return true;
-}
 static void dg_kid_at_exit(void) { dg_groups_forward(SIGKILL); }
 static bool dg_kid_std(dg_kid* k, int i, int64_t mode, dg_str file, int* theirs) {
     if (mode == DG_KID_INHERIT) return true;
     if (mode == DG_KID_PIPED) {
         int p[2];
-        if (!dg_kid_wire(p)) return false;
+        if (!dg_pipe(p)) return false;
         *theirs = p[i > 0];
         k->pipe[i] = p[i == 0];
         fcntl(k->pipe[i], F_SETFL, O_NONBLOCK);
@@ -4765,7 +4771,7 @@ static int64_t dg_kid_open(dg_kid* k, dg_str cmd, dg_str args, dg_str cwd, dg_st
     fflush(stdout);
     for (int i = 0; i < 3 && !why; i++)
         if (!dg_kid_std(k, i, mode[i], file[i], &std[i])) why = mode[i] == DG_KID_FILE ? "không mở được file đầu ra" : "không tạo được pipe";
-    if (!why && !dg_kid_wire(k->wake)) why = "không tạo được pipe";
+    if (!why && !dg_pipe(k->wake)) why = "không tạo được pipe";
     if (!why) for (int i = 0; i < 2; i++) fcntl(k->wake[i], F_SETFL, O_NONBLOCK);
     int rc = 0;
     pid_t pid = 0;
@@ -5145,7 +5151,7 @@ static void* dg_term_main(void* p) {
         FD_SET(dg_term.wake[0], &in);
         bool armed = __atomic_load_n(&dg_term.armed, __ATOMIC_ACQUIRE) != 0;
         if (armed) FD_SET(0, &in);
-        if (select(dg_term.wake[0] + 1, &in, NULL, NULL, NULL) < 0) { if (errno == EINTR) continue; dg_term_fire(); return NULL; }
+        if (select(dg_term.wake[0] + 1, &in, NULL, NULL, NULL) < 0) { if (errno == EINTR) continue; if (!armed) return NULL; dg_term_fire(); continue; }
         bool poked = FD_ISSET(dg_term.wake[0], &in);
         char b[64];
         if (poked) { ssize_t r = read(dg_term.wake[0], b, sizeof b); (void)r; }
@@ -5219,7 +5225,9 @@ static int64_t dg_term_read(void* out) {
     fd_set in;
     FD_ZERO(&in);
     FD_SET(0, &in);
-    if (select(1, &in, NULL, NULL, &now) > 0) {
+    int ready = select(1, &in, NULL, NULL, &now);
+    if (ready < 0 && errno != EINTR) dg_term.ended = true;
+    if (ready > 0) {
         char b[4096];
         ssize_t n = read(0, b, sizeof b);
         if (n > 0) dg_sb_lit(&sb, b, n);

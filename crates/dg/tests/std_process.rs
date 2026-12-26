@@ -265,3 +265,60 @@ async fn main():
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn ending_the_program_ends_its_children_while_it_listens_for_ctrl_c() {
+    use std::io::{BufRead, BufReader};
+    use std::time::{Duration, Instant};
+    let src = r#"
+import std.io
+import std.os
+import std.process
+
+async fn main():
+    let waiting = os.interrupt()
+    match process.start("sh", ["-c", "echo $$; exec sleep 60"], process.launch()):
+        Err(_) => print("error")
+        Ok(child) =>
+            print((await child.out.read_line()).unwrap_or("error"))
+            io.flush()
+            await waiting
+"#;
+    let file = program("sigterm_children", src);
+    for backend in backends().into_iter().filter(|b| *b != "js") {
+        let exe = file.with_file_name(format!("sigterm_children_{backend}"));
+        let built = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["build", "--backend", backend])
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        let mut run = Command::new(&exe)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pid = String::new();
+        BufReader::new(run.stdout.take().unwrap())
+            .read_line(&mut pid)
+            .unwrap();
+        let pid = pid.trim();
+        assert!(pid.parse::<u32>().is_ok(), "{pid:?}");
+        let kill = |args: &[&str]| {
+            let done = Command::new("kill").args(args).output().unwrap();
+            done.status.success()
+        };
+        assert!(kill(&["-TERM", &run.id().to_string()]));
+        assert!(!run.wait().unwrap().success());
+        let start = Instant::now();
+        while kill(&["-0", pid]) {
+            if start.elapsed() > Duration::from_secs(10) {
+                kill(&["-KILL", pid]);
+                panic!("{backend}: the child outlived the program");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}

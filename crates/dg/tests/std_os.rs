@@ -294,3 +294,56 @@ fn main():
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn outside_text_that_is_not_utf8_is_replaced() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let src = r#"
+import std.fs
+import std.os
+
+fn show(what: str, s: str):
+    print(what, s, s.chars().len())
+
+fn main():
+    for a in os.args():
+        show("arg", a)
+    show("env", os.env("DG_BAD").unwrap_or("?"))
+    for name in fs.list_dir("d").unwrap_or([]):
+        show("list", name)
+    for e in fs.entries("d").unwrap_or([]):
+        show("entry", e.name)
+"#;
+    let dir = temp("not-utf8");
+    let file = dir.join("p.dg");
+    std::fs::write(&file, src).unwrap();
+    std::fs::create_dir(dir.join("d")).unwrap();
+    let bad = OsStr::from_bytes(b"ab\xf0\x9f");
+    let named = std::fs::write(dir.join("d").join(bad), "").is_ok();
+    assert!(named || cfg!(target_os = "macos"));
+    let mut want = "arg ab\u{fffd}\u{fffd} 4\nenv ab\u{fffd}\u{fffd} 4\n".to_string();
+    if named {
+        want.push_str("list ab\u{fffd}\u{fffd} 4\nentry ab\u{fffd}\u{fffd} 4\n");
+    }
+    for backend in backends().into_iter().filter(|b| *b != "js") {
+        let exe = dir.join(backend);
+        let built = Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["build", "--backend", backend])
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        let out = Command::new(&exe)
+            .arg(bad)
+            .env("DG_BAD", bad)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{backend}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

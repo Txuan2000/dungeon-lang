@@ -27,6 +27,8 @@
 - `dg verify [--json]`: chứng minh hợp đồng, chỉ số trong biên, không tràn số, không chia cho 0 cho mọi đầu vào bằng bộ giải Bitwuzla (tự tải lần đầu, khoảng 6 MB). Điều kiện sai thì in phản ví dụ và chạy thử nó để xác nhận là lỗi thật. Hàm còn dựa vào hàm được gọi chưa chứng minh được báo riêng là "còn giả định" (`conditional`) và lệnh exit 1.
 
 ### Sửa
+- **An toàn bộ nhớ (Linux, macOS):** tên file, tham số dòng lệnh, biến môi trường không phải UTF-8 từng vào thẳng `str`, nên duyệt ký tự của chuỗi kết thúc bằng một ký tự dở có thể đọc quá biên một byte. Nay byte hỏng thành `\u{FFFD}`, như dữ liệu đọc từ tiến trình con và socket. Bản 0.1.1 có lỗi này.
+- Trên Linux và macOS, `SIGTERM` gửi tới chương trình đang nghe Ctrl+C (`os.interrupt()`, hoặc lần hai sau `os.stop_signal()`) kết thúc luôn các tiến trình con đang chạy; ống nối với tiến trình con trên Linux không còn lọt sang tiến trình con khác tạo cùng lúc.
 - **`async` không còn bị bỏ đói:** khi thread nền hay chương trình con báo về liên tục, hoặc một task lặp `task.sleep_ms(0)`, các `sleep_ms`, thời hạn và socket khác từng đứng yên cho tới khi hết dồn dập. Bản 0.1.1 có lỗi này.
 - **Mỗi lệnh `dg` trên Windows chậm khoảng 6 giây** từ ngày thứ hai sau khi cài: việc dọn cache mỗi ngày một lần lại chạy ở mọi lệnh. Bản 0.1.1 có lỗi này.
 - `std.regex`: `[[:alpha:]]` và `[a&&b]` trước đây bị hiểu sai mà không báo; nay cái đầu được hỗ trợ, cái sau là lỗi biên dịch mẫu.

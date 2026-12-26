@@ -103,7 +103,7 @@ static int dgd_make_cert(dgd_conn* c) {
     int rc = mbedtls_pk_setup(&c->key, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
     if (rc == 0) rc = mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(c->key), mbedtls_psa_get_random, MBEDTLS_PSA_RANDOM_STATE);
     if (rc == 0) rc = mbedtls_psa_get_random(MBEDTLS_PSA_RANDOM_STATE, serial, sizeof serial);
-    serial[0] = (unsigned char)((serial[0] & 0x7f) | 0x40);
+    if (rc == 0) serial[0] = (unsigned char)((serial[0] & 0x7f) | 0x40);
     mbedtls_x509write_crt_set_version(&w, MBEDTLS_X509_CRT_VERSION_3);
     mbedtls_x509write_crt_set_md_alg(&w, MBEDTLS_MD_SHA256);
     mbedtls_x509write_crt_set_subject_key(&w, &c->key);

@@ -1278,6 +1278,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (và `localhost`). Cuối `main` (cả khi panic) `net_shutdown()` đóng mọi socket còn mở để Node thoát.
 - Tests: `tests/run/a56_net_{echo,errors,concurrent}`, `tests/panic/a56_net_conn_panic`, `tests/fail/a56_net_*`,
   `tests/run/a56_net_refused` (cổng loopback đóng -> `ConnectionRefused`), `crates/dg/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp; và đo chi phí: 3000 vòng echo với 10 vs 2000 socket rảnh phải xấp xỉ nhau, ~150 ms mỗi bên trên Windows).
+- **Chữ từ hệ điều hành** (26/12/2026): `str` luôn là UTF-8 hợp lệ vì bộ giải mã đọc tiếp theo byte đầu. Mọi chuỗi C đi vào `str` qua `dg_str_copy_n`, hàm này thay byte hỏng bằng U+FFFD.
 - **Công bằng giữa các nguồn việc** (26/12/2026): mỗi vòng lặp nhận tín hiệu từ thread đúng một lần, chạy hết hàng đợi, rồi luôn hỏi socket và bắn các bộ hẹn giờ đã tới hạn từ trước vòng đó. Còn tín hiệu chờ thì không ngủ,
   nhưng không bỏ qua hai bước sau. `sleep_ms(0)` tới hạn theo giờ thật, sau mọi bộ hẹn giờ đã quá hạn. Tín hiệu đánh thức được gộp: khi một cái còn nằm trong hàng đợi của hệ điều hành thì không gửi thêm. Test: `tests/run/c12_busy_loop_timers.dg`.
 - **Thời hạn từng thao tác** (24/12/2026): `connect_timeout`, `accept_timeout`, `read_timeout`, `write_timeout` (và bản `_bytes`, `tls_*`)
