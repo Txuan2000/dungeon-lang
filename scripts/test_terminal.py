@@ -34,14 +34,18 @@ class Console:
         import pty
         import termios
 
-        self.pid, self.reader = pty.fork()
-        if self.pid == 0:
-            os.environ["TERM"] = "xterm-256color"
-            os.execv(command[0], command)
+        self.reader, self.keep = pty.openpty()
         self.writer = self.reader
         self.resize(80, 25)
-        self.keep = os.open(os.ptsname(self.reader), os.O_RDWR | os.O_NOCTTY)
         self.before = termios.tcgetattr(self.keep)
+        self.pid = os.fork()
+        if self.pid == 0:
+            try:
+                os.login_tty(self.keep)
+                os.environ["TERM"] = "xterm-256color"
+                os.execv(command[0], command)
+            finally:
+                os._exit(127)
 
     def start_windows(self, command):
         import ctypes as c

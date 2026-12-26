@@ -37,3 +37,10 @@ if grep -rnF '"-ex"' crates/dg/tests; then
     exit 1
 fi
 echo "gdb commands go through a file"
+
+newer='os\.(ptsname|grantpt|unlockpt|posix_openpt|process_cpu_count|timerfd_create)|glob\.translate|copy\.replace|Path\.from_uri|PythonFinalizationError|warnings\.deprecated'
+if grep -rnE --include='*.py' "$newer" scripts tests; then
+    echo "FAIL Linux on GitHub runs Python 3.12, which does not have these"
+    exit 1
+fi
+echo "scripts use only what Python 3.12 has"
