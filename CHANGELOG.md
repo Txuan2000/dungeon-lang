@@ -9,10 +9,18 @@
   Phần giao thức nằm ở `std.turn`, không đụng tới socket.
 - `std.regex`: `\p{..}` và `\P{..}` với mọi loại và hệ chữ của Unicode 17 (`\p{L}`, `\p{Lu}`, `\p{Han}`), `\A`, `\z`, và cờ ở giữa mẫu (`(?i)`, `(?i:..)`, `(?-i)`). `std.grep` nhận cùng cú pháp; `\A` và `\z` ở đó là đầu và cuối dòng.
 - `std.unicode`: các khoảng mã của một loại hoặc hệ chữ Unicode.
+- `std.html`: dựng HTML từ dữ liệu lạ mà không bị chèn mã. `text`, `attr`, `tag` và `json_data` thoát đúng cho từng chỗ, thuộc tính URL chỉ nhận `http`, `https`, `mailto`, `tel` và đường dẫn tương đối; `raw` là lối duy nhất không thoát.
+- `dg check --json`: lỗi, cảnh báo, vị trí và cách sửa dạng JSON. `dg symbols <file> --json`: các hàm, kiểu và field theo dạng `DocumentSymbol` của LSP.
+- `dg verify --json` có `schema`, `not_checked`, `recursive` và mã lý do `unsupported_code`.
 - Trên Windows, `std.fs`, `std.sqlite` và chương trình của `std.process` dùng được đường dẫn dài hơn 260 ký tự mà không cần chỉnh Windows. Riêng thư mục làm việc của chương trình con vẫn không quá 258 ký tự: Windows không cho, nay báo lỗi rõ.
 
 ### Sửa
 - `std.webrtc`: kết nối do Dungeon gọi (`offer`) hỏng khi trình duyệt bắt tay trước lúc `accept` nhận được answer. Bản 0.1.2 có lỗi này.
+- Một task đọc dữ liệu luôn có sẵn (socket nhanh, tiến trình con, bàn phím) không còn làm các task khác và `sleep_ms` đứng yên. Đo được trước đây: trễ tới 455 ms, nay khoảng 10 ms.
+- `dg verify` không còn báo `"verified": true` và exit 0 cho file không có gì để chứng minh (nay exit 1), và chạy được với module không có `main`.
+- `read(max)` với `max` nhỏ hơn 4 không còn làm hỏng ký tự nhiều byte.
+- JavaScript in vài số thực (như `1e15 + 0.3`) lệch chữ số cuối so với bản native.
+- Tải gói dừng ở 1 GiB và giải nén dừng ở 4 GiB, thay vì ghi tới khi đầy ổ đĩa.
 
 ## [0.1.2] — 2026-12-26
 

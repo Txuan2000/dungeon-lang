@@ -1,0 +1,5 @@
+@test
+fn hidden_clamp():
+    assert_eq(clamp(5, 1, 3), 3)
+    assert_eq(clamp(-5, 1, 3), 1)
+    assert_eq(clamp(2, 1, 3), 2)

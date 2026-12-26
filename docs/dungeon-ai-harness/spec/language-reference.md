@@ -256,10 +256,11 @@ fn largest(xs: list[int]) -> int:
 - Với `for i in range(..)`, `invariant` dùng được `i`; khi hết vòng `i` bằng cận trên. Với `for x in xs`, không dùng được `x`.
 - Hợp đồng luôn được kiểm lúc chạy. Tránh `slice`/`all` trong `invariant` của vòng lặp cần nhanh.
 
-`dg verify file.dg --json` chứng minh cho mọi đầu vào. Exit 0 và `"verified": true` chỉ khi mọi hàm có `status` là `proven`. `status` của hàm:
+`dg verify file.dg --json` chứng minh cho mọi đầu vào. Exit 0 và `"verified": true` chỉ khi có hàm để kiểm và mọi hàm có `status` là `proven`. `not_checked` liệt kê điều không bao giờ được kiểm
+(tính kết thúc, hết ngăn xếp, hết bộ nhớ); hàm có `recursive: true` cần tự xem lại điểm dừng. `status` của hàm:
 - `proven`: mọi nghĩa vụ đã chứng minh, không cần giả định nào.
 - `conditional`: nghĩa vụ của chính hàm đã chứng minh, nhưng còn *giả định* các hàm trong `assumes_no_panic_in` không panic. Không được coi là đã chứng minh. Thêm hợp đồng hoặc `@no_panic` cho hàm được gọi rồi chứng minh nó.
-- `unproven`: còn nghĩa vụ chưa chứng minh. `unsupported`: `dg verify` chưa mô tả được hàm này.
+- `unproven`: còn nghĩa vụ chưa chứng minh. `unsupported`: `dg verify` chưa mô tả được hàm này, lý do ở `unsupported_code`.
 
 Với hàm `unproven`, đọc các nghĩa vụ có `status` khác `proven`:
 - `refuted`: `counterexample` làm chương trình panic thật (`panic`). Sửa code, hoặc thêm `requires` nếu đầu vào đó không hợp lệ.

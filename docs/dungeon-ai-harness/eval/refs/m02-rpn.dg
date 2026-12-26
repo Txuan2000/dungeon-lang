@@ -1,0 +1,27 @@
+fn apply(op: str, a: int, b: int) -> Result[int, str]:
+    if op == "+":
+        return Ok(a + b)
+    if op == "-":
+        return Ok(a - b)
+    if op == "*":
+        return Ok(a * b)
+    if b == 0:
+        return Err("chia cho 0")
+    return Ok(a / b)
+
+fn rpn(text: str) -> Result[int, str]:
+    var stack: list[int] = []
+    for word in text.split(" "):
+        if ["+", "-", "*", "/"].contains(word):
+            if stack.len() < 2:
+                return Err("thiếu số")
+            let b = stack.pop().unwrap_or(0)
+            let a = stack.pop().unwrap_or(0)
+            stack.push(apply(word, a, b)?)
+        else:
+            match word.parse_int():
+                Some(n) => stack.push(n)
+                None => return Err("không phải số")
+    if stack.len() != 1:
+        return Err("thừa số")
+    return Ok(stack[0])

@@ -1,0 +1,8 @@
+import std.time
+
+@test
+async fn hidden_slow_squares():
+    let start = time.now_ms()
+    let got = await slow_squares([3, 1, 2])
+    assert_eq(got, [9, 1, 4])
+    assert(time.now_ms() - start < 280)

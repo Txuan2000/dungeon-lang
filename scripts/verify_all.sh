@@ -76,6 +76,7 @@ add parser       host  1 'cargo test -q -p dg-parse'
 add linker       host  1 'cargo test -q -p dg-link --lib --test harden'
 add std-docs     host  1 'cargo test -q -p dg --bin dg -- doc:: rust_dep::'
 add samples      host  1 'cargo test -q -p dg --test milestones -- passes_its_own_tests'
+add ai-harness   host  1 'python3 docs/dungeon-ai-harness/eval/run_eval.py --self-test --dg "$DG_BIN"'
 add mac-link     host  1 'cargo test -q -p dg-opt --test corpus for_macos'
 add audit        host  1 'cargo audit'
 runtime_changed() { ! git diff --quiet origin/main -- crates/dg-cgen/runtime tests/proofs scripts/check_proofs.sh 2>/dev/null; }

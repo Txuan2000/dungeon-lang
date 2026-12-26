@@ -1,0 +1,7 @@
+fn parse_port(s: str) -> Result[int, str]:
+    match s.parse_int():
+        None => return Err("không phải số")
+        Some(n) =>
+            if n < 1 or n > 65535:
+                return Err("cổng phải nằm trong 1..65535")
+            return Ok(n)

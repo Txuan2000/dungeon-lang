@@ -1,0 +1,17 @@
+struct Inventory:
+    items: dict[str, int]
+
+impl Inventory:
+    fn count(self, name: str) -> int:
+        return self.items.get(name).unwrap_or(0)
+
+    fn add(inout self, name: str, n: int):
+        let now = self.count(name) + n
+        self.items[name] = now
+
+    fn take(inout self, name: str, n: int) -> Result[int, str]:
+        let left = self.count(name) - n
+        if left < 0:
+            return Err("không đủ")
+        self.items[name] = left
+        return Ok(left)
