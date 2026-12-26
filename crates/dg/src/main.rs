@@ -453,7 +453,11 @@ fn front(
                     eprint!("{}", w.render(&sm));
                 }
             }
-            if let Err(errs) = dg_ir::validate::validate(&out.program) {
+            let valid = match runs {
+                true => dg_ir::validate::validate(&out.program),
+                false => dg_ir::validate::validate_without_entry(&out.program),
+            };
+            if let Err(errs) = valid {
                 return Err(Some(format!(
                     "lỗi nội bộ của dg: IR không hợp lệ (đây là bug của compiler, không phải lỗi trong code của bạn):\n  {}",
                     errs.join("\n  ")
