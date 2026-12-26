@@ -2,6 +2,7 @@
 """std.term on a real terminal (ConPTY on Windows, a pty elsewhere): python scripts/test_terminal.py DG [js]"""
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -38,14 +39,38 @@ class Console:
         self.writer = self.reader
         self.resize(80, 25)
         self.before = termios.tcgetattr(self.keep)
-        self.pid = os.fork()
-        if self.pid == 0:
+        self.news, tell = os.pipe()
+        finished, self.finish = os.pipe()
+        if os.fork() == 0:
             try:
-                os.login_tty(self.keep)
-                os.environ["TERM"] = "xterm-256color"
-                os.execv(command[0], command)
+                os.close(self.finish)
+                self.lead_session(command, tell, finished)
             finally:
                 os._exit(127)
+        os.close(tell)
+        os.close(finished)
+        self.pid = int(self.next_news(20))
+
+    def lead_session(self, command, tell, finished):
+        os.login_tty(self.keep)
+        os.environ["TERM"] = "xterm-256color"
+        pid = os.fork()
+        if pid == 0:
+            os.execv(command[0], command)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        os.write(tell, b"%d\n" % pid)
+        os.write(tell, b"%d\n" % os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+        os.read(finished, 1)
+
+    def next_news(self, seconds):
+        line = b""
+        while not line.endswith(b"\n"):
+            if not select.select([self.news], [], [], seconds)[0]:
+                return None
+            part = os.read(self.news, 1)
+            assert part, "tiến trình giữ phiên đã chết"
+            line += part
+        return line
 
     def start_windows(self, command):
         import ctypes as c
@@ -124,16 +149,12 @@ class Console:
             self.k.GetExitCodeProcess(self.process, self.c.byref(got))
             time.sleep(0.2)
             return got.value
-        end = time.time() + seconds
-        while time.time() < end:
-            pid, status = os.waitpid(self.pid, os.WNOHANG)
-            if pid:
-                time.sleep(0.1)
-                return os.waitstatus_to_exitcode(status)
-            time.sleep(0.01)
-        os.kill(self.pid, signal.SIGKILL)
-        os.waitpid(self.pid, 0)
-        raise AssertionError("chương trình không kết thúc")
+        got = self.next_news(seconds)
+        if got is None:
+            os.kill(self.pid, signal.SIGKILL)
+            raise AssertionError("chương trình không kết thúc")
+        time.sleep(0.1)
+        return int(got)
 
     def restored(self):
         assert self.out.rfind(b"\x1b[?2004l") > self.out.rfind(b"\x1b[?2004h"), "chưa tắt chế độ dán"
