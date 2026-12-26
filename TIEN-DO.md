@@ -3,7 +3,9 @@
 Cập nhật 26/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Đo lần cuối (23/12/2026, nhánh `feat/cfn-function-pointers`, `make verify` 15/15 stage PASS): Windows `cargo test --workspace --no-fail-fast` 503/503, `tests/run_all.sh` 571/571, clippy `-D warnings` và `fmt --check` sạch, `cargo audit` sạch (một ngoại lệ có lý do trong `.cargo/audit.toml`). Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 497/497, `run_all.sh` 457/457; ASan+UBSan+LSan 129/129, TSan 22/22 sạch; QEMU linux-arm64 và linux-riscv64 129/129 mỗi đích. `scripts/check_sanitize.sh` (UBSan trên Windows) không nằm trong `make verify`, lần chạy gần nhất 14/12: 177/177.
+Kiểm nhanh gần nhất (26/12/2026, nhánh `feat/contracts`, Windows, `make verify` 14/14 stage PASS): `tests/run_all.sh` 1083/1083. Linux, macOS và `cargo test` do CI kiểm ở mỗi PR.
+
+Lần đo đầy đủ tại máy gần nhất (23/12/2026, nhánh `feat/cfn-function-pointers`, `make verify` 15/15 stage PASS): Windows `cargo test --workspace --no-fail-fast` 503/503, `tests/run_all.sh` 571/571, clippy `-D warnings` và `fmt --check` sạch, `cargo audit` sạch (một ngoại lệ có lý do trong `.cargo/audit.toml`). Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 497/497, `run_all.sh` 457/457; ASan+UBSan+LSan 129/129, TSan 22/22 sạch; QEMU linux-arm64 và linux-riscv64 129/129 mỗi đích. `scripts/check_sanitize.sh` (UBSan trên Windows) không nằm trong `make verify`, lần chạy gần nhất 14/12: 177/177.
 `examples/raylib_game`: build và chạy thật trên windows-x64 và linux-x64-gnu, kiểm bằng test tự động (`crates/dg/tests/milestones.rs`, bỏ qua khi thiếu zig, cache raylib hoặc header X11). Việc chạy (120 khung hình thoát mã 0 và kịch bản phím `DG_DEMO_KEYS`) chỉ kiểm khi bật `DG_TEST_GUI=1` (mở cửa sổ; đạt 16/12/2026 trên Windows và WSL2). Người chơi vẫn nên thử bằng tay cảm giác chơi.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
