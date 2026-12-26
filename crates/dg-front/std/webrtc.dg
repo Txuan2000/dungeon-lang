@@ -49,7 +49,8 @@ struct Turn:
 ## Tùy chọn. `stun` là các máy chủ STUN `"tên:cổng"` để tìm địa chỉ của mình ở phía ngoài NAT; để rỗng thì chỉ kết nối được trong cùng mạng.
 struct Options:
     stun: list[str]
-    ## Các máy chủ TURN; chỉ được dùng khi không có đường thẳng.
+    ## Các máy chủ TURN; chỉ được dùng khi không có đường thẳng. Trình duyệt giấu địa chỉ của nó sau tên `.local`, nên trang web cũng phải khai `iceServers`
+    ## (STUN hoặc TURN) thì máy chủ mới biết chuyển tiếp cho ai.
     turn: list[Turn]
     ## Chỉ đi qua TURN, kể cả khi nối thẳng được; bên kia không thấy địa chỉ của mình. Không xin được chỗ chuyển tiếp thì `offer`/`answer` trả `Err`.
     relay_only: bool

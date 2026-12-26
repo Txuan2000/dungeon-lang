@@ -143,18 +143,18 @@ def packed(ranges):
     return out
 
 
-def cases_of(rows, indent="        "):
-    return "".join(f'{indent}"{k}" => return "{v}"\n' for k, v in sorted(rows.items()))
+def cases_of(rows, indent="            "):
+    return "".join(f'{indent}"{k} {v}",\n' for k, v in sorted(rows.items()))
 
 
 module = root / "crates/dg-front/std/unicode.dg"
 text, n = re.subn(
     r"(?<=^# scripts/gen_unicode.py\n).*",
-    lambda _: "## @internal\nfn short_name(name: str) -> str:\n    match name:\n"
+    lambda _: "## @internal\nfn short_name(name: str) -> str:\n    let found = entry(\n        [\n"
     + cases_of(LONG)
-    + "        _ => return name\n\n## @internal\nfn table(name: str) -> str:\n    match name:\n"
+    + "        ],\n        name,\n    )\n    return name if found == \"\" else found\n\n## @internal\nfn table(name: str) -> str:\n    return entry(\n        [\n"
     + cases_of({k: packed(v) for k, v in (categories() | scripts()).items()})
-    + '        _ => return ""\n',
+    + '        ],\n        name,\n    )\n',
     module.read_text("utf-8"),
     flags=re.S | re.M,
 )

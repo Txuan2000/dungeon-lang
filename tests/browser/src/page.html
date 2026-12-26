@@ -75,9 +75,10 @@ const pageAnswers = async (name, pc) => {
 const main = async () => {
     const lines = [navigator.userAgent]
     let good = true
+    const iceServers = await (await fetch("/ice")).json()
     for (const name of await (await fetch("/cases")).json()) {
         for (const [who, run] of [["trang gọi", pageOffers], ["Dungeon gọi", pageAnswers]]) {
-            const pc = new RTCPeerConnection()
+            const pc = new RTCPeerConnection(name === "direct" ? {} : { iceServers })
             try {
                 await run(name, pc)
                 const kind = await kinds(pc)

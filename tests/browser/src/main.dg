@@ -32,6 +32,12 @@ fn tuned(name: str) -> webrtc.Options:
         opt.turn = [webrtc.Turn(url=url, username="ann", password="open-sesame", ca_pem=fs.read_text(setting("TURN_CA")).unwrap_or(""))]
     return opt
 
+fn ice_servers() -> json.Value:
+    let host = setting("TURN_HOST")
+    if host == "":
+        return json.Value.Arr([])
+    return json.Value.Arr([json.Value.Obj({"urls": json.Value.Str("turn:" + host), "username": json.Value.Str("ann"), "credential": json.Value.Str("open-sesame")})])
+
 async fn echo(p: webrtc.Peer, label: str):
     while true:
         match await p.next():
@@ -103,6 +109,7 @@ async fn host(addr: str, command: list[str]):
     var app = http.app()
     app.get("/", fn(r): http.html(200, fs.read_text("src/page.html").unwrap_or("thiếu src/page.html")))
     app.get("/cases", fn(r): http.json(200, json.Value.Arr(cases().map(fn(c): json.Value.Str(c)))))
+    app.get("/ice", fn(r): http.json(200, ice_servers()))
     app.on_async("POST", "/answer/:case", answer)
     app.on_async("POST", "/offer/:case", fn(r): offer(desk, r))
     app.on_async("POST", "/accept/:id", fn(r): accept(same, r))

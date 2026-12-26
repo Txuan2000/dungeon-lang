@@ -109,252 +109,267 @@ fn unpack(packed: str, out: inout list[(int, int)]):
             value = 0
             shift = 0
 
+## @internal
+fn entry(rows: list[str], name: str) -> str:
+    for row in rows:
+        match row.strip_prefix(name + " "):
+            Some(value) => return value
+            None => pass
+    return ""
+
 # scripts/gen_unicode.py
 ## @internal
 fn short_name(name: str) -> str:
-    match name:
-        "casedletter" => return "lc"
-        "closepunctuation" => return "pe"
-        "connectorpunctuation" => return "pc"
-        "control" => return "cc"
-        "currencysymbol" => return "sc"
-        "dashpunctuation" => return "pd"
-        "decimalnumber" => return "nd"
-        "enclosingmark" => return "me"
-        "finalpunctuation" => return "pf"
-        "format" => return "cf"
-        "initialpunctuation" => return "pi"
-        "letter" => return "l"
-        "letternumber" => return "nl"
-        "lineseparator" => return "zl"
-        "lowercaseletter" => return "ll"
-        "mark" => return "m"
-        "mathsymbol" => return "sm"
-        "modifierletter" => return "lm"
-        "modifiersymbol" => return "sk"
-        "nonspacingmark" => return "mn"
-        "number" => return "n"
-        "openpunctuation" => return "ps"
-        "other" => return "c"
-        "otherletter" => return "lo"
-        "othernumber" => return "no"
-        "otherpunctuation" => return "po"
-        "othersymbol" => return "so"
-        "paragraphseparator" => return "zp"
-        "privateuse" => return "co"
-        "punctuation" => return "p"
-        "separator" => return "z"
-        "spaceseparator" => return "zs"
-        "spacingmark" => return "mc"
-        "symbol" => return "s"
-        "titlecaseletter" => return "lt"
-        "unassigned" => return "cn"
-        "uppercaseletter" => return "lu"
-        _ => return name
+    let found = entry(
+        [
+            "casedletter lc",
+            "closepunctuation pe",
+            "connectorpunctuation pc",
+            "control cc",
+            "currencysymbol sc",
+            "dashpunctuation pd",
+            "decimalnumber nd",
+            "enclosingmark me",
+            "finalpunctuation pf",
+            "format cf",
+            "initialpunctuation pi",
+            "letter l",
+            "letternumber nl",
+            "lineseparator zl",
+            "lowercaseletter ll",
+            "mark m",
+            "mathsymbol sm",
+            "modifierletter lm",
+            "modifiersymbol sk",
+            "nonspacingmark mn",
+            "number n",
+            "openpunctuation ps",
+            "other c",
+            "otherletter lo",
+            "othernumber no",
+            "otherpunctuation po",
+            "othersymbol so",
+            "paragraphseparator zp",
+            "privateuse co",
+            "punctuation p",
+            "separator z",
+            "spaceseparator zs",
+            "spacingmark mc",
+            "symbol s",
+            "titlecaseletter lt",
+            "unassigned cn",
+            "uppercaseletter lu",
+        ],
+        name,
+    )
+    return name if found == "" else found
 
 ## @internal
 fn table(name: str) -> str:
-    match name:
-        "adlam" => return "go6DrCEJEB"
-        "ahom" => return "g4lCaCOEW"
-        "anatolianhieroglyphs" => return "ggxCmS"
-        "arabic" => return "gwBEBFBNBCBfBJLZBrDBhBwCvBwHhBFqCBcwy8BtPCvEgBPwDEBmEj7DejCFIIhBFg43BDBaBBBACABJBDBABAGAEABABABCBBBACABABABABABBBACDBGBDBDBABJBQFCBEBQ0BB"
-        "armenian" => return "xpBlBCxBCCjs9BE"
-        "avestan" => return "g4iC1BDG"
-        "balinese" => return "g4GsCBxB"
-        "bamum" => return "g1pB3CoowB4R"
-        "bassavah" => return "w26CdCF"
-        "batak" => return "g+GzBID"
-        "bengali" => return "gsCDBHCBCVBGBADDCICBCDIAEBBECY"
-        "beriaerfe" => return "g17CYCY"
-        "bhaiksuki" => return "ggnCIBsBBNKc"
-        "bopomofo" => return "qXB5wLqBwDf"
-        "brahmi" => return "ggkCtCEjBJA"
-        "braille" => return "ggK/H"
-        "buginese" => return "gwGbCB"
-        "buhid" => return "g6FT"
-        "canadianaboriginal" => return "ggF/TwRlC6tgCP"
-        "carian" => return "g1gCwB"
-        "caucasianalbanian" => return "wphCzBLA"
-        "cc" => return "Af/CgB"
-        "cf" => return "tFAyqBFWAgGAxBAgMBwCAr5DA8/BEaExBEBJv03BA5HChmEAPAi7IPgjiBDvmFHm0rYAe/C"
-        "chakma" => return "gokC0BBR"
-        "cham" => return "gwqB2BJNCJCD"
-        "cherokee" => return "g9E1CCFy7lBvC"
-        "chorasmian" => return "w9jCb"
-        "co" => return "gg4B/nGg4hc9//BC9//B"
-        "common" => return "AgCaFauBBOBEXAfAhOmBFECT0DAJAGABA9TAGAOADAgBA8EAkQAhEB5mBA1MDiJAvvBCnCBrGBBAtmBANAHDBFBCCAlYLC2CBKDKBORhB+BlBBCCFBaBQpBCE5UWKV/cgIzTCpEgQ9CyMUBABYPHED7CBDA6CBzEPgBlBJAwB/BfwCvBA4CnFguG/BgoWhBmDClFJ0HAgFArMAOByuUBwGJWiBBSBDzEABfaFaKKAtBBgCGBGKEiICEsBDIwCMzBsBkHaktuBD86D8HDzNGWPQ/CzD8B1HKmBC9BDQIBHdE8B1GTMTM2CJYnE0CBmCBBCACBCDBLBABGBgCBDCHBGBbBDBEBADGBzKCjJCxBxjFjCsC8BiWrBEjDMOCOBOBkBKtF4BZBBNrBEIHBOF6E4eDQDMD5GGLEAPLE3BIJGnBIdCLEBOInB3KINCMDKD4BBAEPCLEJHyEBmDmghYAe/C"
-        "coptic" => return "ifNwkKzDFG"
-        "cuneiform" => return "ggoC5cmDuDBELjG"
-        "cypriot" => return "ggiCFCABrBBBDACA"
-        "cyprominoan" => return "w8rCiD"
-        "cyrillic" => return "ggBkECoFw6FKgFAsCAnjEfgie/Cu8VBgw4B9BhBA"
-        "deseret" => return "gghCvC"
-        "devanagari" => return "goCwCEOCZg7nBfgwcJ"
-        "divesakuru" => return "gomCGCACHBBBdBBCLJJ"
-        "dogra" => return "ggmC7B"
-        "duployan" => return "ggvDqDFMDIHJCD"
-        "egyptianhieroglyphs" => return "ggsC1iBK68D"
-        "elbasan" => return "gohCnB"
-        "elymaic" => return "g/jCW"
-        "ethiopic" => return "gwEoCBDCGBABDCoBBDCgBBDCGBABDCOB4BBDCiCCfDZmvGWJGBGBGBGBGBGBGBGipfFCFCFJGBGxlvCGBDBBBO"
-        "garay" => return "gqjClBDcIB"
-        "georgian" => return "glElBBAFACqBBDw8CqBCCgiElBBAFA"
-        "glagolitic" => return "ggL/Cg9sDGBQCGBBBE"
-        "gothic" => return "w5gCa"
-        "grantha" => return "g4kCDBHCBCVBGBBBECICBCCCAGAFGCGDE"
-        "greek" => return "wbDBCCDBAEABABCBABTB+BOPmpGEyBEEE0CAgKVCFClBCFCHBABABABeC0BBOBNCFBSCCBInJA+xiBA6uVuCRA/i0BlC"
-        "gujarati" => return "h0CCBIBCBVBGBBBECJBCBCCAPDCLHG"
-        "gunjalagondi" => return "grnCFBBBkBBBBFHJ"
-        "gurmukhi" => return "hwCCBFEBCVBGBBBBBBCABEEBCCDAHDBAHQ"
-        "gurungkhema" => return "go4C5B"
-        "han" => return "g0LZB4CM1GvBABAZIODke/tGgC/vUgoWtLCpDoodBMGpgkB/2pBgB9oECt0FCwpHPtTitC9QivBq6EFppI"
-        "hangul" => return "goE/HuxHBhI9CxDehCeh3dcjUj9KMWEwBk9JeDFCFCFCC"
-        "hanifirohingya" => return "gojCnBIJ"
-        "hanunoo" => return "g5FU"
-        "hatran" => return "gniCSBBFE"
-        "hebrew" => return "xsB2BIaEFop9BZBEBABBBBBJ"
-        "hiragana" => return "hiM1CGCh7/C+ISAdCtlQA"
-        "imperialaramaic" => return "giiCVBI"
-        "inherited" => return "gYvD1IBkOKaAgXD7qEtBCLkPCBMBGEAGADBmG/BsQBiGgB55DDrDBlrzBPQNveAiHA6iEAk+uBtBCWgRCRHCGeDy6rYvH"
-        "inscriptionalpahlavi" => return "g7iCSFH"
-        "inscriptionalparthian" => return "g6iCVCH"
-        "javanese" => return "gsqBtCCJEB"
-        "kaithi" => return "gkkCiCKA"
-        "kannada" => return "gkDMBCBWBJBECIBCBDHBFCBDCJBC"
-        "katakana" => return "hlM5CCCwHPwGuBB3CugzBJBsByisBDBGBBBA/ICyBAOD"
-        "kawi" => return "g4nCQBoBDc"
-        "kayahli" => return "goqBtBBA"
-        "kharoshthi" => return "gwiCDBBFHBCBcCCEJHI"
-        "khitansmallscript" => return "k/7CA74G1OpBA"
-        "khmer" => return "g8F9CCJGJmPf"
-        "khojki" => return "gwkCRBuB"
-        "khudawadi" => return "w1kC6BFJ"
-        "kiratrai" => return "gq7C5B"
-        "lao" => return "h0DBBABEBXBABWCEBABGBJCD"
-        "latin" => return "hCZGZvBAPAFWBeBgOnBE7wGlBGwBFDFMBlChC/HxLANAQMtEBGAbARoB32Cfi1elDDxCUOwZqBBIBD28TG6gBZGZlhCFBpBBIl61BeGF"
-        "lepcha" => return "ggH3BDODC"
-        "limbu" => return "goGeBLELEADL"
-        "lineara" => return "gwhC2JJVKH"
-        "linearb" => return "gggCLBZBSBBBOCNiB6D"
-        "lisu" => return "wmpBvBw1eA"
-        "ll" => return "hDZ6BApBXBHBABABABABABABABABABABABABABABABABABABABABABABABABABABABBBABABABABABABABBBABABABABABABABABABABABABABABABABABABABABABABACABABCCABACADBEACADCCACABABACABBBACADABACBCCGACACABABABABABABABABBBABABABABABABABABBCABADABABABABABABABABABABABABABABABABABABABABABABABABABABABABABGCACBBAEABABABABkCCZhGABADADCSAbiBBBDCBABABABABABABABABABABABEBACACBzBvBBABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABACABABABABABABBBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAwBoBn6CqBCC4XFikCIBA1DrB/BMBhBmDABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABIBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABIIFKHIHIFKHIHINCHIHIHIEBBGADCBBIDCBIHKCBByIADBDAbAEAEACBIDEA1BAr1CvBBADBBABABAEABBBFFABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABBHABAEAMlBBAFAzoeABABABABABABABABABABABABABABABABABABABABABABATABABABABABABABABABABABABABAnEABABABABABABCBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABHBABACABABABABAEABACABCBABABABABABABABABABAFAFABABABABABABABAEABACABABABABABABABAaADA1ZqBFIHvCg6TGMEphBZtmBnBoEjB7EKBOBGBBj4ByB9DV65CfgsVf7BYmqZZaGBRaZaDBABGBKaZaZaZaZaZaZaZaZabcYBFaYBFaYBFaYBFaYBFBA05BJBTGF3vChB"
-        "lm" => return "wVRELOEHABAlEAFA+OAmHAkFBtIBEAfAJADAgFAnFA0mBA/DA1RA62BArDAjTAwOFuF+BNAiBkBxVANAQM/+CBxHA/FA1OArBEFAhDB9CC24bAinBFuIAyDAcB5DIwCAXAoDDDB1OAWApEAsDAVBnDDJAmgVAtBBg/BFBpBBIzsBAgBA1KAz4DAmrTD8PCoBBmRMgCBBAOB8/PDBGBBxhM9BpGGtdAzQArSA"
-        "lo" => return "qFAPAgIAEDwGB6ZaEDtBfBJjBBBiDBAYBKCCAQABdd4CLAYgBVVqBYHKFXBGQoB7B1BDASAHJQOEHCBCVBGBADDDAQANBBCOBKAIFEBCVBGBBBBBBfDBATCQIBCBVBGBBBEDASAPBXALHCBCVBGBBBEDAeBBCPARABFDCBDDBBABBDBDCDLWA0BHBCBWBPDAaCBBCBeAEHBCBWBJBEDAeCBBPBRIBCBoBCAQAFCICYFFRDXBIBACG6BvBBBMF7BBBABEBXBABJBBJACEXDgBA/BHBjBbEzDqBUAQFEDDADBHCEMMAxDoKBDCGBABDCoBBDCgBBDCGBABDCOB4BBDCiClBPxDrTCQBZFqCGHHRNSOROMBCPzBoBAjCiBB0BHEChBBAFlCKexBdCELrBEZ2BWJ0BwFuBRH2BdNBKrBajBpBCKdxDDBFBBDA6hBD3/C3BYWJGBGBGBGBGBGBGBGnRA1BAE1CIAB5CEAFqBB9CRfwBPgQ/tGgC0wUB2jBjCnBIrIEPKBiCAxBlCpFAnDADGBCBDBWdzBOxB+BFDABBLbKWZcHuBtBECIKEBoBXCBHUPBFDADxBBADBCECABAYBDKHAOFCFCFJGBGxEiBdj9KMWEwBkoItLCpDjCABJBMBEBABBBBBrDhBqLS/BC1BoBL0DEBmEpDJBsBCeDFCFCFCCjBLBZBSBBBOCNiB6DlMcDwBvBfNTBHGlBKdCjBEHgEtCiDnBIzB8CzBM2JJVKH4EFCABrBBBDACWKWJehCSBBKVKZGZmB3BGBgCAPDBCBcqBcDcjBHBbb1BKVKSNRuDoC3FjBmBDBAwJpBGBQCBB4BcKAIVqBRuBUbWM0B5BBCANsBgBYajBdACAIiBDAMvBODVABAjBRBYTB/BGBABDBOBJHuBmBHCBCVBGBBBEDASAMEeJBACABlBBAZABAsB0BSDUCevBUBBA4FuBpBDkBvBUA7BqBNAnCalBG5FrBzGHCACHBBBXPABA+CHCmBQABAcAKnBHAVALtBTASoCnGgBfIBkBRAxBdwDGBBBlBVAZFBBBfOAXoBBBkISPABMBhB8DAvC5cmHjGsyCgDPvhBRFZ68DFmS51Gdi3B4RHeRuCRdSvBzBUFSzNnB1MqCFAvF1mHpBfhDyDtwIiJPAdCCAODIrMkoCqDFMDIHJwzIA1PsBhBAhKdSrBkPalHdCAvGeBCBBBGCEJAhHGBDBBBOBkG7pBDBaBBBACABJBDBABAGAEABABABCBBBACABABABABABBBACDBGBDBDBABJBQFCBEBQkqE/2pBgB9oECt0FCwpHPtTitC9QivBq6EFppI"
-        "lt" => return "lOACACAmBA1sHHIHIHMAPAvBA"
-        "lu" => return "hCZlDWBGhBABABABABABABABABABABABABABABABABABABABABABABABABABABABACABABABABABABABACABABABABABABABABABABABABABABABABABABABABABABABBBABADBBABBBCCDBBBCDBBBBABABBBACABBBCBABBDAHACACACABABABABABABABACABABABABABABABABACACABCBABABABABABABABABABABABABABABABABABABABABABABABABABABABABAHBBBCABDBABABABAhJABADAIAGABCBABBBQBIjBACCDABABABABABABABABABABABAFACABBCyBwBABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABABBBABABABABABACABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAClBp6ClBBAFAyW1CzkCAGqBCCgKABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAJHIFKHIHIFLABABABAIHoCDMDMDMELDmIAEADCCCCADEGABABABDCDKBFA9BA8zCvBwBABCCABABABDBACAICBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAIABAEAtqeABABABABABABABABABABABABABABABABABABABABABABATABABABABABABABABABABABABABAnEABABABABABABADABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAKABABBBABABABAEABACABADABABABABABABABABABABEBEBABABABABABABABDBABBBABABABABABABABAYAr5VZlmBnBoEjB8EKBOBGBBq3ByB9EV65CfgsVfgCYnqZZaZaZaABBCACBCDBHaZaBBDCHBGbBBDBEBADGbZaZaZaZaZaZeYhBYhBYhBYhBYhBA1pEhB"
-        "lycian" => return "g0gCc"
-        "lydian" => return "gpiCZFA"
-        "mahajani" => return "wqkCmB"
-        "makasar" => return "g3nCY"
-        "malayalam" => return "goDMBCByBBCBFEPCZ"
-        "mandaic" => return "giCbCA"
-        "manichaean" => return "g2iCmBEL"
-        "marchen" => return "wjnCfCVBN"
-        "masaramgondi" => return "gonCGBBBrBDABBBIIJ"
-        "mc" => return "joCA3BACCIDBByBB6BCGBCBKArBA6BCiCA6BCIABB1BB6BABAGBCBKAmDBBBDCBCKApBC9BD9BB6BABECBBBJBcAOB6BCFCBCKAqBBrCCGHSBqKB/BArFBEAGACBZBKCCGVBCFCAKC4zBAeAhEAHHBB6KDCCEBBFgHB6BABAJABBIFxEAwBAFABEBB9BAeAEBCA8BACCBADBwBHIBrFAVA25EBz/dBCA4CByBPuEBvBAwBBEBCCuDBCBYAtBABAtDACBFAtHBBBBBBAzgZABA/DAtBCEBzDAYB7BAwBCJBNA9CCDBBAqFCfB6BBBDCBCCJAKB0CCHACABDBBBAlDCIBDAqDCGABDCAtHCGDCAxDCIBBAtDABBGAnDABBEAlICJA3HFBBEACABAuECIDEA0CAdB+BApGADABAnGAOAqDAHACA1GEEBBA+KBMAwBBIBBAovQCkxD2BoDBzrYBGF"
-        "me" => return "okBB0xFA+wBDBCrshBC"
-        "medefaidrin" => return "gy7C6C"
-        "meeteimayek" => return "g3qBWpGtBCJ"
-        "mendekikakui" => return "gg6DkGCP"
-        "meroiticcursive" => return "gtiCXETCtB"
-        "meroitichieroglyphs" => return "gsiCf"
-        "miao" => return "g47CqCE4BHQ"
-        "mn" => return "gYvDzIEpIsBBABBBBBAoCKwBUQAlDGCFCBBDjBAea7CK6BIJAYDBIBCBErBC7BIqBXBf3BABAEHEADGKBdA6BAEDIAUBaACB5BAEBEBCCDAeBDALB5BAEEBBEAUBWFBA6BACABDIAHBLBeA9BAMAyBADA3BABCFCBDHBLBdA6BACAGAFBUBcB5BBEDIAUBdAoCAHCBA6CACGMHiDACILGpCBbABABA3BNBEBBFKBjBJAmDDBFBBCBZBECQDNACBGAPA/VCydCdBeBeBgCBBGIACKJAtBCBA1DBiBA2DCEBJAGC7GBCA6BABGBABACHGJCAwBNBeCLUDwBABEBAFAoBIMBgBDCBBC4BABBDABC6BHCB4ECBMBGEAGADBmG/BwWMEADL+/CCtEAgDfqRDrDB0udAEJgBBwCBwIADAEAZBFA3EBaRNAmBHZKuBCwBACDCBnBAjCFCBCBMAIAvBAzBABCCBFBBAqBBIAuHACAEAw5TAhXPQPteAiHA1EEm0BCBBFDoBCEAlFB9RDhCE9JBtCFmCKxBD7DA2BOpBACBKCxBDCBHA9BCkBEBH+BAMB0BIKDCA/CCCABBGACA9EADHVB5BBDAlBGDEmCFNABABAOB1CHCCBAXA0CFBAEBBBuHDGBBBbB1CHCABBqDABACFBAlDABACDBEjIIBBgIBBAEAwEDCBEAgBJoBFCDIAJFCCuBMBBmGABCBApGGBFBAyCVCGBBBB6DFDABBBGBAoCBDABA7KBLB0BEFABAXAlnFAGOomLLDCguCE7BG4gBA/BDxCA4lTBhzEtBCWgRCRHCGeD0EC79B2BExBIAOAWEBOwqBGBQCGBBBEkDAgFG3LA9BD8PD+HBzHACAHBFA6OGtDG19lYvH"
-        "modi" => return "gwlCkCLJ"
-        "mongolian" => return "ggGBCABTG4CHqB1t/BM"
-        "mro" => return "gy6CeBJEB"
-        "multani" => return "g0kCGBABDBOBK"
-        "myanmar" => return "ggE/EgqmBehDfwibT"
-        "nabataean" => return "gkiCeII"
-        "nagmundari" => return "wm5DpB"
-        "nandinagari" => return "gtmCHCtBCK"
-        "nd" => return "wBJmxBJmEJmGJ8MJ2DJ2DJ2DJ2DJ2DJ2DJ2DJ2DJ2DJgDJ2DJmCJ2IJmCJm6BJmBJsJJgEJmFJGJ2FJ2CJmEJGJmuiBJmVJmBJmGJWJ2CJ2MJ24UJmsBJmkCJGJ8YJgEJ8BJwEJ2IJ2KJ2DJ2LJmDJGTsCJmNJmDJ2UJ2CJ2HJmCJ2BJmLJ2uQJmpCJ2CJmEJ2QJ27XJ02CxBgqCJmNJ2PJ3HJ1aJ20EJ"
-        "newa" => return "gglC7CBE"
-        "newtailue" => return "gsGrBEZGKDB"
-        "nko" => return "g+B6BCC"
-        "nl" => return "u3FCvzCiBCD+zDAZIOCr1dJwyW0BsOAIAmEEqhIuDl8SC"
-        "no" => return "yFBFACC1pCF4LF4DClEG5GGRIxNJ1hBTzjBJgPA10BADFGJmGPpBA2W7BuCV2TdprBA0kBDqEJeHBOgBJnBOwrdFxmWsBhCDRB1KakBD0pBHZGnBIrCEWFgFBCPCtBgCI0BBeCrCEoDHYHpBGqKFgLe+EJqBDwDGmET7LTlqBBuNInbSzaUm8SG+YWphZTMTsDYuqFIhd6BBCBDsCsBBOieM"
-        "nushu" => return "h/7CAusQrM"
-        "nyiakengpuachuehmong" => return "go4DsBDNCJEB"
-        "ogham" => return "g0Fc"
-        "olchiki" => return "wiHvB"
-        "oldhungarian" => return "gkjCyBNyBHF"
-        "olditalic" => return "g4gCjBJC"
-        "oldnortharabian" => return "g0iCf"
-        "oldpermic" => return "w6gCqB"
-        "oldpersian" => return "g9gCjBEN"
-        "oldsogdian" => return "g4jCnB"
-        "oldsoutharabian" => return "gziCf"
-        "oldturkic" => return "ggjCoC"
-        "olduyghur" => return "w7jCZ"
-        "olonal" => return "wu5DqBEA"
-        "oriya" => return "h4CCBHCBCVBGBBBECICBCCHCEBBECR"
-        "osage" => return "wlhCjBEjB"
-        "osmanya" => return "gkhCdCJ"
-        "pahawhhmong" => return "g46ClCKJBGBUFS"
-        "palmyrene" => return "gjiCf"
-        "paucinhau" => return "g2mC4B"
-        "pc" => return "/CA/+HBTA+u3BBYCvHA"
-        "pd" => return "tBA8qBAzBAhyDAlgBApgCFhwDACAfBEAcA+NATAvDAwszBBlBAKApFAgzDA+JA"
-        "pe" => return "pBAzBAfA91DABA+6BAptCA3BAPA6TABAeA+hBABABABABABABAwCAgBABABABABA0MABABABABABABABABABABAgCABAhBAlhBABABABAsBABABABAsNABABABABADABABABACB+ozBA5GAdABABABABABABABADARABABAqFAzBAfACACA"
-        "pf" => return "7FA96HADAcAouDABAEACAPADA"
-        "phagspa" => return "giqB3B"
-        "phoenician" => return "goiCbDA"
-        "pi" => return "rFAs7HACBCAZAouDABAEACAPADA"
-        "po" => return "hBCBCCABABBKBDBbAkCAFAOBHA+VAIAyOFpBA2BACACAsBBUBBBNABCqCDmDArBNpHC2BOfAlIBKAsEA4DA5DAmMAMAvLA6CAKBoFOBAwDAqCEEBvDFrFAkTIlYA8DCnCB9ECBClBFBD5JB4GBgEGBFgFBKGcC8DD7BE+BBgCHLAiaBIHIICDCCDKBABJ6kDDBBwDAvEBECCACIBBBACBKEBJCDBABMCCsNC5BA9FAigdBtICjDAKAzDF8LD2CBoBCBAxBBvBAhDMQB8DD+DBQB5HAkxUGCAWAUBCDDCBDHCGABB1ECBCCABABBKBDBbAkBACB6MC8UAwBA+MAnXAnGAfAwIImBAwDGiCG5CDzZAkEEsBD9FGtDBBD+DDwBBvCDEANABC4CFrDAqJBBByDEKBBAoDA6HWpDCcMsCAiEC8HAoIC7EA8CHzCCBE9CJ3GA/CEqBBlUBqCMvFAwjBE87CB7zOBlEAhCEIAoRCnJDnKA8lTAnvHEz7CA+aB"
-        "ps" => return "oBAyBAfA+1DABA+6BA+rCADAmBA3BAPA6TABAeA+hBABABABABABABAwCAgBABABABABA0MABABABABABABABABABABAgCABAhBAlhBABABABAZASABABABAsNABABABABADABABABACAhpzBA3GAdABABABABABABABADARABABAqFAyBAfADACA"
-        "psalterpahlavi" => return "g8iCRHDMG"
-        "rejang" => return "wpqBjBLA"
-        "runic" => return "g1FqCDK"
-        "samaritan" => return "ggCtBCO"
-        "saurashtra" => return "gkqBlCIL"
-        "sc" => return "kBA9DDpnBA7DAyPByPBHA1HAnIAlSA7sCAkmChB27hBAjuVAsDA6EA7GBDB2/HD+4wBAwtCA"
-        "sharada" => return "gskC/CgsCH"
-        "shavian" => return "wihCvB"
-        "siddham" => return "gslC1BClB"
-        "sidetic" => return "gqiCZ"
-        "signwriting" => return "gg2DrUPEBO"
-        "sinhala" => return "hsDCBRDXBIBACGDAEFBABHGJCCs/gCT"
-        "sk" => return "+CABAnCAGAEADApQDMNFGBABQ1DAOBioBA05FABCLCNCNCNB8kEBjzdWJBnDBweAOBmiUQ7bABAiFA3g9BE"
-        "sm" => return "rBAQC9BABAtBAEAlBAfA+XAvQC7xGANAnBCNCrEAnBEGAkCEFBEACACAHAfBCABAfrIgBB6CAeYoBF1OAJA2BHvDAwKECeKPgIiEW+BEfChIwBUCF8+zBA4ZABCkFAQC9BABAjEAGDhtDBgrwBAw+BAZAfAZAfAZAfAZAfAZAs5FB+uCI"
-        "so" => return "mFACAEABAxeAqIB/DBuGAKATB3HAjQA1LAiEFBAkEAvGApBAnMCPABCCFUABABAlEHBFBBFDlGBwXJzWAyWA9EhBhLJJIjsBBBDBBKABBGFBABABAEALBOABBBA6BBJECDBBBBBGBeCBBABesIHETCGCwCBdZnBGnCWKxCtCW2FBIB1BIuDB3HsBrBgC/HgQvBVBGmBCpElHFlLBuBZB4CM1GaPEANBMAVBGBwKBEJgBlBJAQeLdIAPfKmBP/JguG/Bw0V2BhbDKBBA9RCpqUPtLPgCB2BHtBCkPADAEBNB5JI5BQCCBMDAvBsB6zBBvSAogBHmjCA1kCHEQq6SDFA2qUAj7DvHKCDzNGWPPgDzD8B1HKmBC7BFCWBHdE8BVhCDA6F2CplB/P3BDyBHBNBBo2BA86CAhEAxWrBEjDMOCOBOBkBXgF4BcNrBEIHBOF6E6HF4WDQDMD5GGLEAPLE3BIJGnBIdCLEB+B3KINCMDKD4BBAEPCLEJHyEB7CKA"
-        "sogdian" => return "w5jCpB"
-        "sorasompeng" => return "wmkCYHJ"
-        "soyombo" => return "wymCyC"
-        "sundanese" => return "g8G/BgIH"
-        "sunuwar" => return "g+mChBOJ"
-        "sylotinagri" => return "ggqBsB"
-        "syriac" => return "g4BNB7BCCwIK"
-        "tagalog" => return "g4FVJA"
-        "tagbanwa" => return "g7FMBCBB"
-        "taile" => return "wqGdCE"
-        "taitham" => return "gxG+BBcCKGJGN"
-        "taiviet" => return "g0qBiCYE"
-        "taiyo" => return "g25DeBVIB"
-        "takri" => return "g0lC5BGJ"
-        "tamil" => return "i8CBBFDCBDDBBABBDBDCDLEEDCBDCAGAOUl+kCxBNA"
-        "tangsa" => return "wz6CuCBJ"
-        "tangut" => return "g/7CAf/3GgQehDyD"
-        "telugu" => return "ggDMBCBWBPCIBCBDHBBCBBCDCJHI"
-        "thaana" => return "g8BxB"
-        "thai" => return "hwD5BFb"
-        "tibetan" => return "g4DnCBjBEmBBjBBOBGEB"
-        "tifinagh" => return "wpL3BHBOA"
-        "tirhuta" => return "gklCnCIJ"
-        "todhri" => return "guhCzB"
-        "tolongsiki" => return "wtnCrBEJ"
-        "toto" => return "w04De"
-        "tulutigalari" => return "g8kCJBACABlBBJBACABDBJBBIB"
-        "ugaritic" => return "g8gCdBA"
-        "vai" => return "gopBrJ"
-        "vithkuqi" => return "wrhCKBOBGBBBKBOBGBB"
-        "wancho" => return "g24D5BFA"
-        "warangciti" => return "glmCyCMA"
-        "yezidi" => return "g0jCpBBCCB"
-        "yi" => return "ggoBskBD2B"
-        "zanabazarsquare" => return "gwmCnC"
-        "zl" => return "ohIA"
-        "zp" => return "phIA"
-        "zs" => return "gBA/DA/uFA/rCKkBAvBAg9DA"
-        _ => return ""
+    return entry(
+        [
+            "adlam go6DrCEJEB",
+            "ahom g4lCaCOEW",
+            "anatolianhieroglyphs ggxCmS",
+            "arabic gwBEBFBNBCBfBJLZBrDBhBwCvBwHhBFqCBcwy8BtPCvEgBPwDEBmEj7DejCFIIhBFg43BDBaBBBACABJBDBABAGAEABABABCBBBACABABABABABBBACDBGBDBDBABJBQFCBEBQ0BB",
+            "armenian xpBlBCxBCCjs9BE",
+            "avestan g4iC1BDG",
+            "balinese g4GsCBxB",
+            "bamum g1pB3CoowB4R",
+            "bassavah w26CdCF",
+            "batak g+GzBID",
+            "bengali gsCDBHCBCVBGBADDCICBCDIAEBBECY",
+            "beriaerfe g17CYCY",
+            "bhaiksuki ggnCIBsBBNKc",
+            "bopomofo qXB5wLqBwDf",
+            "brahmi ggkCtCEjBJA",
+            "braille ggK/H",
+            "buginese gwGbCB",
+            "buhid g6FT",
+            "canadianaboriginal ggF/TwRlC6tgCP",
+            "carian g1gCwB",
+            "caucasianalbanian wphCzBLA",
+            "cc Af/CgB",
+            "cf tFAyqBFWAgGAxBAgMBwCAr5DA8/BEaExBEBJv03BA5HChmEAPAi7IPgjiBDvmFHm0rYAe/C",
+            "chakma gokC0BBR",
+            "cham gwqB2BJNCJCD",
+            "cherokee g9E1CCFy7lBvC",
+            "chorasmian w9jCb",
+            "co gg4B/nGg4hc9//BC9//B",
+            "common AgCaFauBBOBEXAfAhOmBFECT0DAJAGABA9TAGAOADAgBA8EAkQAhEB5mBA1MDiJAvvBCnCBrGBBAtmBANAHDBFBCCAlYLC2CBKDKBORhB+BlBBCCFBaBQpBCE5UWKV/cgIzTCpEgQ9CyMUBABYPHED7CBDA6CBzEPgBlBJAwB/BfwCvBA4CnFguG/BgoWhBmDClFJ0HAgFArMAOByuUBwGJWiBBSBDzEABfaFaKKAtBBgCGBGKEiICEsBDIwCMzBsBkHaktuBD86D8HDzNGWPQ/CzD8B1HKmBC9BDQIBHdE8B1GTMTM2CJYnE0CBmCBBCACBCDBLBABGBgCBDCHBGBbBDBEBADGBzKCjJCxBxjFjCsC8BiWrBEjDMOCOBOBkBKtF4BZBBNrBEIHBOF6E4eDQDMD5GGLEAPLE3BIJGnBIdCLEBOInB3KINCMDKD4BBAEPCLEJHyEBmDmghYAe/C",
+            "coptic ifNwkKzDFG",
+            "cuneiform ggoC5cmDuDBELjG",
+            "cypriot ggiCFCABrBBBDACA",
+            "cyprominoan w8rCiD",
+            "cyrillic ggBkECoFw6FKgFAsCAnjEfgie/Cu8VBgw4B9BhBA",
+            "deseret gghCvC",
+            "devanagari goCwCEOCZg7nBfgwcJ",
+            "divesakuru gomCGCACHBBBdBBCLJJ",
+            "dogra ggmC7B",
+            "duployan ggvDqDFMDIHJCD",
+            "egyptianhieroglyphs ggsC1iBK68D",
+            "elbasan gohCnB",
+            "elymaic g/jCW",
+            "ethiopic gwEoCBDCGBABDCoBBDCgBBDCGBABDCOB4BBDCiCCfDZmvGWJGBGBGBGBGBGBGBGipfFCFCFJGBGxlvCGBDBBBO",
+            "garay gqjClBDcIB",
+            "georgian glElBBAFACqBBDw8CqBCCgiElBBAFA",
+            "glagolitic ggL/Cg9sDGBQCGBBBE",
+            "gothic w5gCa",
+            "grantha g4kCDBHCBCVBGBBBECICBCCCAGAFGCGDE",
+            "greek wbDBCCDBAEABABCBABTB+BOPmpGEyBEEE0CAgKVCFClBCFCHBABABABeC0BBOBNCFBSCCBInJA+xiBA6uVuCRA/i0BlC",
+            "gujarati h0CCBIBCBVBGBBBECJBCBCCAPDCLHG",
+            "gunjalagondi grnCFBBBkBBBBFHJ",
+            "gurmukhi hwCCBFEBCVBGBBBBBBCABEEBCCDAHDBAHQ",
+            "gurungkhema go4C5B",
+            "han g0LZB4CM1GvBABAZIODke/tGgC/vUgoWtLCpDoodBMGpgkB/2pBgB9oECt0FCwpHPtTitC9QivBq6EFppI",
+            "hangul goE/HuxHBhI9CxDehCeh3dcjUj9KMWEwBk9JeDFCFCFCC",
+            "hanifirohingya gojCnBIJ",
+            "hanunoo g5FU",
+            "hatran gniCSBBFE",
+            "hebrew xsB2BIaEFop9BZBEBABBBBBJ",
+            "hiragana hiM1CGCh7/C+ISAdCtlQA",
+            "imperialaramaic giiCVBI",
+            "inherited gYvD1IBkOKaAgXD7qEtBCLkPCBMBGEAGADBmG/BsQBiGgB55DDrDBlrzBPQNveAiHA6iEAk+uBtBCWgRCRHCGeDy6rYvH",
+            "inscriptionalpahlavi g7iCSFH",
+            "inscriptionalparthian g6iCVCH",
+            "javanese gsqBtCCJEB",
+            "kaithi gkkCiCKA",
+            "kannada gkDMBCBWBJBECIBCBDHBFCBDCJBC",
+            "katakana hlM5CCCwHPwGuBB3CugzBJBsByisBDBGBBBA/ICyBAOD",
+            "kawi g4nCQBoBDc",
+            "kayahli goqBtBBA",
+            "kharoshthi gwiCDBBFHBCBcCCEJHI",
+            "khitansmallscript k/7CA74G1OpBA",
+            "khmer g8F9CCJGJmPf",
+            "khojki gwkCRBuB",
+            "khudawadi w1kC6BFJ",
+            "kiratrai gq7C5B",
+            "lao h0DBBABEBXBABWCEBABGBJCD",
+            "latin hCZGZvBAPAFWBeBgOnBE7wGlBGwBFDFMBlChC/HxLANAQMtEBGAbARoB32Cfi1elDDxCUOwZqBBIBD28TG6gBZGZlhCFBpBBIl61BeGF",
+            "lepcha ggH3BDODC",
+            "limbu goGeBLELEADL",
+            "lineara gwhC2JJVKH",
+            "linearb gggCLBZBSBBBOCNiB6D",
+            "lisu wmpBvBw1eA",
+            "ll hDZ6BApBXBHBABABABABABABABABABABABABABABABABABABABABABABABABABABABBBABABABABABABABBBABABABABABABABABABABABABABABABABABABABABABABACABABCCABACADBEACADCCACABABACABBBACADABACBCCGACACABABABABABABABABBBABABABABABABABABBCABADABABABABABABABABABABABABABABABABABABABABABABABABABABABABABGCACBBAEABABABABkCCZhGABADADCSAbiBBBDCBABABABABABABABABABABABEBACACBzBvBBABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABACABABABABABABBBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAwBoBn6CqBCC4XFikCIBA1DrB/BMBhBmDABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABIBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABIIFKHIHIFKHIHINCHIHIHIEBBGADCBBIDCBIHKCBByIADBDAbAEAEACBIDEA1BAr1CvBBADBBABABAEABBBFFABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABBHABAEAMlBBAFAzoeABABABABABABABABABABABABABABABABABABABABABABATABABABABABABABABABABABABABAnEABABABABABABCBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABHBABACABABABABAEABACABCBABABABABABABABABABAFAFABABABABABABABAEABACABABABABABABABAaADA1ZqBFIHvCg6TGMEphBZtmBnBoEjB7EKBOBGBBj4ByB9DV65CfgsVf7BYmqZZaGBRaZaDBABGBKaZaZaZaZaZaZaZaZabcYBFaYBFaYBFaYBFaYBFBA05BJBTGF3vChB",
+            "lm wVRELOEHABAlEAFA+OAmHAkFBtIBEAfAJADAgFAnFA0mBA/DA1RA62BArDAjTAwOFuF+BNAiBkBxVANAQM/+CBxHA/FA1OArBEFAhDB9CC24bAinBFuIAyDAcB5DIwCAXAoDDDB1OAWApEAsDAVBnDDJAmgVAtBBg/BFBpBBIzsBAgBA1KAz4DAmrTD8PCoBBmRMgCBBAOB8/PDBGBBxhM9BpGGtdAzQArSA",
+            "lo qFAPAgIAEDwGB6ZaEDtBfBJjBBBiDBAYBKCCAQABdd4CLAYgBVVqBYHKFXBGQoB7B1BDASAHJQOEHCBCVBGBADDDAQANBBCOBKAIFEBCVBGBBBBBBfDBATCQIBCBVBGBBBEDASAPBXALHCBCVBGBBBEDAeBBCPARABFDCBDDBBABBDBDCDLWA0BHBCBWBPDAaCBBCBeAEHBCBWBJBEDAeCBBPBRIBCBoBCAQAFCICYFFRDXBIBACG6BvBBBMF7BBBABEBXBABJBBJACEXDgBA/BHBjBbEzDqBUAQFEDDADBHCEMMAxDoKBDCGBABDCoBBDCgBBDCGBABDCOB4BBDCiClBPxDrTCQBZFqCGHHRNSOROMBCPzBoBAjCiBB0BHEChBBAFlCKexBdCELrBEZ2BWJ0BwFuBRH2BdNBKrBajBpBCKdxDDBFBBDA6hBD3/C3BYWJGBGBGBGBGBGBGBGnRA1BAE1CIAB5CEAFqBB9CRfwBPgQ/tGgC0wUB2jBjCnBIrIEPKBiCAxBlCpFAnDADGBCBDBWdzBOxB+BFDABBLbKWZcHuBtBECIKEBoBXCBHUPBFDADxBBADBCECABAYBDKHAOFCFCFJGBGxEiBdj9KMWEwBkoItLCpDjCABJBMBEBABBBBBrDhBqLS/BC1BoBL0DEBmEpDJBsBCeDFCFCFCCjBLBZBSBBBOCNiB6DlMcDwBvBfNTBHGlBKdCjBEHgEtCiDnBIzB8CzBM2JJVKH4EFCABrBBBDACWKWJehCSBBKVKZGZmB3BGBgCAPDBCBcqBcDcjBHBbb1BKVKSNRuDoC3FjBmBDBAwJpBGBQCBB4BcKAIVqBRuBUbWM0B5BBCANsBgBYajBdACAIiBDAMvBODVABAjBRBYTB/BGBABDBOBJHuBmBHCBCVBGBBBEDASAMEeJBACABlBBAZABAsB0BSDUCevBUBBA4FuBpBDkBvBUA7BqBNAnCalBG5FrBzGHCACHBBBXPABA+CHCmBQABAcAKnBHAVALtBTASoCnGgBfIBkBRAxBdwDGBBBlBVAZFBBBfOAXoBBBkISPABMBhB8DAvC5cmHjGsyCgDPvhBRFZ68DFmS51Gdi3B4RHeRuCRdSvBzBUFSzNnB1MqCFAvF1mHpBfhDyDtwIiJPAdCCAODIrMkoCqDFMDIHJwzIA1PsBhBAhKdSrBkPalHdCAvGeBCBBBGCEJAhHGBDBBBOBkG7pBDBaBBBACABJBDBABAGAEABABABCBBBACABABABABABBBACDBGBDBDBABJBQFCBEBQkqE/2pBgB9oECt0FCwpHPtTitC9QivBq6EFppI",
+            "lt lOACACAmBA1sHHIHIHMAPAvBA",
+            "lu hCZlDWBGhBABABABABABABABABABABABABABABABABABABABABABABABABABABABACABABABABABABABACABABABABABABABABABABABABABABABABABABABABABABABBBABADBBABBBCCDBBBCDBBBBABABBBACABBBCBABBDAHACACACABABABABABABABACABABABABABABABABACACABCBABABABABABABABABABABABABABABABABABABABABABABABABABABABABAHBBBCABDBABABABAhJABADAIAGABCBABBBQBIjBACCDABABABABABABABABABABABAFACABBCyBwBABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABABBBABABABABABACABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAClBp6ClBBAFAyW1CzkCAGqBCCgKABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAJABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAJHIFKHIHIFLABABABAIHoCDMDMDMELDmIAEADCCCCADEGABABABDCDKBFA9BA8zCvBwBABCCABABABDBACAICBABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAIABAEAtqeABABABABABABABABABABABABABABABABABABABABABABATABABABABABABABABABABABABABAnEABABABABABABADABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAKABABBBABABABAEABACABADABABABABABABABABABABEBEBABABABABABABABDBABBBABABABABABABABAYAr5VZlmBnBoEjB8EKBOBGBBq3ByB9EV65CfgsVfgCYnqZZaZaZaABBCACBCDBHaZaBBDCHBGbBBDBEBADGbZaZaZaZaZaZeYhBYhBYhBYhBYhBA1pEhB",
+            "lycian g0gCc",
+            "lydian gpiCZFA",
+            "mahajani wqkCmB",
+            "makasar g3nCY",
+            "malayalam goDMBCByBBCBFEPCZ",
+            "mandaic giCbCA",
+            "manichaean g2iCmBEL",
+            "marchen wjnCfCVBN",
+            "masaramgondi gonCGBBBrBDABBBIIJ",
+            "mc joCA3BACCIDBByBB6BCGBCBKArBA6BCiCA6BCIABB1BB6BABAGBCBKAmDBBBDCBCKApBC9BD9BB6BABECBBBJBcAOB6BCFCBCKAqBBrCCGHSBqKB/BArFBEAGACBZBKCCGVBCFCAKC4zBAeAhEAHHBB6KDCCEBBFgHB6BABAJABBIFxEAwBAFABEBB9BAeAEBCA8BACCBADBwBHIBrFAVA25EBz/dBCA4CByBPuEBvBAwBBEBCCuDBCBYAtBABAtDACBFAtHBBBBBBAzgZABA/DAtBCEBzDAYB7BAwBCJBNA9CCDBBAqFCfB6BBBDCBCCJAKB0CCHACABDBBBAlDCIBDAqDCGABDCAtHCGDCAxDCIBBAtDABBGAnDABBEAlICJA3HFBBEACABAuECIDEA0CAdB+BApGADABAnGAOAqDAHACA1GEEBBA+KBMAwBBIBBAovQCkxD2BoDBzrYBGF",
+            "me okBB0xFA+wBDBCrshBC",
+            "medefaidrin gy7C6C",
+            "meeteimayek g3qBWpGtBCJ",
+            "mendekikakui gg6DkGCP",
+            "meroiticcursive gtiCXETCtB",
+            "meroitichieroglyphs gsiCf",
+            "miao g47CqCE4BHQ",
+            "mn gYvDzIEpIsBBABBBBBAoCKwBUQAlDGCFCBBDjBAea7CK6BIJAYDBIBCBErBC7BIqBXBf3BABAEHEADGKBdA6BAEDIAUBaACB5BAEBEBCCDAeBDALB5BAEEBBEAUBWFBA6BACABDIAHBLBeA9BAMAyBADA3BABCFCBDHBLBdA6BACAGAFBUBcB5BBEDIAUBdAoCAHCBA6CACGMHiDACILGpCBbABABA3BNBEBBFKBjBJAmDDBFBBCBZBECQDNACBGAPA/VCydCdBeBeBgCBBGIACKJAtBCBA1DBiBA2DCEBJAGC7GBCA6BABGBABACHGJCAwBNBeCLUDwBABEBAFAoBIMBgBDCBBC4BABBDABC6BHCB4ECBMBGEAGADBmG/BwWMEADL+/CCtEAgDfqRDrDB0udAEJgBBwCBwIADAEAZBFA3EBaRNAmBHZKuBCwBACDCBnBAjCFCBCBMAIAvBAzBABCCBFBBAqBBIAuHACAEAw5TAhXPQPteAiHA1EEm0BCBBFDoBCEAlFB9RDhCE9JBtCFmCKxBD7DA2BOpBACBKCxBDCBHA9BCkBEBH+BAMB0BIKDCA/CCCABBGACA9EADHVB5BBDAlBGDEmCFNABABAOB1CHCCBAXA0CFBAEBBBuHDGBBBbB1CHCABBqDABACFBAlDABACDBEjIIBBgIBBAEAwEDCBEAgBJoBFCDIAJFCCuBMBBmGABCBApGGBFBAyCVCGBBBB6DFDABBBGBAoCBDABA7KBLB0BEFABAXAlnFAGOomLLDCguCE7BG4gBA/BDxCA4lTBhzEtBCWgRCRHCGeD0EC79B2BExBIAOAWEBOwqBGBQCGBBBEkDAgFG3LA9BD8PD+HBzHACAHBFA6OGtDG19lYvH",
+            "modi gwlCkCLJ",
+            "mongolian ggGBCABTG4CHqB1t/BM",
+            "mro gy6CeBJEB",
+            "multani g0kCGBABDBOBK",
+            "myanmar ggE/EgqmBehDfwibT",
+            "nabataean gkiCeII",
+            "nagmundari wm5DpB",
+            "nandinagari gtmCHCtBCK",
+            "nd wBJmxBJmEJmGJ8MJ2DJ2DJ2DJ2DJ2DJ2DJ2DJ2DJ2DJgDJ2DJmCJ2IJmCJm6BJmBJsJJgEJmFJGJ2FJ2CJmEJGJmuiBJmVJmBJmGJWJ2CJ2MJ24UJmsBJmkCJGJ8YJgEJ8BJwEJ2IJ2KJ2DJ2LJmDJGTsCJmNJmDJ2UJ2CJ2HJmCJ2BJmLJ2uQJmpCJ2CJmEJ2QJ27XJ02CxBgqCJmNJ2PJ3HJ1aJ20EJ",
+            "newa gglC7CBE",
+            "newtailue gsGrBEZGKDB",
+            "nko g+B6BCC",
+            "nl u3FCvzCiBCD+zDAZIOCr1dJwyW0BsOAIAmEEqhIuDl8SC",
+            "no yFBFACC1pCF4LF4DClEG5GGRIxNJ1hBTzjBJgPA10BADFGJmGPpBA2W7BuCV2TdprBA0kBDqEJeHBOgBJnBOwrdFxmWsBhCDRB1KakBD0pBHZGnBIrCEWFgFBCPCtBgCI0BBeCrCEoDHYHpBGqKFgLe+EJqBDwDGmET7LTlqBBuNInbSzaUm8SG+YWphZTMTsDYuqFIhd6BBCBDsCsBBOieM",
+            "nushu h/7CAusQrM",
+            "nyiakengpuachuehmong go4DsBDNCJEB",
+            "ogham g0Fc",
+            "olchiki wiHvB",
+            "oldhungarian gkjCyBNyBHF",
+            "olditalic g4gCjBJC",
+            "oldnortharabian g0iCf",
+            "oldpermic w6gCqB",
+            "oldpersian g9gCjBEN",
+            "oldsogdian g4jCnB",
+            "oldsoutharabian gziCf",
+            "oldturkic ggjCoC",
+            "olduyghur w7jCZ",
+            "olonal wu5DqBEA",
+            "oriya h4CCBHCBCVBGBBBECICBCCHCEBBECR",
+            "osage wlhCjBEjB",
+            "osmanya gkhCdCJ",
+            "pahawhhmong g46ClCKJBGBUFS",
+            "palmyrene gjiCf",
+            "paucinhau g2mC4B",
+            "pc /CA/+HBTA+u3BBYCvHA",
+            "pd tBA8qBAzBAhyDAlgBApgCFhwDACAfBEAcA+NATAvDAwszBBlBAKApFAgzDA+JA",
+            "pe pBAzBAfA91DABA+6BAptCA3BAPA6TABAeA+hBABABABABABABAwCAgBABABABABA0MABABABABABABABABABABAgCABAhBAlhBABABABAsBABABABAsNABABABABADABABABACB+ozBA5GAdABABABABABABABADARABABAqFAzBAfACACA",
+            "pf 7FA96HADAcAouDABAEACAPADA",
+            "phagspa giqB3B",
+            "phoenician goiCbDA",
+            "pi rFAs7HACBCAZAouDABAEACAPADA",
+            "po hBCBCCABABBKBDBbAkCAFAOBHA+VAIAyOFpBA2BACACAsBBUBBBNABCqCDmDArBNpHC2BOfAlIBKAsEA4DA5DAmMAMAvLA6CAKBoFOBAwDAqCEEBvDFrFAkTIlYA8DCnCB9ECBClBFBD5JB4GBgEGBFgFBKGcC8DD7BE+BBgCHLAiaBIHIICDCCDKBABJ6kDDBBwDAvEBECCACIBBBACBKEBJCDBABMCCsNC5BA9FAigdBtICjDAKAzDF8LD2CBoBCBAxBBvBAhDMQB8DD+DBQB5HAkxUGCAWAUBCDDCBDHCGABB1ECBCCABABBKBDBbAkBACB6MC8UAwBA+MAnXAnGAfAwIImBAwDGiCG5CDzZAkEEsBD9FGtDBBD+DDwBBvCDEANABC4CFrDAqJBBByDEKBBAoDA6HWpDCcMsCAiEC8HAoIC7EA8CHzCCBE9CJ3GA/CEqBBlUBqCMvFAwjBE87CB7zOBlEAhCEIAoRCnJDnKA8lTAnvHEz7CA+aB",
+            "ps oBAyBAfA+1DABA+6BA+rCADAmBA3BAPA6TABAeA+hBABABABABABABAwCAgBABABABABA0MABABABABABABABABABABAgCABAhBAlhBABABABAZASABABABAsNABABABABADABABABACAhpzBA3GAdABABABABABABABADARABABAqFAyBAfADACA",
+            "psalterpahlavi g8iCRHDMG",
+            "rejang wpqBjBLA",
+            "runic g1FqCDK",
+            "samaritan ggCtBCO",
+            "saurashtra gkqBlCIL",
+            "sc kBA9DDpnBA7DAyPByPBHA1HAnIAlSA7sCAkmChB27hBAjuVAsDA6EA7GBDB2/HD+4wBAwtCA",
+            "sharada gskC/CgsCH",
+            "shavian wihCvB",
+            "siddham gslC1BClB",
+            "sidetic gqiCZ",
+            "signwriting gg2DrUPEBO",
+            "sinhala hsDCBRDXBIBACGDAEFBABHGJCCs/gCT",
+            "sk +CABAnCAGAEADApQDMNFGBABQ1DAOBioBA05FABCLCNCNCNB8kEBjzdWJBnDBweAOBmiUQ7bABAiFA3g9BE",
+            "sm rBAQC9BABAtBAEAlBAfA+XAvQC7xGANAnBCNCrEAnBEGAkCEFBEACACAHAfBCABAfrIgBB6CAeYoBF1OAJA2BHvDAwKECeKPgIiEW+BEfChIwBUCF8+zBA4ZABCkFAQC9BABAjEAGDhtDBgrwBAw+BAZAfAZAfAZAfAZAfAZAs5FB+uCI",
+            "so mFACAEABAxeAqIB/DBuGAKATB3HAjQA1LAiEFBAkEAvGApBAnMCPABCCFUABABAlEHBFBBFDlGBwXJzWAyWA9EhBhLJJIjsBBBDBBKABBGFBABABAEALBOABBBA6BBJECDBBBBBGBeCBBABesIHETCGCwCBdZnBGnCWKxCtCW2FBIB1BIuDB3HsBrBgC/HgQvBVBGmBCpElHFlLBuBZB4CM1GaPEANBMAVBGBwKBEJgBlBJAQeLdIAPfKmBP/JguG/Bw0V2BhbDKBBA9RCpqUPtLPgCB2BHtBCkPADAEBNB5JI5BQCCBMDAvBsB6zBBvSAogBHmjCA1kCHEQq6SDFA2qUAj7DvHKCDzNGWPPgDzD8B1HKmBC7BFCWBHdE8BVhCDA6F2CplB/P3BDyBHBNBBo2BA86CAhEAxWrBEjDMOCOBOBkBXgF4BcNrBEIHBOF6E6HF4WDQDMD5GGLEAPLE3BIJGnBIdCLEB+B3KINCMDKD4BBAEPCLEJHyEB7CKA",
+            "sogdian w5jCpB",
+            "sorasompeng wmkCYHJ",
+            "soyombo wymCyC",
+            "sundanese g8G/BgIH",
+            "sunuwar g+mChBOJ",
+            "sylotinagri ggqBsB",
+            "syriac g4BNB7BCCwIK",
+            "tagalog g4FVJA",
+            "tagbanwa g7FMBCBB",
+            "taile wqGdCE",
+            "taitham gxG+BBcCKGJGN",
+            "taiviet g0qBiCYE",
+            "taiyo g25DeBVIB",
+            "takri g0lC5BGJ",
+            "tamil i8CBBFDCBDDBBABBDBDCDLEEDCBDCAGAOUl+kCxBNA",
+            "tangsa wz6CuCBJ",
+            "tangut g/7CAf/3GgQehDyD",
+            "telugu ggDMBCBWBPCIBCBDHBBCBBCDCJHI",
+            "thaana g8BxB",
+            "thai hwD5BFb",
+            "tibetan g4DnCBjBEmBBjBBOBGEB",
+            "tifinagh wpL3BHBOA",
+            "tirhuta gklCnCIJ",
+            "todhri guhCzB",
+            "tolongsiki wtnCrBEJ",
+            "toto w04De",
+            "tulutigalari g8kCJBACABlBBJBACABDBJBBIB",
+            "ugaritic g8gCdBA",
+            "vai gopBrJ",
+            "vithkuqi wrhCKBOBGBBBKBOBGBB",
+            "wancho g24D5BFA",
+            "warangciti glmCyCMA",
+            "yezidi g0jCpBBCCB",
+            "yi ggoBskBD2B",
+            "zanabazarsquare gwmCnC",
+            "zl ohIA",
+            "zp phIA",
+            "zs gBA/DA/uFA/rCKkBAvBAg9DA",
+        ],
+        name,
+    )

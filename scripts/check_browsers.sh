@@ -25,7 +25,7 @@ ip="$(hostname -I | awk '{print $1}')"
 echo "$ip turn.test" | sudo tee -a /etc/hosts >/dev/null
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=turn.test \
     -addext subjectAltName=DNS:turn.test -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
-turnserver -n --no-cli --lt-cred-mech --realm=dungeon --user=ann:open-sesame --listening-ip="$ip" --relay-ip="$ip" \
+turnserver -n --verbose --no-cli --lt-cred-mech --realm=dungeon --user=ann:open-sesame --listening-ip="$ip" --relay-ip="$ip" \
     --cert="$work/cert.pem" --pkey="$work/key.pem" --log-file=stdout --pidfile="$work/pid" >"$work/turn.log" 2>&1 &
 turn=$!
 for _ in $(seq 50); do
@@ -39,7 +39,7 @@ failed=0
 mkdir "$work/firefox"
 "$program" host 127.0.0.1:8472 firefox --headless --no-remote --profile "$work/firefox" || failed=1
 if [ "$failed" = 1 ]; then
-    tail -60 "$work/turn.log"
+    tail -150 "$work/turn.log"
     exit 1
 fi
 
