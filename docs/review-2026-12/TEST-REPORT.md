@@ -38,11 +38,18 @@ Thử với lượt nhường ngẫu nhiên, 60 lần mỗi cách: nhường sau
 
 ## Trên CI GitHub
 
-Chưa chạy cho nhánh này. Kết quả sẽ nằm ở PR; gộp chỉ khi CI xanh.
+Lượt đầu của PR #39, commit `54f7e63`:
 
-- `cargo test` trên Linux, Windows, macOS.
-- ASan, UBSan, LSan, TSan với phần mới: mọi `tests/panic` và `tests/ffi/01` tới `05`.
-- Fuzz, QEMU, build tái lập.
+| Job | Kết quả |
+|---|---|
+| ASan, UBSan, LSan | 315 chương trình, 0 lỗi; gồm mọi `tests/panic` và `tests/ffi/01` tới `05` |
+| TSan | 87 chương trình, 0 lỗi |
+| TLS, DTLS, WebRTC, SQLite dưới ASan | Đạt |
+| Trình duyệt, fuzz, build chéo, tái lập, `run-all` trên Linux và Windows | Đạt |
+| Các job `dg` | **Trượt:** một test chép cứng số dòng của `std/task.dg`. Đã sửa, thêm luật vào kiểm nhanh |
+| `windows-arm64 (compilers)` | **Trượt:** lỗi có từ trước, hai lần build đầu tiên tranh nhau một thư mục. Đã sửa, có test |
+
+Kết quả của commit sau cùng nằm ở PR.
 
 ## Chưa kiểm
 
