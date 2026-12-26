@@ -1,0 +1,47 @@
+# expect-error-line: 45
+# hint: không gán được view này vào
+ref struct View:
+    item: ref str
+
+ref struct Outer:
+    v: View
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mkstr(s: str) -> str:
+    return s + " du dai de nam tren heap, khong nam trong bien"
+
+ref struct Cur:
+    src: ref list[str]
+    name: str
+    pos: int
+
+fn same(xs: list[str]) -> ref list[str]:
+    return xs
+
+fn cur(xs: list[str]) -> Cur:
+    return Cur(src=same(xs), name=mkstr("n"), pos=0)
+
+fn view(xs: list[str]) -> View:
+    return View(item=first(xs))
+
+fn adv(c: Cur) -> Cur:
+    return Cur(src=c.src, name=c.name, pos=c.pos + 1)
+
+fn wipe(xs: inout list[str]) -> int:
+    xs.clear()
+    return 1
+
+fn eat(xs: owned list[str]) -> int:
+    return xs.len()
+
+fn main():
+    var rows = [[mkstr("a")], [mkstr("b")]]
+    let base = [mkstr("y")]
+    var w = view(base)
+    for row in rows:
+        let v = view(row)
+        w = v
+    rows.clear()
+    print(w.item)

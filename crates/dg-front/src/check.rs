@@ -297,8 +297,8 @@ pub struct Cx<'g> {
     prints: Vec<(Ty, Span)>,
     /// variables bound by `let f = <lambda>`: the lambda expression id
     clo_origin: HashMap<VarId, NodeId>,
-    /// the one expression allowed to build a `ref struct` with `ref` fields (`let v = View(..)`)
-    ref_ctor: Option<NodeId>,
+    view_ok: HashSet<NodeId>,
+    origins: HashMap<VarId, Vec<Origin>>,
     /// variables bound by `let r = f(x)` with `f -> ref T`: a borrow that no closure may keep
     ref_bound: HashSet<VarId>,
     /// the operand of the `await` being checked (`task.group` must be awaited right away)
@@ -392,7 +392,8 @@ fn check_fn_in(
         escapes: vec![],
         prints: vec![],
         clo_origin: HashMap::new(),
-        ref_ctor: None,
+        view_ok: HashSet::new(),
+        origins: HashMap::new(),
         ref_bound: HashSet::new(),
         await_direct: None,
         ret_direct: None,
@@ -418,18 +419,28 @@ fn check_fn_in(
         );
     }
     cx.t.nparams = fd.params.len();
-    // a view holding a borrow must not outlive the frame that froze its source
     if g.has_ref_field(&fd.ret) {
-        cx.diags.push(
-            Diag::error(
-                fd.decl.span,
-                format!(
-                    "hàm `{}` không trả được `ref struct` có field `ref`",
-                    fd.name
-                ),
-            )
-            .help("view đó mượn từ biến cục bộ; trả giá trị thường (bản sao) thay vì view"),
-        );
+        let why = if fd.decl.is_async {
+            Some("task có thể sống lâu hơn nguồn mà view mượn; trả giá trị thường (bản sao)")
+        } else if fd.decl.ret_ref {
+            Some("trả chính view đó: bỏ chữ `ref` ở kiểu trả về")
+        } else if ref_param(g, f).is_none() {
+            Some("view trả về gắn với tham số mượn non-Copy duy nhất của hàm; bỏ bớt tham số mượn, hoặc trả giá trị thường (bản sao)")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            let m = format!(
+                "hàm `{}` không trả được `ref struct` có field `ref`",
+                fd.name
+            );
+            cx.diags.push(Diag::error(fd.decl.span, m).help(why));
+        }
+    }
+    for v in 0..cx.t.nparams {
+        if g.has_ref_field(&cx.t.vars[v].ty) {
+            cx.origins.insert(v, vec![Origin::through(v)]);
+        }
     }
     for p in &fd.params {
         // the task frame outlives the caller's `View(item=first(x))` borrow
@@ -1048,9 +1059,6 @@ impl<'g> Cx<'g> {
                         .resolve_ty(te, self.module, &self.gen_names, &mut self.diags)
                         .subst(&self.targs)
                 });
-                if !*mutable && matches!(pat.kind, PatKind::Ident(_)) {
-                    self.ref_ctor = Some(value.id);
-                }
                 let t = match at {
                     Some(at) => {
                         let vt = self.expr_want(value, &at);
@@ -1070,10 +1078,16 @@ impl<'g> Cx<'g> {
                     .then(|| self.ref_call_src(value))
                     .flatten()
                     .and_then(|s| self.ref_root(s));
-                // `let v = View(item=f(x))`: `x`'s root stays frozen while `v` is live (same rule)
-                let view_roots = self.view_roots(value);
+                let is_view = self.is_view(&t);
+                let view_roots = self.view_value(value);
                 self.frozen
                     .extend(view_roots.into_iter().map(|r| (r, value.span)));
+                let origins = if is_view {
+                    self.value_origins(value)
+                } else {
+                    src.and_then(|_| self.ref_call_src(value))
+                        .and_then(|s| self.place_origins(s))
+                };
                 match src {
                     Some(root) => {
                         self.bind_pat(pat, &t, PatMode::Bind);
@@ -1087,6 +1101,14 @@ impl<'g> Cx<'g> {
                     None => {
                         self.bind_pat(pat, &t, PatMode::Let(*mutable));
                     }
+                }
+                if let Some(origins) = origins {
+                    let mut names = vec![];
+                    borrowck::pat_names(pat, &mut names);
+                    let vars: Vec<VarId> =
+                        names.iter().filter_map(|n| self.lookup_var(n)).collect();
+                    self.origins
+                        .extend(vars.into_iter().map(|v| (v, origins.clone())));
                 }
                 // `let f = fn...`: remember the lambda, so S5 can look at what `f` captures
                 // (only an immutable `let`: a `var` could be reassigned to another closure)
@@ -1364,28 +1386,197 @@ impl<'g> Cx<'g> {
         }
     }
 
-    /// Roots frozen by `View(item=f(x))` (a `ref struct` literal with `ref` fields): `x`'s root.
-    fn view_roots(&self, e: &Expr) -> Vec<VarId> {
+    fn is_view(&self, t: &Ty) -> bool {
+        self.g.has_ref_field(&self.inf.zonk(t))
+    }
+
+    fn is_view_expr(&self, e: &Expr) -> bool {
+        self.t.expr_ty.get(&e.id).is_some_and(|t| self.is_view(t))
+    }
+
+    fn view_value(&mut self, e: &Expr) -> Vec<VarId> {
+        if !self.is_view_expr(e) {
+            return vec![];
+        }
+        let mut roots = vec![];
+        self.view_sites(e, &mut roots);
+        let changed = borrowck::nested_changes(self, e);
+        if let Some(root) = roots.iter().find(|r| changed.contains(r)) {
+            let n = self.t.vars[*root].name.clone();
+            self.err(
+                Diag::error(
+                    e.span,
+                    format!("`{n}` đang được mượn sửa (`inout`) hoặc bị move trong khi biểu thức còn giữ tham chiếu vào nó"),
+                )
+                .help("tách thành hai câu lệnh"),
+            );
+        }
+        roots
+    }
+
+    fn view_sites(&mut self, e: &Expr, roots: &mut Vec<VarId>) {
+        match &e.kind {
+            ExprKind::Tuple(es) => es.iter().for_each(|x| self.view_sites(x, roots)),
+            ExprKind::If { then, else_, .. } => {
+                self.view_sites(then, roots);
+                self.view_sites(else_, roots);
+            }
+            ExprKind::Call { .. } if self.is_view_expr(e) => {
+                self.view_ok.insert(e.id);
+                for source in self.view_sources(e).unwrap_or_default() {
+                    match source {
+                        ViewSource::Value(x) => self.view_sites(x, roots),
+                        ViewSource::Place(x) => match self.ref_root(x) {
+                            Some(root) => roots.push(root),
+                            None => self.err(
+                                Diag::error(
+                                    x.span,
+                                    "view phải mượn từ một biến, không phải giá trị tạm",
+                                )
+                                .help("lưu giá trị vào biến trước: `let nguon = ...`"),
+                            ),
+                        },
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn view_sources<'e>(&self, e: &'e Expr) -> Option<Vec<ViewSource<'e>>> {
+        if let Some(src) = self.call_src(e, |cx, fd| cx.g.has_ref_field(&fd.ret)) {
+            return Some(vec![if self.is_view_expr(src) {
+                ViewSource::Value(src)
+            } else {
+                ViewSource::Place(src)
+            }]);
+        }
         let (ExprKind::Call { args, .. }, Some(Res::Call(CallRes::Struct { ty, order }))) =
             (&e.kind, self.t.res.get(&e.id))
         else {
-            return vec![];
+            return None;
         };
         let Ty::Adt(a, _) = self.inf.shallow(ty) else {
-            return vec![];
+            return None;
         };
-        let ad = &self.g.adts[a];
-        let mut roots = vec![];
-        for (k, &i) in order.iter().enumerate() {
-            if ad.ref_fields.get(k) == Some(&true) {
-                roots.extend(
-                    args.get(i)
-                        .and_then(|a| self.ref_call_src(&a.value))
-                        .and_then(|s| self.ref_root(s)),
-                );
+        let mut out = vec![];
+        for (k, i) in order.iter().enumerate() {
+            let Some(arg) = args.get(*i).map(|a| &a.value) else {
+                continue;
+            };
+            if self.g.adts[a].ref_fields[k] {
+                out.push(match (self.ref_call_src(arg), &arg.kind) {
+                    (Some(src), _) => ViewSource::Place(src),
+                    (None, ExprKind::Field(view, _)) if self.is_ref_field(arg) => {
+                        ViewSource::Value(view)
+                    }
+                    _ => return None,
+                });
+            } else if self.is_view_expr(arg) {
+                out.push(ViewSource::Value(arg));
             }
         }
-        roots
+        Some(out)
+    }
+
+    fn is_ref_field(&self, e: &Expr) -> bool {
+        let (ExprKind::Field(b, _), Some(Res::Field(i))) = (&e.kind, self.t.res.get(&e.id)) else {
+            return false;
+        };
+        matches!(
+            self.t.expr_ty.get(&b.id).map(|t| self.inf.shallow(t)),
+            Some(Ty::Adt(a, _)) if self.g.adts[a].ref_fields.get(*i) == Some(&true)
+        )
+    }
+
+    fn value_origins(&self, e: &Expr) -> Option<Vec<Origin>> {
+        let join = |es: Vec<&Expr>| {
+            let mut out = vec![];
+            for x in es.into_iter().filter(|x| self.is_view_expr(x)) {
+                out.extend(self.value_origins(x)?);
+            }
+            Some(out)
+        };
+        match &e.kind {
+            ExprKind::Name(_) => self.origins.get(&self.var_of(e)?).cloned(),
+            ExprKind::Field(b, _) => self.value_origins(b),
+            ExprKind::Tuple(es) => join(es.iter().collect()),
+            ExprKind::If { then, else_, .. } => join(vec![then, else_]),
+            ExprKind::Call { .. } => {
+                let mut out = vec![];
+                for source in self.view_sources(e)? {
+                    out.extend(match source {
+                        ViewSource::Value(x) => self.value_origins(x)?,
+                        ViewSource::Place(x) => self.place_origins(x)?,
+                    });
+                }
+                Some(out)
+            }
+            _ => None,
+        }
+    }
+
+    fn place_origins(&self, e: &Expr) -> Option<Vec<Origin>> {
+        match &e.kind {
+            ExprKind::Name(_) => {
+                let v = self.var_of(e)?;
+                if self.ref_bound.contains(&v) {
+                    return self.origins.get(&v).cloned();
+                }
+                Some(vec![Origin::slot(v)])
+            }
+            ExprKind::Field(b, _) if self.is_ref_field(e) => self.value_origins(b),
+            ExprKind::Field(b, _) if matches!(self.t.res.get(&e.id), Some(Res::Field(_))) => {
+                self.place_origins(b)
+            }
+            ExprKind::Index(b, _) if !self.is_dict_index(e) => self.place_origins(b),
+            ExprKind::Call { .. } => self.place_origins(self.ref_call_src(e)?),
+            _ => None,
+        }
+    }
+
+    fn view_return(&mut self, x: &Expr) {
+        if !self.lambdas.is_empty() || !self.is_view_expr(x) {
+            return;
+        }
+        let Some(pv) = ref_param(self.g, self.f) else {
+            return;
+        };
+        self.view_value(x);
+        let want = Origin {
+            var: pv,
+            through: self.is_view(&self.t.vars[pv].ty),
+        };
+        if !self
+            .value_origins(x)
+            .is_some_and(|o| o.iter().all(|o| *o == want))
+        {
+            let m = format!(
+                "view trả về phải mượn từ tham số `{}`, không phải từ biến của hàm này",
+                self.t.vars[pv].name
+            );
+            self.err(Diag::error(x.span, m).help(
+                "biến của hàm bị hủy khi hàm kết thúc; tạo view từ chính tham số đó, hoặc trả giá trị thường (bản sao)",
+            ));
+        }
+    }
+
+    fn view_assign(&mut self, target: &Expr, value: &Expr) {
+        self.view_value(value);
+        let held = self.var_of(target).and_then(|v| self.origins.get(&v));
+        let fits = match (held, self.value_origins(value)) {
+            (Some(held), Some(new)) => new.iter().all(|o| held.contains(o)),
+            _ => false,
+        };
+        if !fits {
+            self.err(
+                Diag::error(
+                    value.span,
+                    format!("không gán được view này vào `{}`: nó mượn từ một nguồn khác", borrowck::expr_text(target)),
+                )
+                .help("biến giữ view chỉ nhận view cùng nguồn với lúc khai báo; dùng `let` mới cho nguồn khác"),
+            );
+        }
     }
 
     fn ref_root(&self, e: &Expr) -> Option<VarId> {
@@ -1421,6 +1612,10 @@ impl<'g> Cx<'g> {
 
     /// For a call of a `-> ref T` function: the argument the result borrows from.
     fn ref_call_src<'e>(&self, e: &'e Expr) -> Option<&'e Expr> {
+        self.call_src(e, |_, fd| fd.decl.ret_ref)
+    }
+
+    fn call_src<'e>(&self, e: &'e Expr, borrows: fn(&Self, &FnDef) -> bool) -> Option<&'e Expr> {
         let ExprKind::Call { callee, args } = &e.kind else {
             return None;
         };
@@ -1430,7 +1625,7 @@ impl<'g> Cx<'g> {
         else {
             return None;
         };
-        if !self.g.fns[*f].decl.ret_ref {
+        if !borrows(self, &self.g.fns[*f]) {
             return None;
         }
         let k = ref_param(self.g, *f)?;
@@ -1446,6 +1641,7 @@ impl<'g> Cx<'g> {
 
     fn return_move(&mut self, x: &Expr) {
         self.ref_return(x);
+        self.view_return(x);
         if let Some(v) = self.var_of(x) {
             let k = self.t.vars[v].kind;
             if matches!(k, VKind::Local | VKind::Param(ParamMode::Owned))
@@ -1580,6 +1776,9 @@ impl<'g> Cx<'g> {
         if op == AssignOp::Set {
             if let Some(v) = self.var_of(target) {
                 self.moved.remove(v);
+            }
+            if self.is_view(&tt) {
+                self.view_assign(target, value);
             }
         }
     }
@@ -2633,6 +2832,8 @@ impl<'g> Cx<'g> {
             Some("đây là hàm nội bộ của std")
         } else if fd.decl.ret_ref {
             Some("hàm này trả về tham chiếu (`-> ref`)")
+        } else if self.g.has_ref_field(&fd.ret) {
+            Some("hàm này trả về `ref struct` có field `ref`")
         } else if fd.params.iter().any(|p| p.mode == ParamMode::Inout) {
             Some("hàm này có tham số `inout`")
         } else if send && fd.decl.is_async {
@@ -4982,39 +5183,20 @@ impl<'g> Cx<'g> {
                 }
             }
         }
-        if ad.ref_fields.iter().any(|&r| r) {
-            if self.ref_ctor != Some(e.id) {
+        for (k, o) in order.iter().enumerate() {
+            let (true, Some(i)) = (ad.ref_fields.get(k) == Some(&true), o) else {
+                continue;
+            };
+            let arg = &args[*i].value;
+            let from_call = self.ref_call_src(arg).and_then(|s| self.ref_root(s));
+            if from_call.is_none() && !(self.is_ref_field(arg) && self.place_root(arg).is_some()) {
                 self.err(
                     Diag::error(
-                        e.span,
-                        format!(
-                            "`{}` có field `ref`, chỉ tạo được bằng `let v = {}(...)`",
-                            ad.display, ad.name
-                        ),
+                        arg.span,
+                        format!("field `{}` kiểu `ref` chỉ nhận kết quả của hàm `-> ref T` gọi trên một biến", ad.fields[k].0),
                     )
-                    .help(
-                        "view mượn từ biến nguồn và đóng băng nó; không tạo tạm, không dùng `var`",
-                    ),
+                    .help("ví dụ `View(item=first(xs))` với `fn first(xs: list[int]) -> ref int`, hoặc field `ref` của view khác (`View(item=v.item)`)"),
                 );
-            }
-            for (k, o) in order.iter().enumerate() {
-                let (true, Some(i)) = (ad.ref_fields[k], o) else {
-                    continue;
-                };
-                let arg = &args[*i].value;
-                if self
-                    .ref_call_src(arg)
-                    .and_then(|s| self.ref_root(s))
-                    .is_none()
-                {
-                    self.err(
-                        Diag::error(
-                            arg.span,
-                            format!("field `{}` kiểu `ref` chỉ nhận kết quả của hàm `-> ref T` gọi trên một biến", ad.fields[k].0),
-                        )
-                        .help("ví dụ `View(item=first(xs))` với `fn first(xs: list[int]) -> ref int`"),
-                    );
-                }
             }
         }
         let ty = Ty::Adt(a, targs);
@@ -5779,6 +5961,33 @@ impl<'g> Cx<'g> {
                 }
             }
         }
+        for id in &ids {
+            let direct = match self.t.res.get(id) {
+                Some(Res::Call(CallRes::Struct {
+                    ty: Ty::Adt(a, _), ..
+                })) => g.adts[*a].ref_fields.contains(&true),
+                Some(Res::Call(_)) => g.has_ref_field(&self.t.expr_ty[id]),
+                _ => false,
+            };
+            if direct && !self.view_ok.contains(id) {
+                let m = format!("`{}` có field `ref`, chỉ dùng được trong `let v = ...`, `return ...` hoặc khi gán cho biến giữ view", self.name(&self.t.expr_ty[id]));
+                self.err(
+                    Diag::error(self.span_of(*id), m)
+                        .help("view mượn từ biến nguồn và đóng băng nó; đặt nó vào biến bằng `let` rồi dùng biến đó"),
+                );
+                break;
+            }
+        }
+        let view_lambda = self.t.lambdas.iter().find(|(_, l)| g.has_ref_field(&l.ret));
+        if let Some(id) = view_lambda.map(|(id, _)| *id) {
+            self.err(
+                Diag::error(
+                    self.span_of(id),
+                    "lambda không trả được `ref struct` có field `ref`",
+                )
+                .help("trả giá trị thường (bản sao) thay vì view, hoặc viết thành hàm có tên"),
+            );
+        }
         // ref structs in lists / generic arguments
         fn first_ref(g: &Globals, t: &Ty) -> Option<AdtId> {
             match t {
@@ -6039,6 +6248,29 @@ fn write_root(mut e: &Expr) -> NodeId {
 }
 
 /// The one borrowed non-Copy parameter of a `-> ref T` function, if there is exactly one.
+#[derive(Clone, Copy, PartialEq)]
+struct Origin {
+    var: VarId,
+    through: bool,
+}
+
+impl Origin {
+    fn slot(var: VarId) -> Origin {
+        Origin {
+            var,
+            through: false,
+        }
+    }
+    fn through(var: VarId) -> Origin {
+        Origin { var, through: true }
+    }
+}
+
+enum ViewSource<'e> {
+    Place(&'e Expr),
+    Value(&'e Expr),
+}
+
 fn ref_param(g: &Globals, f: FnId) -> Option<usize> {
     let mut it = g.fns[f]
         .params

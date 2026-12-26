@@ -94,7 +94,7 @@ chia sẻ chỉ qua giá trị/channel), mọi truy cập ngoài biên là panic
 - Deadlock, rò rỉ (refcount vòng tròn không xảy ra vì không có chia sẻ quan sát được), và `rx.recv()`
   chờ vĩnh viễn không nằm trong phạm vi bảo đảm (Rust cũng không bảo đảm).
 
-## 4. Các lỗ đã biết (đã sửa hết 10/10)
+## 4. Các lỗ đã biết (đã sửa hết 11/11)
 
 Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương ứng trong bộ test chính:
 
@@ -119,7 +119,7 @@ Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương 
    Cùng họ, đã sửa: `ms_async_param_view` (tham số `async fn` là `ref struct` có field `ref` rồi trả `Task` ra khỏi hàm: task sống lâu hơn nguồn view mượn; nay là lỗi),
    `ms_thread_spawn_view`, `ms_thread_stored_closure_view` (thread: `ref struct` không `Send`, closure lưu lại bị chặn bởi quy tắc trên).
    An toàn, ghim bằng `run/ms_ref_copies_safe`: bản sao của kết quả `-> ref` (`let w = r`, `var`, field struct, kết quả hàm, payload Option, tham số `async fn` kiểu `str`, closure `spawn` trong `thread.scope`) là `str` có refcount nên sở hữu dữ liệu.
-   `ref struct` có field `ref` không vào được Option/tuple/list/struct/generic nên không có đường `match` nào bắt ra view.
+   `ref struct` có field `ref` không vào được Option/list/struct thường/generic; vào được tuple và `ref struct` khác (xem lỗ 11).
 8. **[ĐÃ SỬA]** `for`/`match` trên kết quả `-> ref` (`match first(rows): r => rows.remove(0)`), và các biểu thức giữ kết quả `-> ref` trong lúc
    phần còn lại sửa gốc (`first(xs) + wipe(xs)`, `first(rows)[shrink(rows)]`, `fs_ref(fs)(drop_all(fs))`, `f(node(ts).name, wipe(ts))`):
    `dg check` chấp nhận, chạy đọc bộ nhớ đã giải phóng (**use-after-free**). Nguyên nhân: gốc của phép mượn chỉ được tìm qua place, không đi xuyên
@@ -133,6 +133,10 @@ Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương 
    Nay scope và `Arc` đang mở nằm trong chồng khung dọn: thread chạy xong rồi biến mới bị giải phóng, khóa được nhả và ô bị đánh dấu bỏ dở
    (dùng lại thì panic). Chương trình không có callback C hay export Python không bị ảnh hưởng: panic luôn kết thúc tiến trình.
    Test: `panic/callback_scope_joins_threads`, `panic/callback_scope_unwinds` (ASan), `panic/callback_arc_update_abandoned`, `python/leak`.
+11. **[ĐÃ SỬA]** View (`ref struct` có field `ref`) sống lâu hơn nguồn (**use-after-free**), tìm ra khi chuẩn bị cho phép hàm trả view. Tám đường:
+   gán cho biến ở khối ngoài (trực tiếp hoặc trong tuple), trả từ hàm hay method khi view nằm trong `ref struct` khác, trả từ lambda, trả từ `async fn`,
+   sửa view lồng qua `inout`, và sửa nguồn trong chính lời tạo view (`V(a=first(xs), n=wipe(xs))`). Nguyên nhân: kiểm tra chỉ nhìn field trực tiếp của kiểu,
+   và phép gán không so nguồn. Nay mỗi biến giữ view có tập nguồn, kiểm khi trả về và khi gán (DESIGN.md, "Nguồn gốc của view"). Test: `fail/ms_view_*`.
 
 Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
 vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.

@@ -1,0 +1,25 @@
+# expect-error-line: 15
+# hint: không dùng
+ref struct View:
+    item: ref str
+
+ref struct Outer:
+    v: View
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mkstr(s: str) -> str:
+    return s + " du dai de nam tren heap, khong nam trong bien"
+
+fn put(o: inout Outer):
+    let zs = [mkstr("z")]
+    let u = View(item=first(zs))
+    o = Outer(v=u)
+
+fn main():
+    var xs = [mkstr("a")]
+    let v = View(item=first(xs))
+    var o = Outer(v=v)
+    put(o)
+    print(o.v.item)

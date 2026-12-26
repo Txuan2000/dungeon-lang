@@ -4,6 +4,14 @@
 
 ## [Chưa phát hành]
 
+### Thêm
+- Hàm trả về được `ref struct` có field `ref` (`fn view(xs: list[str]) -> View`), kể cả trong tuple, qua method và trait. View mượn từ tham số mượn duy nhất của hàm; nguồn bị đóng băng tới khi view không còn dùng.
+- Biến `var` giữ view gán lại được bằng view cùng nguồn (`c = skip(c, 1)`), và field `ref` tạo được từ field `ref` của view khác (`Cursor(text=c.text, ..)`).
+- Trang npm của ba gói `@dungeon2k/dng*` có liên kết tới kho mã nguồn và nơi báo lỗi.
+
+### Sửa
+- **An toàn bộ nhớ:** code an toàn có thể đọc bộ nhớ đã giải phóng qua `ref struct` có field `ref`: gán view cho biến sống lâu hơn nguồn, trả view nằm trong `ref struct` khác, trả view từ lambda hay `async fn`, sửa view lồng qua `inout`, hoặc sửa nguồn trong chính lời tạo view. Nay là lỗi biên dịch. Bản 0.1.1 có lỗi này.
+
 ## [0.1.1] — 2026-12-26
 
 Bản đầu tiên không còn nhãn alpha. Nên nâng cấp từ `0.1.0-alpha.3`: bản đó có hai lỗi đọc bộ nhớ đã giải phóng (xem mục Sửa).

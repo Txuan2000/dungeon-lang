@@ -176,7 +176,8 @@ impl Loan {
         }
         each_part(s, &mut |part| match part {
             Part::Assign(target, value) => {
-                self.whole_block |= expr_mentions(value, &names) && holds_ref(target);
+                let known = matches!(&target.kind, ExprKind::Name(n) if self.holders.contains(n));
+                self.whole_block |= !known && expr_mentions(value, &names) && holds_ref(target);
             }
             Part::Lambda(body) => {
                 self.whole_block |= body.stmts.iter().any(|s| mentions(s, &names));

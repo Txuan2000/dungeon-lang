@@ -1,0 +1,117 @@
+ref struct Cursor:
+    text: ref list[str]
+    pos: int
+
+ref struct Pair:
+    left: Cursor
+    right: Cursor
+    label: str
+
+ref struct Item[T]:
+    value: ref T
+
+struct Document:
+    lines: list[str]
+    title: str
+
+trait Readable:
+    fn cursor(self) -> Cursor
+
+    fn second(self) -> Cursor:
+        return skip(self.cursor(), 1)
+
+impl Readable for Document:
+    fn cursor(self) -> Cursor:
+        return Cursor(text=self.body(), pos=0)
+
+impl Document:
+    fn body(self) -> ref list[str]:
+        return self.lines
+
+fn same(xs: list[str]) -> ref list[str]:
+    return xs
+
+fn at[T](xs: list[T]) -> ref T:
+    return xs[xs.len() - 1]
+
+fn last[T](xs: list[T]) -> Item[T]:
+    return Item(value=at(xs))
+
+fn start(xs: list[str]) -> Cursor:
+    let c = Cursor(text=same(xs), pos=0)
+    return c
+
+fn skip(c: Cursor, n: int) -> Cursor:
+    return Cursor(text=c.text, pos=c.pos + n)
+
+fn peek(c: Cursor) -> str:
+    return c.text[c.pos] if c.pos < c.text.len() else "<het>"
+
+fn next(c: Cursor) -> (str, Cursor):
+    return (peek(c), skip(c, 1))
+
+fn halves(xs: list[str]) -> Pair:
+    let left = start(xs)
+    let right = skip(left, xs.len() / 2)
+    return Pair(left=left, right=right, label=f"nua cua {xs.len()} dong, nhan nam tren heap")
+
+fn choose(c: Cursor, far: bool) -> Cursor:
+    let near = skip(c, 1)
+    let away = skip(skip(c, 1), 2)
+    if far:
+        return away
+    return near
+
+fn total(xs: list[str]) -> int:
+    var c = start(xs)
+    var size = 0
+    while c.pos < c.text.len():
+        size += peek(c).len()
+        c = skip(c, 1)
+    return size
+
+fn through_bound[R: Readable](r: R) -> str:
+    let c = r.second()
+    return peek(c)
+
+fn main():
+    var lines = ["dong mot nam tren heap", "dong hai nam tren heap", "dong ba nam tren heap", "dong bon"]
+    print(total(lines))
+
+    let first = start(lines)
+    let (word, rest) = next(first)
+    print(word, "|", peek(rest))
+    let picked = third_or_so(lines)
+    print(peek(picked))
+
+    let p = halves(lines)
+    print(p.label, peek(p.left), peek(p.right))
+    let copy = p
+    print(peek(copy.right))
+
+    var c = start(lines)
+    var seen: list[str] = []
+    for i in range(0, 6):
+        let (w, after) = next(c)
+        seen.push(w)
+        c = after
+        c.pos += 0
+    print(seen)
+
+    lines.push("dong nam, them sau khi moi view da het dung")
+    let v = last(lines)
+    print(v.value)
+    lines.clear()
+
+    let numbers = [3, 1, 4]
+    let n = last(numbers)
+    print(n.value + 1)
+
+    let doc = Document(lines=["tieu de trong tai lieu", "than bai cua tai lieu"], title="t")
+    let d = doc.cursor()
+    let e = doc.second()
+    print(peek(d), "|", peek(e), "|", through_bound(doc))
+
+fn third_or_so(xs: list[str]) -> Cursor:
+    let c = start(xs)
+    return choose(c, xs.len() > 3)

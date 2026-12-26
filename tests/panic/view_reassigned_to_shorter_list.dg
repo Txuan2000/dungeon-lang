@@ -1,0 +1,26 @@
+# expect-panic: chỉ số ngoài phạm vi: 3 (độ dài 1)
+ref struct Cur:
+    src: ref list[int]
+    pos: int
+
+fn same(xs: list[int]) -> ref list[int]:
+    return xs
+
+fn cur(xs: list[int]) -> Cur:
+    return Cur(src=same(xs), pos=0)
+
+fn main():
+    let xss = [range_list(100), [7]]
+    var c = cur(xss[0])
+    var sum = 0
+    for i in range(0, c.src.len()):
+        if i == 3:
+            c = cur(xss[1])
+        sum += c.src[i]
+    print("doc", sum)
+
+fn range_list(n: int) -> list[int]:
+    var out: list[int] = []
+    for i in range(0, n):
+        out.push(i)
+    return out

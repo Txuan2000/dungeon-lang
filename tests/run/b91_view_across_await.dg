@@ -1,0 +1,28 @@
+import std.task
+
+ref struct Cur:
+    src: ref list[str]
+    pos: int
+
+fn same(xs: list[str]) -> ref list[str]:
+    return xs
+
+fn cur(xs: list[str]) -> Cur:
+    return Cur(src=same(xs), pos=0)
+
+fn adv(c: Cur) -> Cur:
+    return Cur(src=c.src, pos=c.pos + 1)
+
+async fn work(n: int) -> int:
+    let xs = [f"phan tu {n} du dai de nam tren heap", f"thu hai {n} du dai de nam tren heap"]
+    var c = cur(xs)
+    await task.sleep_ms(1)
+    c = adv(c)
+    await task.sleep_ms(1)
+    return c.src[c.pos].len()
+
+async fn main():
+    var sum = 0
+    for i in range(0, 5):
+        sum += await work(i)
+    print(sum)

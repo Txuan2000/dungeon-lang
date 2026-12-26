@@ -1,0 +1,27 @@
+# expect-error-line: 25
+# hint: ) hoặc bị move trong khi biểu thức còn giữ tham chiếu vào nó
+ref struct View:
+    item: ref str
+
+ref struct Outer:
+    v: View
+
+fn first(xs: list[str]) -> ref str:
+    return xs[0]
+
+fn mkstr(s: str) -> str:
+    return s + " du dai de nam tren heap, khong nam trong bien"
+
+ref struct V2:
+    a: ref str
+    n: int
+
+fn wipe(xs: inout list[str]) -> int:
+    xs.clear()
+    return 1
+
+fn main():
+    var xs = [mkstr("a")]
+    let v = V2(a=first(xs), n=wipe(xs))
+    let junk = [mkstr("b"), mkstr("c")]
+    print(v.a, junk.len())

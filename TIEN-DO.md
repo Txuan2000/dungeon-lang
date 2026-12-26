@@ -1,6 +1,6 @@
 # Tiến độ Dungeon
 
-Cập nhật 25/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
+Cập nhật 26/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
 Đo lần cuối (23/12/2026, nhánh `feat/cfn-function-pointers`, `make verify` 15/15 stage PASS): Windows `cargo test --workspace --no-fail-fast` 503/503, `tests/run_all.sh` 571/571, clippy `-D warnings` và `fmt --check` sạch, `cargo audit` sạch (một ngoại lệ có lý do trong `.cargo/audit.toml`). Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 497/497, `run_all.sh` 457/457; ASan+UBSan+LSan 129/129, TSan 22/22 sạch; QEMU linux-arm64 và linux-riscv64 129/129 mỗi đích. `scripts/check_sanitize.sh` (UBSan trên Windows) không nằm trong `make verify`, lần chạy gần nhất 14/12: 177/177.
@@ -14,8 +14,8 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | ✅ Xong (F1, F2, N2, N4, N8, S2–S4, S10); N5 đã đo (`bench/`) | N5: đạt mục tiêu ngang Rust+kiểm-tràn (xem dòng N5 bên dưới) |
 | 2 — Hệ kiểu | ✅ Xong (F3, F4, F5, F14 `-> ref T`, S1), S19 (fuzz lexer/parser, ASan/UBSan, TSan và test đột biến `std.json`/giải nén, chạy tại máy trên Windows và Linux) | — (CI GitHub chạy tự động lại từ 23/12/2026) |
-| 3 — FFI C | ✅ Xong (F6 `import c`, F7 `[c-deps]` + `dg.lock`, S7, S8). **Mốc "game nhỏ dùng raylib"**: `examples/raylib_game` build và chạy thật trên windows-x64 và linux-x64-gnu (X11; WSL2/WSLg), kịch bản phím `DG_DEMO_KEYS` kiểm 15 trường hợp (tường, xu, quái, thua, chơi lại, thắng; opt-in `DG_TEST_GUI=1`). Ma trận kiểm thử đầy đủ F6/F7/S7/S8: [docs/KIEM-THU-MOC-3.md](docs/KIEM-THU-MOC-3.md). `dg add raylib` sinh cả bảng Linux. Ví dụ `02_fizzbuzz` (mốc giai đoạn 1) so đầu ra trong `run_all.sh` | raylib macOS (cần SDK Cocoa, chưa thử được); `import c` chưa nhập macro thực/so sánh/`?:`; `cfn` (con trỏ hàm C) chưa có `null_cfn` và `==`; TLS của lần tải chưa có test (đường tải và so băm đã có) |
-| 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn): bản `0.1.1` trên npm (windows-x64, linux-x64). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dg` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | N1 chưa trọn (zig vẫn cần cho helper C, release, Windows); đường clif chưa là mặc định |
+| 3 — FFI C | ✅ Xong (F6 `import c`, F7 `[c-deps]` + `dg.lock`, S7, S8). **Mốc "game nhỏ dùng raylib"**: `examples/raylib_game` build và chạy thật trên windows-x64 và linux-x64-gnu (X11; WSL2/WSLg), kịch bản phím `DG_DEMO_KEYS` kiểm 15 trường hợp (tường, xu, quái, thua, chơi lại, thắng; opt-in `DG_TEST_GUI=1`). Ma trận kiểm thử đầy đủ F6/F7/S7/S8: [docs/KIEM-THU-MOC-3.md](docs/KIEM-THU-MOC-3.md). `dg add raylib` sinh cả bảng Linux. Ví dụ `02_fizzbuzz` (mốc giai đoạn 1) so đầu ra trong `run_all.sh` | Chưa chạy game raylib trên máy Mac thật (CI chỉ build) |
+| 4 — Toolchain | ✅ Đạt tiêu chí đặc tả (bản thu hẹp đã chọn): bản `0.1.1` trên npm (windows-x64, linux-x64). Đã có: F8, F9, F15, S5, S6, S14, S16, S20, N3; N6 cho debug Linux qua `--backend clif` + linker ELF tự viết (~75 ms so với ~285 ms). **Mốc đạt** (kiểm tại máy): `dg` tĩnh trong image `FROM scratch` build cho linux-x64/arm64 | Giữ zig để biên dịch C, `import c`, bản release và link macOS/riscv64 (quyết định 26/12/2026: không nhúng LLVM, không tự viết linker macOS) |
 | 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dg lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dg update`), S13 (`dg audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
 | 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dg add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dg-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP" |
 | 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29: `std.http`, `std.pool`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói); HTTP/2 phía máy chủ và `fetch.client()` (25/12/2026) | — |
@@ -93,7 +93,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Tham chiếu trong `ref struct`: chỉ tạo bằng `let` bất biến từ lời gọi `-> ref`, field chỉ đọc, không trả về/không `inout` | Luật an toàn tối thiểu | 5 |
+| View (`ref struct` có field `ref`): field chỉ đọc, không `inout`, không ở giữa biểu thức (`f(view(xs))`), lambda và `async fn` không trả được | Đặt vào `let` trước; sửa bằng `c = skip(c, 1)` | — |
 
 **Thread / runtime**
 
@@ -118,7 +118,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Hạng mục | Nợ | Xử lý |
 | --- | --- | --- |
 | Runtime dựng sẵn | Debug windows-x64 (Cranelift): runtime biên dịch một lần thành object riêng trong `~/.dg/cache/clif`; chỉ giảm ~5% thời gian build khi thêm kiểu mới (~440 → ~420 ms), vì riêng khởi động `zig cc` đã ~130 ms. Release vẫn gộp runtime vào LLVM: tách ra làm fib chậm ~10% | Chỉ lợi nhiều khi không còn cần zig cho helper |
-| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (chưa nhúng LLVM vào `dg`); `-g --release` có debug info qua LLVM (PDB do zig link), `-g` không kèm `--release` vẫn qua C `-O0`; `-g --release` trên Linux và macOS cũng qua LLVM (DWARF), Windows arm64 có PDB như x64; release linux-x64, linux-arm64 và windows-arm64 cũng link không cần zig, macOS qua LLVM nhưng link bằng zig; `linux-riscv64` qua LLVM nhưng link bằng zig, `wasm32` vẫn release qua C; `libs` lùi về zig link | Sau giai đoạn 6 |
+| Release không zig | Release windows-x64 không còn link bằng zig, nhưng vẫn cần zig để biên dịch LLVM (không nhúng LLVM vào `dg`, quyết định 26/12/2026); `-g --release` có debug info qua LLVM (PDB do zig link), `-g` không kèm `--release` vẫn qua C `-O0`; `-g --release` trên Linux và macOS cũng qua LLVM (DWARF), Windows arm64 có PDB như x64; release linux-x64, linux-arm64 và windows-arm64 cũng link không cần zig, macOS qua LLVM nhưng link bằng zig; `linux-riscv64` qua LLVM nhưng link bằng zig, `wasm32` vẫn release qua C; `libs` lùi về zig link | Sau giai đoạn 6 |
 | Hiệu năng (N5, số hiện tại ở dòng N5 bên dưới) | fib ~1,4× C không kiểm tràn (nhưng 0,9× Rust có kiểm tràn); dictcount còn chuỗi load phụ thuộc `idx` → `keys` (1,2× C viết tay, 0,68× Rust; lợi tối đa ~15–20% trên một bài vi mô, nên **hoãn**: đo trên workload server thật trước; đổi layout đụng front/ir/cgen/jsgen/dg-opt và thứ tự chèn); `align 64` cho hàm người dùng là tinh chỉnh bố cục đo được, không phải bảo đảm | 7 |
 | Linker PE | Chưa PDB (`dg build -g` lấy PDB qua zig, cả backend C lẫn LLVM), Mach-O; DLL mới dùng cho module Python `--release` trên Windows; import lib dạng dài (`[c-deps]`) và thư viện hệ thống `libs` lùi về zig; CRT mingw học từ `zig cc -v` rồi cache; section GC theo từng section (object không tách section theo hàm được giữ nguyên) | 7 |
 
