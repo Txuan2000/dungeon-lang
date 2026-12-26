@@ -29,6 +29,7 @@
 ### Sửa
 - Trên Linux, `dg run` và `dg build` khi chương trình cũ còn đang chạy không còn báo "Text file busy" rồi phải link lại bằng zig: file mới thay chỗ file cũ, chương trình đang chạy không bị ảnh hưởng.
 - **An toàn bộ nhớ (Linux, macOS):** tên file, tham số dòng lệnh, biến môi trường không phải UTF-8 từng vào thẳng `str`, nên duyệt ký tự của chuỗi kết thúc bằng một ký tự dở có thể đọc quá biên một byte. Nay byte hỏng thành `\u{FFFD}`, như dữ liệu đọc từ tiến trình con và socket. Bản 0.1.1 có lỗi này.
+- Trên macOS, đóng cửa sổ terminal (`SIGHUP`) hay Ctrl+C có thể làm chương trình có tiến trình con hoặc dùng `std.term` chết vì gọi địa chỉ 0 thay vì dọn dẹp rồi thoát.
 - Trên Linux và macOS, `SIGTERM` gửi tới chương trình đang nghe Ctrl+C (`os.interrupt()`, hoặc lần hai sau `os.stop_signal()`) kết thúc luôn các tiến trình con đang chạy; ống nối với tiến trình con trên Linux không còn lọt sang tiến trình con khác tạo cùng lúc.
 - **`async` không còn bị bỏ đói:** khi thread nền hay chương trình con báo về liên tục, hoặc một task lặp `task.sleep_ms(0)`, các `sleep_ms`, thời hạn và socket khác từng đứng yên cho tới khi hết dồn dập. Bản 0.1.1 có lỗi này.
 - **Mỗi lệnh `dg` trên Windows chậm khoảng 6 giây** từ ngày thứ hai sau khi cài: việc dọn cache mỗi ngày một lần lại chạy ở mọi lệnh. Bản 0.1.1 có lỗi này.

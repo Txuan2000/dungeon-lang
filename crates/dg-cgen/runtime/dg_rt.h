@@ -373,7 +373,7 @@ static void dg_so_handler(int sig, siginfo_t* si, void* uc) {
     }
     signal(sig, SIG_DFL); /* a real wild access: return and fault again with the default action */
 }
-static __thread char dg_so_altstack[(size_t)64 << 10]; /* static TLS: nothing to free */
+static __thread _Alignas(16) char dg_so_altstack[(size_t)64 << 10]; /* static TLS: nothing to free */
 static __thread stack_t dg_so_prev; /* what was registered before ours (a sanitizer's own, or none) */
 static __thread int dg_so_installed; /* ours is registered and dg_so_prev is valid */
 static void dg_stack_guard_thread(void) {
@@ -1388,7 +1388,7 @@ static void dg_groups_die(int sig) {
 static int dg_group_index(int sig) { return sig == SIGINT ? 0 : sig == SIGQUIT ? 1 : sig == SIGHUP ? 2 : 3; }
 static void dg_group_signal(int sig, siginfo_t* info, void* ctx) {
     struct sigaction* old = &dg_group_old[dg_group_index(sig)];
-    if (!(old->sa_flags & SA_SIGINFO) && old->sa_handler == SIG_DFL) { dg_groups_die(sig); return; }
+    if (old->sa_handler == SIG_DFL) { dg_groups_die(sig); return; }
     dg_groups_forward(sig);
     if (old->sa_flags & SA_SIGINFO) old->sa_sigaction(sig, info, ctx);
     else old->sa_handler(sig);
@@ -1398,7 +1398,7 @@ static void dg_group_install(void) {
     for (int i = 0; i < 4; i++) {
         struct sigaction* old = &dg_group_old[i];
         if (sigaction(sigs[i], NULL, old) != 0) continue;
-        if (!(old->sa_flags & SA_SIGINFO) && (old->sa_handler == SIG_IGN || (dg_group_quiet && old->sa_handler == dg_group_quiet))) continue;
+        if (old->sa_handler == SIG_IGN || (dg_group_quiet && old->sa_handler == dg_group_quiet)) continue;
         struct sigaction a;
         memset(&a, 0, sizeof a);
         a.sa_sigaction = dg_group_signal;

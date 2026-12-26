@@ -15,6 +15,19 @@ WINDOWS = os.name == "nt"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def leave_siginfo_flags():
+    import ctypes as c
+
+    class Action(c.Structure):
+        _fields_ = [("handler", c.c_void_p), ("mask", c.c_uint32), ("flags", c.c_int)]
+
+    SA_SIGINFO = 0x40
+    libc = c.CDLL(None)
+    handler = c.cast(libc.abort, c.c_void_p).value
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        assert libc.sigaction(int(sig), c.byref(Action(handler, 0, SA_SIGINFO)), None) == 0
+
+
 class Console:
     def __init__(self, command):
         self.out = b""
@@ -33,12 +46,11 @@ class Console:
 
     def start_posix(self, command):
         import pty
-        import termios
 
         self.reader, self.keep = pty.openpty()
         self.writer = self.reader
         self.resize(80, 25)
-        self.before = termios.tcgetattr(self.keep)
+        self.before = self.mode()
         self.news, tell = os.pipe()
         finished, self.finish = os.pipe()
         if os.fork() == 0:
@@ -56,6 +68,8 @@ class Console:
         os.environ["TERM"] = "xterm-256color"
         pid = os.fork()
         if pid == 0:
+            if sys.platform == "darwin":
+                leave_siginfo_flags()
             os.execv(command[0], command)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         os.write(tell, b"%d\n" % pid)
@@ -156,12 +170,17 @@ class Console:
         time.sleep(0.1)
         return int(got)
 
+    def mode(self):
+        import termios
+
+        found = termios.tcgetattr(self.keep)
+        found[3] &= ~termios.PENDIN
+        return found
+
     def restored(self):
         assert self.out.rfind(b"\x1b[?2004l") > self.out.rfind(b"\x1b[?2004h"), "chưa tắt chế độ dán"
         if not WINDOWS:
-            import termios
-
-            assert termios.tcgetattr(self.keep) == self.before, "chưa trả lại chế độ terminal"
+            assert self.mode() == self.before, "chưa trả lại chế độ terminal"
 
 
 def editing(t):
