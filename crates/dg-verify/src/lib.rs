@@ -20,13 +20,15 @@ use value::{index, INDEX};
 
 const MOST_INSTANCES: usize = 600;
 
+pub const OUT_OF_MEMORY: &str = "unknown: out of memory";
+
 pub type Solve<'a> = dyn Fn(&str) -> Result<String, String> + Sync + 'a;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
     Proven,
     Refuted(Vec<(String, Value)>),
-    Unknown,
+    Unknown { out_of_memory: bool },
 }
 
 #[derive(Clone, Debug)]
@@ -91,7 +93,12 @@ struct Subject {
     unsupported: Option<String>,
 }
 
-pub fn verify(p: &Program, functions: &[FuncId], solve: &Solve) -> Result<Vec<Report>, String> {
+pub fn verify(
+    p: &Program,
+    functions: &[FuncId],
+    solve: &Solve,
+    at_once: usize,
+) -> Result<Vec<Report>, String> {
     let with_contract: Vec<bool> = p.funcs.iter().map(|f| contract::is_in(&f.body)).collect();
     let mut exposed = p.clone();
     dg_opt::expose(&mut exposed);
@@ -106,7 +113,7 @@ pub fn verify(p: &Program, functions: &[FuncId], solve: &Solve) -> Result<Vec<Re
             jobs.push((s, None));
         }
     }
-    let answers = in_parallel(jobs.len(), &|i| {
+    let answers = in_parallel(jobs.len(), at_once, &|i| {
         let (s, goal) = jobs[i];
         let s = &subjects[s];
         match goal {
@@ -115,7 +122,7 @@ pub fn verify(p: &Program, functions: &[FuncId], solve: &Solve) -> Result<Vec<Re
                 let answer = solve(&s.may_return())?;
                 Ok(match answer.starts_with("unsat") {
                     true => Verdict::Proven,
-                    false => Verdict::Unknown,
+                    false => unknown(&answer),
                 })
             }
         }
@@ -145,6 +152,12 @@ pub fn verify(p: &Program, functions: &[FuncId], solve: &Solve) -> Result<Vec<Re
     Ok(reports)
 }
 
+fn unknown(answer: &str) -> Verdict {
+    Verdict::Unknown {
+        out_of_memory: answer == OUT_OF_MEMORY,
+    }
+}
+
 fn assume_unproven_callees(p: &Program, called: &[&[FuncId]], reports: &mut [Report]) {
     loop {
         let proven: BTreeSet<FuncId> = reports
@@ -169,13 +182,13 @@ fn assume_unproven_callees(p: &Program, called: &[&[FuncId]], reports: &mut [Rep
 
 fn in_parallel<T: Send>(
     n: usize,
+    at_once: usize,
     work: &(dyn Fn(usize) -> Result<T, String> + Sync),
 ) -> Result<Vec<T>, String> {
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<(usize, Result<T, String>)>> = Mutex::new(vec![]);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
     std::thread::scope(|scope| {
-        for _ in 0..workers.min(n) {
+        for _ in 0..at_once.max(1).min(n) {
             scope.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 if i >= n {
@@ -288,9 +301,9 @@ fn decide(s: &Subject, g: &Goal, types: &[TypeDef], solve: &Solve) -> Result<Ver
             return Ok(Verdict::Proven);
         }
         let Some(model) = answer.strip_prefix("sat") else {
-            return Ok(Verdict::Unknown);
+            return Ok(unknown(&answer));
         };
-        Ok(read_model(s, model, items, types).map_or(Verdict::Unknown, Verdict::Refuted))
+        Ok(read_model(s, model, items, types).map_or(unknown(&answer), Verdict::Refuted))
     };
     let ask = |quantifiers: bool, only_small: bool| -> Result<Verdict, String> {
         let v = ask_for(quantifiers, only_small, model::SHOWN)?;
@@ -319,7 +332,7 @@ fn decide(s: &Subject, g: &Goal, types: &[TypeDef], solve: &Solve) -> Result<Ver
         (Verdict::Refuted(_), _) => full,
         (_, first) => first,
     };
-    if small.is_empty() || best == Verdict::Unknown && !quantified {
+    if small.is_empty() || matches!(best, Verdict::Unknown { .. }) && !quantified {
         return Ok(best);
     }
     Ok(match ask(quantified, true)? {
@@ -348,4 +361,65 @@ fn read_model(
         .iter()
         .map(|i| Some((i.name.clone(), reader.input(i)?)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_never_exceeds_the_limit_and_keeps_its_order() {
+        for (at_once, most) in [(0, 1), (1, 1), (3, 3), (64, 20)] {
+            let (running, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let done = in_parallel(20, at_once, &|i| {
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                running.fetch_sub(1, Ordering::SeqCst);
+                Ok(i)
+            });
+            assert_eq!(done.unwrap(), (0..20).collect::<Vec<_>>());
+            assert!(peak.into_inner() <= most, "{at_once}");
+        }
+    }
+
+    #[test]
+    fn a_solver_without_an_answer_proves_nothing() {
+        let subject = Subject {
+            func: 0,
+            lines: vec![],
+            every: vec![],
+            points: vec![],
+            goals: vec![],
+            inputs: vec![],
+            strings: vec![],
+            trusted: vec![],
+            called: vec![],
+            reached: None,
+            unsupported: None,
+        };
+        let goal = Goal {
+            what: String::new(),
+            loc: None,
+            lines: 0,
+            pc: "true".into(),
+            goal: "true".into(),
+        };
+        for (answer, out_of_memory) in [(OUT_OF_MEMORY, true), ("unknown", false)] {
+            let verdict = decide(&subject, &goal, &[], &|_| Ok(answer.into())).unwrap();
+            assert_eq!(verdict, Verdict::Unknown { out_of_memory });
+            let report = Report {
+                func: 0,
+                findings: vec![Finding {
+                    what: String::new(),
+                    loc: None,
+                    verdict,
+                }],
+                unsupported: None,
+                taken_on_trust: vec![],
+                never_returns: false,
+            };
+            assert_eq!(report.status(), Status::Unproven);
+        }
+    }
 }

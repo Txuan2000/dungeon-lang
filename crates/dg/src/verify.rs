@@ -71,8 +71,16 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
         true => vec![],
         false => {
             let solver = toolchain::ensure_solver()?;
-            let solve = |script: &str| toolchain::solve(&solver, script, timeout_ms);
-            dg_verify::verify(program, &functions, &solve)?
+            let share = toolchain::solver_share();
+            if share.memory_mb < toolchain::SOLVER_MEMORY_MB {
+                eprintln!(
+                    "cảnh báo: máy còn ít RAM trống, bộ giải chỉ được dùng {} MB (bình thường {} MB); điều kiện nào cần nhiều hơn sẽ không kết luận được",
+                    share.memory_mb,
+                    toolchain::SOLVER_MEMORY_MB
+                );
+            }
+            let solve = |s: &str| toolchain::solve(&solver, s, timeout_ms, share.memory_mb);
+            dg_verify::verify(program, &functions, &solve, share.at_once)?
         }
     };
     let mut checked: Vec<Checked> = reports
@@ -198,7 +206,12 @@ fn finding_json(p: &dg_ir::Program, f: &Finding, r: &Replayed) -> Json {
     let mut out = json!({ "message": f.what, "location": f.loc });
     match &f.verdict {
         Verdict::Proven => out["status"] = json!("proven"),
-        Verdict::Unknown => out["status"] = json!("unknown"),
+        Verdict::Unknown { out_of_memory } => {
+            out["status"] = json!("unknown");
+            if *out_of_memory {
+                out["reason"] = json!("out_of_memory");
+            }
+        }
         Verdict::Refuted(inputs) => {
             let inputs = inputs
                 .iter()
@@ -249,10 +262,13 @@ fn to_text(p: &dg_ir::Program, checked: &[Checked], skipped: &[(String, String)]
             let loc = f.loc.as_deref().unwrap_or(&c.loc);
             match &f.verdict {
                 Verdict::Proven => {}
-                Verdict::Unknown => say(format!(
-                    "  {loc}: {}\n    bộ giải chưa kết luận được (thử `--timeout` lớn hơn)",
-                    f.what
-                )),
+                Verdict::Unknown { out_of_memory } => {
+                    let why = match out_of_memory {
+                        true => "bộ giải hết bộ nhớ nên chưa kết luận được",
+                        false => "bộ giải chưa kết luận được (thử `--timeout` lớn hơn)",
+                    };
+                    say(format!("  {loc}: {}\n    {why}", f.what));
+                }
                 Verdict::Refuted(inputs) => {
                     let inputs: Vec<String> = inputs
                         .iter()

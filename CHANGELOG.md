@@ -13,6 +13,7 @@
 - `dg verify [--json]`: chứng minh hợp đồng, chỉ số trong biên, không tràn số, không chia cho 0 cho mọi đầu vào bằng bộ giải Bitwuzla (tự tải lần đầu, khoảng 6 MB). Điều kiện sai thì in phản ví dụ và chạy thử nó để xác nhận là lỗi thật. Hàm còn dựa vào hàm được gọi chưa chứng minh được báo riêng là "còn giả định" (`conditional`) và lệnh exit 1.
 
 ### Sửa
+- `dg verify` chọn số bộ giải chạy cùng lúc theo RAM còn trống và để hệ điều hành ép trần 2 GB mỗi bộ giải; trước đây máy nhiều CPU có thể hết RAM. Bộ giải hết bộ nhớ được báo riêng, không lẫn với hết giờ.
 - **An toàn bộ nhớ:** code an toàn có thể đọc bộ nhớ đã giải phóng qua `ref struct` có field `ref`: gán view cho biến sống lâu hơn nguồn, trả view nằm trong `ref struct` khác, trả view từ lambda hay `async fn`, sửa view lồng qua `inout`, hoặc sửa nguồn trong chính lời tạo view. Nay là lỗi biên dịch. Bản 0.1.1 có lỗi này.
 
 ## [0.1.1] — 2026-12-26

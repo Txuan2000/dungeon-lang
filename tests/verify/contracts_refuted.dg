@@ -1,0 +1,120 @@
+struct Pair:
+    a: int
+    b: int
+
+fn stale(x: inout int):
+    ensures x == old(x)
+    x = 0
+
+fn trusts_stale() -> int:
+    ensures result == 5
+    var x = 5
+    stale(x)
+    return x
+
+fn half_swap(a: inout int, b: inout int):
+    ensures a == old(b)
+    ensures b == old(a)
+    a = b
+
+fn trusts_half_swap() -> int:
+    ensures result == 12
+    var x = 1
+    var y = 2
+    half_swap(x, y)
+    return x + y * 10
+
+fn touches_both(p: inout Pair):
+    ensures p.a == 7
+    ensures p.b == old(p.b)
+    p.a = 7
+    p.b = 8
+
+fn trusts_other_field(p: inout Pair) -> int:
+    ensures result == old(p.b)
+    touches_both(p)
+    return p.b
+
+fn second_is_false(x: int) -> int:
+    ensures result >= x
+    ensures result > x
+    return x
+
+fn trusts_second() -> int:
+    ensures result > 3
+    return second_is_false(3)
+
+fn one_bad_branch(x: int) -> int:
+    ensures result > 0
+    if x > 10:
+        return 1
+    if x == 7:
+        return 0
+    return 2
+
+fn trusts_branch() -> int:
+    ensures result > 0
+    return one_bad_branch(7)
+
+fn divides_on_trust() -> int:
+    ensures result == result
+    return 10 / one_bad_branch(7)
+
+fn impossible(x: int) -> int:
+    ensures result < x and result > x
+    return x
+
+fn after_impossible() -> int:
+    ensures result == 777
+    let y = impossible(1)
+    return 10 / 0
+
+fn above() -> int:
+    ensures result == 777
+    return after_impossible()
+
+fn set_next(a: int, b: inout int):
+    requires a < 100
+    ensures b == a + 1
+    b = a + 1
+
+fn same_variable_twice() -> int:
+    ensures result == 5
+    var x = 5
+    set_next(x, x)
+    return x
+
+fn shared() -> int:
+    ensures result == 1
+    let a = rc(1)
+    let b = a
+    b.set(2)
+    return a.get()
+
+fn elements(xs: inout list[int], i: int, j: int):
+    requires i >= 0 and i < xs.len() and j >= 0 and j < xs.len()
+    ensures xs[i] == 1 and xs[j] == 2
+    xs[i] = 1
+    xs[j] = 2
+
+fn list_copy_wrong(xs: inout list[int]) -> bool:
+    requires xs.len() > 0
+    ensures result
+    let before = xs
+    xs[0] = 9
+    return before[0] == 9
+
+fn bump(x: inout int) -> int:
+    requires x < 100
+    ensures x == old(x) + 1
+    ensures result == x
+    x += 1
+    return x
+
+fn order_wrong() -> int:
+    ensures result == 33
+    var x = 1
+    return bump(x) * 10 + bump(x)
+
+fn main():
+    print(trusts_stale())
