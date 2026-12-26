@@ -1,0 +1,85 @@
+import std.fs
+import std.os
+import std.sqlite
+import std.thread
+
+fn all() -> Result[bool, sqlite.Error]:
+    let db = sqlite.open(":memory:")?
+    print(db.script("create table t(id integer primary key, a, b text unique); begin; commit")?)
+    let every = [sqlite.Value.Null, sqlite.Value.Int(-9223372036854775807), sqlite.Value.Float(0.1), sqlite.Value.Float(-1.5e300), sqlite.Value.Text(""), sqlite.Value.Text("Đường ơ ế 🎉\0sau"), sqlite.Value.Blob([]), sqlite.Value.Blob([0, 255, 7])]
+    var n = 0
+    for v in every:
+        n += 1
+        let none = db.query("insert into t(a, b) values (?, ?)", [v, sqlite.Value.Text(f"dòng {n}")])?
+        print(none, db.changes(), db.last_id())
+    let back = db.query("select a, typeof(a) from t order by id", [])?
+    for i in range(back.len()):
+        print(back[i][1], back[i][0] == every[i])
+    print(db.query("select cast(x'fffe41' as text)", [])?)
+    print(db.query("select 1 where 0", [])?.len())
+    print(db.query("select ?2, ?1", [sqlite.Value.Int(1), sqlite.Value.Int(2)])?)
+
+    for (sql, args) in [("select", []), ("", []), ("  ;", []), ("select 1; select 2", []), ("select ?", []), ("select 1", [sqlite.Value.Null]), ("insert into t(b) values ('dòng 1')", []), ("select \"không có\"", []), ("select 1\0", []), ("select load_extension('x')", []), ("pragma writable_schema=1; ", [])]:
+        match db.query(sql, args):
+            Ok(rows) => print("ok", rows)
+            Err(e) => print(e.code, e.text)
+    print(db.script("select 1; sai cú pháp"))
+    print(sqlite.open("khong/co/thu/muc.db"), sqlite.open("a\0b"))
+
+    let made = db.script("create virtual table docs using fts5(path, body, tokenize = 'unicode61')")?
+    for (path, body) in [("src/net.dg", "mở kết nối mạng, đọc và ghi"), ("src/fs.dg", "đọc file, ghi file, xóa file"), ("README.md", "ngôn ngữ Dungeon")]:
+        let none = db.query("insert into docs(path, body) values (?, ?)", [sqlite.Value.Text(path), sqlite.Value.Text(body)])?
+    print(db.query("select path from docs where docs match ? order by bm25(docs, 8.0, 1.0) limit ?", [sqlite.Value.Text("\"file\" OR \"mạng\""), sqlite.Value.Int(5)])?)
+
+    let fill = db.query("insert into t(a) with recursive c(n) as (select 1 union all select n + 1 from c where n < 50000) select n from c", [])?
+    print(db.changes(), db.query("select a from t where b is null", [])?.len())
+
+    let same = db
+    db.close()
+    db.close()
+    print(same.query("select 1", []), same.script("select 1"), same.changes(), same.last_id())
+    let next = sqlite.open(":memory:")?
+    print(same.query("select 1", []).is_err(), next.query("select 1", [])?)
+    next.close()
+    return Ok(true)
+
+fn add(db: sqlite.Db, who: int) -> int:
+    var done = 0
+    for i in range(200):
+        match db.query("insert into n(who, i) values (?, ?) returning i", [sqlite.Value.Int(who), sqlite.Value.Int(i)]):
+            Ok(rows) =>
+                if rows == [[sqlite.Value.Int(i)]]:
+                    done += 1
+            Err(e) => return -e.code
+    return done
+
+fn threads() -> Result[bool, sqlite.Error]:
+    let path = os.temp_dir() + f"/dg-sqlite-{os.pid()}.db"
+    let db = sqlite.open(path)?
+    let made = db.script("pragma journal_mode = wal; pragma synchronous = off; create table n(who, i)")?
+    let second = sqlite.open(path)?
+    thread.scope(fn(s):
+        let a = s.spawn(fn(): add(db, 1))
+        let b = s.spawn(fn(): add(db, 2))
+        let c = s.spawn(fn(): add(second, 3))
+        let d = s.spawn(fn(): add(second, 4))
+        print(a.join(), b.join(), c.join(), d.join())
+    )
+    second.close()
+    print(db.query("select count(*), count(distinct who) from n", [])?)
+    db.close()
+    let raced = sqlite.open(path)?
+    let other = raced
+    thread.scope(fn(s):
+        let t = s.spawn(fn(): add(other, 9))
+        raced.close()
+        let got = t.join()
+        print("đóng khi đang dùng", got == 200 or got == -21)
+    )
+    for end in ["", "-wal", "-shm"]:
+        let gone = fs.remove(path + end)
+    return Ok(true)
+
+fn main():
+    print(all())
+    print(threads())

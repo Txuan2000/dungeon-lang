@@ -23,6 +23,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("yaml", include_str!("../../dg-front/std/yaml.dg")),
     ("qr", include_str!("../../dg-front/std/qr.dg")),
     ("diff", include_str!("../../dg-front/std/diff.dg")),
+    ("sqlite", include_str!("../../dg-front/std/sqlite.dg")),
     ("term", include_str!("../../dg-front/std/term.dg")),
     ("process", include_str!("../../dg-front/std/process.dg")),
     ("json", include_str!("../../dg-front/std/json.dg")),

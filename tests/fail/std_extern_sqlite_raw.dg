@@ -1,0 +1,6 @@
+# expect-error-line: 6
+# hint: hàm nội bộ của module std
+import std.sqlite
+
+fn main():
+    sqlite.close_raw(4294967296)

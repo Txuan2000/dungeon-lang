@@ -1334,7 +1334,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   tĩnh hai thư viện này (zig tạo import lib từ `.def`) và chạy được nếu sau này cần.
 - **POSIX**: Linux glibc nạp OpenSSL 1.1+/3 của máy bằng `dlopen`; wasm trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng này"))`.
 - **Linux tĩnh (musl, đích mặc định `linux-*`) và macOS**: mbedTLS 3.6 LTS được biên dịch và link vào chương trình, chỉ khi chương trình có gọi TLS. `dg` tải mã nguồn
-  một lần (URL và SHA-256 ghim trong `crates/dg/src/tls_dep.rs`), object nằm trong cache như mọi `[c-deps]`. Vì thư viện nằm trong binary, **vá lỗi bảo mật
+  một lần (URL và SHA-256 ghim trong `crates/dg/src/bundled.rs`), object nằm trong cache như mọi `[c-deps]`. Vì thư viện nằm trong binary, **vá lỗi bảo mật
   của mbedTLS cần bản `dg` mới và build lại chương trình**; muốn dùng OpenSSL do hệ điều hành cập nhật thì build `--target linux-x64-gnu`.
   Kho CA: `SSL_CERT_FILE`, nếu không có thì các đường dẫn quen thuộc trong `/etc` (ảnh container rỗng phải tự có file CA; trên macOS là `/etc/ssl/cert.pem`, chứng chỉ thêm riêng vào Keychain không được dùng). Đã tắt: DTLS, thương lượng lại,
   PSK, trao đổi khóa RSA tĩnh.

@@ -5,6 +5,8 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 dg="$(realpath "$1")"
 built="${CARGO_TARGET_DIR:-$repo_root/target}/tmp"
+"$dg" build "$repo_root/tests/ffi/07_sqlite/src/main.dg" -o "${TMPDIR:-/tmp}/dg-sqlite-fetch" >/dev/null
+rm -f "${TMPDIR:-/tmp}/dg-sqlite-fetch"
 [ -f "$built/net_tls_server/cert.pem" ] && [ -f "$built/net_tls_mutual/ca.pem" ] || { echo "run first: cargo test -p dg --test net_tls -- server_side a_server_can" >&2; exit 1; }
 header="$(find "$HOME/.dg/cache/src" -path '*/include/mbedtls/ssl.h' | head -1)"
 library="${header%/include/mbedtls/ssl.h}"
@@ -26,6 +28,12 @@ gcc -std=c11 "${flags[@]}" "$work/dtls.c" "${objects[@]}" -o "$work/dtls" -lm -p
 ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/dtls" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/06_dtls/expected.out" "$work/out" \
     || { echo "FAIL dtls"; tail -60 "$work/out"; exit 1; }
 echo "ok dtls mbedtls"
+sqlite="$(dirname "$(find "$HOME/.dg/cache/src" -name sqlite3.c | head -1)")"
+"$dg" emit-c "$repo_root/tests/ffi/07_sqlite/src/main.dg" >"$work/sqlite_test.c"
+gcc "${flags[@]}" -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_FTS5 -DSQLITE_DQS=0 "-I$sqlite" -w "$work/sqlite_test.c" "$runtime/dg_sqlite.c" "$sqlite/sqlite3.c" -o "$work/sqlite_test" -lm -pthread -ldl
+ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/sqlite_test" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/07_sqlite/expected.out" "$work/out" \
+    || { echo "FAIL sqlite"; tail -60 "$work/out"; exit 1; }
+echo "ok sqlite"
 for path in server/srv server/web server/wss mutual/mutual; do
     programs="$built/net_tls_$(dirname "$path")"
     program="$(basename "$path")"

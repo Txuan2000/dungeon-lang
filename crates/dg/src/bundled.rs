@@ -4,6 +4,14 @@ use std::path::{Path, PathBuf};
 
 const URL: &str = "https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/mbedtls-3.6.8.tar.gz";
 const SHA256: &str = "245c192db137c25224b02f72c06f77144d1f2f29823648a022e20fc159b45260";
+const SQLITE_URL: &str = "https://sqlite.org/2026/sqlite-amalgamation-3540100.zip";
+const SQLITE_SHA256: &str = "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9";
+const SQLITE_GLUE: &str = "dg_sqlite.c";
+const SQLITE_DEFINES: &[&str] = &[
+    "SQLITE_OMIT_LOAD_EXTENSION",
+    "SQLITE_ENABLE_FTS5",
+    "SQLITE_DQS=0",
+];
 const GLUE: &str = "dg_mbedtls.c";
 const DTLS_GLUE: &str = "dg_mbedtls_dtls.c";
 const CONFIG: &str = "dg_mbedtls_config.h";
@@ -29,39 +37,72 @@ fn library_sources(root: &Path) -> Result<Vec<String>, String> {
 }
 
 fn part(
-    root: PathBuf,
-    id: String,
+    name: &str,
+    (url, sha256): (&str, &str),
+    (root, id): (&Path, &str),
     sources: Vec<String>,
     include: Vec<String>,
-    dtls: bool,
+    defines: &[String],
 ) -> Resolved {
-    let mut defines = vec![format!("MBEDTLS_USER_CONFIG_FILE=\"{CONFIG}\"")];
-    if dtls {
-        defines.push("DGM_DTLS=1".into());
-    }
     let dep = CDep {
-        name: "mbedtls".into(),
+        name: name.into(),
         source: Source::Url {
-            url: URL.into(),
-            sha256: Some(SHA256.into()),
+            url: url.into(),
+            sha256: Some(sha256.into()),
         },
         include,
         host_flags: vec![],
         sources,
-        defines,
+        defines: defines.to_vec(),
         libs: vec![],
         script: None,
         cargo: false,
     };
     Resolved {
         dep,
-        build_dir: root.clone(),
-        root,
-        id,
+        build_dir: root.into(),
+        root: root.into(),
+        id: id.into(),
     }
 }
 
 pub fn objects(program: &dg_ir::Program, target: &Target) -> Result<Vec<PathBuf>, String> {
+    let mut objects = mbedtls(program, target)?;
+    if target.arch != "wasm32" && calls(program, "dg_sqlite_") {
+        objects.extend(sqlite(target)?);
+    }
+    Ok(objects)
+}
+
+fn sqlite(target: &Target) -> Result<Vec<PathBuf>, String> {
+    let from = (SQLITE_URL, SQLITE_SHA256);
+    let (library, id) = toolchain::fetch_source(SQLITE_URL, Some(SQLITE_SHA256))?;
+    let (glue, glue_id) = toolchain::keep_files("sqlite", &[(SQLITE_GLUE, dg_cgen::SQLITE_GLUE)])?;
+    let headers = library.to_string_lossy().into_owned();
+    let defines: Vec<String> = SQLITE_DEFINES.iter().map(|d| d.to_string()).collect();
+    let id = format!("{id} {glue_id}");
+    let parts = [
+        part(
+            "sqlite",
+            from,
+            (&library, &id),
+            vec!["sqlite3.c".into()],
+            vec![".".into()],
+            &defines,
+        ),
+        part(
+            "sqlite",
+            from,
+            (&glue, &id),
+            vec![SQLITE_GLUE.into()],
+            vec![headers],
+            &defines,
+        ),
+    ];
+    toolchain::build_objects(&parts, target, true)
+}
+
+fn mbedtls(program: &dg_ir::Program, target: &Target) -> Result<Vec<PathBuf>, String> {
     let bundled = target.triple.contains("-linux-musl") || target.os == "macos";
     let tls = bundled && calls(program, "dg_tls_");
     let dtls = target.arch != "wasm32" && calls(program, "dg_dtls_");
@@ -85,15 +126,28 @@ pub fn objects(program: &dg_ir::Program, target: &Target) -> Result<Vec<PathBuf>
         .filter(|(used, _)| *used)
         .map(|(_, name)| name.to_string())
         .collect();
+    let from = (URL, SHA256);
+    let mut defines = vec![format!("MBEDTLS_USER_CONFIG_FILE=\"{CONFIG}\"")];
+    if dtls {
+        defines.push("DGM_DTLS=1".into());
+    }
     let parts = [
         part(
-            library.clone(),
-            id.clone(),
+            "mbedtls",
+            from,
+            (&library, &id),
             library_sources(&library)?,
             vec!["include".into(), "library".into(), glue_dir],
-            dtls,
+            &defines,
         ),
-        part(glue, id, glue_sources, vec![headers, ".".into()], dtls),
+        part(
+            "mbedtls",
+            from,
+            (&glue, &id),
+            glue_sources,
+            vec![headers, ".".into()],
+            &defines,
+        ),
     ];
     toolchain::build_objects(&parts, target, true)
 }

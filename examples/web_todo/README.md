@@ -42,9 +42,9 @@ App không có đăng nhập: muốn mở ra mạng thì đặt sau một revers
 
 ## Cấu trúc
 
-- `src/db.dg`: bọc SQLite, mọi `unsafe:` nằm ở đây; `Db.query` trả `Result`, tham số luôn đi qua `?`.
+- `src/db.dg`: nhóm kết nối `std.sqlite`; ứng dụng không có `unsafe:` nào, tham số luôn đi qua `?`.
 - `src/api.dg`: route, middleware, kiểm dữ liệu vào.
 - `src/main.dg`: cấu hình, chạy server, test.
 
 Có bốn kết nối SQLite (`std.pool`), mỗi kết nối trên một thread nền: câu lệnh chậm không giữ các request khác lại, và các câu đọc chạy song song.
-SQLite vẫn chỉ cho một câu ghi mỗi lúc; các câu ghi khác đợi tối đa 2 giây.
+SQLite vẫn chỉ cho một câu ghi mỗi lúc; các câu ghi khác đợi tối đa 5 giây.

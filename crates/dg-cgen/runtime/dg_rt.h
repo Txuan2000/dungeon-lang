@@ -5288,6 +5288,149 @@ static void dg_dtls_close(int64_t id) {
 #endif
 #endif
 
+#ifdef DG_SQLITE
+static void dg_sqlite_say(dg_str* msg, const char* t) { dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t))); }
+#ifdef __wasm__
+static int64_t dg_sqlite_open(dg_str path, int64_t* id, dg_str* msg) { (void)path; (void)id; dg_sqlite_say(msg, "std.sqlite không có trên wasm32"); return 1; }
+static int64_t dg_sqlite_query(int64_t id, dg_str sql, void* cells, void* floats, void* bytes, int64_t* columns, dg_str* msg) { (void)id; (void)sql; (void)cells; (void)floats; (void)bytes; (void)columns; dg_sqlite_say(msg, "std.sqlite không có trên wasm32"); return 1; }
+static int64_t dg_sqlite_script(int64_t id, dg_str sql, dg_str* msg) { (void)id; (void)sql; dg_sqlite_say(msg, "std.sqlite không có trên wasm32"); return 1; }
+static int64_t dg_sqlite_changes(int64_t id) { (void)id; return 0; }
+static int64_t dg_sqlite_last_id(int64_t id) { (void)id; return 0; }
+static void dg_sqlite_close(int64_t id) { (void)id; }
+#else
+typedef struct { unsigned char* p; size_t len, cap; int full; } dgs_buf;
+typedef struct { dgs_buf cells, floats, bytes; } dgs_values;
+int dgs_open(const char* path, void** db, char** why);
+void dgs_close(void* db);
+int dgs_query(void* db, const char* sql, const dgs_values* in, dgs_values* out, int64_t* columns, char** why);
+void dgs_free(dgs_values* v);
+int dgs_script(void* db, const char* sql, char** why);
+int64_t dgs_changes(void* db);
+int64_t dgs_last_id(void* db);
+typedef struct { void* db; int64_t users; uint32_t gen; bool closed; } dg_sqlite_slot;
+static dg_mutex dg_sqlite_m = DG_MUTEX_INIT;
+static dg_sqlite_slot* dg_sqlite_slots;
+static int64_t dg_sqlite_n;
+static void* dg_sqlite_use(int64_t id) {
+    int64_t at = id & 0xffffffff;
+    void* db = NULL;
+    dg_lock(&dg_sqlite_m);
+    if (id >= 0 && at < dg_sqlite_n && dg_sqlite_slots[at].gen == (uint32_t)(id >> 32) && dg_sqlite_slots[at].db && !dg_sqlite_slots[at].closed) {
+        db = dg_sqlite_slots[at].db;
+        dg_sqlite_slots[at].users++;
+    }
+    dg_unlock(&dg_sqlite_m);
+    return db;
+}
+static void dg_sqlite_done(int64_t id, bool close) {
+    dg_sqlite_slot* s;
+    void* last = NULL;
+    dg_lock(&dg_sqlite_m);
+    s = &dg_sqlite_slots[id & 0xffffffff];
+    if (close) s->closed = true;
+    if (--s->users == 0 && s->closed) { last = s->db; s->db = NULL; }
+    dg_unlock(&dg_sqlite_m);
+    if (last) dgs_close(last);
+}
+static char* dg_sqlite_cstr(dg_str s) {
+    if (s.len > 0 && memchr(s.ptr, 0, (size_t)s.len)) return NULL;
+    char* c = (char*)dg_alloc((size_t)s.len + 1);
+    if (s.len > 0) memcpy(c, s.ptr, (size_t)s.len);
+    c[s.len] = 0;
+    return c;
+}
+static int64_t dg_sqlite_fail(dg_str* msg, int rc, char* why) {
+    dg_sqlite_say(msg, why ? why : "hết bộ nhớ");
+    free(why);
+    return rc;
+}
+static int64_t dg_sqlite_open(dg_str path, int64_t* id, dg_str* msg) {
+    char* c = dg_sqlite_cstr(path);
+    if (!c) { dg_sqlite_say(msg, "đường dẫn chứa byte 0"); return 21; }
+    void* db = NULL;
+    char* why = NULL;
+    int rc = dgs_open(c, &db, &why);
+    dg_free(c);
+    if (rc != 0) return dg_sqlite_fail(msg, rc, why);
+    dg_lock(&dg_sqlite_m);
+    int64_t at = 0;
+    while (at < dg_sqlite_n && (dg_sqlite_slots[at].db || dg_sqlite_slots[at].gen == 0x7fffffff)) at++;
+    if (at == dg_sqlite_n) {
+        int64_t n = dg_sqlite_n ? dg_sqlite_n * 2 : 8;
+        dg_sqlite_slots = (dg_sqlite_slot*)realloc(dg_sqlite_slots, (size_t)n * sizeof *dg_sqlite_slots);
+        if (!dg_sqlite_slots) dg_panic_oom();
+        memset(dg_sqlite_slots + dg_sqlite_n, 0, (size_t)(n - dg_sqlite_n) * sizeof *dg_sqlite_slots);
+        dg_sqlite_n = n;
+    }
+    dg_sqlite_slot* s = &dg_sqlite_slots[at];
+    s->db = db;
+    s->users = 0;
+    s->closed = false;
+    s->gen++;
+    *id = (int64_t)s->gen << 32 | at;
+    dg_unlock(&dg_sqlite_m);
+    return 0;
+}
+typedef struct { void* data; int64_t len, cap; } dg_sqlite_list;
+static dgs_buf dg_sqlite_in(const void* list, size_t each) {
+    const dg_sqlite_list* l = (const dg_sqlite_list*)list;
+    dgs_buf b = { (unsigned char*)l->data, (size_t)l->len * each, 0, 0 };
+    return b;
+}
+static void dg_sqlite_out(void* list, const dgs_buf* b, int64_t each) {
+    dg_sqlite_list* l = (dg_sqlite_list*)list;
+    int64_t n = (int64_t)(b->len / (size_t)each);
+    if (l->cap < n) {
+        l->data = dg_realloc_n(l->data, n, each);
+        l->cap = n;
+    }
+    if (n > 0) memcpy(l->data, b->p, b->len);
+    l->len = n;
+}
+static int64_t dg_sqlite_query(int64_t id, dg_str sql, void* cells, void* floats, void* bytes, int64_t* columns, dg_str* msg) {
+    char* c = dg_sqlite_cstr(sql);
+    if (!c) { dg_sqlite_say(msg, "câu lệnh chứa byte 0"); return 21; }
+    void* db = dg_sqlite_use(id);
+    if (!db) { dg_free(c); dg_sqlite_say(msg, "cơ sở dữ liệu đã đóng"); return 21; }
+    dgs_values in = { dg_sqlite_in(cells, 8), dg_sqlite_in(floats, 8), dg_sqlite_in(bytes, 1) }, out;
+    memset(&out, 0, sizeof out);
+    char* why = NULL;
+    int rc = dgs_query(db, c, &in, &out, columns, &why);
+    dg_free(c);
+    dg_sqlite_done(id, false);
+    if (rc != 0) return dg_sqlite_fail(msg, rc, why);
+    dg_sqlite_out(cells, &out.cells, 8);
+    dg_sqlite_out(floats, &out.floats, 8);
+    dg_sqlite_out(bytes, &out.bytes, 1);
+    dgs_free(&out);
+    return 0;
+}
+static int64_t dg_sqlite_script(int64_t id, dg_str sql, dg_str* msg) {
+    char* c = dg_sqlite_cstr(sql);
+    if (!c) { dg_sqlite_say(msg, "câu lệnh chứa byte 0"); return 21; }
+    void* db = dg_sqlite_use(id);
+    if (!db) { dg_free(c); dg_sqlite_say(msg, "cơ sở dữ liệu đã đóng"); return 21; }
+    char* why = NULL;
+    int rc = dgs_script(db, c, &why);
+    dg_free(c);
+    dg_sqlite_done(id, false);
+    return rc == 0 ? 0 : dg_sqlite_fail(msg, rc, why);
+}
+static int64_t dg_sqlite_ask(int64_t id, int64_t (*what)(void*)) {
+    void* db = dg_sqlite_use(id);
+    if (!db) return 0;
+    int64_t n = what(db);
+    dg_sqlite_done(id, false);
+    return n;
+}
+static int64_t dg_sqlite_changes(int64_t id) { return dg_sqlite_ask(id, dgs_changes); }
+static int64_t dg_sqlite_last_id(int64_t id) { return dg_sqlite_ask(id, dgs_last_id); }
+static void dg_sqlite_close(int64_t id) {
+    if (dg_sqlite_use(id)) dg_sqlite_done(id, true);
+}
+#endif
+#endif
+
 /* ---------------------------------------------------------------- std.net (TCP, non-blocking, DG_NET) */
 /* Every socket is non-blocking. The Dungeon side (std/net.dg) loops: try the operation, and on
    "not ready" (10) await `dg_net_wait(fd, ev)`, a future the event loop completes when `poll` /

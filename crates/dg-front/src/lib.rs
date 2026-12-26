@@ -89,6 +89,7 @@ const DTLS_SRC: &str = include_str!("../std/dtls.dg");
 const YAML_SRC: &str = include_str!("../std/yaml.dg");
 const QR_SRC: &str = include_str!("../std/qr.dg");
 const DIFF_SRC: &str = include_str!("../std/diff.dg");
+const SQLITE_SRC: &str = include_str!("../std/sqlite.dg");
 const TERM_SRC: &str = include_str!("../std/term.dg");
 const PROCESS_SRC: &str = include_str!("../std/process.dg");
 const GZIP_SRC: &str = include_str!("../std/gzip.dg");
@@ -124,6 +125,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "yaml" => Some(YAML_SRC),
         "qr" => Some(QR_SRC),
         "diff" => Some(DIFF_SRC),
+        "sqlite" => Some(SQLITE_SRC),
         "term" => Some(TERM_SRC),
         "process" => Some(PROCESS_SRC),
         "crypto" => Some(CRYPTO_SRC),
