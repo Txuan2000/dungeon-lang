@@ -552,6 +552,18 @@ fn http_agent(https_only: bool, status_as_error: bool, silence: Duration) -> ure
         .into()
 }
 
+const MAX_DOWNLOAD: u64 = 1 << 30;
+const MAX_UNPACKED: u64 = 4 << 30;
+
+fn copy_within(r: &mut dyn Read, w: &mut dyn Write, room: &mut u64) -> Result<(), String> {
+    let got = std::io::copy(&mut r.take(*room + 1), w).map_err(|e| e.to_string())?;
+    if got > *room {
+        return Err("nội dung lớn hơn mức cho phép".into());
+    }
+    *room -= got;
+    Ok(())
+}
+
 fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Result<String, String> {
     let agent = http_agent(https_only, true, SILENT_SERVER);
     let mut resp = agent
@@ -569,6 +581,12 @@ fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Resu
             .map_err(|e| format!("lỗi khi tải {url}: {e}"))?;
         if n == 0 {
             break;
+        }
+        if got + n as u64 > MAX_DOWNLOAD {
+            return Err(format!(
+                "{url} lớn hơn {} MiB, dừng lại",
+                MAX_DOWNLOAD >> 20
+            ));
         }
         hasher.update(&buf[..n]);
         file.write_all(&buf[..n])
@@ -710,7 +728,7 @@ pub(crate) fn fetch_archive(
         let dest = root.join(&actual);
         if !dest.is_dir() {
             let x = tmp.join("x");
-            extract(&archive, url, &x)?;
+            extract(&archive, url, &x, MAX_UNPACKED)?;
             let mut top = fs::read_dir(&x)
                 .map_err(|e| e.to_string())?
                 .filter_map(|e| e.ok());
@@ -741,18 +759,17 @@ pub(crate) fn fetch_archive(
 
 /// Extracts .tar.gz/.tgz/.zip into `out`, refusing any entry that could land outside it
 /// (`..`, absolute paths, symlinks/hardlinks/devices).
-fn extract(archive: &Path, url: &str, out: &Path) -> Result<(), String> {
+fn extract(archive: &Path, url: &str, out: &Path, mut room: u64) -> Result<(), String> {
     let f = fs::File::open(archive).map_err(|e| e.to_string())?;
     let unsafe_entry = |name: &str| format!("file nén chứa mục không an toàn `{name}`, dừng lại");
     let io = |e: std::io::Error| format!("giải nén thất bại: {e}");
-    let write = |rel: &Path, r: &mut dyn Read| -> Result<(), String> {
+    let mut write = |rel: &Path, r: &mut dyn Read| -> Result<(), String> {
         let p = out.join(rel);
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent).map_err(io)?;
         }
         let mut f = fs::File::create(&p).map_err(io)?;
-        std::io::copy(r, &mut f).map_err(io)?;
-        Ok(())
+        copy_within(r, &mut f, &mut room).map_err(|e| format!("giải nén thất bại: {e}"))
     };
     if url.split(['?', '#']).next().unwrap_or("").ends_with(".zip") {
         let zerr = |e: zip::result::ZipError| format!("giải nén zip thất bại: {e}");
@@ -2955,7 +2972,7 @@ mod tests {
             let a = dir.join(name);
             fs::write(&a, bytes).unwrap();
             let out = dir.join(format!("{name}.out"));
-            extract(&a, &format!("https://x/{name}"), &out).map(|_| out)
+            extract(&a, &format!("https://x/{name}"), &out, 3).map(|_| out)
         };
         let ok = run("ok.tar.gz", tgz(&[("top/src/a.c", Regular)])).unwrap();
         assert_eq!(fs::read(ok.join("top/src/a.c")).unwrap(), b"hi");
@@ -2966,6 +2983,8 @@ mod tests {
         assert_eq!(fs::read(ok.join("top/a.h")).unwrap(), b"hi");
         assert!(run("dd.zip", zip_with(&["top/../../evil.c"])).is_err());
         assert!(run("abs.zip", zip_with(&["/evil.c"])).is_err());
+        assert!(run("big.tgz", tgz(&[("top/a", Regular), ("top/b", Regular)])).is_err());
+        assert!(run("big.zip", zip_with(&["top/a", "top/b"])).is_err());
         assert!(!dir.parent().unwrap().join("evil.c").exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3085,7 +3104,7 @@ mod tests {
             let work = base.join(i.to_string());
             fs::create_dir_all(&work).unwrap();
             fs::write(work.join("a"), &bytes).unwrap();
-            let _ = extract(&work.join("a"), url, &work.join("out"));
+            let _ = extract(&work.join("a"), url, &work.join("out"), MAX_UNPACKED);
             let mut names: Vec<_> = fs::read_dir(&work)
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
