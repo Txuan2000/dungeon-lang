@@ -4,6 +4,10 @@
 
 ## [Chưa phát hành]
 
+## [0.1.2] — 2026-12-26
+
+Thư viện đủ để viết một công cụ dòng lệnh dài hơi, và `dg verify` để chứng minh hợp đồng của hàm. Nên nâng cấp từ `0.1.1`: bản đó có hai lỗi đọc sai bộ nhớ từ code an toàn, và mỗi lệnh `dg` trên Windows chậm khoảng 6 giây (xem mục Sửa).
+
 ### Thêm
 - `fetch.stream(r)`: nhận response dần khi server còn đang gửi, đọc theo khối, theo dòng hoặc theo sự kiện SSE; `close()` ở task khác hủy giữa chừng.
 - `process.start(..)`: chương trình con chạy song song, ghi stdin và đọc stdout/stderr dần, đợi có hạn, giết cả cây tiến trình.

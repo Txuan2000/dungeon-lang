@@ -58,6 +58,7 @@ running=0
 # first `import c` prepares translate-c (~1 min); first c-dep project builds its objects
 "$dg" build tests/run/43_c_stdlib.dg -o "$work/warm-c$exe" >/dev/null 2>&1
 (cd tests/ffi/01_counter && "$dg" build >/dev/null 2>&1)
+(cd tests/ffi/05_cpp && "$dg" build >/dev/null 2>&1 && "$dg" build --release >/dev/null 2>&1)
 
 # pass/fail/warn print the case's verdict line and record it in the case's status file ($ST)
 pass() { echo "PASS $*"; echo P >>"$ST"; }
