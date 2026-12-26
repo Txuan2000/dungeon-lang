@@ -47,5 +47,4 @@ Chưa chạy cho nhánh này. Kết quả sẽ nằm ở PR; gộp chỉ khi CI 
 ## Chưa kiểm
 
 - Chưa đo model AI nào bằng bộ chấm mới, nên chưa có số pass@1 hay chi phí token.
-- Trần 1 GiB khi tải chưa có test riêng; trần khi giải nén thì có.
-- Kiểm IR sau tối ưu chưa được thử bằng một lỗi cài cố ý.
+- Trần 1 GiB khi tải và phép kiểm IR sau tối ưu chưa có test tự động. Cả hai đã được thử tay bằng một lỗi cài tạm và đều chặn đúng.
