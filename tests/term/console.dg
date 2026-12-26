@@ -22,13 +22,17 @@ async fn count(n: Arc[int], on: Arc[bool]):
         await task.sleep_ms(10)
         n.set(n.get() + 1)
 
-async fn interrupts():
-    print("INTERRUPT READY")
-    io.flush()
+async fn wait_interrupts():
     for i in range(2):
         await os.interrupt()
         print("INTERRUPT", i)
         io.flush()
+
+async fn interrupts():
+    let waiting = wait_interrupts()
+    print("INTERRUPT READY")
+    io.flush()
+    await waiting
 
 async fn main():
     print("SIZE", term.size(), term.has_keyboard(), term.has_screen(), term.enable_colors())

@@ -1,0 +1,9 @@
+threads
+timers fired
+echoed 20
+zero sleeps
+timers fired
+echoed 20
+both
+timers fired
+echoed 20

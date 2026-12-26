@@ -1837,15 +1837,19 @@ static int dg_wk[2] = { -1, -1 };
 #endif
 static void dg_wk_net_init(void);
 static bool dg_wk_net_post(void);
+static int dg_wk_sent;
 static void dg_wk_signal(void) {
+    if (__atomic_exchange_n(&dg_wk_sent, 1, __ATOMIC_ACQ_REL)) return;
 #ifdef _WIN32
-    if (!dg_wk_net_post()) SetEvent(dg_wk_event);
+    bool sent = dg_wk_net_post() || SetEvent(dg_wk_event);
 #elif !defined(__wasm__)
     int e = errno;
-    ssize_t n = write(dg_wk[1], "", 1);
-    (void)n;
+    bool sent = write(dg_wk[1], "", 1) == 1;
     errno = e;
+#else
+    bool sent = true;
 #endif
+    if (!sent) __atomic_store_n(&dg_wk_sent, 0, __ATOMIC_RELEASE);
 }
 static void dg_wk_init(void) {
 #ifdef __wasm__
@@ -1872,6 +1876,7 @@ static void dg_wk_drain(void) {
     char b[64];
     while (read(dg_wk[0], b, sizeof b) == (ssize_t)sizeof b) {}
 #endif
+    __atomic_exchange_n(&dg_wk_sent, 0, __ATOMIC_ACQ_REL);
 }
 static void dg_job_park(void) { dg_job_parks = true; }
 static void dg_exec_only(void) {
@@ -2122,7 +2127,7 @@ static void dg_io_wait(int64_t ms) {
     dg_fine_timer(ms);
     if (dg_wk_up) {
 #ifdef _WIN32
-        WaitForSingleObject(dg_wk_event, ms < 0 ? INFINITE : (DWORD)(ms > 0x7ffffff0 ? 0x7ffffff0 : ms));
+        if (WaitForSingleObject(dg_wk_event, ms < 0 ? INFINITE : (DWORD)(ms > 0x7ffffff0 ? 0x7ffffff0 : ms)) == WAIT_OBJECT_0) dg_wk_drain();
 #elif !defined(__wasm__)
         struct pollfd f = { dg_wk[0], POLLIN, 0 };
         if (poll(&f, 1, ms < 0 ? -1 : (int)(ms > 0x7fffffff ? 0x7fffffff : ms)) > 0) dg_wk_drain();
@@ -2340,7 +2345,7 @@ static dg_chan* dg_task_sleep(int64_t ms) {
     dg_exec_only();
     dg_chan* c = dg_chan_new(1, NULL);
     if (dg_loop_now < 0) dg_loop_now = dg_now_ms();
-    dg_timer t = { dg_deadline(dg_loop_now, ms), 0, c, -1, NULL };
+    dg_timer t = { ms > 0 ? dg_deadline(dg_loop_now, ms) : dg_now_ms(), 0, c, -1, NULL };
     dg_timer_add(t);
     return c;
 }
@@ -2563,16 +2568,13 @@ static void dg_tasks_end(void) {
     dg_jobs_wait();
 }
 static void dg_run_ready(void) {
-    for (;;) {
-        dg_remote_drain(); /* wakes sent by threads while the executor thread was in a thread.scope */
-        if (!dg_rq_head) return;
-        while (dg_rq_head) {
-            dg_task* t = dg_rq_head;
-            dg_rq_head = t->next;
-            if (!dg_rq_head) dg_rq_tail = NULL;
-            t->queued = false;
-            dg_task_run(t);
-        }
+    dg_remote_drain();
+    while (dg_rq_head) {
+        dg_task* t = dg_rq_head;
+        dg_rq_head = t->next;
+        if (!dg_rq_head) dg_rq_tail = NULL;
+        t->queued = false;
+        dg_task_run(t);
     }
 }
 static bool dg_chan_has(dg_chan* c) {
@@ -2598,7 +2600,6 @@ static void dg_run_loop(dg_chan* rx) {
         dg_loc_p = NULL;
         if (dg_chan_has(rx)) { dg_loop_end(); dg_tasks_end(); return; }
         int ext = dg_remote_state();
-        if (ext == 0) continue;
 #ifdef DG_NET
         int64_t nw = dg_nwaiters;
 #else
@@ -2607,14 +2608,16 @@ static void dg_run_loop(dg_chan* rx) {
         if (dg_ntimers == 0 && nw == 0 && ext == 2) dg_panic_cstr_at(rx->task ? ((dg_task*)rx->task)->at : NULL, "bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
         int64_t now = dg_now_ms();
         int64_t wait = dg_ntimers > 0 ? (dg_timers[0].at > now ? dg_timers[0].at - now : 0) : -1;
+        if (ext == 0) wait = 0;
 #ifdef DG_NET
-        if (nw > 0 || dg_wk_up) dg_net_poll(wait);
+        if (nw > 0 || (dg_wk_up && ext != 0)) dg_net_poll(wait);
         else
 #endif
         dg_io_wait(wait);
         now = dg_now_ms();
         dg_loop_now = now;
-        while (dg_ntimers > 0 && dg_timers[0].at <= now) {
+        int64_t turn = dg_timer_seq;
+        while (dg_ntimers > 0 && dg_timers[0].at <= now && dg_timers[0].seq < turn) {
             dg_timer t = dg_timer_take(0);
             dg_loop_now = t.at;
 #ifdef DG_NET
@@ -5837,7 +5840,7 @@ static void dg_net_poll(int64_t wait_ms) {
     if (!GetQueuedCompletionStatusEx(dg_iocp, e, 64, &got, t, FALSE)) return; /* timeout: the loop turns again */
     for (ULONG i = 0; i < got; i++) { /* any event (even error/hangup) lets the task retry its call */
         dg_afd_wait* w = (dg_afd_wait*)e[i].lpOverlapped;
-        if (!w) continue;
+        if (!w) { dg_wk_drain(); continue; }
         if (w->kind == DG_WAIT_DNS) {
             dg_net_ready(&w->c);
             dg_nwaiters--;
