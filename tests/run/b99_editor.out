@@ -1,0 +1,632 @@
+== basic
+R 20
+  |>|
+  cursor 0 2
+K 68 -> C cur=1 "h"
+K 65 -> C cur=2 "he"
+K 6c -> C cur=3 "hel"
+K 6c -> C cur=4 "hell"
+K 6f -> C cur=5 "hello"
+R 20
+  |> hello|
+  cursor 0 7
+K 7f -> C cur=4 "hell"
+K 1b5b44 -> C cur=3 "hell"
+K 1b5b44 -> C cur=2 "hell"
+R 20
+  |> hell|
+  cursor 0 4
+K 58 -> C cur=3 "heXll"
+R 20
+  |> heXll|
+  cursor 0 5
+K 1b5b48 -> C cur=0 "heXll"
+R 20
+  |> heXll|
+  cursor 0 2
+K 1b5b46 -> C cur=5 "heXll"
+R 20
+  |> heXll|
+  cursor 0 7
+K 01 -> C cur=0 "heXll"
+K 0b -> C cur=0 ""
+R 20
+  |>|
+  cursor 0 2
+K 19 -> C cur=5 "heXll"
+K 19 -> C cur=10 "heXllheXll"
+R 20
+  |> heXllheXll|
+  cursor 0 12
+K 1f -> C cur=5 "heXll"
+R 20
+  |> heXll|
+  cursor 0 7
+== wrap
+R 10
+  |>|
+  cursor 0 2
+K 61 -> C cur=1 "a"
+K 62 -> C cur=2 "ab"
+K 63 -> C cur=3 "abc"
+K 64 -> C cur=4 "abcd"
+K 65 -> C cur=5 "abcde"
+K 66 -> C cur=6 "abcdef"
+K 67 -> C cur=7 "abcdefg"
+K 68 -> C cur=8 "abcdefgh"
+K 69 -> C cur=9 "abcdefghi"
+K 6a -> C cur=10 "abcdefghij"
+R 10
+  |> abcdefgh|
+  |ij|
+  cursor 1 2
+K 6b -> C cur=11 "abcdefghijk"
+K 6c -> C cur=12 "abcdefghijkl"
+K 6d -> C cur=13 "abcdefghijklm"
+R 10
+  |> abcdefgh|
+  |ijklm|
+  cursor 1 5
+K 1b5b44 -> C cur=12 "abcdefghijklm"
+K 1b5b44 -> C cur=11 "abcdefghijklm"
+R 10
+  |> abcdefgh|
+  |ijklm|
+  cursor 1 3
+K 31 -> C cur=12 "abcdefghijk1lm"
+K 32 -> C cur=13 "abcdefghijk12lm"
+K 33 -> C cur=14 "abcdefghijk123lm"
+K 34 -> C cur=15 "abcdefghijk1234lm"
+K 35 -> C cur=16 "abcdefghijk12345lm"
+K 36 -> C cur=17 "abcdefghijk123456lm"
+K 37 -> C cur=18 "abcdefghijk1234567lm"
+K 38 -> C cur=19 "abcdefghijk12345678lm"
+R 10
+  |> abcdefgh|
+  |ijk1234567|
+  |8lm|
+  cursor 2 1
+K 1b5b48 -> C cur=0 "abcdefghijk12345678lm"
+R 10
+  |> abcdefgh|
+  |ijk1234567|
+  |8lm|
+  cursor 0 2
+K 1b5b313b3546 -> C cur=21 "abcdefghijk12345678lm"
+R 10
+  |> abcdefgh|
+  |ijk1234567|
+  |8lm|
+  cursor 2 3
+== unicode
+R 7
+  |>|
+  cursor 0 2
+K e4bda0 -> C cur=1 "你"
+K e5a5bd -> C cur=2 "你好"
+K 61 -> C cur=3 "你好a"
+K cc81 -> C cur=4 "你好á"
+K f09f9880 -> C cur=5 "你好á😀"
+K 62 -> C cur=6 "你好á😀b"
+K 63 -> C cur=7 "你好á😀bc"
+R 7
+  |> 你好á|
+  |😀bc|
+  cursor 1 4
+K 1b5b44 -> C cur=6 "你好á😀bc"
+K 1b5b44 -> C cur=5 "你好á😀bc"
+R 7
+  |> 你好á|
+  |😀bc|
+  cursor 1 2
+K 7f -> C cur=4 "你好ábc"
+R 7
+  |> 你好á|
+  |bc|
+  cursor 1 0
+K 1b5b48 -> C cur=0 "你好ábc"
+K 1b5b337e -> C cur=0 "好ábc"
+R 7
+  |> 好ábc|
+  cursor 0 2
+K 1b5b46 -> C cur=5 "好ábc"
+R 7
+  |> 好ábc|
+  ||
+  cursor 1 0
+K ed959c -> C cur=6 "好ábc한"
+K eab5ad -> C cur=7 "好ábc한국"
+K ec96b4 -> C cur=8 "好ábc한국어"
+R 7
+  |> 好ábc|
+  |한국어|
+  cursor 1 6
+== multiline
+R 12
+  |>|
+  cursor 0 2
+K 6f -> C cur=1 "o"
+K 6e -> C cur=2 "on"
+K 65 -> C cur=3 "one"
+K 1b5b31333b3275 -> C cur=4 "one\n"
+K 74 -> C cur=5 "one\nt"
+K 77 -> C cur=6 "one\ntw"
+K 6f -> C cur=7 "one\ntwo"
+K 1b0d -> C cur=8 "one\ntwo\n"
+K 74 -> C cur=9 "one\ntwo\nt"
+K 68 -> C cur=10 "one\ntwo\nth"
+K 72 -> C cur=11 "one\ntwo\nthr"
+K 65 -> C cur=12 "one\ntwo\nthre"
+K 65 -> C cur=13 "one\ntwo\nthree"
+K 0a -> C cur=14 "one\ntwo\nthree\n"
+R 12
+  |> one|
+  |  two|
+  |  three|
+  ||
+  cursor 3 2
+K 1b5b41 -> C cur=8 "one\ntwo\nthree\n"
+R 12
+  |> one|
+  |  two|
+  |  three|
+  cursor 2 2
+K 1b5b41 -> C cur=4 "one\ntwo\nthree\n"
+R 12
+  |> one|
+  |  two|
+  |  three|
+  cursor 1 2
+K 1b5b48 -> C cur=4 "one\ntwo\nthree\n"
+R 12
+  |> one|
+  |  two|
+  |  three|
+  cursor 1 2
+K 1b5b42 -> C cur=8 "one\ntwo\nthree\n"
+K 1b5b46 -> C cur=13 "one\ntwo\nthree\n"
+R 12
+  |> one|
+  |  two|
+  |  three|
+  cursor 2 7
+K 1b5b3230307e780d0a790d0a6c6f6e67206c696e65206f66207465787420686572651b5b3230317e -> C cur=39 "one\ntwo\nthreex\ny\nlong line of text here\n"
+R 12
+  |> one|
+  |  two|
+  |  threex|
+  |  y|
+  |  long line|
+  |of text here|
+  ||
+  cursor 6 0
+K 15 -> C cur=17 "one\ntwo\nthreex\ny\n\n"
+R 12
+  |> one|
+  |  two|
+  |  threex|
+  |  y|
+  ||
+  cursor 4 2
+K 0b -> C cur=17 "one\ntwo\nthreex\ny\n"
+R 12
+  |> one|
+  |  two|
+  |  threex|
+  |  y|
+  ||
+  cursor 4 2
+== history
+R 20
+  |>|
+  cursor 0 2
+K 64 -> C cur=1 "d"
+K 72 -> C cur=2 "dr"
+K 61 -> C cur=3 "dra"
+K 1b5b41 -> C cur=5 "third"
+R 20
+  |> third|
+  cursor 0 7
+K 1b5b41 -> C cur=11 "second line"
+R 20
+  |> second line|
+  cursor 0 13
+K 1b5b41 -> C cur=5 "first"
+R 20
+  |> first|
+  cursor 0 7
+K 1b5b41 -> C cur=5 "first"
+R 20
+  |> first|
+  cursor 0 7
+K 1b5b42 -> C cur=11 "second line"
+R 20
+  |> second line|
+  cursor 0 13
+K 1b5b42 -> C cur=5 "third"
+K 1b5b42 -> C cur=3 "dra"
+R 20
+  |> dra|
+  cursor 0 5
+K 1b5b42 -> C cur=3 "dra"
+R 20
+  |> dra|
+  cursor 0 5
+K 0d -> S cur=3 "dra"
+Z
+  |> dra|
+  ||
+  cursor 1 0
+R 20
+  |> dra|
+  |>|
+  cursor 1 2
+K 1b5b41 -> C cur=5 "third"
+R 20
+  |> dra|
+  |> third|
+  cursor 1 7
+== search
+R 30
+  |>|
+  cursor 0 2
+K 12 -> C cur=0 ""
+R 30
+  |(reverse-i-search)`':|
+  cursor 0 22
+K 63 -> C cur=0 ""
+K 61 -> C cur=0 ""
+K 72 -> C cur=0 ""
+R 30
+  |(reverse-i-search)`car': cargo|
+  | test|
+  cursor 0 28
+K 12 -> C cur=0 ""
+R 30
+  |(reverse-i-search)`car': cargo|
+  | build|
+  cursor 0 28
+K 12 -> C cur=0 ""
+R 30
+  |(reverse-i-search)`car': cargo|
+  | build|
+  cursor 0 28
+K 7f -> C cur=0 ""
+R 30
+  |(reverse-i-search)`ca': cargo|
+  |test|
+  cursor 0 26
+K 78 -> C cur=0 ""
+R 30
+  |(failed reverse-i-search)`cax'|
+  |:|
+  cursor 1 2
+K 1b5b323775 -> C cur=0 ""
+R 30
+  |>|
+  cursor 0 2
+K 12 -> C cur=0 ""
+K 73 -> C cur=0 ""
+K 74 -> C cur=0 ""
+K 61 -> C cur=0 ""
+R 30
+  |(reverse-i-search)`sta': git s|
+  |tatus|
+  cursor 1 2
+K 0d -> S cur=7 "git status"
+Z
+  |> git status|
+  ||
+  cursor 1 0
+== complete
+R 30
+  |>|
+  cursor 0 2
+K 2f -> C cur=1 "/"
+K 63 -> C cur=2 "/c"
+K 09 -> C cur=2 "/c"
+R 30
+  |> /clear|
+  |/clear   /config|
+  cursor 0 4
+K 6f -> C cur=3 "/co"
+K 09 -> C cur=7 "/config"
+R 30
+  |> /config|
+  cursor 0 9
+K 15 -> C cur=0 ""
+K 2f -> C cur=1 "/"
+K 09 -> C cur=1 "/"
+R 30
+  |> /accept-all|
+  |/accept-all  /config|
+  |/ask         /exit|
+  |/clear|
+  cursor 0 3
+K 15 -> C cur=0 ""
+K 68 -> C cur=1 "h"
+K 65 -> C cur=2 "he"
+R 30
+  |> hello world|
+  cursor 0 4
+K 09 -> C cur=3 "hel"
+R 30
+  |> hello world|
+  cursor 0 5
+K 09 -> C cur=3 "hel"
+R 30
+  |> hello world|
+  |hello world  helium|
+  |help|
+  cursor 0 5
+K 15 -> C cur=0 ""
+K 68 -> C cur=1 "h"
+K 65 -> C cur=2 "he"
+K 6c -> C cur=3 "hel"
+R 30
+  |> hello world|
+  cursor 0 5
+K 1b5b43 -> C cur=11 "hello world"
+R 30
+  |> hello world|
+  cursor 0 13
+K 1f -> C cur=3 "hel"
+R 30
+  |> hello world|
+  cursor 0 5
+== hint
+R 20
+  |>|
+  cursor 0 2
+K 68 -> C cur=1 "h"
+K 65 -> C cur=2 "he"
+K 6c -> C cur=3 "hel"
+R 20
+  |> hello world|
+  cursor 0 5
+K 6c -> C cur=4 "hell"
+R 20
+  |> hello world|
+  cursor 0 6
+K 1b5b46 -> C cur=11 "hello world"
+R 20
+  |> hello world|
+  cursor 0 13
+K 1b5b44 -> C cur=10 "hello world"
+R 20
+  |> hello world|
+  cursor 0 12
+K 1b5b43 -> C cur=11 "hello world"
+R 20
+  |> hello world|
+  cursor 0 13
+K e4bda0 -> C cur=12 "hello world你"
+R 20
+  |> hello world你|
+  cursor 0 15
+K 15 -> C cur=0 ""
+K 68 -> C cur=1 "h"
+K 65 -> C cur=2 "he"
+K 6c -> C cur=3 "hel"
+K 6c -> C cur=4 "hell"
+K 6f -> C cur=5 "hello"
+K 20 -> C cur=6 "hello "
+K 77 -> C cur=7 "hello w"
+K 6f -> C cur=8 "hello wo"
+K 72 -> C cur=9 "hello wor"
+K 6c -> C cur=10 "hello worl"
+R 20
+  |> hello world|
+  cursor 0 12
+K 0d -> S cur=10 "hello worl"
+Z
+  |> hello worl|
+  ||
+  cursor 1 0
+== erase
+R 20
+  |>|
+  cursor 0 2
+K 74 -> C cur=1 "t"
+K 79 -> C cur=2 "ty"
+K 70 -> C cur=3 "typ"
+K 69 -> C cur=4 "typi"
+K 6e -> C cur=5 "typin"
+K 67 -> C cur=6 "typing"
+R 20
+  |> typing|
+  cursor 0 8
+E
+  |OUT|
+  ||
+  cursor 1 0
+R 20
+  |OUT|
+  |> typing|
+  cursor 1 8
+K 05 -> C cur=6 "typing"
+K 21 -> C cur=7 "typing!"
+R 20
+  |OUT|
+  |> typing!|
+  cursor 1 9
+E
+  |OUT|
+  |OUT|
+  ||
+  cursor 2 0
+E
+  |OUT|
+  |OUT|
+  |OUT|
+  ||
+  cursor 3 0
+R 20
+  |OUT|
+  |OUT|
+  |OUT|
+  |> typing!|
+  cursor 3 9
+K 0d -> S cur=7 "typing!"
+Z
+  |OUT|
+  |OUT|
+  |OUT|
+  |> typing!|
+  ||
+  cursor 4 0
+R 20
+  |OUT|
+  |OUT|
+  |OUT|
+  |> typing!|
+  |>|
+  cursor 4 2
+K 6e -> C cur=1 "n"
+K 65 -> C cur=2 "ne"
+K 78 -> C cur=3 "nex"
+K 74 -> C cur=4 "next"
+R 20
+  |OUT|
+  |OUT|
+  |OUT|
+  |> typing!|
+  |> next|
+  cursor 4 6
+K 03 -> I cur=4 "next"
+Z
+  |OUT|
+  |OUT|
+  |OUT|
+  |> typing!|
+  |> next|
+  ||
+  cursor 5 0
+== resize
+R 20
+  |>|
+  cursor 0 2
+K 61 -> C cur=1 "a"
+K 62 -> C cur=2 "ab"
+K 63 -> C cur=3 "abc"
+K 64 -> C cur=4 "abcd"
+K 65 -> C cur=5 "abcde"
+K 66 -> C cur=6 "abcdef"
+K 67 -> C cur=7 "abcdefg"
+K 68 -> C cur=8 "abcdefgh"
+K 69 -> C cur=9 "abcdefghi"
+K 6a -> C cur=10 "abcdefghij"
+K 6b -> C cur=11 "abcdefghijk"
+K 6c -> C cur=12 "abcdefghijkl"
+K 6d -> C cur=13 "abcdefghijklm"
+K 6e -> C cur=14 "abcdefghijklmn"
+K 6f -> C cur=15 "abcdefghijklmno"
+K 70 -> C cur=16 "abcdefghijklmnop"
+K 71 -> C cur=17 "abcdefghijklmnopq"
+K 72 -> C cur=18 "abcdefghijklmnopqr"
+K 73 -> C cur=19 "abcdefghijklmnopqrs"
+K 74 -> C cur=20 "abcdefghijklmnopqrst"
+K 75 -> C cur=21 "abcdefghijklmnopqrstu"
+K 76 -> C cur=22 "abcdefghijklmnopqrstuv"
+K 77 -> C cur=23 "abcdefghijklmnopqrstuvw"
+K 78 -> C cur=24 "abcdefghijklmnopqrstuvwx"
+K 79 -> C cur=25 "abcdefghijklmnopqrstuvwxy"
+K 7a -> C cur=26 "abcdefghijklmnopqrstuvwxyz"
+R 20
+  |> abcdefghijklmnopqr|
+  |stuvwxyz|
+  cursor 1 8
+R 12
+  |> abcdefghij|
+  |klmnopqrstuv|
+  |wxyz|
+  cursor 2 4
+R 30
+  |> abcdefghijklmnopqrstuvwxyz|
+  cursor 0 28
+K 1b5b44 -> C cur=25 "abcdefghijklmnopqrstuvwxyz"
+R 30
+  |> abcdefghijklmnopqrstuvwxyz|
+  cursor 0 27
+R 9
+  |> abcdefg|
+  |hijklmnop|
+  |qrstuvwxy|
+  |z|
+  cursor 3 0
+K 1b5b48 -> C cur=0 "abcdefghijklmnopqrstuvwxyz"
+R 9
+  |> abcdefg|
+  |hijklmnop|
+  |qrstuvwxy|
+  |z|
+  cursor 0 2
+R 25
+  |> abcdefghijklmnopqrstuvw|
+  |xyz|
+  cursor 0 2
+== words
+R 25
+  |>|
+  cursor 0 2
+K 66 -> C cur=1 "f"
+K 6f -> C cur=2 "fo"
+K 6f -> C cur=3 "foo"
+K 20 -> C cur=4 "foo "
+K 62 -> C cur=5 "foo b"
+K 61 -> C cur=6 "foo ba"
+K 72 -> C cur=7 "foo bar"
+K 5f -> C cur=8 "foo bar_"
+K 62 -> C cur=9 "foo bar_b"
+K 61 -> C cur=10 "foo bar_ba"
+K 7a -> C cur=11 "foo bar_baz"
+K 20 -> C cur=12 "foo bar_baz "
+K 71 -> C cur=13 "foo bar_baz q"
+K 75 -> C cur=14 "foo bar_baz qu"
+K 78 -> C cur=15 "foo bar_baz qux"
+K 2e -> C cur=16 "foo bar_baz qux."
+K 71 -> C cur=17 "foo bar_baz qux.q"
+K 75 -> C cur=18 "foo bar_baz qux.qu"
+K 75 -> C cur=19 "foo bar_baz qux.quu"
+K 78 -> C cur=20 "foo bar_baz qux.quux"
+R 25
+  |> foo bar_baz qux.quux|
+  cursor 0 22
+K 1b62 -> C cur=16 "foo bar_baz qux.quux"
+K 1b62 -> C cur=12 "foo bar_baz qux.quux"
+R 25
+  |> foo bar_baz qux.quux|
+  cursor 0 14
+K 1b64 -> C cur=12 "foo bar_baz .quux"
+R 25
+  |> foo bar_baz .quux|
+  cursor 0 14
+K 17 -> C cur=4 "foo .quux"
+R 25
+  |> foo .quux|
+  cursor 0 6
+K 1b66 -> C cur=9 "foo .quux"
+K 1b66 -> C cur=9 "foo .quux"
+R 25
+  |> foo .quux|
+  cursor 0 11
+K 1b7f -> C cur=5 "foo ."
+R 25
+  |> foo .|
+  cursor 0 7
+K 1f -> C cur=9 "foo .quux"
+K 1f -> C cur=12 "foo bar_baz .quux"
+R 25
+  |> foo bar_baz .quux|
+  cursor 0 14
+load 5
+  [a]
+  [b\nc]
+  [b]
+  [d\e]
+  [x]
+19
+a\nx\ny\nback\\slash\n
+big 1000 entry 500 entry 1499
+1000
+1000 true 1000

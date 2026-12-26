@@ -317,6 +317,7 @@ static _Noreturn DG_COLD void dg_panic_cstr_at(const char* L, const char* msg) {
    POSIX (not wasi): SIGSEGV/SIGBUS on a per-thread sigaltstack; only faults near the thread's stack limit count. */
 #define DG_SO_MSG "panic: tr\xC3\xA0n ng\xC4\x83n x\xE1\xBA\xBFp (\xC4\x91\xE1\xBB\x87 quy qu\xC3\xA1 s\xC3\xA2u)\n"
 #if defined(_WIN32)
+static void (*dg_exit_hook)(void);
 #ifndef DG_WINDOWS_H /* no <windows.h>: declare what we call (types compatible with the real prototypes) */
 __declspec(dllimport) void* __stdcall AddVectoredExceptionHandler(unsigned long, void*);
 __declspec(dllimport) int __stdcall SetThreadStackGuarantee(unsigned long*);
@@ -336,6 +337,7 @@ static long __stdcall dg_so_handler(void* info) {
     char bt[4096];
     WriteFile(GetStdHandle((unsigned long)-12), bt, (unsigned long)dg_bt_overflow(bt, sizeof bt), &n, NULL);
 #endif
+    if (dg_exit_hook) dg_exit_hook();
     ExitProcess(101);
     return 0;
 }
@@ -353,6 +355,7 @@ static void dg_stack_guard_init(void) {
 #include <pthread.h>
 #include <unistd.h>
 #include <sys/resource.h>
+static void (*dg_exit_hook)(void);
 static __thread char* dg_so_lo; /* lowest address of this thread's stack */
 static void dg_so_handler(int sig, siginfo_t* si, void* uc) {
     (void)uc;
@@ -365,6 +368,7 @@ static void dg_so_handler(int sig, siginfo_t* si, void* uc) {
         r = write(2, bt, dg_bt_overflow(bt, sizeof bt));
 #endif
         (void)r;
+        if (dg_exit_hook) dg_exit_hook();
         _exit(101);
     }
     signal(sig, SIG_DFL); /* a real wild access: return and fault again with the default action */
@@ -1373,6 +1377,7 @@ static bool dg_groups_forward(int sig) {
     return starting;
 }
 static void dg_die_by(int sig) {
+    if (dg_exit_hook) dg_exit_hook();
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -4888,6 +4893,292 @@ static void dg_child_close(int64_t id) {
     dg_task_unpark(k->key);
     dg_kid_release(k);
 }
+#endif
+#endif
+
+#ifdef DG_THREADS
+#ifdef __wasm__
+static int64_t dg_term_is(int64_t which) { (void)which; return 0; }
+static int64_t dg_term_ansi(void) { return 0; }
+static int64_t dg_term_size(int64_t* cols, int64_t* rows) { (void)cols; (void)rows; return 1; }
+static int64_t dg_term_open(void) { return 1; }
+static int64_t dg_term_key(void) { return 0; }
+static int64_t dg_term_read(void* out) { (void)out; return 1; }
+static void dg_term_close(void) {}
+#else
+#ifndef _WIN32
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include <termios.h>
+#endif
+typedef struct {
+    int open, armed;
+    int64_t key;
+#ifdef _WIN32
+    HANDLE arm;
+    DWORD in_mode;
+#else
+    int wake[2];
+    struct termios old;
+    int resized;
+    bool ended;
+#endif
+} dg_term_state;
+static dg_term_state dg_term;
+#define DG_TERM_BEGIN "\x1b[?2004h"
+#define DG_TERM_END "\x1b[?2004l\x1b[?25h"
+static void dg_term_fire(void) {
+    if (!__atomic_exchange_n(&dg_term.armed, 0, __ATOMIC_ACQ_REL)) return;
+    dg_key_post(dg_term.key);
+    dg_source_count(-1);
+}
+static bool dg_term_is_open(void) { return __atomic_load_n(&dg_term.open, __ATOMIC_ACQUIRE) != 0; }
+static void dg_term_bytes(void* out, dg_sb* sb) { dg_u8s_set(out, (const char*)(sb->mem + 2), sb->len); }
+#ifdef _WIN32
+static HANDLE dg_term_std(int64_t which) { return GetStdHandle(which == 0 ? STD_INPUT_HANDLE : which == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE); }
+static int64_t dg_term_is(int64_t which) {
+    DWORD m;
+    return GetConsoleMode(dg_term_std(which), &m) != 0;
+}
+static int64_t dg_term_ansi(void) {
+    DWORD m;
+    HANDLE h = dg_term_std(1);
+    if (!GetConsoleMode(h, &m)) return 0;
+    return SetConsoleMode(h, m | ENABLE_PROCESSED_OUTPUT | 4 /* ENABLE_VIRTUAL_TERMINAL_PROCESSING */) != 0;
+}
+static int64_t dg_term_size(int64_t* cols, int64_t* rows) {
+    CONSOLE_SCREEN_BUFFER_INFO i;
+    if (!GetConsoleScreenBufferInfo(dg_term_std(1), &i) && !GetConsoleScreenBufferInfo(dg_term_std(2), &i)) return 1;
+    *cols = i.srWindow.Right - i.srWindow.Left + 1;
+    *rows = i.srWindow.Bottom - i.srWindow.Top + 1;
+    return 0;
+}
+static void dg_term_restore(void) {
+    if (!__atomic_exchange_n(&dg_term.open, 0, __ATOMIC_ACQ_REL)) return;
+    DWORD n;
+    WriteFile(dg_term_std(1), DG_TERM_END, sizeof DG_TERM_END - 1, &n, NULL);
+    SetConsoleMode(dg_term_std(0), dg_term.in_mode);
+}
+static BOOL WINAPI dg_term_handler(DWORD ev) {
+    bool stays = ev == CTRL_C_EVENT ? __atomic_load_n(&dg_int_on, __ATOMIC_ACQUIRE) != 0 : false;
+    if (!stays && __atomic_load_n(&dg_stop_on, __ATOMIC_ACQUIRE) && !__atomic_load_n(&dg_stop_hit, __ATOMIC_ACQUIRE)) stays = true;
+    if (!stays) dg_term_restore();
+    return FALSE;
+}
+static DWORD WINAPI dg_term_main(LPVOID p) {
+    (void)p;
+    HANDLE in = dg_term_std(0);
+    while (WaitForSingleObject(dg_term.arm, INFINITE) == WAIT_OBJECT_0) {
+        WaitForSingleObject(in, INFINITE);
+        dg_term_fire();
+    }
+    return 0;
+}
+static void dg_term_arm(void) {
+    if (__atomic_load_n(&dg_term.armed, __ATOMIC_ACQUIRE)) return;
+    dg_source_count(1);
+    __atomic_store_n(&dg_term.armed, 1, __ATOMIC_RELEASE);
+    SetEvent(dg_term.arm);
+}
+static int64_t dg_term_open(void) {
+    dg_exec_only();
+    if (dg_term_is_open()) return 2;
+    HANDLE in = dg_term_std(0);
+    DWORD mode;
+    if (!GetConsoleMode(in, &mode) || !dg_term_ansi()) return 1;
+    if (!dg_term.arm) {
+        dg_wk_init();
+        dg_term.key = dg_task_park_key();
+        dg_term.arm = CreateEventW(NULL, FALSE, FALSE, NULL);
+        HANDLE t = dg_term.arm ? CreateThread(NULL, 0, dg_term_main, NULL, 0, NULL) : NULL;
+        if (!t) dg_panic_cstr("không tạo được thread");
+        CloseHandle(t);
+        SetConsoleCtrlHandler(dg_term_handler, TRUE);
+        atexit(dg_term_restore);
+        dg_exit_hook = dg_term_restore;
+    }
+    dg_term.in_mode = mode;
+    __atomic_store_n(&dg_term.open, 1, __ATOMIC_RELEASE);
+    if (!SetConsoleMode(in, ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | (mode & (ENABLE_QUICK_EDIT_MODE | ENABLE_INSERT_MODE)))) { dg_term_restore(); return 1; }
+    fflush(stdout);
+    DWORD n;
+    WriteFile(dg_term_std(1), DG_TERM_BEGIN, sizeof DG_TERM_BEGIN - 1, &n, NULL);
+    return 0;
+}
+static void dg_term_number(dg_sb* sb, int64_t v, char end) { dg_sb_i64(sb, v); dg_sb_byte(sb, end); }
+static int64_t dg_term_read(void* out) {
+    dg_exec_only();
+    if (!dg_term_is_open()) return 1;
+    HANDLE in = dg_term_std(0);
+    dg_sb sb = { NULL, 0, 0 };
+    INPUT_RECORD r[64];
+    DWORD waiting = 0, n = 0;
+    while (sb.len < 65536 && GetNumberOfConsoleInputEvents(in, &waiting) && waiting > 0 && ReadConsoleInputW(in, r, waiting < 64 ? waiting : 64, &n)) {
+        for (DWORD i = 0; i < n; i++) {
+            if (r[i].EventType == WINDOW_BUFFER_SIZE_EVENT) {
+                int64_t c, w;
+                if (dg_term_size(&c, &w) == 0) { dg_sb_lit(&sb, "\x1b[8;", 4); dg_term_number(&sb, w, ';'); dg_term_number(&sb, c, 't'); }
+                continue;
+            }
+            const KEY_EVENT_RECORD* k = &r[i].Event.KeyEvent;
+            if (r[i].EventType != KEY_EVENT || (!k->bKeyDown && !(k->wVirtualKeyCode == 0x12 /* VK_MENU */ && k->uChar.UnicodeChar))) continue;
+            dg_sb_lit(&sb, "\x1b[", 2);
+            dg_term_number(&sb, k->wVirtualKeyCode, ';');
+            dg_term_number(&sb, k->wVirtualScanCode, ';');
+            dg_term_number(&sb, k->uChar.UnicodeChar, ';');
+            dg_term_number(&sb, k->bKeyDown != 0, ';');
+            dg_term_number(&sb, (int64_t)k->dwControlKeyState, ';');
+            dg_term_number(&sb, k->wRepeatCount, '_');
+        }
+    }
+    if (sb.len > 0) { dg_term_bytes(out, &sb); dg_free(sb.mem); return 0; }
+    dg_term_arm();
+    return 10;
+}
+static void dg_term_close(void) {
+    dg_exec_only();
+    if (!dg_term_is_open()) return;
+    fflush(stdout);
+    dg_term_restore();
+    dg_term_fire();
+}
+#else
+static int64_t dg_term_is(int64_t which) { return isatty((int)which) != 0; }
+static int64_t dg_term_ansi(void) {
+    const char* t = getenv("TERM");
+    return isatty(1) && t && *t && strcmp(t, "dumb") != 0;
+}
+static int64_t dg_term_size(int64_t* cols, int64_t* rows) {
+    struct winsize w;
+    for (int fd = 0; fd < 3; fd++) {
+        if (ioctl((fd + 1) % 3, TIOCGWINSZ, &w) != 0 || w.ws_col == 0 || w.ws_row == 0) continue;
+        *cols = w.ws_col;
+        *rows = w.ws_row;
+        return 0;
+    }
+    return 1;
+}
+static void dg_term_restore(void) {
+    if (!__atomic_exchange_n(&dg_term.open, 0, __ATOMIC_ACQ_REL)) return;
+    int e = errno;
+    ssize_t r = write(1, DG_TERM_END, sizeof DG_TERM_END - 1);
+    (void)r;
+    tcsetattr(0, TCSANOW, &dg_term.old);
+    errno = e;
+}
+static void dg_term_poke(void) {
+    int e = errno;
+    ssize_t r = write(dg_term.wake[1], "", 1);
+    (void)r;
+    errno = e;
+}
+static void dg_term_winch(int sig) {
+    (void)sig;
+    __atomic_store_n(&dg_term.resized, 1, __ATOMIC_RELEASE);
+    dg_term_poke();
+}
+static void* dg_term_main(void* p) {
+    (void)p;
+    for (;;) {
+        fd_set in;
+        FD_ZERO(&in);
+        FD_SET(dg_term.wake[0], &in);
+        bool armed = __atomic_load_n(&dg_term.armed, __ATOMIC_ACQUIRE) != 0;
+        if (armed) FD_SET(0, &in);
+        if (select(dg_term.wake[0] + 1, &in, NULL, NULL, NULL) < 0) { if (errno == EINTR) continue; dg_term_fire(); return NULL; }
+        bool poked = FD_ISSET(dg_term.wake[0], &in);
+        char b[64];
+        if (poked) { ssize_t r = read(dg_term.wake[0], b, sizeof b); (void)r; }
+        if ((armed && FD_ISSET(0, &in)) || (poked && __atomic_load_n(&dg_term.resized, __ATOMIC_ACQUIRE))) dg_term_fire();
+    }
+}
+static void dg_term_arm(void) {
+    if (__atomic_load_n(&dg_term.armed, __ATOMIC_ACQUIRE)) return;
+    dg_source_count(1);
+    __atomic_store_n(&dg_term.armed, 1, __ATOMIC_RELEASE);
+    dg_term_poke();
+}
+static void dg_term_setup(void) {
+    int fl;
+    bool ok = pipe(dg_term.wake) == 0 && dg_term.wake[0] < FD_SETSIZE;
+    for (int i = 0; ok && i < 2; i++) ok = fcntl(dg_term.wake[i], F_SETFD, FD_CLOEXEC) == 0 && (fl = fcntl(dg_term.wake[i], F_GETFL)) >= 0 && fcntl(dg_term.wake[i], F_SETFL, fl | O_NONBLOCK) == 0;
+    if (!ok) dg_panic_cstr("không tạo được pipe cho terminal");
+    dg_wk_init();
+    dg_term.key = dg_task_park_key();
+    sigset_t all, was;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &was);
+    pthread_t th;
+    ok = pthread_create(&th, NULL, dg_term_main, NULL) == 0;
+    pthread_sigmask(SIG_SETMASK, &was, NULL);
+    if (!ok) dg_panic_cstr("không tạo được thread");
+    pthread_detach(th);
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_handler = dg_term_winch;
+    a.sa_flags = SA_RESTART;
+    sigaction(SIGWINCH, &a, NULL);
+    atexit(dg_term_restore);
+    dg_exit_hook = dg_term_restore;
+}
+static int64_t dg_term_open(void) {
+    dg_exec_only();
+    if (dg_term_is_open()) return 2;
+    struct termios t;
+    if (!isatty(0) || !dg_term_ansi() || tcgetattr(0, &t) != 0) return 1;
+    if (!dg_term.key) dg_term_setup();
+    pthread_once(&dg_group_once, dg_group_install);
+    dg_term.old = t;
+    dg_term.ended = false;
+    __atomic_store_n(&dg_term.resized, 0, __ATOMIC_RELEASE);
+    t.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+    t.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    t.c_cflag = (t.c_cflag & ~(tcflag_t)(CSIZE | PARENB)) | CS8;
+    t.c_cc[VMIN] = 1;
+    t.c_cc[VTIME] = 0;
+    __atomic_store_n(&dg_term.open, 1, __ATOMIC_RELEASE);
+    if (tcsetattr(0, TCSADRAIN, &t) != 0) { dg_term_restore(); return 1; }
+    fflush(stdout);
+    ssize_t r = write(1, DG_TERM_BEGIN, sizeof DG_TERM_BEGIN - 1);
+    (void)r;
+    return 0;
+}
+static int64_t dg_term_read(void* out) {
+    dg_exec_only();
+    if (!dg_term_is_open() || dg_term.ended) return 1;
+    dg_sb sb = { NULL, 0, 0 };
+    int64_t c, w;
+    if (__atomic_exchange_n(&dg_term.resized, 0, __ATOMIC_ACQ_REL) && dg_term_size(&c, &w) == 0) {
+        dg_sb_lit(&sb, "\x1b[8;", 4);
+        dg_sb_i64(&sb, w);
+        dg_sb_byte(&sb, ';');
+        dg_sb_i64(&sb, c);
+        dg_sb_byte(&sb, 't');
+    }
+    struct timeval now = { 0, 0 };
+    fd_set in;
+    FD_ZERO(&in);
+    FD_SET(0, &in);
+    if (select(1, &in, NULL, NULL, &now) > 0) {
+        char b[4096];
+        ssize_t n = read(0, b, sizeof b);
+        if (n > 0) dg_sb_lit(&sb, b, n);
+        else if (n == 0 || (errno != EINTR && errno != EAGAIN)) dg_term.ended = true;
+    }
+    if (sb.len > 0) { dg_term_bytes(out, &sb); dg_free(sb.mem); return 0; }
+    if (dg_term.ended) return 1;
+    dg_term_arm();
+    return 10;
+}
+static void dg_term_close(void) {
+    dg_exec_only();
+    if (!dg_term_is_open()) return;
+    fflush(stdout);
+    dg_term_restore();
+    dg_term_fire();
+}
+#endif
+static int64_t dg_term_key(void) { return dg_term.key; }
 #endif
 #endif
 

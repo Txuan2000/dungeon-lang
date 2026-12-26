@@ -961,11 +961,11 @@ function x_dg_os_stop_wait() {
   });
   return STOP.wait;
 }
-const INTERRUPT = { key: 0n, hit: false };
+const INTERRUPT = { key: 0n, hit: false, keep: null };
 function x_dg_os_interrupt_key() {
   if (INTERRUPT.key === 0n) {
     INTERRUPT.key = x_dg_task_park_key();
-    setInterval(() => {}, 0x7fffffff).unref();
+    INTERRUPT.keep = setInterval(() => {}, 0x7fffffff);
     process.on("SIGINT", () => { INTERRUPT.hit = true; x_dg_task_unpark(INTERRUPT.key); });
   }
   return INTERRUPT.key;
@@ -974,6 +974,64 @@ function x_dg_os_interrupt_take() {
   if (!INTERRUPT.hit) return 10n;
   INTERRUPT.hit = false;
   return 0n;
+}
+const TERM = { key: 0n, open: false, ended: false, data: [] };
+function term_stream(which) { return [process.stdin, process.stdout, process.stderr][Number(which)]; }
+function x_dg_term_is(which) { return term_stream(which)?.isTTY ? 1n : 0n; }
+function x_dg_term_ansi() {
+  return process.stdout.isTTY && (process.platform === "win32" || !["", "dumb"].includes(process.env.TERM || "")) ? 1n : 0n;
+}
+function x_dg_term_size(cols, rows) {
+  const s = [process.stdout, process.stderr].find((s) => s.isTTY && s.columns > 0 && s.rows > 0);
+  if (!s) return 1n;
+  cols.o[cols.k] = BigInt(s.columns);
+  rows.o[rows.k] = BigInt(s.rows);
+  return 0n;
+}
+function term_push(b) { TERM.data.push(b); x_dg_task_unpark(TERM.key); }
+function term_end() { TERM.ended = true; x_dg_task_unpark(TERM.key); }
+function term_resized() { term_push(Buffer.from(`\x1b[8;${process.stdout.rows};${process.stdout.columns}t`)); }
+function x_dg_term_open() {
+  if (TERM.open) return 2n;
+  if (!process.stdin.isTTY || x_dg_term_ansi() === 0n) return 1n;
+  if (TERM.key === 0n) {
+    TERM.key = x_dg_task_park_key();
+    process.on("exit", x_dg_term_close);
+    if (process.platform !== "win32") {
+      for (const s of ["SIGTERM", "SIGHUP"]) process.once(s, () => { x_dg_term_close(); if (process.listenerCount(s) === 0) process.kill(process.pid, s); });
+    }
+  }
+  flush();
+  TERM.open = true;
+  TERM.ended = false;
+  TERM.data = [];
+  process.stdin.setRawMode(true);
+  process.stdin.on("data", term_push).on("end", term_end).on("error", term_end);
+  process.stdin.resume();
+  process.stdout.on("resize", term_resized);
+  process.stdout.write("\x1b[?2004h");
+  return 0n;
+}
+function x_dg_term_key() { return TERM.key; }
+function x_dg_term_read(out) {
+  if (!TERM.open) return 1n;
+  if (TERM.data.length > 0) {
+    out.o[out.k] = Array.from(Buffer.concat(TERM.data));
+    TERM.data = [];
+    return 0n;
+  }
+  return TERM.ended ? 1n : 10n;
+}
+function x_dg_term_close() {
+  if (!TERM.open) return;
+  flush();
+  TERM.open = false;
+  process.stdin.off("data", term_push).off("end", term_end).off("error", term_end);
+  process.stdout.off("resize", term_resized);
+  process.stdout.write("\x1b[?2004l\x1b[?25h");
+  process.stdin.setRawMode(false);
+  process.stdin.pause();
+  x_dg_task_unpark(TERM.key);
 }
 function x_dg_os_pid() { return BigInt(process.pid); }
 function x_dg_os_exe_path(out) { out.o[out.k] = process.argv[1] ? require("path").resolve(process.argv[1]) : ""; }
@@ -1616,6 +1674,8 @@ function x_dg_tls_close(fd) {
 // at the end of main: close whatever the program left open so Node can exit (written data is flushed first)
 function net_shutdown() {
   STOP.end();
+  clearInterval(INTERRUPT.keep);
+  x_dg_term_close();
   for (const o of NET.h.values()) net_end(o);
   NET.h.clear();
   for (const all of PARK.waiting.values()) for (const w of all) clearTimeout(w.timer);

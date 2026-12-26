@@ -1,0 +1,93 @@
+import std.editor
+import std.io
+import std.keys
+import std.os
+import std.task
+import std.term
+
+fn columns() -> int:
+    match term.size():
+        None => return 80
+        Some(s) => return s.0
+
+fn deep(n: int) -> int:
+    return deep(n + 1) + n
+
+async fn close_soon(kb: term.Keyboard):
+    await task.sleep_ms(200)
+    kb.close()
+
+async fn count(n: Arc[int], on: Arc[bool]):
+    while on.get():
+        await task.sleep_ms(10)
+        n.set(n.get() + 1)
+
+async fn interrupts():
+    print("INTERRUPT READY")
+    io.flush()
+    for i in range(2):
+        await os.interrupt()
+        print("INTERRUPT", i)
+        io.flush()
+
+async fn main():
+    print("SIZE", term.size(), term.has_keyboard(), term.has_screen(), term.enable_colors())
+    match term.open():
+        None => print("NO TERMINAL")
+        Some(kb) =>
+            print("SECOND", term.open().is_none())
+            print("READY")
+            await session(kb)
+
+async fn session(kb: term.Keyboard):
+    var ed = editor.editor("> ")
+    let ticks = arc(0)
+    let on = arc(true)
+    let ticks2 = ticks
+    let on2 = on
+    let bg = count(ticks2, on2)
+    var going = true
+    while going:
+        io.write(ed.render(columns()))
+        io.flush()
+        match await kb.next():
+            None => going = false
+            Some(e) =>
+                match e:
+                    Resize(c, r) => print("RESIZE", c, r)
+                    Key(code, ctrl, alt, shift) =>
+                        if keys.show(e) == "Esc":
+                            print("ESC", ticks.get() > 0)
+                    _ => pass
+                match ed.handle(e):
+                    Submitted(line) =>
+                        io.write(ed.finish())
+                        print("LINE", [line])
+                        let added = ed.add_history(line)
+                        match line:
+                            "panic" => panic("cố ý")
+                            "exit" => os.exit(5)
+                            "deep" => print(deep(1))
+                            "close" =>
+                                let kb2 = kb
+                                let closer = close_soon(kb2)
+                                print("NEXT", (await kb.next()).is_none())
+                                await closer
+                                going = false
+                            "quit" => going = false
+                            _ => pass
+                    Interrupted =>
+                        io.write(ed.finish())
+                        print("CTRL C")
+                    _ => pass
+    on.set(false)
+    await bg
+    kb.close()
+    kb.close()
+    print("CLOSED")
+    match term.open():
+        None => print("NOT AGAIN")
+        Some(again) =>
+            again.close()
+            print("AGAIN")
+    await interrupts()

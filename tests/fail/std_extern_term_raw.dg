@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: hàm nội bộ của module std
+import std.term
+
+fn main():
+    var cols = 0
+    var rows = 0
+    let r = term.size_raw(cols, rows)
+    print(r)

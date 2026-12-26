@@ -1,0 +1,128 @@
+## Terminal tương tác: hỏi kích thước, đọc từng phím cùng lúc với việc `async` khác.
+
+import std.keys
+import std.task
+import std.time
+
+## Thời gian đợi phần còn lại của một phím nhiều byte trước khi coi ESC là phím Esc.
+const ESC_MS: int = 30
+const NEVER: int = 9223372036854775807
+
+@extern("dg_term_is")
+fn is_raw(which: int) -> int
+
+@extern("dg_term_ansi")
+fn ansi_raw() -> int
+
+@extern("dg_term_size")
+fn size_raw(cols: inout int, rows: inout int) -> int
+
+@extern("dg_term_open")
+fn open_raw() -> int
+
+@extern("dg_term_key")
+fn key_raw() -> int
+
+@extern("dg_term_read")
+fn read_raw(out: inout list[u8]) -> int
+
+@extern("dg_term_close")
+fn close_raw()
+
+@extern("dg_task_park")
+fn park_raw(key: int, at: int) -> task.Task[int]
+
+## `true` nếu đầu vào chuẩn là bàn phím chứ không phải file hay pipe. Cửa sổ mintty của Git Bash là pipe nên trả `false`.
+fn has_keyboard() -> bool:
+    return is_raw(0) != 0
+
+## `true` nếu đầu ra chuẩn là màn hình chứ không phải file hay pipe.
+fn has_screen() -> bool:
+    return is_raw(1) != 0
+
+## Bật mã màu và di chuyển con trỏ (chuỗi ANSI) cho đầu ra chuẩn; `false` nếu đầu ra không phải terminal hoặc terminal không hiểu, khi đó đừng in chúng.
+fn enable_colors() -> bool:
+    return ansi_raw() != 0
+
+## Số cột và số dòng của cửa sổ; `None` nếu không gắn với terminal nào.
+fn size() -> Option[(int, int)]:
+    var cols = 0
+    var rows = 0
+    if size_raw(cols, rows) != 0:
+        return None
+    return Some((cols, rows))
+
+## @internal
+struct Input:
+    decoder: keys.Decoder
+    ready: list[keys.Event]
+    partial: bool
+
+## Bàn phím đang được đọc từng phím, tạo bằng `open()`. Bản sao cùng chỉ một bàn phím.
+struct Keyboard:
+    ## @internal
+    input: Arc[Input]
+
+## Nhận từng phím thay vì từng dòng: phím gõ không tự hiện lên màn hình, và Ctrl+C là một phím như mọi phím khác. `None` nếu không có terminal
+## tương tác, hoặc đã mở mà chưa `close()`.
+##
+##     match term.open():
+##         None => print("cần terminal")
+##         Some(kb) =>
+##             var ed = editor.editor("> ")
+##             io.write(ed.render(80))
+##             while true:
+##                 match await kb.next():
+##                     None => break
+##                     Some(e) =>
+##                         let done = ed.handle(e)
+##                         io.write(ed.render(80))
+##             kb.close()
+##
+## Chương trình kết thúc bằng bất cứ cách nào nó tự biết (hết `main`, `os.exit`, panic, tràn ngăn xếp, tín hiệu dừng) thì terminal được trả về như cũ;
+## bị giết thẳng (`kill -9`, Task Manager) thì không.
+fn open() -> Option[Keyboard]:
+    if open_raw() != 0:
+        return None
+    return Some(Keyboard(input=arc(no_input())))
+
+## @internal
+fn no_input() -> Input:
+    return Input(decoder=keys.decoder(), ready=[], partial=false)
+
+## @internal
+fn split_ready(input: Arc[Input], bytes: list[u8], quiet: bool):
+    var state = input.replace(no_input())
+    var events = state.decoder.flush() if quiet else state.decoder.feed(bytes)
+    events.reverse()
+    state.ready = events
+    state.partial = not quiet
+    input.set(state)
+
+## @internal
+async fn next_event(input: Arc[Input]) -> Option[keys.Event]:
+    while true:
+        var state = input.replace(no_input())
+        let first = state.ready.pop()
+        let partial = state.partial
+        input.set(state)
+        if first.is_some():
+            return first
+        var got: list[u8] = []
+        let code = read_raw(got)
+        if code == 0:
+            split_ready(input, got, false)
+        elif code != 10:
+            return None
+        elif await park_raw(key_raw(), time.now_ms() + ESC_MS if partial else NEVER) != 0:
+            split_ready(input, [], true)
+    return None
+
+impl Keyboard:
+    ## Sự kiện tiếp theo: phím, đoạn dán hay đổi cỡ cửa sổ. `None` khi đã `close()` hoặc terminal đã đóng.
+    fn next(self) -> task.Task[Option[keys.Event]]:
+        return next_event(self.input)
+
+    ## Trả terminal về cách đọc từng dòng; `next()` đang đợi trả `None`.
+    fn close(self):
+        close_raw()
