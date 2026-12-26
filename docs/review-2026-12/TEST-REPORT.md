@@ -29,6 +29,7 @@ Chạy riêng, vì `make verify` không gồm: `cargo test -p dg --test net_tls 
 | `nothing_to_check.json` | `verified: true`, exit 0 | `verified: false`, exit 1 |
 | `module_proven` | Lỗi nội bộ trên 0.1.2 | Đạt |
 | `c21_html`, 8 mẫu tấn công | Chưa có API | Đạt; đọc lại bằng `html.parser` của Python: đúng một thẻ, không thuộc tính lạ |
+| Trang dựng bằng `std.html` với 7 đoạn mã và 7 địa chỉ độc, mở trong Chrome và Edge (chạy tay) | Trang đối chứng: mã độc chạy | 0 lần chạy, chữ nguyên vẹn |
 
 ## Lỗi do chính đợt này gây ra, đã bắt được
 
@@ -46,6 +47,5 @@ Chưa chạy cho nhánh này. Kết quả sẽ nằm ở PR; gộp chỉ khi CI 
 ## Chưa kiểm
 
 - Chưa đo model AI nào bằng bộ chấm mới, nên chưa có số pass@1 hay chi phí token.
-- `std.html` chưa được thử trong trình duyệt thật.
 - Trần 1 GiB khi tải chưa có test riêng; trần khi giải nén thì có.
 - Kiểm IR sau tối ưu chưa được thử bằng một lỗi cài cố ý.
