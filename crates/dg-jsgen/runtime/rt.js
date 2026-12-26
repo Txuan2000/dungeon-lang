@@ -1425,7 +1425,7 @@ function x_dg_net_read(fd, max, out, msg) {
     if (o.eof) { out.o[out.k] = ""; return 0n; }
     return 10n;
   }
-  if (o.size < 4 && !o.eof && !o.err && max >= 4n) { // a lone incomplete character is held back until its tail arrives
+  if (o.size < 4 && !o.eof && !o.err) {
     const b = Buffer.concat(o.bufs);
     const need = b[0] >= 0xf0 ? 4 : b[0] >= 0xe0 ? 3 : b[0] >= 0xc0 ? 2 : 1;
     if (need > b.length && b.subarray(1).every((c) => (c & 0xc0) === 0x80)) { o.hold = o.size; return 10n; }
@@ -1438,7 +1438,7 @@ function x_dg_net_read(fd, max, out, msg) {
     const b = all[n - j];
     if ((b & 0xc0) === 0x80) continue;
     const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
-    if (need > j && n - j > 0) k = n - j;
+    if (need > j) k = n - j || Math.min(need, all.length);
     break;
   }
   out.o[out.k] = all.subarray(0, k).toString("utf8");

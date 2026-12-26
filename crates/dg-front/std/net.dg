@@ -4,7 +4,7 @@
 ## Địa chỉ dạng `"127.0.0.1:8080"` / `"[::1]:0"` (cổng 0 = hệ điều hành chọn). `connect` phân giải tên máy ở nền (không
 ## chặn task khác) và thử lần lượt mọi địa chỉ của tên đó; `listen` phân giải đồng bộ.
 ## Mỗi thao tác chờ có bản `*_timeout(.., ms)`: quá `ms` mili giây thì trả `Err(TimedOut)`, socket vẫn mở.
-## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự trừ khi `max` nhỏ hơn số byte của ký tự đó.
+## Dữ liệu là UTF-8: byte sai thay bằng U+FFFD; `read` không cắt giữa một ký tự: `max` nhỏ hơn số byte của ký tự kế tiếp thì trả đúng ký tự đó.
 ## Dữ liệu nhị phân: `read_bytes` / `write_bytes` trên `list[u8]` (không đổi byte nào).
 ## UDP: `net.udp_bind(addr)` rồi `u.send_to(addr, data)`, `u.recv_from(max)`.
 ## Dùng một socket sau `close` luôn trả `Err(Closed)`, kể cả khi hệ điều hành đã cấp lại số hiệu đó cho kết nối khác.
