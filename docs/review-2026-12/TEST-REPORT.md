@@ -30,6 +30,11 @@ Chạy riêng, vì `make verify` không gồm: `cargo test -p dg --test net_tls 
 | `module_proven` | Lỗi nội bộ trên 0.1.2 | Đạt |
 | `c21_html`, 8 mẫu tấn công | Chưa có API | Đạt; đọc lại bằng `html.parser` của Python: đúng một thẻ, không thuộc tính lạ |
 
+## Lỗi do chính đợt này gây ra, đã bắt được
+
+Bản sửa F-06 đầu tiên cho task nhường lượt **sau** khi ghi xong, làm đảo thứ tự in ở `b83_ws_client` trên JavaScript (1 lần trong 2 lượt kiểm nhanh). Đã đổi thành nhường **trước** khi ghi.
+Thử với lượt nhường ngẫu nhiên, 60 lần mỗi cách: nhường sau sai 38 lần, nhường trước sai 0 lần.
+
 ## Trên CI GitHub
 
 Chưa chạy cho nhánh này. Kết quả sẽ nằm ở PR; gộp chỉ khi CI xanh.

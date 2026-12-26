@@ -357,13 +357,13 @@ async fn write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
     var off = 0
     let total = data.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = write_raw(fd, data, off, n, msg)
         if r == 0:
             off += n
-            if task.due_raw() != 0:
-                await task.sleep_ms(0)
         elif r == 10:
             if await wait_raw(fd, 1, at) != 0:
                 return Err(TimedOut)
@@ -393,13 +393,13 @@ async fn write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Error]:
     var off = 0
     let total = buf.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = write_bytes_raw(fd, buf, off, n, msg)
         if r == 0:
             off += n
-            if task.due_raw() != 0:
-                await task.sleep_ms(0)
         elif r == 10:
             if await wait_raw(fd, 1, at) != 0:
                 return Err(TimedOut)
@@ -454,6 +454,8 @@ async fn udp_recv(fd: int, max: int, at: int) -> Result[Datagram, Error]:
 
 ## @internal
 async fn udp_send(fd: int, addr: str, data: list[u8]) -> Result[int, Error]:
+    if task.due_raw() != 0:
+        await task.sleep_ms(0)
     var buf = data
     var id = -1
     var msg = ""
@@ -470,8 +472,6 @@ async fn udp_send(fd: int, addr: str, data: list[u8]) -> Result[int, Error]:
     resolve_free_raw(id)
     if r != 0:
         return Err(to_error(r, msg))
-    if task.due_raw() != 0:
-        await task.sleep_ms(0)
     return Ok(buf.len())
 
 impl Udp:
@@ -662,13 +662,13 @@ async fn tls_write_bytes_fd(fd: int, data: list[u8], at: int) -> Result[int, Err
     var off = 0
     let total = buf.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = tls_write_bytes_raw(fd, buf, off, n, msg)
         if r == 0:
             off += n
-            if task.due_raw() != 0:
-                await task.sleep_ms(0)
         elif r == 10 or r == 11:
             if await tls_wait(fd, r, at) != 0:
                 return Err(TimedOut)
@@ -681,13 +681,13 @@ async fn tls_write_fd(fd: int, data: str, at: int) -> Result[int, Error]:
     var off = 0
     let total = data.len()
     while off < total:
+        if task.due_raw() != 0:
+            await task.sleep_ms(0)
         var n = 0
         var msg = ""
         let r = tls_write_raw(fd, data, off, n, msg)
         if r == 0:
             off += n
-            if task.due_raw() != 0:
-                await task.sleep_ms(0)
         elif r == 10 or r == 11:
             if await tls_wait(fd, r, at) != 0:
                 return Err(TimedOut)
