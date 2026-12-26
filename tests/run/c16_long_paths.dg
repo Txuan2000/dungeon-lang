@@ -1,0 +1,41 @@
+import std.bin
+import std.fs
+import std.path
+import std.process
+import std.time
+
+fn said[T, E](r: Result[T, E]) -> str:
+    return "ok" if r.is_ok() else "lỗi"
+
+fn main():
+    let top = f"tmp_c16_long_paths_{time.unix_ms()}"
+    var deep = top
+    var last = ""
+    for i in range(6):
+        last = f"tầng-{i}-" + "x".repeat(50)
+        deep = path.join(deep, last)
+    print("dài hơn 300:", deep.len() > 300)
+    print(said(fs.create_dir_all(deep)), said(fs.create_dir_all(deep)), fs.is_dir(deep), fs.is_link(deep))
+    let file = path.join(deep, "a.txt")
+    print(fs.exists(file), said(fs.read_text(file)))
+    print(said(fs.write_text(file, "một\n")), said(fs.append_text(file, "hai\n")), fs.exists(file))
+    print(fs.read_text(file).unwrap_or("SAI").trim().replace("\n", ","))
+    print(fs.read_bytes(file).map(fn(b): b.len()).unwrap_or(-1), fs.stat(file).map(fn(s): s.size).unwrap_or(-1))
+    let raw = deep + "/b.bin"
+    print(said(fs.write_bytes(raw, bin.from_text("abc"))), said(fs.append_bytes(raw, bin.from_text("d"))), fs.read_bytes(raw).map(fn(b): b.len()).unwrap_or(-1))
+    print(fs.list_dir(deep).unwrap_or([]).join(" "))
+    match fs.entries(deep):
+        Ok(es) =>
+            for e in es:
+                print(e.name, e.size)
+        Err(_) => print("SAI")
+    match fs.real_path(file):
+        Ok(p) => print("đường thật:", p.ends_with("a.txt"), not p.starts_with("\\\\?\\"), fs.exists(p))
+        Err(_) => print("SAI")
+    print(said(fs.rename(file, path.join(deep, "c.txt"))), fs.exists(file), fs.exists(deep + "/../" + last + "/c.txt"))
+    print(fs.walk(top).unwrap_or([]).len(), fs.glob(deep + "/*.txt").unwrap_or([]).len())
+    match process.run(path.join(deep, "không-có"), []):
+        Err(NotFound(_)) => print("không có chương trình này")
+        _ => print("SAI")
+    print(said(fs.remove(raw)), fs.exists(raw), said(fs.remove(deep)))
+    print(said(fs.remove_all(top)), fs.exists(top))
