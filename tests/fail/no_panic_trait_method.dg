@@ -1,0 +1,8 @@
+# expect-error-line: 4
+# hint: không dùng được cho method của trait
+trait Area:
+    @no_panic
+    fn area(self) -> int
+
+fn main():
+    print(1)

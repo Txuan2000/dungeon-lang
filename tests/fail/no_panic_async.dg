@@ -1,0 +1,8 @@
+# expect-error-line: 3
+# hint: chỉ dùng được cho hàm thường có thân
+@no_panic
+async fn later() -> int:
+    return 1
+
+fn main():
+    print(1)

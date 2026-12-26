@@ -94,6 +94,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
 | View (`ref struct` có field `ref`): field chỉ đọc, không `inout`, không ở giữa biểu thức (`f(view(xs))`), lambda và `async fn` không trả được | Đặt vào `let` trước; sửa bằng `c = skip(c, 1)` | — |
+| `@no_panic`: không theo dõi giá trị trong field và phần tử, độ dài `str`, quan hệ giữa đối số và kết quả của hàm được gọi; từ chối hàm truyền qua tham số, `async`, luồng, `Rc`/`Arc`; không bao gồm hết bộ nhớ và hết ngăn xếp | Chép giá trị ra biến cục bộ rồi `if`; viết vòng lặp thay cho `map` | — |
 
 **Thread / runtime**
 

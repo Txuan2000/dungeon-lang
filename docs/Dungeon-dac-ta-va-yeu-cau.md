@@ -101,6 +101,7 @@ Các cú pháp sau đã được cài đặt và thuộc về ngôn ngữ, dù c
 | Biểu thức `if` | `let y = a if cond else b` | Chọn một trong hai giá trị; hai nhánh phải cùng kiểu, chỉ nhánh được chọn chạy; kết hợp phải (`a if c else b if d else e`); điều kiện không được là biểu thức `if` trần |
 | Câu lệnh rỗng | `pass` | Thân khối không làm gì (`if`, `while`, nhánh `match`); `pass` là từ khóa nên không đặt tên biến/hàm là `pass` |
 | Tắt kiểm tràn số | `@unchecked` trước `fn` | Hàm đó quay vòng số nguyên thay vì panic (S3) |
+| Hàm không panic | `@no_panic` trước `fn` | Compiler từ chối mọi thao tác không chứng minh được là không panic, kể cả trong hàm được gọi; không bao gồm hết bộ nhớ và hết ngăn xếp |
 | Khối không an toàn | `unsafe:` | Bắt buộc cho thao tác con trỏ thô và hàm C; hàm tự kiểm tra an toàn được đánh dấu `@safe` (mục 10) |
 | Test | `@test` trước `fn name():` | Không tham số, không giá trị trả về, không generic; chạy bằng `dg test` |
 | Khẳng định | `assert(cond)`, `assert(cond, "lời nhắn")`, `assert_eq(a, b)` | Thất bại thì panic, in cả hai giá trị với `assert_eq` |

@@ -1,0 +1,8 @@
+# expect-error-line: 5
+# hint: nhưng lệnh `panic`
+@no_panic
+fn check(x: int):
+    assert(x > 0)
+
+fn main():
+    print(1)

@@ -17,9 +17,8 @@ Dungeon là ngôn ngữ mới, chưa có trong dữ liệu huấn luyện. Khôn
    `python3 scripts/dg_lint.py <file.dg>` làm kiểm tra dự phòng.
 5. Dùng `dg run <file.dg>` để biên dịch và chạy chương trình.
 
-Lambda/closure và `thread` đã được hỗ trợ. Closure chỉ được truyền trực tiếp vào tham số kiểu
-`fn`, không được lưu lại. Chưa hỗ trợ: `async`/`await`, `import rust`/`import py` (giai đoạn 6),
-`@export_python`, trait có tham số kiểu, và lưu closure.
+Đã hỗ trợ: lambda (cả lưu vào biến, field và trả về, khi bắt theo giá trị), `thread`, `async`/`await`, `import py`, `import rust`, `@export_python`,
+trait có tham số kiểu, `@no_panic`. Chưa hỗ trợ: `const` trong mã Dungeon (dùng hàm trả về giá trị).
 
 Viết hàm `@test` cho code và chạy `dg test`; chạy `dg fmt` trước khi hoàn tất.
 Chỉ chia sẻ dữ liệu giữa thread bằng capture chỉ đọc hoặc qua channel.

@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod no_panic;
+
 const FACT_LIMIT: usize = 256;
 const INVARIANT_ROUNDS: usize = 8;
 const CONDITION_LIMIT: usize = 16;
@@ -52,6 +54,7 @@ struct State {
     lows: BTreeMap<usize, i128>,
     sums: BTreeMap<usize, (usize, i128)>,
     variants: BTreeMap<LocalId, u32>,
+    apart: BTreeSet<(usize, i128)>,
 }
 
 type Base = Option<usize>;
@@ -78,6 +81,7 @@ impl State {
             self.lows.len(),
             self.sums.len(),
             self.variants.len(),
+            self.apart.len(),
         ];
         if largest.iter().any(|n| *n > FACT_LIMIT) {
             *self = State::default();
@@ -412,9 +416,21 @@ struct Pass<'a> {
     next: usize,
     folded_stmts: usize,
     unchecked: usize,
+    prover: Option<no_panic::Prover<'a>>,
 }
 
-impl Pass<'_> {
+impl<'a> Pass<'a> {
+    fn new(shape: Shape<'a>, never: &'a [bool]) -> Pass<'a> {
+        Pass {
+            shape,
+            never,
+            next: 0,
+            folded_stmts: 0,
+            unchecked: 0,
+            prover: None,
+        }
+    }
+
     fn fresh(&mut self) -> Val {
         self.next += 1;
         Val::Num(self.next)
@@ -424,14 +440,16 @@ impl Pass<'_> {
         match o {
             Operand::Const(Const::Int(k, _)) => Some(Val::Int(*k)),
             Operand::Copy(Place::Local(x)) if self.shape.plain[*x] && self.shape.integer[*x] => {
-                Some(match st.vals.get(x) {
+                let v = match st.vals.get(x) {
                     Some(v) => *v,
                     None => {
                         let v = self.fresh();
                         st.vals.insert(*x, v);
                         v
                     }
-                })
+                };
+                self.note_read(*x, v, st);
+                Some(v)
             }
             _ => None,
         }
@@ -490,6 +508,7 @@ impl Pass<'_> {
             return Some(*v);
         }
         let v = self.fresh();
+        self.note_length(v);
         st.assume_low(v, 0);
         st.path_lens.insert(path, v);
         Some(v)
@@ -521,6 +540,7 @@ impl Pass<'_> {
             return *v;
         }
         let v = self.fresh();
+        self.note_length(v);
         st.assume_low(v, 0);
         st.lens.insert(list, v);
         v
@@ -785,6 +805,7 @@ impl Pass<'_> {
         out.path_lens = same_entries(&a.path_lens, &b.path_lens);
         out.points_to = same_entries(&a.points_to, &b.points_to);
         out.variants = same_entries(&a.variants, &b.variants);
+        out.apart = a.apart.intersection(&b.apart).copied().collect();
         Some(out)
     }
 
@@ -878,6 +899,7 @@ impl Pass<'_> {
             }
             _ => {}
         }
+        self.learn_bounds(rv, st, &mut learned);
         if !self.shape.plain[x] {
             learned.val = None;
             learned.cond = None;
@@ -967,6 +989,7 @@ impl Pass<'_> {
                 state = None;
                 continue;
             };
+            self.look_for_panics(&mut s, &mut st);
             state = match &mut s {
                 Stmt::If { cond, then, els } => {
                     let tested = match cond {
@@ -982,8 +1005,12 @@ impl Pass<'_> {
                     let mut st_then = st.clone();
                     let mut st_els = st;
                     if let Some(meaning) = &before {
-                        meaning.when_true.iter().for_each(|c| st_then.assume(*c));
-                        meaning.when_false.iter().for_each(|c| st_els.assume(*c));
+                        for c in &meaning.when_true {
+                            self.assume_condition(*c, &mut st_then);
+                        }
+                        for c in &meaning.when_false {
+                            self.assume_condition(*c, &mut st_els);
+                        }
                     }
                     let after_then = self.nested(then, st_then);
                     let after_els = self.nested(els, st_els);
@@ -1020,6 +1047,7 @@ impl Pass<'_> {
                         state = self.block(arm, Some(st), out);
                         continue;
                     }
+                    let covered = self.default_is_unreachable(scrut, cases.len());
                     let mut after = None;
                     for (tag, arm) in cases.iter_mut() {
                         let mut st = st.clone();
@@ -1029,8 +1057,12 @@ impl Pass<'_> {
                         let end = self.nested(arm, st);
                         after = self.join(after, end);
                     }
-                    let end = self.nested(default, st);
-                    self.join(after, end)
+                    if covered {
+                        after
+                    } else {
+                        let end = self.nested(default, st);
+                        self.join(after, end)
+                    }
                 }
                 s => {
                     self.straight(s, &mut st);
@@ -1195,13 +1227,7 @@ fn walk_head(s: &mut Stmt, f: &mut dyn FnMut(Node)) {
 
 pub(crate) fn run(f: &mut Func, types: &[TypeDef], never: &[bool], st: &mut Stats) -> bool {
     let shape = Shape::new(f, types);
-    let mut pass = Pass {
-        shape,
-        never,
-        next: 0,
-        folded_stmts: 0,
-        unchecked: 0,
-    };
+    let mut pass = Pass::new(shape, never);
     let mut body = std::mem::take(&mut f.body);
     pass.nested(&mut body, State::default());
     f.body = body;

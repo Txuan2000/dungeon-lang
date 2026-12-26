@@ -1,0 +1,11 @@
+# expect-error-line: 7
+# hint: có thể tràn số
+@no_panic
+fn total(xs: list[int]) -> int:
+    var t = 0
+    for x in xs:
+        t += x
+    return t
+
+fn main():
+    print(1)

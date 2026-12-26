@@ -1,0 +1,11 @@
+# expect-error-line: 7
+# hint: chỉ số có thể ngoài phạm vi
+@no_panic
+fn popped(xs: inout list[int]) -> int:
+    if xs.len() > 0:
+        xs.clear()
+        return xs[0]
+    return 0
+
+fn main():
+    print(1)

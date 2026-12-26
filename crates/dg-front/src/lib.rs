@@ -702,16 +702,25 @@ fn run_pipeline(
         (false, None) if mode == Mode::Library => 0,
         (false, None) => exports[0].1,
     };
+    let spans_of_locs = pb.spans_of_locs.take();
+    let program = dg_ir::Program {
+        c_headers: c_header_list,
+        tests,
+        exports,
+        types: pb.types,
+        funcs,
+        entry,
+    };
+    if let Some(spans) = spans_of_locs {
+        check_no_panic(&g, &program, &order, &spans, &mut diags);
+        if diags.iter().any(|d| d.severity == Severity::Error) {
+            let refs = g.refs.take().unwrap_or_default();
+            return (Err(finish(diags)), hovers, Extra { refs, members });
+        }
+    }
     (
         Ok(Output {
-            program: dg_ir::Program {
-                c_headers: c_header_list,
-                tests,
-                exports,
-                types: pb.types,
-                funcs,
-                entry,
-            },
+            program,
             warnings: finish(diags),
             unsafe_blocks,
         }),
@@ -721,6 +730,40 @@ fn run_pipeline(
             members,
         },
     )
+}
+
+fn check_no_panic(
+    g: &resolve::Globals,
+    program: &dg_ir::Program,
+    instances: &[(resolve::FnId, Vec<types::Ty>)],
+    spans: &HashMap<String, Span>,
+    diags: &mut Vec<Diag>,
+) {
+    let marked: Vec<usize> = (0..instances.len())
+        .filter(|&i| g.fns[instances[i].0].no_panic)
+        .collect();
+    for (&i, found) in marked.iter().zip(dg_opt::panics_in(program, &marked)) {
+        let fd = &g.fns[instances[i].0];
+        for risk in found {
+            let span = risk.loc.and_then(|loc| spans.get(&loc).copied());
+            let msg = format!(
+                "`{}` được đánh dấu `@no_panic`, nhưng {}",
+                program.funcs[i].name, risk.what
+            );
+            diags.push(Diag::error(span.unwrap_or(fd.decl.span), msg).help(risk.fix));
+        }
+    }
+    for (f, fd) in g.fns.iter().enumerate() {
+        if fd.no_panic && !marked.iter().any(|&i| instances[i].0 == f) {
+            diags.push(Diag::warning(
+                fd.decl.span,
+                format!(
+                    "`@no_panic` của `{}` chưa được kiểm: hàm generic này chưa có nơi nào gọi",
+                    fd.name
+                ),
+            ));
+        }
+    }
 }
 
 /// Depth-first search for an import cycle from `node`; `stack` is the current import chain.

@@ -1,0 +1,10 @@
+# expect-error-line: 7
+# hint: có thể panic: đệ quy có thể tràn ngăn xếp
+@no_panic
+fn deep(n: int) -> int:
+    if n <= 0:
+        return 0
+    return deep(n - 1)
+
+fn main():
+    print(1)

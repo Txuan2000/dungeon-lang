@@ -1,0 +1,10 @@
+# expect-error-line: 7
+# hint: số nhỏ nhất của kiểu chia cho -1
+@no_panic
+fn divide(a: int, b: int) -> int:
+    if b == 0:
+        return 0
+    return a / b
+
+fn main():
+    print(1)

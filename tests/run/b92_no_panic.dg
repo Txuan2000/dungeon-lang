@@ -1,0 +1,96 @@
+import std.math
+
+struct Sample:
+    level: int
+    name: str
+
+enum Shape:
+    Circle(int)
+    Square(int)
+    Empty
+
+@no_panic
+fn clamp_level(x: int) -> int:
+    if x < 0:
+        return 0
+    if x > 100:
+        return 100
+    return x
+
+@no_panic
+fn average(xs: list[u8]) -> int:
+    if xs.len() == 0:
+        return 0
+    var total = 0
+    for x in xs:
+        if total > 1000000000:
+            break
+        total += x.to_int()
+    return total / xs.len()
+
+@no_panic
+fn at(xs: list[int], i: int) -> Option[int]:
+    if i < 0 or i >= xs.len():
+        return None
+    return Some(xs[i])
+
+@no_panic
+fn last_index(xs: list[int], wanted: int) -> int:
+    var i = xs.len() - 1
+    while i >= 0:
+        if xs[i] == wanted:
+            return i
+        i -= 1
+    return -1
+
+@no_panic
+fn hash(s: list[u8]) -> u32:
+    var h: u32 = 2166136261
+    for b in s:
+        h = (h ^ b.to_u32()).wrapping_mul(16777619)
+    return h
+
+@no_panic
+fn bucket(h: u32, n: u32) -> u32:
+    if n == 0:
+        return 0
+    return h % n
+
+@no_panic
+fn area(s: Shape) -> int:
+    match s:
+        Circle(r) => return clamp_level(r) * 3
+        Square(a) => return clamp_level(a) * clamp_level(a)
+        Empty => return 0
+
+@no_panic
+fn lookup(d: dict[str, int], k: str) -> int:
+    if d.len() > 0:
+        return d.get(k).unwrap_or(1)
+    return d.get("x").unwrap_or(0)
+
+@no_panic
+fn describe(s: Sample) -> str:
+    return f"{s.name.trim()}={clamp_level(s.level)} {math.sin(2.0):.2}"
+
+@no_panic
+fn swap_ends(xs: inout list[int]):
+    let n = xs.len()
+    if n < 2:
+        return
+    let a = xs[0]
+    xs[0] = xs[n - 1]
+    xs[n - 1] = a
+
+fn main():
+    print(average([1, 2, 6]))
+    print(at([4, 5], 1))
+    print(last_index([4, 5, 4], 4))
+    print(hash([1, 2]))
+    print(bucket(7, 3))
+    print(area(Square(5)))
+    print(lookup({"a": 3}, "a"))
+    print(describe(Sample(level=500, name=" x ")))
+    var v = [1, 2, 3]
+    swap_ends(v)
+    print(v)

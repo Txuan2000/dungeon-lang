@@ -31,7 +31,7 @@ pub fn prune(p: &mut Program) {
     }
 }
 
-fn each_function(body: &mut [Stmt], visit: &mut dyn FnMut(&mut FuncId)) {
+pub fn each_function(body: &mut [Stmt], visit: &mut dyn FnMut(&mut FuncId)) {
     for s in body {
         match s {
             Stmt::Assign(_, rv) | Stmt::Eval(rv) => {

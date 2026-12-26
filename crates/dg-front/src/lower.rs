@@ -28,6 +28,7 @@ pub struct ProgB<'g> {
     /// Lambda bodies, appended after the named functions: FuncId = `funcs.len() + index`.
     pub lambdas: Vec<Option<ir::Func>>,
     pub compares: HashMap<(Cmp, Ty), ir::FuncId>,
+    pub spans_of_locs: Option<HashMap<String, dg_ast::Span>>,
     sm: &'g dg_ast::SourceMap,
 }
 
@@ -44,6 +45,7 @@ impl<'g> ProgB<'g> {
             funcs,
             lambdas: vec![],
             compares: HashMap::new(),
+            spans_of_locs: g.fns.iter().any(|f| f.no_panic).then(HashMap::new),
             sm,
         }
     }
@@ -648,6 +650,14 @@ fn panic_stmt(msg: &str) -> S {
     ))
 }
 
+fn unreachable_stmt() -> S {
+    S::Eval(Rvalue::Builtin(
+        ir::Builtin::Unreachable,
+        vec![Operand::Const(Const::Str("unreachable".into()))],
+        ir::Ty::Never,
+    ))
+}
+
 fn local(l: LocalId) -> Place {
     Place::Local(l)
 }
@@ -694,6 +704,9 @@ impl<'a, 'g> Lx<'a, 'g> {
         let Some(span) = self.cur else { return };
         let loc = self.pb.loc(span);
         if self.last_loc.as_ref() != Some(&loc) {
+            if let Some(spans) = &mut self.pb.spans_of_locs {
+                spans.insert(loc.clone(), span);
+            }
             let set = S::Eval(Rvalue::Builtin(
                 ir::Builtin::SetLoc,
                 vec![Operand::Const(Const::Str(loc.clone()))],
@@ -1174,14 +1187,14 @@ impl<'a, 'g> Lx<'a, 'g> {
                         let b = self.arm_body(&arm.pat, &arm.body, &place);
                         cases.push((k, b));
                     }
-                    let default = default.unwrap_or_else(|| vec![panic_stmt("unreachable")]);
+                    let default = default.unwrap_or_else(|| vec![unreachable_stmt()]);
                     self.emit(S::Switch {
                         scrut: place,
                         cases,
                         default,
                     });
                 } else {
-                    let mut tail = vec![panic_stmt("unreachable")];
+                    let mut tail = vec![unreachable_stmt()];
                     for arm in arms.iter().rev() {
                         let body = self.arm_body(&arm.pat, &arm.body, &place);
                         if self.irrefutable(&arm.pat) {

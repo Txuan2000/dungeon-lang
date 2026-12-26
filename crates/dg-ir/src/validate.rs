@@ -1543,7 +1543,7 @@ impl<'a> Cx<'a> {
                 self.expect_args(&what, got, &[Ty::Char])?;
                 want_ret(Ty::Bool)
             }
-            Panic => {
+            Panic | Unreachable => {
                 self.expect_args(&what, got, &[s])?;
                 want_ret(Ty::Never)
             }

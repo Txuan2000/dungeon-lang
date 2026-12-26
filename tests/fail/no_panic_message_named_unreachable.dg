@@ -1,0 +1,8 @@
+# expect-error-line: 5
+# hint: nhưng lệnh `panic`
+@no_panic
+fn boom():
+    panic("unreachable")
+
+fn main():
+    print(1)

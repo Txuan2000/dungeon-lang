@@ -1993,3 +1993,24 @@ lời gọi đệ quy thành vòng lặp (Rust không ov: 353, C: 337). Phép c�
 chuyển được. Đối chứng cùng máy, cùng vòng: C viết tay thêm `__builtin_add_overflow` 535 ms, Rust-ov 493-524 ms,
 Dungeon 437-471 ms. `n-1`, `n-2` đã được LLVM chứng minh không tràn (n >= 2). Bỏ kiểm cộng là bỏ S3, nên không sửa;
 `@unchecked` không dùng trong bench.
+
+## `@no_panic`: chứng minh một hàm không panic (26/12/2026)
+
+`@no_panic` trước một `fn` có thân: compiler báo lỗi cho **mọi** thao tác trong hàm, và trong các hàm nó gọi, mà nó không chứng minh được là không panic.
+
+**Ngoài `unsafe:` có thể gây UB không? Không.** Thuộc tính chỉ làm chương trình bị từ chối nhiều hơn. Không phép kiểm nào bị bỏ vì có nó, mã sinh ra
+giống hệt khi không ghi, nên bộ chứng minh sai thì hậu quả là một panic như cũ, không phải lỗi bộ nhớ. Không thêm `unsafe`, không đổi runtime C.
+
+- **Bảo đảm:** hàm trả về mà không tràn số, chia cho 0, vượt biên, chuyển kiểu không vừa, thiếu khóa, `panic`/`assert`, `expect`.
+- **Không bảo đảm:** hết bộ nhớ, hết ngăn xếp do chuỗi gọi quá sâu (gọi đệ quy thì bị từ chối), và vòng lặp vô hạn.
+- **Chỗ làm:** `dg-opt::panics_in`, gọi từ cuối front end nên `dg check`, `dg build`, `dg test` và editor cùng báo lỗi. Nó chép IR, bỏ thân các hàm không liên
+  quan, chạy `optimize`, rồi đi lại từng hàm bằng bộ suy luận của `facts.rs` (`facts/no_panic.rs`). Không có hàm nào được đánh dấu thì không tốn gì.
+- **Suy luận thêm so với trình tối ưu:** khoảng giá trị theo kiểu của từng số, cận trên qua chuỗi bất đẳng thức, hiệu của hai số đã so sánh, `!=`, khoảng của kết quả
+  phép tính, và khoảng giá trị trả về của hàm được gọi (không phụ thuộc đối số). Phần này chỉ bật khi kiểm `@no_panic`, mã tối ưu không đổi.
+- **Danh sách cho phép, không phải danh sách cấm:** thao tác runtime hay hàm `@extern` chưa được liệt kê thì coi là có thể panic. Gọi giá trị hàm, hàm C, `async`,
+  luồng, `Rc`/`Arc` đều bị từ chối.
+- **`Builtin::Unreachable`:** nhánh mặc định của `match` đã đủ nhánh dùng lệnh riêng, để `panic("unreachable")` do người dùng viết không lọt.
+- **Giới hạn:** không theo dõi giá trị trong field và phần tử (chép ra biến cục bộ trước), độ dài `str`, và quan hệ giữa đối số với kết quả của hàm được gọi. Hàm generic
+  được kiểm ở từng bản có nơi gọi; chưa có nơi gọi thì compiler cảnh báo là chưa kiểm.
+- **Kiểm chứng:** 76.500 hàm `i8`/`u8` sinh ngẫu nhiên, khoảng 9.400 hàm được chấp nhận, mỗi hàm chạy với mọi cặp đầu vào 8 bit trên bốn danh sách, không hàm nào panic. Làm sai cố ý
+  ba chỗ trong bộ chứng minh thì cả ba bị phát hiện. `crates/dg-front/tests/no_panic.rs` giữ điều kiện: `main` của mọi chương trình trong `tests/panic` phải bị từ chối.

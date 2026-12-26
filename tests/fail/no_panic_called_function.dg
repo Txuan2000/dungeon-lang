@@ -1,0 +1,11 @@
+# expect-error-line: 8
+# hint: gọi `helper` có thể panic
+fn helper(xs: list[int]) -> int:
+    return xs[3]
+
+@no_panic
+fn through(xs: list[int]) -> int:
+    return helper(xs)
+
+fn main():
+    print(1)

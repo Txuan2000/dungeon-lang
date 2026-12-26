@@ -114,6 +114,7 @@ pub struct FnDef {
     pub export_python: bool,
     /// `@unchecked`: integer `+ - *` wrap instead of panicking (S3)
     pub unchecked: bool,
+    pub no_panic: bool,
     /// names usable in the body that stand for types (`Self`, the trait's own parameters) in a
     /// default method instantiated for an impl
     pub aliases: Vec<(String, Ty)>,
@@ -583,6 +584,13 @@ pub fn collect(
                     adt_decls.push((id, it));
                 }
                 ItemKind::Trait(t) => {
+                    let marked = t.methods.iter().flat_map(|m| &m.attrs);
+                    for a in marked.filter(|a| a.name == "no_panic") {
+                        diags.push(
+                            Diag::error(a.span, "`@no_panic` không dùng được cho method của trait")
+                                .help("đặt `@no_panic` trước method trong từng `impl`"),
+                        );
+                    }
                     let id = g.traits.len();
                     g.traits.push(TraitDef {
                         name: t.name.clone(),
@@ -2273,6 +2281,7 @@ impl Globals {
         let mut is_test = false;
         let mut export_python = false;
         let mut unchecked = false;
+        let mut no_panic = false;
         let mut c_varargs = false;
         for a in attrs {
             match a.name.as_str() {
@@ -2304,6 +2313,15 @@ impl Globals {
                     }
                 }
                 "unchecked" => unchecked = true,
+                "no_panic" => {
+                    no_panic = true;
+                    if f.is_async || f.body.is_none() {
+                        diags.push(
+                            Diag::error(a.span, "`@no_panic` chỉ dùng được cho hàm thường có thân")
+                                .help("tách phần cần bảo đảm ra một hàm không `async`"),
+                        );
+                    }
+                }
                 "export_python" => export_python = mid == MAIN,
                 "c_varargs" => {
                     if !in_std {
@@ -2331,7 +2349,7 @@ impl Globals {
                 }
                 n => diags.push(
                     Diag::error(a.span, format!("không có thuộc tính `@{n}`"))
-                        .help("có: @safe, @test, @unchecked, @export_python"),
+                        .help("có: @safe, @test, @unchecked, @no_panic, @export_python"),
                 ),
             }
         }
@@ -2451,6 +2469,7 @@ impl Globals {
             is_test,
             export_python,
             unchecked,
+            no_panic,
             aliases,
         });
         *self.self_ty.borrow_mut() = None;

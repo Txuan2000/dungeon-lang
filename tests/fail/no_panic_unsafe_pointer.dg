@@ -1,0 +1,10 @@
+# expect-error-line: 7
+# hint: thao tác con trỏ C
+@no_panic
+@safe
+fn first(p: ptr[int]) -> int:
+    unsafe:
+        return p.read()
+
+fn main():
+    print(1)

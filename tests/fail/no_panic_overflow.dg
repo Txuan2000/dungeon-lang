@@ -1,0 +1,8 @@
+# expect-error-line: 5
+# hint: có thể tràn số
+@no_panic
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn main():
+    print(1)

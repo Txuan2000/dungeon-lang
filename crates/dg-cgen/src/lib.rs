@@ -568,7 +568,10 @@ fn rv_ops(rv: &Rvalue) -> Vec<&Operand> {
 
 pub fn consumed_temps(rv: &Rvalue, temps: &HashSet<LocalId>) -> Vec<LocalId> {
     let mut out = vec![];
-    let frame_still_drops_message = matches!(rv, Rvalue::Builtin(Builtin::Panic, ..));
+    let frame_still_drops_message = matches!(
+        rv,
+        Rvalue::Builtin(Builtin::Panic | Builtin::Unreachable, ..)
+    );
     if frame_still_drops_message {
         return out;
     }
@@ -3116,7 +3119,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
             CharIsDigit => format!("dg_char_is_digit({})", v(self, 0)),
             CharIsAlpha => format!("dg_char_is_alpha({})", v(self, 0)),
             CharIsSpace => format!("dg_char_is_space({})", v(self, 0)),
-            Panic => format!("dg_panic_str({}, {})", v(self, 0), self.loc),
+            Panic | Unreachable => format!("dg_panic_str({}, {})", v(self, 0), self.loc),
             SetLoc => unreachable!("SetLoc is a compile-time marker handled in stmt()"),
         }
     }
