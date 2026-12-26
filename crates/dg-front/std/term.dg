@@ -6,6 +6,7 @@ import std.time
 
 ## Thời gian đợi phần còn lại của một phím nhiều byte trước khi coi ESC là phím Esc.
 const ESC_MS: int = 30
+## @internal
 const NEVER: int = 9223372036854775807
 
 @extern("dg_term_is")

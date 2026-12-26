@@ -1,5 +1,7 @@
+import std.fs
 import std.io
 import std.os
+import std.path
 import std.process
 import std.time
 
@@ -47,6 +49,10 @@ fn main():
         os.exit(child(args))
     let me = os.exe_path()
     print("exe_path is absolute and non-empty:", me != "")
+    let top = fs.real_path(path.parent(me)).unwrap_or("?")
+    let same = fs.real_path(path.parent(me) + "/./../" + path.file_name(top)).unwrap_or("")
+    print("real path:", same == top, path.is_absolute(top), fs.real_path(top + "/khong").is_err())
+    print("temp dir and pid:", fs.is_dir(os.temp_dir()), os.pid() > 0)
 
     show("exit 0", process.run(me, ["--child", "exit", "0"]))
     show("exit 7", process.run(me, ["--child", "exit", "7"]))

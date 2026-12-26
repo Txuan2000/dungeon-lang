@@ -22,10 +22,15 @@ import std.sdp
 import std.task
 import std.time
 
+## @internal
 const EVENT_LIMIT: int = 1024
+## @internal
 const HELD_LIMIT: int = 262144
+## @internal
 const SEND_LIMIT: int = 524288
+## @internal
 const ADDRESS_LIMIT: int = 8
+## @internal
 const NAP_MS: int = 250
 
 ## Tùy chọn. `stun` là các máy chủ STUN `"tên:cổng"` để tìm địa chỉ của mình ở phía ngoài NAT; để rỗng thì chỉ kết nối được trong cùng mạng.

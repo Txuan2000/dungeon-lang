@@ -38,8 +38,12 @@ async fn lines(url: str):
             print("dòng", n)
             s.close()
 
+async fn stay_silent():
+    while true:
+        await task.sleep_ms(1)
+
 async fn stop_later(s: fetch.Stream):
-    await task.sleep_ms(100)
+    await task.sleep_ms(1)
     s.close()
 
 async fn stop_midway(url: str):
@@ -84,7 +88,7 @@ async fn answer(l: net.Listener, parts: list[str]):
             let got = await c.read(65536)
             for p in parts:
                 let sent = await c.write(p)
-                await task.sleep_ms(20)
+                await task.sleep_ms(1)
             c.finish()
             let rest = await c.read_timeout(65536, 1000)
             c.close()
@@ -95,7 +99,7 @@ async fn main():
         for part in [": chào\n\n", "data: m", "ột\n\nid: 7\nevent: tin", "\ndata:hai\ndata:  ba\r\n\r\n", "data\n\n", "event: bỏ\n\n", "data: cuối\n\ndata: dở"]:
             if not await w.write(part):
                 return
-            await task.sleep_ms(10)
+            await task.sleep_ms(1)
     ))
     app.get("/dong", fn(r): http.stream(200, "application/x-ndjson", async fn(w):
         for i in range(3):
@@ -104,8 +108,8 @@ async fn main():
         let last = await w.write("không xuống dòng")
     ))
     app.get("/mai", fn(r): http.stream(200, "text/event-stream", async fn(w):
-        while await w.write("data: nữa\n\n"):
-            await task.sleep_ms(20000)
+        if await w.write("data: nữa\n\n"):
+            await stay_silent()
     ))
     app.on("POST", "/chuyen", fn(r): http.empty(307).with_header("Location", "/su-kien"))
     var o = http.options()
