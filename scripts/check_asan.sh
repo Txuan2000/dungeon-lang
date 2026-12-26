@@ -58,7 +58,7 @@ for d in tests/ffi/0[1-5]_*; do
     g++ "${flags[@]}" "$work"/*.o -o "$work/p" -lm -pthread 2>"$work/cl" || { echo "FAIL link $d"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
     ASAN_OPTIONS=detect_leaks=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" </dev/null
     rc=$?
-    if [ "$rc" != 0 ] || ! cmp -s "$work/o" <(tr -d '\r' <"$d/expected.out"); then
+    if [ "$rc" != 0 ] || ! cmp -s <(tr -d '\r' <"$work/o") <(tr -d '\r' <"$d/expected.out"); then
         echo "FAIL exit $rc $d"; head -30 "$work/e"; fail=$((fail + 1))
     fi
     n=$((n + 1))
