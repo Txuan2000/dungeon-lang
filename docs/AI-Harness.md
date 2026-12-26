@@ -85,7 +85,6 @@ Model đã thấy rất nhiều Python và Rust nên hay viết trượt sang ha
 | `async def` | `async fn` | E112 |
 | `go f()` | `thread.scope` / `async` | E113 |
 | `else if` | `elif` | E115 |
-| `pass` | thân thật, hoặc `panic("TODO")` | E116 |
 | `class Foo:` | `struct Foo:` + `impl Foo:` | E102 |
 | tab để thụt lề | 4 dấu cách | E001 |
 | sửa `self.x` trong `fn f(self)` | phải là `inout self` | |
@@ -126,7 +125,7 @@ python3 tools/dg_lint.py --stdin < file.dg
 | E002 | Thụt lề không phải bội số của 4 |
 | E003 | Dòng mở khối (`:` hoặc `=>`) nhưng dòng sau không thụt vào |
 | E004 | Thụt lề tăng mà dòng trước không mở khối |
-| E101–E116 | Các thói quen Python/Rust trong bảng mục 3 |
+| E101–E115 | Các thói quen Python/Rust trong bảng mục 3 |
 | E201 | Tham số của hàm có tên thiếu kiểu (trừ `self`) |
 | E202 | `return` có giá trị trong hàm không khai báo `-> Kiểu` |
 | E301 | Nhánh `match` không có `=>` |

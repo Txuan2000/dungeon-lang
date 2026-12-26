@@ -71,7 +71,6 @@ BANNED = [
     (re.compile(r"\{\s*$"), "E114", "khối lệnh dùng `:` + thụt lề, không dùng `{`"),
     (re.compile(r"^\s*\}"), "E114", "khối lệnh dùng thụt lề, không dùng `}`"),
     (re.compile(r"\belse\s+if\b"), "E115", "dùng `elif`, không dùng `else if`"),
-    (re.compile(r"^\s*pass\s*$"), "E116", "không có `pass` (chưa có trong spec): viết thân thật hoặc `panic(\"TODO\")`"),
     (re.compile(r"^\s*(?:pub\s+)?impl\b.*\bfor\b.*\{"), "E114", "`impl` mở khối bằng `:`"),
 ]
 

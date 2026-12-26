@@ -62,7 +62,7 @@ fn greet(name: str):
 - Lambda: `fn(x): x * 2` hoặc khối `fn(s):` + thân thụt lề. Tham số lambda có thể bỏ kiểu.
   Lambda không thoát: chỉ viết trực tiếp làm đối số cho tham số kiểu `fn(A) -> R`; tham số kiểu `fn`
   chỉ được gọi hoặc truyền thẳng tiếp cho tham số kiểu `fn` khác. Biến bắt từ phạm vi ngoài là mượn
-  chỉ đọc. Ví dụ higher-order `map`/`filter`:
+  chỉ đọc. Tham số `owned fn(A) -> R`, biến, field và kết quả trả về kiểu `fn` thì giữ được lambda; khi đó nó bắt theo giá trị. Ví dụ higher-order `map`/`filter`:
 
 ```dg
 fn map[T, U](xs: list[T], f: fn(T) -> U) -> list[U]:
@@ -219,7 +219,7 @@ let next = rx.try_recv()
   phải thỏa `Send`/`Sync`. Biến lambda `spawn` bắt phải khai báo ngoài lời gọi `thread.scope(...)`;
   capture chỉ đọc, không thể sửa dữ liệu từ thread.
 - `std.thread` không có trên target `wasm32`.
-- `async fn` / `await` (giai đoạn 5); không có green thread / goroutine.
+- `async fn` / `await`; không có green thread / goroutine.
 
 ## 12. Import và FFI
 

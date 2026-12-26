@@ -23,10 +23,17 @@ Bảng dưới là các lỗi hay gặp nhất. Linter (`tools/dg_lint.py`) bắ
 | `else if` | `elif` | ✔ |
 | tab để thụt lề | 4 dấu cách | ✔ |
 | `class Foo:` | `struct Foo:` + `impl Foo:` | ✔ |
-| `pass` | thân thật, hoặc `panic("TODO")` | ✔ |
 | `self.x = ...` trong hàm `fn f(self)` | phải là `inout self` | |
 | truyền `let` vào tham số `inout` | khai báo bằng `var` | |
 | dùng biến sau khi truyền vào `owned` | clone trước, hoặc không move | |
 | lưu reference vào struct thường | `ref struct`, index/handle, hoặc `Rc[T]` | |
 | `build.rs` / script tùy ý trong gói | khai báo `[c-deps]` dạng dữ liệu | |
+| `x as int`, `int(x)` | `x.to_int()`, `x.to_u8()`, `x.to_float()` | |
+| `k in d` | `d.contains(k)`; đọc an toàn bằng `d.get(k)` | |
+| `s[0:2]`, `s[0..2]` | `s.slice(0, 2)` | |
+| `f"{x:.2f}"` | `f"{x:.2}"` | |
+| `const N = 5` | `fn n() -> int:` trả về giá trị | |
+| `json.Str(s)` (variant của module khác) | `json.Value.Str(s)`; trong `match` viết trần `Str(s)` | |
+| `fn(inout T)` làm kiểu tham số | trả về giá trị mới, hoặc viết hàm riêng | |
+| `@test` trong module được import | đặt `@test` ở file chính | |
 | tự bịa hàm stdlib | `# TODO(dg-spec): ...` và hỏi người dùng | |
