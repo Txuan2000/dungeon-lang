@@ -1,0 +1,36 @@
+\p{L}+ => Đắk|Lắk|你好|x
+\p{Lu}\p{Ll}* => Đắk|Lắk|B
+\pN+ => 12|Ⅷ|½
+\P{L}+ => 12, 
+\p{^L}+ => 12, 
+[\p{Han}\d]+ => 你好12
+[^\P{L}a]+ => bc
+\p{script=Latin}+|\p{sc=Greek}+|\p{ Cyrillic } => abc|αβγ|д
+(?i)\p{Lu}+ => abC
+(?i)\P{Lu}+ => 12
+\p{Cn}|\p{Any} => a
+\Aab => ab
+(?m)\Aab|ab\z => ab|ab
+a(?i)b|c => aB|ab|C
+a(?i:b)c => aBc
+(?i)a(?-i)b => Ab
+((?i)a)b => Ab
+(?i)a(?-i:b)c => AbC
+x(?s:.)y. => x⏎yz
+(?s).(?-s). => ⏎a
+\p{Lạ} => mẫu sai ở ký tự 7: Unicode không có loại hay hệ chữ `Lạ`
+\p => mẫu sai ở ký tự 3: thiếu tên sau `\p`
+\p{L => mẫu sai ở ký tự 5: thiếu tên sau `\p`
+(?i => mẫu sai ở ký tự 4: thiếu `)`
+(?)a => mẫu sai ở ký tự 2: không hỗ trợ kiểu nhóm này
+(?-)a => mẫu sai ở ký tự 4: thiếu cờ
+(?i-i-i)a => mẫu sai ở ký tự 6: cờ không hỗ trợ (chỉ có `i`, `m`, `s`)
+(?i)* => mẫu sai ở ký tự 5: phép lặp không có gì đứng trước
+(?q:a) => mẫu sai ở ký tự 2: không hỗ trợ kiểu nhóm này
+[a-\p{L}] => mẫu sai ở ký tự 5: khoảng ký tự không hợp lệ
+[\A] => mẫu sai ở ký tự 3: không hỗ trợ `\A`
+\Z => mẫu sai ở ký tự 2: không hỗ trợ `\Z`
+\p{x=L} => mẫu sai ở ký tự 8: Unicode không có loại hay hệ chữ `x=L`
+(?i)(\p{L}{0,100}){0,100}x => 
+mẫu sai ở ký tự 2052: mẫu dùng quá nhiều tập ký tự lớn
+655 true false

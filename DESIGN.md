@@ -2078,6 +2078,10 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
   nó chỉ gọi `write` và `tcsetattr` (an toàn trong tín hiệu). Bị giết thẳng thì không trả về được. `std.keys`, `std.editor`, `std.width` thuần Dungeon.
 - **AES-GCM**: thuần Dungeon, dạng bitslice và nhân GHASH không tra bảng theo khóa, nên thời gian không phụ thuộc khóa hay dữ liệu; thẻ được so bằng `constant_time_eq` và sai thẻ thì không trả dữ liệu nào.
   Khoảng 47 MB/s, đủ cho tin nhắn điều khiển, không dành cho file lớn.
+- **TURN trong `std.webrtc`**: ngoài `unsafe:` có thể gây UB không? Không: `std.turn` thuần Dungeon, chỉ dùng socket sẵn có của `std.net`, không thêm C và không thêm `unsafe`. Gói từ máy chủ TURN là dữ liệu không tin được:
+  trả lời phải đúng mã giao dịch và đúng HMAC, gói sai bị bỏ, hàng đợi có trần (16 gói cho một đường chưa mở, 128 đường, 1 MiB chờ ghi qua TCP). Máy chủ không đọc được nội dung vì DTLS vẫn chạy giữa hai đầu, và nó giả được trả lời
+  cũng chỉ làm mất kết nối. MD5 chỉ dùng cho khóa đăng nhập vì RFC 8656 quy định thế.
+- **Đường dẫn dài trên Windows**: ngoài `unsafe:` có thể gây UB không? Không: đường dẫn từ 240 ký tự được Windows đổi ra dạng đầy đủ rồi thêm `\\?\`, bộ đệm được cấp theo độ dài Windows trả về, mọi độ dài được kiểm trước khi chép.
 - **`std.dtls`**: mbedTLS 3.6.8 đã ghim, dùng trên cả Windows. Không mở socket và không có đồng hồ riêng: chương trình đưa gói và thời gian vào. Bên kia được nhận bằng fingerprint SHA-256, không bằng CA; sai fingerprint thì
   bắt tay thất bại. Chỉ chạy trên thread của `main`, gọi từ thread khác thì panic.
 - **`std.sqlite`**: SQLite được biên dịch vào chương trình khi có dùng. Bảng số hiệu có khóa và đếm lượt dùng, nên `close()` trong lúc thread khác đang truy vấn thì kết nối chỉ được giải phóng khi truy vấn đó xong. Mỗi truy vấn giữ khóa của kết nối

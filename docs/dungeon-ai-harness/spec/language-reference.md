@@ -453,7 +453,7 @@ Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64`, `windows-arm
 | Chạy đồng thời | `task` (`async`), `thread`, `pool` |
 | Mật mã, số ngẫu nhiên, toán | `crypto`, `random`, `math` |
 
-`dtls`, `ice`, `sctp`, `sdp`, `h2` là phần lõi mà `webrtc`, `http` và `fetch` dùng; ứng dụng thường không gọi trực tiếp.
+`dtls`, `ice`, `turn`, `sctp`, `sdp`, `h2` là phần lõi mà `webrtc`, `http` và `fetch` dùng; ứng dụng thường không gọi trực tiếp.
 
 ## Ngữ nghĩa giá trị
 

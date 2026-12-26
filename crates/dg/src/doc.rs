@@ -26,6 +26,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("sqlite", include_str!("../../dg-front/std/sqlite.dg")),
     ("sdp", include_str!("../../dg-front/std/sdp.dg")),
     ("ice", include_str!("../../dg-front/std/ice.dg")),
+    ("turn", include_str!("../../dg-front/std/turn.dg")),
     ("sctp", include_str!("../../dg-front/std/sctp.dg")),
     ("webrtc", include_str!("../../dg-front/std/webrtc.dg")),
     ("globs", include_str!("../../dg-front/std/globs.dg")),
@@ -49,6 +50,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("toml", include_str!("../../dg-front/std/toml.dg")),
     ("python", include_str!("../../dg-front/std/python.dg")),
     ("regex", include_str!("../../dg-front/std/regex.dg")),
+    ("unicode", include_str!("../../dg-front/std/unicode.dg")),
     ("bin", include_str!("../../dg-front/std/bin.dg")),
 ];
 

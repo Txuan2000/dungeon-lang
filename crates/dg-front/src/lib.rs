@@ -92,6 +92,7 @@ const DIFF_SRC: &str = include_str!("../std/diff.dg");
 const SQLITE_SRC: &str = include_str!("../std/sqlite.dg");
 const SDP_SRC: &str = include_str!("../std/sdp.dg");
 const ICE_SRC: &str = include_str!("../std/ice.dg");
+const TURN_SRC: &str = include_str!("../std/turn.dg");
 const SCTP_SRC: &str = include_str!("../std/sctp.dg");
 const WEBRTC_SRC: &str = include_str!("../std/webrtc.dg");
 const GLOBS_SRC: &str = include_str!("../std/globs.dg");
@@ -113,6 +114,7 @@ const BASE64_SRC: &str = include_str!("../std/base64.dg");
 const TOML_SRC: &str = include_str!("../std/toml.dg");
 const PYTHON_SRC: &str = include_str!("../std/python.dg");
 const REGEX_SRC: &str = include_str!("../std/regex.dg");
+const UNICODE_SRC: &str = include_str!("../std/unicode.dg");
 const BIN_SRC: &str = include_str!("../std/bin.dg");
 
 fn std_src(name: &str) -> Option<&'static str> {
@@ -135,6 +137,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "sqlite" => Some(SQLITE_SRC),
         "sdp" => Some(SDP_SRC),
         "ice" => Some(ICE_SRC),
+        "turn" => Some(TURN_SRC),
         "sctp" => Some(SCTP_SRC),
         "webrtc" => Some(WEBRTC_SRC),
         "globs" => Some(GLOBS_SRC),
@@ -156,6 +159,7 @@ fn std_src(name: &str) -> Option<&'static str> {
         "toml" => Some(TOML_SRC),
         "python" => Some(PYTHON_SRC),
         "regex" => Some(REGEX_SRC),
+        "unicode" => Some(UNICODE_SRC),
         "bin" => Some(BIN_SRC),
         _ => None,
     }

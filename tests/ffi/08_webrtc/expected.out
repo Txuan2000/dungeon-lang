@@ -13,6 +13,16 @@ Ended
 rồi None true
 dồn hai chiều 60 true
 fingerprint sai thì không kết nối: true
+TURN qua UDP: 10 tin
+đi qua máy chủ true
+TURN qua TCP: 10 tin
+đi qua máy chủ true
+sai mật khẩu TURN: không xin được chỗ chuyển tiếp trên máy chủ TURN nào; máy chủ TURN không nhận tên đăng nhập hoặc mật khẩu
+turn: địa chỉ máy chủ TURN sai: `turn:`
+http://x địa chỉ máy chủ TURN sai: `http://x`
+turn:a:1?transport=sctp địa chỉ máy chủ TURN sai: `turn:a:1?transport=sctp`
+turn:a:b:c địa chỉ máy chủ TURN sai: `turn:a:b:c`
+turn:[::1 địa chỉ máy chủ TURN sai: `turn:[::1`
 nhiều kết nối 12
 nhận answer true
 không ai trả lời thì Ended: true

@@ -620,6 +620,7 @@ struct Agent:
     started_at: int
     next_check_at: int
     nominate_at: int
+    first_valid_at: int
     consent_at: int
     last_consent_ok: int
     idle_at: int
@@ -629,7 +630,7 @@ struct Agent:
 fn agent(cfg: Config) -> Agent:
     var rng = random.rng(cfg.seed)
     let tie = rng.next_int(0, 4611686018427387903)
-    return Agent(cfg=cfg, controlling=cfg.controlling, tiebreaker=tie, remote_ufrag="", remote_pwd="", locals=[], remotes=[], pairs=[], txs=[], triggered=[], out=[], events=[], rng=rng, state=State.New, selected=-1, foundations=[], gathering=false, gather_done=false, gather_deadline=0, checking=false, started_at=0, next_check_at=0, nominate_at=-1, consent_at=-1, last_consent_ok=0, idle_at=-1, ping_at=-1)
+    return Agent(cfg=cfg, controlling=cfg.controlling, tiebreaker=tie, remote_ufrag="", remote_pwd="", locals=[], remotes=[], pairs=[], txs=[], triggered=[], out=[], events=[], rng=rng, state=State.New, selected=-1, foundations=[], gathering=false, gather_done=false, gather_deadline=0, checking=false, started_at=0, next_check_at=0, nominate_at=-1, first_valid_at=-1, consent_at=-1, last_consent_ok=0, idle_at=-1, ping_at=-1)
 
 ## @internal
 fn usable(ip: list[u8]) -> bool:
@@ -704,6 +705,28 @@ impl Agent:
                         self.pair_for(self.locals.len() - 1, r)
                 return Ok(true)
 
+    ## Thêm ứng viên relay do máy chủ TURN cấp: `addr` là địa chỉ chuyển tiếp, `base` là địa chỉ của mình mà máy chủ nhìn thấy. Gói gửi qua ứng viên này mang tên `socket`.
+    fn add_relay(inout self, socket: str, addr: str, base: str) -> bool:
+        match split_addr(addr):
+            None => return false
+            Some((ip, port)) =>
+                if self.locals.len() >= 24 or not usable(ip) or port < 1 or self.state == State.Closed or self.state == State.Failed:
+                    return false
+                let (near, near_port) = split_addr(base).unwrap_or((ip, port))
+                let f = self.foundation("relay:" + format_ip(ip))
+                let pref = 65535 - self.locals.len() * 2
+                let c = sdp.Candidate(foundation=f, component=1, protocol="udp", priority=(pref << 8) + 255, ip=format_ip(ip), port=port, kind="relay", raddr=format_ip(near), rport=near_port)
+                self.locals.push(LocalCand(cand=c, socket=socket, addr=addr_text(ip, port), pref=pref, v6=ip.len() == 16))
+                self.events.push(Event.NewCandidate(c))
+                for r in range(self.remotes.len()):
+                    if self.remotes[r].v6 == (ip.len() == 16):
+                        self.pair_for(self.locals.len() - 1, r)
+                return true
+
+    ## @internal
+    fn is_relayed(self, p: int) -> bool:
+        return self.locals[self.pairs[p].local].cand.kind == "relay" or self.remotes[self.pairs[p].remote].cand.kind == "relay"
+
     ## Mọi ứng viên của mình (host rồi server-reflexive) để đưa vào SDP.
     fn local_candidates(self) -> list[sdp.Candidate]:
         var out: list[sdp.Candidate] = []
@@ -758,7 +781,7 @@ impl Agent:
         for i in range(self.pairs.len()):
             if self.pairs[i].local == l and self.pairs[i].remote == r:
                 return i
-        if self.pairs.len() >= 1024 or self.locals[l].cand.kind != "host":
+        if self.pairs.len() >= 1024 or self.locals[l].cand.kind == "srflx":
             return -1
         let pr = pair_priority(self.controlling, self.locals[l].cand.priority, self.remotes[r].cand.priority)
         self.pairs.push(Pair(local=l, remote=r, priority=pr, state=PairState.Idle, nominate=false, nominated=false))
@@ -928,6 +951,13 @@ impl Agent:
         return best
 
     ## @internal
+    fn better_pending(self, b: int) -> bool:
+        for p in self.pairs:
+            if p.priority > self.pairs[b].priority and (p.state == PairState.Idle or p.state == PairState.Running):
+                return true
+        return false
+
+    ## @internal
     fn all_dead(self) -> bool:
         if self.pairs.is_empty() or not self.triggered.is_empty():
             return false
@@ -966,7 +996,11 @@ impl Agent:
         if self.controlling and self.selected < 0 and self.nominate_at >= 0 and now >= self.nominate_at:
             let b = self.best_valid()
             self.nominate_at = -1
-            if b >= 0:
+            if self.first_valid_at < 0:
+                self.first_valid_at = now
+            if b >= 0 and self.is_relayed(b) and now - self.first_valid_at < 2000 and self.better_pending(b):
+                self.nominate_at = now + 100
+            elif b >= 0:
                 self.pairs[b].nominate = true
                 self.queue_triggered(b)
         if self.selected >= 0:

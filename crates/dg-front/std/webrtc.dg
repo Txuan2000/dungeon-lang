@@ -1,5 +1,5 @@
 ## Kênh dữ liệu WebRTC (dùng trong `async fn`): nói chuyện thẳng với trình duyệt hay điện thoại, kể cả khi hai bên ở sau NAT, mã hóa đầu cuối bằng DTLS.
-## Chỉ có kênh dữ liệu, không có âm thanh hay hình ảnh; không có TURN. Không có trên JavaScript và WebAssembly.
+## Chỉ có kênh dữ liệu, không có âm thanh hay hình ảnh. Không có trên JavaScript và WebAssembly.
 ##
 ##     let peer = (await webrtc.answer(offer_sdp, webrtc.options()))?
 ##     send_to_browser(peer.sdp)
@@ -21,6 +21,8 @@ import std.sctp
 import std.sdp
 import std.task
 import std.time
+import std.turn
+import std.ws
 
 ## @internal
 const EVENT_LIMIT: int = 1024
@@ -32,11 +34,26 @@ const SEND_LIMIT: int = 524288
 const ADDRESS_LIMIT: int = 8
 ## @internal
 const NAP_MS: int = 250
+## @internal
+const QUEUE_LIMIT: int = 1048576
+
+## Máy chủ TURN chuyển tiếp hộ khi hai bên không nối thẳng được. `url` là `turn:tên:cổng` (UDP), `turn:tên:cổng?transport=tcp` hoặc `turns:tên:cổng` (TLS);
+## bỏ cổng thì là 3478, với `turns` là 5349. Dữ liệu vẫn mã hóa đầu cuối: máy chủ không đọc được.
+struct Turn:
+    url: str
+    username: str
+    password: str
+    ## Chứng chỉ CA dạng PEM cho `turns`; để rỗng thì tin kho của hệ điều hành.
+    ca_pem: str
 
 ## Tùy chọn. `stun` là các máy chủ STUN `"tên:cổng"` để tìm địa chỉ của mình ở phía ngoài NAT; để rỗng thì chỉ kết nối được trong cùng mạng.
 struct Options:
     stun: list[str]
-    ## Thời gian tối đa đợi máy chủ STUN trước khi dùng những địa chỉ đã biết.
+    ## Các máy chủ TURN; chỉ được dùng khi không có đường thẳng.
+    turn: list[Turn]
+    ## Chỉ đi qua TURN, kể cả khi nối thẳng được; bên kia không thấy địa chỉ của mình. Không xin được chỗ chuyển tiếp thì `offer`/`answer` trả `Err`.
+    relay_only: bool
+    ## Thời gian tối đa đợi máy chủ STUN và TURN trước khi dùng những địa chỉ đã biết.
     gather_ms: int
     ## Thời gian tối đa để kết nối, tính từ khi có SDP của cả hai bên.
     connect_ms: int
@@ -67,8 +84,29 @@ struct Glance:
     wait: int
 
 ## @internal
+struct Relay:
+    client: turn.Client
+    lined: bool
+    socket: int
+    server: str
+    announced: bool
+    queue: list[u8]
+    writing: bool
+
+## @internal
+struct Place:
+    url: str
+    name: str
+    host: str
+    secure: bool
+    lined: bool
+
+## @internal
 struct Core:
     agent: ice.Agent
+    relays: list[Relay]
+    hidden: bool
+    gather_until: int
     secure: dtls.Session
     assoc: list[sctp.Assoc]
     client: bool
@@ -95,11 +133,13 @@ struct Peer:
     ## @internal
     key: int
     ## @internal
+    writer_key: int
+    ## @internal
     closed: Rc[bool]
 
-## Mặc định: không có máy chủ STUN, đợi STUN 4 giây, kết nối tối đa 60 giây.
+## Mặc định: không có máy chủ STUN và TURN, đợi chúng 4 giây, kết nối tối đa 60 giây.
 fn options() -> Options:
-    return Options(stun=[], gather_ms=4000, connect_ms=60000)
+    return Options(stun=[], turn=[], relay_only=false, gather_ms=4000, connect_ms=60000)
 
 impl Core:
     ## @internal
@@ -147,12 +187,29 @@ impl Core:
                 self.secured(first, now)
 
     ## @internal
-    fn arrive(inout self, socket: str, sender: str, data: list[u8], now: int):
+    fn arrive(inout self, socket: int, sender: str, data: list[u8], now: int):
+        for i in range(self.relays.len()):
+            if not self.relays[i].lined and self.relays[i].socket == socket and self.relays[i].server == sender:
+                if self.from_relay(i, data, now):
+                    return
+        self.take(f"{socket}", sender, data, now)
+
+    ## @internal
+    fn from_relay(inout self, i: int, data: list[u8], now: int) -> bool:
+        match self.relays[i].client.handle(data, now):
+            Foreign => return false
+            Handled => return true
+            Relayed(sender, inner) =>
+                self.take(f"r{i}", sender, inner, now)
+                return true
+
+    ## @internal
+    fn take(inout self, socket: str, sender: str, data: list[u8], now: int):
         match self.agent.handle(socket, sender, data, now):
             ToDtls =>
                 self.last = Some((socket, sender))
                 self.begin(now)
-                if not self.ended:
+                if self.started and not self.ended:
                     let got = self.secure.receive(data, now)
                     self.secured(got, now)
             _ => pass
@@ -160,12 +217,14 @@ impl Core:
     ## @internal
     fn step(inout self, now: int):
         self.agent.poll(now)
+        self.tend_relays(now)
         for e in self.agent.take_events():
             match e:
                 Up(_, _) => self.begin(now)
-                Down(why) => self.finish(why)
-                GatherDone => self.gathered = true
+                Down(why) => self.finish(why + self.relay_trouble())
                 _ => pass
+        if self.agent.gathering_done() and (now >= self.gather_until or not self.asking_relays()):
+            self.gathered = true
         if self.started and not self.ended:
             match self.secure.timer():
                 Some(at) =>
@@ -181,7 +240,37 @@ impl Core:
                 match self.secure.send(p, now):
                     Err(why) => self.finish(why)
                     Ok(_) => pass
-        self.collect()
+        self.collect(now)
+
+    ## @internal
+    fn tend_relays(inout self, now: int):
+        for i in range(self.relays.len()):
+            self.relays[i].client.poll(now)
+            if self.relays[i].client.ready() and not self.relays[i].announced:
+                self.relays[i].announced = true
+                let relayed = self.relays[i].client.relayed
+                let mapped = "" if self.hidden else self.relays[i].client.mapped
+                let added = self.agent.add_relay(f"r{i}", relayed, mapped)
+
+    ## @internal
+    fn asking_relays(self) -> bool:
+        for r in self.relays:
+            if not r.announced and not r.client.lost():
+                return true
+        return false
+
+    ## @internal
+    fn relay_trouble(self) -> str:
+        for r in self.relays:
+            if r.client.lost():
+                return "; " + r.client.why
+        return ""
+
+    ## @internal
+    fn route(inout self, socket: str, to: str, data: list[u8], now: int):
+        match socket.strip_prefix("r"):
+            Some(i) => self.relays[i.parse_int().unwrap_or(0)].client.send(to, data, now)
+            None => self.packets.push(Packet(socket=socket.parse_int().unwrap_or(0), to=to, data=data))
 
     ## @internal
     fn pull(inout self):
@@ -190,18 +279,32 @@ impl Core:
                 self.report(e)
 
     ## @internal
-    fn collect(inout self):
+    fn collect(inout self, now: int):
         for o in self.agent.take_out():
-            self.packets.push(Packet(socket=o.socket.parse_int().unwrap_or(0), to=o.remote, data=o.data))
+            self.route(o.socket, o.remote, o.data, now)
         let sealed = self.secure.outgoing()
-        if sealed.is_empty():
-            return
-        let pair = self.agent.selected_pair()
-        match pair if pair.is_some() else self.last:
-            None => pass
-            Some((socket, to)) =>
-                for data in sealed:
-                    self.packets.push(Packet(socket=socket.parse_int().unwrap_or(0), to=to, data=data))
+        if not sealed.is_empty():
+            let pair = self.agent.selected_pair()
+            match pair if pair.is_some() else self.last:
+                None => pass
+                Some((socket, to)) =>
+                    for data in sealed:
+                        self.route(socket, to, data, now)
+        for i in range(self.relays.len()):
+            if self.ended:
+                self.relays[i].client.stop(now)
+            for data in self.relays[i].client.take_out():
+                if not self.relays[i].lined:
+                    self.packets.push(Packet(socket=self.relays[i].socket, to=self.relays[i].server, data=data))
+                elif self.relays[i].queue.len() < QUEUE_LIMIT:
+                    self.relays[i].queue.extend(data)
+
+    ## @internal
+    fn unsent(self) -> bool:
+        for r in self.relays:
+            if r.writing or not r.queue.is_empty():
+                return true
+        return false
 
     ## @internal
     fn report(inout self, e: sctp.Event):
@@ -223,6 +326,10 @@ impl Core:
         let ice_at = self.agent.next_timer()
         if ice_at >= 0 and ice_at < at:
             at = ice_at
+        for r in self.relays:
+            let relay_at = r.client.next_timer()
+            if relay_at >= 0 and relay_at < at:
+                at = relay_at
         match self.secure.timer():
             Some(t) =>
                 if self.started and t < at:
@@ -261,6 +368,8 @@ fn advance(p: Peer):
     let g = glance(p)
     if g.ended or g.gathered or g.news:
         net.unpark_raw(p.key)
+    if p.core.get().unsent():
+        net.unpark_raw(p.writer_key)
 
 ## @internal
 async fn flush(p: Peer):
@@ -282,10 +391,10 @@ fn release(p: Peer):
         s.close()
     p.core.update(fn(c: inout Core): c.secure.close())
     net.unpark_raw(p.key)
+    net.unpark_raw(p.writer_key)
 
 ## @internal
 async fn listen(p: Peer, which: int):
-    let name = f"{which}"
     while not p.closed.get():
         advance(p)
         let same = p
@@ -294,10 +403,126 @@ async fn listen(p: Peer, which: int):
         if g.ended:
             break
         match await p.sockets[which].recv_from_timeout(4096, g.wait):
-            Ok(d) => p.core.update(fn(c: inout Core): c.arrive(name, d.sender, d.data, time.now_ms()))
+            Ok(d) => p.core.update(fn(c: inout Core): c.arrive(which, d.sender, d.data, time.now_ms()))
             Err(TimedOut) => pass
             Err(_) => await task.sleep_ms(1)
     release(p)
+
+## @internal
+fn place(url: str) -> Option[Place]:
+    var rest = url
+    var secure = false
+    if url.starts_with("turns:"):
+        secure = true
+        rest = url.slice(6, url.len())
+    elif url.starts_with("turn:"):
+        rest = url.slice(5, url.len())
+    else:
+        return None
+    var lined = secure
+    match rest.find("?"):
+        None => pass
+        Some(i) =>
+            let how = rest.slice(i + 1, rest.len())
+            if how != "transport=tcp" and (how != "transport=udp" or secure):
+                return None
+            lined = how == "transport=tcp"
+            rest = rest.slice(0, i)
+    let port = "5349" if secure else "3478"
+    if rest.starts_with("["):
+        match rest.find("]"):
+            None => return None
+            Some(i) =>
+                let host = rest.slice(1, i)
+                return Some(Place(url=url, name=rest if rest.contains("]:") else f"{rest}:{port}", host=host, secure=secure, lined=lined))
+    let parts = rest.split(":")
+    if parts[0] == "" or parts.len() > 2:
+        return None
+    return Some(Place(url=url, name=rest if parts.len() == 2 else f"{rest}:{port}", host=parts[0], secure=secure, lined=lined))
+
+## @internal
+async fn dial(at: Place, ca: str, ms: int) -> Result[ws.Wire, net.Error]:
+    let name = at.name
+    if not at.secure:
+        match await net.connect_timeout(name, ms):
+            Err(e) => return Err(e)
+            Ok(s) => return Ok(ws.Wire.Tcp(s))
+    let host = at.host
+    let pinned = 1 if ca != "" else 0
+    match await net.tls_connect_addr(name, host, ca, pinned, -1, 0, net.deadline(ms)):
+        Err(e) => return Err(e)
+        Ok(s) => return Ok(ws.Wire.Tls(s))
+
+## @internal
+async fn line(p: Peer, i: int, at: Place, ca: str, ms: int):
+    var why = "mất kết nối tới máy chủ TURN"
+    match await dial(at, ca, ms):
+        Err(e) => why = "không nối được tới máy chủ TURN: " + e.text()
+        Ok(wire) =>
+            p.core.update(fn(c: inout Core): c.relays[i].client.start(time.now_ms()))
+            let own = p
+            let out = wire
+            let writing = write_line(own, i, out)
+            advance(p)
+            var buf: list[u8] = []
+            var sound = true
+            while sound and not p.closed.get():
+                match await wire.read(65536, NAP_MS):
+                    Err(TimedOut) => pass
+                    Err(_) => break
+                    Ok(more) =>
+                        if more.is_empty():
+                            break
+                        buf.extend(more)
+                        var from = 0
+                        while true:
+                            let head = buf.slice(from, buf.len() if buf.len() - from < 4 else from + 4)
+                            let size = turn.frame_size(head)
+                            if size < 0:
+                                sound = false
+                                break
+                            if size == 0 or buf.len() - from < size:
+                                break
+                            let packet = buf.slice(from, from + size)
+                            p.core.update(fn(c: inout Core):
+                                let known = c.from_relay(i, packet, time.now_ms())
+                            )
+                            from += size
+                        buf = buf.slice(from, buf.len())
+                        if not p.closed.get():
+                            advance(p)
+                            let same = p
+                            await flush(same)
+            p.core.update(fn(c: inout Core): c.relays[i].client.lose(why))
+            net.unpark_raw(p.writer_key)
+            await writing
+            wire.close()
+    p.core.update(fn(c: inout Core): c.relays[i].client.lose(why))
+    if not p.closed.get():
+        advance(p)
+
+## @internal
+async fn write_line(p: Peer, i: int, wire: ws.Wire):
+    while true:
+        let batch: Rc[list[u8]] = rc([])
+        let over = rc(false)
+        p.core.update(fn(c: inout Core):
+            batch.set(c.relays[i].queue)
+            c.relays[i].queue = []
+            c.relays[i].writing = not batch.get().is_empty()
+            over.set(c.relays[i].client.lost())
+        )
+        if not batch.get().is_empty():
+            let sent = await wire.write(batch.get(), 10000)
+            p.core.update(fn(c: inout Core):
+                c.relays[i].writing = false
+            )
+            if sent.is_err():
+                return
+            continue
+        if over.get() or p.closed.get():
+            return
+        let woken = await net.park_raw(p.writer_key, time.now_ms() + NAP_MS)
 
 ## @internal
 fn local_sdp(p: Peer, wish: fn(sdp.Local) -> str) -> str:
@@ -320,6 +545,15 @@ async fn stun_addresses(names: list[str], ms: int) -> list[str]:
 
 ## @internal
 async fn prepare(opt: Options, controlling: bool) -> Result[Peer, str]:
+    var places: list[Place] = []
+    for t in opt.turn:
+        match place(t.url):
+            None => return Err(f"địa chỉ máy chủ TURN sai: `{t.url}`")
+            Some(at) => places.push(at)
+    var found: list[list[str]] = []
+    for at in places:
+        let name = at.name
+        found.push([] if at.lined else (await net.resolve(name, opt.gather_ms)).unwrap_or([]))
     let secure = dtls.create()?
     match ice.credentials(random.secure_bytes(32)):
         Err(e) =>
@@ -343,20 +577,51 @@ async fn prepare(opt: Options, controlling: bool) -> Result[Peer, str]:
                     Err(_) => pass
                     Ok(u) =>
                         let parts = u.local_addr().split(":")
+                        if opt.relay_only:
+                            sockets.push(u)
+                            continue
                         match agent.add_host(f"{sockets.len()}", ip, parts[parts.len() - 1].parse_int().unwrap_or(0)):
                             Ok(true) => sockets.push(u)
                             _ => u.close()
             if sockets.is_empty():
                 secure.close()
                 return Err("máy này không có địa chỉ mạng nào dùng được")
-            agent.start_gathering(time.now_ms())
-            let core = Core(agent=agent, secure=secure, assoc=[], client=false, peer_print="", peer_max=0, peer_port=5000, started=false, ended=false, gathered=false, last=None, names={}, events=[], held=0, packets=[])
-            let peer = Peer(sdp="", core=rc(core), sockets=sockets, key=net.park_key_raw(), closed=rc(false))
+            let now = time.now_ms()
+            agent.start_gathering(now)
+            var relays: list[Relay] = []
+            for i in range(places.len()):
+                let t = opt.turn[i]
+                let seed = random.secure_int(0, 9007199254740991)
+                var client = turn.client(t.username, t.password, places[i].lined, seed)
+                var relay = Relay(client=client, lined=places[i].lined, socket=-1, server="", announced=false, queue=[], writing=false)
+                if not relay.lined:
+                    for k in range(sockets.len()):
+                        for addr in found[i]:
+                            if relay.socket < 0 and sockets[k].local_addr().starts_with("[") == addr.starts_with("["):
+                                relay.socket = k
+                                relay.server = ice.normalize_addr(addr).unwrap_or(addr)
+                    if relay.socket < 0:
+                        relay.client.lose(f"không tìm thấy máy chủ TURN `{places[i].name}`")
+                    else:
+                        relay.client.start(now)
+                relays.push(relay)
+            let core = Core(agent=agent, relays=relays, hidden=opt.relay_only, gather_until=now + opt.gather_ms, secure=secure, assoc=[], client=false, peer_print="", peer_max=0, peer_port=5000, started=false, ended=false, gathered=false, last=None, names={}, events=[], held=0, packets=[])
+            let peer = Peer(sdp="", core=rc(core), sockets=sockets, key=net.park_key_raw(), writer_key=net.park_key_raw(), closed=rc(false))
             for i in range(sockets.len()):
                 let own = peer
                 let running = listen(own, i)
+            for i in range(places.len()):
+                if places[i].lined:
+                    let own = peer
+                    let at = places[i]
+                    let ca = opt.turn[i].ca_pem
+                    let running = line(own, i, at, ca, opt.gather_ms)
             while not glance(peer).gathered and not glance(peer).ended:
                 let woken = await net.park_raw(peer.key, time.now_ms() + NAP_MS)
+            if opt.relay_only and peer.core.get().agent.local_candidates().is_empty():
+                let why = peer.core.get().relay_trouble()
+                await shut(peer)
+                return Err("không xin được chỗ chuyển tiếp trên máy chủ TURN nào" + why)
             return Ok(peer)
 
 impl Peer:
@@ -464,10 +729,14 @@ async fn shut(p: Peer):
                 let sent = c.secure.send(packet, time.now_ms())
         c.finish("đã đóng")
         c.secure.goodbye()
-        c.collect()
+        c.collect(time.now_ms())
     )
     let same = p
     await flush(same)
+    net.unpark_raw(p.writer_key)
+    let until = time.now_ms() + 1000
+    while p.core.get().unsent() and time.now_ms() < until:
+        await task.sleep_ms(1)
     release(p)
 
 ## @internal
