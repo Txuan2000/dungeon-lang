@@ -1,0 +1,168 @@
+import std.net
+import std.sdp
+import std.task
+import std.webrtc
+
+fn fill(value: int, count: int) -> list[u8]:
+    var out: list[u8] = []
+    for i in range(count):
+        out.push(value.to_u8())
+    return out
+
+async fn echo(p: webrtc.Peer) -> str:
+    while true:
+        match await p.next():
+            None => break
+            Some(Text(ch, t)) =>
+                let sent = await p.send_text(ch, t)
+            Some(Bytes(ch, b)) =>
+                let sent = await p.send_bytes(ch, b)
+            Some(Ended(why)) => return why
+            Some(_) => pass
+    return "không rõ"
+
+async fn pair(change: owned fn(str) -> str) -> Result[(webrtc.Peer, webrtc.Peer), str]:
+    let a = (await webrtc.offer(webrtc.options()))?
+    let b = (await webrtc.answer(change(a.sdp), webrtc.options()))?
+    let ok = a.accept(b.sdp)?
+    return Ok((a, b))
+
+async fn until_open(p: webrtc.Peer, label: str) -> int:
+    while true:
+        match await p.next():
+            Some(Connected) =>
+                if p.open_channel(label).is_err():
+                    return -1
+            Some(Opened(ch, name)) =>
+                if name == label:
+                    return ch
+            None => return -1
+            Some(_) => pass
+    return -1
+
+async fn receive(p: webrtc.Peer) -> webrtc.Event:
+    match await p.next():
+        Some(e) => return e
+        None => return webrtc.Event.Ended("hết")
+
+async fn chat():
+    match await pair(fn(s): s):
+        Err(e) => print("chat", e)
+        Ok((a, b)) =>
+            let other = b
+            let running = echo(other)
+            let ch = await until_open(a, "chính")
+            print("mở kênh", ch >= 0)
+            for t in ["xin chào 🐉", "", "hết"]:
+                let sent = await a.send_text(ch, t)
+                match await receive(a):
+                    Text(c, back) => print("chữ", c == ch, back == t)
+                    _ => print("sai sự kiện")
+            print("kênh lạ", (await a.send_text(999, "x")).is_err())
+            print("tin quá lớn", (await a.send_bytes(ch, fill(0, 262145))).is_err())
+            print("đóng kênh", a.close_channel(ch).is_ok())
+            match await receive(a):
+                ChannelClosed(c) => print("đã đóng", c == ch)
+                _ => print("sai sự kiện")
+            await a.close()
+            await a.close()
+            print("bên kia thấy hết:", (await running) != "")
+            print("gửi sau khi đóng", (await a.send_text(ch, "x")).is_err(), a.open_channel("nữa").is_err())
+            match await a.next():
+                Some(Ended(_)) => print("Ended")
+                _ => print("sai sự kiện")
+            print("rồi None", (await a.next()).is_none())
+            await b.close()
+
+async fn pour(p: webrtc.Peer, ch: int, count: int) -> bool:
+    for i in range(count):
+        let sent = await p.send_bytes(ch, fill(i, 60000))
+        if sent.is_err():
+            return false
+    return true
+
+async fn flood():
+    match await pair(fn(s): s):
+        Err(e) => print("flood", e)
+        Ok((a, b)) =>
+            let other = b
+            let running = echo(other)
+            let ch = await until_open(a, "lớn")
+            let mine = a
+            let pouring = pour(mine, ch, 60)
+            var good = 0
+            for i in range(60):
+                match await receive(a):
+                    Bytes(_, d) =>
+                        if d.len() == 60000 and d[0].to_int() == i and d[59999].to_int() == i:
+                            good += 1
+                    _ => pass
+            print("dồn hai chiều", good, await pouring)
+            await a.close()
+            let why = await running
+
+async fn wrong_identity():
+    let swap = fn(s: str) -> str:
+        var out = ""
+        for line in s.split("\r\n"):
+            if line.starts_with("a=fingerprint:"):
+                out += "a=fingerprint:sha-256 " + sdp.fingerprint_text(fill(7, 32)).unwrap_or("") + "\r\n"
+            elif line != "":
+                out += line + "\r\n"
+        return out
+    match await pair(swap):
+        Err(e) => print("wrong_identity", e)
+        Ok((a, b)) =>
+            var connected = false
+            while true:
+                match await b.next():
+                    None => break
+                    Some(Connected) => connected = true
+                    Some(_) => pass
+            print("fingerprint sai thì không kết nối:", not connected)
+            await a.close()
+            await b.close()
+
+async fn one_of_many(i: int) -> bool:
+    match await pair(fn(s): s):
+        Err(_) => return false
+        Ok((a, b)) =>
+            let other = b
+            let running = echo(other)
+            let ch = await until_open(a, f"k{i}")
+            let sent = await a.send_text(ch, f"tin {i}")
+            var good = false
+            match await receive(a):
+                Text(_, t) => good = t == f"tin {i}"
+                _ => pass
+            await a.close()
+            let why = await running
+            return good
+
+async fn main():
+    print("SDP hỏng", (await webrtc.answer("v=0\r\n", webrtc.options())).is_err())
+    await chat()
+    await flood()
+    await wrong_identity()
+    var all: list[task.Task[bool]] = []
+    for i in range(12):
+        all.push(one_of_many(i))
+    var good = 0
+    for t in all:
+        if await t:
+            good += 1
+    print("nhiều kết nối", good)
+    var opt = webrtc.options()
+    opt.connect_ms = 500
+    match await webrtc.offer(opt):
+        Err(e) => print(e)
+        Ok(p) =>
+            let unreachable = p.sdp.replace("a=setup:actpass", "a=setup:active")
+            print("nhận answer", p.accept(unreachable).is_ok())
+            var ended = false
+            while true:
+                match await p.next():
+                    None => break
+                    Some(Ended(_)) => ended = true
+                    Some(_) => pass
+            print("không ai trả lời thì Ended:", ended)

@@ -1,0 +1,45 @@
+offer 0: 6YPA 9jg6Fmptt1pwd8mwl1Tx2F 2B:45:6C:A4:9A:88:85:1A:39:81:0F:85:CE:83:90:AF:BD:F7:58:BD:C5:3F:21:1D:31:17:90:47:47:37:3A:A9 actpass 5000 262144 sections=application data=0 mids=0
+offer 0: candidates=192.168.0.104:55263/host/udp;172.18.144.1:55264/host/udp
+answer 0: ports=9 group=0 setup=active kinds=application
+offer 1: Hmsf n5Bpk83jBk0dNbtKFtjYqA B2:31:7D:99:B9:B6:FD:30:A6:62:F8:4D:54:91:46:3C:36:50:74:BB:B4:F2:D3:21:DB:B5:4B:14:85:6C:63:54 actpass 5000 262144 sections=audio,video,application data=2 mids=0,1,2
+offer 1: candidates=192.168.0.104:55266/host/udp;172.18.144.1:55269/host/udp
+answer 1: ports=0,0,9 group=2 setup=active kinds=audio,video,application
+offer 2: cQlW ioYezNoqS9KV11gHOvQMBr 00:44:E3:B9:29:2D:4B:6D:31:23:C6:0D:68:39:FA:8B:48:8C:FE:9A:55:56:FA:DC:E6:5E:98:1C:25:27:4D:B2 actpass 5000 262144 sections=video,application data=1 mids=0,1
+offer 2: candidates=192.168.0.104:55272/host/udp;172.18.144.1:55274/host/udp
+answer 2: ports=0,9 group=1 setup=active kinds=video,application
+offer 3: Zq3x gQ9cOa1zv6YtYoXh0XvB3qvW 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86 actpass 5000 262144 sections=application data=0 mids=0
+offer 3: candidates=d2c0e2b6-8d2d-4c7a-9a3c-6d6b3e1a0f11.local:56621/host/udp;203.0.113.9:56621/srflx/udp;192.168.0.104:56621/host/udp;192.168.0.104:9/host/tcp;fd00::1234:5678:51000/host/udp
+answer 3: ports=9 group=0 setup=active kinds=application
+offer 4: 5d6e7f80 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d 07:3C:71:A6:DB:10:45:7A:AF:E4:19:4E:83:B8:ED:22:57:8C:C1:F6:2B:60:95:CA:FF:34:69:9E:D3:08:3D:72 actpass 5000 1073741823 sections=application data=0 mids=0
+offer 4: candidates=192.168.0.104:61224/host/udp;192.168.0.104:9/host/tcp
+answer 4: ports=9 group=0 setup=active kinds=application
+offer 5: abcd 0123456789abcdefghijkl 0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:39:5E:83:A8:CD:F2:17:3C:61:86 actpass 5000 262144 sections=audio,video,application data=2 mids=0,1,2
+offer 5: candidates=10.20.30.40:50505/host/udp
+answer 5: ports=0,0,9 group=2 setup=active kinds=audio,video,application
+bad 0: lỗi
+bad 1: lỗi
+bad 2: lỗi
+bad 3: lỗi
+bad 4: lỗi
+bad 5: lỗi
+bad 6: lỗi
+bad 7: lỗi
+bad 8: lỗi
+bad 9: lỗi
+bad 10: lỗi
+bad 11: lỗi
+bad 12: lỗi
+bad 13: lỗi
+offer tự viết đọc lại đúng ok
+answer tự viết đọc lại đúng ok
+offer dùng CRLF và kết thúc bằng CRLF ok
+vân tay chữ thường thành chữ hoa ok
+vân tay thiếu byte ok
+vân tay sai ký tự ok
+vân tay từ digest sai độ dài ok
+answer_setup ok
+dòng candidate hỏng bị bỏ, dòng tốt giữ ok
+candidate_text khôi phục dòng ok
+mặc định: actpass, cổng 5000, 65536 ok
+max-message-size 0 giữ nguyên ok
+chấp nhận xuống dòng LF ok

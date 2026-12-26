@@ -1,0 +1,1142 @@
+## Trình soạn dòng lệnh tương tác, thuần tính toán: nhận sự kiện phím (`std.keys`), trả chữ cần in ra terminal.
+##
+##     import std.editor
+##     import std.keys
+##
+##     var ed = editor.editor("> ")
+##     print(ed.render(80))
+##     match ed.handle(keys.Event.Paste("xin chào")):
+##         Submitted(line) => print(line)
+##         _ => print(ed.render(80))
+##
+## Người dùng đọc terminal, chuyển byte qua `keys.Decoder`, gọi `handle` cho từng sự kiện rồi in kết quả của `render`.
+## `render` chỉ vẽ lại các dòng của chính trình soạn (từ dòng đầu tiên thay đổi) và đặt con trỏ đúng chỗ, kể cả khi
+## văn bản bị bẻ dòng, cửa sổ đổi cỡ, ký tự rộng 2 ô (CJK, emoji) hoặc dấu kết hợp rộng 0 ô.
+## Giả định: trình soạn bắt đầu ở cột 0 của một dòng; chiều cao nội dung không vượt chiều cao cửa sổ.
+## Phím: ←→ Home End (theo dòng), Ctrl+←→ hoặc Alt+B/F (theo từ), Ctrl+A/E/K/U/W/Y, Alt+D, Alt+Backspace,
+## Ctrl+_ hoặc Ctrl+/ (hoàn tác), ↑↓ (đổi dòng trong văn bản nhiều dòng, rồi duyệt lịch sử), Ctrl+R (tìm lịch sử),
+## Tab (gợi ý), Shift+Enter, Alt+Enter, Ctrl+J (xuống dòng), Enter (gửi), Ctrl+C, Ctrl+D, Ctrl+L.
+
+import std.keys
+import std.width
+
+## Kết quả của một sự kiện: tiếp tục soạn, đã gửi dòng, bị ngắt (Ctrl+C) hoặc hết đầu vào (Ctrl+D trên dòng trống).
+enum Outcome:
+    Continue
+    Submitted(str)
+    Interrupted
+    Eof
+
+## @internal
+struct Snap:
+    buf: list[char]
+    cur: int
+
+## @internal
+struct Row:
+    text: str
+    w: int
+    soft: bool
+
+## @internal
+struct View:
+    prompt: str
+    cs: list[char]
+    cur: int
+    hint: str
+    menu: list[str]
+
+## @internal
+struct Layout:
+    rows: list[Row]
+    crow: int
+    ccol: int
+
+## @internal
+struct Builder:
+    cols: int
+    rows: list[Row]
+    text: str
+    w: int
+    pend: bool
+    dim: bool
+    crow: int
+    ccol: int
+
+## @internal
+struct Atom:
+    text: str
+    w: int
+
+## Trình soạn dòng. Tạo bằng `editor(prompt)`. `complete(dòng, vị_trí_con_trỏ)` trả các ứng viên thay cho từ đang gõ
+## (từ là đoạn không có khoảng trắng kết thúc ở con trỏ; vị trí tính theo ký tự); `hint(dòng)` trả phần gợi ý mờ hiện
+## sau dòng khi con trỏ ở cuối (→ hoặc End chấp nhận). `history` từ cũ đến mới.
+struct Editor:
+    prompt: str
+    buf: list[char]
+    cur: int
+    history: list[str]
+    complete: fn(str, int) -> list[str]
+    hint: fn(str) -> str
+    reflow: bool
+    hpos: int
+    draft: list[char]
+    undo: list[Snap]
+    last_kind: int
+    prev_kind: int
+    kill: list[char]
+    search: bool
+    query: list[char]
+    spos: int
+    smatch: int
+    saved: Snap
+    menu: list[str]
+    clear: bool
+    finishing: bool
+    cols: int
+    shown: bool
+    p_rows: list[Row]
+    p_cols: int
+    p_crow: int
+    p_ccol: int
+    p_view: View
+
+## Số mục lịch sử tối đa.
+fn history_limit() -> int:
+    return 1000
+
+## @internal
+fn buffer_limit() -> int:
+    return 200000
+
+## @internal
+fn entry_limit() -> int:
+    return 20000
+
+## @internal
+fn no_items() -> list[str]:
+    return []
+
+## Trình soạn mới với dấu nhắc `prompt` (có thể chứa chuỗi màu `ESC [ ... m`). Mặc định không gợi ý, không hint, `reflow` bật.
+## `reflow`: terminal tự bẻ lại dòng khi đổi cỡ (Windows Terminal, kitty, iTerm2, VS Code); tắt cho terminal không bẻ lại (xterm).
+fn editor(prompt: str) -> Editor:
+    return Editor(prompt=prompt, buf=[], cur=0, history=[], complete=fn(s, n): no_items(), hint=fn(s): "", reflow=true, hpos=0, draft=[], undo=[], last_kind=0, prev_kind=0, kill=[], search=false, query=[], spos=0, smatch=-1, saved=Snap(buf=[], cur=0), menu=[], clear=false, finishing=false, cols=80, shown=false, p_rows=[], p_cols=0, p_crow=0, p_ccol=0, p_view=View(prompt="", cs=[], cur=0, hint="", menu=[]))
+
+## @internal
+fn printable(c: char) -> bool:
+    let n = c.to_int()
+    return n >= 32 and n != 127 and not (n >= 0x80 and n < 0xa0) and n != 0xFFFE and n != 0xFFFF
+
+## Làm sạch văn bản dán/lịch sử: `\r\n` và `\r` thành `\n`, Tab thành 4 dấu cách, bỏ ký tự điều khiển còn lại.
+fn clean(s: str) -> list[char]:
+    var out: list[char] = []
+    let cs = s.chars()
+    var i = 0
+    while i < cs.len():
+        let c = cs[i]
+        if c == '\r':
+            if i + 1 < cs.len() and cs[i + 1] == '\n':
+                i += 1
+            out.push('\n')
+        elif c == '\t':
+            for k in range(0, 4):
+                out.push(' ')
+        elif c == '\n' or printable(c):
+            out.push(c)
+        i += 1
+    return out
+
+## @internal
+fn clean_line(s: str) -> list[char]:
+    var out: list[char] = []
+    for c in clean(s):
+        if c != '\n':
+            out.push(c)
+    return out
+
+## @internal
+fn join(cs: list[char]) -> str:
+    var s = ""
+    for c in cs:
+        s += f"{c}"
+    return s
+
+## @internal
+fn splice(cs: list[char], a: int, b: int, ins: list[char]) -> list[char]:
+    var out: list[char] = []
+    for i in range(0, a):
+        out.push(cs[i])
+    for c in ins:
+        out.push(c)
+    for i in range(b, cs.len()):
+        out.push(cs[i])
+    return out
+
+## @internal
+fn is_mark(cs: list[char], j: int) -> bool:
+    return j > 0 and j < cs.len() and cs[j] != '\n' and cs[j - 1] != '\n' and width.of(cs[j]) == 0
+
+## @internal
+fn prev_cluster(cs: list[char], i: int) -> int:
+    if i <= 0:
+        return 0
+    var j = i - 1
+    while j > 0 and is_mark(cs, j):
+        j -= 1
+    return j
+
+## @internal
+fn next_cluster(cs: list[char], i: int) -> int:
+    let n = cs.len()
+    if i >= n:
+        return n
+    var j = i + 1
+    while j < n and is_mark(cs, j):
+        j += 1
+    return j
+
+## @internal
+fn is_word(c: char) -> bool:
+    let n = c.to_int()
+    if n == 95:
+        return true
+    if n < 33:
+        return false
+    if n < 127:
+        return (n >= 48 and n <= 57) or (n >= 65 and n <= 90) or (n >= 97 and n <= 122)
+    return true
+
+## @internal
+fn is_blank(c: char) -> bool:
+    return c == ' ' or c == '\n'
+
+## @internal
+fn line_start(cs: list[char], cur: int) -> int:
+    var i = cur
+    while i > 0 and cs[i - 1] != '\n':
+        i -= 1
+    return i
+
+## @internal
+fn line_end(cs: list[char], cur: int) -> int:
+    var i = cur
+    while i < cs.len() and cs[i] != '\n':
+        i += 1
+    return i
+
+## @internal
+fn word_back(cs: list[char], cur: int) -> int:
+    var i = cur
+    while i > 0 and not is_word(cs[i - 1]):
+        i -= 1
+    while i > 0 and is_word(cs[i - 1]):
+        i -= 1
+    return i
+
+## @internal
+fn word_forward(cs: list[char], cur: int) -> int:
+    var i = cur
+    while i < cs.len() and not is_word(cs[i]):
+        i += 1
+    while i < cs.len() and is_word(cs[i]):
+        i += 1
+    return i
+
+## @internal
+fn blank_back(cs: list[char], cur: int) -> int:
+    var i = cur
+    while i > 0 and is_blank(cs[i - 1]):
+        i -= 1
+    while i > 0 and not is_blank(cs[i - 1]):
+        i -= 1
+    return i
+
+## @internal
+fn column_of(cs: list[char], cur: int) -> int:
+    return width.sum(cs, line_start(cs, cur), cur)
+
+## @internal
+fn at_column(cs: list[char], start: int, end: int, col: int) -> int:
+    var pos = start
+    var acc = 0
+    while pos < end and acc < col:
+        let nc = next_cluster(cs, pos)
+        acc += width.sum(cs, pos, nc)
+        pos = nc if nc < end else end
+    return pos
+
+## @internal
+fn find_sub(hay: list[char], needle: list[char]) -> int:
+    if needle.len() == 0:
+        return 0
+    var i = 0
+    while i + needle.len() <= hay.len():
+        var k = 0
+        while k < needle.len() and hay[i + k] == needle[k]:
+            k += 1
+        if k == needle.len():
+            return i
+        i += 1
+    return -1
+
+## Đọc lịch sử từ văn bản: mỗi mục một dòng, `\n` trong mục được viết `\\n`, `\\` viết `\\\\`; bỏ dòng rỗng và mục trùng liên tiếp;
+## giữ tối đa `history_limit()` mục mới nhất và mỗi mục không quá 20000 ký tự.
+fn load_history(text: str) -> list[str]:
+    var out: list[str] = []
+    for line in text.split("\n"):
+        let cs = line.chars()
+        if cs.len() > entry_limit():
+            continue
+        var entry = ""
+        var i = 0
+        while i < cs.len():
+            let c = cs[i]
+            if c == '\\' and i + 1 < cs.len() and cs[i + 1] == 'n':
+                entry += "\n"
+                i += 1
+            elif c == '\\' and i + 1 < cs.len() and cs[i + 1] == '\\':
+                entry += "\\"
+                i += 1
+            elif c == '\r':
+                pass
+            else:
+                entry += f"{c}"
+            i += 1
+        if entry.trim().len() == 0:
+            continue
+        if out.len() > 0 and out[out.len() - 1] == entry:
+            continue
+        out.push(entry)
+    return keep_last(out)
+
+## @internal
+fn keep_last(xs: list[str]) -> list[str]:
+    if xs.len() <= history_limit():
+        return xs
+    return xs.slice(xs.len() - history_limit(), xs.len())
+
+## Ghi lịch sử ra văn bản theo định dạng của `load_history` (mỗi mục kết thúc bằng `\n`); chỉ ghi các mục hợp lệ và mới nhất.
+fn save_history(entries: list[str]) -> str:
+    var out = ""
+    var prev = ""
+    var first = true
+    var kept: list[str] = []
+    for e in entries:
+        if e.trim().len() == 0 or e.chars().len() > entry_limit():
+            continue
+        if not first and e == prev:
+            continue
+        kept.push(e)
+        prev = e
+        first = false
+    for e in keep_last(kept):
+        for c in e.chars():
+            if c == '\n':
+                out += "\\n"
+            elif c == '\\':
+                out += "\\\\"
+            elif c == '\r':
+                out += "\\n"
+            else:
+                out += f"{c}"
+        out += "\n"
+    return out
+
+## @internal
+fn scan_prompt(p: str) -> list[Atom]:
+    var atoms: list[Atom] = []
+    let cs = p.chars()
+    var i = 0
+    while i < cs.len():
+        let c = cs[i]
+        if c.to_int() == 27 and i + 1 < cs.len() and cs[i + 1] == '[':
+            var j = i + 2
+            while j < cs.len() and j - i < 40 and not (cs[j].to_int() >= 0x40 and cs[j].to_int() <= 0x7e):
+                j += 1
+            if j < cs.len() and j - i < 40:
+                atoms.push(Atom(text=join(cs.slice(i, j + 1)), w=0))
+                i = j + 1
+                continue
+        if printable(c):
+            atoms.push(Atom(text=f"{c}", w=width.of(c)))
+        i += 1
+    return atoms
+
+## @internal
+fn prompt_width(atoms: list[Atom]) -> int:
+    var t = 0
+    for a in atoms:
+        t += a.w
+    return t
+
+## @internal
+fn spaces(n: int) -> str:
+    var s = ""
+    for i in range(0, n):
+        s += " "
+    return s
+
+## @internal
+fn builder(cols: int) -> Builder:
+    return Builder(cols=cols, rows=[], text="", w=0, pend=false, dim=false, crow=0, ccol=0)
+
+impl Builder:
+    ## @internal
+    fn close(inout self, soft: bool):
+        if self.dim:
+            self.text += "\u{1b}[0m"
+            self.dim = false
+        self.rows.push(Row(text=self.text, w=self.w, soft=soft))
+        self.text = ""
+        self.w = 0
+
+    ## @internal
+    fn put(inout self, s: str, w: int, dim: bool):
+        if w > 0 and self.w + w > self.cols:
+            self.close(true)
+        if self.pend:
+            self.crow = self.rows.len()
+            self.ccol = self.w if self.w < self.cols else self.cols - 1
+            self.pend = false
+        if w == 0 and self.w == 0 and s.chars()[0].to_int() != 27:
+            return
+        if dim and not self.dim:
+            self.text += "\u{1b}[2m"
+            self.dim = true
+        self.text += s
+        self.w += w
+
+    ## @internal
+    fn hard(inout self, prefix: int):
+        if self.pend:
+            if self.w >= self.cols:
+                self.close(true)
+            self.crow = self.rows.len()
+            self.ccol = self.w
+            self.pend = false
+        self.close(false)
+        for i in range(0, prefix):
+            self.put(" ", 1, false)
+
+## @internal
+fn menu_lines(items: list[str], cols: int) -> list[str]:
+    var cells: list[str] = []
+    var widest = 0
+    for it in items:
+        if cells.len() >= 200:
+            break
+        var s = ""
+        var w = 0
+        for c in clean(it):
+            if c != '\n' and w + width.of(c) <= cols - 2:
+                s += f"{c}"
+                w += width.of(c)
+        cells.push(s)
+        if w > widest:
+            widest = w
+    let k = cells.len()
+    if k == 0:
+        return []
+    let colw = widest + 2
+    var per = cols / colw
+    if per < 1:
+        per = 1
+    let nrows = (k + per - 1) / per
+    var lines: list[str] = []
+    let shown = nrows if nrows < 10 else 10
+    for r in range(0, shown):
+        var line = ""
+        var c = 0
+        while c < per:
+            let idx = c * nrows + r
+            if idx < k:
+                let cell = cells[idx]
+                line += cell
+                if c + 1 < per and (c + 1) * nrows + r < k:
+                    line += spaces(colw - width.of_str(cell))
+            c += 1
+        lines.push(line)
+    if nrows > shown:
+        lines.push(f"... (còn {nrows - shown} dòng)")
+    return lines
+
+## @internal
+fn layout(v: View, cols: int, prefix_cols: int) -> Layout:
+    let atoms = scan_prompt(v.prompt)
+    var prefix = prompt_width(atoms)
+    if prefix > prefix_cols - 4:
+        prefix = prefix_cols - 4 if prefix_cols > 4 else 0
+    var b = builder(cols)
+    for a in atoms:
+        b.put(a.text, a.w, false)
+    for i in range(0, v.cs.len()):
+        if i == v.cur:
+            b.pend = true
+        let c = v.cs[i]
+        if c == '\n':
+            b.hard(prefix)
+        else:
+            b.put(f"{c}", width.of(c), false)
+    if v.cur >= v.cs.len():
+        b.pend = true
+    for c in v.hint.chars():
+        b.put(f"{c}", width.of(c), true)
+    if b.pend:
+        if b.w >= cols:
+            b.close(true)
+        b.crow = b.rows.len()
+        b.ccol = b.w
+        b.pend = false
+    for line in v.menu:
+        b.hard(0)
+        for c in line.chars():
+            b.put(f"{c}", width.of(c), false)
+    b.close(false)
+    return Layout(rows=b.rows, crow=b.crow, ccol=b.ccol)
+
+## @internal
+fn vmove(from: int, to: int) -> str:
+    if to > from:
+        return f"\u{1b}[{to - from}B"
+    if to < from:
+        return f"\u{1b}[{from - to}A"
+    return ""
+
+## @internal
+fn hmove(col: int) -> str:
+    if col > 0:
+        return f"\u{1b}[{col}C"
+    return ""
+
+## @internal
+fn same_row(a: Row, b: Row) -> bool:
+    return a.text == b.text and a.soft == b.soft
+
+## @internal
+fn first_diff(old: list[Row], new: list[Row]) -> int:
+    var i = 0
+    while i < old.len() and i < new.len() and same_row(old[i], new[i]):
+        i += 1
+    return i
+
+## @internal
+fn reflow_row(old: list[Row], crow: int, ccol: int, new: list[Row]) -> int:
+    var line = 0
+    var start = 0
+    for i in range(0, crow):
+        if i < old.len() and not old[i].soft:
+            line += 1
+            start = i + 1
+    var rem = ccol
+    for i in range(start, crow):
+        if i < old.len():
+            rem += old[i].w
+    var r = 0
+    var seen = 0
+    while r < new.len() and seen < line:
+        if not new[r].soft:
+            seen += 1
+        r += 1
+    while r < new.len() - 1 and new[r].soft and rem >= new[r].w and new[r].w > 0 and new[r + 1].w > 0:
+        rem -= new[r].w
+        r += 1
+    return r if r < new.len() else new.len() - 1
+
+## @internal
+fn clamp_cols(columns: int) -> int:
+    if columns < 4:
+        return 4
+    if columns > 10000:
+        return 10000
+    return columns
+
+impl Editor:
+    ## Nội dung đang soạn.
+    fn text(self) -> str:
+        return join(self.buf)
+
+    ## Thay nội dung đang soạn bằng `s` (đã làm sạch), con trỏ ở cuối.
+    fn set_text(inout self, s: str):
+        self.snap(0)
+        self.buf = clean(s)
+        self.trim_buffer()
+        self.cur = self.buf.len()
+        self.menu = []
+
+    ## Thêm một dòng vào lịch sử; bỏ qua dòng trống, dòng trùng với mục cuối hoặc quá dài. Trả `true` nếu đã thêm.
+    fn add_history(inout self, line: str) -> bool:
+        if line.trim().len() == 0 or line.chars().len() > entry_limit():
+            return false
+        let n = self.history.len()
+        if n > 0 and self.history[n - 1] == line:
+            return false
+        let at_end = self.hpos >= n
+        self.history.push(line)
+        if self.history.len() > history_limit():
+            self.history.remove(0)
+        if at_end:
+            self.hpos = self.history.len()
+        return true
+
+    ## @internal
+    fn trim_buffer(inout self):
+        if self.buf.len() > buffer_limit():
+            self.buf = self.buf.slice(0, buffer_limit())
+            if self.cur > self.buf.len():
+                self.cur = self.buf.len()
+
+    ## @internal
+    fn snap(inout self, kind: int):
+        if (kind == 1 or kind == 2) and self.prev_kind == kind:
+            self.last_kind = kind
+            return
+        self.undo.push(Snap(buf=self.buf, cur=self.cur))
+        let keep = 200 if self.buf.len() <= 2000 else 10
+        while self.undo.len() > keep:
+            self.undo.remove(0)
+        self.last_kind = kind
+
+    ## @internal
+    fn replace(inout self, a: int, b: int, ins: list[char]):
+        let room = buffer_limit() - (self.buf.len() - (b - a))
+        var part = ins
+        if part.len() > room:
+            part = ins.slice(0, room if room > 0 else 0)
+        self.buf = splice(self.buf, a, b, part)
+        self.cur = a + part.len()
+
+    ## @internal
+    fn current_hint(self) -> str:
+        if self.finishing or self.search or self.cur != self.buf.len() or self.buf.len() == 0:
+            return ""
+        var out = ""
+        for c in self.hint(join(self.buf)).chars():
+            if c == '\n' or c == '\r':
+                break
+            if printable(c):
+                out += f"{c}"
+        return out
+
+    ## @internal
+    fn view(self, cols: int) -> View:
+        if self.search:
+            var q = join(self.query)
+            var shown = self.buf
+            var cur = self.cur
+            if self.smatch >= 0:
+                shown = clean(self.history[self.smatch])
+                cur = find_sub(shown, self.query) + self.query.len()
+            var label = "(reverse-i-search)`"
+            if self.query.len() > 0 and self.smatch < 0:
+                label = "(failed reverse-i-search)`"
+            return View(prompt=label + q + "': ", cs=shown, cur=cur if cur >= 0 else shown.len(), hint="", menu=[])
+        var menu = self.menu
+        if self.finishing:
+            menu = []
+        return View(prompt=self.prompt, cs=self.buf, cur=self.cur, hint=self.current_hint(), menu=menu_lines(menu, cols))
+
+    ## Chữ cần in để màn hình hiện đúng trạng thái hiện tại (rỗng nếu không có gì đổi). `columns` là số cột của cửa sổ.
+    fn render(inout self, columns: int) -> str:
+        let cols = clamp_cols(columns)
+        self.cols = cols
+        var out = ""
+        if self.clear:
+            out += "\u{1b}[H\u{1b}[2J"
+            self.shown = false
+            self.p_rows = []
+            self.p_crow = 0
+            self.clear = false
+        let v = self.view(cols)
+        let lay = layout(v, cols, cols)
+        var old = self.p_rows
+        var crow = self.p_crow
+        var forced = false
+        if self.shown and cols != self.p_cols:
+            forced = true
+            if self.reflow:
+                let before = layout(self.p_view, cols, self.p_cols)
+                old = before.rows
+                crow = reflow_row(self.p_rows, self.p_crow, self.p_ccol, before.rows)
+        if not self.shown:
+            old = []
+            crow = 0
+        let n = lay.rows.len()
+        var d = 0 if forced else first_diff(old, lay.rows)
+        if d >= n and old.len() == n and not forced:
+            if crow == lay.crow and self.p_ccol == lay.ccol and self.shown:
+                return out
+            out += "\r" + vmove(crow, lay.crow) + hmove(lay.ccol)
+            self.remember(v, lay, cols)
+            return out
+        out += "\u{1b}[?25l\r"
+        var at = crow
+        if d < n:
+            if d > 0 and lay.rows[d - 1].soft:
+                d -= 1
+            var target = d
+            var nl = false
+            if target >= old.len() and old.len() > 0:
+                target = old.len() - 1
+                nl = true
+            out += vmove(at, target)
+            if nl:
+                out += "\n"
+            var r = d
+            while r < n:
+                let row = lay.rows[r]
+                if row.text == "" and r > 0 and lay.rows[r - 1].soft:
+                    out += " \r"
+                else:
+                    out += row.text
+                if row.w < cols:
+                    out += "\u{1b}[K"
+                if r < n - 1 and not row.soft:
+                    out += "\r\n"
+                r += 1
+        else:
+            out += vmove(at, n - 1)
+        at = n - 1
+        if old.len() > n:
+            out += "\r"
+            for k in range(0, old.len() - n):
+                out += "\u{1b}[B\u{1b}[2K"
+            at = old.len() - 1
+        out += "\r" + vmove(at, lay.crow) + hmove(lay.ccol) + "\u{1b}[?25h"
+        self.remember(v, lay, cols)
+        return out
+
+    ## @internal
+    fn remember(inout self, v: View, lay: Layout, cols: int):
+        self.shown = true
+        self.p_rows = lay.rows
+        self.p_crow = lay.crow
+        self.p_ccol = lay.ccol
+        self.p_cols = cols
+        self.p_view = v
+
+    ## Chữ in ra để xóa trình soạn khỏi màn hình (con trỏ về đầu dòng đầu tiên của nó) để in thứ khác lên trên; sau đó `render` vẽ lại.
+    fn erase(inout self) -> str:
+        if not self.shown:
+            return ""
+        let out = "\r" + vmove(self.p_crow, 0) + "\u{1b}[J"
+        self.shown = false
+        self.p_rows = []
+        self.p_crow = 0
+        return out
+
+    ## Sau `Submitted`/`Interrupted`/`Eof`: vẽ lần cuối không có gợi ý, đưa con trỏ xuống dòng mới bên dưới và đặt lại trình soạn cho lần nhập sau.
+    fn finish(inout self) -> str:
+        self.finishing = true
+        self.search = false
+        var out = self.render(self.cols)
+        if self.shown:
+            out += "\r" + vmove(self.p_crow, self.p_rows.len() - 1) + "\r\n"
+        self.finishing = false
+        self.shown = false
+        self.p_rows = []
+        self.p_crow = 0
+        self.buf = []
+        self.cur = 0
+        self.menu = []
+        self.undo = []
+        self.hpos = self.history.len()
+        self.draft = []
+        self.last_kind = 0
+        self.query = []
+        return out
+
+    ## Xử lý một sự kiện từ `keys.Decoder`.
+    fn handle(inout self, e: keys.Event) -> Outcome:
+        let r = self.dispatch(e)
+        while self.cur > 0 and self.cur < self.buf.len() and is_mark(self.buf, self.cur):
+            self.cur -= 1
+        return r
+
+    ## @internal
+    fn dispatch(inout self, e: keys.Event) -> Outcome:
+        if self.hpos > self.history.len():
+            self.hpos = self.history.len()
+        match e:
+            Resize(c, r) => return Outcome.Continue
+            _ => pass
+        if self.search:
+            if not self.search_event(e):
+                return Outcome.Continue
+        self.prev_kind = self.last_kind
+        self.last_kind = 0
+        match e:
+            Paste(s) =>
+                self.menu = []
+                self.snap(3)
+                let ins = clean(s)
+                self.replace(self.cur, self.cur, ins)
+                return Outcome.Continue
+            Key(code, ctrl, alt, shift) =>
+                match code:
+                    Tab =>
+                        if not shift:
+                            self.on_tab()
+                        else:
+                            self.menu = []
+                        return Outcome.Continue
+                    _ => pass
+                self.menu = []
+                return self.on_key(code, ctrl, alt, shift)
+            _ => return Outcome.Continue
+
+    ## @internal
+    fn on_tab(inout self):
+        var start = self.cur
+        while start > 0 and not is_blank(self.buf[start - 1]):
+            start -= 1
+        let word = self.buf.slice(start, self.cur)
+        var found: list[str] = []
+        for c in self.complete(join(self.buf), self.cur):
+            if found.len() < 1000:
+                found.push(c)
+        if found.len() == 0:
+            self.menu = []
+            return
+        if found.len() == 1:
+            self.menu = []
+            self.snap(0)
+            self.replace(start, self.cur, clean_line(found[0]))
+            return
+        var common = clean_line(found[0])
+        for k in range(1, found.len()):
+            let other = clean_line(found[k])
+            var m = 0
+            while m < common.len() and m < other.len() and common[m] == other[m]:
+                m += 1
+            common = common.slice(0, m)
+        if common.len() > word.len() and find_sub(common, word) == 0:
+            self.menu = []
+            self.snap(0)
+            self.replace(start, self.cur, common)
+            return
+        self.menu = found
+
+    ## @internal
+    fn accept_hint(inout self) -> bool:
+        let h = self.current_hint()
+        if h.len() == 0:
+            return false
+        self.snap(0)
+        self.replace(self.cur, self.cur, clean(h))
+        return true
+
+    ## @internal
+    fn kill_range(inout self, a: int, b: int):
+        if a >= b:
+            return
+        self.snap(0)
+        self.kill = self.buf.slice(a, b)
+        self.replace(a, b, [])
+
+    ## @internal
+    fn load_entry(inout self, chars: list[char]):
+        self.snap(0)
+        self.buf = chars
+        self.cur = chars.len()
+
+    ## @internal
+    fn history_prev(inout self):
+        if self.hpos == 0 or self.history.len() == 0:
+            return
+        if self.hpos >= self.history.len():
+            self.draft = self.buf
+            self.hpos = self.history.len()
+        self.hpos -= 1
+        self.load_entry(clean(self.history[self.hpos]))
+
+    ## @internal
+    fn history_next(inout self):
+        if self.hpos >= self.history.len():
+            return
+        self.hpos += 1
+        if self.hpos == self.history.len():
+            let d = self.draft
+            self.load_entry(d)
+        else:
+            self.load_entry(clean(self.history[self.hpos]))
+
+    ## @internal
+    fn move_line(inout self, up: bool):
+        let col = column_of(self.buf, self.cur)
+        if up:
+            let s = line_start(self.buf, self.cur)
+            let ps = line_start(self.buf, s - 1)
+            self.cur = at_column(self.buf, ps, s - 1, col)
+        else:
+            let e = line_end(self.buf, self.cur)
+            let ne = line_end(self.buf, e + 1)
+            self.cur = at_column(self.buf, e + 1, ne, col)
+
+    ## @internal
+    fn submit(inout self) -> Outcome:
+        self.menu = []
+        return Outcome.Submitted(join(self.buf))
+
+    ## @internal
+    fn on_key(inout self, code: keys.Code, ctrl: bool, alt: bool, shift: bool) -> Outcome:
+        match code:
+            Enter =>
+                if shift or alt or ctrl:
+                    self.newline()
+                    return Outcome.Continue
+                return self.submit()
+            Backspace =>
+                if ctrl or alt:
+                    self.kill_range(word_back(self.buf, self.cur), self.cur)
+                else:
+                    self.snap(2)
+                    self.replace(prev_cluster(self.buf, self.cur), self.cur, [])
+            Delete =>
+                if ctrl or alt:
+                    self.kill_range(self.cur, word_forward(self.buf, self.cur))
+                else:
+                    self.snap(0)
+                    self.replace(self.cur, next_cluster(self.buf, self.cur), [])
+            Left =>
+                if ctrl or alt:
+                    self.cur = word_back(self.buf, self.cur)
+                else:
+                    self.cur = prev_cluster(self.buf, self.cur)
+            Right =>
+                if ctrl or alt:
+                    self.cur = word_forward(self.buf, self.cur)
+                elif self.cur == self.buf.len() and self.accept_hint():
+                    pass
+                else:
+                    self.cur = next_cluster(self.buf, self.cur)
+            Home =>
+                if ctrl:
+                    self.cur = 0
+                else:
+                    self.cur = line_start(self.buf, self.cur)
+            End =>
+                if ctrl:
+                    self.cur = self.buf.len()
+                elif self.cur == self.buf.len() and self.accept_hint():
+                    pass
+                else:
+                    self.cur = line_end(self.buf, self.cur)
+            Up =>
+                if line_start(self.buf, self.cur) > 0:
+                    self.move_line(true)
+                else:
+                    self.history_prev()
+            Down =>
+                if line_end(self.buf, self.cur) < self.buf.len():
+                    self.move_line(false)
+                else:
+                    self.history_next()
+            Char(c) =>
+                return self.on_char(c, ctrl, alt)
+            _ => pass
+        return Outcome.Continue
+
+    ## @internal
+    fn newline(inout self):
+        self.snap(0)
+        self.replace(self.cur, self.cur, ['\n'])
+
+    ## @internal
+    fn on_char(inout self, c: char, ctrl: bool, alt: bool) -> Outcome:
+        if ctrl and not alt:
+            if c == 'c':
+                return Outcome.Interrupted
+            if c == 'd':
+                if self.buf.len() == 0:
+                    return Outcome.Eof
+                self.snap(0)
+                self.replace(self.cur, next_cluster(self.buf, self.cur), [])
+            elif c == 'a':
+                self.cur = line_start(self.buf, self.cur)
+            elif c == 'e':
+                if self.cur == self.buf.len() and self.accept_hint():
+                    return Outcome.Continue
+                self.cur = line_end(self.buf, self.cur)
+            elif c == 'b':
+                self.cur = prev_cluster(self.buf, self.cur)
+            elif c == 'f':
+                if self.cur == self.buf.len() and self.accept_hint():
+                    return Outcome.Continue
+                self.cur = next_cluster(self.buf, self.cur)
+            elif c == 'h':
+                self.snap(2)
+                self.replace(prev_cluster(self.buf, self.cur), self.cur, [])
+            elif c == 'j':
+                self.newline()
+            elif c == 'k':
+                let e = line_end(self.buf, self.cur)
+                if e == self.cur and e < self.buf.len():
+                    self.kill_range(self.cur, e + 1)
+                else:
+                    self.kill_range(self.cur, e)
+            elif c == 'u':
+                self.kill_range(line_start(self.buf, self.cur), self.cur)
+            elif c == 'w':
+                self.kill_range(blank_back(self.buf, self.cur), self.cur)
+            elif c == 'y':
+                if self.kill.len() > 0:
+                    self.snap(0)
+                    let k = self.kill
+                    self.replace(self.cur, self.cur, k)
+            elif c == 'l':
+                self.clear = true
+            elif c == 'p':
+                self.on_key_up()
+            elif c == 'n':
+                self.on_key_down()
+            elif c == 'r':
+                self.begin_search()
+            elif c == '_' or c == '/':
+                self.pop_undo()
+            return Outcome.Continue
+        if alt and not ctrl:
+            if c == 'b':
+                self.cur = word_back(self.buf, self.cur)
+            elif c == 'f':
+                self.cur = word_forward(self.buf, self.cur)
+            elif c == 'd':
+                self.kill_range(self.cur, word_forward(self.buf, self.cur))
+            return Outcome.Continue
+        if ctrl or alt:
+            return Outcome.Continue
+        if printable(c):
+            self.snap(1)
+            self.replace(self.cur, self.cur, [c])
+        return Outcome.Continue
+
+    ## @internal
+    fn on_key_up(inout self):
+        if line_start(self.buf, self.cur) > 0:
+            self.move_line(true)
+        else:
+            self.history_prev()
+
+    ## @internal
+    fn on_key_down(inout self):
+        if line_end(self.buf, self.cur) < self.buf.len():
+            self.move_line(false)
+        else:
+            self.history_next()
+
+    ## @internal
+    fn pop_undo(inout self):
+        if self.undo.len() == 0:
+            return
+        match self.undo.pop():
+            Some(s) =>
+                self.buf = s.buf
+                self.cur = s.cur
+            None => pass
+
+    ## @internal
+    fn begin_search(inout self):
+        self.search = true
+        self.query = []
+        self.smatch = -1
+        self.spos = self.history.len()
+        self.saved = Snap(buf=self.buf, cur=self.cur)
+
+    ## @internal
+    fn find_back(inout self, from: int) -> bool:
+        var j = from
+        while j >= 0:
+            if j < self.history.len() and find_sub(clean(self.history[j]), self.query) >= 0:
+                self.smatch = j
+                self.spos = j
+                return true
+            j -= 1
+        return false
+
+    ## @internal
+    fn find_forward(inout self, from: int) -> bool:
+        var j = from
+        while j < self.history.len():
+            if find_sub(clean(self.history[j]), self.query) >= 0:
+                self.smatch = j
+                self.spos = j
+                return true
+            j += 1
+        return false
+
+    ## @internal
+    fn retype(inout self):
+        let start = self.spos if self.smatch >= 0 else self.history.len() - 1
+        if not self.find_back(start):
+            self.smatch = -1
+
+    ## @internal
+    fn leave_search(inout self, accept: bool):
+        self.search = false
+        if accept and self.smatch >= 0:
+            let entry = clean(self.history[self.smatch])
+            if self.hpos >= self.history.len():
+                self.draft = self.saved.buf
+            self.snap(0)
+            self.buf = entry
+            let p = find_sub(entry, self.query)
+            self.cur = p + self.query.len() if p >= 0 else entry.len()
+            self.hpos = self.smatch
+        else:
+            self.buf = self.saved.buf
+            self.cur = self.saved.cur
+        self.query = []
+
+    ## @internal
+    fn search_event(inout self, e: keys.Event) -> bool:
+        match e:
+            Paste(s) =>
+                for c in clean(s):
+                    if c != '\n' and self.query.len() < 64:
+                        self.query.push(c)
+                self.retype()
+                return false
+            Key(code, ctrl, alt, shift) =>
+                match code:
+                    Char(c) =>
+                        if ctrl and not alt:
+                            if c == 'r':
+                                let _ = self.find_back((self.spos if self.smatch >= 0 else self.history.len()) - 1)
+                                return false
+                            if c == 's':
+                                let _ = self.find_forward(self.spos + 1 if self.smatch >= 0 else 0)
+                                return false
+                            if c == 'g':
+                                self.leave_search(false)
+                                return false
+                            if c == 'c':
+                                self.leave_search(false)
+                                return true
+                            self.leave_search(true)
+                            return true
+                        if ctrl or alt:
+                            self.leave_search(true)
+                            return true
+                        if printable(c) and self.query.len() < 64:
+                            self.query.push(c)
+                            self.retype()
+                        return false
+                    Backspace =>
+                        if ctrl or alt:
+                            self.leave_search(true)
+                            return true
+                        if self.query.len() > 0:
+                            self.query = self.query.slice(0, self.query.len() - 1)
+                            self.smatch = -1
+                            self.spos = self.history.len()
+                            if self.query.len() > 0:
+                                self.retype()
+                        return false
+                    Esc =>
+                        self.leave_search(false)
+                        return false
+                    Tab =>
+                        return false
+                    _ =>
+                        self.leave_search(true)
+                        return true
+            _ => return false

@@ -2,8 +2,9 @@ import db
 import std.http
 import std.io
 import std.json
+import std.sqlite
 
-async fn setup(d: db.Data) -> Result[bool, db.DbError]:
+async fn setup(d: db.Data) -> Result[bool, sqlite.Error]:
     let steps = [
         "PRAGMA journal_mode=WAL",
         "PRAGMA synchronous=NORMAL",
@@ -18,13 +19,13 @@ async fn setup(d: db.Data) -> Result[bool, db.DbError]:
 fn fail(status: int, text: str) -> http.Response:
     return http.json(status, json.obj([("loi", json.Value.Str(text))]))
 
-fn db_fail(e: db.DbError) -> http.Response:
+fn db_fail(e: sqlite.Error) -> http.Response:
     io.eprint(f"SQLite lỗi {e.code}: {e.text}")
     return fail(500, "không đọc ghi được dữ liệu")
 
-fn row_json(row: list[db.Cell]) -> json.Value:
+fn row_json(row: list[sqlite.Value]) -> json.Value:
     match (row[0], row[1], row[2]):
-        (db.Cell.Int(id), db.Cell.Text(title), db.Cell.Int(done)) =>
+        (sqlite.Value.Int(id), sqlite.Value.Text(title), sqlite.Value.Int(done)) =>
             return json.obj([("id", json.Value.Num(id.to_float())), ("title", json.Value.Str(title)), ("done", json.Value.Bool(done != 0))])
         _ => return json.Value.Null
 
@@ -48,7 +49,7 @@ fn title_problem(title: str) -> str:
         return "tên việc dài quá 200 ký tự"
     return ""
 
-fn one(result: Result[list[list[db.Cell]], db.DbError], status: int) -> http.Response:
+fn one(result: Result[list[list[sqlite.Value]], sqlite.Error], status: int) -> http.Response:
     match result:
         Err(e) => return db_fail(e)
         Ok(rows) =>
@@ -75,32 +76,32 @@ async fn create(d: db.Data, r: http.Request) -> http.Response:
                     let problem = title_problem(title)
                     if problem != "":
                         return fail(422, problem)
-                    return one(await d.query("INSERT INTO todo(title) VALUES (CAST(? AS TEXT)) RETURNING id, title, done", [db.Cell.Text(title)]), 201)
+                    return one(await d.query("INSERT INTO todo(title) VALUES (?) RETURNING id, title, done", [sqlite.Value.Text(title)]), 201)
 
 async fn update(d: db.Data, r: http.Request) -> http.Response:
     match r.json():
         Err(e) => return fail(400, e)
         Ok(v) =>
-            var title = db.Cell.Null
-            var done = db.Cell.Null
+            var title = sqlite.Value.Null
+            var done = sqlite.Value.Null
             match title_of(v):
                 None => pass
                 Some(t) =>
                     let problem = title_problem(t)
                     if problem != "":
                         return fail(422, problem)
-                    title = db.Cell.Text(t)
+                    title = sqlite.Value.Text(t)
             match json.get(v, "done"):
                 None => pass
                 Some(x) =>
                     match json.as_bool(x):
                         None => return fail(422, "done phải là true hoặc false")
-                        Some(b) => done = db.Cell.Int(1 if b else 0)
-            let sql = "UPDATE todo SET title = coalesce(CAST(? AS TEXT), title), done = coalesce(?, done) WHERE id = ? RETURNING id, title, done"
-            return one(await d.query(sql, [title, done, db.Cell.Int(todo_id(r))]), 200)
+                        Some(b) => done = sqlite.Value.Int(1 if b else 0)
+            let sql = "UPDATE todo SET title = coalesce(?, title), done = coalesce(?, done) WHERE id = ? RETURNING id, title, done"
+            return one(await d.query(sql, [title, done, sqlite.Value.Int(todo_id(r))]), 200)
 
 async fn remove(d: db.Data, r: http.Request) -> http.Response:
-    match await d.query("DELETE FROM todo WHERE id = ? RETURNING id", [db.Cell.Int(todo_id(r))]):
+    match await d.query("DELETE FROM todo WHERE id = ? RETURNING id", [sqlite.Value.Int(todo_id(r))]):
         Err(e) => return db_fail(e)
         Ok(rows) => return fail(404, "không có việc này") if rows.is_empty() else http.empty(204)
 

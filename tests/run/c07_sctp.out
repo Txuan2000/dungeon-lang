@@ -1,0 +1,21 @@
+crc32c 32 số 0 ok
+crc32c 123456789 ok
+crc32c 32 số 0xFF ok
+crc32c tăng dần ok
+crc32c giảm dần ok
+bắt tay chỉ A ok
+bắt tay chỉ B ok
+bắt tay đồng thời ok
+DCEP nhãn và loại kênh ok
+tin rỗng, chữ, nhị phân ok
+độ tin cậy giới hạn lần gửi lại ok
+độ tin cậy giới hạn thời gian ok
+cửa sổ nhận bằng 0 rồi mở lại ok
+heartbeat và đứt liên lạc ok
+ABORT ok
+phát lại gói cũ không đặt lại association ok
+gói sai thẻ, sai checksum, quá ngắn ok
+tràn bộ nhớ nhận bị chặn ok
+tin quá max_message bị bỏ ok
+giới hạn gửi ok
+SACK, FORWARD-TSN, RE-CONFIG độc hại ok

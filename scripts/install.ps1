@@ -83,6 +83,13 @@ foreach ($n in 'dg.exe', 'dg.exe.sig') {
     if (-not $want -or $want -ne $got) { Fail "SHA256SUMS mismatch for $n; nothing installed" }
 }
 
+function Wait-Unlocked([scriptblock]$work) {
+    for ($try = 1; ; $try++) {
+        try { & $work; return } catch [IO.IOException] { if ($try -ge 50) { throw } }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 # verify under a temporary name first, so a failed check never touches an existing good install
 $new = Join-Path $dir "dg-new-$PID.exe"
@@ -90,11 +97,12 @@ $new = Join-Path $dir "dg-new-$PID.exe"
 [IO.File]::WriteAllBytes("$new.sig", $files['dg.exe.sig'])
 & $new toolchain verify $new | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Remove-Item -LiteralPath $new, "$new.sig" -Force
+    Wait-Unlocked { Remove-Item -LiteralPath $new -Force }
+    Remove-Item -LiteralPath "$new.sig" -Force
     Fail "the downloaded binary failed 'dg toolchain verify'; it was deleted, nothing installed"
 }
+Wait-Unlocked { Move-Item -LiteralPath $new -Destination (Join-Path $dir 'dg.exe') -Force }
 Move-Item -LiteralPath "$new.sig" -Destination (Join-Path $dir 'dg.exe.sig') -Force
-Move-Item -LiteralPath $new -Destination (Join-Path $dir 'dg.exe') -Force
 Write-Host ("installed {0} ({1})" -f (Join-Path $dir 'dg.exe'), (& (Join-Path $dir 'dg.exe') --version))
 if (($env:PATH -split ';') -notcontains $dir) {
     Write-Host 'add it to your PATH (this script does not edit it), e.g. for the current user:'

@@ -43,11 +43,11 @@ fn dg(cwd: &Path, args: &[&str], extra: &[&str]) -> Out {
 
 /// `dg <args> --backend c|clif` in `cwd`: both must agree and clif must not fall back.
 fn same(cwd: &Path, args: &[&str], what: &str) -> Out {
-    // the first run of a c-dep compiles it (a progress line on stderr only then)
     let strip = |mut o: Out| {
         o.1 =
             o.1.lines()
-                .filter(|l| !l.starts_with("đang biên dịch"))
+                .filter(|l| !l.starts_with("đang biên dịch") && !l.starts_with("đang tải"))
+                .filter(|l| !(l.starts_with("  ") && l.ends_with('%')))
                 .map(|l| format!("{l}\n"))
                 .collect();
         o

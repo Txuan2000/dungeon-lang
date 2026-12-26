@@ -26,6 +26,8 @@ pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp, FRAME_SIZE};
 
 const RUNTIME: &str = include_str!("../runtime/dg_rt.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
+pub const SQLITE_GLUE: &str = include_str!("../runtime/dg_sqlite.c");
+pub const DTLS_GLUE: &str = include_str!("../runtime/dg_mbedtls_dtls.c");
 pub const TLS_CONFIG: &str = include_str!("../runtime/dg_mbedtls_config.h");
 
 /// Returns one self-contained C translation unit (runtime included, `int main` included)
@@ -420,7 +422,10 @@ return {cname}({args}); }}
     };
     let net = calls_runtime("dg_net_") || calls_runtime("dg_tls_");
     let python = calls_runtime("dg_py_");
-    if net || python {
+    let dtls = calls_runtime("dg_dtls_");
+    let sqlite = calls_runtime("dg_sqlite_");
+    let outside_events = ["dg_child_", "dg_term_", "dg_os_interrupt_"];
+    if net || python || dtls || sqlite || outside_events.into_iter().any(calls_runtime) {
         g.threads = true;
     }
     if g.threads || g.arcs || os_random {
@@ -436,6 +441,12 @@ return {cname}({args}); }}
     }
     if net {
         out.push_str("#define DG_NET 1\n");
+    }
+    if dtls {
+        out.push_str("#define DG_DTLS 1\n");
+    }
+    if sqlite {
+        out.push_str("#define DG_SQLITE 1\n");
     }
     if python {
         out.push_str("#define DG_PY 1\n");

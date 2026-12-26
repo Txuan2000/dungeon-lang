@@ -1,0 +1,493 @@
+## Kênh dữ liệu WebRTC (dùng trong `async fn`): nói chuyện thẳng với trình duyệt hay điện thoại, kể cả khi hai bên ở sau NAT, mã hóa đầu cuối bằng DTLS.
+## Chỉ có kênh dữ liệu, không có âm thanh hay hình ảnh; không có TURN. Không có trên JavaScript và WebAssembly.
+##
+##     let peer = (await webrtc.answer(offer_sdp, webrtc.options()))?
+##     send_to_browser(peer.sdp)
+##     while true:
+##         match await peer.next():
+##             None => break
+##             Some(Text(channel, text)) => await peer.send_text(channel, "đã nhận: " + text)
+##             Some(_) => pass
+##     await peer.close()
+##
+## `offer_sdp` và `peer.sdp` phải được trao qua một đường khác (WebSocket, HTTP): nơi đó bảo đảm mình đang nói chuyện với ai.
+
+import std.bin
+import std.dtls
+import std.ice
+import std.net
+import std.random
+import std.sctp
+import std.sdp
+import std.task
+import std.time
+
+## @internal
+const EVENT_LIMIT: int = 1024
+## @internal
+const HELD_LIMIT: int = 262144
+## @internal
+const SEND_LIMIT: int = 524288
+## @internal
+const ADDRESS_LIMIT: int = 8
+## @internal
+const NAP_MS: int = 250
+
+## Tùy chọn. `stun` là các máy chủ STUN `"tên:cổng"` để tìm địa chỉ của mình ở phía ngoài NAT; để rỗng thì chỉ kết nối được trong cùng mạng.
+struct Options:
+    stun: list[str]
+    ## Thời gian tối đa đợi máy chủ STUN trước khi dùng những địa chỉ đã biết.
+    gather_ms: int
+    ## Thời gian tối đa để kết nối, tính từ khi có SDP của cả hai bên.
+    connect_ms: int
+
+## Việc xảy ra trên kết nối. `channel` là số hiệu kênh, dùng cho `send_text`, `send_bytes`, `close_channel`.
+enum Event:
+    ## Đã kết nối và bên kia đúng fingerprint trong SDP.
+    Connected
+    ## Kênh dùng được: `(channel, tên)`.
+    Opened(int, str)
+    Text(int, str)
+    Bytes(int, list[u8])
+    ChannelClosed(int)
+    ## Kết nối đã chấm dứt, kèm lý do; mọi tài nguyên đã được trả và `next()` sau đó trả `None`.
+    Ended(str)
+
+## @internal
+struct Packet:
+    socket: int
+    to: str
+    data: list[u8]
+
+## @internal
+struct Glance:
+    ended: bool
+    gathered: bool
+    news: bool
+    wait: int
+
+## @internal
+struct Core:
+    agent: ice.Agent
+    secure: dtls.Session
+    assoc: list[sctp.Assoc]
+    client: bool
+    peer_print: str
+    peer_max: int
+    peer_port: int
+    started: bool
+    ended: bool
+    gathered: bool
+    last: Option[(str, str)]
+    names: dict[int, str]
+    events: list[Event]
+    held: int
+    packets: list[Packet]
+
+## Kết nối tới một bên, tạo bằng `answer` hoặc `offer`. Bản sao cùng chỉ một kết nối.
+struct Peer:
+    ## SDP của mình, đưa cho bên kia.
+    sdp: str
+    ## @internal
+    core: Rc[Core]
+    ## @internal
+    sockets: list[net.Udp]
+    ## @internal
+    key: int
+    ## @internal
+    closed: Rc[bool]
+
+## Mặc định: không có máy chủ STUN, đợi STUN 4 giây, kết nối tối đa 60 giây.
+fn options() -> Options:
+    return Options(stun=[], gather_ms=4000, connect_ms=60000)
+
+impl Core:
+    ## @internal
+    fn finish(inout self, why: str):
+        if self.ended:
+            return
+        self.ended = true
+        self.pull()
+        self.events.push(Ended(why))
+
+    ## @internal
+    fn plain(inout self, messages: list[list[u8]], now: int):
+        if self.assoc.is_empty():
+            return
+        for m in messages:
+            self.assoc[0].receive(m, now)
+
+    ## @internal
+    fn secured(inout self, got: Result[list[list[u8]], str], now: int):
+        match got:
+            Err(e) => self.finish(e)
+            Ok(messages) =>
+                if self.secure.connected and self.assoc.is_empty():
+                    var cfg = sctp.config(self.client)
+                    cfg.peer_max_message = self.peer_max
+                    cfg.remote_port = self.peer_port
+                    match sctp.assoc(cfg, random.secure_bytes(64)):
+                        Err(e) => self.finish(e)
+                        Ok(a) =>
+                            var assoc = a
+                            if self.client:
+                                assoc.start(now)
+                            self.assoc.push(assoc)
+                self.plain(messages, now)
+
+    ## @internal
+    fn begin(inout self, now: int):
+        if self.started or self.peer_print == "":
+            return
+        self.started = true
+        match self.secure.start(self.client, self.peer_print):
+            Err(e) => self.finish(e)
+            Ok(_) =>
+                let first = self.secure.tick(now)
+                self.secured(first, now)
+
+    ## @internal
+    fn arrive(inout self, socket: str, sender: str, data: list[u8], now: int):
+        match self.agent.handle(socket, sender, data, now):
+            ToDtls =>
+                self.last = Some((socket, sender))
+                self.begin(now)
+                if not self.ended:
+                    let got = self.secure.receive(data, now)
+                    self.secured(got, now)
+            _ => pass
+
+    ## @internal
+    fn step(inout self, now: int):
+        self.agent.poll(now)
+        for e in self.agent.take_events():
+            match e:
+                Up(_, _) => self.begin(now)
+                Down(why) => self.finish(why)
+                GatherDone => self.gathered = true
+                _ => pass
+        if self.started and not self.ended:
+            match self.secure.timer():
+                Some(at) =>
+                    if at <= now:
+                        let got = self.secure.tick(now)
+                        self.secured(got, now)
+                None => pass
+        if not self.assoc.is_empty():
+            self.assoc[0].poll(now)
+            if self.events.len() < EVENT_LIMIT and self.held < HELD_LIMIT:
+                self.pull()
+            for p in self.assoc[0].take_out():
+                match self.secure.send(p, now):
+                    Err(why) => self.finish(why)
+                    Ok(_) => pass
+        self.collect()
+
+    ## @internal
+    fn pull(inout self):
+        if not self.assoc.is_empty():
+            for e in self.assoc[0].take_events():
+                self.report(e)
+
+    ## @internal
+    fn collect(inout self):
+        for o in self.agent.take_out():
+            self.packets.push(Packet(socket=o.socket.parse_int().unwrap_or(0), to=o.remote, data=o.data))
+        let sealed = self.secure.outgoing()
+        if sealed.is_empty():
+            return
+        let pair = self.agent.selected_pair()
+        match pair if pair.is_some() else self.last:
+            None => pass
+            Some((socket, to)) =>
+                for data in sealed:
+                    self.packets.push(Packet(socket=socket.parse_int().unwrap_or(0), to=to, data=data))
+
+    ## @internal
+    fn report(inout self, e: sctp.Event):
+        match e:
+            Established => self.events.push(Connected)
+            Opened(id, label, _, _) => self.events.push(Opened(id, label))
+            OpenAcked(id) =>
+                let label = self.names.get(id).unwrap_or("")
+                self.events.push(Opened(id, label))
+            Received(id, text, data) =>
+                self.held += data.len()
+                self.events.push(Text(id, bin.lossy_text(data)) if text else Bytes(id, data))
+            Closed(id) => self.events.push(ChannelClosed(id))
+            Ended(why) => self.finish(why)
+
+    ## @internal
+    fn waiting(self, now: int) -> int:
+        var at = now + NAP_MS
+        let ice_at = self.agent.next_timer()
+        if ice_at >= 0 and ice_at < at:
+            at = ice_at
+        match self.secure.timer():
+            Some(t) =>
+                if self.started and t < at:
+                    at = t
+            None => pass
+        if not self.assoc.is_empty():
+            let t = self.assoc[0].next_timer()
+            if t >= 0 and t < at:
+                at = t
+        return at - now if at > now else 1
+
+    ## @internal
+    fn glance(self, now: int) -> Glance:
+        return Glance(ended=self.ended, gathered=self.gathered, news=not self.events.is_empty(), wait=self.waiting(now))
+
+    ## @internal
+    fn take_event(inout self) -> Option[Event]:
+        if self.events.is_empty():
+            return None
+        let e = self.events.remove(0)
+        match e:
+            Text(_, t) => self.held -= t.len()
+            Bytes(_, d) => self.held -= d.len()
+            _ => pass
+        return Some(e)
+
+## @internal
+fn glance(p: Peer) -> Glance:
+    let out = rc(Glance(ended=true, gathered=true, news=false, wait=0))
+    p.core.update(fn(c: inout Core): out.set(c.glance(time.now_ms())))
+    return out.get()
+
+## @internal
+fn advance(p: Peer):
+    p.core.update(fn(c: inout Core): c.step(time.now_ms()))
+    let g = glance(p)
+    if g.ended or g.gathered or g.news:
+        net.unpark_raw(p.key)
+
+## @internal
+async fn flush(p: Peer):
+    var all: Rc[list[Packet]] = rc([])
+    p.core.update(fn(c: inout Core):
+        all.set(c.packets)
+        c.packets = []
+    )
+    for packet in all.get():
+        if packet.socket < p.sockets.len() and not p.closed.get():
+            let sent = await p.sockets[packet.socket].send_to(packet.to, packet.data)
+
+## @internal
+fn release(p: Peer):
+    if p.closed.get():
+        return
+    p.closed.set(true)
+    for s in p.sockets:
+        s.close()
+    p.core.update(fn(c: inout Core): c.secure.close())
+    net.unpark_raw(p.key)
+
+## @internal
+async fn listen(p: Peer, which: int):
+    let name = f"{which}"
+    while not p.closed.get():
+        advance(p)
+        let same = p
+        await flush(same)
+        let g = glance(p)
+        if g.ended:
+            break
+        match await p.sockets[which].recv_from_timeout(4096, g.wait):
+            Ok(d) => p.core.update(fn(c: inout Core): c.arrive(name, d.sender, d.data, time.now_ms()))
+            Err(TimedOut) => pass
+            Err(_) => await task.sleep_ms(1)
+    release(p)
+
+## @internal
+fn local_sdp(p: Peer, wish: fn(sdp.Local) -> str) -> str:
+    let c = p.core.get()
+    let id = random.secure_int(1, 9007199254740991)
+    return wish(sdp.Local(ufrag=c.agent.cfg.ufrag, pwd=c.agent.cfg.pwd, fingerprint=c.secure.fingerprint, sctp_port=5000, max_message_size=262144, candidates=c.agent.local_candidates(), session_id=id))
+
+## @internal
+async fn stun_addresses(names: list[str], ms: int) -> list[str]:
+    var asking: list[task.Task[Result[list[str], net.Error]]] = []
+    for name in names:
+        let bare = name.strip_prefix("stun:").unwrap_or(name)
+        asking.push(net.resolve(bare, ms))
+    var out: list[str] = []
+    for one in asking:
+        match await one:
+            Ok(found) => out.extend(found)
+            Err(_) => pass
+    return out
+
+## @internal
+async fn prepare(opt: Options, controlling: bool) -> Result[Peer, str]:
+    let secure = dtls.create()?
+    match ice.credentials(random.secure_bytes(32)):
+        Err(e) =>
+            secure.close()
+            return Err(e)
+        Ok((ufrag, pwd)) =>
+            var cfg = ice.config(controlling, ufrag, pwd, random.secure_int(0, 9007199254740991))
+            cfg.gather_ms = opt.gather_ms
+            cfg.connect_ms = opt.connect_ms
+            let names = opt.stun
+            cfg.stun_servers = await stun_addresses(names, opt.gather_ms)
+            var agent = ice.agent(cfg)
+            var sockets: list[net.Udp] = []
+            var ips = net.local_ips()
+            if ips.is_empty():
+                ips = ["127.0.0.1"]
+            for ip in ips:
+                if sockets.len() >= ADDRESS_LIMIT:
+                    break
+                match net.udp_bind(f"[{ip}]:0" if ip.contains(":") else f"{ip}:0"):
+                    Err(_) => pass
+                    Ok(u) =>
+                        let parts = u.local_addr().split(":")
+                        match agent.add_host(f"{sockets.len()}", ip, parts[parts.len() - 1].parse_int().unwrap_or(0)):
+                            Ok(true) => sockets.push(u)
+                            _ => u.close()
+            if sockets.is_empty():
+                secure.close()
+                return Err("máy này không có địa chỉ mạng nào dùng được")
+            agent.start_gathering(time.now_ms())
+            let core = Core(agent=agent, secure=secure, assoc=[], client=false, peer_print="", peer_max=0, peer_port=5000, started=false, ended=false, gathered=false, last=None, names={}, events=[], held=0, packets=[])
+            let peer = Peer(sdp="", core=rc(core), sockets=sockets, key=net.park_key_raw(), closed=rc(false))
+            for i in range(sockets.len()):
+                let own = peer
+                let running = listen(own, i)
+            while not glance(peer).gathered and not glance(peer).ended:
+                let woken = await net.park_raw(peer.key, time.now_ms() + NAP_MS)
+            return Ok(peer)
+
+impl Peer:
+    ## @internal
+    fn meet(self, d: sdp.Description, client: bool):
+        self.core.update(fn(c: inout Core):
+            c.client = client
+            c.peer_print = d.fingerprint
+            c.peer_max = d.max_message_size
+            c.peer_port = d.sctp_port
+            c.agent.set_remote(d.ufrag, d.pwd, d.candidates, time.now_ms())
+        )
+
+    ## Nhận answer cho một `offer`.
+    fn accept(self, answer_sdp: str) -> Result[bool, str]:
+        let d = sdp.parse(answer_sdp)?
+        self.meet(d, d.setup == "passive")
+        return Ok(true)
+
+    ## Việc tiếp theo; `None` sau khi kết nối chấm dứt hoặc đã `close()`. Phải gọi đều: quá nhiều tin chưa lấy thì bên kia bị bắt đợi.
+    fn next(self) -> task.Task[Option[Event]]:
+        return next_event(self)
+
+    ## Gửi một tin chữ. Đợi khi còn nhiều dữ liệu chưa tới nơi. `Err` nếu kênh không mở, tin quá lớn hoặc kết nối đã hết.
+    fn send_text(self, channel: int, text: str) -> task.Task[Result[bool, str]]:
+        return deliver(self, channel, true, bin.from_text(text))
+
+    ## Gửi một tin nhị phân; như `send_text`.
+    fn send_bytes(self, channel: int, data: list[u8]) -> task.Task[Result[bool, str]]:
+        return deliver(self, channel, false, data)
+
+    ## Mở kênh mới, tin cậy và đúng thứ tự, sau khi có `Connected`. Dùng được khi có `Opened` với số hiệu trả về.
+    fn open_channel(self, label: str) -> Result[int, str]:
+        let out: Rc[Result[int, str]] = rc(Err("chưa kết nối"))
+        self.core.update(fn(c: inout Core):
+            if c.assoc.is_empty():
+                return
+            let made = c.assoc[0].open_channel(label, "", true, 0, 0, time.now_ms())
+            match made:
+                Ok(id) => c.names[id] = label
+                Err(_) => pass
+            out.set(made)
+        )
+        return out.get()
+
+    ## Đóng một kênh.
+    fn close_channel(self, channel: int) -> Result[bool, str]:
+        let out: Rc[Result[bool, str]] = rc(Err("chưa kết nối"))
+        self.core.update(fn(c: inout Core):
+            if not c.assoc.is_empty():
+                out.set(c.assoc[0].close_channel(channel, time.now_ms()))
+        )
+        return out.get()
+
+    ## Báo cho bên kia rồi đóng và trả lại mọi tài nguyên.
+    fn close(self) -> task.Task[()]:
+        return shut(self)
+
+## @internal
+async fn next_event(p: Peer) -> Option[Event]:
+    while true:
+        let first: Rc[Option[Event]] = rc(None)
+        p.core.update(fn(c: inout Core): first.set(c.take_event()))
+        if first.get().is_some():
+            if not glance(p).news and not p.closed.get():
+                advance(p)
+                let same = p
+                await flush(same)
+            return first.get()
+        if p.closed.get() or glance(p).ended:
+            return None
+        let woken = await net.park_raw(p.key, net.never())
+    return None
+
+## @internal
+async fn deliver(p: Peer, channel: int, text: bool, data: list[u8]) -> Result[bool, str]:
+    while true:
+        let out: Rc[Option[Result[bool, str]]] = rc(None)
+        p.core.update(fn(c: inout Core):
+            if c.ended:
+                out.set(Some(Err("kết nối đã chấm dứt")))
+            elif c.assoc.is_empty():
+                out.set(Some(Err("chưa kết nối")))
+            elif c.assoc[0].buffered_amount() < SEND_LIMIT:
+                out.set(Some(c.assoc[0].send(channel, text, data, time.now_ms())))
+        )
+        match out.get():
+            Some(done) =>
+                if done.is_ok():
+                    advance(p)
+                    let same = p
+                    await flush(same)
+                return done
+            None => await task.sleep_ms(2)
+    return Ok(false)
+
+## @internal
+async fn shut(p: Peer):
+    if p.closed.get():
+        return
+    p.core.update(fn(c: inout Core):
+        if not c.assoc.is_empty():
+            c.assoc[0].abort("đã đóng")
+            for packet in c.assoc[0].take_out():
+                let sent = c.secure.send(packet, time.now_ms())
+        c.finish("đã đóng")
+        c.secure.goodbye()
+        c.collect()
+    )
+    let same = p
+    await flush(same)
+    release(p)
+
+## @internal
+async fn make_answer(offer: str, opt: Options) -> Result[Peer, str]:
+    let d = sdp.parse(offer)?
+    var peer = (await prepare(opt, false))?
+    peer.sdp = local_sdp(peer, fn(local): sdp.write_answer(d, local))
+    peer.meet(d, sdp.answer_setup(d.setup) == "active")
+    return Ok(peer)
+
+## @internal
+async fn make_offer(opt: Options) -> Result[Peer, str]:
+    var peer = (await prepare(opt, true))?
+    peer.sdp = local_sdp(peer, fn(local): sdp.write_offer(local))
+    return Ok(peer)
+
+## Trả lời `offer_sdp` của trình duyệt. Trả về khi đã tìm hết địa chỉ của mình (nhiều nhất `gather_ms`), nên `peer.sdp` gửi một lần là đủ, không cần trickle ICE.
+fn answer(offer_sdp: str, opt: Options) -> task.Task[Result[Peer, str]]:
+    return make_answer(offer_sdp, opt)
+
+## Bắt đầu trước: đưa `peer.sdp` cho bên kia, rồi đưa SDP nhận lại vào `peer.accept`.
+fn offer(opt: Options) -> task.Task[Result[Peer, str]]:
+    return make_offer(opt)

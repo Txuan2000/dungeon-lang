@@ -113,6 +113,7 @@ pub(crate) fn runtime_function_never_panics(symbol: &str) -> bool {
                 | "dg_str_parse_float"
                 | "dg_crypto_constant_time_eq"
                 | "dg_bin_text"
+                | "dg_bin_lossy"
                 | "dg_bin_set"
                 | "dg_io_write"
                 | "dg_io_eprint"

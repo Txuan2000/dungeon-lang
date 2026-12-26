@@ -1,0 +1,10 @@
+import std.net
+import std.task
+
+async fn main():
+    let ips = net.local_ips()
+    print(ips.len() > 0, not ips.contains("127.0.0.1"), not ips.contains("::1"))
+    print(await net.resolve("127.0.0.1:80", 1000), await net.resolve("[::1]:7", 1000))
+    let local = await net.resolve("localhost:81", 5000)
+    print(local.unwrap_or([]).contains("127.0.0.1:81"))
+    print((await net.resolve("khong-co-that.invalid:1", 8000)).is_err(), (await net.resolve("sai", 10)).is_err())

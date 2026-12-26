@@ -37,13 +37,13 @@ struct Stream:
     fd: int
 
 @extern("dg_net_listen")
-fn listen_raw(addr: str, fd: inout int, msg: inout str) -> int   # 0 ok, else error code (see to_error)
+fn listen_raw(addr: str, fd: inout int, msg: inout str) -> int  # 0 ok, else error code (see to_error)
 
 @extern("dg_net_local_addr")
 fn local_addr_raw(fd: int, out: inout str)
 
 @extern("dg_net_accept")
-fn accept_raw(fd: int, out: inout int, msg: inout str) -> int   # 0 ok, 10 not ready, else error code
+fn accept_raw(fd: int, out: inout int, msg: inout str) -> int  # 0 ok, 10 not ready, else error code
 
 ## @internal
 @extern("dg_net_deadline")
@@ -55,6 +55,9 @@ fn resolve_raw(addr: str, id: inout int, msg: inout str) -> int
 @extern("dg_net_resolve_wait")
 fn resolve_wait_raw(id: int, at: int) -> task.Task[int]
 
+@extern("dg_net_resolved")
+fn resolved_raw(id: int, out: inout str)
+
 @extern("dg_net_resolve_free")
 fn resolve_free_raw(id: int)
 
@@ -65,16 +68,19 @@ fn connect_raw(id: int, fd: inout int, msg: inout str) -> int
 fn connect_done_raw(fd: int, msg: inout str) -> int
 
 @extern("dg_net_read")
-fn read_raw(fd: int, max: int, out: inout str, msg: inout str) -> int   # 0 ok ("" = end of stream), 10 not ready
+fn read_raw(fd: int, max: int, out: inout str, msg: inout str) -> int  # 0 ok ("" = end of stream), 10 not ready
 
 @extern("dg_net_write")
-fn write_raw(fd: int, data: str, off: int, n: inout int, msg: inout str) -> int   # 0 ok (n > 0 bytes), 10 not ready
+fn write_raw(fd: int, data: str, off: int, n: inout int, msg: inout str) -> int  # 0 ok (n > 0 bytes), 10 not ready
 
 @extern("dg_net_read_bytes")
 fn read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) -> int
 
 @extern("dg_net_write_bytes")
 fn write_bytes_raw(fd: int, data: inout list[u8], off: int, n: inout int, msg: inout str) -> int
+
+@extern("dg_net_local_ips")
+fn local_ips_raw(out: inout str)
 
 @extern("dg_net_udp_bind")
 fn udp_bind_raw(addr: str, fd: inout int, msg: inout str) -> int
@@ -95,7 +101,7 @@ fn abort_raw(fd: int)
 fn close_raw(fd: int)
 
 @extern("dg_tls_start")
-fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, identity: int, web: int, msg: inout str) -> int   # 0 ok, 6 TLS error
+fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, identity: int, web: int, msg: inout str) -> int  # 0 ok, 6 TLS error
 
 @extern("dg_tls_config")
 fn tls_config_raw(cert: str, key: str, client_ca: str, id: inout int, msg: inout str) -> int
@@ -116,22 +122,22 @@ fn tls_read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) ->
 fn tls_write_bytes_raw(fd: int, data: inout list[u8], off: int, n: inout int, msg: inout str) -> int
 
 @extern("dg_tls_handshake")
-fn tls_handshake_raw(fd: int, msg: inout str) -> int   # 0 done, 10 wants read, 11 wants write
+fn tls_handshake_raw(fd: int, msg: inout str) -> int  # 0 done, 10 wants read, 11 wants write
 
 @extern("dg_tls_read")
-fn tls_read_raw(fd: int, max: int, out: inout str, msg: inout str) -> int   # 0 ok ("" = end), 10 / 11 not ready
+fn tls_read_raw(fd: int, max: int, out: inout str, msg: inout str) -> int  # 0 ok ("" = end), 10 / 11 not ready
 
 @extern("dg_tls_write")
-fn tls_write_raw(fd: int, data: str, off: int, n: inout int, msg: inout str) -> int   # 0 ok (n > 0 bytes), 10 / 11 not ready
+fn tls_write_raw(fd: int, data: str, off: int, n: inout int, msg: inout str) -> int  # 0 ok (n > 0 bytes), 10 / 11 not ready
 
 @extern("dg_tls_flush")
-fn tls_flush_raw(fd: int, msg: inout str) -> int   # 0 all sent, 11 not ready
+fn tls_flush_raw(fd: int, msg: inout str) -> int  # 0 all sent, 11 not ready
 
 @extern("dg_tls_http2")
 fn tls_http2_raw(fd: int) -> int
 
 @extern("dg_tls_close")
-fn tls_close_raw(fd: int)   # close_notify (best effort), then closes the socket
+fn tls_close_raw(fd: int)  # close_notify (best effort), then closes the socket
 
 ## Future: 0 khi `fd` đọc được (ev = 0) hoặc ghi được (ev = 1), cũng báo khi fd bị đóng/lỗi; 1 khi quá mốc `at`.
 @extern("dg_net_wait")
@@ -204,6 +210,34 @@ async fn accept_fd(fd: int, at: int) -> Result[Stream, Error]:
         if await wait_raw(fd, 0, at) != 0:
             return Err(TimedOut)
     return Err(Closed)
+
+## @internal
+async fn resolve_addr(addr: str, at: int) -> Result[list[str], Error]:
+    var id = -1
+    var msg = ""
+    let r = resolve_raw(addr, id, msg)
+    if r != 0 and r != 10:
+        return Err(to_error(r, msg))
+    var text = ""
+    resolved_raw(id, text)
+    var late = 0
+    if text == "":
+        late = await resolve_wait_raw(id, at)
+        resolved_raw(id, text)
+    resolve_free_raw(id)
+    if late != 0:
+        return Err(TimedOut)
+    var out: list[str] = []
+    for one in text.split("\n"):
+        if one != "" and not out.contains(one):
+            out.push(one)
+    if out.is_empty():
+        return Err(Other("không phân giải được địa chỉ"))
+    return Ok(out)
+
+## Các địa chỉ `ip:cổng` của `addr` (`"tên:cổng"`), đợi tối đa `ms` mili giây.
+fn resolve(addr: str, ms: int) -> task.Task[Result[list[str], Error]]:
+    return resolve_addr(addr, deadline(ms))
 
 ## @internal
 async fn connect_addr(addr: str, at: int) -> Result[Stream, Error]:
@@ -372,6 +406,16 @@ struct Datagram:
     data: list[u8]
     sender: str
 
+## Các địa chỉ IP của máy này, IPv4 lẫn IPv6; địa chỉ dùng để ra Internet đứng đầu. Bỏ địa chỉ loopback và link-local.
+fn local_ips() -> list[str]:
+    var text = ""
+    local_ips_raw(text)
+    var out: list[str] = []
+    for ip in text.split("\n"):
+        if ip != "" and not out.contains(ip):
+            out.push(ip)
+    return out
+
 ## Mở socket UDP tại `addr` (cổng 0 = hệ điều hành chọn). Socket IPv4 chỉ gửi được tới địa chỉ IPv4, IPv6 cũng vậy.
 fn udp_bind(addr: str) -> Result[Udp, Error]:
     var fd = -1
@@ -450,7 +494,7 @@ impl TlsStream:
 
 ## @internal
 async fn tls_wait(fd: int, r: int, at: int) -> int:
-    return await wait_raw(fd, r - 10, at)   # 10 = wants read -> ev 0, 11 = wants write -> ev 1
+    return await wait_raw(fd, r - 10, at)  # 10 = wants read -> ev 0, 11 = wants write -> ev 1
 
 ## @internal
 async fn tls_finish(fd: int, at: int) -> Result[TlsStream, Error]:

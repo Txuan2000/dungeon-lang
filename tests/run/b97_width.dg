@@ -1,0 +1,87 @@
+import std.width
+
+fn show(n: int):
+    print(f"U+{n:X} {width.of(n.to_char())}")
+
+fn main():
+    show(0)
+    show(7)
+    show(9)
+    show(10)
+    show(31)
+    show(32)
+    show(65)
+    show(126)
+    show(127)
+    show(128)
+    show(159)
+    show(160)
+    show(173)
+    show(233)
+    show(767)
+    show(768)
+    show(769)
+    show(879)
+    show(1155)
+    show(1456)
+    show(1552)
+    show(1611)
+    show(2304)
+    show(3633)
+    show(4352)
+    show(4447)
+    show(4448)
+    show(8203)
+    show(8205)
+    show(8232)
+    show(8419)
+    show(8986)
+    show(9001)
+    show(9002)
+    show(11904)
+    show(12288)
+    show(12353)
+    show(12449)
+    show(12441)
+    show(12880)
+    show(19968)
+    show(40959)
+    show(44032)
+    show(55203)
+    show(57344)
+    show(65024)
+    show(65039)
+    show(65056)
+    show(65072)
+    show(65281)
+    show(65374)
+    show(65377)
+    show(65439)
+    show(65504)
+    show(65279)
+    show(127744)
+    show(128512)
+    show(128591)
+    show(129280)
+    show(129648)
+    show(131072)
+    show(196605)
+    show(196608)
+    show(917505)
+    show(917760)
+    show(1114111)
+    var zero = 0
+    var one = 0
+    var two = 0
+    for n in range(0, 0x110000):
+        if n >= 0xD800 and n <= 0xDFFF:
+            continue
+        let x = width.of(n.to_char())
+        if x == 0:
+            zero += 1
+        elif x == 1:
+            one += 1
+        else:
+            two += 1
+    print(f"counts {zero} {one} {two}")
+    print(width.of_str("a你é"), width.sum(['a', 'b', 'c'], 1, 5), width.sum(['a'], -3, 1))

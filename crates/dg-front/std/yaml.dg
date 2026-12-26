@@ -1,0 +1,1609 @@
+## Đọc và ghi YAML 1.2 (core schema), viết thuần Dungeon.
+##
+##     import std.yaml
+##
+##     match yaml.parse("ten: Lan\ntuoi: 20\n"):
+##         Ok(v) => print(yaml.as_str(yaml.get(v, "ten").unwrap_or(yaml.Value.Null)))
+##         Err(e) => print(yaml.describe(e))
+##
+## Hỗ trợ khối và flow, mọi kiểu scalar (trơn, nháy đơn, nháy kép có escape, `|` và `>` kèm chỉ thị thụt lề và chomping), chú thích,
+## neo và alias (có giới hạn chống bom mở rộng), nhiều tài liệu (`---`, `...`), thẻ lõi (`!!str`, `!!int`, `!!float`, `!!bool`, `!!null`).
+## Khóa ánh xạ là scalar và được lưu dạng chuỗi (`1: a` cho khóa `"1"`); khóa là danh sách hoặc ánh xạ bị từ chối. Khóa trùng là lỗi.
+## Số nguyên vượt `int` thành `Float`. Khóa merge `<<` không có nghĩa đặc biệt. Lỗi mang dòng và cột (1-based, đếm ký tự).
+
+## Giá trị YAML: `Null`, `Bool`, `Int`, `Float`, `Str`, `List`, `Map` (khóa giữ thứ tự xuất hiện).
+enum Value:
+    Null
+    Bool(bool)
+    Int(int)
+    Float(float)
+    Str(str)
+    List(list[Value])
+    Map(dict[str, Value])
+
+## Lỗi phân tích: thông điệp và vị trí `line`, `col` (1-based, cột đếm ký tự Unicode).
+struct Error:
+    msg: str
+    line: int
+    col: int
+
+## @internal
+struct Parser:
+    cs: list[char]
+    pos: int
+    anchors: dict[str, Value]
+    sizes: dict[str, int]
+    nodes: int
+    expanded: int
+    cache_pos: int
+    cache_ls: int
+    tok_pos: int
+    tok_col: int
+    tab_indent: bool
+    handles: dict[str, str]
+    tag2: bool
+
+## @internal
+struct Item:
+    value: Value
+    text: str
+    is_scalar: bool
+    plain: bool
+    multiline: bool
+
+## @internal
+struct Props:
+    anchor: str
+    tag: str
+    nl: bool
+    start: int
+    nodes: int
+    has_outer: bool
+    oanchor: str
+    otag: str
+
+## Câu mô tả lỗi: "YAML lỗi ở dòng L, cột C: ...".
+fn describe(e: Error) -> str:
+    return f"YAML lỗi ở dòng {e.line}, cột {e.col}: {e.msg}"
+
+## Lấy giá trị của khóa `key` nếu `v` là `Map` và có khóa đó; ngược lại `None`.
+fn get(v: Value, key: str) -> Option[Value]:
+    match v:
+        Value.Map(d) =>
+            if d.contains(key):
+                return Some(d[key])
+            return None
+        _ => return None
+
+## Lấy phần tử thứ `i` nếu `v` là `List` và `0 <= i < độ dài`; ngược lại `None`.
+fn at(v: Value, i: int) -> Option[Value]:
+    match v:
+        Value.List(xs) =>
+            if i >= 0 and i < xs.len():
+                return Some(xs[i])
+            return None
+        _ => return None
+
+## Trả chuỗi bên trong nếu `v` là `Str`; ngược lại `None`.
+fn as_str(v: Value) -> Option[str]:
+    match v:
+        Value.Str(s) => return Some(s)
+        _ => return None
+
+## Trả số nguyên bên trong nếu `v` là `Int`; ngược lại `None`.
+fn as_int(v: Value) -> Option[int]:
+    match v:
+        Value.Int(n) => return Some(n)
+        _ => return None
+
+## Trả số thực nếu `v` là `Float` hoặc `Int`; ngược lại `None`.
+fn as_float(v: Value) -> Option[float]:
+    match v:
+        Value.Float(x) => return Some(x)
+        Value.Int(n) => return Some(n.to_float())
+        _ => return None
+
+## Trả `bool` bên trong nếu `v` là `Bool`; ngược lại `None`.
+fn as_bool(v: Value) -> Option[bool]:
+    match v:
+        Value.Bool(b) => return Some(b)
+        _ => return None
+
+## `true` nếu `v` là `Null`.
+fn is_null(v: Value) -> bool:
+    match v:
+        Value.Null => return true
+        _ => return false
+
+## @internal
+fn nul() -> char:
+    return 0.to_char()
+
+## @internal
+fn at_char(p: Parser, k: int) -> char:
+    let i = p.pos + k
+    if i >= 0 and i < p.cs.len():
+        return p.cs[i]
+    return nul()
+
+## @internal
+fn eof(p: Parser) -> bool:
+    return p.pos >= p.cs.len()
+
+## @internal
+fn is_blank(c: char) -> bool:
+    return c == ' ' or c == '\t'
+
+## @internal
+fn is_end(c: char) -> bool:
+    return c == '\n' or c == nul()
+
+## @internal
+fn is_ws_end(c: char) -> bool:
+    return c == ' ' or c == '\t' or c == '\n' or c == nul()
+
+## @internal
+fn is_flow_ind(c: char) -> bool:
+    return c == ',' or c == '[' or c == ']' or c == '{' or c == '}'
+
+## @internal
+fn is_digit(c: char) -> bool:
+    return c >= '0' and c <= '9'
+
+## @internal
+fn hex_val(c: char) -> int:
+    let n = c.to_int()
+    if c >= '0' and c <= '9':
+        return n - 48
+    if c >= 'a' and c <= 'f':
+        return n - 87
+    if c >= 'A' and c <= 'F':
+        return n - 55
+    return -1
+
+## @internal
+fn piece(p: Parser, a: int, b: int) -> str:
+    var out = ""
+    var i = a
+    while i < b:
+        out += f"{p.cs[i]}"
+        i = i + 1
+    return out
+
+## @internal
+fn fail_at(p: Parser, pos: int, msg: str) -> Error:
+    var line = 1
+    var col = 1
+    var i = 0
+    while i < pos and i < p.cs.len():
+        if p.cs[i] == '\n':
+            line = line + 1
+            col = 1
+        else:
+            col = col + 1
+        i = i + 1
+    return Error(msg=msg, line=line, col=col)
+
+## @internal
+fn fail(p: Parser, msg: str) -> Error:
+    return fail_at(p, p.pos, msg)
+
+## @internal
+fn col_of(p: inout Parser, pos: int) -> int:
+    if pos >= p.cache_pos:
+        var i = p.cache_pos
+        while i < pos:
+            if p.cs[i] == '\n':
+                p.cache_ls = i + 1
+            i = i + 1
+        p.cache_pos = pos
+    else:
+        var i = pos
+        while i > 0 and p.cs[i - 1] != '\n':
+            i = i - 1
+        p.cache_pos = pos
+        p.cache_ls = i
+    return pos - p.cache_ls
+
+## @internal
+fn doc_marker(p: Parser) -> bool:
+    let c = at_char(p, 0)
+    if (c == '-' or c == '.') and at_char(p, 1) == c and at_char(p, 2) == c:
+        return is_ws_end(at_char(p, 3))
+    return false
+
+## @internal
+fn skip_inline(p: inout Parser):
+    while p.pos < p.cs.len() and is_blank(p.cs[p.pos]):
+        p.pos = p.pos + 1
+
+## @internal
+fn skip_line(p: inout Parser):
+    while p.pos < p.cs.len() and p.cs[p.pos] != '\n':
+        p.pos = p.pos + 1
+
+## @internal
+fn finish_line(p: inout Parser) -> Result[(), Error]:
+    let before = p.pos
+    skip_inline(p)
+    let c = at_char(p, 0)
+    if c == '#':
+        if p.pos > before or p.pos == 0 or at_char(p, -1) == '\n':
+            skip_line(p)
+            return Ok(())
+        return Err(fail(p, "chú thích phải đứng sau khoảng trắng"))
+    if is_end(c):
+        return Ok(())
+    return Err(fail(p, "ký tự không mong đợi sau nút"))
+
+## @internal
+fn skip_to_token(p: inout Parser) -> Result[int, Error]:
+    while true:
+        let line_start = p.pos == 0 or p.cs[p.pos - 1] == '\n'
+        var tab = false
+        while p.pos < p.cs.len() and is_blank(p.cs[p.pos]):
+            if p.cs[p.pos] == '\t':
+                tab = true
+            p.pos = p.pos + 1
+        if p.pos >= p.cs.len():
+            p.tok_pos = p.pos
+            p.tok_col = -1
+            return Ok(-1)
+        let c = p.cs[p.pos]
+        if c == '#':
+            skip_line(p)
+            continue
+        if c == '\n':
+            p.pos = p.pos + 1
+            continue
+        p.tab_indent = line_start and tab
+        let col = col_of(p, p.pos)
+        p.tok_pos = p.pos
+        p.tok_col = col
+        if col == 0 and doc_marker(p):
+            p.tok_col = -1
+            return Ok(-1)
+        return Ok(col)
+    return Ok(-1)
+
+## @internal
+fn next_after_node(p: inout Parser) -> Result[int, Error]:
+    if p.tok_pos == p.pos:
+        return Ok(p.tok_col)
+    finish_line(p)?
+    return skip_to_token(p)
+
+## @internal
+fn infinity() -> float:
+    var zero = 0.0
+    return 1.0 / zero
+
+## @internal
+fn all_digits(t: list[char], from: int, hex: bool, octal: bool) -> bool:
+    if from >= t.len():
+        return false
+    var i = from
+    while i < t.len():
+        let c = t[i]
+        if hex:
+            if hex_val(c) < 0:
+                return false
+        elif octal:
+            if c < '0' or c > '7':
+                return false
+        elif not is_digit(c):
+            return false
+        i = i + 1
+    return true
+
+## @internal
+fn resolve_number(t: str) -> Option[Value]:
+    let cs = t.chars()
+    if cs.len() == 0:
+        return None
+    var i = 0
+    var neg = false
+    if cs[0] == '-' or cs[0] == '+':
+        neg = cs[0] == '-'
+        i = 1
+    if i >= cs.len():
+        return None
+    if i == 0 and cs.len() > 2 and cs[0] == '0' and (cs[1] == 'x' or cs[1] == 'o'):
+        let hex = cs[1] == 'x'
+        if all_digits(cs, 2, hex, not hex):
+            var n = 0
+            var f = 0.0
+            var big = false
+            var k = 2
+            let base = 16 if hex else 8
+            while k < cs.len():
+                let d = hex_val(cs[k])
+                f = f * base.to_float() + d.to_float()
+                if n > (9223372036854775807 - d) / base:
+                    big = true
+                if not big:
+                    n = n * base + d
+                k = k + 1
+            if big:
+                return Some(Value.Float(f))
+            return Some(Value.Int(n))
+        return None
+    if cs.len() - i == 4 and cs[i] == '.':
+        let w = piece_of(cs, i + 1, cs.len())
+        if w == "inf" or w == "Inf" or w == "INF":
+            return Some(Value.Float(-infinity() if neg else infinity()))
+    if i == 0 and cs.len() == 4 and cs[0] == '.':
+        let w = piece_of(cs, 1, 4)
+        if w == "nan" or w == "NaN" or w == "NAN":
+            let inf = infinity()
+            return Some(Value.Float(inf - inf))
+    var int_digits = 0
+    var j = i
+    while j < cs.len() and is_digit(cs[j]):
+        j = j + 1
+        int_digits = int_digits + 1
+    var frac_digits = 0
+    var has_dot = false
+    var frac_start = j
+    if j < cs.len() and cs[j] == '.':
+        has_dot = true
+        j = j + 1
+        frac_start = j
+        while j < cs.len() and is_digit(cs[j]):
+            j = j + 1
+            frac_digits = frac_digits + 1
+    if int_digits == 0 and frac_digits == 0:
+        return None
+    if int_digits == 0 and not has_dot:
+        return None
+    var has_exp = false
+    var exp_text = ""
+    if j < cs.len() and (cs[j] == 'e' or cs[j] == 'E'):
+        has_exp = true
+        j = j + 1
+        var sign = ""
+        if j < cs.len() and (cs[j] == '+' or cs[j] == '-'):
+            sign = f"{cs[j]}"
+            j = j + 1
+        let es = j
+        while j < cs.len() and is_digit(cs[j]):
+            j = j + 1
+        if j == es:
+            return None
+        exp_text = "e" + sign + piece_of(cs, es, j)
+    if j != cs.len():
+        return None
+    if not has_dot and not has_exp:
+        let digits = piece_of(cs, i, cs.len())
+        match digits.parse_int():
+            Some(n) => return Some(Value.Int(-n if neg else n))
+            None =>
+                match (("-" if neg else "") + digits + ".0").parse_float():
+                    Some(x) => return Some(Value.Float(x))
+                    None => return None
+    var ip = piece_of(cs, i, i + int_digits)
+    if int_digits == 0:
+        ip = "0"
+    var fp = piece_of(cs, frac_start, frac_start + frac_digits)
+    if frac_digits == 0:
+        fp = "0"
+    match (("-" if neg else "") + ip + "." + fp + exp_text).parse_float():
+        Some(x) => return Some(Value.Float(x))
+        None => return None
+
+## @internal
+fn piece_of(cs: list[char], a: int, b: int) -> str:
+    var out = ""
+    var i = a
+    while i < b:
+        out += f"{cs[i]}"
+        i = i + 1
+    return out
+
+## @internal
+fn resolve_plain(t: str) -> Value:
+    if t == "" or t == "~" or t == "null" or t == "Null" or t == "NULL":
+        return Value.Null
+    if t == "true" or t == "True" or t == "TRUE":
+        return Value.Bool(true)
+    if t == "false" or t == "False" or t == "FALSE":
+        return Value.Bool(false)
+    match resolve_number(t):
+        Some(v) => return v
+        None => return Value.Str(t)
+
+## @internal
+fn tag_name(tag: str) -> str:
+    if tag.starts_with("!<tag:yaml.org,2002:") and tag.ends_with(">"):
+        return "!!" + tag.slice(20, tag.len() - 1)
+    return tag
+
+## @internal
+fn with_tag(tag: str, text: str, plain: bool, tag2: bool) -> Result[Value, str]:
+    let t = tag_name(tag)
+    if tag2 and t.starts_with("!!"):
+        return Ok(Value.Str(text))
+    if t == "":
+        if plain:
+            return Ok(resolve_plain(text))
+        return Ok(Value.Str(text))
+    if t == "!!int":
+        match resolve_number(text):
+            Some(Value.Int(n)) => return Ok(Value.Int(n))
+            Some(Value.Float(x)) => return Ok(Value.Float(x))
+            _ => return Err("giá trị không hợp lệ cho thẻ !!int")
+    if t == "!!float":
+        match resolve_number(text):
+            Some(Value.Int(n)) => return Ok(Value.Float(n.to_float()))
+            Some(Value.Float(x)) => return Ok(Value.Float(x))
+            _ => return Err("giá trị không hợp lệ cho thẻ !!float")
+    if t == "!!bool":
+        match resolve_plain(text):
+            Value.Bool(b) => return Ok(Value.Bool(b))
+            _ => return Err("giá trị không hợp lệ cho thẻ !!bool")
+    if t == "!!null":
+        match resolve_plain(text):
+            Value.Null => return Ok(Value.Null)
+            _ => return Err("giá trị không hợp lệ cho thẻ !!null")
+    return Ok(Value.Str(text))
+
+## @internal
+fn plain_start_ok(p: Parser, flow: bool) -> bool:
+    let c = at_char(p, 0)
+    if c == '-' or c == '?' or c == ':':
+        let n = at_char(p, 1)
+        if is_ws_end(n):
+            return false
+        if flow and is_flow_ind(n):
+            return false
+        return true
+    if c == ',' or c == '[' or c == ']' or c == '{' or c == '}' or c == '#' or c == '&' or c == '*' or c == '!':
+        return false
+    if c == '|' or c == '>' or c == '\'' or c == '"' or c == '%' or c == '@' or c == '`':
+        return false
+    return true
+
+## @internal
+fn plain_line(p: inout Parser, flow: bool) -> str:
+    let start = p.pos
+    var end = p.pos
+    var i = p.pos
+    while i < p.cs.len():
+        let c = p.cs[i]
+        if c == '\n':
+            break
+        if c == ':':
+            var n = nul()
+            if i + 1 < p.cs.len():
+                n = p.cs[i + 1]
+            if is_ws_end(n) or (flow and is_flow_ind(n)):
+                break
+        if c == '#' and i > start and is_blank(p.cs[i - 1]):
+            break
+        if flow and is_flow_ind(c):
+            break
+        i = i + 1
+        if c != ' ' and c != '\t':
+            end = i
+    let text = piece(p, start, end)
+    p.pos = end
+    return text
+
+## @internal
+fn fold_sep(newlines: int) -> str:
+    if newlines <= 1:
+        return " "
+    var out = ""
+    var k = 1
+    while k < newlines:
+        out += "\n"
+        k = k + 1
+    return out
+
+## @internal
+fn continue_plain(p: inout Parser, first: str, parent: int, flow: bool) -> Result[str, Error]:
+    var text = first
+    while true:
+        let save = p.pos
+        skip_inline(p)
+        if at_char(p, 0) != '\n':
+            p.pos = save
+            break
+        var newlines = 0
+        var indent = 0
+        while at_char(p, 0) == '\n':
+            p.pos = p.pos + 1
+            newlines = newlines + 1
+            indent = count_leading(p, p.pos)
+            skip_inline(p)
+        if eof(p) or at_char(p, 0) == '#':
+            p.pos = save
+            break
+        if (not flow or parent >= 0) and indent <= parent:
+            p.pos = save
+            break
+        if indent == 0 and doc_marker(p):
+            p.pos = save
+            break
+        if flow and is_flow_ind(at_char(p, 0)):
+            p.pos = save
+            break
+        let line = plain_line(p, flow)
+        if line == "":
+            p.pos = save
+            break
+        text += fold_sep(newlines) + line
+    return Ok(text)
+
+## @internal
+fn push_code(out: inout str, code: int) -> bool:
+    if code < 0 or code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF):
+        return false
+    out += f"{code.to_char()}"
+    return true
+
+## @internal
+fn quoted(p: inout Parser, q: char, parent: int) -> Result[(str, bool), Error]:
+    let start = p.pos
+    p.pos = p.pos + 1
+    var out = ""
+    var multi = false
+    while true:
+        if eof(p):
+            return Err(fail_at(p, start, "chuỗi chưa đóng"))
+        let c = p.cs[p.pos]
+        if c == q:
+            if q == '\'' and at_char(p, 1) == '\'':
+                out += "'"
+                p.pos = p.pos + 2
+                continue
+            p.pos = p.pos + 1
+            return Ok((out, multi))
+        if c == '\\' and q == '"':
+            let e = at_char(p, 1)
+            if e == '\n':
+                p.pos = p.pos + 2
+                multi = true
+                let indent = count_leading(p, p.pos)
+                skip_inline(p)
+                if (indent <= parent and not is_end(at_char(p, 0))) or (indent == 0 and doc_marker(p)):
+                    return Err(fail(p, "dòng tiếp theo của chuỗi thụt lề sai"))
+                continue
+            var ok = true
+            var adv = 2
+            if e == 'n':
+                out += "\n"
+            elif e == 't' or e == '\t':
+                out += "\t"
+            elif e == 'r':
+                out += "\r"
+            elif e == '0':
+                out += f"{0.to_char()}"
+            elif e == 'a':
+                out += f"{7.to_char()}"
+            elif e == 'b':
+                out += f"{8.to_char()}"
+            elif e == 'v':
+                out += f"{11.to_char()}"
+            elif e == 'f':
+                out += f"{12.to_char()}"
+            elif e == 'e':
+                out += f"{27.to_char()}"
+            elif e == ' ':
+                out += " "
+            elif e == '"':
+                out += "\""
+            elif e == '/':
+                out += "/"
+            elif e == '\\':
+                out += "\\"
+            elif e == 'N':
+                out += f"{0x85.to_char()}"
+            elif e == '_':
+                out += f"{0xA0.to_char()}"
+            elif e == 'L':
+                out += f"{0x2028.to_char()}"
+            elif e == 'P':
+                out += f"{0x2029.to_char()}"
+            elif e == 'x' or e == 'u' or e == 'U':
+                var n = 2
+                if e == 'u':
+                    n = 4
+                if e == 'U':
+                    n = 8
+                var code = 0
+                var k = 0
+                while k < n:
+                    let h = hex_val(at_char(p, 2 + k))
+                    if h < 0:
+                        ok = false
+                        break
+                    code = code * 16 + h
+                    k = k + 1
+                if ok:
+                    ok = push_code(out, code)
+                adv = 2 + n
+            else:
+                ok = false
+            if not ok:
+                return Err(fail(p, "escape không hợp lệ trong chuỗi"))
+            p.pos = p.pos + adv
+            continue
+        if c == ' ' or c == '\t' or c == '\n':
+            let ws_start = p.pos
+            skip_inline(p)
+            if at_char(p, 0) != '\n':
+                out += piece(p, ws_start, p.pos)
+                continue
+            var newlines = 0
+            var indent = 0
+            while at_char(p, 0) == '\n':
+                p.pos = p.pos + 1
+                newlines = newlines + 1
+                indent = count_leading(p, p.pos)
+                skip_inline(p)
+            if eof(p):
+                return Err(fail_at(p, start, "chuỗi chưa đóng"))
+            multi = true
+            if indent == 0 and doc_marker(p):
+                return Err(fail(p, "dấu hiệu tài liệu bên trong chuỗi"))
+            if indent <= parent:
+                return Err(fail(p, "dòng tiếp theo của chuỗi thụt lề sai"))
+            out += fold_sep(newlines)
+            continue
+        out += f"{c}"
+        p.pos = p.pos + 1
+    return Ok((out, multi))
+
+## @internal
+fn count_leading(p: Parser, from: int) -> int:
+    var i = from
+    while i < p.cs.len() and p.cs[i] == ' ':
+        i = i + 1
+    return i - from
+
+## @internal
+fn line_blank(p: Parser, from: int) -> bool:
+    var i = from
+    while i < p.cs.len() and p.cs[i] != '\n':
+        if p.cs[i] != ' ':
+            return false
+        i = i + 1
+    return true
+
+## @internal
+fn block_scalar(p: inout Parser, parent: int) -> Result[str, Error]:
+    let literal = p.cs[p.pos] == '|'
+    p.pos = p.pos + 1
+    var chomp = 0
+    var explicit = 0
+    var k = 0
+    while k < 2:
+        let c = at_char(p, 0)
+        if c == '+' or c == '-':
+            if chomp != 0:
+                return Err(fail(p, "chỉ thị chomping bị lặp"))
+            chomp = 1 if c == '+' else -1
+            p.pos = p.pos + 1
+        elif c >= '1' and c <= '9':
+            if explicit != 0:
+                return Err(fail(p, "chỉ thị thụt lề bị lặp"))
+            explicit = c.to_int() - 48
+            p.pos = p.pos + 1
+        k = k + 1
+    if not is_ws_end(at_char(p, 0)):
+        return Err(fail(p, "tiêu đề khối scalar không hợp lệ"))
+    finish_line(p)?
+    var indent = -1
+    if explicit > 0:
+        indent = parent + explicit
+    var lines: list[str] = []
+    var blank_after: list[int] = []
+    var last_end = p.pos
+    var pending_blank = 0
+    var max_blank = 0
+    var detect_pending = indent < 0
+    while at_char(p, 0) == '\n':
+        let ls = p.pos + 1
+        if ls >= p.cs.len():
+            break
+        if line_blank(p, ls):
+            let sp = count_leading(p, ls)
+            var e = ls
+            while e < p.cs.len() and p.cs[e] != '\n':
+                e = e + 1
+            if detect_pending:
+                if sp > max_blank:
+                    max_blank = sp
+                lines.push("")
+                pending_blank = pending_blank + 1
+                p.pos = e
+                last_end = e
+                continue
+            if sp > indent:
+                lines.push(piece(p, ls + indent, e))
+            else:
+                lines.push("")
+            p.pos = e
+            last_end = e
+            continue
+        let sp = count_leading(p, ls)
+        if ls + sp < p.cs.len() and p.cs[ls + sp] == '\t' and ((detect_pending and sp <= parent) or (not detect_pending and sp < indent)):
+            return Err(fail_at(p, ls + sp, "không được dùng tab để thụt lề"))
+        if detect_pending:
+            if sp <= parent:
+                break
+            indent = sp
+            detect_pending = false
+            if max_blank > indent:
+                return Err(fail_at(p, ls, "dòng trống đầu có nhiều dấu cách hơn dòng nội dung đầu tiên"))
+        if sp < indent:
+            break
+        if sp == 0 and (p.cs[ls] == '-' or p.cs[ls] == '.'):
+            let save = p.pos
+            p.pos = ls
+            let marker = doc_marker(p)
+            p.pos = save
+            if marker:
+                break
+        var e = ls
+        while e < p.cs.len() and p.cs[e] != '\n':
+            e = e + 1
+        lines.push(piece(p, ls + indent, e))
+        p.pos = e
+        last_end = e
+    p.pos = last_end
+    var end_lines = lines.len()
+    while end_lines > 0 and lines[end_lines - 1] == "":
+        end_lines = end_lines - 1
+    var body = ""
+    if literal:
+        var i = 0
+        while i < end_lines:
+            body += lines[i] + "\n"
+            i = i + 1
+    else:
+        var i = 0
+        var prev_more = false
+        var started = false
+        var gap = 0
+        while i < end_lines:
+            let l = lines[i]
+            if l == "":
+                gap = gap + 1
+                i = i + 1
+                continue
+            let more = l.starts_with(" ") or l.starts_with("\t")
+            if not started:
+                body += fold_blank(gap)
+                started = true
+            elif prev_more or more:
+                body += fold_more(gap)
+            else:
+                body += fold_plain(gap)
+            body += l
+            prev_more = more
+            gap = 0
+            i = i + 1
+        if started:
+            body += "\n"
+    if chomp == -1:
+        while body.ends_with("\n"):
+            body = body.slice(0, body.len() - 1)
+        return Ok(body)
+    if chomp == 1:
+        var extra = lines.len() - end_lines
+        while extra > 0:
+            body += "\n"
+            extra = extra - 1
+        return Ok(body)
+    return Ok(body)
+
+## @internal
+fn fold_blank(gap: int) -> str:
+    var out = ""
+    var k = 0
+    while k < gap:
+        out += "\n"
+        k = k + 1
+    return out
+
+## @internal
+fn fold_more(gap: int) -> str:
+    var out = "\n"
+    var k = 0
+    while k < gap:
+        out += "\n"
+        k = k + 1
+    return out
+
+## @internal
+fn fold_plain(gap: int) -> str:
+    if gap == 0:
+        return " "
+    return fold_blank(gap)
+
+## @internal
+fn count_node(p: inout Parser):
+    p.nodes = p.nodes + 1
+
+## @internal
+fn register_anchor(p: inout Parser, name: str, v: Value, before: int):
+    if name == "":
+        return
+    p.anchors[name] = v
+    p.sizes[name] = p.nodes - before
+
+## @internal
+fn alias_value(p: inout Parser, name: str, pos: int) -> Result[Value, Error]:
+    if not p.anchors.contains(name):
+        return Err(fail_at(p, pos, f"alias chưa có neo: *{name}"))
+    let size = p.sizes[name]
+    p.nodes = p.nodes + size
+    p.expanded = p.expanded + size
+    if p.expanded > 1000000:
+        return Err(fail_at(p, pos, "alias mở rộng quá lớn (tối đa 1000000 nút)"))
+    return Ok(p.anchors[name])
+
+## @internal
+fn key_text_of(v: Value) -> Option[str]:
+    match v:
+        Value.Str(s) => return Some(s)
+        Value.Int(n) => return Some(f"{n}")
+        Value.Float(x) => return Some(f"{x}")
+        Value.Bool(b) => return Some(f"{b}")
+        Value.Null => return Some("")
+        _ => return None
+
+## @internal
+fn read_name(p: inout Parser) -> str:
+    let start = p.pos
+    while p.pos < p.cs.len() and not is_ws_end(p.cs[p.pos]) and not is_flow_ind(p.cs[p.pos]):
+        p.pos = p.pos + 1
+    return piece(p, start, p.pos)
+
+## @internal
+fn read_prop(p: inout Parser, props: inout Props) -> Result[(), Error]:
+    let c = p.cs[p.pos]
+    let is_anchor = c == '&'
+    if (is_anchor and props.anchor != "") or (not is_anchor and props.tag != ""):
+        if not props.nl or props.has_outer:
+            return Err(fail(p, "nút có hai neo" if is_anchor else "nút có hai thẻ"))
+        props.has_outer = true
+        props.oanchor = props.anchor
+        props.otag = props.tag
+        props.anchor = ""
+        props.tag = ""
+        props.nl = false
+    if is_anchor:
+        p.pos = p.pos + 1
+        let name = read_name(p)
+        if name == "":
+            return Err(fail(p, "tên neo rỗng"))
+        props.anchor = name
+        return Ok(())
+    let start = p.pos
+    p.pos = p.pos + 1
+    if at_char(p, 0) == '<':
+        while p.pos < p.cs.len() and p.cs[p.pos] != '>' and not is_ws_end(p.cs[p.pos]):
+            p.pos = p.pos + 1
+        if at_char(p, 0) != '>':
+            return Err(fail(p, "thẻ verbatim chưa đóng"))
+        p.pos = p.pos + 1
+    else:
+        while p.pos < p.cs.len() and not is_ws_end(p.cs[p.pos]) and not is_flow_ind(p.cs[p.pos]):
+            p.pos = p.pos + 1
+        let tc = p.cs.slice(start, p.pos)
+        var bang = 1
+        while bang < tc.len() and tc[bang] != '!':
+            bang = bang + 1
+        if bang > 1 and bang < tc.len():
+            let handle = piece_of(tc, 0, bang + 1)
+            if not p.handles.contains(handle):
+                return Err(fail_at(p, start, f"tham chiếu thẻ {handle} chưa khai báo bằng %TAG"))
+    props.tag = piece(p, start, p.pos)
+    return Ok(())
+
+## @internal
+fn scalar_value(p: inout Parser, props: Props, text: str, plain: bool, pos: int) -> Result[Value, Error]:
+    match with_tag(props.tag, text, plain, p.tag2):
+        Ok(v) =>
+            count_node(p)
+            return Ok(v)
+        Err(m) => return Err(fail_at(p, pos, m))
+
+## @internal
+fn flow_ws(p: inout Parser, parent: int) -> Result[(), Error]:
+    var crossed = false
+    var indent = 0
+    while p.pos < p.cs.len():
+        let c = p.cs[p.pos]
+        if c == ' ' or c == '\t':
+            p.pos = p.pos + 1
+        elif c == '\n':
+            p.pos = p.pos + 1
+            crossed = true
+            indent = count_leading(p, p.pos)
+        elif c == '#' and (p.pos == 0 or is_ws_end(p.cs[p.pos - 1])):
+            skip_line(p)
+        else:
+            break
+    if crossed and p.pos < p.cs.len():
+        if indent == 0 and doc_marker(p):
+            return Err(fail(p, "dấu hiệu tài liệu bên trong tập hợp flow"))
+        if parent >= 0 and indent <= parent:
+            return Err(fail(p, "thụt lề sai bên trong tập hợp flow"))
+    return Ok(())
+
+## @internal
+fn flow_item(p: inout Parser, parent: int, depth: int) -> Result[Item, Error]:
+    var props = Props(anchor="", tag="", nl=false, start=p.pos, nodes=p.nodes, has_outer=false, oanchor="", otag="")
+    while at_char(p, 0) == '&' or at_char(p, 0) == '!':
+        read_prop(p, props)?
+        flow_ws(p, parent)?
+    let c = at_char(p, 0)
+    let at = p.pos
+    if c == '[' or c == '{':
+        let v = parse_flow(p, parent, depth + 1)?
+        register_anchor(p, props.anchor, v, props.nodes)
+        return Ok(Item(value=v, text="", is_scalar=false, plain=false, multiline=false))
+    if c == '*':
+        p.pos = p.pos + 1
+        let name = read_name(p)
+        let v = alias_value(p, name, at)?
+        var text = ""
+        match key_text_of(v):
+            Some(t) => text = t
+            None => text = ""
+        let scalar = match_is_scalar(v)
+        return Ok(Item(value=v, text=text, is_scalar=scalar, plain=false, multiline=false))
+    if c == '"' or c == '\'':
+        let (text, multi) = quoted(p, c, parent)?
+        let v = scalar_value(p, props, text, false, at)?
+        register_anchor(p, props.anchor, v, props.nodes)
+        return Ok(Item(value=v, text=text, is_scalar=true, plain=false, multiline=multi))
+    var text = ""
+    if not (is_end(c) or c == ',' or c == ']' or c == '}' or (c == ':' and (is_ws_end(at_char(p, 1)) or is_flow_ind(at_char(p, 1))))):
+        if not plain_start_ok(p, true):
+            return Err(fail(p, "ký tự không mong đợi trong tập hợp flow"))
+        let first = plain_line(p, true)
+        text = continue_plain(p, first, parent, true)?
+    let v = scalar_value(p, props, text, true, at)?
+    register_anchor(p, props.anchor, v, props.nodes)
+    return Ok(Item(value=v, text=text, is_scalar=true, plain=true, multiline=false))
+
+## @internal
+fn match_is_scalar(v: Value) -> bool:
+    match v:
+        Value.List(_) => return false
+        Value.Map(_) => return false
+        _ => return true
+
+## @internal
+fn parse_flow(p: inout Parser, parent: int, depth: int) -> Result[Value, Error]:
+    if depth > 128:
+        return Err(fail(p, "lồng nhau quá sâu (tối đa 128 tầng)"))
+    let open_pos = p.pos
+    let open = p.cs[p.pos]
+    p.pos = p.pos + 1
+    let close = ']' if open == '[' else '}'
+    var items: list[Value] = []
+    var map: dict[str, Value] = {}
+    count_node(p)
+    while true:
+        flow_ws(p, parent)?
+        if eof(p):
+            return Err(fail_at(p, open_pos, "tập hợp flow chưa đóng"))
+        let c = p.cs[p.pos]
+        if c == close:
+            p.pos = p.pos + 1
+            if open == '[':
+                return Ok(Value.List(items))
+            return Ok(Value.Map(map))
+        if c == ',' or c == ']' or c == '}':
+            return Err(fail(p, "ký tự không mong đợi trong tập hợp flow"))
+        let entry_pos = p.pos
+        var explicit = false
+        if c == '?' and is_ws_end(at_char(p, 1)):
+            explicit = true
+            p.pos = p.pos + 1
+            flow_ws(p, parent)?
+        let it = flow_item(p, parent, depth)?
+        var paired = false
+        if open == '[' and not explicit:
+            skip_inline(p)
+            paired = at_char(p, 0) == ':'
+            if not paired:
+                flow_ws(p, parent)?
+        else:
+            flow_ws(p, parent)?
+            paired = at_char(p, 0) == ':'
+        if open == '[' and not paired and not explicit:
+            items.push(it.value)
+        else:
+            if not it.is_scalar:
+                return Err(fail_at(p, entry_pos, "khóa là tập hợp không được hỗ trợ"))
+            var value = Value.Null
+            if paired:
+                p.pos = p.pos + 1
+                flow_ws(p, parent)?
+                let n = at_char(p, 0)
+                if not (n == ',' or n == close or eof(p)):
+                    let vi = flow_item(p, parent, depth)?
+                    value = vi.value
+                    flow_ws(p, parent)?
+                else:
+                    count_node(p)
+            else:
+                count_node(p)
+            if open == '[':
+                var one: dict[str, Value] = {}
+                one[it.text] = value
+                count_node(p)
+                items.push(Value.Map(one))
+            else:
+                if map.contains(it.text):
+                    return Err(fail_at(p, entry_pos, f"khóa trùng: {it.text}"))
+                map[it.text] = value
+        let d = at_char(p, 0)
+        if d == ',':
+            p.pos = p.pos + 1
+        elif d != close:
+            return Err(fail(p, "mong đợi `,` hoặc dấu đóng của tập hợp flow"))
+    return Ok(Value.Null)
+
+## @internal
+fn seq_entry_here(p: Parser) -> bool:
+    return at_char(p, 0) == '-' and is_ws_end(at_char(p, 1))
+
+## @internal
+fn key_here(p: Parser) -> bool:
+    return at_char(p, 0) == ':' and is_ws_end(at_char(p, 1))
+
+## @internal
+fn parse_block_seq(p: inout Parser, col: int, depth: int) -> Result[Value, Error]:
+    var items: list[Value] = []
+    count_node(p)
+    while true:
+        p.pos = p.pos + 1
+        let item = parse_block(p, col, true, false, depth + 1)?
+        items.push(item)
+        let nc = next_after_node(p)?
+        if nc == col and seq_entry_here(p):
+            if p.tab_indent:
+                return Err(fail(p, "không được dùng tab để thụt lề"))
+            continue
+        if nc == -1 or nc <= col:
+            break
+        return Err(fail(p, "thụt lề sai trong danh sách"))
+    return Ok(Value.List(items))
+
+## @internal
+fn parse_key(p: inout Parser) -> Result[str, Error]:
+    var props = Props(anchor="", tag="", nl=false, start=p.pos, nodes=p.nodes, has_outer=false, oanchor="", otag="")
+    while at_char(p, 0) == '&' or at_char(p, 0) == '!':
+        read_prop(p, props)?
+        skip_inline(p)
+    let c = at_char(p, 0)
+    let at = p.pos
+    var text = ""
+    var v = Value.Null
+    if c == '*':
+        if props.anchor != "" or props.tag != "":
+            return Err(fail(p, "alias không được có thuộc tính"))
+        p.pos = p.pos + 1
+        let name = read_name(p)
+        v = alias_value(p, name, at)?
+        match key_text_of(v):
+            Some(t) => text = t
+            None => return Err(fail_at(p, at, "khóa là tập hợp không được hỗ trợ"))
+    elif key_here(p):
+        text = ""
+        v = scalar_value(p, props, "", true, at)?
+    elif c == '"' or c == '\'':
+        let (t, multi) = quoted(p, c, -1)?
+        if multi:
+            return Err(fail_at(p, at, "khóa nhiều dòng không hợp lệ"))
+        text = t
+        v = scalar_value(p, props, text, false, at)?
+    else:
+        if not plain_start_ok(p, false):
+            return Err(fail(p, "mong đợi khóa ánh xạ"))
+        text = plain_line(p, false)
+        v = scalar_value(p, props, text, true, at)?
+    register_anchor(p, props.anchor, v, props.nodes)
+    skip_inline(p)
+    if not key_here(p):
+        return Err(fail(p, "mong đợi `:` sau khóa"))
+    return Ok(text)
+
+## @internal
+fn parse_block_map(p: inout Parser, col: int, first: Option[str], depth: int) -> Result[Value, Error]:
+    var map: dict[str, Value] = {}
+    count_node(p)
+    var key = ""
+    var key_pos = p.pos
+    var pending = false
+    match first:
+        Some(k) =>
+            key = k
+            pending = true
+        None => pending = false
+    while true:
+        var has_colon = true
+        var positioned = false
+        var explicit_entry = false
+        var nc = col
+        if not pending:
+            key_pos = p.pos
+            if at_char(p, 0) == '?' and is_ws_end(at_char(p, 1)):
+                p.pos = p.pos + 1
+                explicit_entry = true
+                let kv = parse_block(p, col, true, true, depth + 1)?
+                match key_text_of(kv):
+                    Some(t) => key = t
+                    None => return Err(fail_at(p, key_pos, "khóa là tập hợp không được hỗ trợ"))
+                nc = next_after_node(p)?
+                positioned = true
+                has_colon = nc == col and key_here(p)
+            elif key_here(p):
+                key = ""
+            else:
+                key = parse_key(p)?
+        pending = false
+        var value = Value.Null
+        if has_colon:
+            p.pos = p.pos + 1
+            value = parse_block(p, col, explicit_entry, true, depth + 1)?
+        else:
+            count_node(p)
+        if map.contains(key):
+            return Err(fail_at(p, key_pos, f"khóa trùng: {key}"))
+        map[key] = value
+        if not positioned or has_colon:
+            nc = next_after_node(p)?
+        if nc == col:
+            if p.tab_indent:
+                return Err(fail(p, "không được dùng tab để thụt lề"))
+            continue
+        if nc == -1 or nc < col:
+            break
+        return Err(fail(p, "thụt lề sai trong ánh xạ"))
+    return Ok(Value.Map(map))
+
+## @internal
+fn skip_inline_tab(p: inout Parser) -> bool:
+    var tab = false
+    while p.pos < p.cs.len() and is_blank(p.cs[p.pos]):
+        if p.cs[p.pos] == '\t':
+            tab = true
+        p.pos = p.pos + 1
+    return tab
+
+## @internal
+fn parse_block(p: inout Parser, parent: int, inline_ok: bool, seq_same_ok: bool, depth: int) -> Result[Value, Error]:
+    if depth > 128:
+        return Err(fail(p, "lồng nhau quá sâu (tối đa 128 tầng)"))
+    var props = Props(anchor="", tag="", nl=false, start=p.pos, nodes=p.nodes, has_outer=false, oanchor="", otag="")
+    var nl = false
+    var tab_sep = false
+    var any_prop = false
+    var empty = false
+    var tok_pos = -1
+    while true:
+        if skip_inline_tab(p):
+            tab_sep = true
+        let c0 = at_char(p, 0)
+        if is_end(c0) or (c0 == '#' and (p.pos == 0 or is_ws_end(at_char(p, -1)))):
+            let col = skip_to_token(p)?
+            if col == -1 or col < parent or (col == parent and not (seq_same_ok and seq_entry_here(p))):
+                empty = true
+                break
+            nl = true
+            tab_sep = false
+            if any_prop:
+                props.nl = true
+        if tok_pos < 0:
+            tok_pos = p.pos
+        if at_char(p, 0) == '&' or at_char(p, 0) == '!':
+            read_prop(p, props)?
+            any_prop = true
+            continue
+        break
+    if empty:
+        let v = scalar_value(p, props, "", true, p.pos)?
+        register_anchor(p, props.anchor, v, props.nodes)
+        return Ok(v)
+    let col = col_of(p, p.pos)
+    let first_col = col_of(p, tok_pos)
+    let c = at_char(p, 0)
+    let at = p.pos
+    let block_here = (c == '-' and is_ws_end(at_char(p, 1))) or (c == '?' and is_ws_end(at_char(p, 1))) or key_here(p)
+    if block_here:
+        if not (nl or inline_ok):
+            return Err(fail(p, "tập hợp khối không được bắt đầu sau `:` trên cùng dòng"))
+        if not nl and tab_sep:
+            return Err(fail(p, "không được dùng tab trước tập hợp khối"))
+        if nl and p.tab_indent:
+            return Err(fail(p, "không được dùng tab để thụt lề"))
+        if any_prop and not props.nl and not key_here(p):
+            return Err(fail(p, "thuộc tính phải đứng trước tập hợp khối ở dòng riêng"))
+    var value = Value.Null
+    if c == '-' and is_ws_end(at_char(p, 1)):
+        value = parse_block_seq(p, col, depth)?
+    elif (c == '?' and is_ws_end(at_char(p, 1))) or key_here(p):
+        var mcol = col
+        if any_prop and not props.nl and key_here(p):
+            mcol = first_col
+        value = parse_block_map(p, mcol, None, depth)?
+    elif c == '|' or c == '>':
+        let text = block_scalar(p, parent)?
+        value = scalar_value(p, props, text, false, at)?
+    elif c == '[' or c == '{':
+        value = parse_flow(p, parent, depth + 1)?
+        let save = p.pos
+        skip_inline(p)
+        if key_here(p):
+            return Err(fail_at(p, at, "khóa là tập hợp không được hỗ trợ"))
+        p.pos = save
+    else:
+        var text = ""
+        var plain = false
+        var multi = false
+        var is_alias = false
+        if c == '*':
+            p.pos = p.pos + 1
+            let name = read_name(p)
+            value = alias_value(p, name, at)?
+            is_alias = true
+            match key_text_of(value):
+                Some(t) => text = t
+                None => text = ""
+        elif c == '"' or c == '\'':
+            let (t, m) = quoted(p, c, parent)?
+            text = t
+            multi = m
+        else:
+            if not plain_start_ok(p, false):
+                return Err(fail(p, "ký tự không mong đợi, cần một giá trị"))
+            text = plain_line(p, false)
+            plain = true
+        let save = p.pos
+        skip_inline(p)
+        if key_here(p):
+            if multi:
+                return Err(fail_at(p, at, "khóa nhiều dòng không hợp lệ"))
+            if not (nl or inline_ok):
+                return Err(fail(p, "ánh xạ khối không được bắt đầu sau `:` trên cùng dòng"))
+            if nl and p.tab_indent:
+                return Err(fail(p, "không được dùng tab để thụt lề"))
+            var map_anchor = ""
+            var kprops = props
+            var map_col = col
+            if props.has_outer:
+                map_anchor = props.oanchor
+                map_col = first_col
+            elif any_prop and props.nl:
+                map_anchor = props.anchor
+                kprops = Props(anchor="", tag="", nl=false, start=p.pos, nodes=props.nodes, has_outer=false, oanchor="", otag="")
+            elif any_prop:
+                map_col = first_col
+            if is_alias and (kprops.anchor != "" or kprops.tag != ""):
+                return Err(fail_at(p, at, "alias không được có thuộc tính"))
+            if not is_alias:
+                let kv = scalar_value(p, kprops, text, plain, at)?
+                register_anchor(p, kprops.anchor, kv, props.nodes)
+            let m = parse_block_map(p, map_col, Some(text), depth)?
+            register_anchor(p, map_anchor, m, props.nodes)
+            return Ok(m)
+        p.pos = save
+        if is_alias:
+            if any_prop:
+                return Err(fail_at(p, at, "alias không được có thuộc tính"))
+            return Ok(value)
+        if plain:
+            text = continue_plain(p, text, parent, false)?
+        value = scalar_value(p, props, text, plain, at)?
+    if props.has_outer:
+        return Err(fail_at(p, at, "nút có hai bộ thuộc tính"))
+    register_anchor(p, props.anchor, value, props.nodes)
+    return Ok(value)
+
+## @internal
+fn printable(n: int) -> bool:
+    if n == 9 or n == 10 or (n >= 32 and n <= 126) or n == 0x85:
+        return true
+    if n >= 0xA0 and n <= 0xD7FF:
+        return true
+    if n >= 0xE000 and n <= 0xFFFD:
+        return true
+    return n >= 0x10000 and n <= 0x10FFFF
+
+## @internal
+fn new_parser(s: str) -> Result[Parser, Error]:
+    let raw = s.chars()
+    var cs: list[char] = []
+    var i = 0
+    if raw.len() > 0 and raw[0].to_int() == 0xFEFF:
+        i = 1
+    var bad = -1
+    while i < raw.len():
+        let c = raw[i]
+        if c == '\r':
+            if i + 1 < raw.len() and raw[i + 1] == '\n':
+                i = i + 1
+            cs.push('\n')
+        else:
+            if bad < 0 and not printable(c.to_int()):
+                bad = cs.len()
+            cs.push(c)
+        i = i + 1
+    var anchors: dict[str, Value] = {}
+    var sizes: dict[str, int] = {}
+    var handles: dict[str, str] = {}
+    let p = Parser(cs=cs, pos=0, anchors=anchors, sizes=sizes, nodes=0, expanded=0, cache_pos=0, cache_ls=0, tok_pos=-1, tok_col=-1, tab_indent=false, handles=handles, tag2=false)
+    if bad >= 0:
+        return Err(fail_at(p, bad, "ký tự không được phép trong YAML"))
+    return Ok(p)
+
+## @internal
+fn valid_version(v: str) -> bool:
+    let parts = v.split(".")
+    if parts.len() != 2 or parts[0] != "1" or parts[1].len() == 0:
+        return false
+    for c in parts[1].chars():
+        if not is_digit(c):
+            return false
+    return true
+
+## @internal
+fn parse_stream(s: str, all: bool) -> Result[list[Value], Error]:
+    var p = new_parser(s)?
+    var docs: list[Value] = []
+    while true:
+        let col = skip_to_token(p)?
+        if eof(p):
+            break
+        var explicit = false
+        var had_directive = false
+        var yaml_seen = false
+        var handles: dict[str, str] = {}
+        p.handles = handles
+        p.tag2 = false
+        while at_char(p, 0) == '%' and col_of(p, p.pos) == 0:
+            let start = p.pos
+            var stop = p.pos
+            while stop < p.cs.len() and p.cs[stop] != '\n':
+                stop = stop + 1
+            var cut = stop
+            var q = start + 1
+            while q < stop:
+                if p.cs[q] == '#' and is_blank(p.cs[q - 1]):
+                    cut = q
+                    break
+                q = q + 1
+            let line = piece(p, start, cut)
+            var fields: list[str] = []
+            for f in line.replace("\t", " ").split(" "):
+                if f != "":
+                    fields.push(f)
+            if fields[0] == "%YAML":
+                if yaml_seen:
+                    return Err(fail_at(p, start, "chỉ thị %YAML bị lặp"))
+                yaml_seen = true
+                if fields.len() != 2 or not valid_version(fields[1]):
+                    return Err(fail_at(p, start, "chỉ thị %YAML không hợp lệ"))
+            elif fields[0] == "%TAG":
+                if fields.len() != 3 or not fields[1].starts_with("!") or not fields[1].ends_with("!"):
+                    return Err(fail_at(p, start, "chỉ thị %TAG không hợp lệ"))
+                p.handles[fields[1]] = fields[2]
+                if fields[1] == "!!":
+                    p.tag2 = true
+            had_directive = true
+            p.pos = stop
+            skip_to_token(p)?
+        p.handles["!"] = ""
+        p.handles["!!"] = ""
+        if at_char(p, 0) == '-' and doc_marker(p):
+            p.pos = p.pos + 3
+            explicit = true
+        elif had_directive:
+            return Err(fail(p, "mong đợi `---` sau chỉ thị"))
+        elif at_char(p, 0) == '.' and doc_marker(p):
+            p.pos = p.pos + 3
+            finish_line(p)?
+            continue
+        let v = parse_block(p, -1, not explicit, false, 0)?
+        docs.push(v)
+        if not all:
+            return Ok(docs)
+        next_after_node(p)?
+        if eof(p):
+            break
+        if at_char(p, 0) == '.' and doc_marker(p):
+            p.pos = p.pos + 3
+            finish_line(p)?
+            continue
+        if not doc_marker(p):
+            return Err(fail(p, "nội dung thừa sau tài liệu, cần `---` hoặc `...`"))
+    return Ok(docs)
+
+## Phân tích tài liệu đầu tiên của luồng YAML; văn bản rỗng cho `Null`. Chỉ tài liệu đầu được đọc.
+fn parse(s: str) -> Result[Value, Error]:
+    let docs = parse_stream(s, false)?
+    if docs.len() == 0:
+        return Ok(Value.Null)
+    return Ok(docs[0])
+
+## Phân tích mọi tài liệu của luồng YAML (ngăn bởi `---` / `...`); văn bản rỗng cho danh sách rỗng.
+fn parse_all(s: str) -> Result[list[Value], Error]:
+    return parse_stream(s, true)
+
+## @internal
+fn hex_digit(n: int) -> str:
+    return "0123456789abcdef".slice(n, n + 1)
+
+## @internal
+fn plain_safe(s: str) -> bool:
+    let cs = s.chars()
+    if cs.len() == 0:
+        return false
+    let c0 = cs[0]
+    if c0 == '-' or c0 == '?' or c0 == ':' or c0 == ',' or c0 == '[' or c0 == ']' or c0 == '{' or c0 == '}' or c0 == '#' or c0 == '&' or c0 == '*' or c0 == '!' or c0 == '|' or c0 == '>' or c0 == '\'' or c0 == '"' or c0 == '%' or c0 == '@' or c0 == '`' or c0 == ' ':
+        return false
+    var i = 0
+    while i < cs.len():
+        let c = cs[i]
+        let n = c.to_int()
+        if n < 32 or n == 127 or n == 0x85 or n == 0x2028 or n == 0x2029 or n == 0xFEFF or (n >= 0x80 and n < 0xA0):
+            return false
+        if c == ':' and (i + 1 == cs.len() or cs[i + 1] == ' '):
+            return false
+        if c == '#' and i > 0 and cs[i - 1] == ' ':
+            return false
+        i = i + 1
+    if cs[cs.len() - 1] == ' ':
+        return false
+    if is_digit(c0) or ((c0 == '+' or c0 == '-' or c0 == '.') and cs.len() > 1 and (is_digit(cs[1]) or cs[1] == '.')):
+        return false
+    if s == "y" or s == "Y" or s == "n" or s == "N" or s == "<<" or s == "=":
+        return false
+    let low = s.to_lower()
+    return not (low == "yes" or low == "no" or low == "on" or low == "off")
+
+## @internal
+fn write_quoted(s: str, out: inout str):
+    out += "\""
+    for c in s.chars():
+        let n = c.to_int()
+        if c == '"':
+            out += "\\\""
+        elif c == '\\':
+            out += "\\\\"
+        elif c == '\n':
+            out += "\\n"
+        elif c == '\r':
+            out += "\\r"
+        elif c == '\t':
+            out += "\\t"
+        elif n < 32 or n == 127 or (n >= 0x80 and n < 0xA0):
+            out += "\\x" + hex_digit(n / 16) + hex_digit(n % 16)
+        elif n == 0x2028:
+            out += "\\L"
+        elif n == 0x2029:
+            out += "\\P"
+        elif n == 0xFEFF:
+            out += "\\uFEFF"
+        else:
+            out += f"{c}"
+    out += "\""
+
+## @internal
+fn write_str_scalar(s: str, out: inout str):
+    if plain_safe(s):
+        match resolve_plain(s):
+            Value.Str(_) =>
+                out += s
+                return
+            _ => pass
+    write_quoted(s, out)
+
+## @internal
+fn write_float(x: float, out: inout str):
+    if x != x:
+        out += ".nan"
+        return
+    if x - x != 0.0:
+        out += ".inf" if x > 0.0 else "-.inf"
+        return
+    let t = f"{x}"
+    match t.find("e"):
+        Some(e) =>
+            match t.slice(0, e).find("."):
+                Some(_) => out += t
+                None => out += t.slice(0, e) + ".0" + t.slice(e, t.len())
+        None => out += t
+
+## @internal
+fn write_scalar(v: Value, out: inout str):
+    match v:
+        Value.Null => out += "null"
+        Value.Bool(b) => out += f"{b}"
+        Value.Int(n) => out += f"{n}"
+        Value.Float(x) => write_float(x, out)
+        Value.Str(s) => write_str_scalar(s, out)
+        _ => pass
+
+## @internal
+fn is_block(v: Value) -> bool:
+    match v:
+        Value.List(xs) => return xs.len() > 0
+        Value.Map(d) => return d.len() > 0
+        _ => return false
+
+## @internal
+fn spaces(n: int) -> str:
+    var out = ""
+    var i = 0
+    while i < n:
+        out += " "
+        i = i + 1
+    return out
+
+## @internal
+fn write_node(v: Value, indent: int, inline_first: bool, out: inout str):
+    match v:
+        Value.List(xs) =>
+            var first = true
+            for x in xs:
+                if not (first and inline_first):
+                    out += spaces(indent)
+                first = false
+                out += "-"
+                if is_block(x):
+                    out += " "
+                    write_node(x, indent + 2, true, out)
+                else:
+                    out += " "
+                    write_inline(x, out)
+                    out += "\n"
+        Value.Map(d) =>
+            var first = true
+            for k in d:
+                if not (first and inline_first):
+                    out += spaces(indent)
+                first = false
+                write_key(k, out)
+                out += ":"
+                let x = d[k]
+                if is_block(x):
+                    out += "\n"
+                    write_node(x, indent + 2, false, out)
+                else:
+                    out += " "
+                    write_inline(x, out)
+                    out += "\n"
+        _ =>
+            write_scalar(v, out)
+            out += "\n"
+
+## @internal
+fn write_inline(v: Value, out: inout str):
+    match v:
+        Value.List(_) => out += "[]"
+        Value.Map(_) => out += "{}"
+        _ => write_scalar(v, out)
+
+## @internal
+fn write_key(k: str, out: inout str):
+    write_str_scalar(k, out)
+
+## YAML dạng khối, một tài liệu, kết thúc bằng xuống dòng; `parse(to_str(v))` cho lại đúng `v` (số thực ngoài khoảng nguyên là ngoại lệ không có). Chuỗi nào dễ bị đọc nhầm thành số, bool, null hay chứa ký tự đặc biệt thì được đặt trong nháy kép.
+fn to_str(v: Value) -> str:
+    var out = ""
+    if is_block(v):
+        write_node(v, 0, false, out)
+    else:
+        write_inline(v, out)
+        out += "\n"
+    return out

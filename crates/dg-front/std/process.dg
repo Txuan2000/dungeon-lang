@@ -2,6 +2,10 @@
 ## stdin của tiến trình con rỗng, trừ khi dùng `run_with`. Windows: không chạy `.bat` / `.cmd` (sẽ qua `cmd.exe`, shell phân tích tham số) → `Other`.
 ## Đầu ra không phải UTF-8 hợp lệ: mỗi đoạn sai thay bằng U+FFFD.
 
+import std.bin
+import std.task
+import std.time
+
 ## Kết quả một lần chạy: mã thoát (`code`, bị tín hiệu giết trên POSIX → 128 + số tín hiệu), stdout và stderr đã thu. Mã khác 0 vẫn là `Ok`: người gọi tự kiểm `code`.
 struct Output:
     code: int
@@ -16,7 +20,7 @@ enum Error:
     Other(str)
 
 @extern("dg_proc_run")
-fn run_raw(cmd: str, args: str, timeout_ms: int, cwd: str, env: str, input: str, code: inout int, out: inout str, err: inout str, msg: inout str) -> int   # 0 ok, 1 not found, 2 denied, 3 timeout, 4 other
+fn run_raw(cmd: str, args: str, timeout_ms: int, cwd: str, env: str, input: str, code: inout int, out: inout str, err: inout str, msg: inout str) -> int  # 0 ok, 1 not found, 2 denied, 3 timeout, 4 other
 
 ## Tùy chọn của `run_with`: thư mục làm việc (`""` = của chương trình này), biến môi trường thêm hoặc ghi đè, nội dung đưa vào stdin,
 ## và thời hạn mili giây (`< 0` = không hạn).
@@ -32,17 +36,8 @@ fn options() -> Options:
 
 ## Như `run`, theo `o`. Quá hạn thì giết tiến trình con cùng các tiến trình nó sinh ra (đích JS chỉ giết tiến trình con).
 fn run_with(cmd: str, args: list[str], o: Options) -> Result[Output, Error]:
-    var packed = ""
-    for a in args:
-        if a.contains("\0"):
-            return Err(Other(f"{cmd}: tham số chứa ký tự NUL"))
-        packed = packed + a + "\0"
-    var vars = ""
-    for name in o.env:
-        let value = o.env[name]
-        if name == "" or name.contains("=") or name.contains("\0") or value.contains("\0"):
-            return Err(Other(f"{cmd}: biến môi trường không hợp lệ"))
-        vars = vars + name + "=" + value + "\0"
+    let packed = pack_args(cmd, args)?
+    let vars = pack_env(cmd, o.env)?
     var code = 0
     var out = ""
     var err = ""
@@ -50,13 +45,7 @@ fn run_with(cmd: str, args: list[str], o: Options) -> Result[Output, Error]:
     let r = run_raw(cmd, packed, o.timeout_ms, o.cwd, vars, o.input, code, out, err, msg)
     if r == 0:
         return Ok(Output(code=code, stdout=out, stderr=err))
-    elif r == 1:
-        return Err(NotFound(msg))
-    elif r == 2:
-        return Err(PermissionDenied(msg))
-    elif r == 3:
-        return Err(TimedOut)
-    return Err(Other(msg))
+    return Err(failure(r, msg))
 
 ## Chạy `cmd args...` đến khi xong. Hai ống được đọc song song nên đầu ra lớn không gây treo.
 fn run(cmd: str, args: list[str]) -> Result[Output, Error]:
@@ -70,3 +59,252 @@ fn run_timeout(cmd: str, args: list[str], timeout_ms: int) -> Result[Output, Err
     else:
         o.timeout_ms = 0
     return run_with(cmd, args, o)
+
+## Nối một luồng (stdin, stdout, stderr) của tiến trình con vào đâu; xem `Launch`.
+enum Wiring:
+    ## Bỏ đi (stdin: hết ngay).
+    Nothing
+    ## Chương trình này đọc hoặc ghi qua `Child`.
+    Piped
+    ## Dùng chung với chương trình này, ví dụ để mở trình soạn thảo trong cùng cửa sổ.
+    Inherit
+    ## Ghi nối vào cuối file này (stdin thì coi như `Nothing`).
+    ToFile(str)
+
+## Cách chạy một tiến trình con bằng `start`.
+struct Launch:
+    ## Thư mục làm việc; `""` = của chương trình này.
+    cwd: str
+    ## Biến môi trường thêm hoặc ghi đè.
+    env: dict[str, str]
+    stdin: Wiring
+    stdout: Wiring
+    stderr: Wiring
+    ## `true`: vẫn chạy tiếp khi `close()` hoặc khi chương trình này kết thúc, và `kill()` chỉ giết đúng tiến trình đó trên Windows.
+    outlive: bool
+
+## Mặc định: cả ba luồng nối ống, chết cùng chương trình này.
+fn launch() -> Launch:
+    return Launch(cwd="", env={}, stdin=Piped, stdout=Piped, stderr=Piped, outlive=false)
+
+## Tiến trình con đang chạy song song; tạo bằng `start`. Sao chép giá trị này là thêm một tay cầm tới cùng tiến trình.
+struct Child:
+    ## Đầu ra chuẩn.
+    out: Reader
+    ## Đầu ra lỗi.
+    err: Reader
+    ## @internal
+    id: int
+
+## Một đầu ra của tiến trình con. Mỗi đầu ra chỉ nên có một task đọc.
+struct Reader:
+    ## @internal
+    id: int
+    ## @internal
+    which: int
+
+@extern("dg_child_start")
+fn start_raw(cmd: str, args: str, cwd: str, env: str, modes: int, out_file: str, err_file: str, id: inout int, msg: inout str) -> int
+
+@extern("dg_child_key")
+fn key_raw(id: int) -> int
+
+@extern("dg_child_pid")
+fn pid_raw(id: int) -> int
+
+@extern("dg_child_read")
+fn read_raw(id: int, which: int, max: int, out: inout list[u8]) -> int  # 0 ok, 1 end, 10 not ready
+
+@extern("dg_child_line")
+fn line_raw(id: int, which: int, out: inout str) -> int  # 0 ok, 1 end, 10 not ready
+
+@extern("dg_child_write")
+fn write_raw(id: int, data: inout list[u8], off: int, n: inout int) -> int  # 0 ok, 1 closed, 10 not ready
+
+@extern("dg_child_end_input")
+fn end_input_raw(id: int)
+
+@extern("dg_child_status")
+fn status_raw(id: int, code: inout int) -> int  # 0 exited, 2 closed, 10 running
+
+@extern("dg_child_kill")
+fn kill_raw(id: int)
+
+@extern("dg_child_close")
+fn close_raw(id: int)
+
+@extern("dg_task_park")
+fn park_raw(key: int, at: int) -> task.Task[int]
+
+## @internal
+const NEVER: int = 9223372036854775807
+
+## @internal
+fn deadline(ms: int) -> int:
+    let now = time.now_ms()
+    return now if ms <= 0 else NEVER if ms > NEVER - now else now + ms
+
+## @internal
+fn mode_of(w: Wiring) -> (int, str):
+    match w:
+        Nothing => return (0, "")
+        Piped => return (1, "")
+        Inherit => return (2, "")
+        ToFile(path) => return (3, path)
+
+## @internal
+fn pack_args(cmd: str, args: list[str]) -> Result[str, Error]:
+    var packed = ""
+    for a in args:
+        if a.contains("\0"):
+            return Err(Other(f"{cmd}: tham số chứa ký tự NUL"))
+        packed = packed + a + "\0"
+    return Ok(packed)
+
+## @internal
+fn pack_env(cmd: str, env: dict[str, str]) -> Result[str, Error]:
+    var vars = ""
+    for name in env:
+        let value = env[name]
+        if name == "" or name.contains("=") or name.contains("\0") or value.contains("\0"):
+            return Err(Other(f"{cmd}: biến môi trường không hợp lệ"))
+        vars = vars + name + "=" + value + "\0"
+    return Ok(vars)
+
+## @internal
+fn failure(code: int, msg: str) -> Error:
+    if code == 1:
+        return NotFound(msg)
+    elif code == 2:
+        return PermissionDenied(msg)
+    elif code == 3:
+        return TimedOut
+    return Other(msg)
+
+## Khởi động `cmd args...` rồi trả về ngay; chỉ gọi được trong chương trình `async`. Đọc và ghi từng phần trong lúc nó chạy, xong thì `close()`.
+##
+##     let c = process.start("git", ["log", "--oneline"], process.launch())?
+##     while true:
+##         match await c.out.read_line():
+##             None => break
+##             Some(line) => print(line)
+##     let code = await c.wait()
+##     c.close()
+fn start(cmd: str, args: list[str], l: Launch) -> Result[Child, Error]:
+    let packed = pack_args(cmd, args)?
+    let vars = pack_env(cmd, l.env)?
+    let (stdin, _) = mode_of(l.stdin)
+    let (stdout, out_file) = mode_of(l.stdout)
+    let (stderr, err_file) = mode_of(l.stderr)
+    let modes = stdin + stdout * 4 + stderr * 16 + (64 if l.outlive else 0)
+    var id = -1
+    var msg = ""
+    let r = start_raw(cmd, packed, l.cwd, vars, modes, out_file, err_file, id, msg)
+    if r != 0:
+        return Err(failure(r, msg))
+    return Ok(Child(out=Reader(id=id, which=1), err=Reader(id=id, which=2), id=id))
+
+impl Child:
+    ## Số hiệu tiến trình của hệ điều hành; 0 sau `close()`.
+    fn pid(self) -> int:
+        return pid_raw(self.id)
+
+    ## Gửi `text` vào stdin. `false` khi tiến trình con đã đóng stdin hoặc đã kết thúc.
+    fn write(self, text: str) -> task.Task[bool]:
+        return feed(self.id, bin.from_text(text))
+
+    ## Như `write`, với byte bất kỳ.
+    fn write_bytes(self, data: list[u8]) -> task.Task[bool]:
+        return feed(self.id, data)
+
+    ## Đóng stdin sau khi gửi hết phần đã ghi: tiến trình con đọc thấy hết đầu vào.
+    fn end_input(self):
+        end_input_raw(self.id)
+
+    ## Đợi tiến trình con kết thúc rồi trả mã thoát (bị tín hiệu giết trên POSIX → 128 + số tín hiệu; -1 nếu đã `close()`). Đầu ra còn lại vẫn đọc được sau đó.
+    fn wait(self) -> task.Task[int]:
+        return wait_until(self.id, NEVER)
+
+    ## Như `wait`, nhưng quá `ms` mili giây mà chưa xong thì trả `None`; tiến trình con vẫn chạy tiếp.
+    fn wait_timeout(self, ms: int) -> task.Task[Option[int]]:
+        return wait_at_most(self.id, deadline(ms))
+
+    ## Giết tiến trình con cùng các tiến trình nó sinh ra. Mọi `wait` và lần đọc đang đợi được đánh thức.
+    fn kill(self):
+        kill_raw(self.id)
+
+    ## Giết nếu còn chạy (trừ `outlive`) rồi trả lại tài nguyên. Quên gọi thì tiến trình con sống đến khi chương trình này kết thúc.
+    fn close(self):
+        close_raw(self.id)
+
+## @internal
+const RUNNING: int = -2
+
+## @internal
+async fn wait_until(id: int, at: int) -> int:
+    while true:
+        var code = -1
+        let r = status_raw(id, code)
+        if r != 10:
+            return code
+        if await park_raw(key_raw(id), at) != 0:
+            return RUNNING
+    return RUNNING
+
+## @internal
+async fn wait_at_most(id: int, at: int) -> Option[int]:
+    let code = await wait_until(id, at)
+    return None if code == RUNNING else Some(code)
+
+## @internal
+async fn feed(id: int, bytes: list[u8]) -> bool:
+    var data = bytes
+    var off = 0
+    while off < data.len():
+        var n = 0
+        let r = write_raw(id, data, off, n)
+        if r == 0:
+            off += n
+        elif r == 10:
+            let woken = await park_raw(key_raw(id), NEVER)
+        else:
+            return false
+    return true
+
+## @internal
+async fn next_part(r: Reader, max: int) -> list[u8]:
+    while true:
+        var part: list[u8] = []
+        let state = read_raw(r.id, r.which, max, part)
+        if state != 10:
+            return part
+        let woken = await park_raw(key_raw(r.id), NEVER)
+    return []
+
+## @internal
+async fn any_line(r: Reader) -> Option[str]:
+    return (await next_line(r, NEVER)).unwrap_or(None)
+
+## @internal
+async fn next_line(r: Reader, at: int) -> Result[Option[str], Error]:
+    while true:
+        var line = ""
+        let state = line_raw(r.id, r.which, line)
+        if state != 10:
+            return Ok(Some(line) if state == 0 else None)
+        if await park_raw(key_raw(r.id), at) != 0:
+            return Err(TimedOut)
+    return Err(TimedOut)
+
+impl Reader:
+    ## Đợi có dữ liệu rồi trả tối đa `max` byte; `[]` khi tiến trình con đã đóng đầu ra này (hoặc sau `close()`).
+    fn read(self, max: int) -> task.Task[list[u8]]:
+        return next_part(self, max)
+
+    ## Dòng kế tiếp, không kèm ký tự xuống dòng; `None` khi hết. Byte không phải UTF-8 thành U+FFFD. Dòng dài hơn 16 MiB bị trả thành nhiều đoạn.
+    fn read_line(self) -> task.Task[Option[str]]:
+        return any_line(self)
+
+    ## Như `read_line`, nhưng quá `ms` mili giây thì trả `Err(TimedOut)`; phần dòng đã nhận được giữ lại cho lần đọc sau.
+    fn read_line_timeout(self, ms: int) -> task.Task[Result[Option[str], Error]]:
+        return next_line(self, deadline(ms))

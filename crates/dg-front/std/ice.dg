@@ -1,0 +1,1219 @@
+## STUN (RFC 8489) và tác nhân ICE đầy đủ (RFC 8445, RFC 7675) cho kênh dữ liệu WebRTC, không đụng tới socket: người gọi đưa mọi gói nhận được cùng giờ hiện tại
+## (mili giây) vào `handle`/`poll`, lấy gói cần gửi bằng `take_out` và hẹn giờ tiếp theo bằng `next_timer`.
+## Một socket UDP của người gọi ứng với một chuỗi `socket` tùy ý (ví dụ địa chỉ đã bind); mỗi ứng viên host gắn với một socket, nên nên mở một socket cho mỗi địa chỉ IP.
+
+import std.bin
+import std.crypto
+import std.random
+import std.sdp
+
+## @internal
+fn be16(b: list[u8], at: int) -> int:
+    return (b[at].to_int() << 8) | b[at + 1].to_int()
+
+## @internal
+fn be32(b: list[u8], at: int) -> int:
+    return (b[at].to_int() << 24) | (b[at + 1].to_int() << 16) | (b[at + 2].to_int() << 8) | b[at + 3].to_int()
+
+## @internal
+fn be64(b: list[u8], at: int) -> int:
+    return (be32(b, at) << 32) | be32(b, at + 4)
+
+## @internal
+fn rotl(x: int, n: int) -> int:
+    return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+
+## SHA-1 (FIPS 180-4), chỉ để dùng cho HMAC-SHA1 của STUN; không dùng cho mục đích khác.
+fn sha1(data: list[u8]) -> list[u8]:
+    var msg = data
+    msg.push(128)
+    while msg.len() % 64 != 56:
+        msg.push(0)
+    bin.put_u64_be(msg, data.len() * 8)
+    var h0 = 0x67452301
+    var h1 = 0xEFCDAB89
+    var h2 = 0x98BADCFE
+    var h3 = 0x10325476
+    var h4 = 0xC3D2E1F0
+    var w: list[int] = []
+    for _ in range(80):
+        w.push(0)
+    var at = 0
+    while at < msg.len():
+        for i in range(16):
+            w[i] = be32(msg, at + i * 4)
+        for i in range(16, 80):
+            w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
+        var a = h0
+        var b = h1
+        var c = h2
+        var d = h3
+        var e = h4
+        for i in range(80):
+            var f = 0
+            var k = 0
+            if i < 20:
+                f = (b & c) | ((b ^ 0xFFFFFFFF) & d)
+                k = 0x5A827999
+            elif i < 40:
+                f = b ^ c ^ d
+                k = 0x6ED9EBA1
+            elif i < 60:
+                f = (b & c) | (b & d) | (c & d)
+                k = 0x8F1BBCDC
+            else:
+                f = b ^ c ^ d
+                k = 0xCA62C1D6
+            let t = (rotl(a, 5) + f + e + k + w[i]) & 0xFFFFFFFF
+            e = d
+            d = c
+            c = rotl(b, 30)
+            b = a
+            a = t
+        h0 = (h0 + a) & 0xFFFFFFFF
+        h1 = (h1 + b) & 0xFFFFFFFF
+        h2 = (h2 + c) & 0xFFFFFFFF
+        h3 = (h3 + d) & 0xFFFFFFFF
+        h4 = (h4 + e) & 0xFFFFFFFF
+        at += 64
+    var out: list[u8] = []
+    bin.put_u32_be(out, h0)
+    bin.put_u32_be(out, h1)
+    bin.put_u32_be(out, h2)
+    bin.put_u32_be(out, h3)
+    bin.put_u32_be(out, h4)
+    return out
+
+## HMAC-SHA1 (RFC 2104) của `data` với khóa `key` (20 byte).
+fn hmac_sha1(key: list[u8], data: list[u8]) -> list[u8]:
+    var k = key
+    if k.len() > 64:
+        k = sha1(k)
+    var inner: list[u8] = []
+    var outer: list[u8] = []
+    for i in range(64):
+        var b: u8 = 0
+        if i < k.len():
+            b = k[i]
+        inner.push(b ^ 0x36)
+        outer.push(b ^ 0x5C)
+    inner.extend(data)
+    outer.extend(sha1(inner))
+    return sha1(outer)
+
+## CRC-32 (IEEE 802.3, đa thức 0xEDB88320) của `data`.
+fn crc32(data: list[u8]) -> int:
+    var crc = 0xFFFFFFFF
+    for b in data:
+        crc = crc ^ b.to_int()
+        for _ in range(8):
+            if (crc & 1) == 1:
+                crc = (crc >> 1) ^ 0xEDB88320
+            else:
+                crc = crc >> 1
+    return crc ^ 0xFFFFFFFF
+
+## @internal
+fn parse_v4(s: str) -> Option[list[u8]]:
+    let p = s.split(".")
+    if p.len() != 4:
+        return None
+    var out: list[u8] = []
+    for x in p:
+        if x.len() < 1 or x.len() > 3 or (x.len() > 1 and x.starts_with("0")):
+            return None
+        for ch in x.chars():
+            if not ch.is_digit():
+                return None
+        let v = x.parse_int().unwrap_or(-1)
+        if v < 0 or v > 255:
+            return None
+        out.push(v.to_u8())
+    return Some(out)
+
+## @internal
+fn parse_groups(s: str, tail_v4: bool) -> Option[list[int]]:
+    var out: list[int] = []
+    if s == "":
+        return Some(out)
+    let parts = s.split(":")
+    for i in range(parts.len()):
+        let g = parts[i]
+        if tail_v4 and i == parts.len() - 1 and g.contains("."):
+            match parse_v4(g):
+                None => return None
+                Some(v) =>
+                    out.push((v[0].to_int() << 8) | v[1].to_int())
+                    out.push((v[2].to_int() << 8) | v[3].to_int())
+            continue
+        if g.len() < 1 or g.len() > 4:
+            return None
+        var v = 0
+        for ch in g.chars():
+            let d = sdp.hex_value(ch)
+            if d < 0:
+                return None
+            v = v * 16 + d
+        out.push(v)
+    return Some(out)
+
+## @internal
+fn parse_v6(s: str) -> Option[list[u8]]:
+    if s.len() < 2 or s.len() > 45:
+        return None
+    let halves = s.split("::")
+    if halves.len() > 2:
+        return None
+    var groups: list[int] = []
+    if halves.len() == 1:
+        match parse_groups(halves[0], true):
+            None => return None
+            Some(g) => groups = g
+        if groups.len() != 8:
+            return None
+    else:
+        var head: list[int] = []
+        var tail: list[int] = []
+        match parse_groups(halves[0], false):
+            None => return None
+            Some(g) => head = g
+        match parse_groups(halves[1], true):
+            None => return None
+            Some(g) => tail = g
+        if head.len() + tail.len() > 7:
+            return None
+        groups = head
+        for _ in range(8 - head.len() - tail.len()):
+            groups.push(0)
+        groups.extend(tail)
+    var out: list[u8] = []
+    for g in groups:
+        bin.put_u16_be(out, g)
+    return Some(out)
+
+## Đọc địa chỉ IP dạng chữ (IPv4 `1.2.3.4`, IPv6 mọi dạng rút gọn) thành 4 hoặc 16 byte; `None` khi sai.
+fn parse_ip(s: str) -> Option[list[u8]]:
+    if s.contains(":"):
+        return parse_v6(s)
+    return parse_v4(s)
+
+## Địa chỉ IP dạng chữ chuẩn hóa (IPv6 theo RFC 5952) từ 4 hoặc 16 byte.
+fn format_ip(b: list[u8]) -> str:
+    if b.len() == 4:
+        return f"{b[0]}.{b[1]}.{b[2]}.{b[3]}"
+    var mapped = b[10] == 255 and b[11] == 255
+    for i in range(10):
+        if b[i] != 0:
+            mapped = false
+    if mapped:
+        return f"::ffff:{b[12]}.{b[13]}.{b[14]}.{b[15]}"
+    var g: list[int] = []
+    for i in range(8):
+        g.push(be16(b, i * 2))
+    var best = -1
+    var best_len = 0
+    var i = 0
+    while i < 8:
+        if g[i] == 0:
+            var j = i
+            while j < 8 and g[j] == 0:
+                j += 1
+            if j - i > best_len and j - i >= 2:
+                best = i
+                best_len = j - i
+            i = j
+        else:
+            i += 1
+    var out = ""
+    i = 0
+    while i < 8:
+        if i == best:
+            out += "::"
+            i += best_len
+            continue
+        if out != "" and not out.ends_with(":"):
+            out += ":"
+        out += f"{g[i]:x}"
+        i += 1
+    return out
+
+## Địa chỉ `ip:port` (IPv6 dạng `[ip]:port`).
+fn addr_text(ip: list[u8], port: int) -> str:
+    if ip.len() == 4:
+        return f"{format_ip(ip)}:{port}"
+    return f"[{format_ip(ip)}]:{port}"
+
+## Tách `ip:port` / `[ip]:port` thành byte IP và cổng; `None` khi sai.
+fn split_addr(s: str) -> Option[(list[u8], int)]:
+    var host = ""
+    var port_text = ""
+    if s.starts_with("["):
+        match s.find("]:"):
+            None => return None
+            Some(i) =>
+                host = s.slice(1, i)
+                port_text = s.slice(i + 2, s.len())
+    else:
+        match s.find(":"):
+            None => return None
+            Some(i) =>
+                host = s.slice(0, i)
+                port_text = s.slice(i + 1, s.len())
+    if port_text.len() < 1 or port_text.len() > 5:
+        return None
+    for ch in port_text.chars():
+        if not ch.is_digit():
+            return None
+    let port = port_text.parse_int().unwrap_or(-1)
+    if port < 0 or port > 65535:
+        return None
+    match parse_ip(host):
+        None => return None
+        Some(ip) => return Some((ip, port))
+
+## Dạng chuẩn của địa chỉ `ip:port` để so sánh; `None` khi sai.
+fn normalize_addr(s: str) -> Option[str]:
+    match split_addr(s):
+        None => return None
+        Some((ip, port)) => return Some(addr_text(ip, port))
+
+## Một thông điệp STUN đã đọc. `priority` là -1 khi không có, `error` là 0 khi không có ERROR-CODE, `mapped` rỗng khi không có địa chỉ (dạng `ip:port`),
+## `integrity_at` là -1 khi không có MESSAGE-INTEGRITY.
+struct Stun:
+    kind: int
+    txid: list[u8]
+    username: str
+    priority: int
+    use_candidate: bool
+    controlling: bool
+    controlled: bool
+    tiebreaker: int
+    mapped: str
+    error: int
+    integrity_at: int
+    integrity: list[u8]
+    attrs: list[(int, list[u8])]
+
+## @internal
+fn read_addr(b: list[u8], size: int, txid: list[u8], xor: bool) -> str:
+    if size < 8:
+        return ""
+    let fam = b[1].to_int()
+    var port = be16(b, 2)
+    var mask = [0x21, 0x12, 0xA4, 0x42]
+    mask.extend(txid)
+    var ip: list[u8] = []
+    if fam == 1 and size == 8:
+        for i in range(4):
+            ip.push(b[4 + i])
+    elif fam == 2 and size == 20:
+        for i in range(16):
+            ip.push(b[4 + i])
+    else:
+        return ""
+    if xor:
+        port = port ^ 0x2112
+        for i in range(ip.len()):
+            ip[i] = ip[i] ^ mask[i].to_u8()
+    return addr_text(ip, port)
+
+## Đọc một gói UDP thành thông điệp STUN. Kiểm cookie, độ dài, FINGERPRINT (nếu có) và cú pháp từng thuộc tính; không kiểm MESSAGE-INTEGRITY (xem `check_integrity`).
+fn decode(data: list[u8]) -> Result[Stun, str]:
+    if data.len() < 20 or data.len() > 8192:
+        return Err("gói STUN sai độ dài")
+    if (data[0].to_int() & 0xC0) != 0:
+        return Err("không phải STUN")
+    if be16(data, 2) % 4 != 0 or be16(data, 2) != data.len() - 20:
+        return Err("độ dài STUN không khớp gói")
+    if be32(data, 4) != 0x2112A442:
+        return Err("thiếu magic cookie")
+    var m = Stun(kind=be16(data, 0), txid=data.slice(8, 20), username="", priority=-1, use_candidate=false, controlling=false, controlled=false, tiebreaker=0, mapped="", error=0, integrity_at=-1, integrity=[], attrs=[])
+    var at = 20
+    while at < data.len():
+        if data.len() - at < 4:
+            return Err("thuộc tính STUN cụt")
+        let t = be16(data, at)
+        let l = be16(data, at + 2)
+        let body = at + 4
+        if l > data.len() - body or body + (l + 3) / 4 * 4 > data.len():
+            return Err("thuộc tính STUN vượt quá gói")
+        let value = data.slice(body, body + l)
+        if t == 0x8028:
+            if l != 4:
+                return Err("FINGERPRINT sai độ dài")
+            var head = data.slice(0, at)
+            head[2] = (((at + 8 - 20) >> 8) & 255).to_u8()
+            head[3] = ((at + 8 - 20) & 255).to_u8()
+            if (crc32(head) ^ 0x5354554E) != be32(data, body):
+                return Err("FINGERPRINT STUN sai")
+            break
+        if m.integrity_at >= 0:
+            at = body + (l + 3) / 4 * 4
+            continue
+        if t == 0x0008:
+            if l != 20:
+                return Err("MESSAGE-INTEGRITY sai độ dài")
+            m.integrity_at = at
+            m.integrity = value
+        elif t == 0x0006:
+            match bin.to_text(value, 0, value.len()):
+                Some(s) => m.username = s
+                None => return Err("USERNAME không phải UTF-8")
+        elif t == 0x0024:
+            if l != 4:
+                return Err("PRIORITY sai độ dài")
+            m.priority = be32(value, 0)
+        elif t == 0x0025:
+            m.use_candidate = true
+        elif t == 0x8029 or t == 0x802A:
+            if l != 8:
+                return Err("ICE-CONTROLLED/CONTROLLING sai độ dài")
+            m.tiebreaker = be64(value, 0)
+            if t == 0x8029:
+                m.controlled = true
+            else:
+                m.controlling = true
+        elif t == 0x0020:
+            let a = read_addr(value, l, m.txid, true)
+            if a == "":
+                return Err("XOR-MAPPED-ADDRESS sai")
+            m.mapped = a
+        elif t == 0x0001:
+            if m.mapped == "":
+                m.mapped = read_addr(value, l, m.txid, false)
+        elif t == 0x0009:
+            if l < 4:
+                return Err("ERROR-CODE sai độ dài")
+            m.error = (value[2].to_int() & 7) * 100 + value[3].to_int()
+        m.attrs.push((t, value))
+        at = body + (l + 3) / 4 * 4
+    return Ok(m)
+
+## Kiểm MESSAGE-INTEGRITY của gói `data` (đã `decode` thành `m`) với khóa `key` (mật khẩu ngắn hạn, byte UTF-8), so sánh hằng thời gian.
+fn check_integrity(data: list[u8], m: Stun, key: list[u8]) -> bool:
+    if m.integrity_at < 0:
+        return false
+    var head = data.slice(0, m.integrity_at)
+    head[2] = (((m.integrity_at + 24 - 20) >> 8) & 255).to_u8()
+    head[3] = ((m.integrity_at + 24 - 20) & 255).to_u8()
+    return crypto.constant_time_eq(crypto.hex(hmac_sha1(key, head)), crypto.hex(m.integrity))
+
+## Dựng một thông điệp STUN. `attrs` là cặp (loại, giá trị) theo thứ tự; `integrity` thêm MESSAGE-INTEGRITY ký bằng `key`, `fingerprint` thêm FINGERPRINT cuối cùng.
+fn build(kind: int, txid: list[u8], attrs: list[(int, list[u8])], key: list[u8], integrity: bool, fingerprint: bool) -> list[u8]:
+    var body: list[u8] = []
+    for (t, v) in attrs:
+        bin.put_u16_be(body, t)
+        bin.put_u16_be(body, v.len())
+        body.extend(v)
+        while body.len() % 4 != 0:
+            body.push(0)
+    let extra = (24 if integrity else 0) + (8 if fingerprint else 0)
+    var m: list[u8] = []
+    bin.put_u16_be(m, kind)
+    bin.put_u16_be(m, body.len() + extra)
+    bin.put_u32_be(m, 0x2112A442)
+    m.extend(txid)
+    m.extend(body)
+    if integrity:
+        var head = m
+        head[2] = (((body.len() + 24) >> 8) & 255).to_u8()
+        head[3] = ((body.len() + 24) & 255).to_u8()
+        bin.put_u16_be(m, 0x0008)
+        bin.put_u16_be(m, 20)
+        m.extend(hmac_sha1(key, head))
+    if fingerprint:
+        let crc = crc32(m) ^ 0x5354554E
+        bin.put_u16_be(m, 0x8028)
+        bin.put_u16_be(m, 4)
+        bin.put_u32_be(m, crc)
+    return m
+
+## Giá trị thuộc tính XOR-MAPPED-ADDRESS cho `ip` (4 hoặc 16 byte) và `port`.
+fn xor_mapped(ip: list[u8], port: int, txid: list[u8]) -> list[u8]:
+    var mask = [0x21, 0x12, 0xA4, 0x42]
+    mask.extend(txid)
+    var out: list[u8] = [0, 1 if ip.len() == 4 else 2]
+    bin.put_u16_be(out, port ^ 0x2112)
+    for i in range(ip.len()):
+        out.push(ip[i] ^ mask[i].to_u8())
+    return out
+
+## @internal
+fn u32_attr(v: int) -> list[u8]:
+    var out: list[u8] = []
+    bin.put_u32_be(out, v)
+    return out
+
+## @internal
+fn u64_attr(v: int) -> list[u8]:
+    var out: list[u8] = []
+    bin.put_u64_be(out, v)
+    return out
+
+## @internal
+fn error_attr(code: int, reason: str) -> list[u8]:
+    var out: list[u8] = [0, 0, (code / 100).to_u8(), (code % 100).to_u8()]
+    out.extend(bin.from_text(reason))
+    return out
+
+## @internal
+fn ugt(a: int, b: int) -> bool:
+    let s = 1 << 63
+    return (a ^ s) > (b ^ s)
+
+## Loại gói theo RFC 7983 từ byte đầu tiên.
+enum Class:
+    StunPacket
+    ZrtpPacket
+    DtlsPacket
+    TurnPacket
+    RtpPacket
+    UnknownPacket
+
+## Phân loại một gói UDP nhận trên cổng ICE: STUN, DTLS, v.v. (RFC 7983).
+fn classify(data: list[u8]) -> Class:
+    if data.is_empty():
+        return Class.UnknownPacket
+    let b = data[0].to_int()
+    if b < 4:
+        return Class.StunPacket
+    if b >= 16 and b < 20:
+        return Class.ZrtpPacket
+    if b >= 20 and b < 64:
+        return Class.DtlsPacket
+    if b >= 64 and b < 80:
+        return Class.TurnPacket
+    if b >= 128 and b < 192:
+        return Class.RtpPacket
+    return Class.UnknownPacket
+
+## Cặp tên đăng nhập ICE ngẫu nhiên từ byte ngẫu nhiên mật mã (cần ít nhất 8 byte cho ufrag và 24 byte cho mật khẩu; thiếu thì lỗi): trả `(ufrag, pwd)`.
+fn credentials(random_bytes: list[u8]) -> Result[(str, str), str]:
+    if random_bytes.len() < 32:
+        return Err("cần ít nhất 32 byte ngẫu nhiên")
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    var ufrag = ""
+    var pwd = ""
+    for i in range(8):
+        ufrag += alphabet.slice(random_bytes[i].to_int() % 64, random_bytes[i].to_int() % 64 + 1)
+    for i in range(8, 32):
+        pwd += alphabet.slice(random_bytes[i].to_int() % 64, random_bytes[i].to_int() % 64 + 1)
+    return Ok((ufrag, pwd))
+
+## Trạng thái của tác nhân.
+enum State:
+    New
+    Checking
+    Connected
+    Failed
+    Closed
+
+## Việc tác nhân báo cho người gọi (lấy bằng `take_events`).
+enum Event:
+    NewCandidate(sdp.Candidate)
+    GatherDone
+    Up(str, str)
+    Moved(str, str)
+    Down(str)
+
+## Kết quả của `handle`: gói STUN đã xử lý xong, gói DTLS để người gọi đưa cho DTLS, hoặc bỏ.
+enum Route:
+    Handled
+    ToDtls
+    Dropped
+
+## @internal
+enum PairState:
+    Idle
+    Running
+    Valid
+    Dead
+
+## @internal
+enum TxKind:
+    CheckTx
+    GatherTx
+    ConsentTx
+
+## Một gói cần gửi: qua `socket` (chuỗi người gọi đã gắn cho ứng viên host) tới địa chỉ `remote` (`ip:port`).
+struct Out:
+    socket: str
+    remote: str
+    data: list[u8]
+
+## Cấu hình: `controlling` là vai (bên tạo offer là controlling), `ufrag`/`pwd` là thông tin đăng nhập của mình (`credentials`), `seed` hạt giống cho txid và tiebreaker,
+## `stun_servers` là địa chỉ `ip:port` đã phân giải, `gather_ms` thời gian tối đa đợi STUN, `connect_ms` thời gian tối đa để kết nối xong.
+struct Config:
+    controlling: bool
+    ufrag: str
+    pwd: str
+    seed: int
+    stun_servers: list[str]
+    gather_ms: int
+    connect_ms: int
+
+## Cấu hình mặc định (đợi STUN 4 giây, kết nối tối đa 30 giây, không có máy chủ STUN).
+fn config(controlling: bool, ufrag: str, pwd: str, seed: int) -> Config:
+    return Config(controlling=controlling, ufrag=ufrag, pwd=pwd, seed=seed, stun_servers=[], gather_ms=4000, connect_ms=30000)
+
+## @internal
+struct LocalCand:
+    cand: sdp.Candidate
+    socket: str
+    addr: str
+    pref: int
+    v6: bool
+
+## @internal
+struct RemoteCand:
+    cand: sdp.Candidate
+    addr: str
+    v6: bool
+    heard: bool
+
+## @internal
+struct Pair:
+    local: int
+    remote: int
+    priority: int
+    state: PairState
+    nominate: bool
+    nominated: bool
+
+## @internal
+struct Tx:
+    id: list[u8]
+    kind: TxKind
+    pair: int
+    with_use: bool
+    role: bool
+    sent: int
+    rto: int
+    next_at: int
+    packet: list[u8]
+    socket: str
+    remote: str
+    done: bool
+
+## Tác nhân ICE. Tạo bằng `agent`; thêm ứng viên host bằng `add_host`, gọi `start_gathering`, đợi `GatherDone`, viết SDP bằng `local_candidates`, rồi `set_remote` khi đã có SDP của bên kia.
+struct Agent:
+    cfg: Config
+    controlling: bool
+    tiebreaker: int
+    remote_ufrag: str
+    remote_pwd: str
+    locals: list[LocalCand]
+    remotes: list[RemoteCand]
+    pairs: list[Pair]
+    txs: list[Tx]
+    triggered: list[int]
+    out: list[Out]
+    events: list[Event]
+    rng: random.Rng
+    state: State
+    selected: int
+    foundations: list[str]
+    gathering: bool
+    gather_done: bool
+    gather_deadline: int
+    checking: bool
+    started_at: int
+    next_check_at: int
+    nominate_at: int
+    consent_at: int
+    last_consent_ok: int
+    idle_at: int
+    ping_at: int
+
+## Tạo tác nhân mới (chưa có ứng viên nào).
+fn agent(cfg: Config) -> Agent:
+    var rng = random.rng(cfg.seed)
+    let tie = rng.next_int(0, 4611686018427387903)
+    return Agent(cfg=cfg, controlling=cfg.controlling, tiebreaker=tie, remote_ufrag="", remote_pwd="", locals=[], remotes=[], pairs=[], txs=[], triggered=[], out=[], events=[], rng=rng, state=State.New, selected=-1, foundations=[], gathering=false, gather_done=false, gather_deadline=0, checking=false, started_at=0, next_check_at=0, nominate_at=-1, consent_at=-1, last_consent_ok=0, idle_at=-1, ping_at=-1)
+
+## @internal
+fn usable(ip: list[u8]) -> bool:
+    if ip.len() == 4:
+        return ip[0] != 0 and ip[0] < 224
+    if ip[0] == 255 or (ip[0] == 254 and (ip[1].to_int() & 192) == 128):
+        return false
+    for b in ip:
+        if b != 0:
+            return true
+    return false
+
+## @internal
+fn pair_priority(controlling: bool, lp: int, rp: int) -> int:
+    let g = lp if controlling else rp
+    let d = rp if controlling else lp
+    let lo = g if g < d else d
+    let hi = d if g < d else g
+    return lo * 4294967296 + 2 * hi + (1 if g > d else 0)
+
+## @internal
+fn soonest(a: int, b: int) -> int:
+    if a < 0:
+        return b
+    if b < 0 or a < b:
+        return a
+    return b
+
+impl Agent:
+    ## @internal
+    fn new_txid(inout self) -> list[u8]:
+        var out: list[u8] = []
+        for _ in range(12):
+            out.push(self.rng.next_int(0, 255).to_u8())
+        return out
+
+    ## @internal
+    fn emit(inout self, socket: str, remote: str, data: list[u8]):
+        self.out.push(Out(socket=socket, remote=remote, data=data))
+
+    ## @internal
+    fn foundation(inout self, key: str) -> str:
+        for i in range(self.foundations.len()):
+            if self.foundations[i] == key:
+                return f"{i + 1}"
+        self.foundations.push(key)
+        return f"{self.foundations.len()}"
+
+    ## Thêm ứng viên host: `socket` là chuỗi người gọi dùng để gửi qua đúng socket, `ip` và `port` là địa chỉ socket đó. Gọi trước `start_gathering`.
+    fn add_host(inout self, socket: str, ip: str, port: int) -> Result[bool, str]:
+        if self.locals.len() >= 16:
+            return Err("quá nhiều ứng viên host")
+        if port < 1 or port > 65535:
+            return Err("cổng sai")
+        match parse_ip(ip):
+            None => return Err("địa chỉ IP sai")
+            Some(b) =>
+                if not usable(b):
+                    return Err("địa chỉ IP không dùng được")
+                let addr = addr_text(b, port)
+                for i in range(self.locals.len()):
+                    if self.locals[i].addr == addr:
+                        return Ok(false)
+                let text = format_ip(b)
+                let f = self.foundation("host:" + text)
+                let pref = 65535 - self.locals.len() * 2 - (1 if b.len() == 4 else 0)
+                let c = sdp.Candidate(foundation=f, component=1, protocol="udp", priority=(126 << 24) + (pref << 8) + 255, ip=text, port=port, kind="host", raddr="", rport=0)
+                self.locals.push(LocalCand(cand=c, socket=socket, addr=addr, pref=pref, v6=b.len() == 16))
+                self.events.push(Event.NewCandidate(c))
+                for r in range(self.remotes.len()):
+                    if self.remotes[r].v6 == (b.len() == 16):
+                        self.pair_for(self.locals.len() - 1, r)
+                return Ok(true)
+
+    ## Mọi ứng viên của mình (host rồi server-reflexive) để đưa vào SDP.
+    fn local_candidates(self) -> list[sdp.Candidate]:
+        var out: list[sdp.Candidate] = []
+        for l in self.locals:
+            out.push(l.cand)
+        return out
+
+    ## @internal
+    fn new_tx(inout self, kind: TxKind, pair: int, with_use: bool, socket: str, remote: str, packet: list[u8], id: list[u8], now: int):
+        self.txs.push(Tx(id=id, kind=kind, pair=pair, with_use=with_use, role=self.controlling, sent=1, rto=500, next_at=now + 500, packet=packet, socket=socket, remote=remote, done=false))
+        self.emit(socket, remote, packet)
+
+    ## Bắt đầu hỏi các máy chủ STUN (qua mỗi ứng viên host cùng họ địa chỉ) để thu ứng viên server-reflexive. Xong thì có sự kiện `GatherDone`.
+    fn start_gathering(inout self, now: int):
+        self.gathering = true
+        self.gather_deadline = now + self.cfg.gather_ms
+        let servers = self.cfg.stun_servers
+        for i in range(self.locals.len()):
+            for s in servers:
+                match split_addr(s):
+                    None => pass
+                    Some((ip, port)) =>
+                        if (ip.len() == 16) == self.locals[i].v6:
+                            let id = self.new_txid()
+                            let pkt = build(0x0001, id, [], [], false, false)
+                            let sock = self.locals[i].socket
+                            self.new_tx(TxKind.GatherTx, i, false, sock, addr_text(ip, port), pkt, id, now)
+        if not self.gather_pending():
+            self.finish_gathering()
+
+    ## @internal
+    fn gather_pending(self) -> bool:
+        for t in self.txs:
+            if not t.done and t.kind == TxKind.GatherTx:
+                return true
+        return false
+
+    ## @internal
+    fn finish_gathering(inout self):
+        for i in range(self.txs.len()):
+            if self.txs[i].kind == TxKind.GatherTx:
+                self.txs[i].done = true
+        self.gather_done = true
+        self.events.push(Event.GatherDone)
+
+    ## Đã thu thập xong ứng viên (STUN trả lời hết hoặc hết giờ).
+    fn gathering_done(self) -> bool:
+        return self.gather_done
+
+    ## @internal
+    fn pair_for(inout self, l: int, r: int) -> int:
+        for i in range(self.pairs.len()):
+            if self.pairs[i].local == l and self.pairs[i].remote == r:
+                return i
+        if self.pairs.len() >= 1024 or self.locals[l].cand.kind != "host":
+            return -1
+        let pr = pair_priority(self.controlling, self.locals[l].cand.priority, self.remotes[r].cand.priority)
+        self.pairs.push(Pair(local=l, remote=r, priority=pr, state=PairState.Idle, nominate=false, nominated=false))
+        return self.pairs.len() - 1
+
+    ## Thêm một ứng viên của bên kia (từ SDP hoặc trickle). Bỏ qua ứng viên TCP, mDNS `.local`, địa chỉ không dùng được và quá 64 ứng viên.
+    fn add_remote_candidate(inout self, c: sdp.Candidate):
+        if self.remotes.len() >= 64 or c.protocol != "udp" or c.component != 1 or c.port < 1 or c.port > 65535:
+            return
+        match parse_ip(c.ip):
+            None => return
+            Some(b) =>
+                if not usable(b):
+                    return
+                let addr = addr_text(b, c.port)
+                for i in range(self.remotes.len()):
+                    if self.remotes[i].addr == addr:
+                        return
+                var cc = c
+                cc.priority = 1 if c.priority < 1 else 2147483647 if c.priority > 2147483647 else c.priority
+                self.remotes.push(RemoteCand(cand=cc, addr=addr, v6=b.len() == 16, heard=false))
+                let r = self.remotes.len() - 1
+                for l in range(self.locals.len()):
+                    if self.locals[l].v6 == (b.len() == 16):
+                        self.pair_for(l, r)
+
+    ## Có SDP của bên kia: đặt thông tin đăng nhập, thêm ứng viên và bắt đầu kiểm tra kết nối.
+    fn set_remote(inout self, ufrag: str, pwd: str, candidates: list[sdp.Candidate], now: int):
+        if self.checking or self.state == State.Closed or self.state == State.Failed:
+            return
+        self.remote_ufrag = ufrag
+        self.remote_pwd = pwd
+        for c in candidates:
+            self.add_remote_candidate(c)
+        self.checking = true
+        self.started_at = now
+        self.next_check_at = now
+        if self.state == State.New:
+            self.state = State.Checking
+
+    ## @internal
+    fn queue_triggered(inout self, p: int):
+        for t in self.triggered:
+            if t == p:
+                return
+        self.triggered.push(p)
+
+    ## @internal
+    fn best_idle(self) -> int:
+        var best = -1
+        for i in range(self.pairs.len()):
+            if self.pairs[i].state == PairState.Idle and (best < 0 or self.pairs[i].priority > self.pairs[best].priority):
+                best = i
+        return best
+
+    ## @internal
+    fn send_check(inout self, p: int, now: int, kind: TxKind):
+        let l = self.pairs[p].local
+        let r = self.pairs[p].remote
+        let id = self.new_txid()
+        let use = self.controlling and self.pairs[p].nominate and kind == TxKind.CheckTx
+        var attrs: list[(int, list[u8])] = [(0x0006, bin.from_text(self.remote_ufrag + ":" + self.cfg.ufrag))]
+        attrs.push((0x802A if self.controlling else 0x8029, u64_attr(self.tiebreaker)))
+        attrs.push((0x0024, u32_attr((110 << 24) + (self.locals[l].pref << 8) + 255)))
+        if use:
+            attrs.push((0x0025, []))
+        let pkt = build(0x0001, id, attrs, bin.from_text(self.remote_pwd), true, true)
+        let sock = self.locals[l].socket
+        let to = self.remotes[r].addr
+        if kind == TxKind.CheckTx and self.pairs[p].state != PairState.Valid:
+            self.pairs[p].state = PairState.Running
+        self.new_tx(kind, p, use, sock, to, pkt, id, now)
+
+    ## @internal
+    fn switch_role(inout self, controlling: bool):
+        self.controlling = controlling
+        for i in range(self.pairs.len()):
+            let lp = self.locals[self.pairs[i].local].cand.priority
+            let rp = self.remotes[self.pairs[i].remote].cand.priority
+            self.pairs[i].priority = pair_priority(controlling, lp, rp)
+        if not controlling:
+            self.nominate_at = -1
+            for i in range(self.pairs.len()):
+                self.pairs[i].nominate = false
+
+    ## @internal
+    fn update_selection(inout self, now: int):
+        var best = -1
+        for i in range(self.pairs.len()):
+            if self.pairs[i].nominated and (best < 0 or self.pairs[i].priority > self.pairs[best].priority):
+                best = i
+        if best < 0 or best == self.selected:
+            return
+        self.selected = best
+        self.nominate_at = -1
+        let sock = self.locals[self.pairs[best].local].socket
+        let to = self.remotes[self.pairs[best].remote].addr
+        if self.state != State.Connected:
+            self.state = State.Connected
+            self.last_consent_ok = now
+            self.consent_at = now + 4000 + self.rng.next_int(0, 2000)
+            self.events.push(Event.Up(sock, to))
+        else:
+            self.events.push(Event.Moved(sock, to))
+
+    ## @internal
+    fn fail(inout self, reason: str):
+        if self.state == State.Failed or self.state == State.Closed:
+            return
+        self.state = State.Failed
+        self.txs = []
+        self.triggered = []
+        self.events.push(Event.Down(reason))
+
+    ## Đóng tác nhân: không gửi gì nữa.
+    fn close(inout self):
+        self.state = State.Closed
+        self.txs = []
+        self.triggered = []
+
+    ## @internal
+    fn tx_failed(inout self, i: int):
+        let p = self.txs[i].pair
+        match self.txs[i].kind:
+            CheckTx =>
+                if self.pairs[p].state != PairState.Valid:
+                    self.pairs[p].state = PairState.Dead
+                if self.txs[i].with_use:
+                    self.pairs[p].nominate = false
+                    self.nominate_at = 0
+            GatherTx => pass
+            ConsentTx => pass
+
+    ## @internal
+    fn run_txs(inout self, now: int):
+        var any_done = false
+        var i = 0
+        while i < self.txs.len():
+            if not self.txs[i].done and now >= self.txs[i].next_at:
+                if self.txs[i].sent >= 7:
+                    self.txs[i].done = true
+                    self.tx_failed(i)
+                else:
+                    let s = self.txs[i].socket
+                    let r = self.txs[i].remote
+                    let pkt = self.txs[i].packet
+                    self.emit(s, r, pkt)
+                    self.txs[i].sent += 1
+                    self.txs[i].rto = self.txs[i].rto * 2
+                    self.txs[i].next_at = now + (8000 if self.txs[i].sent >= 7 else self.txs[i].rto)
+            if self.txs[i].done:
+                any_done = true
+            i += 1
+        if any_done:
+            var keep: list[Tx] = []
+            for t in self.txs:
+                if not t.done:
+                    keep.push(t)
+            self.txs = keep
+
+    ## @internal
+    fn best_valid(self) -> int:
+        var best = -1
+        for i in range(self.pairs.len()):
+            if self.pairs[i].state == PairState.Valid and (best < 0 or self.pairs[i].priority > self.pairs[best].priority):
+                best = i
+        return best
+
+    ## @internal
+    fn all_dead(self) -> bool:
+        if self.pairs.is_empty() or not self.triggered.is_empty():
+            return false
+        for p in self.pairs:
+            if p.state != PairState.Dead:
+                return false
+        return true
+
+    ## Làm mọi việc đến hạn tại thời điểm `now`: truyền lại, nhịp kiểm tra kết nối, đề cử, consent, hết giờ.
+    fn poll(inout self, now: int):
+        if self.state == State.Failed or self.state == State.Closed:
+            return
+        self.run_txs(now)
+        if self.gathering and not self.gather_done and (now >= self.gather_deadline or not self.gather_pending()):
+            self.finish_gathering()
+        if not self.checking:
+            return
+        if now >= self.next_check_at:
+            var p = -1
+            if not self.triggered.is_empty():
+                p = self.triggered.remove(0)
+            elif self.selected < 0:
+                p = self.best_idle()
+            if p >= 0:
+                self.send_check(p, now, TxKind.CheckTx)
+                self.next_check_at = now + 50
+        if not self.controlling and self.selected < 0:
+            let v = self.best_valid()
+            if v < 0:
+                self.ping_at = -1
+            elif self.ping_at < 0:
+                self.ping_at = now + 2500
+            elif now >= self.ping_at:
+                self.queue_triggered(v)
+                self.ping_at = now + 2500
+        if self.controlling and self.selected < 0 and self.nominate_at >= 0 and now >= self.nominate_at:
+            let b = self.best_valid()
+            self.nominate_at = -1
+            if b >= 0:
+                self.pairs[b].nominate = true
+                self.queue_triggered(b)
+        if self.selected >= 0:
+            if now >= self.consent_at:
+                self.send_check(self.selected, now, TxKind.ConsentTx)
+                self.consent_at = now + 4000 + self.rng.next_int(0, 2000)
+            if now - self.last_consent_ok > 30000:
+                self.fail("hết hạn consent (RFC 7675)")
+                return
+        elif self.state == State.Checking:
+            if now - self.started_at >= self.cfg.connect_ms:
+                self.fail("hết thời gian kết nối ICE")
+                return
+            if self.all_dead():
+                if self.idle_at < 0:
+                    self.idle_at = now + 5000
+                elif now >= self.idle_at:
+                    self.fail("mọi cặp ứng viên đều lỗi")
+                    return
+            else:
+                self.idle_at = -1
+
+    ## Thời điểm tuyệt đối (mili giây) cần gọi `poll` tiếp theo, hoặc -1 khi không có việc hẹn giờ.
+    fn next_timer(self) -> int:
+        if self.state == State.Failed or self.state == State.Closed:
+            return -1
+        var t = -1
+        for x in self.txs:
+            if not x.done:
+                t = soonest(t, x.next_at)
+        if self.gathering and not self.gather_done:
+            t = soonest(t, self.gather_deadline)
+        if not self.checking:
+            return t
+        if not self.triggered.is_empty() or (self.selected < 0 and self.best_idle() >= 0):
+            t = soonest(t, self.next_check_at)
+        if self.nominate_at >= 0 and self.selected < 0:
+            t = soonest(t, self.nominate_at)
+        if self.ping_at >= 0 and self.selected < 0 and not self.controlling:
+            t = soonest(t, self.ping_at)
+        if self.selected >= 0:
+            t = soonest(t, self.consent_at)
+            t = soonest(t, self.last_consent_ok + 30001)
+        elif self.state == State.Checking:
+            t = soonest(t, self.started_at + self.cfg.connect_ms)
+            if self.idle_at >= 0:
+                t = soonest(t, self.idle_at)
+        return t
+
+    ## Lấy và xóa các gói cần gửi.
+    fn take_out(inout self) -> list[Out]:
+        let o = self.out
+        self.out = []
+        return o
+
+    ## Lấy và xóa các sự kiện.
+    fn take_events(inout self) -> list[Event]:
+        let e = self.events
+        self.events = []
+        return e
+
+    ## Cặp đã chọn: `(socket, địa chỉ bên kia)` để gửi dữ liệu DTLS; `None` khi chưa kết nối.
+    fn selected_pair(self) -> Option[(str, str)]:
+        if self.selected < 0 or self.state != State.Connected:
+            return None
+        return Some((self.locals[self.pairs[self.selected].local].socket, self.remotes[self.pairs[self.selected].remote].addr))
+
+    ## Trạng thái hiện tại.
+    fn status(self) -> State:
+        return self.state
+
+    ## @internal
+    fn accepts(self, remote: str) -> bool:
+        for i in range(self.remotes.len()):
+            if self.remotes[i].addr == remote and self.remotes[i].heard:
+                return true
+        for p in self.pairs:
+            if p.state == PairState.Valid and self.remotes[p.remote].addr == remote:
+                return true
+        return false
+
+    ## Nhận một gói UDP `data` từ `remote` (`ip:port`) trên `socket`. Gói STUN được xử lý ở đây; gói DTLS từ địa chỉ đã xác thực thì trả `ToDtls`; còn lại bỏ.
+    fn handle(inout self, socket: str, remote: str, data: list[u8], now: int) -> Route:
+        if self.state == State.Failed or self.state == State.Closed:
+            return Route.Dropped
+        match normalize_addr(remote):
+            None => return Route.Dropped
+            Some(from) =>
+                match classify(data):
+                    StunPacket =>
+                        match decode(data):
+                            Err(_) => return Route.Dropped
+                            Ok(m) =>
+                                if m.kind == 0x0001:
+                                    self.on_request(socket, from, data, m, now)
+                                elif m.kind == 0x0101 or m.kind == 0x0111:
+                                    self.on_response(socket, from, data, m, now)
+                                return Route.Handled
+                    DtlsPacket =>
+                        if self.accepts(from):
+                            return Route.ToDtls
+                        return Route.Dropped
+                    _ => return Route.Dropped
+        return Route.Dropped
+
+    ## @internal
+    fn on_request(inout self, socket: str, from: str, data: list[u8], m: Stun, now: int):
+        if m.username == "" or m.integrity_at < 0:
+            return
+        match m.username.find(":"):
+            None => return
+            Some(i) =>
+                if m.username.slice(0, i) != self.cfg.ufrag:
+                    return
+                if self.remote_ufrag != "" and m.username.slice(i + 1, m.username.len()) != self.remote_ufrag:
+                    return
+        let key = bin.from_text(self.cfg.pwd)
+        if not check_integrity(data, m, key):
+            return
+        if m.controlling and self.controlling:
+            if ugt(self.tiebreaker, m.tiebreaker) or self.tiebreaker == m.tiebreaker:
+                self.emit(socket, from, build(0x0111, m.txid, [(0x0009, error_attr(487, "Role Conflict"))], key, true, true))
+                return
+            self.switch_role(false)
+        elif m.controlled and not self.controlling:
+            if ugt(self.tiebreaker, m.tiebreaker) or self.tiebreaker == m.tiebreaker:
+                self.switch_role(true)
+            else:
+                self.emit(socket, from, build(0x0111, m.txid, [(0x0009, error_attr(487, "Role Conflict"))], key, true, true))
+                return
+        match split_addr(from):
+            None => return
+            Some((ip, port)) =>
+                self.emit(socket, from, build(0x0101, m.txid, [(0x0020, xor_mapped(ip, port, m.txid))], key, true, true))
+                self.after_request(socket, from, ip.len() == 16, m, now)
+
+    ## @internal
+    fn after_request(inout self, socket: str, from: str, v6: bool, m: Stun, now: int):
+        var r = -1
+        for i in range(self.remotes.len()):
+            if self.remotes[i].addr == from:
+                r = i
+        if r < 0:
+            if self.remotes.len() >= 64:
+                return
+            match split_addr(from):
+                None => return
+                Some((ip, port)) =>
+                    if not usable(ip):
+                        return
+                    let prio = m.priority if m.priority >= 1 else (110 << 24) + 255
+                    let cand = sdp.Candidate(foundation="prflx", component=1, protocol="udp", priority=prio if prio < 2147483647 else 2147483647, ip=format_ip(ip), port=port, kind="prflx", raddr="", rport=0)
+                    self.remotes.push(RemoteCand(cand=cand, addr=from, v6=v6, heard=false))
+                    r = self.remotes.len() - 1
+                    for l in range(self.locals.len()):
+                        if self.locals[l].v6 == v6:
+                            self.pair_for(l, r)
+        self.remotes[r].heard = true
+        var l = -1
+        for i in range(self.locals.len()):
+            if self.locals[i].socket == socket and self.locals[i].v6 == v6:
+                l = i
+                break
+        if l < 0:
+            return
+        let p = self.pair_for(l, r)
+        if p < 0:
+            return
+        if not self.checking:
+            return
+        let st = self.pairs[p].state
+        if st == PairState.Idle or st == PairState.Dead:
+            self.pairs[p].state = PairState.Idle
+            self.queue_triggered(p)
+        if m.use_candidate and not self.controlling:
+            self.pairs[p].nominate = true
+            if st == PairState.Valid:
+                self.pairs[p].nominated = true
+                self.update_selection(now)
+
+    ## @internal
+    fn on_response(inout self, socket: str, from: str, data: list[u8], m: Stun, now: int):
+        var ti = -1
+        for i in range(self.txs.len()):
+            if not self.txs[i].done and self.txs[i].id == m.txid:
+                ti = i
+                break
+        if ti < 0:
+            return
+        let tx = self.txs[ti]
+        if tx.remote != from or tx.socket != socket:
+            return
+        match tx.kind:
+            GatherTx =>
+                self.txs[ti].done = true
+                if m.kind == 0x0101 and m.mapped != "":
+                    self.add_reflexive(tx.pair, m.mapped)
+            ConsentTx =>
+                if check_integrity(data, m, bin.from_text(self.remote_pwd)):
+                    self.txs[ti].done = true
+                    if m.kind == 0x0101:
+                        self.last_consent_ok = now
+            CheckTx =>
+                if not check_integrity(data, m, bin.from_text(self.remote_pwd)):
+                    return
+                self.txs[ti].done = true
+                let p = tx.pair
+                if m.kind == 0x0111:
+                    if m.error == 487:
+                        if tx.role == self.controlling:
+                            self.switch_role(not self.controlling)
+                        if self.pairs[p].state != PairState.Valid:
+                            self.pairs[p].state = PairState.Idle
+                        self.queue_triggered(p)
+                    else:
+                        if self.pairs[p].state != PairState.Valid:
+                            self.pairs[p].state = PairState.Dead
+                        if tx.with_use:
+                            self.pairs[p].nominate = false
+                            self.nominate_at = 0
+                    return
+                self.pairs[p].state = PairState.Valid
+                self.remotes[self.pairs[p].remote].heard = true
+                if tx.with_use or (not self.controlling and self.pairs[p].nominate):
+                    self.pairs[p].nominated = true
+                self.update_selection(now)
+                if self.controlling and self.selected < 0 and self.nominate_at < 0:
+                    var asked = false
+                    for q in self.pairs:
+                        if q.nominate:
+                            asked = true
+                    if not asked:
+                        self.nominate_at = now + 100
+
+    ## @internal
+    fn add_reflexive(inout self, host: int, mapped: str):
+        match split_addr(mapped):
+            None => return
+            Some((ip, port)) =>
+                let addr = addr_text(ip, port)
+                for i in range(self.locals.len()):
+                    if self.locals[i].addr == addr:
+                        return
+                if self.locals.len() >= 16 or not usable(ip):
+                    return
+                let h = self.locals[host]
+                let f = self.foundation("srflx:" + h.cand.ip)
+                let c = sdp.Candidate(foundation=f, component=1, protocol="udp", priority=(100 << 24) + (h.pref << 8) + 255, ip=format_ip(ip), port=port, kind="srflx", raddr=h.cand.ip, rport=h.cand.port)
+                self.locals.push(LocalCand(cand=c, socket=h.socket, addr=addr, pref=h.pref, v6=h.v6))
+                self.events.push(Event.NewCandidate(c))

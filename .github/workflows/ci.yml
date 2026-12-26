@@ -40,6 +40,7 @@ jobs:
 
   test-linux:
     name: test-linux (${{ matrix.part }})
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -51,6 +52,7 @@ jobs:
       - run: bash scripts/ci_test.sh ${{ matrix.part }}
 
   run-all-linux:
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -67,6 +69,7 @@ jobs:
 
   test-windows:
     name: test-windows (${{ matrix.part }})
+    timeout-minutes: 60
     runs-on: windows-latest
     strategy:
       fail-fast: false

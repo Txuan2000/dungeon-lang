@@ -1,0 +1,121 @@
+import std.dtls
+
+struct Pair:
+    a: dtls.Session
+    b: dtls.Session
+    now: int
+    lost: int
+
+fn deliver(to: inout dtls.Session, packets: list[list[u8]], now: int, name: str) -> list[list[u8]]:
+    var got: list[list[u8]] = []
+    for p in packets:
+        match to.receive(p, now):
+            Err(e) => print(name, e)
+            Ok(ms) => got.extend(ms)
+    return got
+
+impl Pair:
+    fn pump(inout self, keep: fn(int) -> bool) -> list[list[u8]]:
+        var got: list[list[u8]] = []
+        for step in range(400):
+            var pa: list[list[u8]] = []
+            var pb: list[list[u8]] = []
+            for p in self.a.outgoing():
+                self.lost += 1
+                if keep(self.lost):
+                    pa.push(p)
+            for p in self.b.outgoing():
+                self.lost += 1
+                if keep(self.lost):
+                    pb.push(p)
+            if pa.len() == 0 and pb.len() == 0:
+                if self.a.connected and self.b.connected:
+                    return got
+                self.now += 500
+                match self.a.tick(self.now):
+                    Err(e) => return got
+                    Ok(ms) => got.extend(ms)
+                match self.b.tick(self.now):
+                    Err(e) => return got
+                    Ok(ms) => got.extend(ms)
+            var a = self.a
+            var b = self.b
+            got.extend(deliver(b, pa, self.now, "b:"))
+            got.extend(deliver(a, pb, self.now, "a:"))
+            self.a = a
+            self.b = b
+        print("không kết thúc")
+        return got
+
+fn pair() -> Result[Pair, str]:
+    let a = dtls.create()?
+    let b = dtls.create()?
+    return Ok(Pair(a=a, b=b, now=1000, lost=0))
+
+fn ready(keep: fn(int) -> bool) -> Result[Pair, str]:
+    var p = pair()?
+    let one = p.a.start(true, p.b.fingerprint)?
+    let two = p.b.start(false, p.a.fingerprint.to_lower())?
+    let none = p.a.tick(p.now)?
+    let early = p.pump(keep)
+    print("bắt tay", p.a.connected, p.b.connected, early.len())
+    return Ok(p)
+
+fn all() -> Result[bool, str]:
+    var p = ready(fn(n): true)?
+    print("hẹn giờ", p.a.timer(), p.b.timer())
+    print(p.a.send([1, 2, 3], p.now)?, p.b.send([4, 5], p.now)?, p.pump(fn(n): true))
+    var big: list[u8] = []
+    for i in range(1100):
+        big.push((i % 251).to_u8())
+    print(p.a.send(big, p.now)?, p.pump(fn(n): true) == [big])
+    let huge = big
+    for i in range(5):
+        big.extend(huge)
+    print(p.a.send([], p.now), p.a.send(big, p.now))
+
+    let sent = p.a.send([9, 9, 9], p.now)?
+    let good = p.a.outgoing()[0]
+    var refused = 0
+    for i in range(good.len()):
+        var bad = good
+        bad[i] = bad[i] ^ 1
+        if p.b.receive(bad, p.now) == Ok([]):
+            refused += 1
+    print("gói bị sửa", refused == good.len())
+    print("rỗng", p.b.receive([], p.now))
+    print("rác", p.b.receive([1, 2, 3], p.now))
+    print("gói thật", p.b.receive(good, p.now))
+    print("phát lại", p.b.receive(good, p.now))
+
+    p.a.goodbye()
+    print("đóng", p.pump(fn(n): true))
+    print(p.b.receive([], p.now), p.a.send([1], p.now))
+    let old = p.a
+    p.a.close()
+    p.b.close()
+    p.a.close()
+    let fresh = dtls.create()?
+    print("sau khi đóng", old.send([1], p.now), old.outgoing(), old.timer(), fresh.id != old.id)
+    fresh.close()
+
+    for seed in range(20):
+        let start = seed
+        let q = ready(fn(n): (n * 7919 + start * 104729) * 31 % 1009 % 10 >= 3)?
+        q.a.close()
+        q.b.close()
+
+    var w = pair()?
+    print(w.a.start(true, "AA:BB"), w.a.tick(1))
+    let other = w.a.fingerprint
+    let one = w.a.start(true, other)?
+    let two = w.b.start(false, w.a.fingerprint)?
+    let none = w.a.tick(w.now)?
+    let nothing = w.pump(fn(n): true)
+    print("sai fingerprint", w.a.connected, w.b.connected, w.a.start(true, w.b.fingerprint).is_err())
+    w.a.close()
+    w.b.close()
+    return Ok(true)
+
+fn main():
+    print(all())

@@ -1,0 +1,398 @@
+== alpha
+6325 hits in 8 files
+sha256 b3deb5a66537ea6fc2d98ac338963ce78b8720bb6ffd7ca6ddb640a026024859
+== Alpha
+1 hits in 1 files
+docs/crlf.txt:3:Fn Alpha again
+
+== ALPHA
+1 hits in 1 files
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+
+== fn add
+2 hits in 2 files
+src/lib.rs:3:fn add(a: i32, b: i32) -> i32 {
+src/main.rs:4:// no trailing newline: fn add
+
+== Fn
+1 hits in 1 files
+docs/crlf.txt:3:Fn Alpha again
+
+== add
+5 hits in 2 files
+src/lib.rs:3:fn add(a: i32, b: i32) -> i32 {
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+src/lib.rs:13:fn test_add() {
+src/lib.rs:14:    assert_eq!(add(2, 2), 4);
+src/main.rs:4:// no trailing newline: fn add
+
+== TODO
+2 hits in 2 files
+docs/readme.md:6:TODO: viết thêm
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+
+== todo
+2 hits in 2 files
+docs/readme.md:6:TODO: viết thêm
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+
+== (?i)TODO
+2 hits in 2 files
+docs/readme.md:6:TODO: viết thêm
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+
+== \bfn\b
+7 hits in 3 files
+docs/crlf.txt:3:Fn Alpha again
+src/lib.rs:3:fn add(a: i32, b: i32) -> i32 {
+src/lib.rs:7:pub fn Main() {
+src/lib.rs:13:fn test_add() {
+src/lib.rs:19:    fn new() -> Self { Foo { x: 0 } }
+src/main.rs:1:fn main() {
+src/main.rs:4:// no trailing newline: fn add
+
+== fn \w+\(
+5 hits in 2 files
+src/lib.rs:3:fn add(a: i32, b: i32) -> i32 {
+src/lib.rs:7:pub fn Main() {
+src/lib.rs:13:fn test_add() {
+src/lib.rs:19:    fn new() -> Self { Foo { x: 0 } }
+src/main.rs:1:fn main() {
+
+== ^\s*pub
+1 hits in 1 files
+src/lib.rs:7:pub fn Main() {
+
+== ^fn
+4 hits in 3 files
+docs/crlf.txt:3:Fn Alpha again
+src/lib.rs:3:fn add(a: i32, b: i32) -> i32 {
+src/lib.rs:13:fn test_add() {
+src/main.rs:1:fn main() {
+
+== \d+
+6360 hits in 4 files
+sha256 12e1f3b4615d1a004f9e1ef358aefb8f26daa8761a0e085f00c9f949230c8f8c
+== \d+\.\d+
+1 hits in 1 files
+docs/readme.md:5:Có số 2024 và 3.14 ở đây.
+
+== [A-Z]+
+17 hits in 5 files
+docs/crlf.txt:3:Fn Alpha again
+docs/readme.md:1:# Tiêu đề
+docs/readme.md:3:Đây là tệp Markdown tiếng Việt.
+docs/readme.md:4:Xin chào thế giới, Dungeon là ngôn ngữ mới.
+docs/readme.md:5:Có số 2024 và 3.14 ở đây.
+docs/readme.md:6:TODO: viết thêm
+docs/readme.md:7:Email: an@example.com
+docs/readme.md:9:## Mục
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+misc/Upper.TXT:3:AlPhA
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+src/lib.rs:7:pub fn Main() {
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+src/lib.rs:16:const MAX_LINES: usize = 50;
+src/lib.rs:17:struct Foo { x: u8 }
+src/lib.rs:18:impl Foo {
+src/lib.rs:19:    fn new() -> Self { Foo { x: 0 } }
+
+== [A-Z]{3,}
+5 hits in 4 files
+docs/readme.md:6:TODO: viết thêm
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+src/lib.rs:16:const MAX_LINES: usize = 50;
+
+== [[:digit:]]+
+6360 hits in 4 files
+sha256 12e1f3b4615d1a004f9e1ef358aefb8f26daa8761a0e085f00c9f949230c8f8c
+== [[:upper:]]\w+
+17 hits in 5 files
+docs/crlf.txt:3:Fn Alpha again
+docs/readme.md:1:# Tiêu đề
+docs/readme.md:3:Đây là tệp Markdown tiếng Việt.
+docs/readme.md:4:Xin chào thế giới, Dungeon là ngôn ngữ mới.
+docs/readme.md:5:Có số 2024 và 3.14 ở đây.
+docs/readme.md:6:TODO: viết thêm
+docs/readme.md:7:Email: an@example.com
+docs/readme.md:9:## Mục
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+misc/Upper.TXT:3:AlPhA
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+src/lib.rs:7:pub fn Main() {
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+src/lib.rs:16:const MAX_LINES: usize = 50;
+src/lib.rs:17:struct Foo { x: u8 }
+src/lib.rs:18:impl Foo {
+src/lib.rs:19:    fn new() -> Self { Foo { x: 0 } }
+
+== [[:alpha:]]+@\w+
+1 hits in 1 files
+docs/readme.md:7:Email: an@example.com
+
+== xin|chào
+1 hits in 1 files
+docs/readme.md:4:Xin chào thế giới, Dungeon là ngôn ngữ mới.
+
+== Xin|Chào
+1 hits in 1 files
+docs/readme.md:4:Xin chào thế giới, Dungeon là ngôn ngữ mới.
+
+== tiếng Việt
+1 hits in 1 files
+docs/readme.md:3:Đây là tệp Markdown tiếng Việt.
+
+== TIẾNG
+0 hits in 0 files
+
+== école
+1 hits in 1 files
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+
+== ÉCOLE
+1 hits in 1 files
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+
+== straße
+1 hits in 1 files
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+
+== 日本
+1 hits in 1 files
+misc/unicode.txt:2:日本語 テキスト
+
+== \w+@\w+\.com
+1 hits in 1 files
+docs/readme.md:7:Email: an@example.com
+
+== a.*z
+1 hits in 1 files
+src/lib.rs:16:const MAX_LINES: usize = 50;
+
+== a.*c
+2 hits in 2 files
+docs/readme.md:7:Email: an@example.com
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+
+== x\s{2}y
+1 hits in 1 files
+misc/tabs.txt:3:x  y
+
+== \tindented
+1 hits in 1 files
+misc/tabs.txt:2:	indented alpha
+
+== value \d+ alpha
+20 hits in 1 files
+misc/many.txt:1:row 0 value 0 alpha
+misc/many.txt:4:row 3 value 21 alpha
+misc/many.txt:7:row 6 value 42 alpha
+misc/many.txt:10:row 9 value 63 alpha
+misc/many.txt:13:row 12 value 84 alpha
+misc/many.txt:16:row 15 value 105 alpha
+misc/many.txt:19:row 18 value 126 alpha
+misc/many.txt:22:row 21 value 147 alpha
+misc/many.txt:25:row 24 value 168 alpha
+misc/many.txt:28:row 27 value 189 alpha
+misc/many.txt:31:row 30 value 210 alpha
+misc/many.txt:34:row 33 value 231 alpha
+misc/many.txt:37:row 36 value 252 alpha
+misc/many.txt:40:row 39 value 273 alpha
+misc/many.txt:43:row 42 value 294 alpha
+misc/many.txt:46:row 45 value 315 alpha
+misc/many.txt:49:row 48 value 336 alpha
+misc/many.txt:52:row 51 value 357 alpha
+misc/many.txt:55:row 54 value 378 alpha
+misc/many.txt:58:row 57 value 399 alpha
+
+== row (1|2)\d 
+20 hits in 1 files
+misc/many.txt:11:row 10 value 70
+misc/many.txt:12:row 11 value 77
+misc/many.txt:13:row 12 value 84 alpha
+misc/many.txt:14:row 13 value 91
+misc/many.txt:15:row 14 value 98
+misc/many.txt:16:row 15 value 105 alpha
+misc/many.txt:17:row 16 value 112
+misc/many.txt:18:row 17 value 119
+misc/many.txt:19:row 18 value 126 alpha
+misc/many.txt:20:row 19 value 133
+misc/many.txt:21:row 20 value 140
+misc/many.txt:22:row 21 value 147 alpha
+misc/many.txt:23:row 22 value 154
+misc/many.txt:24:row 23 value 161
+misc/many.txt:25:row 24 value 168 alpha
+misc/many.txt:26:row 25 value 175
+misc/many.txt:27:row 26 value 182
+misc/many.txt:28:row 27 value 189 alpha
+misc/many.txt:29:row 28 value 196
+misc/many.txt:30:row 29 value 203
+
+== needle
+1 hits in 1 files
+docs/long.txt:1:start word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word needle é end
+
+== end$
+1 hits in 1 files
+docs/long.txt:1:start word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word needle é end
+
+== ^start
+1 hits in 1 files
+docs/long.txt:1:start word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word needle é end
+
+== word word
+1 hits in 1 files
+docs/long.txt:1:start word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word needle é end
+
+== \bwor\w*\b
+1 hits in 1 files
+docs/long.txt:1:start word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word needle é end
+
+== (?s)alpha.beta
+6295 hits in 2 files
+sha256 ce808fd112fec615296c6b96b0aa98870117b151ee00e48b0f8548d73cb83208
+== (
+Err
+== nonexistent_zzz
+0 hits in 0 files
+
+== (?m)^beta
+1 hits in 1 files
+docs/crlf.txt:2:beta line
+
+== a|b|c
+6387 hits in 13 files
+sha256 8303863d818ab9833e06f0ec8ee2a472d6c42d53a3617c2816bc11630328c09c
+== \.
+4 hits in 1 files
+docs/readme.md:3:Đây là tệp Markdown tiếng Việt.
+docs/readme.md:4:Xin chào thế giới, Dungeon là ngôn ngữ mới.
+docs/readme.md:5:Có số 2024 và 3.14 ở đây.
+docs/readme.md:7:Email: an@example.com
+
+== \$|\^
+0 hits in 0 files
+
+== 
+6407 hits in 13 files
+sha256 34ff8e97dd4714510808deb45714e9d2069961a8b31315b12e7d2246fd7a90d9
+== e
+6374 hits in 12 files
+sha256 756c51ab511ef3ad8443be42257df5603ca033deccb80ca7688d8f26e4201e11
+== é
+2 hits in 2 files
+docs/long.txt:1:start word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word needle é end
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+
+== Beta
+1 hits in 1 files
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+
+== gamma
+2 hits in 1 files
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+misc/Upper.TXT:2:alpha beta gamma
+
+== [[:punct:]]{2}
+13 hits in 3 files
+docs/readme.md:9:## Mục
+src/lib.rs:1:use std::fs;
+src/lib.rs:3:fn add(a: i32, b: i32) -> i32 {
+src/lib.rs:7:pub fn Main() {
+src/lib.rs:8:    let total = add(1, 2); // TODO fix
+src/lib.rs:9:    println!("total = {}", total);
+src/lib.rs:12:#[test]
+src/lib.rs:13:fn test_add() {
+src/lib.rs:14:    assert_eq!(add(2, 2), 4);
+src/lib.rs:19:    fn new() -> Self { Foo { x: 0 } }
+src/main.rs:1:fn main() {
+src/main.rs:2:    println!("hello");
+src/main.rs:4:// no trailing newline: fn add
+
+== \w{20,}
+0 hits in 0 files
+
+== sequential equals parallel
+true
+== first_only alpha
+8 hits in 8 files truncated=false
+a.txt:1:alpha at root
+big/binlate.txt:1:line 0 alpha beta
+docs/bom.txt:1:bom first line alpha
+docs/crlf.txt:1:alpha line
+docs/invalid.txt:1:good alpha
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+misc/many.txt:1:row 0 value 0 alpha
+misc/tabs.txt:2:	indented alpha
+
+== first_only row
+1 hits in 1 files truncated=false
+misc/many.txt:1:row 0 value 0 alpha
+
+== first_only \w+
+13 hits in 13 files truncated=false
+a.txt:1:alpha at root
+big/binlate.txt:1:line 0 alpha beta
+docs/bom.txt:1:bom first line alpha
+docs/crlf.txt:1:alpha line
+docs/invalid.txt:1:good alpha
+docs/long.txt:1:start word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word needle é end
+docs/readme.md:1:# Tiêu đề
+misc/Upper.TXT:1:ALPHA Beta GAMMA
+misc/many.txt:1:row 0 value 0 alpha
+misc/tabs.txt:1:a	b
+misc/unicode.txt:1:café Straße naïve ÉCOLE école
+src/lib.rs:1:use std::fs;
+src/main.rs:1:fn main() {
+
+== max_results=7 alpha
+7 hits in 2 files truncated=true
+a.txt:1:alpha at root
+big/binlate.txt:1:line 0 alpha beta
+big/binlate.txt:2:line 1 alpha beta
+big/binlate.txt:3:line 2 alpha beta
+big/binlate.txt:4:line 3 alpha beta
+big/binlate.txt:5:line 4 alpha beta
+big/binlate.txt:6:line 5 alpha beta
+
+== max_results=7 row
+7 hits in 1 files truncated=true
+misc/many.txt:1:row 0 value 0 alpha
+misc/many.txt:2:row 1 value 7
+misc/many.txt:3:row 2 value 14
+misc/many.txt:4:row 3 value 21 alpha
+misc/many.txt:5:row 4 value 28
+misc/many.txt:6:row 5 value 35
+misc/many.txt:7:row 6 value 42 alpha
+
+== max_results=7 \w+
+7 hits in 2 files truncated=true
+a.txt:1:alpha at root
+big/binlate.txt:1:line 0 alpha beta
+big/binlate.txt:2:line 1 alpha beta
+big/binlate.txt:3:line 2 alpha beta
+big/binlate.txt:4:line 3 alpha beta
+big/binlate.txt:5:line 4 alpha beta
+big/binlate.txt:6:line 5 alpha beta
+
+== max_line=20 alpha
+6325 hits in 8 files truncated=false
+sha256 97607687d94a4e878761e37a7fa420c5b8caf78190c0d7f906dc53f1b2faec0e
+== max_line=20 row
+60 hits in 1 files truncated=false
+sha256 6ba055385b88d494a1a2880baeeec0b72a703b24d01cf4d0217182161dbd0ae0
+== max_line=20 \w+
+6397 hits in 13 files truncated=false
+sha256 30839315a71448308b4ebc173f895dc9d446414f40865ff9ab11bf1c57bd9877
+== unsupported \p{L}
+Err
+== unsupported [a-z&&[^a]]
+Err
+== unsupported \Afn
+Err
+== unsupported \<fn\>
+Err
+== unsupported (?i)a(?-i)b
+Err

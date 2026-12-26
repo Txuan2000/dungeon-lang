@@ -1,0 +1,118 @@
+import std.qr
+
+fn row_bits(code: qr.Code, y: int) -> str:
+    var out = ""
+    var x = 0
+    while x < code.size:
+        out += "1" if code.is_dark(x, y) else "0"
+        x = x + 1
+    return out
+
+fn dark_count(code: qr.Code) -> int:
+    var n = 0
+    var y = 0
+    while y < code.size:
+        var x = 0
+        while x < code.size:
+            if code.is_dark(x, y):
+                n = n + 1
+            x = x + 1
+        y = y + 1
+    return n
+
+fn show(text: str, level: qr.Level, full: bool):
+    match qr.encode(text, level):
+        Ok(code) =>
+            print(f"== {text.chars().len()} {level_name(level)}")
+            print(f"{code.version} {code.size} {dark_count(code)}")
+            print(row_bits(code, 0))
+            print(row_bits(code, code.size / 2))
+            print(row_bits(code, code.size - 1))
+            if full:
+                print(code.to_terminal().slice(0, code.to_terminal().len() - 1))
+                print(code.to_svg())
+        Err(e) => print(f"ERR {e}")
+
+fn level_name(level: qr.Level) -> str:
+    match level:
+        qr.Level.L => return "L"
+        qr.Level.M => return "M"
+        qr.Level.Q => return "Q"
+        qr.Level.H => return "H"
+
+fn repeat(s: str, n: int) -> str:
+    var out = ""
+    var i = 0
+    while i < n:
+        out += s
+        i = i + 1
+    return out
+
+fn capline(lvl: str, name: str, ch: str, c1: int, c40: int, level: qr.Level):
+    let a = version_of(repeat(ch, c1), level)
+    let b = version_of(repeat(ch, c1 + 1), level)
+    let c = version_of(repeat(ch, c40), level)
+    let d = version_of(repeat(ch, c40 + 1), level)
+    print(f"cap {lvl} {name} {a} {b} {c} {d}")
+
+fn version_of(text: str, level: qr.Level) -> str:
+    match qr.encode(text, level):
+        Ok(code) => return f"v{code.version}"
+        Err(_) => return "ERR"
+
+fn main():
+    show("A", qr.Level.H, true)
+    show("1", qr.Level.L, true)
+    show("  ", qr.Level.M, true)
+    show("a\nb\tc", qr.Level.L, true)
+    show("H1UYkJl XBFPeNssJJh9gX qQcAa80Pjv 3qV42o3NjnSnoXMnAl0OqosI7Ze2Vy,,2W-8muOybRtRV:W46Sr8XOk9CGRZfFiFVEA2iwZ/5W9oCwmM.seSt9P9s4SLlEsAyRotxuUOTmKGnEScvFKJFpG9jHdJI-sWtpktGMg1TC84URA.HRCjnjLamoxUMSrhirdZr:j2/wk/S,ym0q9x 9dkqLFPBHss1c9Nuk:temnLLd0esw: aUiA", qr.Level.M, false)
+    show("73qKI2KxHLi.riT6 08z V5.3hoZr5iqo- 1mqmjj3tIgcyR2lqiGtfARZ-z7zAcZdkYsbRQEwy/IKGyGARudFeMnfEDilxr6HxTavECOlVJEXuBdETo2qK:euDKo3MmKcX:57v CIyax v/v87rK.6//AIlLHzJMU2,wSr.,:QtW3kocNC29THkg188uX-SLudsvwu:BKk4ay4j5tSU3Jn7a1OxHQ-fD9RJ,t3Cz3C1RH67vDPTF22,FG", qr.Level.Q, false)
+    show("V3XY1r:2CsxkSob/gIdv,m6cuObgXN79DmeD7UT8n018Byt99HChkDhwP.XmCbGePD85y-vF men fdyG4Or6C3y2/Ecmp .BwFJaU24Gb,YGoYOZNi/SXBSa8L-r5FYcEN:21:Um99FL18 SsoXBpdqLUb,uf6i4Cc.C6-cw/:wBixJ/,508Z6Ty /EmiJEs2S1DvLaqN6N.4i1cZ44:JNzH0C:1TIbI7qjjIcsiLR:v.lVB,PKr4Fh08Viw:KiU,fQ6Cz:qHF7D6fS0sFxoWd/5YqUOJREy2YvknsLWUVEPLTEttYkKSGv1zm,HW4Zu5idTOYTa9j1b9g rNDsZ4EH/MPROEh P,kgvVLCw0JnUd/tl9 q9tL2-.:MUJdeWxm2/sj5G2qHr8mu53faKnW8OJDN:KQX6aTheWLgm2ZlQ4z991C/hEu7P--WVX4d6uHs .5 f9J-gZvNy,:eWw7mw-v5zu5H,wuNfhAF15ro6MiJ hnwLvewjTneVZoCG WzW8bvNetVB3Htj5 Fo 4.6a6Z4vP3qH3,RdL6/Bu3AITJ OhqiI6dL8zbS42gAdj93:kLpBs8GT8Ix2GUz.V/", qr.Level.Q, false)
+    show("LNSaHSqpvlW/9QUOgEnVOLb2MVA4 L7hJdQl  k6u/SkKo.jA8ur X2YJgYnojm70BDAYrRqUb8j 1Sh3yW5rb-SiNqX-A,MXg84rvYKel2BZj5ww8vFrBaxDdpLAM.HCYD9 FhJ6krIr4.a1W1TwMiE8ca48NC6y,5SQnSrpRv01nKdF8,f/oU7b75T/LDxh.MBT,aNzvX,7RnWPk3t..G2G7jAeCVB9tBkihKpd9K.MMsv:lMI:ILlvJGOUshkW6Ao-eHT kdQr9.h. sx5eDKgy OkkhNw0Pujbip-TxsqC3A BbSa0pnHC:7hnoYpj//khJ4/4YPR.zDUfAdxR083B7AFZ4F 5zFmKdQdyRWfADGwsbqexaN-VvjchdQw1OaORpbzZNhvPnL3NBElpNSiC/gYn9Iv/DfbkezLcLN,9k/aXEvROgYa18phGKlZ1p.VQZ3F/ GvSyp8S,4WNUTBiqMAsckLGP3ko2V6Nk,xqZgK,AOYkZh9mrUlE fzQSjp2t3g P,v.EZGhC5NP 2K.lIgQES/mCNuV6eWHzCmlj6KHV XRQkPiCTGa z/luUt6wSrKDTcdTe:VIo8UWFIKCPk,n.,yYz-fc:en5ofR7jAjdoaBqyaEbs4X:N Pee13edB4K870Ba3 2klbnNLzApfnJY0j/7:iQtdExwSusUt8A,co11k3ZCmNehcKhOYZi8,Qe6tiCdtcRc7VnWoBDSZ2il715G6NY:7hWx3qbHyW85UtW..vz1zUdF9G4KDu.Kp5U5 9Yd48YQkuQv:Z,Z.Fagz,Fp6R.qn5yVZaGa.cJ6,Op63cUHBQj0dX-Kuj3ONxN0Rv,TF0Z.YMF83Will-I0luLFrI5UevXX1kzbfi:Bp3RKv G-v7V.7LHn9 j4g DK96.zsRFTtQ6p3HfELmihEOC3dD9WUBeSGvT/VzMb77gwR:oro4mAoVL0ZvzLhpi2zp8n5dHU4,LVi-Wye,IsZp:nT4bD", qr.Level.Q, false)
+    show("DeH,L.W1m2zIPy6DO1H.oGOKW:ae75", qr.Level.H, false)
+    show(" Bj8/ZlY/1:jGcVbwmOsmYrz2d/AxO9bXbhlaGyopnEoVQZsR.yTN8v4e4ounQhFqpNu7.76AysqVYL:2K1VH eAZc1Vhf4lhSQEsTScp-lF5VQ:IZFy1G4J.R0BVu,kM7Zfp1Z.z.eO8Oob:Zu6mbORTJs0dns3tvrsc:YB.io76EHhdT4JVxfvTVCYPUcDnWuSeFoGw,2ggJMcIhuEAUOz:aAqNK6nt1FTxtJ-.P/n7W3N:-Swx/Yn  ", qr.Level.H, false)
+    show("POLPXkeVHTZPispfUC24TQ9gvCEug:aUj4ctfrg1:WvVLpCUAF.Bhei rpmvLKsx6TF8jsw.f9WL-F.,yXyxuyRk2cMqBHxjHPVQS8/zyTusE7sZnXvTy49.eG1m6sdverLKNIWpsYIFvlUiYZycRSmAdva/fxpmid2chiW/FHym bOKzz,xfYfzN-Sll,k4vT6p6tTG6aH,5eYEpfMw/aHuS0VtG92qm2vd7A:vj/ck:HIjzvIChEHFg-pnV22dzznHzkQu0Ef.i1NCOl3LGPrL0t3N37S1CeCL/HHjEiacwJ/O7vDAwXH4cKc2AcnJdNUhsO4pbuTb6nifPA3DzctiTFR Hyrtn6d.kNfOB65joc-DSsQWq.z6iSRzu91H3wx1gvC 7HB::,UCHfATOZCwPaYFJ4WVvjwP6CfctTSZlwzzXb,db59tqGp57sDw8IfGH/ntik3r4np2bWMfIJY9Q5oLiKvI8y0m,phh1Sy,,KJ91GM4fD8qi9EGpSb-M/-dWinn8U/n3LK-opVwhmkwRv 3m7pUt1uY U7NDn:7aU8WQB..gyDxNANHRMMfUdL,J0LbYhib. jTjvZ-Np4B", qr.Level.H, false)
+    show(":rRDTL7ZHCqLDNLy0hkpfEaC/A8epIntdoFpOsaCSPj.u0lj5OyR7ZyIO3MUX,8gvWMcc8BxRPq:WWiNFAVWdT10Mz1Zjk8:JfW25c4tfHJya0QYEse7Gi4k2P73scQx5y2M-Rc-Eago u.Hj71D3pWT99G0p/orLKnLAFD9bYSEualYCh7VLYR YP8vmp3go-shDzuPNgv:YF-9:E3GI:ooxQdfy/DWdHjHKAmbAeF5QEAxKiHhj9J9KsuB,vdblJVG0Hzyj/fhe..70732q5DeoAXJ3FcdBzHTMJmdLRuWSitHdgytikuvR8iYUZjRZD1wDpB/MZ0b7tH0kjgg.9OIFlzCnWL6wb7suqdj1kh9B3L.,3Vmgyon.,qy9bw6QIWvWQ-T,41:9nRdnW,H VRv6XWsF7YODi U8M-cJs4h68.w1fx6Rdfz6RMeVrzRIrzES2aOL5nHlZG EGxUiYxojUMo6YjVkEit8JFqF8cBnj04l-BF9xBZPH5gFOxgUKHN-vr1Yxdhx7MshIa.y6CgeuLKyG6/NDpQ13QMChAJmHwbhdz3,khvHcB Vcx02 Op:aQL6, ahq16IBAr-k6C:XKSJWW6k6 f7DjDfSPFTPClNf6ZmQ97SwxVrnsGD0Z/J5 ,TuCV8s9-bnbMITPso:qt4dPHY,akcf/7EAAXBB2oKFHmSZAUVUaLvX,q2bLkds/NK24wfIzHy-kjV6Ft2IpFSU7sH-CH89PRo0KeVFa.tSS-KcQYyFobHoD3h/jqgOQe8biRtpAW41DuhM:4VGDqFNupRW wz3.O0TAxU77KesH4Z2HiFtoALPLTrSph.5EEaIhrWc0OpQHvyuarfk.sZchKxeJyQrcpAxppboP.MwXxthsxHLpeSS721Zk/IL.3lXFzxXxNGOtNzQA47TRrYApy:NzDz4x-J CfRMsQLt,P4KumP.UrUbrTTITl7WR dLT.IvL.anc37zsx4MNrQjRlWicHTP1/", qr.Level.H, false)
+    show("273012264572852856779259312328820643895989822786824089733598007425532729422331625527206314061772268713201836657794638605668911245130699847683542792092382846551621067153348375789162900847303883139120099380411722760997984340278204076785476131067752292592099982089198538565494218568493191520227422703115296596921669643043869898699708840116596325149745249000293373359229881792785353900614336433446441029054926490852787991771070698743835953372172354417831917556199108640571233572645417719565798032632975640379263569902681567231179337267277816336629571871535701643507675606965938864129329168585168118179097051776115732174592966428432915920565915536731844924695084678664206949151364375594992423191914379749316120060423570524639876632858373431884651533439868705986905836318194186833223825811757530708228069735761783121494931316515336369016478833588258143358748333686457356680932812364966089943268873820040274", qr.Level.L, false)
+    show("QX:RJZOA7FU9BLPMF52HN/GDKI %7+W-714IFC34%S2%9$6.*SAST64HQV4Q*JP6DM1516LI6RFW8WE9V9$GKGZXMS*VATEGQS9KCI6C %0A7D78VXT:CE/AROVUW.51%2MN%. FG$C.8GTW4/:RXD5D+0I$Z5%Q%H0HPH2WM%D80-OR+056$C*W S: HDON 3:. A2TF.MC*GH$ 7IK:.PS8HDBPR Q-N1PH7+4GY.3EVNA:CW+7*BR14*O9F1EJ9VZL3KVN83RJFK1PY/8X DD3SYN$-J33 AB0IDH0H9P6DE7QTON+EWCNF3+N/0*$D$X8$-NY*MI69SW3+JW$$P/OJL$BH:X*Q1-+$04O$ERGR76C3ZVF0ODVTAJAS4 00W%BG5P16V L8T%PTNL%NYBFFBLBV0TIQVRX670Y.J8.0KT9RK0BHL EY4FLP7NWIE+NK/S:VLB44X3J3JAV76*+.D26B57F22DODAWB7+M95RJ1J*9", qr.Level.L, false)
+    show("553271906507532058303127634094753655772873274471841665540591384701913839875159130044942017217642886807677067501938780788054395249779040972456294074001602404659142309545767517981673040626798016655961689763175114403733260864558510679148431561238109525228783098289753637488672106284915838941425285787170316764130002488621304739642413419245649949925110876363068377048391775730412779807137336396214375631487026582950511316097540981756041750475141099733566967257268787556619578943168526350838458018106809633730613264710165928578772657872187595091921955291816243766823373488380862816711182098183574758373734132387434131749268914565106483828403869393751647542845378048012053660935550063020107147902605541312303256613324380277698008338005741061955455798903132602437484782420382070304356091477282853355346579871423010491758106851849525781459882854571509014163352477442135012247481695861964120528959866567391078", qr.Level.M, false)
+    show("804285063056102470973657833376146407622414827075542710097069833264400450581976017014917598692716970044609480112016136901211722027440685411541933810261635562018235622929463839920706435670017117151436947313616367553385212152520729307048031907033666042773037786062010899014236209947739984876348943640076875166535011695931017271420211703585184262638623679163441161211524346237648303182338572305022952546994952619807348098276569714220619370339821461774801480913853223564473010023548350790601897355871210212263993697242943527210617479075478020605365810123021862987902019643865971396769231545340553983370399601735652051502008474319922176572509801030544441777804015968221784167504375896344464861926997968001896722276674222316199656933931202250989858180037019309208417734560062383596264699582466181012899751947456307501069539373756212385943939359924583494422941609581733438706465216937089968044661876297026979", qr.Level.Q, false)
+    show(":QP+1N5:6LPHE/X64%7IP0O*9U%9*L9K1M::KOT79SAZF2UU+NIN9PWF7768ML-:96A E5Y:KG.DZK$FW ZBLP:YMT.%PNXCVA%PQCG0LY:F12GXB+3*OEQB/PPIUQ22+95%D09$+6SVUOI.9..:8L28*FZ.ER82G*C86L.1XU*KC6D7J.MFRE7KIHU8.:*W0U3XJ/GT+K+2*Q*% BB68A:Q$%1MI:4ZI6C.OX%03:AV*PBQ2M4MF*K7Z3Z4QFMIB%:LIP.PT8ZTTQ1.*JSIUG29+/38F F26SW6R  8X+HPJ72A.F9NTM+HKDZOISAJA97G/%P 5YMM5+-IM4P5%J02$DD/JDQ.X2XSAKO+GOW*70W3BT3C$+1Y5KS6KI352U6J2U-A7JVH9YK.+T37ARLN.07G:9ND7NPS:3-5BM/0FJ/.-IE -DBR0N3UW5T%3D8NS8Q/8E89496RY/Z6/XTTXPM25+C1T6RKIPW3W%PBMHMB.I*G", qr.Level.H, false)
+    capline("L", "digits", "7", 41, 7089, qr.Level.L)
+    capline("L", "alnum", "A", 25, 4296, qr.Level.L)
+    capline("L", "bytes", "a", 17, 2953, qr.Level.L)
+    capline("M", "digits", "7", 34, 5596, qr.Level.M)
+    capline("M", "alnum", "A", 20, 3391, qr.Level.M)
+    capline("M", "bytes", "a", 14, 2331, qr.Level.M)
+    capline("Q", "digits", "7", 27, 3993, qr.Level.Q)
+    capline("Q", "alnum", "A", 16, 2420, qr.Level.Q)
+    capline("Q", "bytes", "a", 11, 1663, qr.Level.Q)
+    capline("H", "digits", "7", 17, 3057, qr.Level.H)
+    capline("H", "alnum", "A", 10, 1852, qr.Level.H)
+    capline("H", "bytes", "a", 7, 1273, qr.Level.H)
+    small()
+
+fn small():
+    print("== misc")
+    match qr.encode("abc", qr.Level.M):
+        Ok(code) =>
+            print(code.is_dark(-1, 0), code.is_dark(0, -1), code.is_dark(code.size, 0), code.is_dark(0, code.size), code.is_dark(0, 0), code.is_dark(1, 1))
+            print(code.size, code.version)
+        Err(e) => print(e)
+    let data: list[u8] = [97, 98, 99]
+    match qr.encode_bytes(data, qr.Level.M):
+        Ok(code) => print(code.version, code.size)
+        Err(e) => print(e)
+    match qr.encode("", qr.Level.L):
+        Ok(code) => print(code.version, code.size)
+        Err(e) => print(e)
+    print(version_of(repeat("a", 3000), qr.Level.L))
+    print(version_of(repeat("7", 7090), qr.Level.L))
+    var big: list[u8] = []
+    var i = 0
+    while i < 3000:
+        big.push(7)
+        i = i + 1
+    match qr.encode_bytes(big, qr.Level.L):
+        Ok(_) => print("ok")
+        Err(_) => print("ERR")

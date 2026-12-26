@@ -1,0 +1,473 @@
+== suite 229Q Spec Example 2.4. Sequence of Mappings
+[{"name":"Mark McGwire","hr":65,"avg":0.278},{"name":"Sammy Sosa","hr":63,"avg":0.288}]
+== suite 27NA Spec Example 5.9. Directive Indicator
+"text"
+== suite 2LFX Spec Example 6.13. Reserved Directives [1.3]
+"foo"
+== suite 2XXW Spec Example 2.25. Unordered Sets
+{"Mark McGwire":null,"Sammy Sosa":null,"Ken Griff":null}
+== suite 3GZX Spec Example 7.1. Alias Nodes
+{"First occurrence":"Foo","Second occurrence":"Foo","Override anchor":"Bar","Reuse anchor":"Bar"}
+== suite 4CQQ Spec Example 2.18. Multi-line Flow Scalars
+{"plain":"This unquoted scalar spans many lines.","quoted":"So does this quoted scalar.\n"}
+== suite 4GC6 Spec Example 7.7. Single Quoted Characters
+"here's to \"quotes\""
+== suite 4QFQ Spec Example 8.2. Block Indentation Indicator [1.3]
+["detected\n","\n\n# detected\n"," explicit\n","detected\n"]
+== suite 4ZYM Spec Example 6.4. Line Prefixes
+{"plain":"text lines","quoted":"text lines","block":"text\n \tlines\n"}
+== suite 57H4 Spec Example 8.22. Block Collection Nodes
+{"sequence":["entry",["nested"]],"mapping":{"foo":"bar"}}
+== suite 5BVJ Spec Example 5.7. Block Scalar Indicators
+{"literal":"some\ntext\n","folded":"some text\n"}
+== suite 5C5M Spec Example 7.15. Flow Mappings
+[{"one":"two","three":"four"},{"five":"six","seven":"eight"}]
+== suite 5GBF Spec Example 6.5. Empty Lines
+{"Folding":"Empty line\nas a line feed","Chomping":"Clipped empty lines\n"}
+== suite 5KJE Spec Example 7.13. Flow Sequence
+[["one","two"],["three","four"]]
+== suite 5NYZ Spec Example 6.9. Separated Comment
+{"key":"value"}
+== suite 5TYM Spec Example 6.21. Local Tag Prefix
+"fluorescent"
+"green"
+== suite 5WE3 Spec Example 8.17. Explicit Block Mapping Entries
+{"explicit key":null,"block key\n":["one","two"]}
+== suite 6BCT Spec Example 6.3. Separation Spaces
+[{"foo":"bar"},["baz","baz"]]
+== suite 6CK3 Spec Example 6.26. Tag Shorthands
+["foo","bar","baz"]
+== suite 6HB6 Spec Example 6.1. Indentation Spaces
+{"Not indented":{"By one space":"By four\n  spaces\n","Flow style":["By two","Also by two","Still by two"]}}
+== suite 6JQW Spec Example 2.13. In literals, newlines are preserved
+"\\//||\\/||\n// ||  ||__\n"
+== suite 6LVF Spec Example 6.13. Reserved Directives
+"foo"
+== suite 6VJK Spec Example 2.15. Folded newlines are preserved for "more indented" and blank lines
+"Sammy Sosa completed another fine season with great stats.\n\n  63 Home Runs\n  0.288 Batting Average\n\nWhat a year!\n"
+== suite 6WLZ Spec Example 6.18. Primary Tag Handle [1.3]
+"bar"
+"bar"
+== suite 6WPF Spec Example 6.8. Flow Folding [1.3]
+" foo\nbar\nbaz "
+== suite 6ZKB Spec Example 9.6. Stream
+"Document"
+null
+{"matches %":20}
+== suite 735Y Spec Example 8.20. Block Node Types
+["flow in block","Block scalar\n",{"foo":"bar"}]
+== suite 7A4E Spec Example 7.6. Double Quoted Lines
+" 1st non-empty\n2nd non-empty 3rd non-empty "
+== suite 7BUB Spec Example 2.10. Node for “Sammy Sosa” appears twice in this document
+{"hr":["Mark McGwire","Sammy Sosa"],"rbi":["Sammy Sosa","Ken Griffey"]}
+== suite 7FWL Spec Example 6.24. Verbatim Tags
+{"foo":"baz"}
+== suite 7T8X Spec Example 8.10. Folded Lines - 8.13. Final Empty Lines
+"\nfolded line\nnext line\n  * bullet\n\n  * list\n  * lines\n\nlast line\n"
+== suite 87E4 Spec Example 7.8. Single Quoted Implicit Keys
+{"implicit block key":[{"implicit flow key":"value"}]}
+== suite 8G76 Spec Example 6.10. Comment Lines
+== suite 8UDB Spec Example 7.14. Flow Sequence Entries
+["double quoted","single quoted","plain text",["nested"],{"single":"pair"}]
+== suite 93WF Spec Example 6.6. Line Folding [1.3]
+"trimmed\n\n\nas space"
+== suite 96L6 Spec Example 2.14. In the folded scalars, newlines become spaces
+"Mark McGwire's year was crippled by a knee injury.\n"
+== suite 98YD Spec Example 5.5. Comment Indicator
+== suite 9DXL Spec Example 9.6. Stream [1.3]
+{"Mapping":"Document"}
+null
+{"matches %":20}
+== suite 9SHH Spec Example 5.8. Quoted Scalar Indicators
+{"single":"text","double":"text"}
+== suite 9TFX Spec Example 7.6. Double Quoted Lines [1.3]
+" 1st non-empty\n2nd non-empty 3rd non-empty "
+== suite 9U5K Spec Example 2.12. Compact Nested Mapping
+[{"item":"Super Hoop","quantity":1},{"item":"Basketball","quantity":4},{"item":"Big Shoes","quantity":1}]
+== suite 9WXW Spec Example 6.18. Primary Tag Handle
+"bar"
+"bar"
+== suite A2M4 Spec Example 6.2. Indentation Indicators
+{"a":["b",["c","d"]]}
+== suite A6F9 Spec Example 8.4. Chomping Final Line Break
+{"strip":"text","clip":"text\n","keep":"text\n"}
+== suite B3HG Spec Example 8.9. Folded Scalar [1.3]
+"folded text\n"
+== suite BEC7 Spec Example 6.14. “YAML” directive
+"foo"
+== suite C2DT Spec Example 7.18. Flow Mapping Adjacent Values
+{"adjacent":"value","readable":"value","empty":null}
+== suite C4HZ Spec Example 2.24. Global Tags
+[{"center":{"x":73,"y":129},"radius":7},{"start":{"x":73,"y":129},"finish":{"x":89,"y":102}},{"start":{"x":73,"y":129},"color":16772795,"text":"Pretty vector drawing."}]
+== suite CC74 Spec Example 6.20. Tag Handles
+"bar"
+== suite CT4Q Spec Example 7.20. Single Pair Explicit Entry
+[{"foo bar":"baz"}]
+== suite CUP7 Spec Example 5.6. Node Property Indicators
+{"anchored":"value","alias":"value"}
+== suite DBG4 Spec Example 7.10. Plain Characters
+["::vector",": - ()","Up, up, and away!",-123,"http://example.com/foo#bar",["::vector",": - ()","Up, up and away!",-123,"http://example.com/foo#bar"]]
+== suite DWX9 Spec Example 8.8. Literal Content
+"\n\nliteral\n \n\ntext\n"
+== suite F8F9 Spec Example 8.5. Chomping Trailing Lines
+{"strip":"# text","clip":"# text\n","keep":"# text\n\n"}
+== suite FQ7F Spec Example 2.1. Sequence of Scalars
+["Mark McGwire","Sammy Sosa","Ken Griffey"]
+== suite G4RS Spec Example 2.17. Quoted Scalars
+{"unicode":"Sosa did fine.☺","control":"\u00081998\t1999\t2000\n","hex esc":"\r\n is \r\n","single":"\"Howdy!\" he cried.","quoted":" # Not a 'comment'.","tie-fighter":"|\\-*-/|"}
+== suite G992 Spec Example 8.9. Folded Scalar
+"folded text\n"
+== suite HMK4 Spec Example 2.16. Indentation determines scope
+{"name":"Mark McGwire","accomplishment":"Mark set a major league home run record in 1998.\n","stats":"65 Home Runs\n0.278 Batting Average\n"}
+== suite HMQ5 Spec Example 6.23. Node Properties
+{"foo":"bar","baz":"foo"}
+== suite HS5T Spec Example 7.12. Plain Lines
+"1st non-empty\n2nd non-empty 3rd non-empty"
+== suite J3BT Spec Example 5.12. Tabs and Spaces
+{"quoted":"Quoted \t","block":"void main() {\n\tprintf(\"Hello, world!\\n\");\n}\n"}
+== suite J7PZ Spec Example 2.26. Ordered Mappings
+[{"Mark McGwire":65},{"Sammy Sosa":63},{"Ken Griffy":58}]
+== suite J9HZ Spec Example 2.9. Single Document with Two Comments
+{"hr":["Mark McGwire","Sammy Sosa"],"rbi":["Sammy Sosa","Ken Griffey"]}
+== suite JHB9 Spec Example 2.7. Two Documents in a Stream
+["Mark McGwire","Sammy Sosa","Ken Griffey"]
+["Chicago Cubs","St Louis Cardinals"]
+== suite JQ4R Spec Example 8.14. Block Sequence
+{"block sequence":["one",{"two":"three"}]}
+== suite JS2J Spec Example 6.29. Node Anchors
+{"First occurrence":"Value","Second occurrence":"Value"}
+== suite K527 Spec Example 6.6. Line Folding
+"trimmed\n\n\nas space"
+== suite K858 Spec Example 8.6. Empty Scalar Chomping
+{"strip":"","clip":"","keep":"\n"}
+== suite L9U5 Spec Example 7.11. Plain Implicit Keys
+{"implicit block key":[{"implicit flow key":"value"}]}
+== suite LE5A Spec Example 7.24. Flow Nodes
+["a","b","c","c",""]
+== suite LQZ7 Spec Example 7.4. Double Quoted Implicit Keys
+{"implicit block key":[{"implicit flow key":"value"}]}
+== suite M5C3 Spec Example 8.21. Block Scalar Nodes
+{"literal":"value\n","folded":"value\n"}
+== suite M7A3 Spec Example 9.3. Bare Documents
+"Bare document"
+"%!PS-Adobe-2.0 # Not the first line\n"
+== suite M9B4 Spec Example 8.7. Literal Scalar
+"literal\n\ttext\n"
+== suite MJS9 Spec Example 6.7. Block Folding
+"foo \n\n\t bar\n\nbaz\n"
+== suite NP9H Spec Example 7.5. Double Quoted Line Breaks
+"folded to a space,\nto a line feed, or \t \tnon-content"
+== suite P2AD Spec Example 8.1. Block Scalar Header
+["literal\n"," folded\n","keep\n\n"," strip"]
+== suite P76L Spec Example 6.19. Secondary Tag Handle
+"1 - 3"
+== suite P94K Spec Example 6.11. Multi-Line Comments
+{"key":"value"}
+== suite PBJ2 Spec Example 2.3. Mapping Scalars to Sequences
+{"american":["Boston Red Sox","Detroit Tigers","New York Yankees"],"national":["New York Mets","Chicago Cubs","Atlanta Braves"]}
+== suite PRH3 Spec Example 7.9. Single Quoted Lines
+" 1st non-empty\n2nd non-empty 3rd non-empty "
+== suite Q88A Spec Example 7.23. Flow Content
+[["a","b"],{"a":"b"},"a","b","c"]
+== suite Q8AD Spec Example 7.5. Double Quoted Line Breaks [1.3]
+"folded to a space,\nto a line feed, or \t \tnon-content"
+== suite QF4Y Spec Example 7.19. Single Pair Flow Mappings
+[{"foo":"bar"}]
+== suite R4YG Spec Example 8.2. Block Indentation Indicator
+["detected\n","\n\n# detected\n"," explicit\n","\t\ndetected\n"]
+== suite RTP8 Spec Example 9.2. Document Markers
+"Document"
+== suite RZT7 Spec Example 2.28. Log File
+{"Time":"2001-11-23 15:01:42 -5","User":"ed","Warning":"This is an error message for the log file"}
+{"Time":"2001-11-23 15:02:31 -5","User":"ed","Warning":"A slightly different error message."}
+{"Date":"2001-11-23 15:03:17 -5","User":"ed","Fatal":"Unknown variable \"bar\"","Stack":[{"file":"TopClass.py","line":23,"code":"x = MoreObject(\"345\\n\")\n"},{"file":"MoreClass.py","line":58,"code":"foo = bar"}]}
+== suite S4JQ Spec Example 6.28. Non-Specific Tags
+["12",12,"12"]
+== suite S9E8 Spec Example 5.3. Block Structure Indicators
+{"sequence":["one","two"],"mapping":{"sky":"blue","sea":"green"}}
+== suite SSW6 Spec Example 7.7. Single Quoted Characters [1.3]
+"here's to \"quotes\""
+== suite SYW4 Spec Example 2.2. Mapping Scalars to Scalars
+{"hr":65,"avg":0.278,"rbi":147}
+== suite T26H Spec Example 8.8. Literal Content [1.3]
+"\n\nliteral\n \n\ntext\n"
+== suite T4YY Spec Example 7.9. Single Quoted Lines [1.3]
+" 1st non-empty\n2nd non-empty 3rd non-empty "
+== suite T5N4 Spec Example 8.7. Literal Scalar [1.3]
+"literal\n\ttext\n"
+== suite TE2A Spec Example 8.16. Block Mappings
+{"block mapping":{"key":"value"}}
+== suite TL85 Spec Example 6.8. Flow Folding
+" foo\nbar\nbaz "
+== suite U3C3 Spec Example 6.16. “TAG” directive
+"foo"
+== suite U9NS Spec Example 2.8. Play by Play Feed from a Game
+{"time":"20:03:20","player":"Sammy Sosa","action":"strike (miss)"}
+{"time":"20:03:47","player":"Sammy Sosa","action":"grand slam"}
+== suite UDR7 Spec Example 5.4. Flow Collection Indicators
+{"sequence":["one","two"],"mapping":{"sky":"blue","sea":"green"}}
+== suite UT92 Spec Example 9.4. Explicit Documents
+{"matches %":20}
+null
+== suite W42U Spec Example 8.15. Block Sequence Entry Types
+[null,"block node\n",["one","two"],{"one":"two"}]
+== suite W4TN Spec Example 9.5. Directives Documents
+"%!PS-Adobe-2.0\n"
+null
+== suite WZ62 Spec Example 7.2. Empty Content
+{"foo":"","":"bar"}
+== suite XV9V Spec Example 6.5. Empty Lines [1.3]
+{"Folding":"Empty line\nas a line feed","Chomping":"Clipped empty lines\n"}
+== suite YD5X Spec Example 2.5. Sequence of Sequences
+[["name","hr","avg"],["Mark McGwire",65,0.278],["Sammy Sosa",63,0.288]]
+== suite Z67P Spec Example 8.21. Block Scalar Nodes [1.3]
+{"literal":"value\n","folded":"value\n"}
+== suite Z9M4 Spec Example 6.22. Global Tag Prefix
+["bar"]
+== suite ZF4X Spec Example 2.6. Mapping of Mappings
+{"Mark McGwire":{"hr":65,"avg":0.278},"Sammy Sosa":{"hr":63,"avg":0.288}}
+== suite DK95/02 Tabs that look like indentation
+{"foo":"bar baz"}
+== suite MUS6/02 Directive variants
+null
+== suite 54T7 Flow Mapping
+{"foo":"you","bar":"far"}
+== suite 7ZZ5 Empty flow collections
+{"nested sequences":[[[[]]],[[{}]]],"key1":[],"key2":{}}
+== suite DE56/04 Trailing tabs in double quoted
+"5 trailing tab"
+== suite SKE5 Anchor before zero indented sequence
+{"seq":["a","b"]}
+== suite 5MUD Colon and adjacent value on next line
+{"foo":"bar"}
+== suite 7W2P Block Mapping with Missing Values
+{"a":null,"b":null,"c":null}
+== suite 3RLN/02 Leading tabs in double quoted
+"3 leading tab"
+== suite D83L Block scalar indicator order
+["explicit indent and chomp","chomp and explicit indent"]
+== suite 8MK2 Explicit Non-Specific Tag
+"a"
+== suite AZW3 Lookahead test cases
+[{"bla\"keks":"foo"},{"bla]keks":"foo"}]
+== suite SM9W/00 Single character streams
+[null]
+== suite J7VC Empty Lines Between Mapping Elements
+{"one":2,"three":4}
+== suite MXS3 Flow Mapping in Block Sequence
+[{"a":"b"}]
+== suite 7Z25 Bare document after document end marker
+"scalar1"
+{"key":"value"}
+== suite 2AUY Tags in Block Sequence
+["a","b",42,"d"]
+== suite R52L Nested flow mapping sequence and mappings
+{"top1":["item1",{"key2":"value2"},"item3"],"top2":"value2"}
+== suite 4Q9F Folded Block Scalar [1.3]
+"ab cd\nef\n\ngh\n"
+== suite EHF6 Tags for Flow Objects
+{"k":["a","b"]}
+== suite 9FMG Multi-level Mapping Indent
+{"a":{"b":{"c":"d"},"e":{"f":"g"}},"h":"i"}
+== suite 4V8U Plain scalar with backslashes
+"plain\\value\\with\\backslashes"
+== suite DE56/01 Trailing tabs in double quoted
+"2 trailing\t tab"
+== suite L24T/01 Trailing line of spaces
+{"foo":"x\n \n"}
+== suite ZWK4 Key with anchor after missing explicit mapping value
+{"a":1,"b":null,"c":3}
+== suite MZX3 Non-Specific Tags on Scalars
+["plain","double quoted","single quoted","block\n","plain again"]
+== suite 9BXH Multiline doublequoted flow mapping key without value
+[{"single line":null,"a":"b"},{"multi line":null,"a":"b"}]
+== suite JEF9/02 Trailing whitespace in streams
+["\n"]
+== suite 8KB6 Multiline plain flow mapping key without value
+[{"single line":null,"a":"b"},{"multi line":null,"a":"b"}]
+== suite H3Z8 Literal unicode
+{"wanted":"love ♥ and peace ☮"}
+== suite C2SP (lỗi)
+ERR
+== suite W9L4 (lỗi)
+ERR
+== suite Y79Y/009 (lỗi)
+ERR
+== suite Y79Y/000 (lỗi)
+ERR
+== suite B63P (lỗi)
+ERR
+== suite Q4CL (lỗi)
+ERR
+== suite SR86 (lỗi)
+ERR
+== suite Y79Y/007 (lỗi)
+ERR
+== suite CML9 (lỗi)
+ERR
+== suite QB6E (lỗi)
+ERR
+== suite G5U8 (lỗi)
+ERR
+== suite N782 (lỗi)
+ERR
+== suite 9MMA (lỗi)
+ERR
+== suite VJP3/00 (lỗi)
+ERR
+== suite 9C9N (lỗi)
+ERR
+== suite H7J7 (lỗi)
+ERR
+== suite Y79Y/003 (lỗi)
+ERR
+== suite U99R (lỗi)
+ERR
+== suite 6S55 (lỗi)
+ERR
+== suite 236B (lỗi)
+ERR
+== suite 4H7K (lỗi)
+ERR
+== suite 3HFZ (lỗi)
+ERR
+== suite 9MAG (lỗi)
+ERR
+== suite 2CMS (lỗi)
+ERR
+== suite CVW2 (lỗi)
+ERR
+== suite SY6V (lỗi)
+ERR
+== suite JKF3 (lỗi)
+ERR
+== suite 55WF (lỗi)
+ERR
+== suite SF5V (lỗi)
+ERR
+== suite G7JE (lỗi)
+ERR
+== suite EW3V (lỗi)
+ERR
+== suite BF9H (lỗi)
+ERR
+== suite RHX7 (lỗi)
+ERR
+== suite MUS6/00 (lỗi)
+ERR
+== suite 8XDJ (lỗi)
+ERR
+== suite 9MQT/01 (lỗi)
+ERR
+== suite 4JVG (lỗi)
+ERR
+== suite D49Q (lỗi)
+ERR
+== suite YJV2 (lỗi)
+ERR
+== suite Y79Y/005 (lỗi)
+ERR
+== scalars null
+ERR
+== scalars bool
+[true,true,true,false,false,false,"yes","no","on","off","y","n"]
+== scalars int
+[0,-1,5,12345,7,15,31,255,"1_000","0b11",9223372036854775807]
+== scalars float
+[0.5,-2.25,0.5,5.0,1000.0,0.015,-300.0,Infinity,-Infinity,Infinity,NaN,NaN,"1.0.0","1e",".e5"]
+== scalars str
+["abc","a b","1a","0x","0xG","--1","+",".","1","2","3",4,5.0,true,null]
+== map order
+{"z":1,"a":2,"m":3}
+== keys scalar
+{"1":"a","true":"b","null":"c","q":"d","e":"f"}
+== nested
+{"a":{"b":{"c":[1,2,{"d":"e"}]},"f":["g",{"h":"i","j":"k"}]}}
+== flow multi-line
+{"a":[1,2],"b":{"c":"d","e":"f"}}
+== flow pairs
+[{"a":1},"b",{"c":2},{"d":3}]
+== anchors
+{"base":{"x":1,"y":[1,2]},"copy":{"x":1,"y":[1,2]},"list":["a","b"],"again":[["a","b"],["a","b"]]}
+== anchor scalar
+["hello","hello","5","5"]
+== double quoted escapes
+"tab\there\nnl Aé😀 \\ \" / \u0000   \u001b\u0007\u0008\u000b\u000c\r"
+== single quoted
+"it's 'quoted' \\n no escape"
+== quoted folding
+{"a":"one two\nthree","b":"x y","c":"esc cont"}
+== plain multi-line
+{"key":"first second\nthird","other":"x"}
+== literal clip
+{"a":"line1\n indented\nline3\n"}
+== literal keep
+{"a":"x\n\n\n","b":1}
+== literal strip
+{"a":"x","b":1}
+== literal indicator
+{"a":"  two extra\nbase\n","b":1}
+== folded
+{"a":"one two\nthree\n more\nfour\n","b":"x y"}
+== folded keep
+{"a":"x\n\n\n"}
+== comments
+{"a":1,"b":["x","y"]}
+== hash in scalar
+{"a":"b#c","d":"e # f","g":"h"}
+== colon in scalar
+{"a":"b:c","url":"http://x.y/z","time":"12:30:45"}
+== docs multi
+{"a":1}
+["b"]
+"c"
+== doc markers
+"text"
+"lit\n"
+""
+"folded\n"
+== empty doc
+null
+"a"
+== directive
+{"a":1}
+== seq in seq
+[["a","b"],["c"],["d"]]
+== seq same indent
+{"a":[1,2],"b":3}
+== explicit key
+{"a":1,"b":null,"c":3}
+== empty values
+{"a":null,"b":null,"c":"","d":{"e":null}}
+== unicode
+{"ключ":"значение","日本":"語","emoji":"😀","vi":"Tiếng Việt"}
+== long key
+{"xxxxx":"v"}
+== crlf
+{"a":1,"b":["x","y"]}
+== bom
+{"a":1}
+== empty stream
+== only comment
+== accessors
+Some(1)
+Some(2.5)
+Some(1.0)
+Some("x")
+Some(true)
+true
+true true true true
+Some("d")
+true
+== parse first doc only
+Some("a")
+3 4
+0
+ERR
+== limits
+ERR deep flow
+ERR deep block
+ERR bomb
+ERR dup 3 1
+ERR dup flow 1 8
+ERR alias 1 4

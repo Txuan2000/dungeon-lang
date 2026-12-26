@@ -1,0 +1,800 @@
+## Giải mã đầu vào terminal thành phím, dán và đổi cỡ cửa sổ; thuần tính toán, không đọc terminal.
+##
+##     import std.keys
+##
+##     var d = keys.decoder()
+##     for e in d.feed([0x1b, 0x5b, 0x31, 0x3b, 0x35, 0x43]):
+##         print(keys.show(e))
+##
+## Nhận mọi dạng cùng lúc: UTF-8 cắt ở bất kỳ chỗ nào, byte điều khiển, Alt (tiền tố ESC), CSI/SS3 của xterm có modifier,
+## kitty/CSI-u, modifyOtherKeys, dán có ngoặc (`CSI 200~`), `CSI 8;hàng;cột t` và win32-input-mode của Windows.
+## Cùng một dòng byte cho cùng các sự kiện dù cắt ở đâu, trừ quy tắc Enter-trong-lúc-dán của win32 (xem `Decoder.feed`).
+
+## Mã phím.
+enum Code:
+    Char(char)
+    Enter
+    Tab
+    Backspace
+    Delete
+    Esc
+    Up
+    Down
+    Left
+    Right
+    Home
+    End
+    PageUp
+    PageDown
+    Insert
+    F(int)
+
+## Sự kiện đầu vào. `Key(mã, ctrl, alt, shift)`; `Paste(văn bản)` xuống dòng đã chuẩn hóa thành `\n`; `Resize(cột, hàng)`.
+## Ký tự gõ kèm Shift đã là chữ hoa nên `shift` của `Char` chỉ đặt khi có `ctrl`.
+enum Event:
+    Key(Code, bool, bool, bool)
+    Paste(str)
+    Resize(int, int)
+
+## @internal
+struct Stream:
+    buf: list[u8]
+    pasting: bool
+    pmatch: int
+
+## Bộ giải mã tăng dần. Tạo bằng `decoder()`.
+struct Decoder:
+    raw: Stream
+    vt: Stream
+    pbytes: list[u8]
+    hi: int
+    out: list[Event]
+    enters: list[int]
+
+## @internal
+struct Tok:
+    n: int
+    evs: list[Event]
+    paste: bool
+    win: list[int]
+
+## @internal
+struct Params:
+    fields: list[list[int]]
+    inter: bool
+    private: bool
+
+## Kích thước tối đa (byte) của một lần dán; phần thừa bị bỏ.
+fn paste_limit() -> int:
+    return 1048576
+
+## Bộ giải mã mới, chưa có byte nào chờ.
+fn decoder() -> Decoder:
+    return Decoder(raw=stream(), vt=stream(), pbytes=[], hi=0, out=[], enters=[])
+
+## @internal
+fn stream() -> Stream:
+    return Stream(buf=[], pasting=false, pmatch=0)
+
+## @internal
+fn pending() -> Tok:
+    return Tok(n=0, evs=[], paste=false, win=[])
+
+## @internal
+fn skip(n: int) -> Tok:
+    return Tok(n=n, evs=[], paste=false, win=[])
+
+## @internal
+fn emit(n: int, e: Event) -> Tok:
+    return Tok(n=n, evs=[e], paste=false, win=[])
+
+## @internal
+fn key(code: Code, ctrl: bool, alt: bool, shift: bool) -> Event:
+    return Event.Key(code, ctrl, alt, shift)
+
+## @internal
+fn letter(c: int, ctrl: bool, alt: bool) -> Event:
+    return key(Code.Char(c.to_char()), ctrl, alt, false)
+
+## @internal
+fn ctrl_key(c: int, alt: bool) -> Event:
+    if c == 13:
+        return key(Code.Enter, false, alt, false)
+    if c == 9:
+        return key(Code.Tab, false, alt, false)
+    if c == 8 or c == 127:
+        return key(Code.Backspace, false, alt, false)
+    if c == 27:
+        return key(Code.Esc, false, alt, false)
+    if c == 0:
+        return letter(32, true, alt)
+    if c <= 26:
+        return letter(c + 96, true, alt)
+    return letter(c + 64, true, alt)
+
+## @internal
+fn utf8(cp: int) -> list[u8]:
+    if cp < 0x80:
+        return [cp.to_u8()]
+    if cp < 0x800:
+        return [(0xC0 | (cp >> 6)).to_u8(), (0x80 | (cp & 0x3F)).to_u8()]
+    if cp < 0x10000:
+        return [(0xE0 | (cp >> 12)).to_u8(), (0x80 | ((cp >> 6) & 0x3F)).to_u8(), (0x80 | (cp & 0x3F)).to_u8()]
+    return [(0xF0 | (cp >> 18)).to_u8(), (0x80 | ((cp >> 12) & 0x3F)).to_u8(), (0x80 | ((cp >> 6) & 0x3F)).to_u8(), (0x80 | (cp & 0x3F)).to_u8()]
+
+## @internal
+fn valid_cp(cp: int) -> bool:
+    return cp > 0 and cp <= 0x10FFFF and not (cp >= 0xD800 and cp <= 0xDFFF)
+
+## @internal
+fn parse_utf8(b: list[u8], i: int, last: bool, alt: bool) -> Tok:
+    let c = b[i].to_int()
+    var count = 0
+    var cp = 0
+    if c >= 0xC2 and c <= 0xDF:
+        count = 2
+        cp = c & 0x1F
+    elif c >= 0xE0 and c <= 0xEF:
+        count = 3
+        cp = c & 0x0F
+    elif c >= 0xF0 and c <= 0xF4:
+        count = 4
+        cp = c & 0x07
+    else:
+        return skip(1)
+    var k = 1
+    while k < count:
+        if i + k >= b.len():
+            if last:
+                return skip(b.len() - i)
+            return pending()
+        let d = b[i + k].to_int()
+        var lo = 0x80
+        var hi = 0xBF
+        if k == 1:
+            if c == 0xE0:
+                lo = 0xA0
+            elif c == 0xED:
+                hi = 0x9F
+            elif c == 0xF0:
+                lo = 0x90
+            elif c == 0xF4:
+                hi = 0x8F
+        if d < lo or d > hi:
+            return skip(k)
+        cp = (cp << 6) | (d & 0x3F)
+        k += 1
+    return emit(count, letter(cp, false, alt))
+
+## @internal
+fn parse_plain(b: list[u8], i: int, last: bool, alt: bool) -> Tok:
+    let c = b[i].to_int()
+    if c < 32 or c == 127:
+        return emit(1, ctrl_key(c, alt))
+    if c < 128:
+        return emit(1, letter(c, false, alt))
+    return parse_utf8(b, i, last, alt)
+
+## @internal
+fn parse(b: list[u8], i: int, last: bool, allow_win: bool) -> Tok:
+    if b[i].to_int() == 27:
+        return parse_esc(b, i, last, allow_win)
+    return parse_plain(b, i, last, false)
+
+## @internal
+fn parse_esc(b: list[u8], i: int, last: bool, allow_win: bool) -> Tok:
+    let n = b.len()
+    var j = i
+    var alt = false
+    while j + 1 < n and b[j + 1].to_int() == 27:
+        j += 1
+        alt = true
+    if j + 1 >= n:
+        if last:
+            return emit(n - i, key(Code.Esc, false, alt, false))
+        return pending()
+    let d = b[j + 1].to_int()
+    if d == 91 or d == 79:
+        return parse_csi(b, j, i, alt, d == 79, last, allow_win)
+    let t = parse_plain(b, j + 1, last, true)
+    if t.n == 0:
+        return t
+    return Tok(n=t.n + (j + 1 - i), evs=t.evs, paste=false, win=[])
+
+## @internal
+fn sat(n: int, d: int) -> int:
+    let m = n * 10 + d
+    return m if m < 99999999 else 99999999
+
+## @internal
+fn parse_params(b: list[u8], a: int, z: int) -> Params:
+    var fields: list[list[int]] = []
+    var sub: list[int] = []
+    var cur = 0
+    var inter = false
+    var private = false
+    var started = false
+    for k in range(a, z):
+        let c = b[k].to_int()
+        if c >= 48 and c <= 57:
+            cur = sat(cur, c - 48)
+        elif c == 59:
+            sub.push(cur)
+            if fields.len() < 32:
+                fields.push(sub)
+            sub = []
+            cur = 0
+        elif c == 58:
+            sub.push(cur)
+            cur = 0
+        elif c >= 0x3c and c <= 0x3f:
+            private = true
+        else:
+            inter = true
+        started = true
+    if started:
+        sub.push(cur)
+        if fields.len() < 32:
+            fields.push(sub)
+    return Params(fields=fields, inter=inter, private=private)
+
+## @internal
+fn fv(ps: Params, f: int) -> int:
+    if f < ps.fields.len() and ps.fields[f].len() > 0:
+        return ps.fields[f][0]
+    return 0
+
+## @internal
+fn bits(ps: Params, f: int) -> int:
+    let m = fv(ps, f)
+    return m - 1 if m > 1 else 0
+
+## @internal
+fn parse_csi(b: list[u8], j: int, i: int, alt: bool, ss3: bool, last: bool, allow_win: bool) -> Tok:
+    let n = b.len()
+    let a = j + 2
+    var k = a
+    var found = false
+    while k < n and k - a < 64:
+        let c = b[k].to_int()
+        if c >= 0x40 and c <= 0x7e:
+            found = true
+            break
+        if c < 0x20 or c > 0x3f:
+            return skip(k - i)
+        k += 1
+    if not found:
+        if k - a >= 64:
+            return skip(k - i)
+        if last:
+            return skip(n - i)
+        return pending()
+    let used = k + 1 - i
+    let ps = parse_params(b, a, k)
+    if ps.private or ps.inter:
+        return skip(used)
+    return csi_event(ps, b[k].to_int(), ss3, alt, allow_win, used)
+
+## @internal
+fn code_of_final(f: int) -> Option[Code]:
+    if f == 65:
+        return Some(Code.Up)
+    if f == 66:
+        return Some(Code.Down)
+    if f == 67:
+        return Some(Code.Right)
+    if f == 68:
+        return Some(Code.Left)
+    if f == 72:
+        return Some(Code.Home)
+    if f == 70:
+        return Some(Code.End)
+    if f >= 80 and f <= 83:
+        return Some(Code.F(f - 79))
+    return None
+
+## @internal
+fn code_of_tilde(p: int) -> Option[Code]:
+    if p == 1 or p == 7:
+        return Some(Code.Home)
+    if p == 2:
+        return Some(Code.Insert)
+    if p == 3:
+        return Some(Code.Delete)
+    if p == 4 or p == 8:
+        return Some(Code.End)
+    if p == 5:
+        return Some(Code.PageUp)
+    if p == 6:
+        return Some(Code.PageDown)
+    if p >= 11 and p <= 15:
+        return Some(Code.F(p - 10))
+    if p >= 17 and p <= 21:
+        return Some(Code.F(p - 11))
+    if p == 23 or p == 24:
+        return Some(Code.F(p - 12))
+    return None
+
+## @internal
+fn with_mods(code: Code, m: int, alt: bool, ctrl_extra: bool) -> Event:
+    return key(code, (m & 4) != 0 or ctrl_extra, (m & 2) != 0 or alt, (m & 1) != 0)
+
+## @internal
+fn code_key(cp: int, m: int, alt: bool) -> Option[Event]:
+    var ctrl = (m & 4) != 0
+    let altf = (m & 2) != 0 or alt
+    var shift = (m & 1) != 0
+    if cp == 27:
+        return Some(key(Code.Esc, ctrl, altf, shift))
+    if cp == 13 or cp == 57414:
+        return Some(key(Code.Enter, ctrl, altf, shift))
+    if cp == 9:
+        return Some(key(Code.Tab, ctrl, altf, shift))
+    if cp == 127 or cp == 8:
+        return Some(key(Code.Backspace, ctrl, altf, shift))
+    if cp >= 57399 and cp <= 57408:
+        return Some(letter(cp - 57399 + 48, ctrl, altf))
+    if cp < 32 or cp == 127 or (cp >= 57344 and cp <= 63743) or not valid_cp(cp):
+        return None
+    var c = cp
+    if ctrl and c >= 65 and c <= 90:
+        c += 32
+    if shift and not ctrl:
+        if c >= 97 and c <= 122:
+            c -= 32
+        shift = false
+    return Some(key(Code.Char(c.to_char()), ctrl, altf, shift))
+
+## @internal
+fn win_default(ps: Params) -> list[int]:
+    var w: list[int] = []
+    for f in range(0, 6):
+        w.push(fv(ps, f))
+    if w[5] <= 0:
+        w[5] = 1
+    return w
+
+## @internal
+fn csi_event(ps: Params, f: int, ss3: bool, alt: bool, allow_win: bool, used: int) -> Tok:
+    let m = bits(ps, 1)
+    if ss3:
+        if f == 77:
+            return emit(used, with_mods(Code.Enter, bits(ps, 0), alt, false))
+        if f >= 112 and f <= 121:
+            return emit(used, letter(f - 112 + 48, false, alt))
+        if f >= 106 and f <= 111:
+            return emit(used, letter(f - 106 + 42, false, alt))
+        if f == 88:
+            return emit(used, letter(61, false, alt))
+    if f == 90:
+        return emit(used, key(Code.Tab, (m & 4) != 0, (m & 2) != 0 or alt, true))
+    if f == 65 or f == 66 or f == 67 or f == 68 or f == 72 or f == 70:
+        match code_of_final(f):
+            Some(c) => return emit(used, with_mods(c, m, alt, false))
+            None => return skip(used)
+    if f >= 80 and f <= 83:
+        let first = fv(ps, 0)
+        if ps.fields.len() > 2 or (first != 1 and ps.fields.len() > 1):
+            return skip(used)
+        match code_of_final(f):
+            Some(c) => return emit(used, with_mods(c, m, alt, false))
+            None => return skip(used)
+    if f == 126:
+        let p = fv(ps, 0)
+        if p == 200:
+            return Tok(n=used, evs=[], paste=true, win=[])
+        if p == 27:
+            match code_key(fv(ps, 2), bits(ps, 1), alt):
+                Some(e) => return emit(used, e)
+                None => return skip(used)
+        match code_of_tilde(p):
+            Some(c) => return emit(used, with_mods(c, m, alt, false))
+            None => return skip(used)
+    if f == 117:
+        return kitty(ps, alt, used)
+    if f == 116:
+        let rows = fv(ps, 1)
+        let cols = fv(ps, 2)
+        if fv(ps, 0) == 8 and ps.fields.len() >= 3 and rows >= 1 and cols >= 1 and rows <= 32767 and cols <= 32767:
+            return emit(used, Event.Resize(cols, rows))
+        return skip(used)
+    if f == 95 and allow_win and not ss3:
+        return Tok(n=used, evs=[], paste=false, win=win_default(ps))
+    return skip(used)
+
+## @internal
+fn kitty(ps: Params, alt: bool, used: int) -> Tok:
+    var kind = 1
+    if ps.fields.len() > 1 and ps.fields[1].len() > 1:
+        kind = ps.fields[1][1]
+    if kind == 3:
+        return skip(used)
+    let m = bits(ps, 1)
+    if ps.fields.len() > 2 and (m & 6) == 0 and not alt:
+        var evs: list[Event] = []
+        for cp in ps.fields[2]:
+            if valid_cp(cp) and cp >= 32:
+                evs.push(letter(cp, false, false))
+        if evs.len() > 0:
+            return Tok(n=used, evs=evs, paste=false, win=[])
+    match code_key(fv(ps, 0), m, alt):
+        Some(e) => return emit(used, e)
+        None => return skip(used)
+
+## @internal
+fn decode_text(bytes: list[u8]) -> str:
+    var cps: list[int] = []
+    var i = 0
+    let n = bytes.len()
+    while i < n:
+        let t = parse_utf8_or_plain(bytes, i)
+        if t.0 > 0 and t.1 >= 0:
+            cps.push(t.1)
+        i += max1(t.0)
+    var out = ""
+    var k = 0
+    while k < cps.len():
+        let c = cps[k]
+        if c == 13:
+            if k + 1 < cps.len() and cps[k + 1] == 10:
+                k += 1
+            out += "\n"
+        else:
+            out += f"{c.to_char()}"
+        k += 1
+    return out
+
+## @internal
+fn max1(n: int) -> int:
+    return n if n > 1 else 1
+
+## @internal
+fn parse_utf8_or_plain(b: list[u8], i: int) -> (int, int):
+    let c = b[i].to_int()
+    if c < 128:
+        if c == 0:
+            return (1, -1)
+        return (1, c)
+    let t = parse_utf8(b, i, true, false)
+    if t.evs.len() == 0:
+        return (t.n, -1)
+    match t.evs[0]:
+        Key(Char(ch), _, _, _) => return (t.n, ch.to_int())
+        _ => return (t.n, -1)
+
+## @internal
+fn marker(i: int) -> int:
+    if i == 0:
+        return 27
+    if i == 1:
+        return 91
+    if i == 2:
+        return 50
+    if i == 3:
+        return 48
+    if i == 4:
+        return 49
+    return 126
+
+impl Decoder:
+    ## Đưa thêm byte từ terminal; trả các sự kiện đã đủ. Byte của chuỗi dở dang được giữ lại cho lần sau.
+    ## Với win32-input-mode: một phím Enter nằm trong cùng lời gọi với các phím ký tự đứng sau nó là một lần dán vào
+    ## console không có ngoặc dán, nên trả `Paste("\n")` thay vì `Enter`.
+    fn feed(inout self, bytes: list[u8]) -> list[Event]:
+        self.pump(0, bytes, false)
+        self.settle_enters()
+        let r = self.out
+        self.out = []
+        self.enters = []
+        return r
+
+    ## Gọi khi im lặng khoảng 30 ms: một ESC đứng một mình thành phím Esc; chuỗi dở dang khác bị bỏ.
+    fn flush(inout self) -> list[Event]:
+        self.pump(0, [], true)
+        self.pump(1, [], true)
+        self.hi = 0
+        let r = self.out
+        self.out = []
+        self.enters = []
+        return r
+
+    ## @internal
+    fn pump(inout self, which: int, data: list[u8], last: bool):
+        var st = self.raw
+        if which == 1:
+            st = self.vt
+        var b = st.buf
+        for x in data:
+            b.push(x)
+        let n = b.len()
+        var i = 0
+        while i < n:
+            if st.pasting:
+                i = self.scan_paste(st, b, i)
+                continue
+            let t = parse(b, i, last, which == 0)
+            if t.n == 0:
+                break
+            i += t.n
+            if t.paste:
+                st.pasting = true
+                st.pmatch = 0
+                self.pbytes = []
+            elif t.win.len() > 0:
+                self.win32(t.win)
+            else:
+                for e in t.evs:
+                    self.out.push(e)
+        st.buf = b.slice(i, n)
+        if which == 1:
+            self.vt = st
+        else:
+            self.raw = st
+
+    ## @internal
+    fn scan_paste(inout self, st: inout Stream, b: list[u8], from: int) -> int:
+        var i = from
+        let n = b.len()
+        while i < n:
+            let c = b[i].to_int()
+            i += 1
+            if c == marker(st.pmatch):
+                st.pmatch += 1
+                if st.pmatch == 6:
+                    self.out.push(Event.Paste(decode_text(self.pbytes)))
+                    self.pbytes = []
+                    st.pasting = false
+                    st.pmatch = 0
+                    return i
+                continue
+            if st.pmatch > 0:
+                for q in range(0, st.pmatch):
+                    self.add_paste(marker(q))
+                st.pmatch = 0
+                if c == 27:
+                    st.pmatch = 1
+                    continue
+            self.add_paste(c)
+        return i
+
+    ## @internal
+    fn add_paste(inout self, c: int):
+        if self.pbytes.len() < paste_limit():
+            self.pbytes.push(c.to_u8())
+
+    ## @internal
+    fn settle_enters(inout self):
+        let n = self.out.len()
+        if self.enters.len() == 0:
+            return
+        var flags: list[bool] = []
+        for e in self.out:
+            flags.push(false)
+        for idx in self.enters:
+            flags[idx] = true
+        var later = false
+        var conv: list[bool] = []
+        for e in self.out:
+            conv.push(false)
+        var i = n - 1
+        while i >= 0:
+            if is_text(self.out[i]):
+                later = true
+            elif flags[i] and later:
+                conv[i] = true
+            i -= 1
+        var res: list[Event] = []
+        var dropped = -1
+        for k in range(0, n):
+            if conv[k]:
+                res.push(Event.Paste("\n"))
+                dropped = k + 1
+            elif k == dropped and is_ctrl_j(self.out[k]):
+                dropped = -1
+            else:
+                res.push(self.out[k])
+        self.out = res
+
+    ## @internal
+    fn unit(inout self, uc: int) -> int:
+        if uc > 65535:
+            return -1
+        if uc >= 0xD800 and uc <= 0xDBFF:
+            self.hi = uc
+            return -1
+        if uc >= 0xDC00 and uc <= 0xDFFF:
+            let h = self.hi
+            self.hi = 0
+            if h == 0:
+                return -1
+            return 0x10000 + ((h - 0xD800) << 10) + (uc - 0xDC00)
+        self.hi = 0
+        return uc
+
+    ## @internal
+    fn win32(inout self, w: list[int]):
+        let vk = w[0]
+        let uc = w[2]
+        let down = w[3] != 0
+        let cs = w[4]
+        let rc = w[5] if w[5] < 100 else 100
+        if not down:
+            if vk == 18 and uc != 0:
+                let cp = self.unit(uc)
+                if valid_cp(cp):
+                    self.out.push(letter(cp, false, false))
+            return
+        if vk != 0 and vk != 231 and self.vt.buf.len() > 0:
+            self.pump(1, [], true)
+        if vk == 0:
+            let cp = self.unit(uc)
+            if valid_cp(cp):
+                let bytes = utf8(cp)
+                for r in range(0, rc):
+                    self.pump(1, bytes, false)
+            return
+        let lctrl = (cs & 8) != 0
+        let altgr = (cs & 1) != 0 and lctrl
+        var ctrl = lctrl or (cs & 4) != 0
+        var alt = (cs & 3) != 0
+        let shift = (cs & 16) != 0
+        if altgr and uc >= 32:
+            ctrl = false
+            alt = false
+        match win_special(vk):
+            Some(code) =>
+                for r in range(0, rc):
+                    if vk == 13 and not ctrl and not alt and not shift:
+                        self.enters.push(self.out.len())
+                    self.out.push(key(code, ctrl, alt, shift))
+                return
+            None => pass
+        if is_modifier(vk):
+            return
+        if uc != 0:
+            let cp = self.unit(uc)
+            if cp < 0:
+                return
+            for r in range(0, rc):
+                if (cp < 32 or cp == 127) and ctrl and vk >= 65 and vk <= 90:
+                    self.out.push(key(Code.Char((vk + 32).to_char()), true, alt, shift))
+                elif cp < 32 or cp == 127:
+                    self.out.push(ctrl_key(cp, alt))
+                else:
+                    self.out.push(key(Code.Char(cp.to_char()), ctrl, alt, shift and ctrl))
+            return
+        if ctrl or alt:
+            let c = vk_char(vk)
+            if c > 0:
+                for r in range(0, rc):
+                    self.out.push(key(Code.Char(c.to_char()), ctrl, alt, shift and ctrl))
+
+## @internal
+fn is_text(e: Event) -> bool:
+    match e:
+        Key(Char(_), false, false, _) => return true
+        Paste(_) => return true
+        _ => return false
+
+## @internal
+fn is_ctrl_j(e: Event) -> bool:
+    match e:
+        Key(Char(c), true, false, _) => return c == 'j'
+        _ => return false
+
+## @internal
+fn win_special(vk: int) -> Option[Code]:
+    if vk == 8:
+        return Some(Code.Backspace)
+    if vk == 9:
+        return Some(Code.Tab)
+    if vk == 13:
+        return Some(Code.Enter)
+    if vk == 27:
+        return Some(Code.Esc)
+    if vk == 33:
+        return Some(Code.PageUp)
+    if vk == 34:
+        return Some(Code.PageDown)
+    if vk == 35:
+        return Some(Code.End)
+    if vk == 36:
+        return Some(Code.Home)
+    if vk == 37:
+        return Some(Code.Left)
+    if vk == 38:
+        return Some(Code.Up)
+    if vk == 39:
+        return Some(Code.Right)
+    if vk == 40:
+        return Some(Code.Down)
+    if vk == 45:
+        return Some(Code.Insert)
+    if vk == 46:
+        return Some(Code.Delete)
+    if vk >= 112 and vk <= 123:
+        return Some(Code.F(vk - 111))
+    return None
+
+## @internal
+fn is_modifier(vk: int) -> bool:
+    return (vk >= 16 and vk <= 18) or vk == 20 or vk == 91 or vk == 92 or vk == 93 or vk == 144 or vk == 145 or (vk >= 160 and vk <= 165)
+
+## @internal
+fn vk_char(vk: int) -> int:
+    if vk >= 65 and vk <= 90:
+        return vk + 32
+    if vk >= 48 and vk <= 57:
+        return vk
+    if vk == 32:
+        return 32
+    if vk == 186:
+        return 59
+    if vk == 187:
+        return 61
+    if vk == 188:
+        return 44
+    if vk == 189:
+        return 45
+    if vk == 190:
+        return 46
+    if vk == 191:
+        return 47
+    if vk == 192:
+        return 96
+    if vk == 219:
+        return 91
+    if vk == 220:
+        return 92
+    if vk == 221:
+        return 93
+    if vk == 222:
+        return 39
+    return 0
+
+## @internal
+fn code_name(c: Code) -> str:
+    match c:
+        Char(ch) => return f"{ch}"
+        Enter => return "Enter"
+        Tab => return "Tab"
+        Backspace => return "Backspace"
+        Delete => return "Delete"
+        Esc => return "Esc"
+        Up => return "Up"
+        Down => return "Down"
+        Left => return "Left"
+        Right => return "Right"
+        Home => return "Home"
+        End => return "End"
+        PageUp => return "PageUp"
+        PageDown => return "PageDown"
+        Insert => return "Insert"
+        F(n) => return f"F{n}"
+
+## @internal
+fn escape_text(s: str) -> str:
+    var out = ""
+    for c in s.chars():
+        if c == '\n':
+            out += "\\n"
+        elif c == '\\':
+            out += "\\\\"
+        else:
+            out += f"{c}"
+    return out
+
+## Dạng chữ của một sự kiện để in hoặc so sánh: `ctrl+alt+shift+Tên` (`Tên` là ký tự hoặc `Enter`, `F5`, ...), `Paste("..")`, `Resize(CxH)`.
+fn show(e: Event) -> str:
+    match e:
+        Key(code, ctrl, alt, shift) =>
+            var s = ""
+            if ctrl:
+                s += "ctrl+"
+            if alt:
+                s += "alt+"
+            if shift:
+                s += "shift+"
+            return s + code_name(code)
+        Paste(t) => return "Paste(\"" + escape_text(t) + "\")"
+        Resize(c, r) => return f"Resize({c}x{r})"

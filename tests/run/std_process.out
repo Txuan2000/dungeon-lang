@@ -1,4 +1,6 @@
 exe_path is absolute and non-empty: true
+real path: true true true
+temp dir and pid: true true
 exit 0: code=0 stdout=[] stderr=[]
 exit 7: code=7 stdout=[] stderr=[]
 streams: code=3 stdout=[to stdout

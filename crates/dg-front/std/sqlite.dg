@@ -1,0 +1,125 @@
+## Cơ sở dữ liệu SQLite, có sẵn tìm kiếm toàn văn FTS5. `dg` tải và biên dịch SQLite ở lần build đầu; chương trình không phải viết `unsafe` hay cài thêm gì.
+## Không có trên JavaScript và WebAssembly.
+##
+##     let db = sqlite.open("app.db")?
+##     db.script("create table if not exists note(id integer primary key, body text not null)")?
+##     db.query("insert into note(body) values (?)", [sqlite.Value.Text("xin chào")])?
+##     for row in db.query("select id, body from note where id > ?", [sqlite.Value.Int(0)])?:
+##         print(row)
+##     db.close()
+##
+## Lời gọi chạy ngay trên thread đang gọi. Trong server hãy chạy qua `std.pool` để vòng lặp `async` không phải đợi ổ đĩa; một `Db` dùng được từ nhiều thread.
+
+import std.bin
+
+@extern("dg_sqlite_open")
+fn open_raw(path: str, id: inout int, msg: inout str) -> int
+
+@extern("dg_sqlite_query")
+fn query_raw(id: int, sql: str, cells: inout list[int], floats: inout list[float], bytes: inout list[u8], columns: inout int, msg: inout str) -> int
+
+@extern("dg_sqlite_script")
+fn script_raw(id: int, sql: str, msg: inout str) -> int
+
+@extern("dg_sqlite_changes")
+fn changes_raw(id: int) -> int
+
+@extern("dg_sqlite_last_id")
+fn last_id_raw(id: int) -> int
+
+@extern("dg_sqlite_close")
+fn close_raw(id: int)
+
+## Một ô dữ liệu. Chữ trong cơ sở dữ liệu mà không phải UTF-8 hợp lệ được đọc ra thành `Blob`.
+enum Value:
+    Null
+    Int(int)
+    Float(float)
+    Text(str)
+    Blob(list[u8])
+
+## Lỗi SQLite: mã mở rộng (ví dụ 2067 là trùng khóa `unique`) và lời giải thích.
+struct Error:
+    code: int
+    text: str
+
+## Kết nối tới một cơ sở dữ liệu, tạo bằng `open`. Bản sao cùng chỉ một kết nối.
+struct Db:
+    ## @internal
+    id: int
+
+## Mở file `path`, tạo mới nếu chưa có; `":memory:"` là cơ sở dữ liệu tạm trong bộ nhớ. Bảng đang bị nơi khác khóa thì đợi tối đa 5 giây.
+fn open(path: str) -> Result[Db, Error]:
+    var id = 0
+    var msg = ""
+    let code = open_raw(path, id, msg)
+    if code != 0:
+        return Err(Error(code=code, text=msg))
+    return Ok(Db(id=id))
+
+impl Db:
+    ## Chạy một câu lệnh, mỗi dấu `?` nhận một giá trị theo thứ tự; trả mọi dòng kết quả. Luôn đưa dữ liệu qua `args`, đừng ghép vào `sql`: đó là cách chống SQL injection.
+    fn query(self, sql: str, args: list[Value]) -> Result[list[list[Value]], Error]:
+        var cells: list[int] = []
+        var floats: list[float] = []
+        var bytes: list[u8] = []
+        for a in args:
+            match a:
+                Null => cells.extend([0, 0])
+                Int(n) => cells.extend([1, n])
+                Float(x) =>
+                    cells.extend([2, floats.len()])
+                    floats.push(x)
+                Text(s) =>
+                    cells.extend([3, s.len()])
+                    bytes.extend(bin.from_text(s))
+                Blob(b) =>
+                    cells.extend([4, b.len()])
+                    bytes.extend(b)
+        var columns = 0
+        var msg = ""
+        let code = query_raw(self.id, sql, cells, floats, bytes, columns, msg)
+        if code != 0:
+            return Err(Error(code=code, text=msg))
+        var rows: list[list[Value]] = []
+        var row: list[Value] = []
+        var at = 0
+        for i in range(cells.len() / 2):
+            let kind = cells[i * 2]
+            let v = cells[i * 2 + 1]
+            if kind == 0:
+                row.push(Null)
+            elif kind == 1:
+                row.push(Int(v))
+            elif kind == 2:
+                row.push(Float(floats[v]))
+            else:
+                let text = bin.to_text(bytes, at, at + v) if kind == 3 else None
+                match text:
+                    Some(s) => row.push(Text(s))
+                    None => row.push(Blob(bytes.slice(at, at + v)))
+                at += v
+            if row.len() == columns:
+                rows.push(row)
+                row = []
+        return Ok(rows)
+
+    ## Chạy nhiều câu lệnh cách nhau bằng `;`, không nhận giá trị và bỏ kết quả: tạo bảng, `pragma`, `begin`/`commit`.
+    fn script(self, sql: str) -> Result[bool, Error]:
+        var msg = ""
+        let code = script_raw(self.id, sql, msg)
+        if code != 0:
+            return Err(Error(code=code, text=msg))
+        return Ok(true)
+
+    ## Số dòng câu lệnh `insert`, `update`, `delete` gần nhất đã đổi.
+    fn changes(self) -> int:
+        return changes_raw(self.id)
+
+    ## `rowid` của dòng thêm gần nhất.
+    fn last_id(self) -> int:
+        return last_id_raw(self.id)
+
+    ## Đóng kết nối; mọi lời gọi sau đó, kể cả từ bản sao, trả lỗi. Lời gọi đang chạy ở thread khác vẫn chạy nốt.
+    fn close(self):
+        close_raw(self.id)

@@ -1278,6 +1278,9 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (và `localhost`). Cuối `main` (cả khi panic) `net_shutdown()` đóng mọi socket còn mở để Node thoát.
 - Tests: `tests/run/a56_net_{echo,errors,concurrent}`, `tests/panic/a56_net_conn_panic`, `tests/fail/a56_net_*`,
   `tests/run/a56_net_refused` (cổng loopback đóng -> `ConnectionRefused`), `crates/dg/tests/net_tasks.rs` (1000 kết nối đồng thời, một thread; bỏ qua nếu giới hạn file mở quá thấp; và đo chi phí: 3000 vòng echo với 10 vs 2000 socket rảnh phải xấp xỉ nhau, ~150 ms mỗi bên trên Windows).
+- **Chữ từ hệ điều hành** (26/12/2026): `str` luôn là UTF-8 hợp lệ vì bộ giải mã đọc tiếp theo byte đầu. Mọi chuỗi C đi vào `str` qua `dg_str_copy_n`, hàm này thay byte hỏng bằng U+FFFD.
+- **Công bằng giữa các nguồn việc** (26/12/2026): mỗi vòng lặp nhận tín hiệu từ thread đúng một lần, chạy hết hàng đợi, rồi luôn hỏi socket và bắn các bộ hẹn giờ đã tới hạn từ trước vòng đó. Còn tín hiệu chờ thì không ngủ,
+  nhưng không bỏ qua hai bước sau. `sleep_ms(0)` tới hạn theo giờ thật, sau mọi bộ hẹn giờ đã quá hạn. Tín hiệu đánh thức được gộp: khi một cái còn nằm trong hàng đợi của hệ điều hành thì không gửi thêm. Test: `tests/run/c12_busy_loop_timers.dg`.
 - **Thời hạn từng thao tác** (24/12/2026): `connect_timeout`, `accept_timeout`, `read_timeout`, `write_timeout` (và bản `_bytes`, `tls_*`)
   tính một mốc tuyệt đối (`dg_net_deadline`) rồi truyền vào `dg_net_wait(fd, ev, at)`. Kênh đợi mang chỉ số của nó trong heap timer
   (`dg_chan.timer`), nên socket sẵn sàng trước hạn thì timer bị gỡ ngay O(log n): server nhiều kết nối không tích timer chết. Hết hạn thì
@@ -1334,7 +1337,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   tĩnh hai thư viện này (zig tạo import lib từ `.def`) và chạy được nếu sau này cần.
 - **POSIX**: Linux glibc nạp OpenSSL 1.1+/3 của máy bằng `dlopen`; wasm trả `Err(Tls("TLS chưa hỗ trợ trên nền tảng này"))`.
 - **Linux tĩnh (musl, đích mặc định `linux-*`) và macOS**: mbedTLS 3.6 LTS được biên dịch và link vào chương trình, chỉ khi chương trình có gọi TLS. `dg` tải mã nguồn
-  một lần (URL và SHA-256 ghim trong `crates/dg/src/tls_dep.rs`), object nằm trong cache như mọi `[c-deps]`. Vì thư viện nằm trong binary, **vá lỗi bảo mật
+  một lần (URL và SHA-256 ghim trong `crates/dg/src/bundled.rs`), object nằm trong cache như mọi `[c-deps]`. Vì thư viện nằm trong binary, **vá lỗi bảo mật
   của mbedTLS cần bản `dg` mới và build lại chương trình**; muốn dùng OpenSSL do hệ điều hành cập nhật thì build `--target linux-x64-gnu`.
   Kho CA: `SSL_CERT_FILE`, nếu không có thì các đường dẫn quen thuộc trong `/etc` (ảnh container rỗng phải tự có file CA; trên macOS là `/etc/ssl/cert.pem`, chứng chỉ thêm riêng vào Keychain không được dùng). Đã tắt: DTLS, thương lượng lại,
   PSK, trao đổi khóa RSA tĩnh.
@@ -2060,3 +2063,29 @@ Không thêm `unsafe`, không đổi runtime C.
 - **`requires` mâu thuẫn** làm mọi thứ thành đúng; `dg verify` hỏi thêm một câu cho mỗi hàm và báo khi không đầu vào nào chạy tới cuối hàm.
 - **Kiểm chứng:** `scripts/fuzz_verify.py` so với Python: mọi phép tính và mọi cặp chuyển kiểu số ở giá trị biên, thao tác ngẫu nhiên trên list và struct, hàm ngẫu nhiên có vòng lặp, và hàm ngẫu nhiên gọi
   hàm khác (có hoặc không có hợp đồng, có vòng lặp, thân lớn): bản được chứng minh thì chạy với mọi cặp `i8`. Cài lỗi cố ý vào bộ mã hóa thì bộ này phát hiện. CI chạy nó ở mỗi PR.
+
+### Thư viện cho ứng dụng dòng lệnh dài hơi (26/12/2026)
+
+Mục tiêu: viết lại được một AI agent (gọi API nhận dần, chạy lệnh, terminal tương tác, lưu SQLite, điều khiển từ điện thoại qua WebRTC) mà mã ứng dụng không có `unsafe`.
+
+**Ngoài `unsafe:` có thể gây UB không? Không.** Mọi hàm C mới chỉ gọi được từ std (test `tests/fail/std_extern_*_raw.dg`), và mọi tài nguyên của hệ điều hành hay thư viện C được giữ sau
+một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đóng, đóng hai lần, hay dùng bản sao cũ sau khi ô được cấp lại đều trả lỗi, không chạm bộ nhớ đã giải phóng.
+
+- **Chương trình con (`process.start`)**: mỗi tiến trình con có thread riêng bơm dữ liệu qua bộ đệm có giới hạn (256 KiB, tăng tới 16 MiB cho một dòng dài), khóa riêng cho từng tiến trình; thread chỉ báo
+  cho vòng lặp `async` qua hàng đợi có khóa. Windows dùng job object, POSIX dùng process group, nên giết là giết cả cây.
+- **`os.interrupt`**: trình xử lý tín hiệu chỉ đặt cờ nguyên tử và đánh thức vòng lặp.
+- **`std.term`**: một thread chỉ *đợi* bàn phím, còn đọc thì thread chính đọc, nên không có dữ liệu dùng chung. Việc trả terminal về chạy ở `atexit`, đường tràn ngăn xếp, trình xử lý tín hiệu và Ctrl+Break;
+  nó chỉ gọi `write` và `tcsetattr` (an toàn trong tín hiệu). Bị giết thẳng thì không trả về được. `std.keys`, `std.editor`, `std.width` thuần Dungeon.
+- **AES-GCM**: thuần Dungeon, dạng bitslice và nhân GHASH không tra bảng theo khóa, nên thời gian không phụ thuộc khóa hay dữ liệu; thẻ được so bằng `constant_time_eq` và sai thẻ thì không trả dữ liệu nào.
+  Khoảng 47 MB/s, đủ cho tin nhắn điều khiển, không dành cho file lớn.
+- **`std.dtls`**: mbedTLS 3.6.8 đã ghim, dùng trên cả Windows. Không mở socket và không có đồng hồ riêng: chương trình đưa gói và thời gian vào. Bên kia được nhận bằng fingerprint SHA-256, không bằng CA; sai fingerprint thì
+  bắt tay thất bại. Chỉ chạy trên thread của `main`, gọi từ thread khác thì panic.
+- **`std.sqlite`**: SQLite được biên dịch vào chương trình khi có dùng. Bảng số hiệu có khóa và đếm lượt dùng, nên `close()` trong lúc thread khác đang truy vấn thì kết nối chỉ được giải phóng khi truy vấn đó xong. Mỗi truy vấn giữ khóa của kết nối
+  từ lúc chuẩn bị tới lúc lấy thông báo lỗi. Bật `DEFENSIVE`, tắt `TRUSTED_SCHEMA`, bỏ nạp extension. Lớp bọc cũ trong `examples/web_todo` giữ con trỏ thô trong `struct` chép được, nên dùng bản sao sau `close()` là
+  use-after-free; ví dụ đã chuyển sang `std.sqlite` và không còn `unsafe`.
+- **`std.webrtc`**: `std.sdp`, `std.ice`, `std.sctp` thuần Dungeon và không đụng tới socket hay đồng hồ, nên kiểm được bằng mạng giả tất định; `std.webrtc` nối chúng với `std.dtls` và một socket UDP cho mỗi địa chỉ IP.
+  Mọi gói tới từ mạng là dữ liệu không tin được: gói sai bị bỏ, bộ nhớ nhận có trần (cửa sổ SCTP 1 MiB, 1024 tin và 256 KiB chờ ứng dụng). Socket luôn được đọc kể cả khi ứng dụng chậm lấy tin; bên kia bị chặn bằng cửa sổ SCTP, vì
+  ngừng đọc socket thì mất cả gói xác nhận và hai bên khóa nhau. Kết nối hết thì socket và phiên DTLS được trả ngay, không đợi `close()`.
+- **`std.ignore`, `std.globs`, `std.grep`**: thuần Dungeon. Glob chạy bằng máy trạng thái không quay lui nên mẫu hiểm độc không làm treo. `fs.entries` lấy loại và kích thước ngay từ lần liệt kê, thay cho ba lời gọi hệ điều hành mỗi file;
+  không đi theo symlink hay junction. `std.grep` không tạo thread khi chạy trên JavaScript.
+- **Không có trên WebAssembly và JavaScript**: DTLS, WebRTC, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.

@@ -22,7 +22,7 @@ if [ -n "$missing" ]; then
 fi
 echo "every CI job that runs dg has zig installed"
 
-timed='a56_net_concurrent|a58_net_bytes|a58_net_full_duplex|a58_net_timeout|a60_http_server|a61_http_drain|a62_ws_server|b88_tasks_left_at_exit'
+timed='a56_net_concurrent|a58_net_bytes|a58_net_full_duplex|a58_net_timeout|a60_http_server|a61_http_drain|a62_ws_server|b88_tasks_left_at_exit|c13_tasks_outlive_main'
 guessing=$(grep -lE 'import std\.(net|http|ws|fetch)' tests/run/*.dg | grep -vE "/($timed)\.dg$" |
     xargs grep -nE 'sleep_ms\(([2-9]|[0-9]{2,})\)' || true)
 if [ -n "$guessing" ]; then
@@ -37,3 +37,16 @@ if grep -rnF '"-ex"' crates/dg/tests; then
     exit 1
 fi
 echo "gdb commands go through a file"
+
+newer='os\.(ptsname|grantpt|unlockpt|posix_openpt|process_cpu_count|timerfd_create)|glob\.translate|copy\.replace|Path\.from_uri|PythonFinalizationError|warnings\.deprecated'
+if grep -rnE --include='*.py' "$newer" scripts tests; then
+    echo "FAIL Linux on GitHub runs Python 3.12, which does not have these"
+    exit 1
+fi
+echo "scripts use only what Python 3.12 has"
+
+if grep -nE 'cmp -s "\$work/o" <\(tr -d' scripts/*.sh | grep -v '^scripts/check_ci_setup.sh'; then
+    echo "FAIL drop carriage returns on both sides: a program may print them itself"
+    exit 1
+fi
+echo "expected output is compared the same way on both sides"

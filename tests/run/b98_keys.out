@@ -1,0 +1,50 @@
+text: a | b | c | 
+utf8: é | 你 | 😀 | 
+split utf8: 你 | 😀 | 
+ctrl: ctrl+a | ctrl+b | ctrl+z | ctrl+  | ctrl+\ | ctrl+_ | 
+simple: Enter | Tab | Backspace | Backspace | ctrl+j | 
+alt: alt+x | alt+X | alt+Backspace | alt+Enter | ctrl+alt+a | alt+é | 
+lone esc: Esc | 
+esc then text: alt+a | 
+arrows: Up | Down | Right | Left | Home | End | 
+ss3: Up | Down | Right | Left | Home | End | F1 | F2 | F3 | F4 | 
+modifiers: ctrl+Right | shift+Up | alt+Left | alt+shift+Home | ctrl+shift+End | ctrl+alt+Down | ctrl+alt+shift+Up | 
+tilde: Home | Insert | Delete | End | PageUp | PageDown | Home | End | 
+tilde mods: ctrl+Delete | shift+PageUp | alt+Insert | 
+fkeys: F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12 | 
+fkeys mods: shift+F1 | ctrl+F2 | alt+F5 | ctrl+shift+F12 | 
+backtab: shift+Tab | ctrl+shift+Tab | 
+alt arrow: alt+Up | ctrl+alt+Right | 
+kitty: shift+Enter | ctrl+a | Esc | shift+Tab | alt+Backspace | A | ctrl+shift+a | é | 😀 | 
+kitty release: x | a | y | 
+kitty text: A | z | ä | a | w | 
+modifyOtherKeys: shift+Enter | ctrl+Tab | ctrl+a | alt+Backspace | 
+paste: a | Paste("x\ny\nz\nw") | b | 
+paste raw: Paste("[A[200~é你") | 
+paste empty: Paste("") | 
+paste split: Paste("ab") | c | 
+paste split 2: Paste("a[201x") | 
+resize: Resize(80x24) | Resize(132x50) | 
+ignored: x | 
+win char: a | 
+win shift: A | 
+win ctrl: ctrl+a | ctrl+x | ctrl+i | 
+win special: Left | shift+Up | F1 | ctrl+Delete | Backspace | shift+Tab | Esc | 
+win altgr: @ | alt+q | € | 
+win surrogate: 😀 | 😀 | a | 
+win alt numpad: é | 
+win ime: Backspace | ư | Backspace | ộ | 
+win vt arrows: Up | F1 | 
+win vt paste: Paste("h\ni") | k | 
+win repeat: a | a | a | 
+win enter alone: Enter | 
+win enter paste: a | Paste("\n") | b | 
+win enter split: Enter | b | 
+win shift enter: shift+Enter | b | 
+overlong csi: 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | A | o | k | 
+bad utf8: a | ctrl+a | b | 
+bad bytes: a | b | c | d | e | f | 
+truncated utf8: 
+truncated csi: 
+huge paste: 1048576 bytes
+huge: q

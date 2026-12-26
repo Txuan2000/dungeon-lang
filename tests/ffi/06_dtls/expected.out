@@ -1,0 +1,39 @@
+bắt tay true true 0
+hẹn giờ None None
+true true [[1, 2, 3], [4, 5]]
+true true
+Err("tin rỗng hoặc quá dài cho một gói DTLS") Err("tin rỗng hoặc quá dài cho một gói DTLS")
+gói bị sửa true
+rỗng Ok([])
+rác Ok([])
+gói thật Ok([[9, 9, 9]])
+phát lại Ok([])
+b: bên kia đã đóng kết nối
+đóng []
+Err("bên kia đã đóng kết nối") Err("kết nối đã đóng")
+sau khi đóng Err("kết nối DTLS đã đóng") [] None true
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+bắt tay true true 0
+Err("fingerprint không phải SHA-256 dạng AA:BB:...") Err("kết nối chưa bắt đầu hoặc chưa bắt tay xong")
+a: chứng chỉ của bên kia không khớp fingerprint
+b: SSL - A fatal alert message was received from our peer (-0x7780)
+sai fingerprint false false true
+Ok(true)

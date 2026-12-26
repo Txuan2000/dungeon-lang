@@ -1,0 +1,334 @@
+## SDP của kênh dữ liệu WebRTC (RFC 8866, 8839, 8841): đọc offer/answer có phần `m=application ... UDP/DTLS/SCTP webrtc-datachannel` và viết
+## answer/offer tương ứng. Phần media khác (audio/video) trong offer bị từ chối trong answer bằng cổng 0, kênh dữ liệu được giữ nguyên.
+
+## @internal
+fn max_text() -> int:
+    return 131072
+
+## @internal
+fn max_lines() -> int:
+    return 4096
+
+## @internal
+fn max_candidates() -> int:
+    return 128
+
+## @internal
+fn max_sections() -> int:
+    return 32
+
+## Một ứng viên ICE (dòng `a=candidate`). `protocol` chữ thường, `kind` là `host`, `srflx`, `prflx` hoặc `relay`; `raddr`/`rport` rỗng/0 khi không có.
+struct Candidate:
+    foundation: str
+    component: int
+    protocol: str
+    priority: int
+    ip: str
+    port: int
+    kind: str
+    raddr: str
+    rport: int
+
+## Một phần `m=` của offer, giữ lại để answer trả lời đúng thứ tự.
+struct Section:
+    media: str
+    port: int
+    proto: str
+    formats: str
+    mid: str
+
+## Kết quả đọc SDP: thuộc tính ICE/DTLS/SCTP của phần kênh dữ liệu (đã gộp với thuộc tính mức phiên) và mọi phần `m=` theo thứ tự.
+## `fingerprint` là sha-256 dạng `AA:BB:..` chữ hoa. `max_message_size` là 65536 khi SDP không nói, 0 nghĩa là không giới hạn.
+struct Description:
+    ufrag: str
+    pwd: str
+    fingerprint: str
+    setup: str
+    mid: str
+    sctp_port: int
+    max_message_size: int
+    candidates: list[Candidate]
+    end_of_candidates: bool
+    ice_lite: bool
+    sections: list[Section]
+    data_index: int
+
+## Thông tin phía mình để viết SDP. `fingerprint` dạng `AA:BB:..` (xem `fingerprint_text`), `session_id` đặt trong dòng `o=`.
+struct Local:
+    ufrag: str
+    pwd: str
+    fingerprint: str
+    sctp_port: int
+    max_message_size: int
+    candidates: list[Candidate]
+    session_id: int
+
+## @internal
+struct Attrs:
+    ufrag: str
+    pwd: str
+    prints: list[str]
+    setup: str
+    mid: str
+    sctp_port: int
+    max_size: int
+    candidates: list[Candidate]
+    eoc: bool
+    lite: bool
+
+## @internal
+fn attrs() -> Attrs:
+    return Attrs(ufrag="", pwd="", prints=[], setup="", mid="", sctp_port=-1, max_size=-1, candidates=[], eoc=false, lite=false)
+
+## @internal
+fn is_ice_char(ch: char) -> bool:
+    return ch.is_digit() or (ch >= 'a' and ch <= 'z') or (ch >= 'A' and ch <= 'Z') or ch == '+' or ch == '/'
+
+## @internal
+fn is_ice_text(s: str, lo: int, hi: int) -> bool:
+    if s.len() < lo or s.len() > hi:
+        return false
+    for ch in s.chars():
+        if not is_ice_char(ch):
+            return false
+    return true
+
+## @internal
+fn hex_value(ch: char) -> int:
+    if ch >= '0' and ch <= '9':
+        return ch.to_int() - 48
+    if ch >= 'a' and ch <= 'f':
+        return ch.to_int() - 87
+    if ch >= 'A' and ch <= 'F':
+        return ch.to_int() - 55
+    return -1
+
+## Chuẩn hóa vân tay `sha-256` (hai chữ số hex mỗi byte, cách nhau bằng `:`, đủ 32 byte) thành chữ hoa; `None` khi sai dạng.
+fn normalize_fingerprint(s: str) -> Option[str]:
+    let parts = s.split(":")
+    if parts.len() != 32:
+        return None
+    var out = ""
+    for p in parts:
+        if p.len() != 2 or hex_value(p.chars()[0]) < 0 or hex_value(p.chars()[1]) < 0:
+            return None
+        if out != "":
+            out += ":"
+        out += p.to_upper()
+    return Some(out)
+
+## Vân tay dạng `AA:BB:..` từ 32 byte SHA-256 của chứng chỉ DTLS; `Err` khi không đủ 32 byte.
+fn fingerprint_text(digest: list[u8]) -> Result[str, str]:
+    if digest.len() != 32:
+        return Err("vân tay sha-256 phải đủ 32 byte")
+    var out = ""
+    for b in digest:
+        if out != "":
+            out += ":"
+        out += f"{b:02X}"
+    return Ok(out)
+
+## Chọn vai DTLS của answer theo `a=setup` của offer: `actpass` và `passive` thì làm `active`, `active` thì làm `passive`.
+fn answer_setup(offer_setup: str) -> str:
+    if offer_setup == "active":
+        return "passive"
+    return "active"
+
+## @internal
+fn parse_candidate(value: str) -> Option[Candidate]:
+    let t = value.split_whitespace()
+    if t.len() < 8 or t[6] != "typ":
+        return None
+    let component = t[1].parse_int().unwrap_or(-1)
+    let priority = t[3].parse_int().unwrap_or(-1)
+    let port = t[5].parse_int().unwrap_or(-1)
+    if component < 1 or component > 256 or priority < 0 or priority > 4294967295 or port < 1 or port > 65535:
+        return None
+    if t[0].len() > 32 or t[4].len() > 255:
+        return None
+    var c = Candidate(foundation=t[0], component=component, protocol=t[2].to_lower(), priority=priority, ip=t[4], port=port, kind=t[7], raddr="", rport=0)
+    var i = 8
+    while i + 1 < t.len():
+        if t[i] == "raddr":
+            c.raddr = t[i + 1]
+        elif t[i] == "rport":
+            c.rport = t[i + 1].parse_int().unwrap_or(0)
+        i += 2
+    return Some(c)
+
+## @internal
+fn add_attr(a: inout Attrs, name: str, value: str):
+    if name == "ice-ufrag":
+        a.ufrag = value
+    elif name == "ice-pwd":
+        a.pwd = value
+    elif name == "fingerprint":
+        let p = value.split_whitespace()
+        if p.len() == 2 and p[0].to_lower() == "sha-256":
+            match normalize_fingerprint(p[1]):
+                Some(f) => a.prints.push(f)
+                None => pass
+    elif name == "setup":
+        a.setup = value
+    elif name == "mid":
+        a.mid = value
+    elif name == "sctp-port":
+        a.sctp_port = value.parse_int().unwrap_or(-2)
+    elif name == "max-message-size":
+        a.max_size = value.parse_int().unwrap_or(-2)
+    elif name == "candidate":
+        if a.candidates.len() < max_candidates():
+            match parse_candidate(value):
+                Some(c) => a.candidates.push(c)
+                None => pass
+    elif name == "end-of-candidates":
+        a.eoc = true
+    elif name == "ice-lite":
+        a.lite = true
+
+## @internal
+fn is_data_section(s: Section) -> bool:
+    return s.media == "application" and s.proto.contains("UDP/DTLS/SCTP") and s.formats == "webrtc-datachannel"
+
+## @internal
+fn bad_sctp(v: int) -> bool:
+    return v == -2 or v > 65535 or v == 0
+
+## Đọc offer hoặc answer. Lỗi (tiếng Việt) khi không có phần `webrtc-datachannel` hợp lệ, thiếu ice-ufrag/ice-pwd/vân tay sha-256/mid hoặc giá trị sai.
+fn parse(text: str) -> Result[Description, str]:
+    if text.len() > max_text():
+        return Err("SDP quá dài")
+    for ch in text.chars():
+        if ch.to_int() >= 128:
+            return Err("SDP chứa ký tự ngoài ASCII")
+    let lines = text.split("\n")
+    if lines.len() > max_lines():
+        return Err("SDP quá nhiều dòng")
+    var top = attrs()
+    var secs: list[Section] = []
+    var blocks: list[Attrs] = []
+    var started = false
+    var seen_v = false
+    for raw in lines:
+        var line = raw
+        if line.ends_with("\r"):
+            line = line.slice(0, line.len() - 1)
+        if line == "":
+            continue
+        if not seen_v:
+            if line != "v=0":
+                return Err("SDP phải bắt đầu bằng v=0")
+            seen_v = true
+            continue
+        if line.starts_with("m="):
+            if secs.len() >= max_sections():
+                return Err("SDP quá nhiều phần m=")
+            let p = line.slice(2, line.len()).split(" ")
+            if p.len() < 4:
+                return Err("dòng m= sai dạng")
+            let port = p[1].parse_int().unwrap_or(-1)
+            if port < 0 or port > 65535:
+                return Err("cổng trong dòng m= sai")
+            var fmts = p[3]
+            for i in range(4, p.len()):
+                fmts += " " + p[i]
+            secs.push(Section(media=p[0], port=port, proto=p[2], formats=fmts, mid=""))
+            blocks.push(attrs())
+            started = true
+        elif line.starts_with("a="):
+            let body = line.slice(2, line.len())
+            var name = body
+            var value = ""
+            match body.find(":"):
+                Some(i) =>
+                    name = body.slice(0, i)
+                    value = body.slice(i + 1, body.len())
+                None => pass
+            if started:
+                add_attr(blocks[blocks.len() - 1], name, value)
+            else:
+                add_attr(top, name, value)
+    if not seen_v:
+        return Err("SDP rỗng")
+    var index = -1
+    for i in range(secs.len()):
+        if is_data_section(secs[i]):
+            index = i
+            break
+    if index < 0:
+        return Err("không có phần m=application UDP/DTLS/SCTP webrtc-datachannel")
+    for i in range(secs.len()):
+        secs[i].mid = blocks[i].mid
+    let b = blocks[index]
+    var d = Description(ufrag=b.ufrag, pwd=b.pwd, fingerprint="", setup=b.setup, mid=b.mid, sctp_port=b.sctp_port, max_message_size=b.max_size, candidates=b.candidates, end_of_candidates=b.eoc or top.eoc, ice_lite=top.lite or b.lite, sections=secs, data_index=index)
+    if d.ufrag == "":
+        d.ufrag = top.ufrag
+    if d.pwd == "":
+        d.pwd = top.pwd
+    if d.setup == "":
+        d.setup = top.setup
+    if not is_ice_text(d.ufrag, 4, 256):
+        return Err("thiếu hoặc sai a=ice-ufrag")
+    if not is_ice_text(d.pwd, 22, 256):
+        return Err("thiếu hoặc sai a=ice-pwd")
+    if b.prints.len() > 0:
+        d.fingerprint = b.prints[0]
+    elif top.prints.len() > 0:
+        d.fingerprint = top.prints[0]
+    else:
+        return Err("thiếu a=fingerprint sha-256")
+    if d.mid == "" or d.mid.len() > 64 or d.mid.contains(" "):
+        return Err("thiếu hoặc sai a=mid")
+    if d.setup == "":
+        d.setup = "actpass"
+    if d.setup != "actpass" and d.setup != "active" and d.setup != "passive":
+        return Err("a=setup không dùng được: " + d.setup)
+    if d.sctp_port == -1:
+        d.sctp_port = 5000
+    if bad_sctp(d.sctp_port) or d.max_message_size == -2 or d.max_message_size < -1:
+        return Err("sctp-port hoặc max-message-size sai")
+    if d.max_message_size == -1:
+        d.max_message_size = 65536
+    return Ok(d)
+
+## Dòng `candidate:...` (không có `a=`) của một ứng viên.
+fn candidate_text(c: Candidate) -> str:
+    var s = f"candidate:{c.foundation} {c.component} {c.protocol.to_upper()} {c.priority} {c.ip} {c.port} typ {c.kind}"
+    if c.raddr != "":
+        s += f" raddr {c.raddr} rport {c.rport}"
+    return s
+
+## @internal
+fn head(local: Local, mids: list[str]) -> str:
+    var g = "a=group:BUNDLE"
+    for m in mids:
+        g += " " + m
+    return f"v=0\r\no=- {local.session_id} 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{g}\r\na=msid-semantic: WMS\r\n"
+
+## @internal
+fn data_section(local: Local, mid: str, setup: str) -> str:
+    var s = f"m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n"
+    for c in local.candidates:
+        s += "a=" + candidate_text(c) + "\r\n"
+    s += "a=end-of-candidates\r\n"
+    s += f"a=ice-ufrag:{local.ufrag}\r\na=ice-pwd:{local.pwd}\r\na=fingerprint:sha-256 {local.fingerprint}\r\na=setup:{setup}\r\na=mid:{mid}\r\n"
+    s += f"a=sctp-port:{local.sctp_port}\r\na=max-message-size:{local.max_message_size}\r\n"
+    return s
+
+## Viết answer cho `offer`: đúng thứ tự các phần `m=`, kênh dữ liệu được nhận, mọi phần khác bị từ chối (cổng 0, `a=inactive`); nhóm BUNDLE chỉ còn kênh dữ liệu.
+## Vai DTLS là `answer_setup(offer.setup)`.
+fn write_answer(offer: Description, local: Local) -> str:
+    var s = head(local, [offer.mid])
+    for i in range(offer.sections.len()):
+        let sec = offer.sections[i]
+        if i == offer.data_index:
+            s += data_section(local, offer.mid, answer_setup(offer.setup))
+        else:
+            s += f"m={sec.media} 0 {sec.proto} {sec.formats}\r\nc=IN IP4 0.0.0.0\r\na=inactive\r\n"
+            if sec.mid != "":
+                s += f"a=mid:{sec.mid}\r\n"
+    return s
+
+## Viết offer chỉ có một kênh dữ liệu, `a=mid:0`, `a=setup:actpass`.
+fn write_offer(local: Local) -> str:
+    return head(local, ["0"]) + data_section(local, "0", "actpass")

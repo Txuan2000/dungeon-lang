@@ -29,6 +29,7 @@ dg | compilers)
 run-all)
     export DG_TEST_TIMEOUT=300
     cargo build -p dg && bash tests/run_all.sh target/debug/dg || code=1
+    bash scripts/check_terminal.sh target/debug/dg || code=1
     ;;
 list) echo "dg: $(dg_tests dg)"$'\n'"compilers: $(dg_tests compilers)" ;;
 *)

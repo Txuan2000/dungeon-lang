@@ -1,0 +1,861 @@
+## Mẫu glob biên dịch một lần, khớp đường dẫn nhiều lần, viết thuần Dungeon. Ngữ nghĩa theo crate `globset` của Rust, trên byte như `(?-u)` của nó:
+## `*` và `?` khớp một byte bất kỳ (trừ `/` khi bật `literal_separator`), `**` khớp nhiều thư mục (`**/a`, `a/**`, `a/**/b`),
+## `[a-z]`, `[!a]` (hoặc `[^a]`), `{a,b}` lồng nhau, `\` thoát ký tự đặc biệt. Khớp trọn đường dẫn, các thành phần ngăn cách bằng `/`.
+##
+##     import std.globs
+##
+##     match globs.compile_set(["**/*.rs", "src/**"], false, true):
+##         Err(e) => print(e)
+##         Ok(set) => print(set.is_match("src/a/b.txt"))
+##
+## Thời gian khớp là O(độ dài đường dẫn x kích thước mẫu), không có quay lui nên mẫu hiểm độc không làm chương trình treo.
+## Lớp POSIX `[[:alpha:]]` có; lớp ký tự không bao giờ khớp `/` khi bật `literal_separator` (như `globset` 0.4.22). Mẫu dài tối đa 4096 ký tự.
+
+import std.bin
+
+## @internal
+enum Tok:
+    Lit(int)
+    Any
+    Star
+    RecPrefix
+    RecSuffix
+    RecMid
+    Class(list[bool])
+    Alt(list[list[Tok]])
+
+## @internal
+struct GParser:
+    cs: list[char]
+    pos: int
+    stack: list[int]
+    branches: list[list[Tok]]
+    fold: bool
+    litsep: bool
+    lenient: bool
+    unclosed: bool
+    error: str
+
+## @internal
+struct Prog:
+    ops: list[int]
+    xs: list[int]
+    ys: list[int]
+    classes: list[list[bool]]
+
+## Một mẫu đã biên dịch; xem `compile`.
+struct Glob:
+    ## @internal
+    kind: int
+    ## @internal
+    lit: list[u8]
+    ## @internal
+    key: int
+    ## @internal
+    head: list[u8]
+    ## @internal
+    tail: list[u8]
+    ## @internal
+    prog: Prog
+
+## Nhiều mẫu biên dịch chung; xem `compile_set`.
+struct GlobSet:
+    ## @internal
+    globs: list[Glob]
+    ## @internal
+    lit_at: dict[int, int]
+    ## @internal
+    lit_all: list[list[int]]
+    ## @internal
+    base_at: dict[int, int]
+    ## @internal
+    base_all: list[list[int]]
+    ## @internal
+    suf_at: dict[int, int]
+    ## @internal
+    suf_all: list[list[int]]
+    ## @internal
+    suf_plain: list[int]
+    ## @internal
+    prefixes: list[int]
+    ## @internal
+    generic: list[int]
+
+## @internal
+fn op_byte() -> int:
+    return 0
+
+## @internal
+fn op_byte2() -> int:
+    return 1
+
+## @internal
+fn op_class() -> int:
+    return 2
+
+## @internal
+fn op_not2() -> int:
+    return 3
+
+## @internal
+fn op_split() -> int:
+    return 4
+
+## @internal
+fn op_jump() -> int:
+    return 5
+
+## @internal
+fn op_match() -> int:
+    return 6
+
+## @internal
+fn kind_literal() -> int:
+    return 0
+
+## @internal
+fn kind_base() -> int:
+    return 1
+
+## @internal
+fn kind_suffix() -> int:
+    return 2
+
+## @internal
+fn kind_prefix() -> int:
+    return 3
+
+## @internal
+fn kind_nfa() -> int:
+    return 4
+
+## @internal
+fn hash_step(h: int, c: int) -> int:
+    return (h ^ c).wrapping_mul(1099511628211)
+
+## @internal
+fn hash_start() -> int:
+    return 1469598103934665603
+
+## @internal
+fn is_alpha_byte(c: int) -> bool:
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+
+## @internal
+fn swap_case(c: int) -> int:
+    if c >= 65 and c <= 90:
+        return c + 32
+    if c >= 97 and c <= 122:
+        return c - 32
+    return c
+
+## @internal
+fn utf8_bytes(c: char) -> list[int]:
+    let n = c.to_int()
+    if n < 0x80:
+        return [n]
+    if n < 0x800:
+        return [0xC0 | (n >> 6), 0x80 | (n & 63)]
+    if n < 0x10000:
+        return [0xE0 | (n >> 12), 0x80 | ((n >> 6) & 63), 0x80 | (n & 63)]
+    return [0xF0 | (n >> 18), 0x80 | ((n >> 12) & 63), 0x80 | ((n >> 6) & 63), 0x80 | (n & 63)]
+
+## @internal
+fn fail(p: inout GParser, msg: str):
+    if p.error == "":
+        p.error = msg
+
+## @internal
+fn peek(p: GParser) -> char:
+    return p.cs[p.pos] if p.pos < p.cs.len() else '\0'
+
+## @internal
+fn has_next(p: GParser) -> bool:
+    return p.pos < p.cs.len()
+
+## @internal
+fn push_tok(p: inout GParser, t: Tok):
+    let last = p.branches.len() - 1
+    p.branches[last].push(t)
+
+## @internal
+fn pop_tok(p: inout GParser) -> Tok:
+    let last = p.branches.len() - 1
+    return p.branches[last].pop().unwrap_or(Any)
+
+## @internal
+fn push_lit_char(p: inout GParser, c: char):
+    for b in utf8_bytes(c):
+        push_tok(p, Lit(b))
+
+## @internal
+fn empty_set() -> list[bool]:
+    var s: list[bool] = []
+    for _ in range(256):
+        s.push(false)
+    return s
+
+## @internal
+fn parse_star(p: inout GParser, prev: char, has_prev: bool):
+    if not has_next(p) or peek(p) != '*':
+        push_tok(p, Star)
+        return
+    p.pos += 1
+    let last = p.branches.len() - 1
+    if p.branches[last].len() == 0:
+        if has_next(p) and peek(p) != '/':
+            push_tok(p, Star)
+            push_tok(p, Star)
+        else:
+            push_tok(p, RecPrefix)
+            if has_next(p):
+                p.pos += 1
+        return
+    if not (has_prev and prev == '/'):
+        if p.branches.len() <= 1 or (prev != ',' and prev != '{'):
+            push_tok(p, Star)
+            push_tok(p, Star)
+            return
+    var is_suffix = false
+    if not has_next(p):
+        is_suffix = true
+    elif (peek(p) == ',' or peek(p) == '}') and p.branches.len() >= 2:
+        is_suffix = true
+    elif peek(p) == '/':
+        p.pos += 1
+    else:
+        push_tok(p, Star)
+        push_tok(p, Star)
+        return
+    match pop_tok(p):
+        RecPrefix => push_tok(p, RecPrefix)
+        RecSuffix => push_tok(p, RecSuffix)
+        _ => push_tok(p, RecSuffix if is_suffix else RecMid)
+
+## @internal
+fn add_range(p: inout GParser, set: inout list[bool], lo: char, hi: char):
+    let a = lo.to_int()
+    let b = hi.to_int()
+    if a < 128 and b < 128:
+        for c in range(a, b + 1):
+            set[c] = true
+        return
+    let lo_bytes = utf8_bytes(lo)
+    let hi_bytes = utf8_bytes(hi)
+    if a == b:
+        for x in lo_bytes:
+            set[x] = true
+        return
+    for k in range(lo_bytes.len() - 1):
+        set[lo_bytes[k]] = true
+    let from = lo_bytes[lo_bytes.len() - 1]
+    if from > hi_bytes[0]:
+        fail(p, "khoảng ký tự bị ngược")
+        return
+    for c in range(from, hi_bytes[0] + 1):
+        set[c] = true
+    for k in range(1, hi_bytes.len()):
+        set[hi_bytes[k]] = true
+
+## @internal
+fn add_posix(set: inout list[bool], name: str) -> bool:
+    var spans: list[int] = []
+    if name == "alnum":
+        spans = [48, 57, 65, 90, 97, 122]
+    elif name == "alpha":
+        spans = [65, 90, 97, 122]
+    elif name == "blank":
+        spans = [9, 9, 32, 32]
+    elif name == "cntrl":
+        spans = [0, 31, 127, 127]
+    elif name == "digit":
+        spans = [48, 57]
+    elif name == "graph":
+        spans = [33, 126]
+    elif name == "lower":
+        spans = [97, 122]
+    elif name == "print":
+        spans = [32, 126]
+    elif name == "punct":
+        spans = [33, 47, 58, 64, 91, 96, 123, 126]
+    elif name == "space":
+        spans = [9, 13, 32, 32]
+    elif name == "upper":
+        spans = [65, 90]
+    elif name == "xdigit":
+        spans = [48, 57, 65, 70, 97, 102]
+    else:
+        return false
+    var i = 0
+    while i < spans.len():
+        for c in range(spans[i], spans[i + 1] + 1):
+            set[c] = true
+        i += 2
+    return true
+
+## @internal
+fn parse_class(p: inout GParser):
+    let saved = p.pos
+    var set = empty_set()
+    var negated = false
+    if peek(p) == '!' or peek(p) == '^':
+        negated = true
+        p.pos += 1
+    var first = true
+    var in_range = false
+    var last_lo = '\0'
+    while true:
+        if not has_next(p):
+            if p.lenient:
+                p.pos = saved
+                p.unclosed = true
+                push_tok(p, Lit(91))
+            else:
+                fail(p, "thiếu `]` đóng lớp ký tự")
+            return
+        let c = p.cs[p.pos]
+        p.pos += 1
+        if c == ']' and not first:
+            break
+        if c == '[' and not in_range and peek(p) == ':':
+            var j = p.pos + 1
+            var name = ""
+            while j < p.cs.len() and p.cs[j] >= 'a' and p.cs[j] <= 'z' and name.len() < 8:
+                name += f"{p.cs[j]}"
+                j += 1
+            let known = j + 1 < p.cs.len() and p.cs[j] == ':' and p.cs[j + 1] == ']'
+            if known:
+                p.pos = j + 2
+            if not (known and add_posix(set, name)):
+                set[91] = true
+                last_lo = '['
+            first = false
+            continue
+        if c == '-' and not first and not in_range:
+            in_range = true
+        elif c == '-' and in_range:
+            if c < last_lo:
+                fail(p, f"khoảng ký tự bị ngược: {last_lo}-{c}")
+                return
+            add_range(p, set, last_lo, c)
+            in_range = false
+        elif in_range:
+            if c < last_lo:
+                fail(p, f"khoảng ký tự bị ngược: {last_lo}-{c}")
+                return
+            add_range(p, set, last_lo, c)
+            in_range = false
+        else:
+            add_range(p, set, c, c)
+            last_lo = c
+        first = false
+    if in_range:
+        set[45] = true
+    if p.fold:
+        for c in range(65, 91):
+            if set[c] or set[c + 32]:
+                set[c] = true
+                set[c + 32] = true
+    if negated:
+        for c in range(256):
+            set[c] = not set[c]
+    if p.litsep:
+        set[47] = false
+    push_tok(p, Class(set))
+
+## @internal
+fn parse_tokens(p: inout GParser):
+    while has_next(p) and p.error == "":
+        let at = p.pos
+        let c = p.cs[at]
+        p.pos += 1
+        if c == '?':
+            push_tok(p, Any)
+        elif c == '*':
+            parse_star(p, p.cs[at - 1] if at > 0 else '\0', at > 0)
+        elif c == '[' and not p.unclosed:
+            parse_class(p)
+        elif c == '{':
+            if p.stack.len() >= 100:
+                fail(p, "ngoặc `{` lồng nhau quá sâu (tối đa 100 tầng)")
+                return
+            p.stack.push(p.branches.len())
+            p.branches.push([])
+        elif c == '}':
+            if p.stack.len() == 0:
+                fail(p, "có `}` mà không có `{` mở")
+                return
+            let start = p.stack.pop().unwrap_or(0)
+            let alts = p.branches.slice(start, p.branches.len())
+            while p.branches.len() > start:
+                let _ = p.branches.pop()
+            push_tok(p, Alt(alts))
+        elif c == ',':
+            if p.stack.len() == 0:
+                push_tok(p, Lit(44))
+            else:
+                p.branches.push([])
+        elif c == '\\':
+            if not has_next(p):
+                fail(p, "dấu `\\` ở cuối mẫu không thoát ký tự nào")
+                return
+            let e = p.cs[p.pos]
+            p.pos += 1
+            push_lit_char(p, e)
+        else:
+            push_lit_char(p, c)
+
+## @internal
+fn nothing(ts: list[Tok]) -> bool:
+    for t in ts:
+        match t:
+            Alt(bs) =>
+                for b in bs:
+                    if not nothing(b):
+                        return false
+            _ => return false
+    return true
+
+## @internal
+fn add_op(g: inout Prog, op: int, x: int, y: int) -> int:
+    g.ops.push(op)
+    g.xs.push(x)
+    g.ys.push(y)
+    return g.ops.len() - 1
+
+## @internal
+fn emit_loop(g: inout Prog, op: int, x: int, y: int):
+    let at = g.ops.len()
+    add_op(g, op_split(), at + 1, at + 3)
+    add_op(g, op, x, y)
+    add_op(g, op_jump(), at, 0)
+
+## @internal
+fn emit_toks(g: inout Prog, ts: list[Tok], p: GParser):
+    for t in ts:
+        match t:
+            Lit(c) =>
+                if p.fold and is_alpha_byte(c):
+                    add_op(g, op_byte2(), c, swap_case(c))
+                else:
+                    add_op(g, op_byte(), c, 0)
+            Any =>
+                if p.litsep:
+                    add_op(g, op_not2(), 47, 47)
+                else:
+                    add_op(g, op_not2(), 10, 10)
+            Star =>
+                if p.litsep:
+                    emit_loop(g, op_not2(), 47, 47)
+                else:
+                    emit_loop(g, op_not2(), 10, 10)
+            RecPrefix =>
+                let at = g.ops.len()
+                add_op(g, op_split(), at + 1, at + 4)
+                add_op(g, op_split(), at + 2, at + 3)
+                add_op(g, op_byte(), 47, 0)
+                add_op(g, op_jump(), at + 8, 0)
+                emit_loop(g, op_not2(), 10, 10)
+                add_op(g, op_byte(), 47, 0)
+            RecSuffix =>
+                add_op(g, op_byte(), 47, 0)
+                emit_loop(g, op_not2(), 10, 10)
+            RecMid =>
+                let at = g.ops.len()
+                add_op(g, op_split(), at + 1, at + 3)
+                add_op(g, op_byte(), 47, 0)
+                add_op(g, op_jump(), at + 8, 0)
+                add_op(g, op_byte(), 47, 0)
+                emit_loop(g, op_not2(), 10, 10)
+                add_op(g, op_byte(), 47, 0)
+            Class(set) =>
+                g.classes.push(set)
+                add_op(g, op_class(), g.classes.len() - 1, 0)
+            Alt(bs) =>
+                var parts: list[list[Tok]] = []
+                for b in bs:
+                    if not nothing(b):
+                        parts.push(b)
+                var ends: list[int] = []
+                for i in range(parts.len()):
+                    let at = g.ops.len()
+                    if i + 1 < parts.len():
+                        add_op(g, op_split(), 0, 0)
+                    emit_toks(g, parts[i], p)
+                    if i + 1 < parts.len():
+                        ends.push(add_op(g, op_jump(), 0, 0))
+                        g.xs[at] = at + 1
+                        g.ys[at] = g.ops.len()
+                for e in ends:
+                    g.xs[e] = g.ops.len()
+
+## @internal
+fn add_state(g: Prog, mark: inout list[int], stack: inout list[int], out: inout list[int], start: int, stamp: int):
+    stack.push(start)
+    while stack.len() > 0:
+        let pc = stack.pop().unwrap_or(0)
+        if mark[pc] == stamp:
+            continue
+        mark[pc] = stamp
+        let op = g.ops[pc]
+        if op == op_jump():
+            stack.push(g.xs[pc])
+        elif op == op_split():
+            stack.push(g.ys[pc])
+            stack.push(g.xs[pc])
+        else:
+            out.push(pc)
+
+## @internal
+fn run(g: Prog, b: list[u8], start: int, end: int) -> bool:
+    var mark: list[int] = []
+    for _ in range(g.ops.len()):
+        mark.push(0)
+    var stack: list[int] = []
+    var cur: list[int] = []
+    var next: list[int] = []
+    add_state(g, mark, stack, cur, 0, 1)
+    var i = start
+    while i < end:
+        if cur.len() == 0:
+            return false
+        let c = b[i].to_int()
+        i += 1
+        let stamp = i - start + 1
+        for pc in cur:
+            let op = g.ops[pc]
+            var ok = false
+            if op == op_byte():
+                ok = g.xs[pc] == c
+            elif op == op_byte2():
+                ok = g.xs[pc] == c or g.ys[pc] == c
+            elif op == op_not2():
+                ok = g.xs[pc] != c and g.ys[pc] != c
+            elif op == op_class():
+                ok = g.classes[g.xs[pc]][c]
+            if ok:
+                add_state(g, mark, stack, next, pc + 1, stamp)
+        cur = next
+        next.clear()
+    for pc in cur:
+        if g.ops[pc] == op_match():
+            return true
+    return false
+
+## @internal
+fn lits_only(ts: list[Tok], from: int) -> bool:
+    for i in range(from, ts.len()):
+        match ts[i]:
+            Lit(_) => pass
+            _ => return false
+    return true
+
+## @internal
+fn is_lit(t: Tok) -> bool:
+    match t:
+        Lit(_) => return true
+        _ => return false
+
+## @internal
+fn lit_bytes(ts: list[Tok], from: int, to: int) -> list[u8]:
+    var out: list[u8] = []
+    for i in range(from, to):
+        match ts[i]:
+            Lit(c) => out.push(c.to_u8())
+            _ => pass
+    return out
+
+## @internal
+fn last_part_hash(lit: list[u8]) -> int:
+    var start = 0
+    for i in range(lit.len()):
+        if lit[i] == 47:
+            start = i + 1
+    var h = hash_start()
+    for i in range(start, lit.len()):
+        h = hash_step(h, lit[i].to_int())
+    return h
+
+## @internal
+fn dot_suffix_hash(lit: list[u8]) -> int:
+    var dot = -1
+    for i in range(lit.len()):
+        if lit[i] == 46:
+            dot = i
+    if dot < 0:
+        return 0
+    var h = hash_start()
+    for i in range(dot, lit.len()):
+        h = hash_step(h, lit[i].to_int())
+    return h
+
+## @internal
+fn classify(ts: list[Tok], p: GParser) -> Glob:
+    var folded_letter = false
+    if p.fold:
+        for t in ts:
+            match t:
+                Lit(c) =>
+                    if is_alpha_byte(c):
+                        folded_letter = true
+                _ => pass
+    var g = Glob(kind=kind_nfa(), lit=[], key=0, head=[], tail=[], prog=Prog(ops=[], xs=[], ys=[], classes=[]))
+    if not folded_letter:
+        let n = ts.len()
+        if n > 0 and lits_only(ts, 0):
+            g.kind = kind_literal()
+            g.lit = lit_bytes(ts, 0, n)
+            return g
+        if n > 1 and lits_only(ts, 1):
+            match ts[0]:
+                RecPrefix =>
+                    g.kind = kind_base()
+                    g.lit = lit_bytes(ts, 1, n)
+                    g.key = last_part_hash(g.lit)
+                    return g
+                _ => pass
+        if n > 2 and lits_only(ts, 2):
+            match (ts[0], ts[1]):
+                (RecPrefix, Star) =>
+                    let s = lit_bytes(ts, 2, n)
+                    if not s.contains(47):
+                        g.kind = kind_suffix()
+                        g.lit = s
+                        g.key = dot_suffix_hash(s)
+                        return g
+                _ => pass
+        if n > 1:
+            var all_lit = true
+            for i in range(n - 1):
+                match ts[i]:
+                    Lit(_) => pass
+                    _ => all_lit = false
+            match ts[n - 1]:
+                RecSuffix =>
+                    if all_lit:
+                        g.kind = kind_prefix()
+                        g.lit = lit_bytes(ts, 0, n - 1)
+                        g.lit.push(47)
+                        return g
+                _ => pass
+    if not folded_letter:
+        var h = 0
+        while h < ts.len() and is_lit(ts[h]):
+            h += 1
+        g.head = lit_bytes(ts, 0, h)
+        var t = ts.len()
+        while t > h and is_lit(ts[t - 1]):
+            t -= 1
+        g.tail = lit_bytes(ts, t, ts.len())
+    var prog = Prog(ops=[], xs=[], ys=[], classes=[])
+    if ts.len() == 1:
+        match ts[0]:
+            RecPrefix =>
+                emit_loop(prog, op_not2(), 10, 10)
+            _ => emit_toks(prog, ts, p)
+    else:
+        emit_toks(prog, ts, p)
+    add_op(prog, op_match(), 0, 0)
+    g.prog = prog
+    return g
+
+## @internal
+fn build(pattern: str, fold: bool, litsep: bool, lenient: bool) -> Result[Glob, str]:
+    let cs = pattern.chars()
+    if cs.len() > 4096:
+        return Err(f"mẫu {pattern.slice(0, 20)}...: quá dài (tối đa 4096 ký tự)")
+    var p = GParser(cs=cs, pos=0, stack=[], branches=[[]], fold=fold, litsep=litsep, lenient=lenient, unclosed=false, error="")
+    parse_tokens(p)
+    if p.error == "":
+        if p.branches.len() > 1:
+            p.error = "thiếu `}` đóng nhóm"
+    if p.error != "":
+        return Err(f"mẫu {pattern}: {p.error}")
+    return Ok(classify(p.branches[0], p))
+
+## Biên dịch một mẫu. `case_insensitive`: không phân biệt hoa thường (chỉ ASCII). `literal_separator`: `*`, `?` và `[..]` không khớp `/`.
+## `Err` kèm lý do bằng tiếng Việt khi mẫu sai (thiếu `]`, thiếu `}`, khoảng ngược, `\` cuối mẫu, mẫu quá dài).
+fn compile(pattern: str, case_insensitive: bool, literal_separator: bool) -> Result[Glob, str]:
+    return build(pattern, case_insensitive, literal_separator, false)
+
+## @internal
+fn glob_matches(g: Glob, b: list[u8], start: int, end: int) -> bool:
+    let n = end - start
+    if g.kind == kind_literal():
+        if n != g.lit.len():
+            return false
+        for i in range(n):
+            if b[start + i] != g.lit[i]:
+                return false
+        return true
+    if g.kind == kind_base():
+        let m = g.lit.len()
+        if n < m:
+            return false
+        if n > m and b[end - m - 1] != 47:
+            return false
+        for i in range(m):
+            if b[end - m + i] != g.lit[i]:
+                return false
+        return true
+    if g.kind == kind_suffix():
+        let m = g.lit.len()
+        if n < m:
+            return false
+        for i in range(m):
+            if b[end - m + i] != g.lit[i]:
+                return false
+        return true
+    if g.kind == kind_prefix():
+        let m = g.lit.len()
+        if n < m:
+            return false
+        for i in range(m):
+            if b[start + i] != g.lit[i]:
+                return false
+        return true
+    let hl = g.head.len()
+    let tl = g.tail.len()
+    if n < hl + tl:
+        return false
+    for i in range(hl):
+        if b[start + i] != g.head[i]:
+            return false
+    for i in range(tl):
+        if b[end - tl + i] != g.tail[i]:
+            return false
+    return run(g.prog, b, start, end)
+
+impl Glob:
+    ## `true` nếu `path` khớp trọn mẫu.
+    fn is_match(self, path: str) -> bool:
+        let b = bin.from_text(path)
+        return glob_matches(self, b, 0, b.len())
+
+## @internal
+fn bucket_add(at: inout dict[int, int], all: inout list[list[int]], key: int, v: int):
+    match at.get(key):
+        Some(i) => all[i].push(v)
+        None =>
+            at[key] = all.len()
+            all.push([v])
+
+## @internal
+fn make_set(globs: list[Glob]) -> GlobSet:
+    var lit_at: dict[int, int] = {}
+    var lit_all: list[list[int]] = []
+    var base_at: dict[int, int] = {}
+    var base_all: list[list[int]] = []
+    var suf_at: dict[int, int] = {}
+    var suf_all: list[list[int]] = []
+    var suf_plain: list[int] = []
+    var prefixes: list[int] = []
+    var generic: list[int] = []
+    for i in range(globs.len()):
+        let g = globs[i]
+        if g.kind == kind_literal():
+            var h = hash_start()
+            for c in g.lit:
+                h = hash_step(h, c.to_int())
+            bucket_add(lit_at, lit_all, h, i)
+        elif g.kind == kind_base():
+            bucket_add(base_at, base_all, g.key, i)
+        elif g.kind == kind_suffix():
+            if g.key == 0:
+                suf_plain.push(i)
+            else:
+                bucket_add(suf_at, suf_all, g.key, i)
+        elif g.kind == kind_prefix():
+            prefixes.push(i)
+        else:
+            generic.push(i)
+    return GlobSet(globs=globs, lit_at=lit_at, lit_all=lit_all, base_at=base_at, base_all=base_all, suf_at=suf_at, suf_all=suf_all, suf_plain=suf_plain, prefixes=prefixes, generic=generic)
+
+## Biên dịch nhiều mẫu cùng tùy chọn (xem `compile`); chỉ số trong `matches` là thứ tự trong `patterns`. `Err` ở mẫu sai đầu tiên.
+fn compile_set(patterns: list[str], case_insensitive: bool, literal_separator: bool) -> Result[GlobSet, str]:
+    var out: list[Glob] = []
+    for pat in patterns:
+        out.push(compile(pat, case_insensitive, literal_separator)?)
+    return Ok(make_set(out))
+
+## @internal
+fn collect(s: GlobSet, b: list[u8], start: int, end: int, stop_first: bool, out: inout list[int]):
+    var h = hash_start()
+    for i in range(start, end):
+        h = hash_step(h, b[i].to_int())
+    match s.lit_at.get(h):
+        Some(k) =>
+            for gi in s.lit_all[k]:
+                if glob_matches(s.globs[gi], b, start, end):
+                    out.push(gi)
+        None => pass
+    if stop_first and out.len() > 0:
+        return
+    if s.base_all.len() > 0 or s.suf_all.len() > 0:
+        var bs = end
+        while bs > start and b[bs - 1] != 47:
+            bs -= 1
+        var bh = hash_start()
+        for i in range(bs, end):
+            bh = hash_step(bh, b[i].to_int())
+        match s.base_at.get(bh):
+            Some(k) =>
+                for gi in s.base_all[k]:
+                    if glob_matches(s.globs[gi], b, start, end):
+                        out.push(gi)
+            None => pass
+        if stop_first and out.len() > 0:
+            return
+        var dot = -1
+        var j = end - 1
+        while j >= bs:
+            if b[j] == 46:
+                dot = j
+                break
+            j -= 1
+        if dot >= 0:
+            var sh = hash_start()
+            for i in range(dot, end):
+                sh = hash_step(sh, b[i].to_int())
+            match s.suf_at.get(sh):
+                Some(k) =>
+                    for gi in s.suf_all[k]:
+                        if glob_matches(s.globs[gi], b, start, end):
+                            out.push(gi)
+                None => pass
+    for gi in s.suf_plain:
+        if glob_matches(s.globs[gi], b, start, end):
+            out.push(gi)
+    for gi in s.prefixes:
+        if glob_matches(s.globs[gi], b, start, end):
+            out.push(gi)
+    if stop_first and out.len() > 0:
+        return
+    for gi in s.generic:
+        if glob_matches(s.globs[gi], b, start, end):
+            out.push(gi)
+            if stop_first:
+                return
+
+## @internal
+fn matches_bytes(s: GlobSet, b: list[u8], start: int) -> list[int]:
+    var out: list[int] = []
+    collect(s, b, start, b.len(), false, out)
+    out.sort()
+    return out
+
+impl GlobSet:
+    ## Số mẫu trong tập.
+    fn len(self) -> int:
+        return self.globs.len()
+
+    ## `true` nếu có ít nhất một mẫu khớp `path`; tập rỗng không khớp gì.
+    fn is_match(self, path: str) -> bool:
+        let b = bin.from_text(path)
+        var out: list[int] = []
+        collect(self, b, 0, b.len(), true, out)
+        return out.len() > 0
+
+    ## Chỉ số (tăng dần) của mọi mẫu khớp `path`.
+    fn matches(self, path: str) -> list[int]:
+        return matches_bytes(self, bin.from_text(path), 0)

@@ -114,7 +114,8 @@ fn tidy_to(cache: &Path, now: SystemTime, max_builds: u64, max_zig: u64) -> u64 
         return 0;
     }
     let Ok(lock) = lock_file(cache) else { return 0 };
-    if lock.try_lock().is_err() || fs::write(&stamp, "").is_err() {
+    let mark = || File::create(&stamp)?.set_modified(now);
+    if lock.try_lock().is_err() || mark().is_err() {
         return 0;
     }
     let builds = REBUILT_ON_DEMAND
@@ -227,7 +228,11 @@ mod tests {
         let (dir, now) = cache_with("daily", &[("obj/a.o", 1, 10)]);
         assert_eq!(tidy_to(&dir, now, 1000, 1000), 0);
         assert_eq!(tidy_to(&dir, now, 0, 0), 0);
-        assert_eq!(tidy_to(&dir, now + DAY * 2, 0, 0), 10);
+        let later = now + DAY * 2;
+        assert_eq!(tidy_to(&dir, later, 0, 0), 10);
+        fs::write(dir.join("obj/b.o"), [0; 7]).unwrap();
+        assert_eq!(tidy_to(&dir, later, 0, 0), 0);
+        assert_eq!(tidy_to(&dir, later + DAY * 2, 0, 0), 7);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

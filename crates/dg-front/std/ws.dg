@@ -11,6 +11,7 @@
 ## Trình duyệt ở trang khác nguồn bị từ chối (403) trừ khi nguồn đó nằm trong `Options.origins`.
 ## Nén thông điệp (`permessage-deflate`) tắt sẵn; bật bằng `Options.compress`.
 
+import std.base64
 import std.bin
 import std.gzip
 import std.net
@@ -194,22 +195,8 @@ fn handshake_sha1(data: list[u8]) -> list[u8]:
     return out
 
 ## @internal
-fn base64(data: list[u8]) -> str:
-    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    var out = ""
-    var i = 0
-    while i < data.len():
-        let left = data.len() - i
-        let n = (data[i].to_int() << 16) | ((data[i + 1].to_int() if left > 1 else 0) << 8) | (data[i + 2].to_int() if left > 2 else 0)
-        for k in range(4):
-            let at = (n >> (18 - 6 * k)) & 63
-            out += letters.slice(at, at + 1) if k <= left else "="
-        i += 3
-    return out
-
-## @internal
 fn accept_key(key: str) -> str:
-    return base64(handshake_sha1(bin.from_text(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+    return base64.encode(handshake_sha1(bin.from_text(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
 
 ## @internal
 fn is_key(key: str) -> bool:

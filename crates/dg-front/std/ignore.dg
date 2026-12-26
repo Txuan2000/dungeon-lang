@@ -1,0 +1,343 @@
+## Duyệt cây thư mục theo `.gitignore`, `.ignore` và `.git/info/exclude` như crate `ignore` của Rust (`WalkBuilder` với `require_git(false)`), viết thuần Dungeon.
+##
+##     import std.ignore
+##
+##     var o = ignore.options()
+##     o.overrides = ["*.rs", "!target"]
+##     match ignore.walk("/duong/dan/du/an", o):
+##         Err(e) => print(e)
+##         Ok(files) =>
+##             for f in files:
+##                 print(f.rel, f.size)
+##
+## Quy tắc: `.gitignore` có hiệu lực cả khi không có kho git; file ignore của các thư mục cha của `root` cũng được đọc (muốn vậy `root` phải là đường dẫn tuyệt đối);
+## quy tắc gần hơn thắng quy tắc xa hơn, `.ignore` thắng `.gitignore` thắng `.git/info/exclude`; `!mẫu` đưa file trở lại; thư mục bị loại thì không bao giờ được đi vào.
+## File ẩn (tên bắt đầu bằng `.`) bị bỏ qua trừ khi `hidden` hoặc có quy tắc `!` khớp. Liên kết (symlink, junction) không được theo và không được trả về.
+## Kết quả theo thứ tự duyệt tiền thứ tự, tên trong mỗi thư mục sắp theo byte, nên luôn tất định.
+## Không có: file ignore toàn cục (`core.excludesFile`), thuộc tính ẩn của Windows, `.git` dạng file (worktree, submodule).
+
+import std.bin
+import std.fs
+import std.globs
+import std.path
+
+## Một file tìm thấy: `path` là `root` nối `rel` (dấu phân cách `/`), `rel` tính từ `root`, `size` là số byte.
+struct Entry:
+    path: str
+    rel: str
+    size: int
+
+## Tùy chọn duyệt: `hidden` lấy cả file ẩn; `overrides` là danh sách mẫu như `ignore::overrides` (`*.rs` chỉ lấy file khớp, `!x` loại, có mẫu dương thì file không khớp mẫu nào bị loại,
+## mẫu viết như một dòng `.gitignore` và thắng mọi file ignore); `limit` là số file tối đa trả về (`<= 0` là không giới hạn). Liên kết (symlink, junction) không bao giờ được trả về hay đi theo.
+struct Options:
+    hidden: bool
+    overrides: list[str]
+    limit: int
+
+## Tùy chọn mặc định: bỏ file ẩn, không có mẫu ghi đè, không giới hạn số file.
+fn options() -> Options:
+    return Options(hidden=false, overrides=[], limit=0)
+
+## @internal
+struct Rules:
+    set: globs.GlobSet
+    white: list[bool]
+    dir_only: list[bool]
+    positives: int
+
+## @internal
+struct Level:
+    start: int
+    ignore: Rules
+    git: Rules
+    exclude: Rules
+
+## @internal
+fn no_rules() -> Rules:
+    return Rules(set=globs.make_set([]), white=[], dir_only=[], positives=0)
+
+## @internal
+fn trim_unescaped_spaces(line: str) -> str:
+    let bs = bin.from_text(line)
+    var last_space = -1
+    var i = 0
+    while i < bs.len():
+        if bs[i] == 92:
+            if i + 1 >= bs.len():
+                return line
+            i += 2
+            last_space = -1
+        elif bs[i] == 32:
+            if last_space < 0:
+                last_space = i
+            i += 1
+        else:
+            last_space = -1
+            i += 1
+    if last_space < 0:
+        return line
+    return line.slice(0, last_space)
+
+## @internal
+fn add_line(raw: str, lenient: bool, gs: inout list[globs.Glob], white: inout list[bool], dir_only: inout list[bool]) -> Result[(), str]:
+    if raw.starts_with("#"):
+        return Ok(())
+    var line = trim_unescaped_spaces(raw)
+    if line == "":
+        return Ok(())
+    var is_white = false
+    var absolute = false
+    if line.starts_with("\\!") or line.starts_with("\\#"):
+        line = line.slice(1, line.len())
+    else:
+        if line.starts_with("!"):
+            is_white = true
+            line = line.slice(1, line.len())
+        if line.starts_with("/"):
+            line = line.slice(1, line.len())
+            absolute = true
+    if line == "":
+        return Ok(())
+    var only_dir = false
+    if line.ends_with("/"):
+        only_dir = true
+        line = line.slice(0, line.len() - 1)
+        if line.ends_with("\\"):
+            line = line.slice(0, line.len() - 1)
+    var actual = line
+    if not absolute and not line.contains("/"):
+        if not (actual.starts_with("**/") or actual == "**"):
+            actual = "**/" + actual
+    if actual.ends_with("/**"):
+        actual = actual + "/*"
+    let g = globs.build(actual, false, true, lenient)?
+    gs.push(g)
+    white.push(is_white)
+    dir_only.push(only_dir)
+    return Ok(())
+
+## @internal
+fn finish(gs: list[globs.Glob], white: list[bool], dir_only: list[bool]) -> Rules:
+    var positives = 0
+    for w in white:
+        if not w:
+            positives += 1
+    return Rules(set=globs.make_set(gs), white=white, dir_only=dir_only, positives=positives)
+
+## @internal
+fn parse_rules(data: list[u8]) -> Rules:
+    var gs: list[globs.Glob] = []
+    var white: list[bool] = []
+    var dir_only: list[bool] = []
+    var at = 0
+    var first = true
+    while at < data.len() and gs.len() < 100000:
+        var e = at
+        while e < data.len() and data[e] != 10:
+            e += 1
+        var stop = e
+        if e < data.len() and stop > at and data[stop - 1] == 13:
+            stop -= 1
+        var from = at
+        if first and stop - from >= 3 and data[from] == 239 and data[from + 1] == 187 and data[from + 2] == 191:
+            from += 3
+        first = false
+        match bin.to_text(data, from, stop):
+            Some(line) =>
+                let _ = add_line(line, true, gs, white, dir_only)
+            None => pass
+        at = e + 1
+    return finish(gs, white, dir_only)
+
+## @internal
+fn rules_of(file: str) -> Rules:
+    match fs.read_bytes(file):
+        Ok(data) =>
+            if data.len() > 8000000:
+                return no_rules()
+            return parse_rules(data)
+        Err(_) => return no_rules()
+
+## @internal
+fn matched(r: Rules, b: list[u8], start: int, is_dir: bool) -> int:
+    if r.white.len() == 0:
+        return 0
+    let ms = globs.matches_bytes(r.set, b, start)
+    var k = ms.len() - 1
+    while k >= 0:
+        let i = ms[k]
+        if not r.dir_only[i] or is_dir:
+            return 2 if r.white[i] else 1
+        k -= 1
+    return 0
+
+## @internal
+fn override_match(r: Rules, b: list[u8], start: int, is_dir: bool) -> int:
+    let m = matched(r, b, start, is_dir)
+    if m == 0:
+        if r.positives > 0 and not is_dir:
+            return 1
+        return 0
+    return 2 if m == 1 else 1
+
+## @internal
+fn has_name(names: list[fs.Entry], name: str) -> bool:
+    for n in names:
+        if n.name == name:
+            return true
+    return false
+
+## @internal
+fn level_at(dir: str, names: list[fs.Entry], start: int, probe: bool) -> Option[Level]:
+    var ignore = no_rules()
+    var git = no_rules()
+    var exclude = no_rules()
+    var any = false
+    let sep = "" if dir.ends_with("/") or dir == "" else "/"
+    let d = dir if dir != "" else "."
+    if probe or has_name(names, ".ignore"):
+        let p = d + sep + ".ignore"
+        if not probe or fs.exists(p):
+            ignore = rules_of(p)
+            any = any or ignore.white.len() > 0
+    if probe or has_name(names, ".gitignore"):
+        let p = d + sep + ".gitignore"
+        if not probe or fs.exists(p):
+            git = rules_of(p)
+            any = any or git.white.len() > 0
+    if probe or has_name(names, ".git"):
+        let p = d + sep + ".git/info/exclude"
+        if not probe or fs.exists(p):
+            exclude = rules_of(p)
+            any = any or exclude.white.len() > 0
+    if not any:
+        return None
+    return Some(Level(start=start, ignore=ignore, git=git, exclude=exclude))
+
+## @internal
+fn skipped(chain: list[Level], ov: Rules, has_ov: bool, fb: list[u8], rel_start: int, is_dir: bool, hide: bool) -> bool:
+    if has_ov:
+        let om = override_match(ov, fb, rel_start, is_dir)
+        if om == 1:
+            return true
+        if om == 2:
+            return false
+    var mi = 0
+    var mg = 0
+    var me = 0
+    var k = chain.len() - 1
+    while k >= 0 and (mi == 0 or mg == 0 or me == 0):
+        if mi == 0:
+            mi = matched(chain[k].ignore, fb, chain[k].start, is_dir)
+        if mg == 0:
+            mg = matched(chain[k].git, fb, chain[k].start, is_dir)
+        if me == 0:
+            me = matched(chain[k].exclude, fb, chain[k].start, is_dir)
+        k -= 1
+    var m = mi
+    if m == 0:
+        m = mg
+    if m == 0:
+        m = me
+    if m == 1:
+        return true
+    return m == 0 and hide
+
+## @internal
+fn normalize_root(root: str) -> str:
+    var r = root.replace("\\", "/")
+    while r.len() > 1 and r.ends_with("/") and not r.ends_with(":/") and r != "/":
+        r = r.slice(0, r.len() - 1)
+    if r == "":
+        return "."
+    return r
+
+## @internal
+fn join_slash(a: str, b: str) -> str:
+    if a == "":
+        return b
+    if a.ends_with("/"):
+        return a + b
+    return a + "/" + b
+
+## Duyệt `root` và trả mọi file (không phải thư mục) còn lại sau khi áp dụng các quy tắc ignore, theo thứ tự tất định.
+## `Err` (tiếng Việt) khi một mẫu trong `o.overrides` sai hoặc `root` không đọc được; lỗi ở thư mục con thì thư mục đó bị bỏ qua.
+fn walk(root: str, o: Options) -> Result[list[Entry], str]:
+    let real = normalize_root(root)
+    let base = "" if real == "." else real
+    let prefix = 0 if base == "" else (base.len() if base.ends_with("/") else base.len() + 1)
+    var ov = no_rules()
+    var has_ov = false
+    if o.overrides.len() > 0:
+        var gs: list[globs.Glob] = []
+        var white: list[bool] = []
+        var dir_only: list[bool] = []
+        for line in o.overrides:
+            match add_line(line, false, gs, white, dir_only):
+                Err(e) => return Err(f"mẫu ghi đè sai: {e}")
+                Ok(_) => pass
+        ov = finish(gs, white, dir_only)
+        has_ov = ov.white.len() > 0
+    let top = fs.entries(real).map_err(fn(e): f"không đọc được thư mục {real}")?
+    var chain: list[Level] = []
+    var above: list[str] = []
+    var up = path.parent(base) if base != "" else ""
+    while up != "" and above.len() < 256:
+        above.push(up)
+        up = path.parent(up)
+    var ai = above.len() - 1
+    while ai >= 0:
+        let d = above[ai]
+        let start = d.len() if d.ends_with("/") else d.len() + 1
+        match level_at(d, [], start, true):
+            Some(l) => chain.push(l)
+            None => pass
+        ai -= 1
+    match level_at(real, top, prefix, false):
+        Some(l) => chain.push(l)
+        None => pass
+    var out: list[Entry] = []
+    var f_rel: list[str] = [""]
+    var f_names: list[list[fs.Entry]] = [top]
+    var f_at: list[int] = [0]
+    var f_chain: list[int] = [chain.len()]
+    while f_rel.len() > 0:
+        let top_i = f_rel.len() - 1
+        let at = f_at[top_i]
+        if at >= f_names[top_i].len():
+            let keep = f_chain[top_i]
+            while chain.len() > keep:
+                let _ = chain.pop()
+            f_rel.pop()
+            f_names.pop()
+            f_at.pop()
+            f_chain.pop()
+            continue
+        f_at[top_i] = at + 1
+        let found = f_names[top_i][at]
+        if found.kind != fs.Kind.File and found.kind != fs.Kind.Dir:
+            continue
+        let name = found.name
+        let is_dir = found.kind == fs.Kind.Dir
+        let rel = join_slash(f_rel[top_i], name)
+        let fb = bin.from_text(join_slash(base, rel))
+        if skipped(chain, ov, has_ov, fb, prefix, is_dir, not o.hidden and name.starts_with(".")):
+            continue
+        let real_path = join_slash(real, rel)
+        if not is_dir:
+            out.push(Entry(path=real_path, rel=rel, size=found.size))
+            if o.limit > 0 and out.len() >= o.limit:
+                return Ok(out)
+            continue
+        match fs.entries(real_path):
+            Err(_) => pass
+            Ok(sub) =>
+                let before = chain.len()
+                match level_at(real_path, sub, prefix + rel.len() + 1, false):
+                    Some(l) => chain.push(l)
+                    None => pass
+                f_rel.push(rel)
+                f_names.push(sub)
+                f_at.push(0)
+                f_chain.push(before)
+    return Ok(out)

@@ -9,7 +9,7 @@
 ##                 Some(m) => print(m.text, m.named("ten"), m.group(2))
 ##                 None => print("không thấy")
 ##
-## Cú pháp: `. [a-z] [^a-z] \d \w \s \D \W \S \b \B ^ $ ( ) (?: ) (?P<tên> ) | * + ? {m,n}`, thêm `?` sau phép lặp để lấy ít nhất.
+## Cú pháp: `. [a-z] [^a-z] [[:alpha:]] \d \w \s \D \W \S \b \B ^ $ ( ) (?: ) (?P<tên> ) | * + ? {m,n}`, thêm `?` sau phép lặp để lấy ít nhất.
 ## Đầu mẫu có thể có cờ: `(?i)` không phân biệt hoa thường, `(?m)` cho `^ $` khớp từng dòng, `(?s)` cho `.` khớp cả xuống dòng.
 ## Không có tham chiếu ngược (`\1`) và nhìn trước/sau (`(?=..)`) vì chúng làm mất bảo đảm tuyến tính.
 
@@ -200,6 +200,43 @@ fn escape(p: inout Parser) -> int:
     return n
 
 ## @internal
+fn posix(name: str) -> str:
+    match name:
+        "alnum" => return "09AZaz"
+        "alpha" => return "AZaz"
+        "ascii" => return "\0\u{7F}"
+        "blank" => return "\t\t  "
+        "cntrl" => return "\0\u{1F}\u{7F}\u{7F}"
+        "digit" => return "09"
+        "graph" => return "!~"
+        "lower" => return "az"
+        "print" => return " ~"
+        "punct" => return "!/:@[`{~"
+        "space" => return "\t\r  "
+        "upper" => return "AZ"
+        "word" => return "09AZ__az"
+        "xdigit" => return "09AFaf"
+        _ => return ""
+
+## @internal
+fn posix_class(p: inout Parser, out: inout list[(int, int)]):
+    let start = p.pos + 1
+    var end = start
+    while end < p.cs.len() and p.cs[end] >= 'a' and p.cs[end] <= 'z':
+        end += 1
+    var name = ""
+    for i in range(start, end):
+        name += f"{p.cs[i]}"
+    p.pos = end
+    let ends = posix(name).chars()
+    if ends.is_empty() or look_ahead(p, 0) != ':' or look_ahead(p, 1) != ']':
+        fail(p, "lớp `[:..:]` không hỗ trợ")
+        return
+    p.pos += 2
+    for i in range(ends.len() / 2):
+        push_range(p, out, ends[i * 2].to_int(), ends[i * 2 + 1].to_int())
+
+## @internal
 fn bracket(p: inout Parser) -> Set:
     var s = Set(ranges=[], negated=false)
     if look_ahead(p, 0) == '^':
@@ -215,6 +252,12 @@ fn bracket(p: inout Parser) -> Set:
             p.pos += 1
             return s
         p.pos += 1
+        if c == '[' and look_ahead(p, 0) == ':':
+            posix_class(p, s.ranges)
+            continue
+        if c == '&' and look_ahead(p, 0) == '&':
+            fail(p, "không hỗ trợ `&&` trong `[..]`; ký tự `&` viết một lần là đủ")
+            return s
         var lo = c.to_int()
         if c == '\\':
             if class_of(look_ahead(p, 0)):

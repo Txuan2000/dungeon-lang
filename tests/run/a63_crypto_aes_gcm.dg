@@ -1,0 +1,51 @@
+import std.base64
+import std.bin
+import std.crypto
+import std.random
+
+fn bytes(hex: str) -> list[u8]:
+    var out: list[u8] = []
+    for i in range(hex.len() / 2):
+        out.push((digit(hex.at(i * 2)) * 16 + digit(hex.at(i * 2 + 1))).to_u8())
+    return out
+
+fn digit(c: char) -> int:
+    return c.to_int() - (48 if c <= '9' else 87)
+
+fn check(key: str, nonce: str, data: str, extra: str, want: str):
+    let sealed = crypto.aes_gcm_seal(bytes(key), bytes(nonce), bytes(data), bytes(extra))
+    print(crypto.hex(sealed) == want)
+    print(crypto.aes_gcm_open(bytes(key), bytes(nonce), sealed, bytes(extra)) == Some(bytes(data)))
+    var refused = 0
+    for i in range(sealed.len()):
+        var bad = sealed
+        bad[i] = bad[i] ^ 1
+        if crypto.aes_gcm_open(bytes(key), bytes(nonce), bad, bytes(extra)).is_none():
+            refused += 1
+    print(refused == sealed.len())
+
+fn main():
+    let zero = "00".repeat(32)
+    check(zero, "00".repeat(12), "", "", "530f8afbc74536b9a963b4f1c4cb738b")
+    check(zero, "00".repeat(12), "00".repeat(16), "", "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919")
+    check("00".repeat(16), "00".repeat(12), "00".repeat(16), "", "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf")
+    check("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308", "cafebabefacedbaddecaf888", "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", "feedfacedeadbeeffeedfacedeadbeefabaddad2", "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b")
+    let key = random.secure_bytes(32)
+    let nonce = random.secure_bytes(12)
+    var data: list[u8] = []
+    for n in range(200):
+        let sealed = crypto.aes_gcm_seal(key, nonce, data, data)
+        assert(crypto.aes_gcm_open(key, nonce, sealed, data) == Some(data))
+        assert(n == 0 or crypto.aes_gcm_open(key, nonce, sealed, []).is_none())
+        data.push((n * 7 % 256).to_u8())
+    print(crypto.aes_gcm_open(key, nonce, [1, 2, 3], []).is_none())
+
+    for word in ["", "f", "fo", "foo", "foob", "fooba", "foobar", "\u{FB}\u{FF}ế"]:
+        let raw = bin.from_text(word)
+        let code = base64.encode(raw)
+        let short = base64.encode_url(raw)
+        print(code, short, base64.decode(code) == Some(raw), base64.decode_url(short) == Some(raw))
+    for wrong in ["Zg", "Zg=", "Zh==", "Zg==\n", "Z g=", "====", "A===", "Zm9=v", "Zm8=Zm8=", "Zm9_", "é=="]:
+        assert(base64.decode(wrong).is_none(), wrong)
+    for wrong in ["Zg==", "Z", "Zh", "Zm9/"]:
+        assert(base64.decode_url(wrong).is_none(), wrong)

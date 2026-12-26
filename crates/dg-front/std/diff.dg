@@ -1,0 +1,412 @@
+## So sánh hai văn bản theo dòng: Myers O(ND) trong không gian tuyến tính, có chặn chi phí để hai tệp lớn không liên quan vẫn xong nhanh.
+##
+##     import std.diff
+##
+##     print(diff.unified(cu, moi, "a/x.txt", "b/x.txt", 3))
+##     print(diff.ratio(cu, moi))
+##
+## Dòng giữ nguyên ký tự xuống dòng (`\n`, `\r\n` giữ nguyên); dòng cuối không có `\n` khác dòng cùng chữ có `\n`.
+## Khi hai tệp rất lớn và rất khác nhau, kết quả vẫn đúng (áp dụng được) nhưng có thể không tối thiểu.
+
+## Loại một dòng trong kết quả so sánh.
+enum Kind:
+    Equal
+    Removed
+    Added
+
+## Một dòng của kết quả: `text` gồm cả ký tự xuống dòng (nếu có); `old_line`, `new_line` đánh số từ 1, bằng 0 khi dòng không thuộc phía đó.
+struct Op:
+    kind: Kind
+    text: str
+    old_line: int
+    new_line: int
+
+## @internal
+fn falses(n: int) -> list[bool]:
+    var out: list[bool] = []
+    var i = 0
+    while i < n:
+        out.push(false)
+        i = i + 1
+    return out
+
+## @internal
+fn zeros(n: int) -> list[int]:
+    var out: list[int] = []
+    var i = 0
+    while i < n:
+        out.push(0)
+        i = i + 1
+    return out
+
+## Tách thành các dòng, mỗi dòng giữ ký tự xuống dòng cuối; chuỗi rỗng cho danh sách rỗng.
+fn split_lines(s: str) -> list[str]:
+    var out: list[str] = []
+    if s.len() == 0:
+        return out
+    let parts = s.split("\n")
+    let last = parts.len() - 1
+    var i = 0
+    while i < last:
+        out.push(parts[i] + "\n")
+        i = i + 1
+    if parts[last].len() > 0:
+        out.push(parts[last])
+    return out
+
+## @internal
+fn split_point(h1: list[int], h2: list[int], off1: int, lim1: int, off2: int, lim2: int, kf: inout list[int], kb: inout list[int], base: int, mxcost: int) -> (int, int):
+    let dmin = off1 - lim2
+    let dmax = lim1 - off2
+    let fmid = off1 - off2
+    let bmid = lim1 - lim2
+    let odd = (fmid - bmid) % 2 != 0
+    var fmin = fmid
+    var fmax = fmid
+    var bmin = bmid
+    var bmax = bmid
+    kf[base + fmid] = off1
+    kb[base + bmid] = lim1
+    var ec = 1
+    while true:
+        if fmin > dmin:
+            fmin = fmin - 1
+            kf[base + fmin - 1] = -1
+        else:
+            fmin = fmin + 1
+        if fmax < dmax:
+            fmax = fmax + 1
+            kf[base + fmax + 1] = -1
+        else:
+            fmax = fmax - 1
+        var d = fmax
+        while d >= fmin:
+            var i1 = kf[base + d + 1]
+            if kf[base + d - 1] >= i1:
+                i1 = kf[base + d - 1] + 1
+            var i2 = i1 - d
+            while i1 < lim1 and i2 < lim2 and h1[i1] == h2[i2]:
+                i1 = i1 + 1
+                i2 = i2 + 1
+            kf[base + d] = i1
+            if odd and bmin <= d and d <= bmax and kb[base + d] <= i1:
+                return (i1, i2)
+            d = d - 2
+        if bmin > dmin:
+            bmin = bmin - 1
+            kb[base + bmin - 1] = lim1 + lim2 + 2
+        else:
+            bmin = bmin + 1
+        if bmax < dmax:
+            bmax = bmax + 1
+            kb[base + bmax + 1] = lim1 + lim2 + 2
+        else:
+            bmax = bmax - 1
+        d = bmax
+        while d >= bmin:
+            var i1 = kb[base + d + 1] - 1
+            if kb[base + d - 1] < kb[base + d + 1]:
+                i1 = kb[base + d - 1]
+            var i2 = i1 - d
+            while i1 > off1 and i2 > off2 and h1[i1 - 1] == h2[i2 - 1]:
+                i1 = i1 - 1
+                i2 = i2 - 1
+            kb[base + d] = i1
+            if not odd and fmin <= d and d <= fmax and i1 <= kf[base + d]:
+                return (i1, i2)
+            d = d - 2
+        if ec >= mxcost:
+            var fbest = -1
+            var fbest1 = off1
+            d = fmax
+            while d >= fmin:
+                var i1 = kf[base + d]
+                if i1 > lim1:
+                    i1 = lim1
+                var i2 = i1 - d
+                if i2 > lim2:
+                    i1 = lim2 + d
+                    i2 = lim2
+                if fbest < i1 + i2:
+                    fbest = i1 + i2
+                    fbest1 = i1
+                d = d - 2
+            var bbest = lim1 + lim2 + 2
+            var bbest1 = lim1
+            d = bmax
+            while d >= bmin:
+                var i1 = kb[base + d]
+                if i1 < off1:
+                    i1 = off1
+                var i2 = i1 - d
+                if i2 < off2:
+                    i1 = off2 + d
+                    i2 = off2
+                if bbest > i1 + i2:
+                    bbest = i1 + i2
+                    bbest1 = i1
+                d = d - 2
+            if (lim1 + lim2) - bbest < fbest - (off1 + off2):
+                return (fbest1, fbest - fbest1)
+            return (bbest1, bbest - bbest1)
+        ec = ec + 1
+    return (off1, off2)
+
+## @internal
+fn mark_reduced(h1: list[int], h2: list[int], mxcost: int) -> (list[bool], list[bool]):
+    let n = h1.len()
+    let m = h2.len()
+    var c1 = falses(n)
+    var c2 = falses(m)
+    var kf = zeros(n + m + 3)
+    var kb = zeros(n + m + 3)
+    let base = m + 1
+    var work: list[int] = [0, n, 0, m]
+    while work.len() > 0:
+        var lim2 = work.pop().unwrap_or(0)
+        var off2 = work.pop().unwrap_or(0)
+        var lim1 = work.pop().unwrap_or(0)
+        var off1 = work.pop().unwrap_or(0)
+        while off1 < lim1 and off2 < lim2 and h1[off1] == h2[off2]:
+            off1 = off1 + 1
+            off2 = off2 + 1
+        while off1 < lim1 and off2 < lim2 and h1[lim1 - 1] == h2[lim2 - 1]:
+            lim1 = lim1 - 1
+            lim2 = lim2 - 1
+        if off1 == lim1:
+            while off2 < lim2:
+                c2[off2] = true
+                off2 = off2 + 1
+        elif off2 == lim2:
+            while off1 < lim1:
+                c1[off1] = true
+                off1 = off1 + 1
+        else:
+            let (i1, i2) = split_point(h1, h2, off1, lim1, off2, lim2, kf, kb, base, mxcost)
+            work.push(i1)
+            work.push(lim1)
+            work.push(i2)
+            work.push(lim2)
+            work.push(off1)
+            work.push(i1)
+            work.push(off2)
+            work.push(i2)
+    return (c1, c2)
+
+## @internal
+fn slide_down(ids: list[int], marks: inout list[bool]):
+    let n = ids.len()
+    var i = 0
+    while i < n:
+        if not marks[i]:
+            i = i + 1
+            continue
+        var s = i
+        var e = i
+        while e < n and marks[e]:
+            e = e + 1
+        while e < n and ids[s] == ids[e]:
+            marks[s] = false
+            marks[e] = true
+            s = s + 1
+            e = e + 1
+            while e < n and marks[e]:
+                e = e + 1
+        i = e
+
+## @internal
+fn mark_changes(a: list[int], b: list[int], nid: int, exact: bool) -> (list[bool], list[bool]):
+    var ca = zeros(nid)
+    var cb = zeros(nid)
+    for x in a:
+        ca[x] = ca[x] + 1
+    for x in b:
+        cb[x] = cb[x] + 1
+    var ra: list[int] = []
+    var ia: list[int] = []
+    var rb: list[int] = []
+    var ib: list[int] = []
+    var i = 0
+    while i < a.len():
+        if cb[a[i]] > 0:
+            ra.push(a[i])
+            ia.push(i)
+        i = i + 1
+    i = 0
+    while i < b.len():
+        if ca[b[i]] > 0:
+            rb.push(b[i])
+            ib.push(i)
+        i = i + 1
+    var mxcost = 1000000000
+    if not exact and ra.len() + rb.len() > 4000:
+        mxcost = 200
+    let (mra, mrb) = mark_reduced(ra, rb, mxcost)
+    var ma = falses(a.len())
+    var mb = falses(b.len())
+    i = 0
+    while i < a.len():
+        ma[i] = true
+        i = i + 1
+    i = 0
+    while i < b.len():
+        mb[i] = true
+        i = i + 1
+    i = 0
+    while i < ra.len():
+        ma[ia[i]] = mra[i]
+        i = i + 1
+    i = 0
+    while i < rb.len():
+        mb[ib[i]] = mrb[i]
+        i = i + 1
+    slide_down(a, ma)
+    slide_down(b, mb)
+    return (ma, mb)
+
+## @internal
+fn intern(xs: list[str], ys: list[str]) -> (list[int], list[int], int):
+    var ids: dict[str, int] = {}
+    var a: list[int] = []
+    var b: list[int] = []
+    for s in xs:
+        match ids.get(s):
+            Some(k) => a.push(k)
+            None =>
+                let k = ids.len()
+                ids[s] = k
+                a.push(k)
+    for s in ys:
+        match ids.get(s):
+            Some(k) => b.push(k)
+            None =>
+                let k = ids.len()
+                ids[s] = k
+                b.push(k)
+    return (a, b, ids.len())
+
+## @internal
+fn build_ops(xs: list[str], ys: list[str], exact: bool) -> list[Op]:
+    let (a, b, nid) = intern(xs, ys)
+    let (ma, mb) = mark_changes(a, b, nid, exact)
+    var ops: list[Op] = []
+    var i = 0
+    var j = 0
+    while i < xs.len() or j < ys.len():
+        if i < xs.len() and ma[i]:
+            ops.push(Op(kind=Kind.Removed, text=xs[i], old_line=i + 1, new_line=0))
+            i = i + 1
+        elif j < ys.len() and mb[j]:
+            ops.push(Op(kind=Kind.Added, text=ys[j], old_line=0, new_line=j + 1))
+            j = j + 1
+        elif i < xs.len() and j < ys.len():
+            ops.push(Op(kind=Kind.Equal, text=xs[i], old_line=i + 1, new_line=j + 1))
+            i = i + 1
+            j = j + 1
+        elif i < xs.len():
+            ops.push(Op(kind=Kind.Removed, text=xs[i], old_line=i + 1, new_line=0))
+            i = i + 1
+        else:
+            ops.push(Op(kind=Kind.Added, text=ys[j], old_line=0, new_line=j + 1))
+            j = j + 1
+    return ops
+
+## Danh sách dòng bằng nhau / bị xóa / được thêm, theo thứ tự trong hai tệp (trong một khối thay đổi, dòng xóa đứng trước dòng thêm).
+fn diff(old: str, new: str) -> list[Op]:
+    return build_ops(split_lines(old), split_lines(new), false)
+
+## Tỉ lệ giống nhau `2 * số dòng chung / (số dòng của a + số dòng của b)`, như `TextDiff::from_lines(a, b).ratio()` của crate `similar`; hai văn bản rỗng cho 1.0.
+fn ratio(a: str, b: str) -> float:
+    let xs = split_lines(a)
+    let ys = split_lines(b)
+    let total = xs.len() + ys.len()
+    if total == 0:
+        return 1.0
+    let (ia, ib, nid) = intern(xs, ys)
+    let (ma, mb) = mark_changes(ia, ib, nid, false)
+    var common = 0
+    for c in ma:
+        if not c:
+            common = common + 1
+    return 2.0 * common.to_float() / total.to_float()
+
+## @internal
+fn range_str(start: int, count: int) -> str:
+    if count == 1:
+        return f"{start}"
+    return f"{start},{count}"
+
+## @internal
+fn write_line(prefix: str, text: str, out: inout str):
+    if text.ends_with("\n"):
+        out += prefix + text
+    else:
+        out += prefix + text + "\n\\ No newline at end of file\n"
+
+## Các hunk dạng `diff -u` / `git diff --no-index`: hai dòng `--- old_name`, `+++ new_name`, rồi từng `@@ -a,b +c,d @@` với `context` dòng ngữ cảnh (âm tính là 0). Hai văn bản bằng nhau cho chuỗi rỗng.
+fn unified(old: str, new: str, old_name: str, new_name: str, context: int) -> str:
+    let ops = diff(old, new)
+    var ctx = 0 if context < 0 else context
+    if ctx > ops.len():
+        ctx = ops.len()
+    var changes: list[int] = []
+    var before_old: list[int] = []
+    var before_new: list[int] = []
+    var no = 0
+    var nn = 0
+    var k = 0
+    while k < ops.len():
+        before_old.push(no)
+        before_new.push(nn)
+        match ops[k].kind:
+            Kind.Equal =>
+                no = no + 1
+                nn = nn + 1
+            Kind.Removed =>
+                no = no + 1
+                changes.push(k)
+            Kind.Added =>
+                nn = nn + 1
+                changes.push(k)
+        k = k + 1
+    if changes.len() == 0:
+        return ""
+    var out = f"--- {old_name}\n+++ {new_name}\n"
+    var c = 0
+    while c < changes.len():
+        var last = c
+        while last + 1 < changes.len() and changes[last + 1] - changes[last] - 1 <= 2 * ctx:
+            last = last + 1
+        var lo = changes[c] - ctx
+        if lo < 0:
+            lo = 0
+        var hi = changes[last] + 1 + ctx
+        if hi > ops.len():
+            hi = ops.len()
+        var old_count = 0
+        var new_count = 0
+        var body = ""
+        var q = lo
+        while q < hi:
+            match ops[q].kind:
+                Kind.Equal =>
+                    old_count = old_count + 1
+                    new_count = new_count + 1
+                    write_line(" ", ops[q].text, body)
+                Kind.Removed =>
+                    old_count = old_count + 1
+                    write_line("-", ops[q].text, body)
+                Kind.Added =>
+                    new_count = new_count + 1
+                    write_line("+", ops[q].text, body)
+            q = q + 1
+        var old_start = before_old[lo]
+        if old_count > 0:
+            old_start = old_start + 1
+        var new_start = before_new[lo]
+        if new_count > 0:
+            new_start = new_start + 1
+        out += f"@@ -{range_str(old_start, old_count)} +{range_str(new_start, new_count)} @@\n"
+        out += body
+        c = last + 1
+    return out

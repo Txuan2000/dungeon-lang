@@ -16,6 +16,16 @@ fn to_text(buf: list[u8], from: int, to: int) -> Option[str]:
         return None
     return Some(out)
 
+@extern("dg_bin_lossy")
+fn lossy_raw(buf: inout list[u8], out: inout str)
+
+## Như `to_text` cho cả `buf`, nhưng mỗi đoạn không phải UTF-8 thành U+FFFD thay vì thất bại.
+fn lossy_text(buf: list[u8]) -> str:
+    var data = buf
+    var out = ""
+    lossy_raw(data, out)
+    return out
+
 ## Các byte UTF-8 của `s`.
 fn from_text(s: str) -> list[u8]:
     var out: list[u8] = []

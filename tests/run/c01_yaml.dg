@@ -1,0 +1,344 @@
+import std.json
+import std.yaml
+
+fn dump(v: yaml.Value, out: inout str):
+    match v:
+        yaml.Value.Null => out += "null"
+        yaml.Value.Bool(b) => out += f"{b}"
+        yaml.Value.Int(n) => out += f"{n}"
+        yaml.Value.Float(x) =>
+            if x != x:
+                out += "NaN"
+            elif x - x != 0.0:
+                out += "Infinity" if x > 0.0 else "-Infinity"
+            else:
+                out += f"{x}"
+        yaml.Value.Str(s) => out += json.to_str(json.Value.Str(s))
+        yaml.Value.List(xs) =>
+            out += "["
+            var first = true
+            for x in xs:
+                if not first:
+                    out += ","
+                first = false
+                dump(x, out)
+            out += "]"
+        yaml.Value.Map(d) =>
+            out += "{"
+            var first = true
+            for k in d:
+                if not first:
+                    out += ","
+                first = false
+                out += json.to_str(json.Value.Str(k))
+                out += ":"
+                dump(d[k], out)
+            out += "}"
+
+fn show(name: str, text: str):
+    print(f"== {name}")
+    match yaml.parse_all(text):
+        Ok(docs) =>
+            for d in docs:
+                var a = ""
+                dump(d, a)
+                print(a)
+                match yaml.parse(yaml.to_str(d)):
+                    Ok(d2) =>
+                        var b = ""
+                        dump(d2, b)
+                        if a != b:
+                            print(f"RTBAD {b}")
+                    Err(e) => print(f"RTERR {yaml.describe(e)}")
+        Err(_) => print("ERR")
+
+fn main():
+    show("suite 229Q Spec Example 2.4. Sequence of Mappings", "-\n  name: Mark McGwire\n  hr:   65\n  avg:  0.278\n-\n  name: Sammy Sosa\n  hr:   63\n  avg:  0.288\n")
+    show("suite 27NA Spec Example 5.9. Directive Indicator", "%YAML 1.2\n--- text\n")
+    show("suite 2LFX Spec Example 6.13. Reserved Directives [1.3]", "%FOO  bar baz # Should be ignored\n              # with a warning.\n---\n\"foo\"\n")
+    show("suite 2XXW Spec Example 2.25. Unordered Sets", "# Sets are represented as a\n# Mapping where each key is\n# associated with a null value\n--- !!set\n? Mark McGwire\n? Sammy Sosa\n? Ken Griff\n")
+    show("suite 3GZX Spec Example 7.1. Alias Nodes", "First occurrence: &anchor Foo\nSecond occurrence: *anchor\nOverride anchor: &anchor Bar\nReuse anchor: *anchor\n")
+    show("suite 4CQQ Spec Example 2.18. Multi-line Flow Scalars", "plain:\n  This unquoted scalar\n  spans many lines.\n\nquoted: \"So does this\n  quoted scalar.\\n\"\n")
+    show("suite 4GC6 Spec Example 7.7. Single Quoted Characters", "'here''s to \"quotes\"'\n")
+    show("suite 4QFQ Spec Example 8.2. Block Indentation Indicator [1.3]", "- |\n detected\n- >\n \n  \n  # detected\n- |1\n  explicit\n- >\n detected\n")
+    show("suite 4ZYM Spec Example 6.4. Line Prefixes", "plain: text\n  lines\nquoted: \"text\n  \tlines\"\nblock: |\n  text\n   \tlines\n")
+    show("suite 57H4 Spec Example 8.22. Block Collection Nodes", "sequence: !!seq\n- entry\n- !!seq\n - nested\nmapping: !!map\n foo: bar\n")
+    show("suite 5BVJ Spec Example 5.7. Block Scalar Indicators", "literal: |\n  some\n  text\nfolded: >\n  some\n  text\n")
+    show("suite 5C5M Spec Example 7.15. Flow Mappings", "- { one : two , three: four , }\n- {five: six,seven : eight}\n")
+    show("suite 5GBF Spec Example 6.5. Empty Lines", "Folding:\n  \"Empty line\n   \t\n  as a line feed\"\nChomping: |\n  Clipped empty lines\n \n\n")
+    show("suite 5KJE Spec Example 7.13. Flow Sequence", "- [ one, two, ]\n- [three ,four]\n")
+    show("suite 5NYZ Spec Example 6.9. Separated Comment", "key:    # Comment\n  value\n")
+    show("suite 5TYM Spec Example 6.21. Local Tag Prefix", "%TAG !m! !my-\n--- # Bulb here\n!m!light fluorescent\n...\n%TAG !m! !my-\n--- # Color here\n!m!light green\n")
+    show("suite 5WE3 Spec Example 8.17. Explicit Block Mapping Entries", "? explicit key # Empty value\n? |\n  block key\n: - one # Explicit compact\n  - two # block value\n")
+    show("suite 6BCT Spec Example 6.3. Separation Spaces", "- foo:\t bar\n- - baz\n  -\tbaz\n")
+    show("suite 6CK3 Spec Example 6.26. Tag Shorthands", "%TAG !e! tag:example.com,2000:app/\n---\n- !local foo\n- !!str bar\n- !e!tag%21 baz\n")
+    show("suite 6HB6 Spec Example 6.1. Indentation Spaces", "  # Leading comment line spaces are\n   # neither content nor indentation.\n    \nNot indented:\n By one space: |\n    By four\n      spaces\n Flow style: [    # Leading spaces\n   By two,        # in flow style\n  Also by two,    # are neither\n  \tStill by two   # content nor\n    ]             # indentation.\n")
+    show("suite 6JQW Spec Example 2.13. In literals, newlines are preserved", "# ASCII Art\n--- |\n  \\//||\\/||\n  // ||  ||__\n")
+    show("suite 6LVF Spec Example 6.13. Reserved Directives", "%FOO  bar baz # Should be ignored\n              # with a warning.\n--- \"foo\"\n")
+    show("suite 6VJK Spec Example 2.15. Folded newlines are preserved for \"more indented\" and blank lines", ">\n Sammy Sosa completed another\n fine season with great stats.\n\n   63 Home Runs\n   0.288 Batting Average\n\n What a year!\n")
+    show("suite 6WLZ Spec Example 6.18. Primary Tag Handle [1.3]", "# Private\n---\n!foo \"bar\"\n...\n# Global\n%TAG ! tag:example.com,2000:app/\n---\n!foo \"bar\"\n")
+    show("suite 6WPF Spec Example 6.8. Flow Folding [1.3]", "---\n\"\n  foo \n \n    bar\n\n  baz\n\"\n")
+    show("suite 6ZKB Spec Example 9.6. Stream", "Document\n---\n# Empty\n...\n%YAML 1.2\n---\nmatches %: 20\n")
+    show("suite 735Y Spec Example 8.20. Block Node Types", "-\n  \"flow in block\"\n- >\n Block scalar\n- !!map # Block collection\n  foo : bar\n")
+    show("suite 7A4E Spec Example 7.6. Double Quoted Lines", "\" 1st non-empty\n\n 2nd non-empty \n\t3rd non-empty \"\n")
+    show("suite 7BUB Spec Example 2.10. Node for “Sammy Sosa” appears twice in this document", "---\nhr:\n  - Mark McGwire\n  # Following node labeled SS\n  - &SS Sammy Sosa\nrbi:\n  - *SS # Subsequent occurrence\n  - Ken Griffey\n")
+    show("suite 7FWL Spec Example 6.24. Verbatim Tags", "!<tag:yaml.org,2002:str> foo :\n  !<!bar> baz\n")
+    show("suite 7T8X Spec Example 8.10. Folded Lines - 8.13. Final Empty Lines", ">\n\n folded\n line\n\n next\n line\n   * bullet\n\n   * list\n   * lines\n\n last\n line\n\n# Comment\n")
+    show("suite 87E4 Spec Example 7.8. Single Quoted Implicit Keys", "'implicit block key' : [\n  'implicit flow key' : value,\n ]\n")
+    show("suite 8G76 Spec Example 6.10. Comment Lines", "  # Comment\n   \n\n\n")
+    show("suite 8UDB Spec Example 7.14. Flow Sequence Entries", "[\n\"double\n quoted\", 'single\n           quoted',\nplain\n text, [ nested ],\nsingle: pair,\n]\n")
+    show("suite 93WF Spec Example 6.6. Line Folding [1.3]", "--- >-\n  trimmed\n  \n \n\n  as\n  space\n")
+    show("suite 96L6 Spec Example 2.14. In the folded scalars, newlines become spaces", "--- >\n  Mark McGwire's\n  year was crippled\n  by a knee injury.\n")
+    show("suite 98YD Spec Example 5.5. Comment Indicator", "# Comment only.\n")
+    show("suite 9DXL Spec Example 9.6. Stream [1.3]", "Mapping: Document\n---\n# Empty\n...\n%YAML 1.2\n---\nmatches %: 20\n")
+    show("suite 9SHH Spec Example 5.8. Quoted Scalar Indicators", "single: 'text'\ndouble: \"text\"\n")
+    show("suite 9TFX Spec Example 7.6. Double Quoted Lines [1.3]", "---\n\" 1st non-empty\n\n 2nd non-empty \n 3rd non-empty \"\n")
+    show("suite 9U5K Spec Example 2.12. Compact Nested Mapping", "---\n# Products purchased\n- item    : Super Hoop\n  quantity: 1\n- item    : Basketball\n  quantity: 4\n- item    : Big Shoes\n  quantity: 1\n")
+    show("suite 9WXW Spec Example 6.18. Primary Tag Handle", "# Private\n!foo \"bar\"\n...\n# Global\n%TAG ! tag:example.com,2000:app/\n---\n!foo \"bar\"\n")
+    show("suite A2M4 Spec Example 6.2. Indentation Indicators", "? a\n: -\tb\n  -  -\tc\n     - d\n")
+    show("suite A6F9 Spec Example 8.4. Chomping Final Line Break", "strip: |-\n  text\nclip: |\n  text\nkeep: |+\n  text\n")
+    show("suite B3HG Spec Example 8.9. Folded Scalar [1.3]", "--- >\n folded\n text\n\n\n")
+    show("suite BEC7 Spec Example 6.14. “YAML” directive", "%YAML 1.3 # Attempt parsing\n          # with a warning\n---\n\"foo\"\n")
+    show("suite C2DT Spec Example 7.18. Flow Mapping Adjacent Values", "{\n\"adjacent\":value,\n\"readable\": value,\n\"empty\":\n}\n")
+    show("suite C4HZ Spec Example 2.24. Global Tags", "%TAG ! tag:clarkevans.com,2002:\n--- !shape\n  # Use the ! handle for presenting\n  # tag:clarkevans.com,2002:circle\n- !circle\n  center: &ORIGIN {x: 73, y: 129}\n  radius: 7\n- !line\n  start: *ORIGIN\n  finish: { x: 89, y: 102 }\n- !label\n  start: *ORIGIN\n  color: 0xFFEEBB\n  text: Pretty vector drawing.\n")
+    show("suite CC74 Spec Example 6.20. Tag Handles", "%TAG !e! tag:example.com,2000:app/\n---\n!e!foo \"bar\"\n")
+    show("suite CT4Q Spec Example 7.20. Single Pair Explicit Entry", "[\n? foo\n bar : baz\n]\n")
+    show("suite CUP7 Spec Example 5.6. Node Property Indicators", "anchored: !local &anchor value\nalias: *anchor\n")
+    show("suite DBG4 Spec Example 7.10. Plain Characters", "# Outside flow collection:\n- ::vector\n- \": - ()\"\n- Up, up, and away!\n- -123\n- http://example.com/foo#bar\n# Inside flow collection:\n- [ ::vector,\n  \": - ()\",\n  \"Up, up and away!\",\n  -123,\n  http://example.com/foo#bar ]\n")
+    show("suite DWX9 Spec Example 8.8. Literal Content", "|\n \n  \n  literal\n   \n  \n  text\n\n # Comment\n")
+    show("suite F8F9 Spec Example 8.5. Chomping Trailing Lines", " # Strip\n  # Comments:\nstrip: |-\n  # text\n  \n # Clip\n  # comments:\n\nclip: |\n  # text\n \n # Keep\n  # comments:\n\nkeep: |+\n  # text\n\n # Trail\n  # comments.\n")
+    show("suite FQ7F Spec Example 2.1. Sequence of Scalars", "- Mark McGwire\n- Sammy Sosa\n- Ken Griffey\n")
+    show("suite G4RS Spec Example 2.17. Quoted Scalars", "unicode: \"Sosa did fine.\\u263A\"\ncontrol: \"\\b1998\\t1999\\t2000\\n\"\nhex esc: \"\\x0d\\x0a is \\r\\n\"\n\nsingle: '\"Howdy!\" he cried.'\nquoted: ' # Not a ''comment''.'\ntie-fighter: '|\\-*-/|'\n")
+    show("suite G992 Spec Example 8.9. Folded Scalar", ">\n folded\n text\n\n\n")
+    show("suite HMK4 Spec Example 2.16. Indentation determines scope", "name: Mark McGwire\naccomplishment: >\n  Mark set a major league\n  home run record in 1998.\nstats: |\n  65 Home Runs\n  0.278 Batting Average\n")
+    show("suite HMQ5 Spec Example 6.23. Node Properties", "!!str &a1 \"foo\":\n  !!str bar\n&a2 baz : *a1\n")
+    show("suite HS5T Spec Example 7.12. Plain Lines", "1st non-empty\n\n 2nd non-empty \n\t3rd non-empty\n")
+    show("suite J3BT Spec Example 5.12. Tabs and Spaces", "# Tabs and spaces\nquoted: \"Quoted \t\"\nblock:\t|\n  void main() {\n  \tprintf(\"Hello, world!\\n\");\n  }\n")
+    show("suite J7PZ Spec Example 2.26. Ordered Mappings", "# The !!omap tag is one of the optional types\n# introduced for YAML 1.1. In 1.2, it is not\n# part of the standard tags and should not be\n# enabled by default.\n# Ordered maps are represented as\n# A sequence of mappings, with\n# each mapping having one key\n--- !!omap\n- Mark McGwire: 65\n- Sammy Sosa: 63\n- Ken Griffy: 58\n")
+    show("suite J9HZ Spec Example 2.9. Single Document with Two Comments", "---\nhr: # 1998 hr ranking\n  - Mark McGwire\n  - Sammy Sosa\nrbi:\n  # 1998 rbi ranking\n  - Sammy Sosa\n  - Ken Griffey\n")
+    show("suite JHB9 Spec Example 2.7. Two Documents in a Stream", "# Ranking of 1998 home runs\n---\n- Mark McGwire\n- Sammy Sosa\n- Ken Griffey\n\n# Team ranking\n---\n- Chicago Cubs\n- St Louis Cardinals\n")
+    show("suite JQ4R Spec Example 8.14. Block Sequence", "block sequence:\n  - one\n  - two : three\n")
+    show("suite JS2J Spec Example 6.29. Node Anchors", "First occurrence: &anchor Value\nSecond occurrence: *anchor\n")
+    show("suite K527 Spec Example 6.6. Line Folding", ">-\n  trimmed\n  \n \n\n  as\n  space\n")
+    show("suite K858 Spec Example 8.6. Empty Scalar Chomping", "strip: >-\n\nclip: >\n\nkeep: |+\n\n")
+    show("suite L9U5 Spec Example 7.11. Plain Implicit Keys", "implicit block key : [\n  implicit flow key : value,\n ]\n")
+    show("suite LE5A Spec Example 7.24. Flow Nodes", "- !!str \"a\"\n- 'b'\n- &anchor \"c\"\n- *anchor\n- !!str\n")
+    show("suite LQZ7 Spec Example 7.4. Double Quoted Implicit Keys", "\"implicit block key\" : [\n  \"implicit flow key\" : value,\n ]\n")
+    show("suite M5C3 Spec Example 8.21. Block Scalar Nodes", "literal: |2\n  value\nfolded:\n   !foo\n  >1\n value\n")
+    show("suite M7A3 Spec Example 9.3. Bare Documents", "Bare\ndocument\n...\n# No document\n...\n|\n%!PS-Adobe-2.0 # Not the first line\n")
+    show("suite M9B4 Spec Example 8.7. Literal Scalar", "|\n literal\n \ttext\n\n\n")
+    show("suite MJS9 Spec Example 6.7. Block Folding", ">\n  foo \n \n  \t bar\n\n  baz\n")
+    show("suite NP9H Spec Example 7.5. Double Quoted Line Breaks", "\"folded \nto a space,\t\n \nto a line feed, or \t\\\n \\ \tnon-content\"\n")
+    show("suite P2AD Spec Example 8.1. Block Scalar Header", "- | # Empty header↓\n literal\n- >1 # Indentation indicator↓\n  folded\n- |+ # Chomping indicator↓\n keep\n\n- >1- # Both indicators↓\n  strip\n")
+    show("suite P76L Spec Example 6.19. Secondary Tag Handle", "%TAG !! tag:example.com,2000:app/\n---\n!!int 1 - 3 # Interval, not integer\n")
+    show("suite P94K Spec Example 6.11. Multi-Line Comments", "key:    # Comment\n        # lines\n  value\n\n\n")
+    show("suite PBJ2 Spec Example 2.3. Mapping Scalars to Sequences", "american:\n  - Boston Red Sox\n  - Detroit Tigers\n  - New York Yankees\nnational:\n  - New York Mets\n  - Chicago Cubs\n  - Atlanta Braves\n")
+    show("suite PRH3 Spec Example 7.9. Single Quoted Lines", "' 1st non-empty\n\n 2nd non-empty \n\t3rd non-empty '\n")
+    show("suite Q88A Spec Example 7.23. Flow Content", "- [ a, b ]\n- { a: b }\n- \"a\"\n- 'b'\n- c\n")
+    show("suite Q8AD Spec Example 7.5. Double Quoted Line Breaks [1.3]", "---\n\"folded \nto a space,\n \nto a line feed, or \t\\\n \\ \tnon-content\"\n")
+    show("suite QF4Y Spec Example 7.19. Single Pair Flow Mappings", "[\nfoo: bar\n]\n")
+    show("suite R4YG Spec Example 8.2. Block Indentation Indicator", "- |\n detected\n- >\n \n  \n  # detected\n- |1\n  explicit\n- >\n \t\n detected\n")
+    show("suite RTP8 Spec Example 9.2. Document Markers", "%YAML 1.2\n---\nDocument\n... # Suffix\n")
+    show("suite RZT7 Spec Example 2.28. Log File", "---\nTime: 2001-11-23 15:01:42 -5\nUser: ed\nWarning:\n  This is an error message\n  for the log file\n---\nTime: 2001-11-23 15:02:31 -5\nUser: ed\nWarning:\n  A slightly different error\n  message.\n---\nDate: 2001-11-23 15:03:17 -5\nUser: ed\nFatal:\n  Unknown variable \"bar\"\nStack:\n  - file: TopClass.py\n    line: 23\n    code: |\n      x = MoreObject(\"345\\n\")\n  - file: MoreClass.py\n    line: 58\n    code: |-\n      foo = bar\n")
+    show("suite S4JQ Spec Example 6.28. Non-Specific Tags", "# Assuming conventional resolution:\n- \"12\"\n- 12\n- ! 12\n")
+    show("suite S9E8 Spec Example 5.3. Block Structure Indicators", "sequence:\n- one\n- two\nmapping:\n  ? sky\n  : blue\n  sea : green\n")
+    show("suite SSW6 Spec Example 7.7. Single Quoted Characters [1.3]", "---\n'here''s to \"quotes\"'\n")
+    show("suite SYW4 Spec Example 2.2. Mapping Scalars to Scalars", "hr:  65    # Home runs\navg: 0.278 # Batting average\nrbi: 147   # Runs Batted In\n")
+    show("suite T26H Spec Example 8.8. Literal Content [1.3]", "--- |\n \n  \n  literal\n   \n  \n  text\n\n # Comment\n")
+    show("suite T4YY Spec Example 7.9. Single Quoted Lines [1.3]", "---\n' 1st non-empty\n\n 2nd non-empty \n 3rd non-empty '\n")
+    show("suite T5N4 Spec Example 8.7. Literal Scalar [1.3]", "--- |\n literal\n \ttext\n\n\n")
+    show("suite TE2A Spec Example 8.16. Block Mappings", "block mapping:\n key: value\n")
+    show("suite TL85 Spec Example 6.8. Flow Folding", "\"\n  foo \n \n  \t bar\n\n  baz\n\"\n")
+    show("suite U3C3 Spec Example 6.16. “TAG” directive", "%TAG !yaml! tag:yaml.org,2002:\n---\n!yaml!str \"foo\"\n")
+    show("suite U9NS Spec Example 2.8. Play by Play Feed from a Game", "---\ntime: 20:03:20\nplayer: Sammy Sosa\naction: strike (miss)\n...\n---\ntime: 20:03:47\nplayer: Sammy Sosa\naction: grand slam\n...\n")
+    show("suite UDR7 Spec Example 5.4. Flow Collection Indicators", "sequence: [ one, two, ]\nmapping: { sky: blue, sea: green }\n")
+    show("suite UT92 Spec Example 9.4. Explicit Documents", "---\n{ matches\n% : 20 }\n...\n---\n# Empty\n...\n")
+    show("suite W42U Spec Example 8.15. Block Sequence Entry Types", "- # Empty\n- |\n block node\n- - one # Compact\n  - two # sequence\n- one: two # Compact mapping\n")
+    show("suite W4TN Spec Example 9.5. Directives Documents", "%YAML 1.2\n--- |\n%!PS-Adobe-2.0\n...\n%YAML 1.2\n---\n# Empty\n...\n")
+    show("suite WZ62 Spec Example 7.2. Empty Content", "{\n  foo : !!str,\n  !!str : bar,\n}\n")
+    show("suite XV9V Spec Example 6.5. Empty Lines [1.3]", "Folding:\n  \"Empty line\n\n  as a line feed\"\nChomping: |\n  Clipped empty lines\n \n\n")
+    show("suite YD5X Spec Example 2.5. Sequence of Sequences", "- [name        , hr, avg  ]\n- [Mark McGwire, 65, 0.278]\n- [Sammy Sosa  , 63, 0.288]\n")
+    show("suite Z67P Spec Example 8.21. Block Scalar Nodes [1.3]", "literal: |2\n  value\nfolded: !foo >1\n value\n")
+    show("suite Z9M4 Spec Example 6.22. Global Tag Prefix", "%TAG !e! tag:example.com,2000:app/\n---\n- !e!foo \"bar\"\n")
+    show("suite ZF4X Spec Example 2.6. Mapping of Mappings", "Mark McGwire: {hr: 65, avg: 0.278}\nSammy Sosa: {\n    hr: 63,\n    avg: 0.288\n  }\n")
+    show("suite DK95/02 Tabs that look like indentation", "foo: \"bar\n  \tbaz\"\n")
+    show("suite MUS6/02 Directive variants", "%YAML  1.1\n---\n")
+    show("suite 54T7 Flow Mapping", "{foo: you, bar: far}\n")
+    show("suite 7ZZ5 Empty flow collections", "---\nnested sequences:\n- - - []\n- - - {}\nkey1: []\nkey2: {}\n")
+    show("suite DE56/04 Trailing tabs in double quoted", "\"5 trailing\t\n    tab\"\n")
+    show("suite SKE5 Anchor before zero indented sequence", "---\nseq:\n &anchor\n- a\n- b\n")
+    show("suite 5MUD Colon and adjacent value on next line", "---\n{ \"foo\"\n  :bar }\n")
+    show("suite 7W2P Block Mapping with Missing Values", "? a\n? b\nc:\n")
+    show("suite 3RLN/02 Leading tabs in double quoted", "\"3 leading\n    \ttab\"\n")
+    show("suite D83L Block scalar indicator order", "- |2-\n  explicit indent and chomp\n- |-2\n  chomp and explicit indent\n")
+    show("suite 8MK2 Explicit Non-Specific Tag", "! a\n")
+    show("suite AZW3 Lookahead test cases", "- bla\"keks: foo\n- bla]keks: foo\n")
+    show("suite SM9W/00 Single character streams", "-")
+    show("suite J7VC Empty Lines Between Mapping Elements", "one: 2\n\n\nthree: 4\n")
+    show("suite MXS3 Flow Mapping in Block Sequence", "- {a: b}\n")
+    show("suite 7Z25 Bare document after document end marker", "---\nscalar1\n...\nkey: value\n")
+    show("suite 2AUY Tags in Block Sequence", " - !!str a\n - b\n - !!int 42\n - d\n")
+    show("suite R52L Nested flow mapping sequence and mappings", "---\n{ top1: [item1, {key2: value2}, item3], top2: value2 }\n")
+    show("suite 4Q9F Folded Block Scalar [1.3]", "--- >\n ab\n cd\n \n ef\n\n\n gh\n")
+    show("suite EHF6 Tags for Flow Objects", "!!map {\n  k: !!seq\n  [ a, !!str b]\n}\n")
+    show("suite 9FMG Multi-level Mapping Indent", "a:\n  b:\n    c: d\n  e:\n    f: g\nh: i\n")
+    show("suite 4V8U Plain scalar with backslashes", "---\nplain\\value\\with\\backslashes\n")
+    show("suite DE56/01 Trailing tabs in double quoted", "\"2 trailing\\t  \n    tab\"\n")
+    show("suite L24T/01 Trailing line of spaces", "foo: |\n  x\n   ")
+    show("suite ZWK4 Key with anchor after missing explicit mapping value", "---\na: 1\n? b\n&anchor c: 3\n")
+    show("suite MZX3 Non-Specific Tags on Scalars", "- plain\n- \"double quoted\"\n- 'single quoted'\n- >\n  block\n- plain again\n")
+    show("suite 9BXH Multiline doublequoted flow mapping key without value", "---\n- { \"single line\", a: b}\n- { \"multi\n  line\", a: b}\n")
+    show("suite JEF9/02 Trailing whitespace in streams", "- |+\n   ")
+    show("suite 8KB6 Multiline plain flow mapping key without value", "---\n- { single line, a: b}\n- { multi\n  line, a: b}\n")
+    show("suite H3Z8 Literal unicode", "---\nwanted: love ♥ and peace ☮\n")
+    show("suite C2SP (lỗi)", "[23\n]: 42\n")
+    show("suite W9L4 (lỗi)", "---\nblock scalar: |\n     \n  more spaces at the beginning\n  are invalid\n")
+    show("suite Y79Y/009 (lỗi)", "? key:\n:\tkey:\n")
+    show("suite Y79Y/000 (lỗi)", "foo: |\n\t\nbar: 1\n")
+    show("suite B63P (lỗi)", "%YAML 1.2\n...\n")
+    show("suite Q4CL (lỗi)", "key1: \"quoted1\"\nkey2: \"quoted2\" trailing content\nkey3: \"quoted3\"\n")
+    show("suite SR86 (lỗi)", "key1: &a value\nkey2: &b *a\n")
+    show("suite Y79Y/007 (lỗi)", "? -\n:\t-\n")
+    show("suite CML9 (lỗi)", "key: [ word1\n#  xxx\n  word2 ]\n")
+    show("suite QB6E (lỗi)", "---\nquoted: \"a\nb\nc\"\n")
+    show("suite G5U8 (lỗi)", "---\n- [-, -]\n")
+    show("suite N782 (lỗi)", "[\n--- ,\n...\n]\n")
+    show("suite 9MMA (lỗi)", "%YAML 1.2\n")
+    show("suite VJP3/00 (lỗi)", "k: {\nk\n:\nv\n}\n")
+    show("suite 9C9N (lỗi)", "---\nflow: [a,\nb,\nc]\n")
+    show("suite H7J7 (lỗi)", "key: &x\n!!map\n  a: b\n")
+    show("suite Y79Y/003 (lỗi)", "- [\n\tfoo,\n foo\n ]\n")
+    show("suite U99R (lỗi)", "- !!str, xxx\n")
+    show("suite 6S55 (lỗi)", "key:\n - bar\n - baz\n invalid\n")
+    show("suite 236B (lỗi)", "foo:\n  bar\ninvalid\n")
+    show("suite 4H7K (lỗi)", "---\n[ a, b, c ] ]\n")
+    show("suite 3HFZ (lỗi)", "---\nkey: value\n... invalid\n")
+    show("suite 9MAG (lỗi)", "---\n[ , a, b, c ]\n")
+    show("suite 2CMS (lỗi)", "this\n is\n  invalid: x\n")
+    show("suite CVW2 (lỗi)", "---\n[ a, b, c,#invalid\n]\n")
+    show("suite SY6V (lỗi)", "&anchor - sequence entry\n")
+    show("suite JKF3 (lỗi)", "- - \"bar\nbar\": x\n")
+    show("suite 55WF (lỗi)", "---\n\"\\.\"\n")
+    show("suite SF5V (lỗi)", "%YAML 1.2\n%YAML 1.2\n---\n")
+    show("suite G7JE (lỗi)", "a\\nb: 1\nc\n d: 1\n")
+    show("suite EW3V (lỗi)", "k1: v1\n k2: v2\n")
+    show("suite BF9H (lỗi)", "---\nplain: a\n       b # end of scalar\n       c\n")
+    show("suite RHX7 (lỗi)", "---\nkey: value\n%YAML 1.2\n---\n")
+    show("suite MUS6/00 (lỗi)", "%YAML 1.1#...\n---\n")
+    show("suite 8XDJ (lỗi)", "key: word1\n#  xxx\n  word2\n")
+    show("suite 9MQT/01 (lỗi)", "--- \"a\n... x\nb\"\n")
+    show("suite 4JVG (lỗi)", "top1: &node1\n  &k1 key1: val1\ntop2: &node2\n  &v2 val2\n")
+    show("suite D49Q (lỗi)", "'a\\nb': 1\n'c\n d': 1\n")
+    show("suite YJV2 (lỗi)", "[-]\n")
+    show("suite Y79Y/005 (lỗi)", "- \t-\n")
+    show("scalars null", "[~, null, Null, NULL, , ]\n")
+    show("scalars bool", "[true, True, TRUE, false, False, FALSE, yes, no, on, off, y, n]\n")
+    show("scalars int", "[0, -1, +5, 12345, 007, 0o17, 0x1F, 0xff, 1_000, 0b11, 9223372036854775807]\n")
+    show("scalars float", "[0.5, -2.25, .5, 5., 1e3, 1.5E-2, -3.0e+2, .inf, -.inf, +.inf, .nan, .NaN, 1.0.0, 1e, .e5]\n")
+    show("scalars str", "[abc, a b, 1a, 0x, 0xG, --1, +, ., '1', \"2\", !!str 3, !!int '4', !!float 5, !!bool true, !!null null]\n")
+    show("map order", "z: 1\na: 2\nm: 3\n")
+    show("keys scalar", "1: a\ntrue: b\nnull: c\n'q': d\n\"e\": f\n")
+    show("nested", "a:\n  b:\n    c: [1, 2, {d: e}]\n  f:\n  - g\n  - h: i\n    j: k\n")
+    show("flow multi-line", "{a: [1,\n  2],\n b: {c: d,\n  e: f}}\n")
+    show("flow pairs", "[a: 1, b, ? c : 2, {d: 3}]\n")
+    show("anchors", "base: &b {x: 1, y: [1, 2]}\ncopy: *b\nlist: &l [a, b]\nagain: [*l, *l]\n")
+    show("anchor scalar", "- &a hello\n- *a\n- &b !!str 5\n- *b\n")
+    show("double quoted escapes", "\"tab\\there\\nnl \\x41\\u00e9\\U0001F600 \\\\ \\\" \\/ \\0\\_\\N\\L\\P\\e\\a\\b\\v\\f\\r\"\n")
+    show("single quoted", "'it''s ''quoted'' \\n no escape'\n")
+    show("quoted folding", "a: \"one\n  two\n\n  three\"\nb: 'x\n  y'\nc: \"esc \\\n  cont\"\n")
+    show("plain multi-line", "key: first\n  second\n\n  third\nother: x\n")
+    show("literal clip", "a: |\n  line1\n   indented\n  line3\n\n")
+    show("literal keep", "a: |+\n  x\n\n\nb: 1\n")
+    show("literal strip", "a: |-\n  x\n\nb: 1\n")
+    show("literal indicator", "a: |2\n    two extra\n  base\nb: 1\n")
+    show("folded", "a: >\n  one\n  two\n\n  three\n   more\n  four\n\nb: >-\n  x\n  y\n")
+    show("folded keep", "a: >+\n  x\n\n\n")
+    show("comments", "# top\na: 1 # trailing\n# between\nb:   # on key\n  - x # in seq\n  # inside\n  - y\n")
+    show("hash in scalar", "a: b#c\nd: 'e # f'\ng: h # i\n")
+    show("colon in scalar", "a: b:c\nurl: http://x.y/z\ntime: 12:30:45\n")
+    show("docs multi", "---\na: 1\n---\n- b\n...\n---\nc\n")
+    show("doc markers", "--- text\n...\n--- |\n  lit\n--- !!str\n--- >\n folded\n")
+    show("empty doc", "---\n---\na\n")
+    show("directive", "%YAML 1.2\n---\na: 1\n")
+    show("seq in seq", "- - a\n  - b\n- - c\n-\n  - d\n")
+    show("seq same indent", "a:\n- 1\n- 2\nb: 3\n")
+    show("explicit key", "? a\n: 1\n? b\n? c\n: 3\n")
+    show("empty values", "a:\nb: ~\nc: ''\nd:\n  e:\n")
+    show("unicode", "ключ: значение\n日本: 語\nemoji: 😀\nvi: \"Tiếng Việt\"\n")
+    show("long key", "? xxxxx\n: v\n")
+    show("crlf", "a: 1\r\nb:\r\n  - x\r\n  - y\r\n")
+    show("bom", "﻿a: 1\n")
+    show("empty stream", "")
+    show("only comment", "# nothing\n")
+    accessors()
+    limits()
+
+fn accessors():
+    print("== accessors")
+    match yaml.parse("a: [1, 2.5, x, true, ~]\nb: {c: d}\n"):
+        Ok(v) =>
+            let a = yaml.get(v, "a").unwrap_or(yaml.Value.Null)
+            print(yaml.as_int(yaml.at(a, 0).unwrap_or(yaml.Value.Null)))
+            print(yaml.as_float(yaml.at(a, 1).unwrap_or(yaml.Value.Null)))
+            print(yaml.as_float(yaml.at(a, 0).unwrap_or(yaml.Value.Null)))
+            print(yaml.as_str(yaml.at(a, 2).unwrap_or(yaml.Value.Null)))
+            print(yaml.as_bool(yaml.at(a, 3).unwrap_or(yaml.Value.Null)))
+            print(yaml.is_null(yaml.at(a, 4).unwrap_or(yaml.Value.Str("x"))))
+            print(yaml.at(a, 5).is_none(), yaml.at(a, -1).is_none(), yaml.get(v, "zz").is_none(), yaml.get(a, "x").is_none())
+            let b = yaml.get(v, "b").unwrap_or(yaml.Value.Null)
+            print(yaml.as_str(yaml.get(b, "c").unwrap_or(yaml.Value.Null)))
+            print(yaml.as_int(yaml.get(b, "c").unwrap_or(yaml.Value.Null)).is_none())
+        Err(e) => print(yaml.describe(e))
+    print("== parse first doc only")
+    match yaml.parse("a\n---\nb: [\n"):
+        Ok(v) => print(yaml.as_str(v))
+        Err(_) => print("ERR")
+    match yaml.parse_all("a\n---\nb: [\n"):
+        Ok(_) => print("ok")
+        Err(e) => print(e.line, e.col)
+    match yaml.parse_all(""):
+        Ok(docs) => print(docs.len())
+        Err(_) => print("ERR")
+    match yaml.parse("x: 1\ny: [\n  2,\n  ?\n"):
+        Ok(_) => print("ok")
+        Err(_) => print("ERR")
+
+fn limits():
+    print("== limits")
+    var deep = ""
+    var i = 0
+    while i < 5000:
+        deep += "["
+        i = i + 1
+    match yaml.parse(deep):
+        Ok(_) => print("ok")
+        Err(_) => print("ERR deep flow")
+    var deep2 = ""
+    i = 0
+    while i < 5000:
+        deep2 += "- "
+        i = i + 1
+    match yaml.parse(deep2 + "x"):
+        Ok(_) => print("ok")
+        Err(_) => print("ERR deep block")
+    var bomb = "a: &a [x, x, x, x, x, x, x, x, x, x]\n"
+    var names = "abcdefghijklmnopqrstuvwxyz"
+    var prev = "a"
+    i = 1
+    while i < 12:
+        let cur = names.slice(i, i + 1)
+        bomb += f"{cur}: &{cur} [*{prev}, *{prev}, *{prev}, *{prev}, *{prev}, *{prev}, *{prev}, *{prev}, *{prev}, *{prev}]\n"
+        prev = cur
+        i = i + 1
+    match yaml.parse(bomb):
+        Ok(_) => print("ok")
+        Err(e) => print("ERR bomb")
+    match yaml.parse("a: 1\nb: 2\na: 3\n"):
+        Ok(_) => print("ok")
+        Err(e) => print("ERR dup", e.line, e.col)
+    match yaml.parse("{a: 1, a: 2}"):
+        Ok(_) => print("ok")
+        Err(e) => print("ERR dup flow", e.line, e.col)
+    match yaml.parse("a: *nope\n"):
+        Ok(_) => print("ok")
+        Err(e) => print("ERR alias", e.line, e.col)

@@ -1,0 +1,121 @@
+import std.random
+import std.diff
+
+fn show(name: str, old: str, new: str, ctx: int):
+    print(f"== {name}")
+    let u = diff.unified(old, new, "a/x", "b/x", ctx)
+    if u == "":
+        print("(rỗng)")
+    else:
+        print(u)
+    print(f"{diff.ratio(old, new):.4}")
+    let crs = u.split("\r").len() - 1
+    print(f"cr={crs}")
+
+fn make_text(r: inout random.Rng, alpha: list[str], eol: str) -> str:
+    let n = r.next_int(0, 40)
+    var out = ""
+    var i = 0
+    while i < n:
+        out += alpha[r.next_int(0, alpha.len() - 1)]
+        if i + 1 < n or r.next_int(0, 4) > 0:
+            out += eol
+        i = i + 1
+    return out
+
+fn mutate(r: inout random.Rng, text: str, alpha: list[str], eol: str) -> str:
+    var ls = diff.split_lines(text)
+    var k = r.next_int(0, 5)
+    while k > 0:
+        let p = r.next_int(0, ls.len())
+        let w = r.next_int(0, 2)
+        if w == 0:
+            ls.insert(p, alpha[r.next_int(0, alpha.len() - 1)] + eol)
+        elif p < ls.len() and w == 1:
+            ls.remove(p)
+        elif p < ls.len():
+            ls[p] = alpha[r.next_int(0, alpha.len() - 1)] + eol
+        k = k - 1
+    var out = ""
+    for l in ls:
+        out += l
+    if r.next_int(0, 6) == 0 and out.ends_with(eol):
+        out = out.slice(0, out.len() - eol.len())
+    return out
+
+fn check(a: str, b: str, ctx: int) -> bool:
+    let ops = diff.diff(a, b)
+    var oldt = ""
+    var newt = ""
+    var edits = 0
+    for o in ops:
+        match o.kind:
+            diff.Kind.Equal =>
+                oldt += o.text
+                newt += o.text
+            diff.Kind.Removed =>
+                oldt += o.text
+                edits = edits + 1
+            diff.Kind.Added =>
+                newt += o.text
+                edits = edits + 1
+    if oldt != a or newt != b:
+        return false
+    let u = diff.unified(a, b, "a", "b", ctx)
+    if (u == "") != (a == b):
+        return false
+    let r = diff.ratio(a, b)
+    if r < 0.0 or r > 1.0:
+        return false
+    if a == b and r != 1.0:
+        return false
+    return true
+
+fn fuzz(n: int) -> int:
+    var r = random.rng(12345)
+    let alphas: list[list[str]] = [["a", "b"], ["a", "b", "c", "d"], ["", "x", "}", "{"], ["é", "ơ", "a", "\r", "x y"], ["l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7"]]
+    let eols = ["\n", "\r\n"]
+    let ctxs = [-1, 0, 1, 2, 3, 7, 9223372036854775807]
+    var bad = 0
+    var i = 0
+    while i < n:
+        let alpha = alphas[r.next_int(0, alphas.len() - 1)]
+        let eol = eols[r.next_int(0, 1)]
+        let a = make_text(r, alpha, eol)
+        var b = mutate(r, a, alpha, eol)
+        if i % 7 == 0:
+            b = make_text(r, alpha, eol)
+        let ctx = ctxs[r.next_int(0, ctxs.len() - 1)]
+        if not check(a, b, ctx):
+            bad = bad + 1
+        i = i + 1
+    return bad
+
+fn main():
+    show("equal", "a\nb\nc\n", "a\nb\nc\n", 3)
+    show("both empty", "", "", 3)
+    show("one change", "a\nb\nc\nd\ne\nf\ng\nh\n", "a\nB\nc\nd\ne\nf\ng\nh\n", 3)
+    show("two hunks", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n", "1\nX\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\nY\n14\n", 2)
+    show("merged hunks", "1\n2\n3\n4\n5\n6\n7\n8\n", "1\nX\n3\n4\n5\n6\nY\n8\n", 2)
+    show("gap just merges", "1\n2\n3\n4\n5\n6\n7\n8\n9\n", "1\nX\n3\n4\n5\n6\n7\nY\n9\n", 3)
+    show("gap just splits", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n", "1\nX\n3\n4\n5\n6\n7\n8\nY\n10\n", 3)
+    show("zero context", "a\nb\nc\nd\n", "a\nX\nc\nY\nZ\n", 0)
+    show("old empty", "", "x\ny\n", 3)
+    show("new empty", "x\ny\n", "", 3)
+    show("insert at start", "b\nc\n", "a\nb\nc\n", 1)
+    show("delete at end", "a\nb\nc\n", "a\nb\n", 1)
+    show("no newline new", "a\nb\n", "a\nb\nc", 3)
+    show("no newline old", "a\nb", "a\nb\nc\n", 3)
+    show("no newline both same", "a\nb", "a\nB", 3)
+    show("no newline both equal tail", "a\nb\nz", "a\nc\nz", 3)
+    show("newline added at end", "a\nb", "a\nb\n", 3)
+    show("crlf kept", "a\r\nb\r\nc\r\n", "a\r\nB\r\nc\r\n", 3)
+    show("crlf vs lf", "a\r\nb\r\n", "a\nb\n", 3)
+    show("blank lines", "a\n\n\nb\n", "a\n\nb\n\n", 3)
+    show("unicode", "xin chào\nthế giới\n", "xin chào\nthế giới ơi\n", 3)
+    show("replace block", "a\nb\nc\nd\ne\n", "a\nX\nY\nd\ne\n", 1)
+    show("single line each", "a\n", "b\n", 3)
+    show("single no newline", "a", "b", 3)
+    show("big context", "a\nb\nc\n", "a\nX\nc\n", 100)
+    let bad = fuzz(3000)
+    print(f"fuzz: 3000 cases, {bad} failures")

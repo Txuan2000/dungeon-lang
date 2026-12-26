@@ -1,0 +1,1636 @@
+## SCTP trên DTLS cho kênh dữ liệu WebRTC (RFC 9260 phần dùng trong RFC 8831, RFC 3758, RFC 6525) và DCEP (RFC 8832), không đụng tới socket hay DTLS:
+## người gọi đưa byte giải mã từ DTLS vào `receive`, gửi các gói lấy bằng `take_out` qua DTLS, và hẹn giờ bằng `next_timer`/`poll`.
+
+import std.bin
+import std.crypto
+import std.random
+
+## Số lần thử INIT/COOKIE-ECHO tối đa và số lỗi liên tiếp tối đa trước khi bỏ association.
+## @internal
+fn max_retrans() -> int:
+    return 10
+
+## @internal
+fn max_span() -> int:
+    return 4096
+
+## @internal
+fn max_rx_chunks() -> int:
+    return 4096
+
+## Cấu hình. `dtls_client` quyết định chẵn/lẻ của số hiệu stream (RFC 8832: bên DTLS client dùng số chẵn). `max_message` là cỡ tin nhắn tối đa nhận được
+## (cũng là `max-message-size` quảng bá trong SDP), `peer_max_message` là giới hạn khi gửi (từ SDP của bên kia, 0 là không nói). `mtu` là cỡ gói IP (mặc định 1200);
+## gói SCTP dài nhất là `mtu` trừ 92 byte (IPv6, UDP, DTLS) làm tròn xuống bội của 4. `window` là cửa sổ nhận quảng bá, `send_buffer` là số byte tối đa đang đợi gửi.
+struct Config:
+    dtls_client: bool
+    local_port: int
+    remote_port: int
+    max_message: int
+    peer_max_message: int
+    mtu: int
+    window: int
+    send_buffer: int
+    rto_initial: int
+    rto_min: int
+    rto_max: int
+
+## Cấu hình mặc định: cổng 5000 hai phía, tin nhắn tối đa 256 KiB, cửa sổ 1 MiB, bộ đệm gửi 1 MiB, RTO ban đầu 1 giây (tối thiểu 200 ms, tối đa 60 giây).
+fn config(dtls_client: bool) -> Config:
+    return Config(dtls_client=dtls_client, local_port=5000, remote_port=5000, max_message=262144, peer_max_message=0, mtu=1200, window=1048576, send_buffer=1048576, rto_initial=1000, rto_min=200, rto_max=60000)
+
+## Việc association báo cho người gọi (lấy bằng `take_events`). `Message(stream, là_chữ, byte)`: tin nhắn chữ (UTF-8, dùng `std.bin.to_text`) hoặc nhị phân;
+## tin rỗng cho `byte` rỗng. `Opened`: bên kia mở kênh; `OpenAcked`: kênh do mình mở đã được chấp nhận; `Closed`: kênh đã đóng cả hai chiều.
+enum Event:
+    Established
+    Opened(int, str, str, bool)
+    OpenAcked(int)
+    Received(int, bool, list[u8])
+    Closed(int)
+    Ended(str)
+
+## Trạng thái association (RFC 9260 mục 4).
+enum State:
+    Closed
+    CookieWait
+    CookieEchoed
+    Established
+    ShutdownPending
+    ShutdownSent
+    ShutdownReceived
+    ShutdownAckSent
+
+## @internal
+struct Rx:
+    flags: int
+    sid: int
+    ssn: int
+    ppid: int
+    data: list[u8]
+    done: bool
+    start: int
+    end: int
+
+## @internal
+struct Message:
+    sid: int
+    ppid: int
+    data: list[u8]
+    ordered: bool
+    ssn: int
+
+## @internal
+struct OutMsg:
+    sid: int
+    ppid: int
+    data: list[u8]
+    ordered: bool
+    rexmit: int
+    lifetime: int
+    enq_at: int
+    off: int
+    ssn: int
+    id: int
+
+## @internal
+struct Sent:
+    tsn: int
+    sid: int
+    ssn: int
+    ppid: int
+    flags: int
+    data: list[u8]
+    msg: int
+    sent_at: int
+    rtx: int
+    acked: bool
+    abandoned: bool
+    retransmit: bool
+    in_flight: bool
+    miss: int
+    expires: int
+    max_rtx: int
+
+## @internal
+struct Chan:
+    label: str
+    protocol: str
+    ordered: bool
+    we_opened: bool
+    acked: bool
+    in_reset: bool
+    out_closing: bool
+    out_done: bool
+    kind: int
+    param: int
+
+## Association SCTP. Tạo bằng `assoc`.
+struct Assoc:
+    cfg: Config
+    state: State
+    key: list[u8]
+    crc: list[int]
+    rng: random.Rng
+    my_tag: int
+    my_tsn: int
+    peer_tag: int
+    peer_rwnd: int
+    peer_fwd: bool
+    peer_reconfig: bool
+    t1_at: int
+    t1_tries: int
+    t1_rto: int
+    cookie: list[u8]
+    cookie_at: int
+    restarts: int
+    cum_tsn: int
+    rx: dict[int, Rx]
+    rx_high: int
+    rx_bytes: int
+    rx_count: int
+    dups: list[int]
+    unacked_packets: int
+    got_data: bool
+    sack_now: bool
+    sack_at: int
+    in_ssn: dict[int, int]
+    ready: dict[int, Message]
+    event_bytes: int
+    next_tsn: int
+    outq: list[OutMsg]
+    outq_head: int
+    outq_bytes: int
+    msg_counter: int
+    inflight: list[Sent]
+    inflight_head: int
+    cum_acked: int
+    flight: int
+    cwnd: int
+    ssthresh: int
+    pba: int
+    rto: int
+    srtt: int
+    rttvar: int
+    t3_at: int
+    errors: int
+    recovery: bool
+    recover_tsn: int
+    out_ssn: dict[int, int]
+    fwd_dirty: bool
+    hb_at: int
+    hb_info: list[u8]
+    hb_sent: int
+    rc_seq: int
+    rc_peer_seq: int
+    rc_pending: list[int]
+    rc_flight: list[int]
+    rc_flight_seq: int
+    rc_at: int
+    rc_tries: int
+    rc_resp_seq: int
+    rc_resp_result: int
+    shut_at: int
+    shut_tries: int
+    chans: dict[int, Chan]
+    next_stream: int
+    early: list[Message]
+    ctl: list[list[u8]]
+    out: list[list[u8]]
+    events: list[Event]
+
+## @internal
+fn crc_table() -> list[int]:
+    var t: list[int] = []
+    for i in range(256):
+        var c = i
+        for _ in range(8):
+            if (c & 1) == 1:
+                c = (c >> 1) ^ 0x82F63B78
+            else:
+                c = c >> 1
+        t.push(c)
+    return t
+
+## @internal
+fn be16(b: list[u8], at: int) -> int:
+    return (b[at].to_int() << 8) | b[at + 1].to_int()
+
+## @internal
+fn be32(b: list[u8], at: int) -> int:
+    return (b[at].to_int() << 24) | (b[at + 1].to_int() << 16) | (b[at + 2].to_int() << 8) | b[at + 3].to_int()
+
+## @internal
+fn tsn_diff(a: int, b: int) -> int:
+    let d = (a - b) & 0xFFFFFFFF
+    if d < 2147483648:
+        return d
+    return d - 4294967296
+
+## @internal
+fn tsn_add(a: int, n: int) -> int:
+    return (a + n) & 0xFFFFFFFF
+
+## @internal
+fn ssn_diff(a: int, b: int) -> int:
+    let d = (a - b) & 0xFFFF
+    if d < 32768:
+        return d
+    return d - 65536
+
+## CRC-32C (Castagnoli) của gói SCTP với trường checksum (byte 8..12) coi như 0.
+## @internal
+fn packet_crc(table: list[int], data: list[u8]) -> int:
+    var crc = 0xFFFFFFFF
+    for i in range(data.len()):
+        var b = data[i].to_int()
+        if i >= 8 and i < 12:
+            b = 0
+        crc = table[(crc ^ b) & 255] ^ (crc >> 8)
+    return crc ^ 0xFFFFFFFF
+
+## CRC-32C của `data` (dùng cho test với vector chuẩn RFC 3720).
+fn crc32c(data: list[u8]) -> int:
+    let table = crc_table()
+    var crc = 0xFFFFFFFF
+    for b in data:
+        crc = table[(crc ^ b.to_int()) & 255] ^ (crc >> 8)
+    return crc ^ 0xFFFFFFFF
+
+## @internal
+fn put_chunk(out: inout list[u8], kind: int, flags: int, body: list[u8]):
+    out.push(kind.to_u8())
+    out.push(flags.to_u8())
+    bin.put_u16_be(out, body.len() + 4)
+    out.extend(body)
+    while out.len() % 4 != 0:
+        out.push(0)
+
+## @internal
+fn chunk_bytes(kind: int, flags: int, body: list[u8]) -> list[u8]:
+    var out: list[u8] = []
+    put_chunk(out, kind, flags, body)
+    return out
+
+## @internal
+fn max_packet(cfg: Config) -> int:
+    return (cfg.mtu - 92) / 4 * 4
+
+## @internal
+fn max_payload(cfg: Config) -> int:
+    return max_packet(cfg) - 12 - 16
+
+## Tạo association từ `random_bytes` (ít nhất 64 byte ngẫu nhiên mật mã: khóa cookie, verification tag, TSN đầu, hạt giống).
+fn assoc(cfg: Config, random_bytes: list[u8]) -> Result[Assoc, str]:
+    if random_bytes.len() < 64:
+        return Err("cần ít nhất 64 byte ngẫu nhiên")
+    if cfg.mtu < 576 or cfg.mtu > 9000 or cfg.max_message < 1 or cfg.max_message > 16777216 or cfg.window < cfg.max_message * 2 or cfg.send_buffer < cfg.max_message:
+        return Err("cấu hình SCTP sai")
+    var tag = be32(random_bytes, 32)
+    if tag == 0:
+        tag = 1
+    let tsn = be32(random_bytes, 36)
+    var seed = 0
+    for i in range(8):
+        seed = (seed << 8) | random_bytes[40 + i].to_int()
+    let mp = max_payload(cfg)
+    let cw = 4 * mp if 4 * mp < 4380 else 4380
+    let w = 2 * mp if 2 * mp > cw else cw
+    return Ok(Assoc(cfg=cfg, state=State.Closed, key=random_bytes.slice(0, 32), crc=crc_table(), rng=random.rng(seed), my_tag=tag, my_tsn=tsn, peer_tag=0, peer_rwnd=0, peer_fwd=false, peer_reconfig=false, t1_at=-1, t1_tries=0, t1_rto=cfg.rto_initial, cookie=[], cookie_at=0, restarts=0, cum_tsn=0, rx={}, rx_high=0, rx_bytes=0, rx_count=0, dups=[], unacked_packets=0, got_data=false, sack_now=false, sack_at=-1, in_ssn={}, ready={}, event_bytes=0, next_tsn=tsn, outq=[], outq_head=0, outq_bytes=0, msg_counter=0, inflight=[], inflight_head=0, cum_acked=tsn_add(tsn, -1), flight=0, cwnd=w, ssthresh=cfg.window, pba=0, rto=cfg.rto_initial, srtt=0, rttvar=0, t3_at=-1, errors=0, recovery=false, recover_tsn=0, out_ssn={}, fwd_dirty=false, hb_at=-1, hb_info=[], hb_sent=-1, rc_seq=tsn, rc_peer_seq=0, rc_pending=[], rc_flight=[], rc_flight_seq=0, rc_at=-1, rc_tries=0, rc_resp_seq=-1, rc_resp_result=0, shut_at=-1, shut_tries=0, chans={}, next_stream=0 if cfg.dtls_client else 1, early=[], ctl=[], out=[], events=[]))
+
+## @internal
+fn put_param(out: inout list[u8], kind: int, value: list[u8]):
+    bin.put_u16_be(out, kind)
+    bin.put_u16_be(out, value.len() + 4)
+    out.extend(value)
+    while out.len() % 4 != 0:
+        out.push(0)
+
+## @internal
+fn read_params(b: list[u8], from: int) -> list[(int, list[u8])]:
+    var out: list[(int, list[u8])] = []
+    var at = from
+    while at + 4 <= b.len() and out.len() < 64:
+        let t = be16(b, at)
+        let l = be16(b, at + 2)
+        if l < 4 or at + l > b.len():
+            break
+        out.push((t, b.slice(at + 4, at + l)))
+        at += (l + 3) / 4 * 4
+    return out
+
+## @internal
+struct Peer:
+    tag: int
+    rwnd: int
+    tsn: int
+    fwd: bool
+    reconfig: bool
+
+## @internal
+fn read_peer(b: list[u8]) -> Option[(Peer, list[(int, list[u8])])]:
+    if b.len() < 16:
+        return None
+    let params = read_params(b, 16)
+    var p = Peer(tag=be32(b, 0), rwnd=be32(b, 4), tsn=be32(b, 12), fwd=false, reconfig=false)
+    if p.tag == 0 or be16(b, 8) == 0 or be16(b, 10) == 0:
+        return None
+    for (t, v) in params:
+        if t == 0xC000:
+            p.fwd = true
+        elif t == 0x8008:
+            for x in v:
+                if x == 192:
+                    p.fwd = true
+                elif x == 130:
+                    p.reconfig = true
+    return Some((p, params))
+
+impl Assoc:
+    ## @internal
+    fn wrap(inout self, tag: int, chunks: list[u8]) -> list[u8]:
+        var p: list[u8] = []
+        bin.put_u16_be(p, self.cfg.local_port)
+        bin.put_u16_be(p, self.cfg.remote_port)
+        bin.put_u32_be(p, tag)
+        bin.put_u32_be(p, 0)
+        p.extend(chunks)
+        let c = packet_crc(self.crc, p)
+        p[8] = (c & 255).to_u8()
+        p[9] = ((c >> 8) & 255).to_u8()
+        p[10] = ((c >> 16) & 255).to_u8()
+        p[11] = ((c >> 24) & 255).to_u8()
+        return p
+
+    ## @internal
+    fn emit(inout self, tag: int, chunks: list[u8]):
+        let p = self.wrap(tag, chunks)
+        self.out.push(p)
+
+    ## @internal
+    fn window_left(self) -> int:
+        let used = self.rx_bytes + self.event_bytes
+        if used >= self.cfg.window:
+            return 0
+        return self.cfg.window - used
+
+    ## @internal
+    fn init_fields(self) -> list[u8]:
+        var b: list[u8] = []
+        bin.put_u32_be(b, self.my_tag)
+        bin.put_u32_be(b, self.window_left())
+        bin.put_u16_be(b, 65535)
+        bin.put_u16_be(b, 65535)
+        bin.put_u32_be(b, self.my_tsn)
+        put_param(b, 0xC000, [])
+        put_param(b, 0x8008, [192, 130])
+        return b
+
+    ## Bắt đầu bắt tay phía mình (gửi INIT). Gọi trên bên DTLS client; bên kia cũng có thể gọi cùng lúc (mở đồng thời).
+    fn start(inout self, now: int):
+        if self.state != State.Closed:
+            return
+        self.state = State.CookieWait
+        self.t1_tries = 0
+        self.t1_rto = self.cfg.rto_initial
+        self.t1_at = now + self.t1_rto
+        self.send_init()
+
+    ## @internal
+    fn send_init(inout self):
+        self.emit(0, chunk_bytes(1, 0, self.init_fields()))
+
+    ## @internal
+    fn make_cookie(self, p: Peer, now: int) -> list[u8]:
+        var b: list[u8] = []
+        bin.put_u32_be(b, self.my_tag)
+        bin.put_u32_be(b, p.tag)
+        bin.put_u32_be(b, p.tsn)
+        bin.put_u32_be(b, self.my_tsn)
+        bin.put_u32_be(b, p.rwnd)
+        b.push((1 if p.fwd else 0).to_u8() | (2 if p.reconfig else 0).to_u8())
+        bin.put_u64_be(b, now)
+        b.extend(crypto.hmac_sha256(self.key, b))
+        return b
+
+    ## @internal
+    fn read_cookie(self, c: list[u8], now: int) -> Option[Peer]:
+        if c.len() != 61:
+            return None
+        let body = c.slice(0, 29)
+        let mac = crypto.hmac_sha256(self.key, body)
+        if not crypto.constant_time_eq(crypto.hex(mac), crypto.hex(c.slice(29, 61))):
+            return None
+        if be32(c, 0) != self.my_tag or be32(c, 12) != self.my_tsn:
+            return None
+        var made = 0
+        for i in range(8):
+            made = (made << 8) | c[21 + i].to_int()
+        if now - made > 60000 or made - now > 5000:
+            return None
+        let fl = c[20].to_int()
+        return Some(Peer(tag=be32(c, 4), rwnd=be32(c, 16), tsn=be32(c, 8), fwd=(fl & 1) != 0, reconfig=(fl & 2) != 0))
+
+    ## @internal
+    fn on_init(inout self, body: list[u8], now: int):
+        match read_peer(body):
+            None => return
+            Some((p, params)) =>
+                var b = self.init_fields()
+                var cookie = self.make_cookie(p, now)
+                put_param(b, 7, cookie)
+                self.emit(p.tag, chunk_bytes(2, 0, b))
+
+    ## @internal
+    fn adopt(inout self, p: Peer):
+        self.peer_tag = p.tag
+        self.peer_rwnd = p.rwnd
+        self.peer_fwd = p.fwd
+        self.peer_reconfig = p.reconfig
+        self.cum_tsn = tsn_add(p.tsn, -1)
+        self.rx_high = self.cum_tsn
+        self.rc_peer_seq = p.tsn
+
+    ## @internal
+    fn on_init_ack(inout self, body: list[u8], now: int):
+        if self.state != State.CookieWait:
+            return
+        match read_peer(body):
+            None => return
+            Some((p, params)) =>
+                var cookie: list[u8] = []
+                for (t, v) in params:
+                    if t == 7:
+                        cookie = v
+                if cookie.is_empty() or cookie.len() > 1024:
+                    return
+                self.adopt(p)
+                self.cookie = cookie
+                self.state = State.CookieEchoed
+                self.cookie_at = now
+                self.t1_tries = 0
+                self.t1_rto = self.cfg.rto_initial
+                self.t1_at = now + self.t1_rto
+                self.emit(self.peer_tag, chunk_bytes(10, 0, cookie))
+
+    ## @internal
+    fn on_cookie_echo(inout self, body: list[u8], now: int):
+        match self.read_cookie(body, now):
+            None => return
+            Some(p) =>
+                if self.state == State.Closed or self.state == State.CookieWait or self.state == State.CookieEchoed:
+                    if self.state == State.CookieEchoed and p.tag != self.peer_tag:
+                        return
+                    self.adopt(p)
+                    self.emit(self.peer_tag, chunk_bytes(11, 0, []))
+                    self.establish(now)
+                elif p.tag == self.peer_tag:
+                    self.emit(self.peer_tag, chunk_bytes(11, 0, []))
+
+    ## @internal
+    fn establish(inout self, now: int):
+        self.state = State.Established
+        self.t1_at = -1
+        self.cookie = []
+        self.hb_at = now + 30000
+        self.events.push(Event.Established)
+
+    ## @internal
+    fn end(inout self, reason: str):
+        if self.state == State.Closed:
+            return
+        self.state = State.Closed
+        self.t1_at = -1
+        self.t3_at = -1
+        self.sack_at = -1
+        self.hb_at = -1
+        self.rc_at = -1
+        self.shut_at = -1
+        self.outq = []
+        self.outq_head = 0
+        self.outq_bytes = 0
+        self.inflight = []
+        self.inflight_head = 0
+        self.flight = 0
+        self.rx = {}
+        self.ready = {}
+        self.rx_bytes = 0
+        self.rx_count = 0
+        self.events.push(Event.Ended(reason))
+
+    ## Ngắt ngay association: gửi ABORT (nếu đã có thẻ của bên kia) và báo `Ended`.
+    fn abort(inout self, reason: str):
+        if self.state == State.Closed:
+            return
+        if self.peer_tag != 0:
+            self.emit(self.peer_tag, chunk_bytes(6, 0, []))
+        self.end(reason)
+
+    ## Trạng thái association.
+    fn status(self) -> State:
+        return self.state
+
+    ## Lấy và xóa các gói SCTP cần gửi qua DTLS.
+    fn take_out(inout self) -> list[list[u8]]:
+        let o = self.out
+        self.out = []
+        return o
+
+    ## Lấy và xóa các sự kiện.
+    fn take_events(inout self) -> list[Event]:
+        let e = self.events
+        self.events = []
+        let low = 2 * max_payload(self.cfg)
+        let was = self.window_left()
+        self.event_bytes = 0
+        if was < low and self.window_left() >= low and self.state != State.Closed:
+            self.sack_now = true
+        return e
+
+    ## Số byte tin nhắn đang đợi gửi hoặc chưa được bên kia xác nhận.
+    fn buffered_amount(self) -> int:
+        var n = self.outq_bytes
+        for i in range(self.inflight_head, self.inflight.len()):
+            if not self.inflight[i].acked and not self.inflight[i].abandoned:
+                n += self.inflight[i].data.len()
+        return n
+
+    ## @internal
+    fn on_data(inout self, flags: int, body: list[u8]):
+        if body.len() < 13:
+            return
+        let tsn = be32(body, 0)
+        let sid = be16(body, 4)
+        let ssn = be16(body, 6)
+        let ppid = be32(body, 8)
+        let data = body.slice(12, body.len())
+        self.got_data = true
+        let d = tsn_diff(tsn, self.cum_tsn)
+        if d <= 0 or self.rx.contains(tsn):
+            if self.dups.len() < 16:
+                self.dups.push(tsn)
+            self.sack_now = true
+            return
+        if d > max_span() or self.rx_count >= max_rx_chunks():
+            return
+        let used = self.rx_bytes + self.event_bytes + data.len()
+        if used > self.cfg.window and not (d == 1 and used <= self.cfg.window + 2 * max_payload(self.cfg)):
+            return
+        let fl = flags & 7
+        let prev = tsn_add(tsn, -1)
+        let next = tsn_add(tsn, 1)
+        var e = Rx(flags=fl, sid=sid, ssn=ssn, ppid=ppid, data=data, done=false, start=-1, end=-1)
+        if (fl & 2) != 0:
+            e.start = tsn
+        elif self.rx.contains(prev):
+            if self.rx[prev].done or (self.rx[prev].flags & 1) != 0:
+                return
+            e.start = self.rx[prev].start
+        if (fl & 1) != 0:
+            e.end = tsn
+        elif self.rx.contains(next):
+            if (self.rx[next].flags & 2) != 0:
+                return
+            e.end = self.rx[next].end
+        self.rx[tsn] = e
+        self.rx_bytes += data.len()
+        self.rx_count += 1
+        if tsn_diff(tsn, self.rx_high) > 0:
+            self.rx_high = tsn
+        if e.start >= 0:
+            var j = next
+            var from = tsn
+            while self.rx.contains(j) and self.rx[j].start < 0 and (self.rx[from].flags & 1) == 0 and (self.rx[j].flags & 2) == 0:
+                var x = self.rx[j]
+                x.start = e.start
+                self.rx[j] = x
+                from = j
+                j = tsn_add(j, 1)
+        if e.end >= 0:
+            var j = prev
+            var from = tsn
+            while self.rx.contains(j) and self.rx[j].end < 0 and (self.rx[from].flags & 2) == 0 and (self.rx[j].flags & 1) == 0:
+                var x = self.rx[j]
+                x.end = e.end
+                self.rx[j] = x
+                from = j
+                j = tsn_add(j, -1)
+        if d == 1:
+            self.advance_cum()
+        else:
+            self.sack_now = true
+        let s = self.rx[tsn].start
+        let f = self.rx[tsn].end
+        if s >= 0 and f >= 0:
+            self.assemble(s, f)
+
+    ## @internal
+    fn advance_cum(inout self):
+        while self.rx.contains(tsn_add(self.cum_tsn, 1)):
+            self.cum_tsn = tsn_add(self.cum_tsn, 1)
+            if self.rx[self.cum_tsn].done:
+                self.rx.remove(self.cum_tsn)
+                self.rx_count -= 1
+        if self.rx_high != self.cum_tsn and tsn_diff(self.rx_high, self.cum_tsn) < 0:
+            self.rx_high = self.cum_tsn
+
+    ## @internal
+    fn assemble(inout self, s: int, f: int):
+        var probe = s
+        while true:
+            if not self.rx.contains(probe):
+                return
+            if probe == f:
+                break
+            probe = tsn_add(probe, 1)
+        var data: list[u8] = []
+        let first = self.rx[s]
+        var t = s
+        var chunks = 0
+        while true:
+            data.extend(self.rx[t].data)
+            chunks += 1
+            if tsn_diff(t, self.cum_tsn) <= 0:
+                self.rx.remove(t)
+            else:
+                var x = self.rx[t]
+                x.done = true
+                x.data = []
+                self.rx[t] = x
+            if t == f:
+                break
+            t = tsn_add(t, 1)
+        let ordered = (first.flags & 4) == 0
+        self.rx_count -= chunks
+        if ordered:
+            self.rx_count += 1
+        let m = Message(sid=first.sid, ppid=first.ppid, data=data, ordered=ordered, ssn=first.ssn)
+        if data.len() > self.cfg.max_message:
+            self.rx_bytes -= data.len()
+            if ordered:
+                self.rx_count -= 1
+                self.skip_ssn(first.sid, first.ssn)
+            return
+        if not ordered:
+            self.deliver(m)
+            return
+        let next = self.in_ssn.get(first.sid).unwrap_or(0)
+        if ssn_diff(first.ssn, next) < 0:
+            self.rx_bytes -= data.len()
+            self.rx_count -= 1
+            return
+        self.ready[first.sid * 65536 + first.ssn] = m
+        self.deliver_ready(first.sid)
+
+    ## @internal
+    fn skip_ssn(inout self, sid: int, ssn: int):
+        let next = self.in_ssn.get(sid).unwrap_or(0)
+        if ssn == next:
+            self.in_ssn[sid] = (next + 1) & 0xFFFF
+            self.deliver_ready(sid)
+        else:
+            self.ready[sid * 65536 + ssn] = Message(sid=sid, ppid=0, data=[], ordered=true, ssn=ssn)
+            self.rx_count += 1
+
+    ## @internal
+    fn deliver_ready(inout self, sid: int):
+        while true:
+            let next = self.in_ssn.get(sid).unwrap_or(0)
+            let key = sid * 65536 + next
+            match self.ready.remove(key):
+                None => return
+                Some(m) =>
+                    self.rx_count -= 1
+                    self.in_ssn[sid] = (next + 1) & 0xFFFF
+                    self.deliver(m)
+
+    ## @internal
+    fn deliver(inout self, m: Message):
+        self.rx_bytes -= m.data.len()
+        if m.ppid == 50:
+            self.on_dcep(m.sid, m.data)
+        elif m.ppid == 51 or m.ppid == 53 or m.ppid == 56 or m.ppid == 57:
+            var body = m.data
+            if m.ppid == 56 or m.ppid == 57:
+                body = []
+            if self.chans.contains(m.sid):
+                self.surface(m.sid, m.ppid == 51 or m.ppid == 56, body)
+            elif self.early.len() < 64:
+                self.early.push(Message(sid=m.sid, ppid=m.ppid, data=body, ordered=m.ordered, ssn=0))
+                self.event_bytes += body.len()
+
+    ## @internal
+    fn surface(inout self, sid: int, text: bool, body: list[u8]):
+        self.event_bytes += body.len()
+        self.events.push(Event.Received(sid, text, body))
+
+    ## @internal
+    fn flush_early(inout self, sid: int):
+        var keep: list[Message] = []
+        let all = self.early
+        self.early = []
+        for m in all:
+            if m.sid == sid:
+                self.event_bytes -= m.data.len()
+                self.surface(sid, m.ppid == 51 or m.ppid == 56, m.data)
+            else:
+                keep.push(m)
+        self.early = keep
+
+    ## @internal
+    fn send_sack(inout self, now: int):
+        var gaps: list[(int, int)] = []
+        var t = tsn_add(self.cum_tsn, 1)
+        var off = 1
+        var start = 0
+        let span = tsn_diff(self.rx_high, self.cum_tsn)
+        while off <= span and gaps.len() < 100:
+            if self.rx.contains(t):
+                if start == 0:
+                    start = off
+            elif start != 0:
+                gaps.push((start, off - 1))
+                start = 0
+            t = tsn_add(t, 1)
+            off += 1
+        if start != 0 and gaps.len() < 100:
+            gaps.push((start, span))
+        var b: list[u8] = []
+        bin.put_u32_be(b, self.cum_tsn)
+        bin.put_u32_be(b, self.window_left())
+        bin.put_u16_be(b, gaps.len())
+        bin.put_u16_be(b, self.dups.len())
+        for (a, z) in gaps:
+            bin.put_u16_be(b, a)
+            bin.put_u16_be(b, z)
+        for d in self.dups:
+            bin.put_u32_be(b, d)
+        self.dups = []
+        self.ctl.push(chunk_bytes(3, 0, b))
+        self.sack_now = false
+        self.sack_at = -1
+        self.unacked_packets = 0
+
+    ## @internal
+    fn on_forward_tsn(inout self, body: list[u8]):
+        if body.len() < 4 or body.len() % 4 != 0:
+            return
+        let new = be32(body, 0)
+        if tsn_diff(new, self.cum_tsn) <= 0:
+            self.sack_now = true
+            return
+        if tsn_diff(new, self.cum_tsn) > 1048576:
+            return
+        var dead: list[int] = []
+        for k in self.rx.keys():
+            if tsn_diff(k, new) <= 0:
+                dead.push(k)
+        for k in dead:
+            match self.rx.remove(k):
+                Some(e) =>
+                    self.rx_bytes -= e.data.len()
+                    self.rx_count -= 1
+                None => pass
+        self.cum_tsn = new
+        if tsn_diff(self.rx_high, new) < 0:
+            self.rx_high = new
+        self.advance_cum()
+        var at = 4
+        while at + 4 <= body.len() and at < 4 + 256 * 4:
+            let sid = be16(body, at)
+            let ssn = be16(body, at + 2)
+            at += 4
+            let next = self.in_ssn.get(sid).unwrap_or(0)
+            if ssn_diff((ssn + 1) & 0xFFFF, next) > 0:
+                self.in_ssn[sid] = (ssn + 1) & 0xFFFF
+                var stale: list[int] = []
+                for k in self.ready.keys():
+                    if k / 65536 == sid and ssn_diff(k % 65536, (ssn + 1) & 0xFFFF) < 0:
+                        stale.push(k)
+                for k in stale:
+                    match self.ready.remove(k):
+                        Some(m) =>
+                            self.rx_bytes -= m.data.len()
+                            self.rx_count -= 1
+                        None => pass
+                self.deliver_ready(sid)
+        self.sack_now = true
+
+    ## @internal
+    fn mark_abandoned(inout self, i: int):
+        let id = self.inflight[i].msg
+        var lo = i
+        while lo > self.inflight_head and self.inflight[lo - 1].msg == id:
+            lo -= 1
+        var hi = i
+        while hi + 1 < self.inflight.len() and self.inflight[hi + 1].msg == id:
+            hi += 1
+        for j in range(lo, hi + 1):
+            if not self.inflight[j].acked and not self.inflight[j].abandoned:
+                self.inflight[j].abandoned = true
+                if self.inflight[j].in_flight:
+                    self.inflight[j].in_flight = false
+                    self.flight -= self.inflight[j].data.len()
+                self.inflight[j].retransmit = false
+        if self.outq_head < self.outq.len() and self.outq[self.outq_head].id == id and self.outq[self.outq_head].off > 0:
+            let h = self.outq_head
+            let total = self.outq[h].data.len()
+            var o = self.outq[h].off
+            while o < total:
+                let size = total - o if total - o < max_payload(self.cfg) else max_payload(self.cfg)
+                var fl = 0
+                if o + size == total:
+                    fl = fl | 1
+                if not self.outq[h].ordered:
+                    fl = fl | 4
+                self.inflight.push(Sent(tsn=self.next_tsn, sid=self.outq[h].sid, ssn=self.outq[h].ssn, ppid=self.outq[h].ppid, flags=fl, data=[], msg=id, sent_at=0, rtx=0, acked=false, abandoned=true, retransmit=false, in_flight=false, miss=0, expires=-1, max_rtx=-1))
+                self.next_tsn = tsn_add(self.next_tsn, 1)
+                o += size
+            self.outq_bytes -= total
+            self.outq_head += 1
+        self.fwd_dirty = true
+
+    ## @internal
+    fn want_rtx(inout self, i: int, now: int) -> bool:
+        if self.peer_fwd and self.inflight[i].max_rtx >= 0 and self.inflight[i].rtx >= self.inflight[i].max_rtx:
+            self.mark_abandoned(i)
+            return false
+        if self.peer_fwd and self.inflight[i].expires >= 0 and now >= self.inflight[i].expires:
+            self.mark_abandoned(i)
+            return false
+        if self.inflight[i].in_flight:
+            self.inflight[i].in_flight = false
+            self.flight -= self.inflight[i].data.len()
+        self.inflight[i].retransmit = true
+        return true
+
+    ## @internal
+    fn on_sack(inout self, body: list[u8], now: int):
+        if body.len() < 12:
+            return
+        let cum = be32(body, 0)
+        let rwnd = be32(body, 4)
+        let n_gaps = be16(body, 8)
+        let n_dups = be16(body, 10)
+        if body.len() < 12 + n_gaps * 4 + n_dups * 4:
+            return
+        if tsn_diff(cum, self.cum_acked) < 0 or tsn_diff(cum, tsn_add(self.next_tsn, -1)) > 0:
+            return
+        let before_flight = self.flight
+        var acked_bytes = 0
+        var cum_bytes = 0
+        var sample = -1
+        let adv = tsn_diff(cum, self.cum_acked) > 0
+        while self.inflight_head < self.inflight.len() and tsn_diff(self.inflight[self.inflight_head].tsn, cum) <= 0:
+            let c = self.inflight[self.inflight_head]
+            if not c.acked and not c.abandoned:
+                cum_bytes += c.data.len()
+                if c.rtx == 0:
+                    sample = now - c.sent_at
+            if c.in_flight:
+                self.flight -= c.data.len()
+            self.inflight_head += 1
+        self.cum_acked = cum
+        if self.inflight_head > 256 and self.inflight_head * 2 > self.inflight.len():
+            self.inflight = self.inflight.slice(self.inflight_head, self.inflight.len())
+            self.inflight_head = 0
+        var highest = -1
+        var newly = false
+        if self.inflight_head < self.inflight.len():
+            let base = self.inflight[self.inflight_head].tsn
+            let first_off = tsn_diff(base, cum)
+            let last_off = first_off + (self.inflight.len() - self.inflight_head) - 1
+            var prev_end = 0
+            for g in range(n_gaps):
+                let a = be16(body, 12 + g * 4)
+                let z = be16(body, 14 + g * 4)
+                if a < 1 or z < a or a <= prev_end:
+                    break
+                prev_end = z
+                let lo = a if a > first_off else first_off
+                let hi = z if z < last_off else last_off
+                for off in range(lo, hi + 1):
+                    let idx = self.inflight_head + (off - first_off)
+                    if not self.inflight[idx].acked and not self.inflight[idx].abandoned:
+                        self.inflight[idx].acked = true
+                        self.inflight[idx].retransmit = false
+                        acked_bytes += self.inflight[idx].data.len()
+                        if self.inflight[idx].in_flight:
+                            self.inflight[idx].in_flight = false
+                            self.flight -= self.inflight[idx].data.len()
+                        newly = true
+                        if highest < 0 or tsn_diff(self.inflight[idx].tsn, highest) > 0:
+                            highest = self.inflight[idx].tsn
+        if sample >= 0:
+            self.rtt_sample(sample)
+        if adv:
+            self.errors = 0
+            if self.recovery and tsn_diff(cum, self.recover_tsn) >= 0:
+                self.recovery = false
+            if not self.recovery and cum_bytes > 0:
+                if self.cwnd <= self.ssthresh:
+                    if before_flight + cum_bytes >= self.cwnd:
+                        self.cwnd += cum_bytes if cum_bytes < max_payload(self.cfg) else max_payload(self.cfg)
+                else:
+                    self.pba += cum_bytes
+                    if self.pba >= self.cwnd and before_flight + cum_bytes >= self.cwnd:
+                        self.pba -= self.cwnd
+                        self.cwnd += max_payload(self.cfg)
+        if newly or adv:
+            if highest >= 0:
+                var i = self.inflight_head
+                while i < self.inflight.len() and tsn_diff(self.inflight[i].tsn, highest) < 0:
+                    if not self.inflight[i].acked and not self.inflight[i].abandoned and not self.inflight[i].retransmit:
+                        self.inflight[i].miss += 1
+                        if self.inflight[i].miss == 3:
+                            if not self.recovery:
+                                let half = self.cwnd / 2
+                                let floor = 4 * max_payload(self.cfg)
+                                self.ssthresh = half if half > floor else floor
+                                self.cwnd = self.ssthresh
+                                self.recovery = true
+                                self.recover_tsn = tsn_add(self.next_tsn, -1)
+                            self.want_rtx(i, now)
+                    i += 1
+        let out = self.flight
+        self.peer_rwnd = rwnd - out if rwnd > out else 0
+        self.update_t3(now, adv)
+        self.fwd_check()
+
+    ## @internal
+    fn rtt_sample(inout self, r: int):
+        if r < 0:
+            return
+        if self.srtt == 0:
+            self.srtt = r
+            self.rttvar = r / 2
+        else:
+            let diff = self.srtt - r if self.srtt > r else r - self.srtt
+            self.rttvar = (3 * self.rttvar + diff) / 4
+            self.srtt = (7 * self.srtt + r) / 8
+        var rto = self.srtt + 4 * self.rttvar
+        if rto < self.cfg.rto_min:
+            rto = self.cfg.rto_min
+        if rto > self.cfg.rto_max:
+            rto = self.cfg.rto_max
+        self.rto = rto
+
+    ## @internal
+    fn pending_rtx(self) -> bool:
+        for i in range(self.inflight_head, self.inflight.len()):
+            if self.inflight[i].retransmit:
+                return true
+        return false
+
+    ## @internal
+    fn update_t3(inout self, now: int, advanced: bool):
+        if self.flight == 0 and not self.pending_rtx():
+            self.t3_at = -1
+        elif advanced or self.t3_at < 0:
+            self.t3_at = now + self.rto
+
+    ## @internal
+    fn fwd_check(inout self):
+        if not self.peer_fwd:
+            self.fwd_dirty = false
+            return
+        var i = self.inflight_head
+        var adv = -1
+        while i < self.inflight.len() and (self.inflight[i].abandoned or self.inflight[i].acked):
+            if self.inflight[i].abandoned:
+                adv = self.inflight[i].tsn
+            i += 1
+        self.fwd_dirty = adv >= 0 and tsn_diff(adv, self.cum_acked) > 0
+
+    ## @internal
+    fn fwd_chunk(self) -> list[u8]:
+        var i = self.inflight_head
+        var adv = -1
+        var seen: dict[int, int] = {}
+        while i < self.inflight.len() and (self.inflight[i].abandoned or self.inflight[i].acked):
+            if self.inflight[i].abandoned:
+                adv = self.inflight[i].tsn
+                if (self.inflight[i].flags & 4) == 0:
+                    let cur = seen.get(self.inflight[i].sid)
+                    match cur:
+                        None => seen[self.inflight[i].sid] = self.inflight[i].ssn
+                        Some(v) =>
+                            if ssn_diff(self.inflight[i].ssn, v) > 0:
+                                seen[self.inflight[i].sid] = self.inflight[i].ssn
+            i += 1
+        var b: list[u8] = []
+        bin.put_u32_be(b, adv)
+        for k in seen.keys():
+            bin.put_u16_be(b, k)
+            bin.put_u16_be(b, seen[k])
+        return chunk_bytes(192, 0, b)
+
+    ## @internal
+    fn on_t3(inout self, now: int):
+        self.errors += 1
+        if self.errors > max_retrans():
+            self.abort("bên kia không trả lời (T3-rtx)")
+            return
+        let half = self.cwnd / 2
+        let floor = 4 * max_payload(self.cfg)
+        self.ssthresh = half if half > floor else floor
+        self.cwnd = max_payload(self.cfg)
+        self.pba = 0
+        self.recovery = false
+        self.rto = self.rto * 2 if self.rto * 2 < self.cfg.rto_max else self.cfg.rto_max
+        for i in range(self.inflight_head, self.inflight.len()):
+            if not self.inflight[i].acked and not self.inflight[i].abandoned and not self.inflight[i].retransmit:
+                self.want_rtx(i, now)
+        self.fwd_check()
+        if self.peer_fwd:
+            self.fwd_dirty = self.fwd_dirty or self.has_abandoned_head()
+        self.t3_at = now + self.rto
+
+    ## @internal
+    fn has_abandoned_head(self) -> bool:
+        return self.inflight_head < self.inflight.len() and self.inflight[self.inflight_head].abandoned
+
+    ## @internal
+    fn data_chunk(self, s: Sent) -> list[u8]:
+        var b: list[u8] = []
+        bin.put_u32_be(b, s.tsn)
+        bin.put_u16_be(b, s.sid)
+        bin.put_u16_be(b, s.ssn)
+        bin.put_u32_be(b, s.ppid)
+        b.extend(s.data)
+        return chunk_bytes(0, s.flags, b)
+
+    ## @internal
+    fn can_send_data(self) -> bool:
+        return self.state == State.Established or self.state == State.ShutdownPending
+
+    ## @internal
+    fn pump(inout self, now: int):
+        if self.state == State.Closed or self.state == State.CookieWait or self.state == State.CookieEchoed:
+            return
+        let cap = max_packet(self.cfg) - 12
+        var pkt: list[u8] = []
+        let ctl = self.ctl
+        self.ctl = []
+        for c in ctl:
+            if pkt.len() + c.len() > cap:
+                self.emit(self.peer_tag, pkt)
+                pkt = []
+            pkt.extend(c)
+        if self.fwd_dirty and self.peer_fwd:
+            let c = self.fwd_chunk()
+            if pkt.len() + c.len() > cap:
+                self.emit(self.peer_tag, pkt)
+                pkt = []
+            pkt.extend(c)
+            self.fwd_dirty = false
+        var forced = true
+        var i = self.inflight_head
+        while i < self.inflight.len():
+            if self.inflight[i].retransmit and not self.inflight[i].acked and not self.inflight[i].abandoned:
+                if self.flight >= self.cwnd and not forced:
+                    break
+                forced = false
+                let c = self.data_chunk(self.inflight[i])
+                if pkt.len() + c.len() > cap:
+                    self.emit(self.peer_tag, pkt)
+                    pkt = []
+                pkt.extend(c)
+                self.inflight[i].retransmit = false
+                self.inflight[i].in_flight = true
+                self.inflight[i].rtx += 1
+                self.inflight[i].sent_at = now
+                self.inflight[i].miss = 0
+                self.flight += self.inflight[i].data.len()
+                if self.t3_at < 0:
+                    self.t3_at = now + self.rto
+            i += 1
+        while self.can_send_data() and self.outq_head < self.outq.len():
+            let mi = self.outq_head
+            if self.outq[mi].off == 0 and self.outq[mi].lifetime >= 0 and now - self.outq[mi].enq_at > self.outq[mi].lifetime:
+                self.outq_bytes -= self.outq[mi].data.len()
+                self.outq_head += 1
+                continue
+            let total = self.outq[mi].data.len()
+            let off = self.outq[mi].off
+            let size = total - off if total - off < max_payload(self.cfg) else max_payload(self.cfg)
+            if self.flight >= self.cwnd:
+                break
+            if self.peer_rwnd < size and self.flight > 0:
+                break
+            if off == 0 and self.outq[mi].ordered:
+                let sid = self.outq[mi].sid
+                let ssn = self.out_ssn.get(sid).unwrap_or(0)
+                self.out_ssn[sid] = (ssn + 1) & 0xFFFF
+                self.outq[mi].ssn = ssn
+            var flags = 0
+            if off == 0:
+                flags = flags | 2
+            if off + size == total:
+                flags = flags | 1
+            if not self.outq[mi].ordered:
+                flags = flags | 4
+            let tsn = self.next_tsn
+            self.next_tsn = tsn_add(tsn, 1)
+            let life = self.outq[mi].lifetime
+            let s = Sent(tsn=tsn, sid=self.outq[mi].sid, ssn=self.outq[mi].ssn, ppid=self.outq[mi].ppid, flags=flags, data=self.outq[mi].data.slice(off, off + size), msg=self.outq[mi].id, sent_at=now, rtx=0, acked=false, abandoned=false, retransmit=false, in_flight=true, miss=0, expires=now + life if life >= 0 else -1, max_rtx=self.outq[mi].rexmit)
+            let c = self.data_chunk(s)
+            if pkt.len() + c.len() > cap:
+                self.emit(self.peer_tag, pkt)
+                pkt = []
+            pkt.extend(c)
+            self.inflight.push(s)
+            self.flight += size
+            self.peer_rwnd = self.peer_rwnd - size if self.peer_rwnd > size else 0
+            if self.t3_at < 0:
+                self.t3_at = now + self.rto
+            if off + size == total:
+                self.outq_bytes -= total
+                self.outq_head += 1
+            else:
+                self.outq[mi].off = off + size
+        if self.outq_head > 64 and self.outq_head * 2 > self.outq.len():
+            self.outq = self.outq.slice(self.outq_head, self.outq.len())
+            self.outq_head = 0
+        if not pkt.is_empty():
+            self.emit(self.peer_tag, pkt)
+
+    ## @internal
+    fn enqueue(inout self, sid: int, ppid: int, data: list[u8], ordered: bool, rexmit: int, lifetime: int, now: int, force: bool) -> Result[bool, str]:
+        if self.state != State.Established:
+            return Err("association chưa sẵn sàng hoặc đang đóng")
+        if not force:
+            let limit = self.cfg.peer_max_message if self.cfg.peer_max_message > 0 else self.cfg.send_buffer
+            if data.len() > limit:
+                return Err("tin nhắn vượt quá max-message-size của bên kia")
+            if self.buffered_amount() + data.len() > self.cfg.send_buffer:
+                return Err("hàng đợi gửi đầy")
+        self.msg_counter += 1
+        self.outq.push(OutMsg(sid=sid, ppid=ppid, data=data, ordered=ordered, rexmit=rexmit, lifetime=lifetime, enq_at=now, off=0, ssn=0, id=self.msg_counter))
+        self.outq_bytes += data.len()
+        self.pump(now)
+        return Ok(true)
+
+    ## Gửi tin nhắn (`text` là chữ UTF-8, ngược lại nhị phân) trên kênh `stream` đã mở. Tin rỗng gửi bằng PPID 56/57. Lỗi khi kênh chưa mở/đang đóng, tin quá lớn hoặc hàng đợi đầy.
+    fn send(inout self, stream: int, text: bool, data: list[u8], now: int) -> Result[bool, str]:
+        if not self.chans.contains(stream):
+            return Err("kênh chưa mở")
+        let ch = self.chans[stream]
+        if ch.out_closing:
+            return Err("kênh đang đóng")
+        var ppid = 51 if text else 53
+        var body = data
+        if data.is_empty():
+            ppid = 56 if text else 57
+            body = [0]
+        let rexmit = ch.param if ch.kind == 1 else -1
+        let life = ch.param if ch.kind == 2 else -1
+        return self.enqueue(stream, ppid, body, ch.ordered, rexmit, life, now, false)
+
+    ## Mở kênh mới (gửi DATA_CHANNEL_OPEN). `kind`: 0 tin cậy, 1 giới hạn số lần gửi lại (`param` lần), 2 giới hạn thời gian (`param` mili giây). Trả số hiệu stream.
+    fn open_channel(inout self, label: str, protocol: str, ordered: bool, kind: int, param: int, now: int) -> Result[int, str]:
+        if self.state != State.Established:
+            return Err("association chưa sẵn sàng")
+        if kind < 0 or kind > 2 or param < 0 or param > 4294967295 or label.len() > 1024 or protocol.len() > 1024:
+            return Err("tham số kênh sai")
+        if self.chans.len() >= 1024:
+            return Err("quá nhiều kênh")
+        var sid = self.next_stream
+        while self.chans.contains(sid):
+            sid += 2
+        if sid > 65534:
+            return Err("hết số hiệu stream")
+        self.next_stream = sid + 2
+        self.chans[sid] = Chan(label=label, protocol=protocol, ordered=ordered, we_opened=true, acked=false, in_reset=false, out_closing=false, out_done=false, kind=kind, param=param)
+        var b: list[u8] = [3, (kind | (0 if ordered else 128)).to_u8(), 0, 0]
+        bin.put_u32_be(b, param)
+        bin.put_u16_be(b, label.len())
+        bin.put_u16_be(b, protocol.len())
+        b.extend(bin.from_text(label))
+        b.extend(bin.from_text(protocol))
+        match self.enqueue(sid, 50, b, true, -1, -1, now, true):
+            Err(e) => return Err(e)
+            Ok(_) => return Ok(sid)
+
+    ## @internal
+    fn on_dcep(inout self, sid: int, data: list[u8]):
+        if data.is_empty():
+            return
+        if data[0] == 2:
+            if self.chans.contains(sid) and self.chans[sid].we_opened and not self.chans[sid].acked:
+                var c = self.chans[sid]
+                c.acked = true
+                self.chans[sid] = c
+                self.events.push(Event.OpenAcked(sid))
+            return
+        if data[0] != 3 or data.len() < 12:
+            return
+        let ctype = data[1].to_int()
+        let llen = be16(data, 8)
+        let plen = be16(data, 10)
+        if data.len() != 12 + llen + plen or (ctype & 127) > 2:
+            return
+        if not self.chans.contains(sid):
+            if self.chans.len() >= 1024:
+                return
+            let label = bin.to_text(data, 12, 12 + llen).unwrap_or("")
+            let proto = bin.to_text(data, 12 + llen, 12 + llen + plen).unwrap_or("")
+            self.chans[sid] = Chan(label=label, protocol=proto, ordered=(ctype & 128) == 0, we_opened=false, acked=true, in_reset=false, out_closing=false, out_done=false, kind=ctype & 127, param=be32(data, 4))
+            self.events.push(Event.Opened(sid, label, proto, (ctype & 128) == 0))
+            self.flush_early(sid)
+        self.ctl_dcep_ack(sid)
+
+    ## @internal
+    fn ctl_dcep_ack(inout self, sid: int):
+        self.msg_counter += 1
+        self.outq.push(OutMsg(sid=sid, ppid=50, data=[2], ordered=true, rexmit=-1, lifetime=-1, enq_at=0, off=0, ssn=0, id=self.msg_counter))
+        self.outq_bytes += 1
+
+    ## Đóng kênh: đặt lại luồng gửi (RFC 6525). `Closed` được báo khi cả hai chiều đã đóng.
+    fn close_channel(inout self, stream: int, now: int) -> Result[bool, str]:
+        if not self.chans.contains(stream):
+            return Err("kênh chưa mở")
+        var c = self.chans[stream]
+        if not c.out_closing:
+            c.out_closing = true
+            self.chans[stream] = c
+            self.rc_pending.push(stream)
+        self.progress(now)
+        return Ok(true)
+
+    ## @internal
+    fn has_queued(self, sid: int) -> bool:
+        for i in range(self.outq_head, self.outq.len()):
+            if self.outq[i].sid == sid:
+                return true
+        return false
+
+    ## @internal
+    fn reconfig_send(inout self, now: int):
+        var b: list[u8] = []
+        bin.put_u32_be(b, self.rc_flight_seq)
+        bin.put_u32_be(b, tsn_add(self.rc_peer_seq, -1))
+        bin.put_u32_be(b, tsn_add(self.next_tsn, -1))
+        for s in self.rc_flight:
+            bin.put_u16_be(b, s)
+        var p: list[u8] = []
+        put_param(p, 13, b)
+        self.ctl.push(chunk_bytes(130, 0, p))
+        self.rc_at = now + self.rto
+
+    ## @internal
+    fn reconfig_try(inout self, now: int):
+        if not self.peer_reconfig or not self.rc_flight.is_empty() or self.rc_pending.is_empty():
+            return
+        var ready: list[int] = []
+        var rest: list[int] = []
+        let all = self.rc_pending
+        for s in all:
+            if self.has_queued(s) or ready.len() >= 64:
+                rest.push(s)
+            else:
+                ready.push(s)
+        if ready.is_empty():
+            return
+        self.rc_pending = rest
+        self.rc_flight = ready
+        self.rc_flight_seq = self.rc_seq
+        self.rc_seq = tsn_add(self.rc_seq, 1)
+        self.rc_tries = 0
+        self.reconfig_send(now)
+
+    ## @internal
+    fn check_closed(inout self, sid: int):
+        if not self.chans.contains(sid):
+            return
+        let c = self.chans[sid]
+        if c.in_reset and c.out_done:
+            self.chans.remove(sid)
+            self.events.push(Event.Closed(sid))
+
+    ## @internal
+    fn reconfig_reply(inout self, seq: int, result: int):
+        var b: list[u8] = []
+        bin.put_u32_be(b, seq)
+        bin.put_u32_be(b, result)
+        var p: list[u8] = []
+        put_param(p, 16, b)
+        self.ctl.push(chunk_bytes(130, 0, p))
+
+    ## @internal
+    fn on_reconfig(inout self, body: list[u8], now: int):
+        for (t, v) in read_params(body, 0):
+            if t == 13 and v.len() >= 12 and v.len() % 2 == 0:
+                let seq = be32(v, 0)
+                if seq == self.rc_peer_seq:
+                    if tsn_diff(self.cum_tsn, be32(v, 8)) < 0:
+                        self.reconfig_reply(seq, 6)
+                        continue
+                    var at = 12
+                    while at + 2 <= v.len() and at < 12 + 2 * 128:
+                        let sid = be16(v, at)
+                        at += 2
+                        self.in_ssn[sid] = 0
+                        self.drop_ready(sid)
+                        if self.chans.contains(sid):
+                            var c = self.chans[sid]
+                            c.in_reset = true
+                            self.chans[sid] = c
+                            if not c.out_closing:
+                                c.out_closing = true
+                                self.chans[sid] = c
+                                self.rc_pending.push(sid)
+                            self.check_closed(sid)
+                    self.rc_peer_seq = tsn_add(seq, 1)
+                    self.rc_resp_seq = seq
+                    self.rc_resp_result = 1
+                    self.reconfig_reply(seq, 1)
+                elif seq == tsn_add(self.rc_peer_seq, -1) and self.rc_resp_seq == seq:
+                    self.reconfig_reply(seq, self.rc_resp_result)
+                else:
+                    self.reconfig_reply(seq, 5)
+            elif t == 14 and v.len() >= 4:
+                let seq = be32(v, 0)
+                if seq == self.rc_peer_seq:
+                    var at = 4
+                    while at + 2 <= v.len():
+                        let sid = be16(v, at)
+                        at += 2
+                        if self.chans.contains(sid):
+                            var c = self.chans[sid]
+                            if not c.out_closing:
+                                c.out_closing = true
+                                self.chans[sid] = c
+                                self.rc_pending.push(sid)
+                    self.rc_peer_seq = tsn_add(seq, 1)
+                    self.rc_resp_seq = seq
+                    self.rc_resp_result = 1
+                    self.reconfig_reply(seq, 1)
+                elif seq == tsn_add(self.rc_peer_seq, -1) and self.rc_resp_seq == seq:
+                    self.reconfig_reply(seq, self.rc_resp_result)
+            elif t == 16 and v.len() >= 8:
+                if not self.rc_flight.is_empty() and be32(v, 0) == self.rc_flight_seq:
+                    let result = be32(v, 4)
+                    if result == 6:
+                        self.rc_at = now + self.rto
+                    else:
+                        let done = self.rc_flight
+                        self.rc_flight = []
+                        self.rc_at = -1
+                        for sid in done:
+                            self.out_ssn[sid] = 0
+                            if self.chans.contains(sid):
+                                var c = self.chans[sid]
+                                c.out_done = true
+                                self.chans[sid] = c
+                                self.check_closed(sid)
+            elif (t == 15 or t == 17 or t == 18) and v.len() >= 4:
+                let seq = be32(v, 0)
+                if seq == self.rc_peer_seq:
+                    self.rc_peer_seq = tsn_add(seq, 1)
+                    self.rc_resp_seq = seq
+                    self.rc_resp_result = 2
+                    self.reconfig_reply(seq, 2)
+        self.progress(now)
+
+    ## @internal
+    fn drop_ready(inout self, sid: int):
+        var stale: list[int] = []
+        for k in self.ready.keys():
+            if k / 65536 == sid:
+                stale.push(k)
+        for k in stale:
+            match self.ready.remove(k):
+                Some(m) =>
+                    self.rx_bytes -= m.data.len()
+                    self.rx_count -= 1
+                None => pass
+
+    ## @internal
+    fn outstanding(self) -> bool:
+        if self.outq_head < self.outq.len() and self.state != State.ShutdownReceived:
+            return true
+        for i in range(self.inflight_head, self.inflight.len()):
+            if not self.inflight[i].acked and not self.inflight[i].abandoned:
+                return true
+        return false
+
+    ## Đóng association êm (SHUTDOWN): gửi hết dữ liệu đang đợi rồi bắt tay đóng; báo `Ended` khi xong.
+    fn shutdown(inout self, now: int):
+        if self.state == State.Established:
+            self.state = State.ShutdownPending
+        self.progress(now)
+
+    ## @internal
+    fn progress(inout self, now: int):
+        if self.sack_now and self.peer_tag != 0 and self.state != State.Closed:
+            self.send_sack(now)
+        self.reconfig_try(now)
+        self.pump(now)
+        if self.state == State.ShutdownPending and not self.outstanding():
+            var b: list[u8] = []
+            bin.put_u32_be(b, self.cum_tsn)
+            self.ctl.push(chunk_bytes(7, 0, b))
+            self.state = State.ShutdownSent
+            self.shut_tries = 0
+            self.shut_at = now + self.rto
+            self.pump(now)
+        elif self.state == State.ShutdownReceived and not self.outstanding():
+            self.ctl.push(chunk_bytes(8, 0, []))
+            self.state = State.ShutdownAckSent
+            self.shut_tries = 0
+            self.shut_at = now + self.rto
+            self.pump(now)
+
+    ## @internal
+    fn heartbeat(inout self, now: int):
+        if self.hb_sent >= 0:
+            self.errors += 1
+            if self.errors > max_retrans():
+                self.abort("bên kia không trả lời HEARTBEAT")
+                return
+            self.rto = self.rto * 2 if self.rto * 2 < self.cfg.rto_max else self.cfg.rto_max
+        var info: list[u8] = []
+        for _ in range(8):
+            info.push(self.rng.next_int(0, 255).to_u8())
+        self.hb_info = info
+        self.hb_sent = now
+        var p: list[u8] = []
+        put_param(p, 1, info)
+        self.ctl.push(chunk_bytes(4, 0, p))
+        self.hb_at = now + self.rto
+
+    ## @internal
+    fn on_chunk(inout self, kind: int, flags: int, body: list[u8], now: int) -> bool:
+        let live = self.state != State.Closed
+        if kind == 1:
+            self.on_init(body, now)
+        elif kind == 2:
+            self.on_init_ack(body, now)
+        elif kind == 10:
+            self.on_cookie_echo(body, now)
+        elif kind == 11:
+            if self.state == State.CookieEchoed:
+                self.establish(now)
+        elif kind == 6 and live:
+            self.end("bên kia ngắt (ABORT)")
+        elif not live or self.state == State.CookieWait or self.state == State.CookieEchoed:
+            return true
+        elif kind == 0:
+            if self.state == State.Established or self.state == State.ShutdownPending or self.state == State.ShutdownSent:
+                self.on_data(flags, body)
+        elif kind == 3:
+            self.on_sack(body, now)
+        elif kind == 4:
+            if body.len() <= 1000:
+                self.ctl.push(chunk_bytes(5, 0, body))
+        elif kind == 5:
+            if self.hb_sent >= 0:
+                for (t, v) in read_params(body, 0):
+                    if t == 1 and v == self.hb_info:
+                        self.rtt_sample(now - self.hb_sent)
+                        self.hb_sent = -1
+                        self.errors = 0
+                        self.hb_at = now + 30000
+        elif kind == 6:
+            self.end("bên kia ngắt (ABORT)")
+        elif kind == 7:
+            if self.state == State.Established or self.state == State.ShutdownPending:
+                self.state = State.ShutdownReceived
+            elif self.state == State.ShutdownSent:
+                self.state = State.ShutdownReceived
+            elif self.state == State.ShutdownAckSent:
+                self.ctl.push(chunk_bytes(8, 0, []))
+        elif kind == 8:
+            if self.state == State.ShutdownSent or self.state == State.ShutdownAckSent:
+                self.emit(self.peer_tag, chunk_bytes(14, 0, []))
+                self.end("đóng bình thường")
+        elif kind == 14:
+            if self.state == State.ShutdownAckSent:
+                self.end("đóng bình thường")
+        elif kind == 130:
+            self.on_reconfig(body, now)
+        elif kind == 192:
+            self.on_forward_tsn(body)
+        elif kind == 9 or kind == 15:
+            pass
+        elif (kind & 0x80) == 0:
+            return false
+        return true
+
+    ## Đưa một gói SCTP nhận từ DTLS vào. Gói sai (cổng, checksum, verification tag) bị bỏ im lặng.
+    fn receive(inout self, data: list[u8], now: int):
+        if data.len() < 16 or data.len() > 65536 or be16(data, 2) != self.cfg.local_port:
+            return
+        let sum = data[8].to_int() | (data[9].to_int() << 8) | (data[10].to_int() << 16) | (data[11].to_int() << 24)
+        if sum != packet_crc(self.crc, data):
+            return
+        let vtag = be32(data, 4)
+        let first = data[12].to_int()
+        if first == 1:
+            if vtag != 0:
+                return
+        elif first == 6 or first == 14:
+            if (data[13].to_int() & 1) != 0:
+                if self.peer_tag == 0 or vtag != self.peer_tag:
+                    return
+            elif vtag != self.my_tag:
+                return
+        elif vtag != self.my_tag:
+            return
+        if self.state == State.Closed and first == 8 and self.peer_tag != 0:
+            self.emit(vtag, chunk_bytes(14, 1, []))
+            return
+        if self.state == State.Closed and first != 1 and first != 10:
+            return
+        self.got_data = false
+        var at = 12
+        var n = 0
+        while at + 4 <= data.len() and n < 256:
+            let kind = data[at].to_int()
+            let flags = data[at + 1].to_int()
+            let l = be16(data, at + 2)
+            if l < 4 or at + l > data.len():
+                break
+            let body = data.slice(at + 4, at + l)
+            at += (l + 3) / 4 * 4
+            n += 1
+            if not self.on_chunk(kind, flags, body, now):
+                break
+            if self.state == State.Closed and kind != 1 and kind != 10:
+                break
+        if self.got_data:
+            self.unacked_packets += 1
+            if self.sack_now or self.unacked_packets >= 2:
+                self.send_sack(now)
+            elif self.sack_at < 0:
+                self.sack_at = now + 200
+        elif self.sack_now:
+            self.send_sack(now)
+        self.progress(now)
+
+    ## Làm mọi việc đến hạn tại `now`: truyền lại INIT/COOKIE-ECHO/dữ liệu (T3), SACK trễ, HEARTBEAT, RE-CONFIG, SHUTDOWN.
+    fn poll(inout self, now: int):
+        if self.state == State.Closed:
+            return
+        if self.t1_at >= 0 and now >= self.t1_at:
+            self.t1_tries += 1
+            if self.t1_tries > 8:
+                self.end("bắt tay SCTP không thành")
+                return
+            self.t1_rto = self.t1_rto * 2 if self.t1_rto * 2 < self.cfg.rto_max else self.cfg.rto_max
+            self.t1_at = now + self.t1_rto
+            if self.state == State.CookieWait:
+                self.send_init()
+            elif now - self.cookie_at > 40000:
+                self.restarts += 1
+                if self.restarts > 3:
+                    self.end("bắt tay SCTP không thành")
+                    return
+                self.state = State.CookieWait
+                self.t1_tries = 0
+                self.t1_rto = self.cfg.rto_initial
+                self.t1_at = now + self.t1_rto
+                self.send_init()
+            else:
+                self.emit(self.peer_tag, chunk_bytes(10, 0, self.cookie))
+        if self.sack_at >= 0 and now >= self.sack_at:
+            self.send_sack(now)
+        if self.t3_at >= 0 and now >= self.t3_at:
+            self.on_t3(now)
+            if self.state == State.Closed:
+                return
+        if self.hb_at >= 0 and now >= self.hb_at:
+            self.heartbeat(now)
+            if self.state == State.Closed:
+                return
+        if self.rc_at >= 0 and now >= self.rc_at:
+            self.rc_tries += 1
+            if self.rc_tries > max_retrans():
+                self.abort("RE-CONFIG không được trả lời")
+                return
+            self.reconfig_send(now)
+        if self.shut_at >= 0 and now >= self.shut_at:
+            self.shut_tries += 1
+            if self.shut_tries > max_retrans():
+                self.abort("đóng association không được trả lời")
+                return
+            let back = self.rto * (1 << (self.shut_tries if self.shut_tries < 6 else 6))
+            self.shut_at = now + (back if back < self.cfg.rto_max else self.cfg.rto_max)
+            if self.state == State.ShutdownSent:
+                var b: list[u8] = []
+                bin.put_u32_be(b, self.cum_tsn)
+                self.ctl.push(chunk_bytes(7, 0, b))
+            elif self.state == State.ShutdownAckSent:
+                self.ctl.push(chunk_bytes(8, 0, []))
+        self.progress(now)
+
+    ## Thời điểm tuyệt đối (mili giây) cần gọi `poll` tiếp theo, hoặc -1 khi không có việc hẹn giờ.
+    fn next_timer(self) -> int:
+        if self.state == State.Closed:
+            return -1
+        if self.sack_now and self.peer_tag != 0:
+            return 0
+        var t = -1
+        for x in [self.t1_at, self.sack_at, self.t3_at, self.hb_at, self.rc_at, self.shut_at]:
+            if x >= 0 and (t < 0 or x < t):
+                t = x
+        return t

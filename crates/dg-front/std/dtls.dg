@@ -1,0 +1,156 @@
+## DTLS 1.2 cho WebRTC, thuần gói tin: module không mở socket. Đưa gói nhận được vào `receive`, gửi đi mọi gói `outgoing()` trả về, gọi `tick` khi tới
+## `timer()`. Chứng chỉ tự ký, danh tính của bên kia được kiểm bằng fingerprint SHA-256 trong SDP. Mã hóa do mbedTLS lo; `dg` tải và biên dịch nó ở lần build đầu.
+## Không có trên JavaScript và WebAssembly.
+
+@extern("dg_dtls_new")
+fn new_raw(print: inout list[u8]) -> int
+
+@extern("dg_dtls_start")
+fn start_raw(id: int, client: int, peer: inout list[u8]) -> int
+
+@extern("dg_dtls_step")
+fn step_raw(id: int, bytes: inout list[u8], now: int) -> int
+
+@extern("dg_dtls_read")
+fn read_raw(id: int, bytes: inout list[u8], now: int, out: inout list[u8]) -> int
+
+@extern("dg_dtls_write")
+fn write_raw(id: int, bytes: inout list[u8], now: int) -> int
+
+@extern("dg_dtls_take")
+fn take_raw(id: int, out: inout list[u8]) -> int
+
+@extern("dg_dtls_timer")
+fn timer_raw(id: int) -> int
+
+@extern("dg_dtls_error")
+fn error_raw(id: int, out: inout str)
+
+@extern("dg_dtls_bye")
+fn bye_raw(id: int)
+
+@extern("dg_dtls_close")
+fn close_raw(id: int)
+
+## Một đầu của kết nối DTLS, tạo bằng `create()`. Bản sao cùng chỉ một kết nối.
+struct Session:
+    ## @internal
+    id: int
+    ## Fingerprint của mình để ghi vào SDP: 32 byte SHA-256 dạng `AA:BB:...`.
+    fingerprint: str
+    ## Đã bắt tay xong và bên kia đúng fingerprint.
+    connected: bool
+
+## @internal
+fn upper_hex(bytes: list[u8]) -> str:
+    let digits = "0123456789ABCDEF"
+    var parts: list[str] = []
+    for b in bytes:
+        let v = b.to_int()
+        parts.push(digits.slice(v / 16, v / 16 + 1) + digits.slice(v % 16, v % 16 + 1))
+    return parts.join(":")
+
+## @internal
+fn from_hex(text: str) -> Option[list[u8]]:
+    var out: list[u8] = []
+    for pair in text.split(":"):
+        if pair.len() != 2:
+            return None
+        var v = 0
+        for c in pair.to_lower().chars():
+            let n = c.to_int()
+            if c >= '0' and c <= '9':
+                v = v * 16 + n - 48
+            elif c >= 'a' and c <= 'f':
+                v = v * 16 + n - 87
+            else:
+                return None
+        out.push(v.to_u8())
+    return Some(out) if out.len() == 32 else None
+
+## @internal
+fn problem(id: int) -> str:
+    var out = ""
+    error_raw(id, out)
+    return out
+
+## Tạo khóa P-256 và chứng chỉ tự ký mới. Gọi `close()` khi dùng xong.
+fn create() -> Result[Session, str]:
+    var print: list[u8] = []
+    let id = new_raw(print)
+    if id < 0:
+        return Err("không khởi tạo được DTLS")
+    return Ok(Session(id=id, fingerprint=upper_hex(print), connected=false))
+
+impl Session:
+    ## Bắt đầu với fingerprint SHA-256 của bên kia (`a=fingerprint:sha-256 ...`). `client` là bên gửi trước (`a=setup:active`): gọi `tick` ngay sau đó để có gói đầu tiên.
+    fn start(self, client: bool, peer_fingerprint: str) -> Result[bool, str]:
+        match from_hex(peer_fingerprint):
+            None => return Err("fingerprint không phải SHA-256 dạng AA:BB:...")
+            Some(bytes) =>
+                var peer = bytes
+                if start_raw(self.id, 1 if client else 0, peer) != 0:
+                    return Err(problem(self.id))
+                return Ok(true)
+
+    ## Xử lý một gói nhận được, trả các tin đã giải mã theo thứ tự. `now` là đồng hồ mili giây chỉ tăng. `Err` là kết nối hỏng hoặc bên kia đã đóng.
+    fn receive(inout self, datagram: list[u8], now: int) -> Result[list[list[u8]], str]:
+        var messages: list[list[u8]] = []
+        var next = datagram
+        if not self.connected:
+            let state = step_raw(self.id, next, now)
+            if state == 10:
+                return Ok(messages)
+            if state != 0:
+                return Err(problem(self.id))
+            self.connected = true
+            next = []
+        while true:
+            var got: list[u8] = []
+            let state = read_raw(self.id, next, now, got)
+            next = []
+            if state == 10:
+                return Ok(messages)
+            if state == 1:
+                return Err("bên kia đã đóng kết nối") if messages.len() == 0 else Ok(messages)
+            if state != 0:
+                return Err(problem(self.id))
+            messages.push(got)
+        return Ok(messages)
+
+    ## Gọi khi tới `timer()`: gửi lại phần bắt tay bị mất.
+    fn tick(inout self, now: int) -> Result[list[list[u8]], str]:
+        return self.receive([], now)
+
+    ## Mã hóa một tin (tối đa khoảng 1100 byte để vừa một gói mạng). `false` khi hàng đợi gửi đang đầy: gửi bớt `outgoing()` rồi thử lại.
+    fn send(self, data: list[u8], now: int) -> Result[bool, str]:
+        var bytes = data
+        let state = write_raw(self.id, bytes, now)
+        if state == 0 or state == 10:
+            return Ok(state == 0)
+        if state == 4:
+            return Err("tin rỗng hoặc quá dài cho một gói DTLS")
+        return Err("kết nối đã đóng" if state == 1 else problem(self.id))
+
+    ## Các gói phải gửi đi, đúng thứ tự.
+    fn outgoing(self) -> list[list[u8]]:
+        var all: list[list[u8]] = []
+        while true:
+            var one: list[u8] = []
+            if take_raw(self.id, one) != 0:
+                return all
+            all.push(one)
+        return all
+
+    ## Lúc phải gọi `tick` (cùng đồng hồ với `now`); `None` nếu không cần.
+    fn timer(self) -> Option[int]:
+        let at = timer_raw(self.id)
+        return Some(at) if at != 0 else None
+
+    ## Báo cho bên kia là mình đóng; lấy gói đó bằng `outgoing()` trước khi `close()`.
+    fn goodbye(self):
+        bye_raw(self.id)
+
+    ## Trả lại bộ nhớ; mọi lời gọi sau đó báo lỗi.
+    fn close(self):
+        close_raw(self.id)
