@@ -5,6 +5,20 @@
 ## [Chưa phát hành]
 
 ### Thêm
+- `fetch.stream(r)`: nhận response dần khi server còn đang gửi, đọc theo khối, theo dòng hoặc theo sự kiện SSE; `close()` ở task khác hủy giữa chừng.
+- `process.start(..)`: chương trình con chạy song song, ghi stdin và đọc stdout/stderr dần, đợi có hạn, giết cả cây tiến trình.
+- `os.interrupt()` đợi từng lần bấm Ctrl+C, `os.pid()`, `os.temp_dir()`, `fs.real_path(path)`.
+- Terminal: `std.term` (đọc từng phím cùng lúc với việc `async` khác, kích thước cửa sổ, trả terminal về như cũ kể cả khi panic hay tràn ngăn xếp), `std.keys` (giải mã phím),
+  `std.editor` (soạn dòng có lịch sử, gợi ý, hoàn tác), `std.width` (độ rộng ký tự).
+- `crypto.aes_gcm_seal`, `crypto.aes_gcm_open` (AES-128/256-GCM, thời gian không phụ thuộc dữ liệu) và `std.base64`.
+- `std.sqlite`: SQLite 3.54.1 có FTS5, không cần `unsafe` hay `[c-deps]`. `dg add sqlite` cũng bật FTS5.
+- `std.dtls`: DTLS 1.2 (mbedTLS) cho WebRTC, thuần gói tin, chứng chỉ tự ký, kiểm fingerprint.
+- `std.webrtc`: kênh dữ liệu WebRTC nói chuyện thẳng với trình duyệt hay điện thoại (`answer`, `offer`), kèm `std.ice`, `std.sctp`, `std.sdp`. Không có âm thanh, hình ảnh và TURN.
+- `std.ignore` (duyệt cây thư mục theo `.gitignore`), `std.globs` (khớp glob, nhiều mẫu một lượt), `std.grep` (tìm nội dung file song song).
+- `fs.entries(path)`: các mục trong thư mục kèm loại, kích thước, giờ sửa trong một lần hỏi hệ điều hành.
+- `net.local_ips()` và `net.resolve("tên:cổng", ms)`.
+- `std.regex` hiểu lớp POSIX trong ngoặc vuông: `[[:alpha:]]`, `[^[:space:]]`.
+- `std.yaml` (YAML 1.2), `std.qr` (mã QR ra SVG hoặc terminal), `std.diff` (diff theo dòng, `unified`, tỉ lệ giống nhau).
 - Hàm trả về được `ref struct` có field `ref` (`fn view(xs: list[str]) -> View`), kể cả trong tuple, qua method và trait. View mượn từ tham số mượn duy nhất của hàm; nguồn bị đóng băng tới khi view không còn dùng.
 - Biến `var` giữ view gán lại được bằng view cùng nguồn (`c = skip(c, 1)`), và field `ref` tạo được từ field `ref` của view khác (`Cursor(text=c.text, ..)`).
 - Trang npm của ba gói `@dungeon2k/dng*` có liên kết tới kho mã nguồn và nơi báo lỗi.
@@ -13,6 +27,16 @@
 - `dg verify [--json]`: chứng minh hợp đồng, chỉ số trong biên, không tràn số, không chia cho 0 cho mọi đầu vào bằng bộ giải Bitwuzla (tự tải lần đầu, khoảng 6 MB). Điều kiện sai thì in phản ví dụ và chạy thử nó để xác nhận là lỗi thật. Hàm còn dựa vào hàm được gọi chưa chứng minh được báo riêng là "còn giả định" (`conditional`) và lệnh exit 1.
 
 ### Sửa
+- Trên Linux, `dg run` và `dg build` khi chương trình cũ còn đang chạy không còn báo "Text file busy" rồi phải link lại bằng zig: file mới thay chỗ file cũ, chương trình đang chạy không bị ảnh hưởng.
+- **An toàn bộ nhớ (Linux, macOS):** tên file, tham số dòng lệnh, biến môi trường không phải UTF-8 từng vào thẳng `str`, nên duyệt ký tự của chuỗi kết thúc bằng một ký tự dở có thể đọc quá biên một byte. Nay byte hỏng thành `\u{FFFD}`, như dữ liệu đọc từ tiến trình con và socket. Bản 0.1.1 có lỗi này.
+- Trên macOS, đóng cửa sổ terminal (`SIGHUP`) hay Ctrl+C có thể làm chương trình có tiến trình con hoặc dùng `std.term` chết vì gọi địa chỉ 0 thay vì dọn dẹp rồi thoát.
+- Trên Linux và macOS, `SIGTERM` gửi tới chương trình đang nghe Ctrl+C (`os.interrupt()`, hoặc lần hai sau `os.stop_signal()`) kết thúc luôn các tiến trình con đang chạy; ống nối với tiến trình con trên Linux không còn lọt sang tiến trình con khác tạo cùng lúc.
+- **`async` không còn bị bỏ đói:** khi thread nền hay chương trình con báo về liên tục, hoặc một task lặp `task.sleep_ms(0)`, các `sleep_ms`, thời hạn và socket khác từng đứng yên cho tới khi hết dồn dập. Bản 0.1.1 có lỗi này.
+- **Mỗi lệnh `dg` trên Windows chậm khoảng 6 giây** từ ngày thứ hai sau khi cài: việc dọn cache mỗi ngày một lần lại chạy ở mọi lệnh. Bản 0.1.1 có lỗi này.
+- `std.regex`: `[[:alpha:]]` và `[a&&b]` trước đây bị hiểu sai mà không báo; nay cái đầu được hỗ trợ, cái sau là lỗi biên dịch mẫu.
+- Chạy bằng JavaScript, chương trình `async` thoát ngay khi `main` xong, như bản native; trước đây một task nền lặp mãi hay đang `sleep_ms` lâu giữ nó chạy tiếp. `os.exit(0)` gọi từ task nền không còn thoát với mã 101.
+- Chạy bằng JavaScript, `io.read_line()` không còn đợi hết stdin mới trả dòng đầu tiên.
+- `scripts/install.ps1` không còn lỗi khi Windows chưa kịp nhả file chương trình vừa chạy xong.
 - `dg verify` chọn số bộ giải chạy cùng lúc theo RAM còn trống và để hệ điều hành ép trần 2 GB mỗi bộ giải; trước đây máy nhiều CPU có thể hết RAM. Bộ giải hết bộ nhớ được báo riêng, không lẫn với hết giờ.
 - **An toàn bộ nhớ:** code an toàn có thể đọc bộ nhớ đã giải phóng qua `ref struct` có field `ref`: gán view cho biến sống lâu hơn nguồn, trả view nằm trong `ref struct` khác, trả view từ lambda hay `async fn`, sửa view lồng qua `inout`, hoặc sửa nguồn trong chính lời tạo view. Nay là lỗi biên dịch. Bản 0.1.1 có lỗi này.
 

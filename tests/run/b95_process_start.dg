@@ -1,0 +1,120 @@
+import std.fs
+import std.io
+import std.os
+import std.path
+import std.process
+import std.task
+import std.time
+
+fn begin(role: str, l: process.Launch) -> process.Child:
+    match process.start(os.exe_path(), [role], l):
+        Ok(c) => return c
+        Err(e) => panic(f"{e}")
+
+async fn play(role: str):
+    match role:
+        "echo" =>
+            while true:
+                match io.read_line():
+                    None =>
+                        io.eprint("hết đầu vào")
+                        os.exit(3)
+                    Some(l) =>
+                        print(l + "!")
+                        io.flush()
+        "sleep" => time.sleep_ms(60000)
+        "tree" =>
+            let c = begin("sleep", process.launch())
+            print(c.pid())
+            io.flush()
+            let code = await c.wait()
+        "big" =>
+            for i in range(200000):
+                print("0123456789")
+            os.exit(7)
+        "both" =>
+            print("ra")
+            io.flush()
+            io.eprint("lỗi")
+        _ => panic(role)
+
+async fn talk(c: process.Child, name: str, n: int):
+    for i in range(n):
+        assert(await c.write(f"{name} {i}\n"))
+        match await c.out.read_line():
+            Some(line) => assert(line == f"{name} {i}!", line)
+            None => panic("hết sớm")
+
+async fn bytes_of(r: process.Reader) -> int:
+    var total = 0
+    while true:
+        let part = await r.read(65536)
+        if part.len() == 0:
+            return total
+        total += part.len()
+    return total
+
+async fn main():
+    if os.args().len() > 0:
+        await play(os.args()[0])
+        return
+
+    let c = begin("echo", process.launch())
+    let same = c
+    await talk(same, "dòng", 300)
+    print(await c.wait_timeout(20))
+    match await c.out.read_line_timeout(20):
+        Ok(_) => print("sai")
+        Err(e) => print(e)
+    c.end_input()
+    print(await c.out.read_line(), await c.err.read_line(), await c.wait())
+    print(await c.write("x"), c.pid() > 0)
+    c.close()
+    print(await c.wait(), c.pid(), await c.out.read_line(), await c.write("x"))
+
+    var many: list[process.Child] = []
+    for i in range(12):
+        many.push(begin("echo", process.launch()))
+    await task.group(fn(g):
+        for i in range(12):
+            g.spawn(talk(many[i], f"con {i}", 40))
+    )
+    for one in many:
+        one.close()
+    print(many.len(), "con cùng lúc")
+
+    let big = begin("big", process.launch())
+    print(await bytes_of(big.out) >= 2200000, await big.wait())
+    big.close()
+
+    let began = time.now_ms()
+    let slow = begin("sleep", process.launch())
+    slow.kill()
+    print(await slow.wait() != 0, await slow.out.read_line())
+    slow.close()
+
+    let tree = begin("tree", process.launch())
+    print((await tree.out.read_line()).is_some())
+    tree.kill()
+    print(await bytes_of(tree.out), await tree.wait() != 0)
+    tree.close()
+    print(time.now_ms() - began < 30000)
+
+    let log = f"process_log_{time.unix_ms()}.txt"
+    var l = process.launch()
+    l.stdout = process.Wiring.ToFile(log)
+    l.stderr = process.Wiring.ToFile(log)
+    for _ in range(2):
+        let quiet = begin("both", l)
+        print(await quiet.wait(), await quiet.out.read_line())
+        quiet.close()
+    match fs.read_text(log):
+        Ok(text) => print(text.lines())
+        Err(e) => print(e)
+    print(fs.remove(log).is_ok())
+    l.stdout = process.Wiring.ToFile("khong-co/thu-muc/nay.txt")
+    match process.start(os.exe_path(), ["both"], l):
+        Ok(_) => print("sai")
+        Err(process.Error.Other(m)) => print(m.ends_with("không mở được file đầu ra"))
+        Err(_) => print("sai loại")
+    print(process.start("khong-co-lenh-nay", [], process.launch()).is_err())

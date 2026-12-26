@@ -1,0 +1,262 @@
+import std.bin as bin
+import std.keys
+import std.editor
+import std.width
+
+struct Screen:
+    cols: int
+    lines: int
+    cells: list[list[str]]
+    x: int
+    y: int
+    pend: bool
+
+fn screen(cols: int, lines: int) -> Screen:
+    var cells: list[list[str]] = []
+    for r in range(0, lines):
+        var row: list[str] = []
+        for c in range(0, cols):
+            row.push(" ")
+        cells.push(row)
+    return Screen(cols=cols, lines=lines, cells=cells, x=0, y=0, pend=false)
+
+impl Screen:
+    fn blank_row(inout self, r: int):
+        for c in range(0, self.cols):
+            self.cells[r][c] = " "
+
+    fn lf(inout self):
+        self.pend = false
+        if self.y == self.lines - 1:
+            for r in range(1, self.lines):
+                for c in range(0, self.cols):
+                    self.cells[r - 1][c] = self.cells[r][c]
+            self.blank_row(self.lines - 1)
+        else:
+            self.y += 1
+
+    fn put(inout self, ch: char):
+        let w = width.of(ch)
+        if w == 0:
+            var xi = self.x - 1
+            if self.pend:
+                xi = self.cols - 1
+            while xi > 0 and self.cells[self.y][xi] == "":
+                xi -= 1
+            if xi >= 0:
+                self.cells[self.y][xi] = self.cells[self.y][xi] + f"{ch}"
+            return
+        if self.pend or self.x + w > self.cols:
+            self.x = 0
+            self.lf()
+        self.cells[self.y][self.x] = f"{ch}"
+        if w == 2:
+            self.cells[self.y][self.x + 1] = ""
+        self.x += w
+        if self.x >= self.cols:
+            self.x = self.cols - 1
+            self.pend = true
+
+    fn erase_from(inout self, x: int):
+        for c in range(x, self.cols):
+            self.cells[self.y][c] = " "
+
+    fn csi(inout self, params: str, f: char):
+        var n = 1
+        let p = params.parse_int()
+        match p:
+            Some(v) => n = v if v > 0 else 1
+            None => pass
+        if f == 'A':
+            self.y = self.y - n if self.y - n > 0 else 0
+            self.pend = false
+        elif f == 'B':
+            self.y = self.y + n if self.y + n < self.lines - 1 else self.lines - 1
+            self.pend = false
+        elif f == 'C':
+            self.x = self.x + n if self.x + n < self.cols - 1 else self.cols - 1
+            self.pend = false
+        elif f == 'K':
+            if params == "2":
+                self.erase_from(0)
+            else:
+                self.erase_from(self.cols if self.pend else self.x)
+        elif f == 'J':
+            self.erase_from(self.cols if self.pend else self.x)
+            for r in range(self.y + 1, self.lines):
+                self.blank_row(r)
+        elif f == 'H':
+            self.x = 0
+            self.y = 0
+            self.pend = false
+
+    fn feed(inout self, s: str):
+        let cs = s.chars()
+        var i = 0
+        while i < cs.len():
+            let c = cs[i]
+            if c.to_int() == 27:
+                var j = i + 2
+                var params = ""
+                while j < cs.len() and not (cs[j].to_int() >= 0x40 and cs[j].to_int() <= 0x7e):
+                    params += f"{cs[j]}"
+                    j += 1
+                if j < cs.len():
+                    self.csi(params, cs[j])
+                i = j + 1
+                continue
+            if c == '\r':
+                self.x = 0
+                self.pend = false
+            elif c == '\n':
+                self.lf()
+            else:
+                self.put(c)
+            i += 1
+
+    fn dump(self):
+        var last = self.y
+        var rows: list[str] = []
+        for r in range(0, self.lines):
+            var s = ""
+            for c in range(0, self.cols):
+                s += self.cells[r][c]
+            var cs = s.chars()
+            var n = cs.len()
+            while n > 0 and cs[n - 1] == ' ':
+                n -= 1
+            rows.push(editor.join(cs.slice(0, n)))
+            if n > 0 and r > last:
+                last = r
+        for r in range(0, last + 1):
+            print(f"  |{rows[r]}|")
+        print(f"  cursor {self.y} {self.x}")
+
+fn unhex(s: str) -> list[u8]:
+    let cs = s.chars()
+    var out: list[u8] = []
+    var i = 0
+    while i + 1 < cs.len():
+        out.push((hexval(cs[i]) * 16 + hexval(cs[i + 1])).to_u8())
+        i += 2
+    return out
+
+fn hexval(c: char) -> int:
+    let n = c.to_int()
+    if n >= 48 and n <= 57:
+        return n - 48
+    return n - 87
+
+fn fromhex(s: str) -> str:
+    let b = unhex(s)
+    match bin.to_text(b, 0, b.len()):
+        Some(t) => return t
+        None => return ""
+
+fn esc(s: str) -> str:
+    var out = ""
+    for c in s.chars():
+        if c == '\n':
+            out += "\\n"
+        else:
+            out += f"{c}"
+    return out
+
+fn words() -> list[str]:
+    return ["hello world", "help", "helium", "héllo", "你好吗", "/accept-all", "/ask", "/clear", "/config", "/exit"]
+
+fn hint_of(s: str) -> str:
+    for w in words():
+        if w.starts_with(s) and w.len() > s.len():
+            return w.slice(s.len(), w.len())
+    return ""
+
+fn comp_of(s: str, pos: int) -> list[str]:
+    let cs = s.chars()
+    var start = pos
+    while start > 0 and cs[start - 1] != ' ' and cs[start - 1] != '\n':
+        start -= 1
+    let word = editor.join(cs.slice(start, pos))
+    var out: list[str] = []
+    for w in words():
+        if w.starts_with(word):
+            out.push(w)
+    return out
+
+fn run(name: str, script: list[str]):
+    print(f"== {name}")
+    var d = keys.decoder()
+    var ed = editor.editor("> ")
+    var sc = screen(20, 30)
+    for line in script:
+        let parts = line.split(" ")
+        let cmd = parts[0]
+        if cmd == "K":
+            var res = ""
+            for e in d.feed(unhex(parts[1])):
+                match ed.handle(e):
+                    Continue => res += "C"
+                    Submitted(t) => res += "S"
+                    Interrupted => res += "I"
+                    Eof => res += "D"
+            print(f"K {parts[1]} -> {res} cur={ed.cur} \"{esc(ed.text())}\"")
+        elif cmd == "R":
+            let cols = parts[1].parse_int().unwrap_or(20)
+            if cols != sc.cols:
+                var ns = screen(cols, 30)
+                for r in range(0, 30):
+                    for c in range(0, cols if cols < sc.cols else sc.cols):
+                        ns.cells[r][c] = sc.cells[r][c]
+                ns.x = sc.x if sc.x < cols else cols - 1
+                ns.y = sc.y
+                sc = ns
+            sc.feed(ed.render(cols))
+            print(f"R {cols}")
+            sc.dump()
+        elif cmd == "E":
+            sc.feed(ed.erase())
+            sc.feed("OUT\r\n")
+            print("E")
+            sc.dump()
+        elif cmd == "Z":
+            sc.feed(ed.finish())
+            print("Z")
+            sc.dump()
+        elif cmd == "H":
+            let _ = ed.add_history(fromhex(parts[1]))
+        elif cmd == "M":
+            ed.reflow = false
+            if parts[1] == "1":
+                ed.hint = fn(s): hint_of(s)
+                ed.complete = fn(s, n): comp_of(s, n)
+
+fn main():
+    run("basic", ["M 0 0", "R 20", "K 68", "K 65", "K 6c", "K 6c", "K 6f", "R 20", "K 7f", "K 1b5b44", "K 1b5b44", "R 20", "K 58", "R 20", "K 1b5b48", "R 20", "K 1b5b46", "R 20", "K 01", "K 0b", "R 20", "K 19", "K 19", "R 20", "K 1f", "R 20"])
+    run("wrap", ["M 0 0", "R 10", "K 61", "K 62", "K 63", "K 64", "K 65", "K 66", "K 67", "K 68", "K 69", "K 6a", "R 10", "K 6b", "K 6c", "K 6d", "R 10", "K 1b5b44", "K 1b5b44", "R 10", "K 31", "K 32", "K 33", "K 34", "K 35", "K 36", "K 37", "K 38", "R 10", "K 1b5b48", "R 10", "K 1b5b313b3546", "R 10"])
+    run("unicode", ["M 0 0", "R 7", "K e4bda0", "K e5a5bd", "K 61", "K cc81", "K f09f9880", "K 62", "K 63", "R 7", "K 1b5b44", "K 1b5b44", "R 7", "K 7f", "R 7", "K 1b5b48", "K 1b5b337e", "R 7", "K 1b5b46", "R 7", "K ed959c", "K eab5ad", "K ec96b4", "R 7"])
+    run("multiline", ["M 0 0", "R 12", "K 6f", "K 6e", "K 65", "K 1b5b31333b3275", "K 74", "K 77", "K 6f", "K 1b0d", "K 74", "K 68", "K 72", "K 65", "K 65", "K 0a", "R 12", "K 1b5b41", "R 12", "K 1b5b41", "R 12", "K 1b5b48", "R 12", "K 1b5b42", "K 1b5b46", "R 12", "K 1b5b3230307e780d0a790d0a6c6f6e67206c696e65206f66207465787420686572651b5b3230317e", "R 12", "K 15", "R 12", "K 0b", "R 12"])
+    run("history", ["M 0 0", "H 6669727374", "H 7365636f6e64206c696e65", "H 7468697264", "R 20", "K 64", "K 72", "K 61", "K 1b5b41", "R 20", "K 1b5b41", "R 20", "K 1b5b41", "R 20", "K 1b5b41", "R 20", "K 1b5b42", "R 20", "K 1b5b42", "K 1b5b42", "R 20", "K 1b5b42", "R 20", "K 0d", "Z", "R 20", "K 1b5b41", "R 20"])
+    run("search", ["M 0 0", "H 6c73202d6c61", "H 636172676f206275696c64", "H 636172676f2074657374", "H 67697420737461747573", "R 30", "K 12", "R 30", "K 63", "K 61", "K 72", "R 30", "K 12", "R 30", "K 12", "R 30", "K 7f", "R 30", "K 78", "R 30", "K 1b5b323775", "R 30", "K 12", "K 73", "K 74", "K 61", "R 30", "K 0d", "Z"])
+    run("complete", ["M 1 0", "R 30", "K 2f", "K 63", "K 09", "R 30", "K 6f", "K 09", "R 30", "K 15", "K 2f", "K 09", "R 30", "K 15", "K 68", "K 65", "R 30", "K 09", "R 30", "K 09", "R 30", "K 15", "K 68", "K 65", "K 6c", "R 30", "K 1b5b43", "R 30", "K 1f", "R 30"])
+    run("hint", ["M 1 0", "R 20", "K 68", "K 65", "K 6c", "R 20", "K 6c", "R 20", "K 1b5b46", "R 20", "K 1b5b44", "R 20", "K 1b5b43", "R 20", "K e4bda0", "R 20", "K 15", "K 68", "K 65", "K 6c", "K 6c", "K 6f", "K 20", "K 77", "K 6f", "K 72", "K 6c", "R 20", "K 0d", "Z"])
+    run("erase", ["M 0 0", "R 20", "K 74", "K 79", "K 70", "K 69", "K 6e", "K 67", "R 20", "E", "R 20", "K 05", "K 21", "R 20", "E", "E", "R 20", "K 0d", "Z", "R 20", "K 6e", "K 65", "K 78", "K 74", "R 20", "K 03", "Z"])
+    run("resize", ["M 0 0", "R 20", "K 61", "K 62", "K 63", "K 64", "K 65", "K 66", "K 67", "K 68", "K 69", "K 6a", "K 6b", "K 6c", "K 6d", "K 6e", "K 6f", "K 70", "K 71", "K 72", "K 73", "K 74", "K 75", "K 76", "K 77", "K 78", "K 79", "K 7a", "R 20", "R 12", "R 30", "K 1b5b44", "R 30", "R 9", "K 1b5b48", "R 9", "R 25"])
+    run("words", ["M 0 0", "R 25", "K 66", "K 6f", "K 6f", "K 20", "K 62", "K 61", "K 72", "K 5f", "K 62", "K 61", "K 7a", "K 20", "K 71", "K 75", "K 78", "K 2e", "K 71", "K 75", "K 75", "K 78", "R 25", "K 1b62", "K 1b62", "R 25", "K 1b64", "R 25", "K 17", "R 25", "K 1b66", "K 1b66", "R 25", "K 1b7f", "R 25", "K 1f", "K 1f", "R 25"])
+    var h = editor.load_history("a\nb\\nc\nb\n\n  \nd\\\\e\r\nd\\\\e\nx\n")
+    print(f"load {h.len()}")
+    for e in h:
+        print(f"  [{esc(e)}]")
+    print(editor.save_history(["a", "a", "x\ny", "", "back\\slash", "back\\slash", "  "]).chars().len())
+    print(esc(editor.save_history(["a", "a", "x\ny", "", "back\\slash", "back\\slash", "  "])))
+    var big = ""
+    for i in range(0, 1500):
+        big += f"entry {i}\n"
+    let hb = editor.load_history(big)
+    print(f"big {hb.len()} {hb[0]} {hb[hb.len() - 1]}")
+    var ed = editor.editor("> ")
+    for i in range(0, 1200):
+        let _ = ed.add_history(f"line {i % 7}")
+    print(ed.history.len())
+    let _ = ed.add_history("line 6")
+    let _ = ed.add_history("  ")
+    print(ed.history.len(), ed.add_history("new"), ed.history.len())

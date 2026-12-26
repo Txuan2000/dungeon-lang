@@ -26,7 +26,7 @@ for f in tests/run/*.dg; do
         echo "FAIL exit $rc $f"; head -3 "$work/e"; fail=$((fail + 1))
     elif grep -qE 'Sanitizer|runtime error' "$work/e"; then
         echo "FAIL sanitizer $f"; grep -E -m3 'Sanitizer|runtime error' "$work/e"; fail=$((fail + 1))
-    elif ! cmp -s "$work/o" <(tr -d '\r' <"${f%.dg}.out"); then
+    elif ! cmp -s <(tr -d '\r' <"$work/o") <(tr -d '\r' <"${f%.dg}.out"); then
         echo "FAIL output $f"; head -5 "$work/e"; fail=$((fail + 1))
     fi
     n=$((n + 1))

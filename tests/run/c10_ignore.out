@@ -1,0 +1,134 @@
+== git-compatible, hidden included ==
+.config/app.toml	2
+.env	2
+.gitignore	166
+.hidden	2
+dd/.gitignore	17
+dd/a/q.txt	2
+docs/a.md	2
+docs/x/y/c.md	2
+excl/b.rs	2
+foo/b.rs	2
+foo/sub/c.o	2
+gone/.gitignore	30
+gone/sub/g.ok	2
+ign/.gitignore	20
+ign/a.dat	2
+ign/c.txt	2
+important.bak	2
+keep.log	2
+lib/cachefile.txt	2
+sp/.gitignore	9
+sp/c.txt	2
+src/.gitignore	55
+src/.hid.rs	2
+src/build/z.rs	2
+src/deep/x/y/ok	2
+src/main.rs	2
+src/sub/.gitignore	19
+src/sub/b.gen	2
+src/sub/only_top.txt	2
+src/top.log	2
+trailing	1
+uni/.gitignore	4
+uni/e.txt	2
+weird/.gitignore	8
+weird/[x].txt	2
+x.txt	3
+== default (hidden skipped) ==
+dd/a/q.txt	2
+docs/a.md	2
+docs/x/y/c.md	2
+excl/b.rs	2
+foo/b.rs	2
+foo/sub/c.o	2
+gone/.gitignore	30
+gone/sub/g.ok	2
+ign/b.keep	2
+ign/c.txt	2
+important.bak	2
+keep.log	2
+lib/cachefile.txt	2
+sp/c.txt	2
+src/build/z.rs	2
+src/deep/x/y/ok	2
+src/main.rs	2
+src/sub/b.gen	2
+src/sub/only_top.txt	2
+src/top.log	2
+trailing	1
+uni/e.txt	2
+weird/[x].txt	2
+x.txt	3
+== overrides *.rs ==
+excl/b.rs	2
+foo/b.rs	2
+src/.hid.rs	2
+src/build/z.rs	2
+src/main.rs	2
+== overrides *.rs | !src/main.rs ==
+excl/b.rs	2
+foo/b.rs	2
+src/.hid.rs	2
+src/build/z.rs	2
+== overrides src/** | !src/sub/** ==
+src/.gitignore	55
+src/.hid.rs	2
+src/a.gen	2
+src/build/z.rs	2
+src/deep/gen	2
+src/deep/x/y/gen	2
+src/deep/x/y/ok	2
+src/local.txt	2
+src/main.rs	2
+src/node_modules/q.js	2
+src/sub2/f.txt	2
+src/target/inner.rs	2
+src/top.log	2
+== overrides !*.txt ==
+docs/a.md	2
+docs/x/y/c.md	2
+excl/b.rs	2
+foo/b.rs	2
+foo/sub/c.o	2
+gone/.gitignore	30
+gone/sub/g.ok	2
+ign/b.keep	2
+important.bak	2
+keep.log	2
+src/build/z.rs	2
+src/deep/x/y/ok	2
+src/main.rs	2
+src/sub/b.gen	2
+src/top.log	2
+trailing	1
+== overrides docs/ | !docs/x/ ==
+== overrides *.md | *.toml ==
+docs/a.md	2
+docs/x/y/c.md	2
+== overrides /src/*.rs | lib/**/*.bin ==
+lib/cache/data.bin	2
+src/.hid.rs	2
+src/main.rs	2
+== overrides *.rs, hidden ==
+excl/b.rs	2
+foo/b.rs	2
+src/.hid.rs	2
+src/build/z.rs	2
+src/main.rs	2
+== sub root src/sub (parents) ==
+b.gen	2
+only_top.txt	2
+== sub root dd ==
+.gitignore	17
+a/q.txt	2
+== limit 5 ==
+dd/a/q.txt	2
+docs/a.md	2
+docs/x/y/c.md	2
+excl/b.rs	2
+foo/b.rs	2
+== bad override ==
+Err
+== missing root ==
+Err

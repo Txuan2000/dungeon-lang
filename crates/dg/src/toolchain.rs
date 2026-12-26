@@ -1307,18 +1307,39 @@ fn take_lock(lock: &Path) -> bool {
 }
 
 #[cfg(unix)]
-fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
+fn replace_with(dst: &Path, fill: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("không ghi được {}: {e}", dst.display());
     if dst.exists() && !dst.is_file() {
-        return fs::copy(src, dst).map(|_| ()).map_err(failed);
+        return fill(dst).map_err(failed);
     }
     let mut fresh = dst.as_os_str().to_owned();
     fresh.push(format!(".{}.tmp", std::process::id()));
-    let moved = fs::copy(src, &fresh).and_then(|_| fs::rename(&fresh, dst));
+    let fresh = Path::new(&fresh);
+    let moved = fill(fresh).and_then(|_| fs::rename(fresh, dst));
     if moved.is_err() {
-        let _ = fs::remove_file(&fresh);
+        let _ = fs::remove_file(fresh);
     }
     moved.map_err(failed)
+}
+
+#[cfg(unix)]
+fn copy_exe(src: &Path, dst: &Path) -> Result<(), String> {
+    replace_with(dst, |fresh| fs::copy(src, fresh).map(|_| ()))
+}
+
+#[cfg(unix)]
+fn write_exe(exe: &[u8], dst: &Path) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    replace_with(dst, |fresh| {
+        let mut to_new_file = fs::OpenOptions::new();
+        to_new_file.write(true).create(true).truncate(true);
+        to_new_file.mode(0o755).open(fresh)?.write_all(exe)
+    })
+}
+
+#[cfg(not(unix))]
+fn write_exe(exe: &[u8], dst: &Path) -> Result<(), String> {
+    fs::write(dst, exe).map_err(|e| format!("không ghi được {}: {e}", dst.display()))
 }
 
 /// Copies a freshly linked exe to its final path. ERROR_SHARING_VIOLATION (32): another `dg run` of the
@@ -1973,14 +1994,7 @@ fn own_link(
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được {}: {e}", parent.display()))?;
     }
-    fs::write(out_exe, exe).map_err(|e| format!("không ghi được {}: {e}", out_exe.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(out_exe, fs::Permissions::from_mode(0o755))
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    write_exe(&exe, out_exe)
 }
 
 fn needs_libdl(target: &Target, c_src: &str) -> bool {
@@ -2847,16 +2861,25 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dg-copy-exe-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (src, dst) = (dir.join("src"), dir.join("dst"));
-        fs::write(&src, "one").unwrap();
-        copy_exe(&src, &dst).unwrap();
-        let mut running = fs::File::open(&dst).unwrap();
-        fs::write(&src, "two").unwrap();
-        copy_exe(&src, &dst).unwrap();
-        let mut old = String::new();
-        running.read_to_string(&mut old).unwrap();
-        assert_eq!(old, "one");
-        assert_eq!(fs::read_to_string(&dst).unwrap(), "two");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        let copy = |text: &str| {
+            fs::write(&src, text).unwrap();
+            copy_exe(&src, &dst).unwrap();
+        };
+        let write = |text: &str| write_exe(text.as_bytes(), &dst).unwrap();
+        for put in [&copy as &dyn Fn(&str), &write] {
+            put("one");
+            let mut running = fs::File::open(&dst).unwrap();
+            put("two");
+            let mut old = String::new();
+            running.read_to_string(&mut old).unwrap();
+            assert_eq!(old, "one");
+            assert_eq!(fs::read_to_string(&dst).unwrap(), "two");
+        }
+        assert!(fs::read_dir(&dir).unwrap().count() <= 2);
+        fs::remove_file(&dst).unwrap();
+        write("three");
+        let mode = std::os::unix::fs::PermissionsExt::mode(&dst.metadata().unwrap().permissions());
+        assert_eq!(mode & 0o700, 0o700);
         fs::remove_dir_all(&dir).unwrap();
     }
 

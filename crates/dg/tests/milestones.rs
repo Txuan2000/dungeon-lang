@@ -20,8 +20,11 @@ fn skip_reason(example: &str, may_download: bool) -> Option<String> {
     if !zig {
         return Some("zig is not installed".into());
     }
-    let lock =
-        std::fs::read_to_string(root().join("examples").join(example).join("dg.lock")).unwrap();
+    let lock = root().join("examples").join(example).join("dg.lock");
+    if !lock.exists() {
+        return None;
+    }
+    let lock = std::fs::read_to_string(lock).unwrap();
     let sha = lock
         .lines()
         .find_map(|l| l.strip_prefix("sha256 = \""))

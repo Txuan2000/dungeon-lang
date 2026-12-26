@@ -1,0 +1,24 @@
+200 text/event-stream
+message  ["một"]
+tin 7 ["hai", " ba"]
+message 7 [""]
+message 7 ["cuối"]
+hết
+dòng 0
+dòng 1
+dòng 2
+không xuống dòng
+dòng 7
+true
+true
+true
+404 text/plain; charset=utf-8
+hết
+6 abcdef
+16 tới khi đóng
+lỗi: kết nối đã đóng
+5 abcde
+lỗi: kết nối đã đóng
+lỗi: nội dung trả về vượt giới hạn
+lỗi: nội dung trả về vượt giới hạn
+lỗi đầu: server trả lời sai chuẩn HTTP: phần đầu không đọc được

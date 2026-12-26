@@ -34,7 +34,8 @@ run_dg() {
     if command -v timeout >/dev/null; then
         timeout "$time_limit" "$dg" "$@"
     else
-        perl -e 'alarm shift; exec @ARGV' "$time_limit" "$dg" "$@"
+        perl -e 'my $s = shift; my $p = fork; if (!$p) { setpgrp; exec @ARGV; exit 127 }
+            $SIG{ALRM} = sub { kill -9, $p; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$time_limit" "$dg" "$@"
     fi
 }
 
@@ -256,16 +257,18 @@ t_python_leak() {
 # --target js: every tests/run program that needs neither C nor threads must match its .out under node.
 t_js() {
     local file="$1"
-    run_dg run --target js "$file" 2>"$CASE.e" | tr -d '\r' >"$CASE.actual"
+    run_dg run --target js "$file" >"$CASE.o" 2>"$CASE.e"
+    local status=$?
+    tr -d '\r' <"$CASE.o" >"$CASE.actual"
     if grep -q "không chạy được trên đích JavaScript" "$CASE.e"; then
         echo "SKIP js $file (FFI)"
         return
     fi
     tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
-    if cmp -s "$CASE.actual" "$CASE.expected"; then
+    if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$CASE.expected"; then
         pass "js $file"
     else
-        fail "js $file"
+        fail "js $file (exit $status)"
         diff -u "$CASE.expected" "$CASE.actual" | head -n 20
     fi
 }
@@ -290,17 +293,19 @@ t_wasm() {
 t_stdin() {
     local file="$1" mode="$2" input="${1%.dg}.in"
     tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
-    : >"$CASE.actual"
+    : >"$CASE.o"
     case "$mode" in
-        c) run_dg run "$file" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
-        js) run_dg run --target js "$file" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
+        c) run_dg run "$file" <"$input" >"$CASE.o" 2>/dev/null ;;
+        js) run_dg run --target js "$file" <"$input" >"$CASE.o" 2>/dev/null ;;
         release) run_dg build "$file" --release -o "$CASE-p$exe" >/dev/null 2>&1 \
-            && "$CASE-p$exe" <"$input" 2>/dev/null | tr -d '\r' >"$CASE.actual" ;;
+            && "$CASE-p$exe" <"$input" >"$CASE.o" 2>/dev/null ;;
     esac
-    if cmp -s "$CASE.actual" "$CASE.expected"; then
+    local status=$?
+    tr -d '\r' <"$CASE.o" >"$CASE.actual"
+    if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$CASE.expected"; then
         pass "stdin $mode $file"
     else
-        fail "stdin $mode $file"
+        fail "stdin $mode $file (exit $status)"
         diff -u "$CASE.expected" "$CASE.actual" | head -n 20
     fi
 }

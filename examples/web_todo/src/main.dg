@@ -3,6 +3,7 @@ import db
 import std.fs
 import std.http
 import std.os
+import std.sqlite
 import std.task
 
 fn setting(name: str, other: str) -> str:
@@ -98,7 +99,7 @@ async fn nhieu_ket_noi():
     for w in waiting:
         assert_eq((await w).slice(0, 3), "201")
     match await data.query("SELECT count(*) FROM todo", []):
-        Ok(rows) => assert(rows[0][0] == db.Cell.Int(40))
+        Ok(rows) => assert(rows[0][0] == sqlite.Value.Int(40))
         Err(e) => panic(e.text)
     await data.close()
     for end in ["", "-wal", "-shm"]:
@@ -106,7 +107,7 @@ async fn nhieu_ket_noi():
 
 @test
 async fn mo_that_bai():
-    match db.open("khong/co/thu/muc.db"):
+    match sqlite.open("khong/co/thu/muc.db"):
         Ok(_) => assert(false, "phải lỗi")
         Err(e) => assert_eq(e.code, 14)
 

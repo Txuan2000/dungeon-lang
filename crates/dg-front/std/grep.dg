@@ -1,0 +1,721 @@
+## Tìm nội dung file bằng biểu thức chính quy `std.regex`, như `grep-searcher` + `grep-regex` của Rust, viết thuần Dungeon.
+##
+##     import std.grep
+##     import std.ignore
+##
+##     let files = ignore.walk("/duong/dan", ignore.options()).unwrap_or([])
+##     match grep.compile("fn add"):
+##         Err(e) => print(e)
+##         Ok(m) =>
+##             let found = grep.search(m, files, grep.options())
+##             for h in found.hits:
+##                 print(f"{h.rel}:{h.line}: {h.text}")
+##
+## Quy tắc: không phân biệt hoa thường khi mẫu có chữ cái nhưng không có chữ hoa nào là ký tự nguyên văn (smart case, `\W`, `\d` không tính); số dòng bắt đầu từ 1;
+## file có byte NUL thì bỏ phần dữ liệu từ khối 64 KB chứa byte NUL đầu tiên trở đi (như `BinaryDetection::quit(0)`, nên file nhỏ có NUL bị bỏ cả file); BOM UTF-8 ở đầu file bị bỏ; dòng sai UTF-8 vẫn được tìm, ký tự sai thành U+FFFD; file không đọc được thì bỏ qua; dòng quá dài so với cỡ mẫu (độ dài dòng x số bước của regex > 4 tỉ) không được chạy regex, để một file hiểm độc không làm treo chương trình.
+## Tăng tốc: lấy từ mẫu một hay vài chuỗi literal bắt buộc, quét byte để loại file và dòng trước khi chạy regex (mẫu chỉ gồm literal thì không chạy regex);
+## các file được chia cho nhiều thread, kết quả vẫn theo thứ tự file rồi số dòng.
+## Mẫu dùng cú pháp của `std.regex`; xem phần thiếu so với `ripgrep` ở tài liệu của module đó (`\p{L}`, `\A`, `\z`, `\x{..}`, cờ giữa mẫu).
+
+import std.bin
+import std.fs
+import std.regex
+import std.globs
+import std.ignore
+
+## Mẫu đã biên dịch; dùng lại cho nhiều lần `search`.
+struct Matcher:
+    ## @internal
+    re: regex.Regex
+    ## @internal
+    alts: list[list[u8]]
+    ## @internal
+    fold: bool
+    ## @internal
+    exact: bool
+
+## Tùy chọn tìm kiếm: `first_only` dừng ở lần khớp đầu tiên của mỗi file (chỉ cần biết file nào có); `max_results` dừng hẳn khi đã có từng ấy kết quả
+## (dòng khớp, hoặc file nếu `first_only`; `<= 0` là không giới hạn); `max_line` cắt dòng trả về còn tối đa từng ấy byte (`<= 0` là giữ nguyên);
+## `workers` là số thread (1 đến 8).
+struct Options:
+    first_only: bool
+    max_results: int
+    max_line: int
+    workers: int
+
+## Một dòng khớp: `path` và `rel` lấy từ `ignore.Entry`, `line` từ 1, `text` là dòng không kèm `\n` và `\r` cuối.
+struct Hit:
+    path: str
+    rel: str
+    line: int
+    text: str
+
+## Kết quả: các `hits` theo thứ tự file rồi số dòng; `files` là số file có kết quả; `truncated` là `true` khi dừng vì đủ `max_results` (có thể còn nữa).
+struct Found:
+    hits: list[Hit]
+    files: int
+    truncated: bool
+
+## Tùy chọn mặc định: lấy mọi dòng khớp, giữ nguyên dòng, 4 thread.
+fn options() -> Options:
+    return Options(first_only=false, max_results=0, max_line=0, workers=4)
+
+## @internal
+fn is_upper(c: char) -> bool:
+    return f"{c}".to_lower() != f"{c}"
+
+## @internal
+fn hex_value(cs: list[char], at: int, count: int) -> int:
+    var n = 0
+    var k = 0
+    while k < count and at + k < cs.len():
+        match "0123456789abcdef".find(f"{cs[at + k]}".to_lower()):
+            Some(v) => n = n * 16 + v
+            None => return n
+        k += 1
+        if n > 0x10FFFF:
+            return 0
+    return n
+
+## @internal
+fn analyze(cs: list[char]) -> (bool, bool):
+    var any_literal = false
+    var any_upper = false
+    var depth = 0
+    var i = 0
+    while i < cs.len():
+        let c = cs[i]
+        if c == '\\':
+            i += 1
+            if i >= cs.len():
+                break
+            let e = cs[i]
+            if "dDwWsSpP".contains(f"{e}") or (depth == 0 and "bBAzZ".contains(f"{e}")):
+                if e == 'p' or e == 'P':
+                    if i + 1 < cs.len() and cs[i + 1] == '{':
+                        while i < cs.len() and cs[i] != '}':
+                            i += 1
+                    else:
+                        i += 1
+            elif e == 'x' or e == 'u' or e == 'U':
+                any_literal = true
+                let digits = 2 if e == 'x' else (4 if e == 'u' else 8)
+                var at = i + 1
+                var n = 0
+                if at < cs.len() and cs[at] == '{':
+                    var close = at
+                    while close < cs.len() and cs[close] != '}':
+                        close += 1
+                    n = hex_value(cs, at + 1, close - at - 1)
+                    i = close
+                else:
+                    n = hex_value(cs, at, digits)
+                    i = at + digits - 1
+                if n < 0xD800 or n > 0xDFFF:
+                    any_upper = any_upper or is_upper(n.to_char())
+            else:
+                any_literal = true
+                any_upper = any_upper or is_upper(e)
+            i += 1
+        elif depth > 0:
+            if c == '[' and i + 1 < cs.len() and cs[i + 1] == ':':
+                i += 2
+                while i + 1 < cs.len() and not (cs[i] == ':' and cs[i + 1] == ']'):
+                    i += 1
+                i += 2
+            elif c == '[':
+                depth += 1
+                i += 1
+            elif c == ']':
+                depth -= 1
+                i += 1
+            else:
+                any_literal = true
+                any_upper = any_upper or is_upper(c)
+                i += 1
+        elif c == '[':
+            depth = 1
+            i += 1
+            if i < cs.len() and cs[i] == '^':
+                i += 1
+            if i < cs.len() and cs[i] == ']':
+                any_literal = true
+                i += 1
+        elif c == '(' and i + 1 < cs.len() and cs[i + 1] == '?':
+            i += 2
+            if i < cs.len() and (cs[i] == 'P' or (cs[i] == '<' and i + 1 < cs.len() and cs[i + 1] != '=' and cs[i + 1] != '!')):
+                while i < cs.len() and cs[i] != '>':
+                    i += 1
+            else:
+                while i < cs.len() and cs[i] != ':' and cs[i] != ')':
+                    i += 1
+            i += 1
+        elif c == '{':
+            var j = i + 1
+            while j < cs.len() and (cs[j] == ',' or (cs[j] >= '0' and cs[j] <= '9')):
+                j += 1
+            if j < cs.len() and cs[j] == '}' and j > i + 1:
+                i = j + 1
+            else:
+                any_literal = true
+                i += 1
+        elif "()|.*+?^$".contains(f"{c}"):
+            i += 1
+        else:
+            any_literal = true
+            any_upper = any_upper or is_upper(c)
+            i += 1
+    return (any_literal, any_upper)
+
+## @internal
+fn posix_ranges(name: str) -> Option[str]:
+    if name == "alnum":
+        return Some("0-9A-Za-z")
+    if name == "alpha":
+        return Some("A-Za-z")
+    if name == "ascii":
+        return Some("\\x00-\\x7f")
+    if name == "blank":
+        return Some(" \\t")
+    if name == "cntrl":
+        return Some("\\x00-\\x1f\\x7f")
+    if name == "digit":
+        return Some("0-9")
+    if name == "graph":
+        return Some("!-~")
+    if name == "lower":
+        return Some("a-z")
+    if name == "print":
+        return Some(" -~")
+    if name == "punct":
+        return Some("!-/:-@\\[-`{-~")
+    if name == "space":
+        return Some(" \\t\\n\\v\\f\\r")
+    if name == "upper":
+        return Some("A-Z")
+    if name == "word":
+        return Some("0-9A-Za-z_")
+    if name == "xdigit":
+        return Some("0-9A-Fa-f")
+    return None
+
+## @internal
+fn rewrite(pattern: str) -> Result[str, str]:
+    let cs = pattern.chars()
+    var out = ""
+    var depth = 0
+    var i = 0
+    while i < cs.len():
+        let c = cs[i]
+        if c == '\\' and i + 1 < cs.len():
+            if depth == 0 and (cs[i + 1] == '<' or cs[i + 1] == '>'):
+                return Err("mẫu dùng `\\<` hoặc `\\>` (ranh giới từ), chưa được hỗ trợ; dùng `\\b`")
+            out += f"{c}{cs[i + 1]}"
+            i += 2
+            continue
+        if depth > 0 and c == '[':
+            if i + 1 < cs.len() and cs[i + 1] == ':':
+                var j = i + 2
+                var name = ""
+                while j + 1 < cs.len() and not (cs[j] == ':' and cs[j + 1] == ']'):
+                    name += f"{cs[j]}"
+                    j += 1
+                if j + 1 >= cs.len():
+                    return Err("lớp POSIX `[:` thiếu `:]`")
+                match posix_ranges(name):
+                    Some(r) => out += r
+                    None => return Err(f"lớp POSIX `[:{name}:]` không hỗ trợ")
+                i = j + 2
+                continue
+            return Err("lớp ký tự lồng nhau chưa được hỗ trợ; viết `\\[` cho dấu `[` nguyên văn")
+        if depth > 0 and (c == '&' or c == '~') and i + 1 < cs.len() and cs[i + 1] == c:
+            return Err(f"phép toán tập hợp `{c}{c}` trong lớp ký tự chưa được hỗ trợ")
+        if depth == 0 and c == '[':
+            depth = 1
+            out += "["
+            i += 1
+            if i < cs.len() and cs[i] == '^':
+                out += "^"
+                i += 1
+            if i < cs.len() and cs[i] == ']':
+                out += "]"
+                i += 1
+            continue
+        if depth > 0 and c == ']':
+            depth = 0
+        out += f"{c}"
+        i += 1
+    return Ok(out)
+
+## @internal
+struct Req:
+    alts: list[list[u8]]
+
+## @internal
+fn no_req() -> Req:
+    return Req(alts=[])
+
+## @internal
+fn min_len(r: Req) -> int:
+    if r.alts.len() == 0:
+        return 0
+    var m = r.alts[0].len()
+    for a in r.alts:
+        if a.len() < m:
+            m = a.len()
+    return m
+
+## @internal
+fn better(a: Req, b: Req) -> bool:
+    let x = min_len(a)
+    let y = min_len(b)
+    return x > y or (x == y and x > 0 and a.alts.len() < b.alts.len())
+
+## @internal
+fn char_of(s: regex.Set, fold: bool) -> int:
+    if s.negated:
+        return -1
+    var first = -1
+    var second = -1
+    for (lo, hi) in s.ranges:
+        if lo < 0 or lo != hi:
+            return -1
+        if first < 0 or first == lo:
+            first = lo
+        elif second < 0 or second == lo:
+            second = lo
+        else:
+            return -1
+    if first < 0 or first == 10:
+        return -1
+    if second < 0:
+        if fold and first >= 65 and first <= 90:
+            return first + 32
+        return first
+    if fold and first < 128 and second < 128 and (first ^ second) == 32 and ((first | 32) >= 97 and (first | 32) <= 122):
+        return first | 32
+    return -1
+
+## @internal
+fn bytes_of_cp(cp: int) -> list[u8]:
+    var out: list[u8] = []
+    for b in globs.utf8_bytes(cp.to_char()):
+        out.push(b.to_u8())
+    return out
+
+## @internal
+fn flatten(ts: list[regex.Tree], out: inout list[regex.Tree]):
+    for t in ts:
+        match t:
+            Seq(xs) => flatten(xs, out)
+            Group(xs, _) =>
+                match xs[0]:
+                    Seq(ys) => flatten(ys, out)
+                    _ => out.push(xs[0])
+            _ => out.push(t)
+
+## @internal
+fn req_of(t: regex.Tree, fold: bool) -> Req:
+    match t:
+        One(s) =>
+            let c = char_of(s, fold)
+            return Req(alts=[bytes_of_cp(c)]) if c >= 0 else no_req()
+        Seq(ts) => return seq_req(ts, fold)
+        Group(ts, _) => return req_of(ts[0], fold)
+        Any(ts) =>
+            var alts: list[list[u8]] = []
+            for x in ts:
+                let r = req_of(x, fold)
+                if r.alts.len() == 0 or min_len(r) == 0:
+                    return no_req()
+                for a in r.alts:
+                    alts.push(a)
+                if alts.len() > 16:
+                    return no_req()
+            return Req(alts=alts)
+        Loop(ts, lo, _, _) => return req_of(ts[0], fold) if lo >= 1 else no_req()
+        _ => return no_req()
+
+## @internal
+fn seq_req(ts: list[regex.Tree], fold: bool) -> Req:
+    var flat: list[regex.Tree] = []
+    flatten(ts, flat)
+    var best = no_req()
+    var run: list[u8] = []
+    for t in flat:
+        var c = -1
+        match t:
+            One(s) => c = char_of(s, fold)
+            _ => pass
+        if c >= 0:
+            for b in bytes_of_cp(c):
+                run.push(b)
+            continue
+        if run.len() > 0:
+            let r = Req(alts=[run])
+            if better(r, best):
+                best = r
+            run = []
+        let r = req_of(t, fold)
+        if better(r, best):
+            best = r
+    if run.len() > 0:
+        let r = Req(alts=[run])
+        if better(r, best):
+            best = r
+    return best
+
+## @internal
+fn pure_literal(t: regex.Tree, fold: bool) -> list[u8]:
+    var flat: list[regex.Tree] = []
+    match t:
+        Seq(ts) => flatten(ts, flat)
+        _ => flatten([t], flat)
+    var out: list[u8] = []
+    for x in flat:
+        match x:
+            One(s) =>
+                let c = char_of(s, fold)
+                if c < 0:
+                    return []
+                for b in bytes_of_cp(c):
+                    out.push(b)
+            _ => return []
+    return out
+
+## @internal
+fn parse_tree(pattern: str) -> Option[(regex.Tree, bool)]:
+    var p = regex.Parser(cs=pattern.chars(), pos=0, names=[""], fold=false, lines=false, dot_all=false, depth=0, error="")
+    while regex.look_ahead(p, 0) == '(' and regex.look_ahead(p, 1) == '?' and "ims".contains(f"{regex.look_ahead(p, 2)}") and regex.look_ahead(p, 2) != '\0':
+        p.pos += 2
+        while regex.more(p) and p.cs[p.pos] != ')':
+            let c = p.cs[p.pos]
+            if c == 'i':
+                p.fold = true
+            elif c == 'm':
+                p.lines = true
+            elif c == 's':
+                p.dot_all = true
+            p.pos += 1
+        p.pos += 1
+    let tree = regex.choice(p)
+    if regex.more(p) or p.error != "":
+        return None
+    return Some((tree, p.fold))
+
+## Biên dịch `pattern` (cú pháp `std.regex`) với smart case; `Err` kèm lý do tiếng Việt khi mẫu sai.
+fn compile(pattern: str) -> Result[Matcher, str]:
+    let (any_literal, any_upper) = analyze(pattern.chars())
+    let plain = rewrite(pattern)?
+    let full = "(?i)" + plain if any_literal and not any_upper else plain
+    let built = regex.compile(full)
+    match built:
+        Err(e) =>
+            if full != plain:
+                let again = regex.compile(plain)
+                match again:
+                    Err(e2) => return Err(e2)
+                    Ok(_) => pass
+            return Err(e)
+        Ok(_) => pass
+    let re = built?
+    var alts: list[list[u8]] = []
+    var fold = false
+    var exact = false
+    match parse_tree(full):
+        Some((tree, f)) =>
+            fold = f
+            let r = req_of(tree, f)
+            if min_len(r) > 0:
+                alts = r.alts
+                let whole = pure_literal(tree, f)
+                exact = whole.len() > 0 and alts.len() == 1 and alts[0].len() == whole.len()
+        None => pass
+    var cut: list[list[u8]] = []
+    for a in alts:
+        if a.len() > 64:
+            cut.push(a.slice(0, 64))
+            exact = false
+        else:
+            cut.push(a)
+    return Ok(Matcher(re=re, alts=cut, fold=fold, exact=exact))
+
+## @internal
+fn lower_byte(b: int, fold: bool) -> int:
+    if fold and b >= 65 and b <= 90:
+        return b + 32
+    return b
+
+## @internal
+fn find_lit(data: list[u8], lit: list[u8], from: int, end: int, fold: bool) -> int:
+    let m = lit.len()
+    let last = end - m
+    let c0 = lit[0].to_int()
+    var i = from
+    while i <= last:
+        if lower_byte(data[i].to_int(), fold) == c0:
+            var k = 1
+            while k < m and lower_byte(data[i + k].to_int(), fold) == lit[k].to_int():
+                k += 1
+            if k == m:
+                return i
+        i += 1
+    return -1
+
+## @internal
+fn first_nul(data: list[u8]) -> int:
+    var i = 0
+    let n = data.len()
+    while i < n:
+        if data[i] == 0:
+            return i
+        i += 1
+    return n
+
+## @internal
+fn searchable_end(data: list[u8]) -> int:
+    let nul = first_nul(data)
+    if nul >= data.len():
+        return nul
+    var cap = 65536
+    var keep = 0
+    var read_end = 0
+    while true:
+        var free = cap - (read_end - keep)
+        if free <= 0:
+            cap *= 2
+            free = cap - (read_end - keep)
+        let new_end = read_end + free if read_end + free < data.len() else data.len()
+        if nul < new_end:
+            return keep
+        var k = new_end
+        while k > keep and data[k - 1] != 10:
+            k -= 1
+        keep = k
+        read_end = new_end
+    return keep
+
+## @internal
+fn line_start(data: list[u8], at: int, floor: int) -> int:
+    var i = at
+    while i > floor and data[i - 1] != 10:
+        i -= 1
+    return i
+
+## @internal
+fn line_end(data: list[u8], at: int, end: int) -> int:
+    var i = at
+    while i < end and data[i] != 10:
+        i += 1
+    return i
+
+## @internal
+fn lossy(data: list[u8], a: int, b: int) -> str:
+    var parts: list[str] = []
+    let rep = f"{65533.to_char()}"
+    var i = a
+    while i < b:
+        let c = data[i].to_int()
+        if c < 0x80:
+            parts.push(f"{c.to_char()}")
+            i += 1
+            continue
+        var need = 0
+        var cp = 0
+        var low = 0x80
+        var high = 0xBF
+        if c >= 0xC2 and c <= 0xDF:
+            need = 1
+            cp = c & 31
+        elif c >= 0xE0 and c <= 0xEF:
+            need = 2
+            cp = c & 15
+            if c == 0xE0:
+                low = 0xA0
+            if c == 0xED:
+                high = 0x9F
+        elif c >= 0xF0 and c <= 0xF4:
+            need = 3
+            cp = c & 7
+            if c == 0xF0:
+                low = 0x90
+            if c == 0xF4:
+                high = 0x8F
+        var used = 1
+        var ok = need > 0
+        while ok and used <= need:
+            if i + used >= b:
+                ok = false
+                break
+            let d = data[i + used].to_int()
+            if d < low or d > high:
+                ok = false
+                break
+            cp = (cp << 6) | (d & 63)
+            low = 0x80
+            high = 0xBF
+            used += 1
+        if ok:
+            parts.push(f"{cp.to_char()}")
+            i += need + 1
+        else:
+            parts.push(rep)
+            i += used if need > 0 else 1
+    return parts.join("")
+
+## @internal
+fn text_of(data: list[u8], a: int, b: int) -> str:
+    match bin.to_text(data, a, b):
+        Some(s) => return s
+        None => return lossy(data, a, b)
+
+## @internal
+fn shown_text(data: list[u8], a: int, b: int, max_line: int) -> str:
+    var stop = b
+    if stop > a and data[stop - 1] == 13:
+        stop -= 1
+    if max_line > 0 and stop - a > max_line:
+        stop = a + max_line
+        while stop > a and (data[stop].to_int() & 0xC0) == 0x80:
+            stop -= 1
+    return text_of(data, a, stop)
+
+## @internal
+fn line_matches(m: Matcher, data: list[u8], a: int, b: int) -> bool:
+    if m.exact:
+        return true
+    if (b - a) * (m.re.steps.len() + 10) > 4000000000:
+        return false
+    return m.re.is_match(text_of(data, a, b))
+
+## @internal
+fn scan(m: Matcher, data: list[u8], limit: int, first_only: bool, max_line: int) -> list[(int, str)]:
+    var out: list[(int, str)] = []
+    var end = data.len()
+    var pos = 0
+    if end >= 3 and data[0] == 239 and data[1] == 187 and data[2] == 191:
+        pos = 3
+    var counted = pos
+    var number = 1
+    var nexts: list[int] = []
+    if m.alts.len() == 0:
+        end = searchable_end(data)
+    else:
+        for a in m.alts:
+            nexts.push(-2)
+    var checked_nul = m.alts.len() == 0
+    while pos < end:
+        var a = pos
+        var b = end
+        if m.alts.len() == 0:
+            b = line_end(data, pos, end)
+        else:
+            var cand = -1
+            for k in range(m.alts.len()):
+                if nexts[k] == -2 or (nexts[k] >= 0 and nexts[k] < pos):
+                    nexts[k] = find_lit(data, m.alts[k], pos, end, m.fold)
+                if nexts[k] >= 0 and (cand < 0 or nexts[k] < cand):
+                    cand = nexts[k]
+            if cand < 0:
+                return out
+            if not checked_nul:
+                checked_nul = true
+                end = searchable_end(data)
+                if cand >= end:
+                    return out
+                for k in range(nexts.len()):
+                    nexts[k] = -2
+                continue
+            a = line_start(data, cand, pos)
+            b = line_end(data, cand, end)
+        if line_matches(m, data, a, b):
+            while counted < a:
+                if data[counted] == 10:
+                    number += 1
+                counted += 1
+            out.push((number, shown_text(data, a, b, max_line)))
+            if first_only or (limit > 0 and out.len() >= limit):
+                return out
+        pos = b + 1
+    return out
+
+## @internal
+fn search_file(m: Matcher, e: ignore.Entry, o: Options) -> list[Hit]:
+    var hits: list[Hit] = []
+    match fs.read_bytes(e.path):
+        Err(_) => return hits
+        Ok(data) =>
+            for (n, text) in scan(m, data, o.max_results, o.first_only, o.max_line):
+                hits.push(Hit(path=e.path, rel=e.rel, line=n, text=text))
+    return hits
+
+## @internal
+fn search_range(m: Matcher, files: list[ignore.Entry], from: int, to: int, o: Options) -> list[list[Hit]]:
+    var out: list[list[Hit]] = []
+    for i in range(from, to):
+        out.push(search_file(m, files[i], o))
+    return out
+
+when os != "none" and os != "wasi":
+    import std.thread
+
+    ## @internal
+    fn run_batch(m: Matcher, files: list[ignore.Entry], from: int, to: int, o: Options) -> list[list[Hit]]:
+        let n = to - from
+        var w = o.workers
+        if w > n:
+            w = n
+        if w > 8:
+            w = 8
+        if w <= 1:
+            return search_range(m, files, from, to, o)
+        var r: list[int] = []
+        for k in range(9):
+            r.push(from + n * (k if k < w else w) / w)
+        let parts = thread.scope(fn(s):
+            let h0 = s.spawn(fn(): search_range(m, files, r[0], r[1], o))
+            let h1 = s.spawn(fn(): search_range(m, files, r[1], r[2], o))
+            let h2 = s.spawn(fn(): search_range(m, files, r[2], r[3], o))
+            let h3 = s.spawn(fn(): search_range(m, files, r[3], r[4], o))
+            let h4 = s.spawn(fn(): search_range(m, files, r[4], r[5], o))
+            let h5 = s.spawn(fn(): search_range(m, files, r[5], r[6], o))
+            let h6 = s.spawn(fn(): search_range(m, files, r[6], r[7], o))
+            let h7 = s.spawn(fn(): search_range(m, files, r[7], r[8], o))
+            return [h0.join(), h1.join(), h2.join(), h3.join(), h4.join(), h5.join(), h6.join(), h7.join()]
+        )
+        var out: list[list[Hit]] = []
+        for p in parts:
+            for f in p:
+                out.push(f)
+        return out
+
+when os == "none" or os == "wasi":
+    ## @internal
+    fn run_batch(m: Matcher, files: list[ignore.Entry], from: int, to: int, o: Options) -> list[list[Hit]]:
+        return search_range(m, files, from, to, o)
+
+## Tìm `m` trong nội dung các file `files` (thường từ `ignore.walk`), theo thứ tự file; xem `Options` cho giới hạn.
+fn search(m: Matcher, files: list[ignore.Entry], o: Options) -> Found:
+    var hits: list[Hit] = []
+    var nfiles = 0
+    var truncated = false
+    var batch = 1
+    if o.workers > 1:
+        batch = o.workers * 4
+    var at = 0
+    while at < files.len() and not truncated:
+        let to = at + batch if at + batch < files.len() else files.len()
+        for fh in run_batch(m, files, at, to, o):
+            if truncated or fh.len() == 0:
+                continue
+            nfiles += 1
+            for h in fh:
+                if o.max_results > 0 and hits.len() >= o.max_results:
+                    break
+                hits.push(h)
+            if o.max_results > 0 and hits.len() >= o.max_results:
+                truncated = true
+        at = to
+        if batch < 256 and o.workers > 1:
+            batch = batch * 2
+    return Found(hits=hits, files=nfiles, truncated=truncated)

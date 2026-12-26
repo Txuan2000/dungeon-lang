@@ -4,8 +4,11 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dg="$1"; filter="${2:-}"
 case "$dg" in /*) ;; *) dg="$PWD/$dg" ;; esac
-cbmc="${DG_CBMC:-cbmc}"
-command -v "$cbmc" >/dev/null || { echo "cbmc not found (set DG_CBMC)" >&2; exit 2; }
+kept="$HOME/.dg/toolchain/cbmc/bin/cbmc"
+[ -x "$kept" ] || [ -x "$kept.exe" ] || kept=cbmc
+cbmc="${DG_CBMC:-$kept}"
+[ "${2:-}" != --available ] || { command -v "$cbmc" >/dev/null; exit; }
+command -v "$cbmc" >/dev/null || { echo "cbmc not found (set DG_CBMC, or put it in ~/.dg/toolchain/cbmc/bin)" >&2; exit 2; }
 zig="$(ls "$HOME"/.dg/toolchain/zig-*/zig "$HOME"/.dg/toolchain/zig-*/zig.exe 2>/dev/null | head -1)"
 [ -n "$zig" ] || { echo "zig not found: run dg toolchain install" >&2; exit 2; }
 
@@ -28,7 +31,9 @@ prove() {
     [[ "$name" =~ _u([0-9]+)$ ]] && unwind="${BASH_REMATCH[1]}"
     local memory=()
     case "$file" in *-shared | *-tasks | *-net) memory=(--no-malloc-may-fail) ;; esac
-    timeout "${PROOF_TIMEOUT:-600}" "$cbmc" "$(native "$work/$file.i")" --function "$name" --unwind "$unwind" "${flags[@]}" "${memory[@]}" > "$log" 2>&1
+    local fixed_messages=()
+    case "$name" in proof_net_address_* | proof_net_send_range_*) fixed_messages=(--unwindset dg_utf8_valid.1:64) ;; esac
+    timeout "${PROOF_TIMEOUT:-600}" "$cbmc" "$(native "$work/$file.i")" --function "$name" --unwind "$unwind" "${flags[@]}" "${memory[@]}" "${fixed_messages[@]}" > "$log" 2>&1
     local code=$?
     if [ "$code" = 0 ]; then
         echo "PROVED $name ($((SECONDS - start))s)"

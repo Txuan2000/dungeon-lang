@@ -1,0 +1,66 @@
+## Base64 (RFC 4648): đổi byte bất kỳ thành chữ ASCII và ngược lại.
+
+## @internal
+fn write(data: list[u8], letters: str, pad: str) -> str:
+    var out = ""
+    var i = 0
+    while i < data.len():
+        let left = data.len() - i
+        let n = (data[i].to_int() << 16) | ((data[i + 1].to_int() if left > 1 else 0) << 8) | (data[i + 2].to_int() if left > 2 else 0)
+        for k in range(4):
+            let at = (n >> (18 - 6 * k)) & 63
+            out += letters.slice(at, at + 1) if k <= left else pad
+        i += 3
+    return out
+
+## @internal
+fn value_of(c: char, plus: char, slash: char) -> int:
+    let n = c.to_int()
+    if c >= 'A' and c <= 'Z':
+        return n - 65
+    if c >= 'a' and c <= 'z':
+        return n - 71
+    if c >= '0' and c <= '9':
+        return n + 4
+    if c == plus:
+        return 62
+    return 63 if c == slash else -1
+
+## @internal
+fn read(text: str, plus: char, slash: char) -> Option[list[u8]]:
+    if text.len() % 4 == 1:
+        return None
+    var out: list[u8] = []
+    var bits = 0
+    var n = 0
+    for c in text.chars():
+        let v = value_of(c, plus, slash)
+        if v < 0:
+            return None
+        bits = ((bits << 6) | v) & 0xFFFF
+        n += 6
+        if n >= 8:
+            n -= 8
+            out.push(((bits >> n) & 255).to_u8())
+    if bits & ((1 << n) - 1) != 0:
+        return None
+    return Some(out)
+
+## Mã hóa `data`, có đệm `=`: `base64.encode([104, 105])` là `"aGk="`.
+fn encode(data: list[u8]) -> str:
+    return write(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "=")
+
+## Bảng chữ cho URL và tên file (`-`, `_`), không đệm.
+fn encode_url(data: list[u8]) -> str:
+    return write(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", "")
+
+## Giải mã; `None` nếu có ký tự lạ (kể cả khoảng trắng và xuống dòng), thiếu đệm `=`, hoặc các bit thừa khác 0.
+fn decode(text: str) -> Option[list[u8]]:
+    if text.len() % 4 != 0:
+        return None
+    let once = text.strip_suffix("=").unwrap_or(text)
+    return read(once.strip_suffix("=").unwrap_or(once), '+', '/')
+
+## Giải mã kết quả của `encode_url`: không nhận đệm `=`.
+fn decode_url(text: str) -> Option[list[u8]]:
+    return read(text, '-', '_')

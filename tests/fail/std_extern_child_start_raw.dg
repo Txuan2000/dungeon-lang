@@ -1,0 +1,9 @@
+# expect-error-line: 8
+# hint: hàm nội bộ của module std
+import std.process
+
+fn main():
+    var code = 0
+    var o = ""
+    let r = process.start_raw("x", "", "", "", 0, "", "", code, o)
+    print(r)

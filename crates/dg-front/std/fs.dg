@@ -8,7 +8,7 @@ enum Error:
     Io(str)
 
 @extern("dg_fs_read_file")
-fn read_file_raw(path: str, out: inout str, err: inout str) -> int   # 0 ok, 1 not found, 2 io
+fn read_file_raw(path: str, out: inout str, err: inout str) -> int  # 0 ok, 1 not found, 2 io
 
 ## Đọc toàn bộ file văn bản UTF-8.
 fn read_text(path: str) -> Result[str, Error]:
@@ -32,6 +32,9 @@ fn is_dir_raw(path: str) -> int
 
 @extern("dg_fs_list_dir")
 fn list_dir_raw(path: str, out: inout list[str], err: inout str) -> int
+
+@extern("dg_fs_entries")
+fn entries_raw(path: str, out: inout list[str], err: inout str) -> int
 
 @extern("dg_fs_create_dir_all")
 fn create_dir_all_raw(path: str, err: inout str) -> int
@@ -115,6 +118,18 @@ fn is_dir(path: str) -> bool:
 fn is_link(path: str) -> bool:
     return is_link_raw(path) != 0
 
+@extern("dg_fs_real_path")
+fn real_path_raw(path: str, out: inout str, err: inout str) -> int
+
+## Đường dẫn tuyệt đối thật của `path`, đã đi qua mọi liên kết và bỏ `.`, `..`; `path` phải tồn tại. Dùng để kiểm một đường dẫn có nằm trong thư mục cho phép hay không. Không có trên wasm32.
+fn real_path(path: str) -> Result[str, Error]:
+    var out = ""
+    var msg = ""
+    let code = real_path_raw(path, out, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(out)
+
 ## Ghi (đè) `data` vào file.
 fn write_bytes(path: str, data: list[u8]) -> Result[(), Error]:
     var msg = ""
@@ -141,6 +156,35 @@ fn list_dir(path: str) -> Result[list[str], Error]:
     if code != 0:
         return Err(to_error(code, msg))
     return Ok(names)
+
+## Loại của một mục trong thư mục; `Link` là symlink hoặc junction, `Other` là thứ khác như pipe hay thiết bị.
+enum Kind:
+    File
+    Dir
+    Link
+    Other
+
+## Một mục của `entries`. `size` là 0 khi không phải `File`; `modified` là mili giây từ 1970.
+struct Entry:
+    name: str
+    kind: Kind
+    size: int
+    modified: int
+
+## Các mục trong thư mục kèm loại và kích thước, sắp theo tên như `list_dir`; nhanh hơn nhiều so với gọi `stat` cho từng mục. Không đi theo liên kết.
+fn entries(path: str) -> Result[list[Entry], Error]:
+    var lines: list[str] = []
+    var msg = ""
+    let code = entries_raw(path, lines, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    var out: list[Entry] = []
+    for line in lines:
+        let halves = line.split("\0")
+        let facts = halves[1].split(" ")
+        let kind = Kind.File if facts[0] == "f" else Kind.Dir if facts[0] == "d" else Kind.Link if facts[0] == "l" else Kind.Other
+        out.push(Entry(name=halves[0], kind=kind, size=facts[1].parse_int().unwrap_or(0), modified=facts[2].parse_int().unwrap_or(0)))
+    return Ok(out)
 
 ## Như `mkdir -p`: `Ok` cả khi thư mục đã có.
 fn create_dir_all(path: str) -> Result[(), Error]:

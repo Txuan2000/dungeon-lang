@@ -437,6 +437,24 @@ Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64`, `windows-arm
 | `x.abs()`, `f.sqrt()` | số | IntAbs / FloatAbs / FloatSqrt |
 | `c.is_digit() c.is_alpha() c.is_space() c.to_int()` | char | Char* / Cast |
 
+## Thư viện chuẩn
+
+`import std.<tên>`, không cần khai báo trong `dg.toml`. Chữ ký và ví dụ của từng hàm: chạy `dg doc` rồi đọc `dg-doc/<tên>.md`; không đoán tên hàm.
+
+| Việc cần làm | Module |
+| --- | --- |
+| File, thư mục, đường dẫn | `fs` (`entries` trả loại, kích thước, giờ sửa trong một lần gọi), `path` |
+| Duyệt mã nguồn, tìm trong file | `ignore` (theo `.gitignore`), `globs`, `grep`, `regex` |
+| Tiến trình, môi trường, giờ | `process` (`run`, `run_timeout`, `start` để đọc và ghi dần), `os`, `time` |
+| Dòng lệnh tương tác | `term`, `keys`, `editor`, `width`, `io` |
+| Dữ liệu | `json`, `yaml`, `toml`, `base64`, `bin`, `gzip`, `sqlite` (có FTS5) |
+| Văn bản | `diff`, `qr` |
+| Mạng | `fetch` (HTTP client, `stream` cho SSE), `http` (server), `ws`, `net` (TCP, UDP, TLS), `webrtc` (kênh dữ liệu) |
+| Chạy đồng thời | `task` (`async`), `thread`, `pool` |
+| Mật mã, số ngẫu nhiên, toán | `crypto`, `random`, `math` |
+
+`dtls`, `ice`, `sctp`, `sdp`, `h2` là phần lõi mà `webrtc`, `http` và `fetch` dùng; ứng dụng thường không gọi trực tiếp.
+
 ## Ngữ nghĩa giá trị
 
 Gán tạo bản sao độc lập về mặt ngữ nghĩa. Truyền nguyên một biến cục bộ vào tham số
