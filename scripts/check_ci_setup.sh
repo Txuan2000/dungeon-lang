@@ -44,3 +44,9 @@ if grep -rnE --include='*.py' "$newer" scripts tests; then
     exit 1
 fi
 echo "scripts use only what Python 3.12 has"
+
+if grep -nE 'cmp -s "\$work/o" <\(tr -d' scripts/*.sh | grep -v '^scripts/check_ci_setup.sh'; then
+    echo "FAIL drop carriage returns on both sides: a program may print them itself"
+    exit 1
+fi
+echo "expected output is compared the same way on both sides"
