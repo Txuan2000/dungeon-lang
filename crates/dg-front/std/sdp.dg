@@ -1,5 +1,5 @@
-## SDP của kênh dữ liệu WebRTC (RFC 8866, 8839, 8841): đọc offer/answer có phần `m=application ... UDP/DTLS/SCTP webrtc-datachannel` và viết
-## answer/offer tương ứng. Phần media khác (audio/video) trong offer bị từ chối trong answer bằng cổng 0, kênh dữ liệu được giữ nguyên.
+## SDP của WebRTC (RFC 8866, 8839, 8841, 8843): đọc offer/answer và viết offer/answer tương ứng, gồm kênh dữ liệu (`m=application ... webrtc-datachannel`) và các
+## track âm thanh, hình ảnh. Phần `m=` không dùng tới bị từ chối trong answer bằng cổng 0. `parse`, `write_answer` và `write_offer` chỉ lo kênh dữ liệu.
 
 ## @internal
 fn max_text() -> int:
@@ -29,6 +29,72 @@ struct Candidate:
     raddr: str
     rport: int
 
+## @internal
+fn max_formats() -> int:
+    return 64
+
+## Cách nén của một track: `Opus` (âm thanh), `Vp8` hoặc `H264` (hình ảnh).
+enum Codec:
+    Opus
+    Vp8
+    H264
+
+## Một track muốn có trong kết nối. `send`: mình gửi đi, `receive`: mình nhận về.
+struct Track:
+    codec: Codec
+    send: bool
+    receive: bool
+
+## @internal
+struct Format:
+    kind: int
+    name: str
+    fmtp: str
+    feedback: list[str]
+
+## @internal
+struct MediaAttrs:
+    formats: list[Format]
+    feedback: list[str]
+    direction: str
+    ssrcs: list[int]
+    mid_ext: int
+    muxed: bool
+
+## Một track sau khi hai bên thỏa thuận.
+struct MediaLine:
+    ## @internal
+    section: int
+    track: int
+    codec: Codec
+    ## @internal
+    mid: str
+    ## @internal
+    kind: int
+    ## @internal
+    peer_kind: int
+    ## @internal
+    fmtp: str
+    sends: bool
+    receives: bool
+    ## @internal
+    nack: bool
+    ## @internal
+    pli: bool
+    ## @internal
+    fir: bool
+    ## @internal
+    ssrc: int
+    ## @internal
+    peer_ssrcs: list[int]
+    ## @internal
+    mid_ext: int
+
+impl MediaLine:
+    ## @internal
+    fn expects(self, kind: int) -> bool:
+        return kind == self.kind or kind == self.peer_kind
+
 ## Một phần `m=` của offer, giữ lại để answer trả lời đúng thứ tự.
 struct Section:
     media: str
@@ -36,6 +102,8 @@ struct Section:
     proto: str
     formats: str
     mid: str
+    ## @internal
+    attrs: MediaAttrs
 
 ## Kết quả đọc SDP: thuộc tính ICE/DTLS/SCTP của phần kênh dữ liệu (đã gộp với thuộc tính mức phiên) và mọi phần `m=` theo thứ tự.
 ## `fingerprint` là sha-256 dạng `AA:BB:..` chữ hoa. `max_message_size` là 65536 khi SDP không nói, 0 nghĩa là không giới hạn.
@@ -75,10 +143,64 @@ struct Attrs:
     candidates: list[Candidate]
     eoc: bool
     lite: bool
+    bundle: list[str]
+    media: MediaAttrs
+
+## @internal
+struct Whole:
+    top: Attrs
+    sections: list[Section]
+    blocks: list[Attrs]
 
 ## @internal
 fn attrs() -> Attrs:
-    return Attrs(ufrag="", pwd="", prints=[], setup="", mid="", sctp_port=-1, max_size=-1, candidates=[], eoc=false, lite=false)
+    return Attrs(ufrag="", pwd="", prints=[], setup="", mid="", sctp_port=-1, max_size=-1, candidates=[], eoc=false, lite=false, bundle=[], media=media_attrs())
+
+## @internal
+fn media_attrs() -> MediaAttrs:
+    return MediaAttrs(formats=[], feedback=[], direction="sendrecv", ssrcs=[], mid_ext=0, muxed=false)
+
+## @internal
+fn format_at(m: inout MediaAttrs, kind: int) -> int:
+    for i in range(m.formats.len()):
+        if m.formats[i].kind == kind:
+            return i
+    if kind < 0 or kind > 127 or m.formats.len() >= max_formats():
+        return -1
+    m.formats.push(Format(kind=kind, name="", fmtp="", feedback=[]))
+    return m.formats.len() - 1
+
+## @internal
+fn add_media_attr(m: inout MediaAttrs, name: str, value: str):
+    if ["sendrecv", "sendonly", "recvonly", "inactive"].contains(name):
+        m.direction = name
+        return
+    if name == "rtcp-mux":
+        m.muxed = true
+        return
+    let cut = value.find(" ").unwrap_or(value.len())
+    let first = value.slice(0, cut)
+    let rest = value.slice(cut, value.len()).trim()
+    if name == "rtcp-fb" and first == "*":
+        if m.feedback.len() < 16:
+            m.feedback.push(rest)
+    elif name == "rtpmap" or name == "fmtp" or name == "rtcp-fb":
+        let i = format_at(m, first.parse_int().unwrap_or(-1))
+        if i < 0:
+            return
+        if name == "rtpmap":
+            m.formats[i].name = rest.to_lower()
+        elif name == "fmtp":
+            m.formats[i].fmtp = rest
+        elif m.formats[i].feedback.len() < 16:
+            m.formats[i].feedback.push(rest)
+    elif name == "ssrc":
+        let id = first.parse_int().unwrap_or(-1)
+        if id >= 0 and id <= 4294967295 and m.ssrcs.len() < max_formats() and not m.ssrcs.contains(id):
+            m.ssrcs.push(id)
+    elif name == "extmap" and rest.split(" ")[0] == "urn:ietf:params:rtp-hdrext:sdes:mid":
+        let id = first.split("/")[0].parse_int().unwrap_or(0)
+        m.mid_ext = id if id >= 1 and id <= 14 else 0
 
 ## @internal
 fn is_ice_char(ch: char) -> bool:
@@ -185,6 +307,10 @@ fn add_attr(a: inout Attrs, name: str, value: str):
         a.eoc = true
     elif name == "ice-lite":
         a.lite = true
+    elif name == "group" and value.starts_with("BUNDLE "):
+        a.bundle = value.slice(7, value.len()).split_whitespace()
+    else:
+        add_media_attr(a.media, name, value)
 
 ## @internal
 fn is_data_section(s: Section) -> bool:
@@ -194,8 +320,8 @@ fn is_data_section(s: Section) -> bool:
 fn bad_sctp(v: int) -> bool:
     return v == -2 or v > 65535 or v == 0
 
-## Đọc offer hoặc answer. Lỗi (tiếng Việt) khi không có phần `webrtc-datachannel` hợp lệ, thiếu ice-ufrag/ice-pwd/vân tay sha-256/mid hoặc giá trị sai.
-fn parse(text: str) -> Result[Description, str]:
+## @internal
+fn read(text: str) -> Result[Whole, str]:
     if text.len() > max_text():
         return Err("SDP quá dài")
     for ch in text.chars():
@@ -232,7 +358,7 @@ fn parse(text: str) -> Result[Description, str]:
             var fmts = p[3]
             for i in range(4, p.len()):
                 fmts += " " + p[i]
-            secs.push(Section(media=p[0], port=port, proto=p[2], formats=fmts, mid=""))
+            secs.push(Section(media=p[0], port=port, proto=p[2], formats=fmts, mid="", attrs=media_attrs()))
             blocks.push(attrs())
             started = true
         elif line.starts_with("a="):
@@ -250,17 +376,34 @@ fn parse(text: str) -> Result[Description, str]:
                 add_attr(top, name, value)
     if not seen_v:
         return Err("SDP rỗng")
-    var index = -1
-    for i in range(secs.len()):
-        if is_data_section(secs[i]):
-            index = i
-            break
-    if index < 0:
-        return Err("không có phần m=application UDP/DTLS/SCTP webrtc-datachannel")
     for i in range(secs.len()):
         secs[i].mid = blocks[i].mid
-    let b = blocks[index]
-    var d = Description(ufrag=b.ufrag, pwd=b.pwd, fingerprint="", setup=b.setup, mid=b.mid, sctp_port=b.sctp_port, max_message_size=b.max_size, candidates=b.candidates, end_of_candidates=b.eoc or top.eoc, ice_lite=top.lite or b.lite, sections=secs, data_index=index)
+        secs[i].attrs = blocks[i].media
+    return Ok(Whole(top=top, sections=secs, blocks=blocks))
+
+## @internal
+fn data_index(all: Whole) -> int:
+    for i in range(all.sections.len()):
+        if is_data_section(all.sections[i]):
+            return i
+    return -1
+
+## Đọc offer hoặc answer của kênh dữ liệu. Lỗi (tiếng Việt) khi không có phần `webrtc-datachannel` hợp lệ, thiếu ice-ufrag/ice-pwd/vân tay sha-256/mid hoặc giá trị sai.
+fn parse(text: str) -> Result[Description, str]:
+    let all = read(text)?
+    let index = data_index(all)
+    if index < 0:
+        return Err("không có phần m=application UDP/DTLS/SCTP webrtc-datachannel")
+    return describe(all, index, index)
+
+## `carrier` là phần `m=` mà địa chỉ, khóa và fingerprint của nó được dùng cho cả kết nối; `data` là phần kênh dữ liệu, -1 khi không có.
+## @internal
+fn describe(all: Whole, carrier: int, data: int) -> Result[Description, str]:
+    let top = all.top
+    let b = all.blocks[carrier]
+    let sctp_port = all.blocks[data].sctp_port if data >= 0 else -1
+    let max_size = all.blocks[data].max_size if data >= 0 else -1
+    var d = Description(ufrag=b.ufrag, pwd=b.pwd, fingerprint="", setup=b.setup, mid=b.mid, sctp_port=sctp_port, max_message_size=max_size, candidates=b.candidates, end_of_candidates=b.eoc or top.eoc, ice_lite=top.lite or b.lite, sections=all.sections, data_index=data)
     if d.ufrag == "":
         d.ufrag = top.ufrag
     if d.pwd == "":
@@ -306,14 +449,18 @@ fn head(local: Local, mids: list[str]) -> str:
     return f"v=0\r\no=- {local.session_id} 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{g}\r\na=msid-semantic: WMS\r\n"
 
 ## @internal
-fn data_section(local: Local, mid: str, setup: str) -> str:
-    var s = f"m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n"
-    for c in local.candidates:
-        s += "a=" + candidate_text(c) + "\r\n"
-    s += "a=end-of-candidates\r\n"
-    s += f"a=ice-ufrag:{local.ufrag}\r\na=ice-pwd:{local.pwd}\r\na=fingerprint:sha-256 {local.fingerprint}\r\na=setup:{setup}\r\na=mid:{mid}\r\n"
-    s += f"a=sctp-port:{local.sctp_port}\r\na=max-message-size:{local.max_message_size}\r\n"
-    return s
+fn carrier_text(local: Local, mid: str, setup: str, addresses: bool) -> str:
+    var s = "c=IN IP4 0.0.0.0\r\n"
+    if addresses:
+        for c in local.candidates:
+            s += "a=" + candidate_text(c) + "\r\n"
+        s += "a=end-of-candidates\r\n"
+    return s + f"a=ice-ufrag:{local.ufrag}\r\na=ice-pwd:{local.pwd}\r\na=fingerprint:sha-256 {local.fingerprint}\r\na=setup:{setup}\r\na=mid:{mid}\r\n"
+
+## @internal
+fn data_section(local: Local, mid: str, setup: str, addresses: bool) -> str:
+    var s = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n" + carrier_text(local, mid, setup, addresses)
+    return s + f"a=sctp-port:{local.sctp_port}\r\na=max-message-size:{local.max_message_size}\r\n"
 
 ## Viết answer cho `offer`: đúng thứ tự các phần `m=`, kênh dữ liệu được nhận, mọi phần khác bị từ chối (cổng 0, `a=inactive`); nhóm BUNDLE chỉ còn kênh dữ liệu.
 ## Vai DTLS là `answer_setup(offer.setup)`.
@@ -322,7 +469,7 @@ fn write_answer(offer: Description, local: Local) -> str:
     for i in range(offer.sections.len()):
         let sec = offer.sections[i]
         if i == offer.data_index:
-            s += data_section(local, offer.mid, answer_setup(offer.setup))
+            s += data_section(local, offer.mid, answer_setup(offer.setup), true)
         else:
             s += f"m={sec.media} 0 {sec.proto} {sec.formats}\r\nc=IN IP4 0.0.0.0\r\na=inactive\r\n"
             if sec.mid != "":
@@ -331,4 +478,163 @@ fn write_answer(offer: Description, local: Local) -> str:
 
 ## Viết offer chỉ có một kênh dữ liệu, `a=mid:0`, `a=setup:actpass`.
 fn write_offer(local: Local) -> str:
-    return head(local, ["0"]) + data_section(local, "0", "actpass")
+    return head(local, ["0"]) + data_section(local, "0", "actpass", true)
+
+## @internal
+fn is_audio(codec: Codec) -> bool:
+    return codec == Codec.Opus
+
+## @internal
+fn rtp_name(codec: Codec) -> str:
+    match codec:
+        Opus => return "opus/48000/2"
+        Vp8 => return "VP8/90000"
+        H264 => return "H264/90000"
+
+## Các track muốn có, dùng để viết offer hoặc để so với offer của bên kia. `ssrcs` là số ngẫu nhiên 32 bit khác nhau, mỗi track một số.
+## @internal
+fn wanted(tracks: list[Track], ssrcs: list[int]) -> list[MediaLine]:
+    var out: list[MediaLine] = []
+    for i in range(tracks.len()):
+        let t = tracks[i]
+        var fmtp = ""
+        match t.codec:
+            Opus => fmtp = "minptime=10;useinbandfec=1"
+            Vp8 => pass
+            H264 => fmtp = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
+        let video = not is_audio(t.codec)
+        out.push(MediaLine(section=i + 1, track=i, codec=t.codec, mid=f"{i + 1}", kind=96 + i, peer_kind=96 + i, fmtp=fmtp, sends=t.send, receives=t.receive, nack=video, pli=video, fir=video, ssrc=ssrcs[i], peer_ssrcs=[], mid_ext=1))
+    return out
+
+## @internal
+fn pick_format(m: MediaAttrs, codec: Codec) -> int:
+    let name = rtp_name(codec).to_lower()
+    var best = -1
+    var best_rank = 0
+    for i in range(m.formats.len()):
+        let f = m.formats[i]
+        var rank = 0
+        if f.name == name:
+            rank = 1
+            if codec == Codec.H264:
+                let how = f.fmtp.to_lower()
+                rank = 0
+                if how.contains("packetization-mode=1"):
+                    rank = 3 if how.contains("profile-level-id=42e0") else 2 if how.contains("profile-level-id=42") else 1
+        if rank > best_rank:
+            best = i
+            best_rank = rank
+    return best
+
+## @internal
+fn agree(all: Whole, at: int, mine: MediaLine) -> Option[MediaLine]:
+    let sec = all.sections[at]
+    let m = sec.attrs
+    let i = pick_format(m, mine.codec)
+    if sec.media != ("audio" if is_audio(mine.codec) else "video") or i < 0 or not m.muxed or sec.mid == "" or sec.mid.len() > 64 or not sec.proto.contains("RTP/SAVPF"):
+        return None
+    var line = mine
+    line.section = at
+    line.mid = sec.mid
+    line.kind = m.formats[i].kind
+    line.fmtp = m.formats[i].fmtp if mine.codec != Codec.Vp8 else ""
+    line.sends = mine.sends and (m.direction == "sendrecv" or m.direction == "recvonly")
+    line.receives = mine.receives and (m.direction == "sendrecv" or m.direction == "sendonly")
+    var feedback = m.formats[i].feedback
+    feedback.extend(m.feedback)
+    line.nack = feedback.contains("nack")
+    line.pli = feedback.contains("nack pli")
+    line.fir = feedback.contains("ccm fir")
+    line.peer_ssrcs = m.ssrcs
+    line.mid_ext = m.mid_ext
+    return Some(line)
+
+## Đọc SDP của bên kia và ghép với các track của mình (xem `wanted`). `answering`: SDP là offer mà mình sẽ trả lời; ngược lại nó là answer cho offer của mình.
+## Mỗi track của mình nhận nhiều nhất một phần `m=`; track không ghép được thì không có trong kết quả.
+## @internal
+fn negotiate(text: str, mine: list[MediaLine], answering: bool) -> Result[(Description, list[MediaLine]), str]:
+    let all = read(text)?
+    var data = data_index(all)
+    if data >= 0 and all.sections[data].port == 0 and not answering:
+        data = -1
+    var carrier = data
+    var lines: list[MediaLine] = []
+    var nth = 0
+    for at in range(all.sections.len()):
+        let sec = all.sections[at]
+        if sec.media != "audio" and sec.media != "video":
+            continue
+        nth += 1
+        let open = sec.port != 0 or (answering and all.top.bundle.contains(sec.mid))
+        if not open or (all.sections.len() > 1 and not all.top.bundle.contains(sec.mid)):
+            continue
+        for want in mine:
+            var used = not answering and want.track != nth - 1
+            for l in lines:
+                used = used or l.track == want.track
+            if used:
+                continue
+            match agree(all, at, want):
+                None => pass
+                Some(line) =>
+                    lines.push(line)
+                    if carrier < 0 or at < carrier:
+                        carrier = at
+                    break
+    if carrier < 0:
+        return Err("SDP không có kênh dữ liệu hay track nào dùng chung được")
+    let d = describe(all, carrier, data)?
+    return Ok((d, lines))
+
+## @internal
+fn media_section(local: Local, line: MediaLine, setup: str, addresses: bool, cname: str) -> str:
+    let kind = "audio" if is_audio(line.codec) else "video"
+    var s = f"m={kind} 9 UDP/TLS/RTP/SAVPF {line.kind}\r\n" + carrier_text(local, line.mid, setup, addresses)
+    var way = "inactive"
+    if line.sends:
+        way = "sendrecv" if line.receives else "sendonly"
+    elif line.receives:
+        way = "recvonly"
+    s += f"a={way}\r\na=rtcp-mux\r\na=rtpmap:{line.kind} {rtp_name(line.codec)}\r\n"
+    if line.fmtp != "":
+        s += f"a=fmtp:{line.kind} {line.fmtp}\r\n"
+    for (on, name) in [(line.nack, "nack"), (line.pli, "nack pli"), (line.fir, "ccm fir")]:
+        if on:
+            s += f"a=rtcp-fb:{line.kind} {name}\r\n"
+    if line.mid_ext > 0:
+        s += f"a=extmap:{line.mid_ext} urn:ietf:params:rtp-hdrext:sdes:mid\r\n"
+    if line.sends:
+        s += f"a=msid:{cname} track{line.track}\r\na=ssrc:{line.ssrc} cname:{cname}\r\n"
+    return s
+
+## Viết answer có cả track: `offer` và `lines` là kết quả của `negotiate`.
+## @internal
+fn write_media_answer(offer: Description, local: Local, lines: list[MediaLine], cname: str) -> str:
+    let setup = answer_setup(offer.setup)
+    var body = ""
+    var mids: list[str] = []
+    for i in range(offer.sections.len()):
+        let sec = offer.sections[i]
+        let before = mids.len()
+        if i == offer.data_index:
+            mids.push(sec.mid)
+            body += data_section(local, sec.mid, setup, before == 0)
+        for line in lines:
+            if line.section == i:
+                mids.push(sec.mid)
+                body += media_section(local, line, setup, before == 0, cname)
+        if mids.len() == before:
+            body += f"m={sec.media} 0 {sec.proto} {sec.formats}\r\nc=IN IP4 0.0.0.0\r\na=inactive\r\n"
+            if sec.mid != "":
+                body += f"a=mid:{sec.mid}\r\n"
+    return head(local, mids) + body
+
+## Viết offer có kênh dữ liệu (`a=mid:0`) và các track `lines` (kết quả của `wanted`).
+## @internal
+fn write_media_offer(local: Local, lines: list[MediaLine], cname: str) -> str:
+    var mids = ["0"]
+    var body = data_section(local, "0", "actpass", true)
+    for line in lines:
+        mids.push(line.mid)
+        body += media_section(local, line, "actpass", false, cname)
+    return head(local, mids) + body

@@ -28,6 +28,8 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("ice", include_str!("../../dg-front/std/ice.dg")),
     ("turn", include_str!("../../dg-front/std/turn.dg")),
     ("sctp", include_str!("../../dg-front/std/sctp.dg")),
+    ("srtp", include_str!("../../dg-front/std/srtp.dg")),
+    ("rtp", include_str!("../../dg-front/std/rtp.dg")),
     ("webrtc", include_str!("../../dg-front/std/webrtc.dg")),
     ("globs", include_str!("../../dg-front/std/globs.dg")),
     ("ignore", include_str!("../../dg-front/std/ignore.dg")),

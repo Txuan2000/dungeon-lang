@@ -16,13 +16,18 @@ fn setting(name: str) -> str:
     return os.env(name).unwrap_or("")
 
 fn cases() -> list[str]:
-    return ["direct"] if setting("TURN_HOST") == "" else ["direct", "relay-udp", "relay-tcp", "relay-tls"]
+    var all = ["direct", "media-vp8", "media-h264"]
+    if setting("TURN_HOST") != "":
+        all.extend(["relay-udp", "relay-tcp", "relay-tls"])
+    return all
 
 fn tuned(name: str) -> webrtc.Options:
     var opt = webrtc.options()
     let host = setting("TURN_HOST")
     var url = ""
     match name:
+        "media-vp8" => opt.tracks = [webrtc.audio(), webrtc.video()]
+        "media-h264" => opt.tracks = [webrtc.audio(), webrtc.video_h264()]
         "relay-udp" => url = "turn:" + host
         "relay-tcp" => url = f"turn:{host}?transport=tcp"
         "relay-tls" => url = "turns:" + host
@@ -52,11 +57,22 @@ async fn echo(p: webrtc.Peer, label: str):
             Some(_) => pass
     await p.close()
 
+async fn mirror(p: webrtc.Peer):
+    while true:
+        match await p.next_frame():
+            None => break
+            Some(f) =>
+                if p.keyframe_wanted(f.track):
+                    p.ask_keyframe(f.track)
+                let sent = await p.send_frame(f.track, f.data, f.time_us)
+
 async fn answer(r: http.Request) -> http.Response:
     match await webrtc.answer(r.text().unwrap_or(""), tuned(r.param("case"))):
         Err(e) => return http.text(500, e)
         Ok(p) =>
             let sdp = p.sdp
+            let same = p
+            let mirroring = mirror(same)
             let running = echo(p, "")
             return http.text(200, sdp)
 
@@ -74,6 +90,8 @@ async fn accept(desk: Desk, r: http.Request) -> http.Response:
     match p.accept(r.text().unwrap_or("")):
         Err(e) => return http.text(500, e)
         Ok(_) =>
+            let same = p
+            let mirroring = mirror(same)
             let running = echo(p, "dungeon")
             return http.text(200, "")
 

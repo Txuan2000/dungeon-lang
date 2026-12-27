@@ -6,7 +6,10 @@
 fn new_raw(print: inout list[u8]) -> int
 
 @extern("dg_dtls_start")
-fn start_raw(id: int, client: int, peer: inout list[u8]) -> int
+fn start_raw(id: int, client: int, media: int, peer: inout list[u8]) -> int
+
+@extern("dg_dtls_media_keys")
+fn media_keys_raw(id: int, out: inout list[u8]) -> int
 
 @extern("dg_dtls_step")
 fn step_raw(id: int, bytes: inout list[u8], now: int) -> int
@@ -85,11 +88,25 @@ fn create() -> Result[Session, str]:
 impl Session:
     ## Bắt đầu với fingerprint SHA-256 của bên kia (`a=fingerprint:sha-256 ...`). `client` là bên gửi trước (`a=setup:active`): gọi `tick` ngay sau đó để có gói đầu tiên.
     fn start(self, client: bool, peer_fingerprint: str) -> Result[bool, str]:
+        return self.begin(client, peer_fingerprint, false)
+
+    ## Như `start`, và đề nghị thêm khóa SRTP cho âm thanh, hình ảnh (RFC 5764): lấy bằng `media_keys` khi đã `connected`.
+    fn start_with_media(self, client: bool, peer_fingerprint: str) -> Result[bool, str]:
+        return self.begin(client, peer_fingerprint, true)
+
+    ## 60 byte khóa SRTP (`AES128_CM_HMAC_SHA1_80`): khóa của client, khóa của server (mỗi khóa 16 byte), rồi muối của client, muối của server (mỗi muối 14 byte).
+    ## `None` nếu chưa bắt tay xong hoặc bên kia không nhận SRTP.
+    fn media_keys(self) -> Option[list[u8]]:
+        var out: list[u8] = []
+        return Some(out) if media_keys_raw(self.id, out) == 0 else None
+
+    ## @internal
+    fn begin(self, client: bool, peer_fingerprint: str, media: bool) -> Result[bool, str]:
         match from_hex(peer_fingerprint):
             None => return Err("fingerprint không phải SHA-256 dạng AA:BB:...")
             Some(bytes) =>
                 var peer = bytes
-                if start_raw(self.id, 1 if client else 0, peer) != 0:
+                if start_raw(self.id, 1 if client else 0, 1 if media else 0, peer) != 0:
                     return Err(problem(self.id))
                 return Ok(true)
 

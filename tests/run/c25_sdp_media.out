@@ -1,0 +1,104 @@
+đủ kênh dữ liệu: true
+  phần 0 track 0 a 111 true true false false false [11] 4
+  phần 1 track 1 v 96 true true true true false [] 0
+không có kênh dữ liệu kênh dữ liệu: false
+  phần 0 track 0 a 111 false true false false false [11] 4
+  phần 1 track 1 v 96 true true true true false [] 0
+H.264 chọn đúng loại kênh dữ liệu: false
+  phần 0 track 0 v 104 true true true false false [] 0
+ngoài nhóm BUNDLE kênh dữ liệu: true
+cổng 0 nhưng trong nhóm kênh dữ liệu: true
+  phần 1 track 1 v 96 true true true true false [] 0
+answer từ chối kênh dữ liệu: true
+hai phần video, một track kênh dữ liệu: true
+  phần 0 track 1 v 96 true true true true false [] 0
+chỉ nghe kênh dữ liệu: false
+  phần 0 track 0 a 111 true false false false false [11] 4
+không có rtcp-mux lỗi: SDP không có kênh dữ liệu hay track nào dùng chung được
+không có gì chung lỗi: SDP không có kênh dữ liệu hay track nào dùng chung được
+rỗng lỗi: SDP rỗng
+v=0
+o=- 3 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE a d
+a=msid-semantic: WMS
+m=video 0 UDP/TLS/RTP/SAVPF 96 97 98 102 104
+c=IN IP4 0.0.0.0
+a=inactive
+a=mid:v
+m=audio 9 UDP/TLS/RTP/SAVPF 111
+c=IN IP4 0.0.0.0
+a=candidate:1 1 UDP 5 10.0.0.1 7 typ host
+a=end-of-candidates
+a=ice-ufrag:efgh
+a=ice-pwd:pppppppppppppppppppppp
+a=fingerprint:sha-256 CD
+a=setup:active
+a=mid:a
+a=sendonly
+a=rtcp-mux
+a=rtpmap:111 opus/48000/2
+a=fmtp:111 minptime=10
+a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid
+a=msid:tên track0
+a=ssrc:1000 cname:tên
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=ice-ufrag:efgh
+a=ice-pwd:pppppppppppppppppppppp
+a=fingerprint:sha-256 CD
+a=setup:active
+a=mid:d
+a=sctp-port:5000
+a=max-message-size:9
+
+v=0
+o=- 3 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0 1 2
+a=msid-semantic: WMS
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=candidate:1 1 UDP 5 10.0.0.1 7 typ host
+a=end-of-candidates
+a=ice-ufrag:efgh
+a=ice-pwd:pppppppppppppppppppppp
+a=fingerprint:sha-256 CD
+a=setup:actpass
+a=mid:0
+a=sctp-port:5000
+a=max-message-size:9
+m=audio 9 UDP/TLS/RTP/SAVPF 96
+c=IN IP4 0.0.0.0
+a=ice-ufrag:efgh
+a=ice-pwd:pppppppppppppppppppppp
+a=fingerprint:sha-256 CD
+a=setup:actpass
+a=mid:1
+a=sendrecv
+a=rtcp-mux
+a=rtpmap:96 opus/48000/2
+a=fmtp:96 minptime=10;useinbandfec=1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=msid:tên track0
+a=ssrc:1000 cname:tên
+m=video 9 UDP/TLS/RTP/SAVPF 97
+c=IN IP4 0.0.0.0
+a=ice-ufrag:efgh
+a=ice-pwd:pppppppppppppppppppppp
+a=fingerprint:sha-256 CD
+a=setup:actpass
+a=mid:2
+a=sendrecv
+a=rtcp-mux
+a=rtpmap:97 VP8/90000
+a=rtcp-fb:97 nack
+a=rtcp-fb:97 nack pli
+a=rtcp-fb:97 ccm fir
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=msid:tên track1
+a=ssrc:1001 cname:tên
+
+cắt cụt không hỏng true

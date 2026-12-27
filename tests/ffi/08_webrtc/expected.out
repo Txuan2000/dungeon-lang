@@ -15,6 +15,7 @@ dồn hai chiều 60 true
 fingerprint sai thì không kết nối: true
 TURN qua UDP: 10 tin
 đi qua máy chủ true
+hình qua TURN true true
 TURN qua TCP: 10 tin
 đi qua máy chủ true
 sai mật khẩu TURN: không xin được chỗ chuyển tiếp trên máy chủ TURN nào; máy chủ TURN không nhận tên đăng nhập hoặc mật khẩu
@@ -23,6 +24,17 @@ http://x địa chỉ máy chủ TURN sai: `http://x`
 turn:a:1?transport=sctp địa chỉ máy chủ TURN sai: `turn:a:1?transport=sctp`
 turn:a:b:c địa chỉ máy chủ TURN sai: `turn:a:b:c`
 turn:[::1 địa chỉ máy chủ TURN sai: `turn:[::1`
+track (true, true) (true, true) (false, false) (true, true)
+tiếng 50 hình 50
+khung sai true true true
+được xin khung khóa true
+đo đường truyền true true
+nhận đủ 100 true true
+chỉ có tiếng true true (false, true)
+nối không có kênh dữ liệu true true Some(true) true
+bên kia nhận 1
+lệch cách nén (false, false) (true, true) (false, false) (true, true)
+bên kia không có track (false, false) true
 nhiều kết nối 12
 nhận answer true
 không ai trả lời thì Ended: true

@@ -1,0 +1,225 @@
+## SRTP và SRTCP (RFC 3711) với bộ mã `AES128_CM_HMAC_SHA1_80` mà mọi trình duyệt dùng cho WebRTC: mã hóa, xác thực và chặn gói lặp. Thuần Dungeon, không đụng tới socket.
+## Mỗi `Context` lo một chiều. Người dùng thường chỉ cần `std.webrtc`.
+
+import std.bin
+import std.crypto
+import std.ice
+
+## @internal
+const TAG: int = 10
+## @internal
+const WINDOW: int = 1024
+## @internal
+const STREAM_LIMIT: int = 64
+
+## @internal
+struct Keys:
+    cipher: list[u64]
+    salt: list[u8]
+    auth: list[u8]
+
+## @internal
+struct Seen:
+    ssrc: int
+    top: int
+    bits: list[u64]
+
+## Khóa và trạng thái của một chiều.
+struct Context:
+    ## @internal
+    media: Keys
+    ## @internal
+    control: Keys
+    ## @internal
+    media_seen: list[Seen]
+    ## @internal
+    control_seen: list[Seen]
+    ## @internal
+    control_sent: int
+
+## @internal
+fn apply_stream(cipher: list[u64], iv: list[u8], data: inout list[u8], from: int, to: int):
+    let nonce: array[u32, 3] = [crypto.word_le(iv, 0), crypto.word_le(iv, 4), crypto.word_le(iv, 8)]
+    var counter = (iv[12].to_u32() << 24) | (iv[13].to_u32() << 16)
+    var at = from
+    while at < to:
+        let stream = crypto.key_stream(cipher, nonce, counter)
+        let end = at + 64 if at + 64 < to else to
+        for i in range(at, end):
+            let k = i - at
+            data[i] = data[i] ^ ((stream[k / 4] >> (k % 4 * 8).to_u32()) & 255).to_u8()
+        counter = counter.wrapping_add(4)
+        at += 64
+
+## @internal
+fn derived(master: list[u64], salt: list[u8], label: u8, size: int) -> list[u8]:
+    var iv = salt
+    iv[7] = iv[7] ^ label
+    var out: list[u8] = []
+    for _ in range(size):
+        out.push(0)
+    apply_stream(master, iv, out, 0, size)
+    return out
+
+## @internal
+fn session_keys(master: list[u64], salt: list[u8], first_label: u8) -> Keys:
+    return Keys(cipher=crypto.expand_key(derived(master, salt, first_label, 16)), salt=derived(master, salt, first_label + 2, 14), auth=derived(master, salt, first_label + 1, 20))
+
+## Khóa của một chiều từ khóa chính 16 byte và muối 14 byte (xem `dtls.Session.media_keys`).
+fn context(key: list[u8], salt: list[u8]) -> Result[Context, str]:
+    if key.len() != 16 or salt.len() != 14:
+        return Err("khóa SRTP phải dài 16 byte và muối 14 byte")
+    let master = crypto.expand_key(key)
+    return Ok(Context(media=session_keys(master, salt, 0), control=session_keys(master, salt, 3), media_seen=[], control_seen=[], control_sent=0))
+
+## @internal
+fn packet_iv(salt: list[u8], ssrc: int, index: int) -> list[u8]:
+    var iv = salt
+    for i in range(4):
+        iv[4 + i] = iv[4 + i] ^ ((ssrc >> (24 - 8 * i)) & 255).to_u8()
+    for i in range(6):
+        iv[8 + i] = iv[8 + i] ^ ((index >> (40 - 8 * i)) & 255).to_u8()
+    return iv
+
+## @internal
+fn same_tag(want: list[u8], data: list[u8], at: int) -> bool:
+    var diff: u8 = 0
+    for i in range(TAG):
+        diff = diff | (want[i] ^ data[at + i])
+    return diff == 0
+
+## Độ dài phần đầu của một gói RTP (kể cả danh sách CSRC và phần mở rộng); -1 khi gói sai dạng.
+fn header_size(packet: list[u8]) -> int:
+    if packet.len() < 12 or packet[0] >> 6 != 2:
+        return -1
+    var size = 12 + (packet[0] & 15).to_int() * 4
+    if (packet[0] & 16) != 0:
+        if packet.len() < size + 4:
+            return -1
+        size += 4 + ice.be16(packet, size + 2) * 4
+    return size if size <= packet.len() else -1
+
+## Số thứ tự 48 bit gần `top` nhất có 16 bit cuối là `seq` (RFC 3711 mục 3.3.1); -1 khi không có.
+## @internal
+fn full_index(top: int, seq: int) -> int:
+    if top < 0:
+        return seq
+    let low = top & 0xFFFF
+    var turn = top >> 16
+    if low < 32768 and seq - low > 32768:
+        turn -= 1
+    elif low >= 32768 and low - 32768 > seq:
+        turn += 1
+    return turn * 65536 + seq if turn >= 0 else -1
+
+## @internal
+fn find(seen: list[Seen], ssrc: int) -> int:
+    for i in range(seen.len()):
+        if seen[i].ssrc == ssrc:
+            return i
+    return -1
+
+impl Seen:
+    ## @internal
+    fn has(self, index: int) -> bool:
+        if index > self.top:
+            return false
+        if self.top - index >= WINDOW:
+            return true
+        return (self.bits[index / 64 % (WINDOW / 64)] >> (index % 64).to_u64()) & 1 == 1
+
+    ## @internal
+    fn mark(inout self, index: int):
+        if index > self.top:
+            let first = index - WINDOW + 1
+            for i in range(self.top + 1 if self.top + 1 > first else first, index):
+                if i >= 0:
+                    self.put(i, false)
+            self.top = index
+        self.put(index, true)
+
+    ## @internal
+    fn put(inout self, index: int, on: bool):
+        let word = index / 64 % (WINDOW / 64)
+        let bit: u64 = (1).to_u64() << (index % 64).to_u64()
+        let rest = self.bits[word] & (bit ^ 0xFFFFFFFFFFFFFFFF)
+        self.bits[word] = rest | bit if on else rest
+
+## @internal
+fn remember(seen: inout list[Seen], ssrc: int, index: int):
+    var at = find(seen, ssrc)
+    if at < 0:
+        var bits: list[u64] = []
+        for _ in range(WINDOW / 64):
+            bits.push(0)
+        at = seen.len()
+        seen.push(Seen(ssrc=ssrc, top=-1, bits=bits))
+    seen[at].mark(index)
+
+impl Context:
+    ## Mã hóa một gói RTP. `index` là số thứ tự 48 bit của gói (16 bit cuối trùng với số trong gói) và không bao giờ được dùng lại cho nội dung khác.
+    fn protect(self, packet: list[u8], index: int) -> Result[list[u8], str]:
+        let from = header_size(packet)
+        if from < 0 or index < 0 or index >= 281474976710656 or ice.be16(packet, 2) != index & 0xFFFF:
+            return Err("gói RTP sai dạng")
+        var out = packet
+        apply_stream(self.media.cipher, packet_iv(self.media.salt, ice.be32(packet, 8), index), out, from, packet.len())
+        out.extend(self.media_tag(out, index))
+        return Ok(out)
+
+    ## @internal
+    fn media_tag(self, sealed: list[u8], index: int) -> list[u8]:
+        var signed = sealed
+        bin.put_u32_be(signed, index >> 16)
+        return ice.hmac_sha1(self.media.auth, signed).slice(0, TAG)
+
+    ## Kiểm và giải mã một gói SRTP, trả gói RTP kèm số thứ tự 48 bit. `None` khi gói giả, hỏng, lặp lại hoặc quá cũ.
+    fn unprotect(inout self, packet: list[u8]) -> Option[(list[u8], int)]:
+        let from = header_size(packet)
+        let end = packet.len() - TAG
+        if from < 0 or end < from:
+            return None
+        let ssrc = ice.be32(packet, 8)
+        let at = find(self.media_seen, ssrc)
+        if at < 0 and self.media_seen.len() >= STREAM_LIMIT:
+            return None
+        let index = full_index(self.media_seen[at].top if at >= 0 else -1, ice.be16(packet, 2))
+        if index < 0 or (at >= 0 and self.media_seen[at].has(index)):
+            return None
+        var plain = packet.slice(0, end)
+        if not same_tag(self.media_tag(plain, index), packet, end):
+            return None
+        remember(self.media_seen, ssrc, index)
+        apply_stream(self.media.cipher, packet_iv(self.media.salt, ssrc, index), plain, from, end)
+        return Some((plain, index))
+
+    ## Mã hóa một gói RTCP (có thể gồm nhiều phần nối nhau).
+    fn protect_control(inout self, packet: list[u8]) -> Result[list[u8], str]:
+        if packet.len() < 8 or packet[0] >> 6 != 2:
+            return Err("gói RTCP sai dạng")
+        if self.control_sent >= 0x7FFFFFFF:
+            return Err("đã hết số thứ tự SRTCP cho khóa này")
+        self.control_sent += 1
+        var out = packet
+        apply_stream(self.control.cipher, packet_iv(self.control.salt, ice.be32(packet, 4), self.control_sent), out, 8, packet.len())
+        bin.put_u32_be(out, self.control_sent | 0x80000000)
+        out.extend(ice.hmac_sha1(self.control.auth, out).slice(0, TAG))
+        return Ok(out)
+
+    ## Kiểm và giải mã một gói SRTCP. `None` khi gói giả, hỏng, không mã hóa, lặp lại hoặc quá cũ.
+    fn unprotect_control(inout self, packet: list[u8]) -> Option[list[u8]]:
+        let end = packet.len() - TAG - 4
+        if end < 8 or packet[0] >> 6 != 2:
+            return None
+        let mark = ice.be32(packet, end)
+        let index = mark & 0x7FFFFFFF
+        let ssrc = ice.be32(packet, 4)
+        let at = find(self.control_seen, ssrc)
+        if mark < 0x80000000 or (at < 0 and self.control_seen.len() >= STREAM_LIMIT) or (at >= 0 and self.control_seen[at].has(index)):
+            return None
+        if not same_tag(ice.hmac_sha1(self.control.auth, packet.slice(0, end + 4)), packet, end + 4):
+            return None
+        remember(self.control_seen, ssrc, index)
+        var plain = packet.slice(0, end)
+        apply_stream(self.control.cipher, packet_iv(self.control.salt, ssrc, index), plain, 8, end)
+        return Some(plain)
