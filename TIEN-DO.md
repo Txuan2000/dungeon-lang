@@ -205,6 +205,8 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
+**Đã publish `0.1.3` lên npm (27/12/2026)**, commit `c97ff9b`, tag `v0.1.3`: CI 35 job đạt, 0 lỗi; `macos-arm64 (dg)` và `macos-arm64 (run-all)` chưa chạy với commit này vì GitHub thiếu máy. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.2, cài từ npm trên Windows chạy đúng. npm mất khoảng 10 phút sau khi đăng mới cho tải hai gói nền tảng.
+
 **Đã publish `0.1.2` lên npm (26/12/2026)**, commit `057bae1`, tag `v0.1.2`: CI xanh 35/35 job trên Windows, Linux và macOS (x64, arm64); bản Linux được GitHub build và chạy thử; bản Windows đã ký, chạy thử debug và release tại máy.
 **Đã publish `0.1.1` lên npm (26/12/2026)**, commit `6052c48`: trên Windows, cài từ npm, `install.ps1`, `install.sh` và `dg self-update` (từ một bản `dg` build từ mã nguồn trước đó) đều chạy đúng; bản Linux được GitHub chạy thử trước khi đóng gói, gói npm Linux chưa cài thử.
 **Đã publish `0.1.0-alpha.3` lên npm (24/12/2026)**, commit `8599f46`: cài thử từ npm trên Windows chạy đúng (debug + release); gói Linux chưa cài thử.
