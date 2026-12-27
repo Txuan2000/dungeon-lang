@@ -107,6 +107,50 @@ async fn main():
     )
 ";
 
+const SRC_OPERANDS: &str = "import std.task
+
+struct Pair:
+    a: list[str]
+    b: list[str]
+
+fn fill(n: int) -> list[str]:
+    var xs: list[str] = []
+    for i in range(0, n):
+        xs.push(f\"item {i}\")
+    return xs
+
+async fn late(n: int) -> list[str]:
+    await task.sleep_ms(200)
+    return fill(n)
+
+fn both(a: owned list[str], b: owned list[str]) -> int:
+    return a.len() + b.len()
+
+async fn in_list(n: int) -> int:
+    let xs = [fill(n), fill(n), await late(n)]
+    return xs.len()
+
+async fn in_struct(n: int) -> int:
+    let p = Pair(a=fill(n), b=await late(n))
+    return p.a.len()
+
+async fn in_call(n: int) -> int:
+    let moved = fill(n)
+    return both(moved, await late(n))
+
+async fn broken() -> int:
+    await task.sleep_ms(20)
+    panic(\"con bị lỗi giữa chừng\")
+
+async fn main():
+    await task.group(fn(g):
+        g.spawn(in_list({N}))
+        g.spawn(in_struct({N}))
+        g.spawn(in_call({N}))
+        g.spawn(broken())
+    )
+";
+
 fn live_after_cancel(dir: &Path, name: &str, src: &str) -> i64 {
     let dg = dir.join(format!("{name}.dg"));
     std::fs::write(&dg, src).unwrap();
@@ -158,7 +202,11 @@ fn cancelled_children_free_what_they_own() {
     }
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("async_cancel");
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, src) in [("shape", SRC), ("deep", SRC_DEEP)] {
+    for (name, src) in [
+        ("shape", SRC),
+        ("deep", SRC_DEEP),
+        ("operands", SRC_OPERANDS),
+    ] {
         let big = live_after_cancel(&dir, &format!("{name}_big"), &src.replace("{N}", "40"));
         let none = live_after_cancel(&dir, &format!("{name}_none"), &src.replace("{N}", "0"));
         assert_eq!(big - none, 0, "{name}: cancelled frames leaked");

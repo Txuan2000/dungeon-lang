@@ -1199,8 +1199,11 @@ impl<'a, 'g> Lx<'a, 'g> {
                 if *op == AssignOp::Set {
                     let nv = self.expr(value);
                     let newop = self.consume(nv, &ty);
+                    let mut held = vec![];
+                    self.hold(&newop, &ty, &mut held);
                     let tv = self.expr(target);
                     let tp = self.place_of(tv, &ty);
+                    self.release(held);
                     if !self.g.is_copy(&ty) {
                         self.emit(S::Drop(tp.clone()));
                     }
@@ -2049,12 +2052,12 @@ impl<'a, 'g> Lx<'a, 'g> {
                 if es.is_empty() {
                     return Val::Unit;
                 }
-                let ops = es.iter().map(|x| self.consume_expr(x)).collect();
+                let ops = self.consume_all(es.iter());
                 let tid = self.pb.intern(&ty);
                 self.assign_temp(&ty, Rvalue::Struct(tid, ops))
             }
             ExprKind::List(es) => {
-                let ops = es.iter().map(|x| self.consume_expr(x)).collect();
+                let ops = self.consume_all(es.iter());
                 match &ty {
                     Ty::Array(el, _) => {
                         let eit = self.pb.slot_ty(el);
@@ -2069,10 +2072,12 @@ impl<'a, 'g> Lx<'a, 'g> {
             }
             ExprKind::Dict(kvs) => {
                 let Ty::Dict(k, v) = &ty else { unreachable!() };
+                let mut held = vec![];
                 let pairs = kvs
                     .iter()
-                    .map(|(a, b)| (self.consume_expr(a), self.consume_expr(b)))
+                    .map(|(a, b)| (self.held_expr(a, &mut held), self.held_expr(b, &mut held)))
                     .collect();
+                self.release(held);
                 let (kit, vit) = (self.pb.slot_ty(k), self.pb.slot_ty(v));
                 self.assign_temp(&ty, Rvalue::Dict(kit, vit, pairs))
             }
@@ -2222,6 +2227,33 @@ impl<'a, 'g> Lx<'a, 'g> {
         let ty = self.ty(e);
         let v = self.expr(e);
         self.consume(v, &ty)
+    }
+
+    fn hold(&mut self, op: &Operand, ty: &Ty, held: &mut Vec<LocalId>) {
+        if let Operand::Copy(Place::Local(l)) = op {
+            if !self.g.is_copy(ty) {
+                self.register(*l);
+                held.push(*l);
+            }
+        }
+    }
+
+    fn release(&mut self, held: Vec<LocalId>) {
+        let owned = &mut self.frames.last_mut().unwrap().owned;
+        owned.retain(|l| !held.contains(l));
+    }
+
+    fn held_expr(&mut self, e: &Expr, held: &mut Vec<LocalId>) -> Operand {
+        let op = self.consume_expr(e);
+        self.hold(&op, &self.ty(e), held);
+        op
+    }
+
+    fn consume_all<'e>(&mut self, es: impl Iterator<Item = &'e Expr>) -> Vec<Operand> {
+        let mut held = vec![];
+        let ops = es.map(|e| self.held_expr(e, &mut held)).collect();
+        self.release(held);
+        ops
     }
 
     fn fmt_parts(&mut self, parts: &[FPart]) -> Vec<FmtPart> {
@@ -2448,6 +2480,7 @@ impl<'a, 'g> Lx<'a, 'g> {
             CallRes::Struct { ty: st, order } => {
                 let Ty::Adt(sa, _) = &st else { unreachable!() };
                 let ref_fields = self.g.adts[*sa].ref_fields.clone();
+                let mut held = vec![];
                 let ops: Vec<Operand> = args
                     .iter()
                     .enumerate()
@@ -2464,9 +2497,10 @@ impl<'a, 'g> Lx<'a, 'g> {
                             self.emit(S::Assign(local(l), Rvalue::Ref(p)));
                             cp(local(l))
                         }
-                        _ => self.consume_expr(&a.value),
+                        _ => self.held_expr(&a.value, &mut held),
                     })
                     .collect();
+                self.release(held);
                 let ops = order.iter().map(|&i| ops[i].clone()).collect();
                 let tid = self.pb.intern(&st);
                 self.assign_temp(&st, Rvalue::Struct(tid, ops))
@@ -2482,7 +2516,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                 Val::Op(cp(local(l)))
             }
             CallRes::Variant { ty: vt, idx } => {
-                let ops = args.iter().map(|a| self.consume_expr(&a.value)).collect();
+                let ops = self.consume_all(args.iter().map(|a| &a.value));
                 let tid = self.pb.intern(&vt);
                 self.assign_temp(&vt, Rvalue::Variant(tid, idx as u32, ops))
             }
@@ -2496,13 +2530,17 @@ impl<'a, 'g> Lx<'a, 'g> {
                 let fid = self.pb.funcs[&(f, targs.clone())];
                 let skip = method as usize;
                 let mut ops: Vec<Option<Operand>> = vec![None; fd.params.len()];
+                let mut held = vec![];
                 if let Some(r) = recv.filter(|_| method) {
-                    ops[0] = Some(self.arg(fd, 0, &targs, r));
+                    ops[0] = Some(self.arg(fd, 0, &targs, r, &mut held));
                 }
                 let mut extra = vec![];
                 for (i, a) in args.iter().enumerate() {
                     match order.iter().position(|&o| o == i) {
-                        Some(k) => ops[k + skip] = Some(self.arg(fd, k + skip, &targs, &a.value)),
+                        Some(k) => {
+                            let op = self.arg(fd, k + skip, &targs, &a.value, &mut held);
+                            ops[k + skip] = Some(op);
+                        }
                         // `@c_varargs` extra argument: by value (str stays a str)
                         None => {
                             let aty = self.ty(&a.value);
@@ -2511,6 +2549,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                         }
                     }
                 }
+                self.release(held);
                 let mut ops: Vec<Operand> = ops.into_iter().map(|o| o.unwrap()).collect();
                 ops.extend(extra);
                 if fd.decl.ret_ref {
@@ -2734,12 +2773,23 @@ impl<'a, 'g> Lx<'a, 'g> {
         )));
     }
 
-    fn arg(&mut self, fd: &FnDef, k: usize, targs: &[Ty], a: &Expr) -> Operand {
+    fn arg(
+        &mut self,
+        fd: &FnDef,
+        k: usize,
+        targs: &[Ty],
+        a: &Expr,
+        held: &mut Vec<LocalId>,
+    ) -> Operand {
         let p = &fd.params[k];
         let pty = p.ty.subst(targs);
         match pass(self.g, fd, p.mode, &pty) {
-            Pass::Owned if self.t.moves.contains(&a.id) => self.move_var(a),
-            Pass::Owned => self.consume_expr(a),
+            Pass::Owned if self.t.moves.contains(&a.id) => {
+                let op = self.move_var(a);
+                self.hold(&op, &pty, held);
+                op
+            }
+            Pass::Owned => self.held_expr(a, held),
             Pass::Ref => {
                 let v = self.expr(a);
                 self.borrow(v, &pty)
@@ -2807,9 +2857,10 @@ impl<'a, 'g> Lx<'a, 'g> {
             ) => {
                 let rv = self.expr(recv);
                 let mut ops = vec![self.borrow(rv, rty)];
+                let mut held = vec![];
                 for a in args {
                     let o = if b == B::DictInsert {
-                        self.consume_expr(&a.value)
+                        self.held_expr(&a.value, &mut held)
                     } else {
                         let aty = self.ty(&a.value);
                         let v = self.expr(&a.value);
@@ -2817,6 +2868,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     };
                     ops.push(o);
                 }
+                self.release(held);
                 self.assign_temp(ty, Rvalue::Builtin(b, ops, ity))
             }
             BM::Ir(B::GroupSpawn) => {
