@@ -1,0 +1,17 @@
+struct User:
+    name: str
+    city: str
+    age: int
+
+fn make(i: int) -> User:
+    return User(name=f"user{i % 100}", city="Hue", age=i % 90)
+
+fn score(u: User) -> int:
+    let tag = u.name + u.city
+    return tag.len() + u.age
+
+fn main():
+    var total = 0
+    for i in range(4000000):
+        total += score(make(i))
+    print(total)
