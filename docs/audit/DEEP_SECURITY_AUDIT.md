@@ -24,7 +24,7 @@ Có 12 mục, 9 đã sửa. Nặng nhất là BLD-01: build dùng lại mã cũ 
 | COR-03 | Low | Task đang đợi kênh có thể panic đúng lúc `main` kết thúc | Đã sửa |
 | COR-04 | Low | JS: task ngủ thức sai thứ tự khi máy chậm, khác bản native | Đã sửa |
 | SEC-03 | Low | JS, WASM: JSON lồng gần 512 tầng có thể tràn ngăn xếp | Đã sửa |
-| PERF-01 | Low | Giá trị `owned` dùng lần cuối vẫn bị sao chép sâu khi đưa vào list hoặc dict | Chưa sửa |
+| PERF-01 | Low | Giá trị `owned` dùng lần cuối vẫn bị sao chép sâu khi đưa vào list hoặc dict | Đã sửa |
 
 COR: xem `COMPILER_CORRECTNESS.md`, `MEMORY_SAFETY.md`. BLD, PERF: `BUILD_PERFORMANCE.md`. Thứ tự xử lý: `REMEDIATION_PLAN.md`.
 
@@ -92,8 +92,8 @@ Hai cột dưới tách phần tôi tự chạy và phần do agent phụ chạy
 
 ## Năm câu hỏi
 
-1. **Đủ an toàn cho production chưa?** Trên Windows x64, sau các sửa đổi này: có, cho chương trình không phụ thuộc vào mục còn mở (PERF-01). Linux và macOS phải đợi CI xanh cho đúng commit. Bản 0.1.3 đang phát hành còn SEC-01 và SEC-02, nên server Windows phục vụ file tĩnh không nên để `.git`, `.env` trong thư mục đó.
+1. **Đủ an toàn cho production chưa?** Trên Windows x64, sau các sửa đổi này: có. Linux và macOS phải đợi CI xanh cho đúng commit. Bản 0.1.3 đang phát hành còn SEC-01 và SEC-02, nên server Windows phục vụ file tĩnh không nên để `.git`, `.env` trong thư mục đó.
 2. **Ngữ nghĩa giữa các backend có nhất quán không?** Có, trong phạm vi đã thử: không lượt nào khác nhau (chi tiết ở `COMPILER_CORRECTNESS.md`).
 3. **Build tăng dần có đáng tin không?** Phần chia khối: có. Phần cache của header C: trước đây không, nay có.
 4. **Phải sửa gì trước bản kế tiếp?** Gộp các sửa đổi, đợi `sanitize` và Linux xanh. BLD-01, SEC-01, SEC-02 đủ lý do để ra bản vá.
-5. **Còn rủi ro gì?** PERF-01 còn mở, các nhánh chỉ kiểm được trên CI, và phần nằm ngoài bảo đảm: mã C, Rust, Python ghép vào.
+5. **Còn rủi ro gì?** Các nhánh chỉ kiểm được trên CI, và phần nằm ngoài bảo đảm: mã C, Rust, Python ghép vào.

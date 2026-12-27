@@ -11,10 +11,12 @@ use dg_ir::*;
 mod contracts;
 mod facts;
 mod fuse;
+mod last_use;
 mod no_panic;
 
 pub use contracts::expose;
 pub use facts::no_panic::never_panics;
+pub use last_use::move_last_uses;
 pub use no_panic::{panics_in, MayPanic};
 
 /// Work done per pass over a whole program (see `optimize_stats`).
@@ -243,6 +245,35 @@ fn root(p: &Place) -> LocalId {
         | Place::Index(b, _)
         | Place::IndexU(b, _) => root(b),
     }
+}
+
+fn definition<'a>(types: &'a [TypeDef], locals: &'a [Ty], p: &Place) -> Option<&'a TypeDefKind> {
+    match place_type(types, locals, p)? {
+        Ty::Adt(t) => Some(&types.get(*t)?.kind),
+        _ => None,
+    }
+}
+
+fn place_type<'a>(types: &'a [TypeDef], locals: &'a [Ty], p: &Place) -> Option<&'a Ty> {
+    Some(match p {
+        Place::Local(x) => locals.get(*x)?,
+        Place::Deref(q) => match place_type(types, locals, q)? {
+            Ty::Ref(t) => t,
+            _ => return None,
+        },
+        Place::Field(q, i) => match definition(types, locals, q)? {
+            TypeDefKind::Struct { fields, .. } => &fields.get(*i)?.1,
+            _ => return None,
+        },
+        Place::VariantField(q, variant, i) => match definition(types, locals, q)? {
+            TypeDefKind::Enum { variants } => variants.get(*variant)?.1.get(*i)?,
+            _ => return None,
+        },
+        Place::Index(q, _) | Place::IndexU(q, _) => match place_type(types, locals, q)? {
+            Ty::List(t) | Ty::Array(t, _) => t,
+            _ => return None,
+        },
+    })
 }
 
 // ---------------------------------------------------------------- 1. constant folding

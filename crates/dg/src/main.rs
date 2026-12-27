@@ -476,6 +476,10 @@ fn front(
             }
             if runs {
                 dg_ir::prune::prune(&mut out.program);
+                if !asked.debugger {
+                    dg_opt::move_last_uses(&mut out.program);
+                    still_valid(&out.program, "chuyển giá trị ở lần dùng cuối")?;
+                }
             }
             // S6: `unsafe:` blocks of the project, then of each package (files are named `<pkg>/src/...`).
             let mut counts = vec![(input.name.clone(), 0)];

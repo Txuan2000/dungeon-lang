@@ -1,0 +1,28 @@
+import std.thread
+
+struct Held:
+    cell: Rc[int]
+
+fn on_threads(rows: owned list[str]) -> (list[list[str]], int):
+    let n = thread.scope(fn(s):
+        let a = s.spawn(fn(): rows.len())
+        let b = s.spawn(fn(): rows[0].len())
+        return a.join() + b.join()
+    )
+    return ([rows], n)
+
+fn sent(rows: owned list[str]) -> list[list[str]]:
+    let (tx, rx) = thread.channel[list[list[str]]]()
+    let all = [rows]
+    tx.send(all)
+    return rx.recv()
+
+fn drops_last(cell: owned Held) -> int:
+    let weak = cell.cell.downgrade()
+    let all = [cell]
+    return 1 if weak.upgrade().is_some() and all.len() == 1 else 0
+
+fn main():
+    print(on_threads(["one", "two"]))
+    print(sent(["three"]))
+    print(drops_last(Held(cell=rc(5))))

@@ -14,6 +14,7 @@
 
 ### Đổi
 - `dg build --release` nhanh hơn khoảng 8% với chương trình lớn, vì không còn mang thông tin gỡ lỗi không dùng tới qua LLVM.
+- Biến cục bộ và tham số `owned` được chuyển thay vì sao chép sâu ở lần dùng cuối (`xs.push(row)`, `[node]`, `d[k] = row`). Dựng cấu trúc lồng nhau dần không còn tốn chi phí bậc hai: 2000 tầng từ 105 ms còn dưới 1 ms.
 
 ### Sửa
 - `dg` thử tải lại tối đa hai lần khi mạng lỗi tạm thời (mất phân giải tên, đứt kết nối, máy chủ trả 5xx) thay vì hỏng ngay cả lần build. Lỗi 4xx, sai mã băm và hết giờ chờ vẫn dừng ngay.
