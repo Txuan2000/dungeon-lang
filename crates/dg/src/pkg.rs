@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn offline_resolve_rejects_a_tampered_git_cache() {
-        let sha = format!("r12{}{}", std::process::id(), "0".repeat(40));
+        let sha = format!("{:0>24x}{}", std::process::id(), "0".repeat(40));
         let dir = toolchain::pkg_cache_dir(&sha).unwrap();
         let _ = fs::remove_dir_all(&dir);
         for (rel, body) in FILES {
