@@ -172,6 +172,27 @@ async fn through(url: str, password: str) -> str:
                     let why = await running
                     return f"{good} tin"
 
+async fn seen_through(url: str) -> bool:
+    var opt = tracks([webrtc.video()])
+    opt.turn = [webrtc.Turn(url=url, username="ann", password="mở cửa", ca_pem="")]
+    opt.relay_only = true
+    match await webrtc.offer(opt):
+        Err(_) => return false
+        Ok(a) =>
+            match await webrtc.answer(a.sdp, tracks([webrtc.video()])):
+                Err(_) => return false
+                Ok(b) =>
+                    let accepted = a.accept(b.sdp)
+                    let other = b
+                    let running = mirror(other)
+                    let connected = await a.next()
+                    let sent = await a.send_frame(0, picture(0, true), 0)
+                    let same = (await a.next_frame()).map(fn(f): f.data == picture(0, true)).unwrap_or(false)
+                    await a.close()
+                    let count = await running
+                    await b.close()
+                    return same
+
 async fn relayed():
     match await relay.start():
         Err(e) => print("relay", e.text())
@@ -179,6 +200,7 @@ async fn relayed():
             print("TURN qua UDP:", await through("turn:" + r.port, "mở cửa"))
             let first = r.carried.get()
             print("đi qua máy chủ", first > 0)
+            print("hình qua TURN", await seen_through("turn:" + r.port), await seen_through("turn:" + r.line_port + "?transport=tcp"))
             print("TURN qua TCP:", await through("turn:" + r.line_port + "?transport=tcp", "mở cửa"))
             print("đi qua máy chủ", r.carried.get() > first)
             print("sai mật khẩu TURN:", await through("turn:" + r.port, "sai"))
@@ -186,12 +208,142 @@ async fn relayed():
     for url in ["turn:", "http://x", "turn:a:1?transport=sctp", "turn:a:b:c", "turn:[::1"]:
         print(url, await through(url, "x"))
 
+fn tracks(all: list[sdp.Track]) -> webrtc.Options:
+    var opt = webrtc.options()
+    opt.tracks = all
+    return opt
+
+async fn meet_with(mine: list[sdp.Track], theirs: list[sdp.Track], change: owned fn(str) -> str) -> Result[(webrtc.Peer, webrtc.Peer), str]:
+    let a = (await webrtc.offer(tracks(mine)))?
+    let b = (await webrtc.answer(change(a.sdp), tracks(theirs)))?
+    let ok = a.accept(b.sdp)?
+    match await a.next():
+        Some(Connected) => return Ok((a, b))
+        _ => return Err("không kết nối được")
+
+async fn mirror(p: webrtc.Peer) -> int:
+    var seen = 0
+    while true:
+        match await p.next_frame():
+            None => break
+            Some(f) =>
+                seen += 1
+                let sent = await p.send_frame(f.track, f.data, f.time_us)
+    return seen
+
+fn picture(n: int, key: bool) -> list[u8]:
+    var out = fill(n, 20000 if key else 3000)
+    out[0] = 16 if key else 17
+    return out
+
+async fn play():
+    match await meet_with([webrtc.audio(), webrtc.video()], [webrtc.audio(), webrtc.video()], fn(s): s):
+        Err(e) => print("play", e)
+        Ok((a, b)) =>
+            let other = b
+            let running = mirror(other)
+            print("track", a.track_open(0), a.track_open(1), a.track_open(2), b.track_open(1))
+            var sound = 0
+            var image = 0
+            for i in range(50):
+                let one = await a.send_frame(0, fill(i, 80), i * 20000)
+                let two = await a.send_frame(1, picture(i, i == 0), i * 20000)
+                if one.is_err() or two.is_err():
+                    print("gửi hỏng", one, two)
+                for _ in range(2):
+                    match await a.next_frame():
+                        None => print("đứt")
+                        Some(f) =>
+                            let k = f.time_us / 20000
+                            if f.track == 0 and f.data == fill(k, 80):
+                                sound += 1
+                            if f.track == 1 and f.data == picture(k, k == 0) and f.key == (k == 0):
+                                image += 1
+            print("tiếng", sound, "hình", image)
+            print("khung sai", (await a.send_frame(0, [], 0)).is_err(), (await a.send_frame(7, [1], 0)).is_err(), (await a.send_frame(1, [1], -1)).is_err())
+            let earlier = a.keyframe_wanted(1)
+            b.ask_keyframe(1)
+            var asked = false
+            for _ in range(200):
+                asked = asked or a.keyframe_wanted(1)
+                if not asked:
+                    await task.sleep_ms(10)
+            print("được xin khung khóa", asked)
+            for _ in range(300):
+                if a.quality(1).round_trip_ms == 0:
+                    await task.sleep_ms(10)
+            let q = a.quality(1)
+            print("đo đường truyền", q.lost_percent == 0, q.round_trip_ms > 0 and q.round_trip_ms < 1000)
+            await a.close()
+            print("nhận đủ", await running, (await a.next_frame()).is_none(), (await a.send_frame(0, [1], 0)).is_err())
+            await b.close()
+
+fn without_data(s: str) -> str:
+    var out = ""
+    var skip = false
+    for line in s.split("\r\n"):
+        if line.starts_with("m="):
+            skip = line.starts_with("m=application")
+        if line.starts_with("a=group:"):
+            out += "a=group:BUNDLE 1\r\n"
+        elif line != "" and not skip:
+            out += line + "\r\n"
+    return out
+
+async fn only_sound():
+    let opt = tracks([sdp.Track(codec=sdp.Codec.Opus, send=true, receive=false)])
+    match await webrtc.offer(opt):
+        Err(e) => print(e)
+        Ok(a) =>
+            match await webrtc.answer(without_data(a.sdp), tracks([webrtc.audio()])):
+                Err(e) => print("chỉ có tiếng", e)
+                Ok(b) =>
+                    print("chỉ có tiếng", not b.sdp.contains("m=application"), b.sdp.contains("a=recvonly"), b.track_open(0))
+                    await b.close()
+            await a.close()
+
+async fn talk_only():
+    match await webrtc.offer(tracks([webrtc.audio()])):
+        Err(e) => print(e)
+        Ok(a) =>
+            match await webrtc.answer(without_data(a.sdp), tracks([webrtc.audio()])):
+                Err(e) => print(e)
+                Ok(b) =>
+                    let accepted = a.accept(b.sdp)
+                    let other = b
+                    let running = mirror(other)
+                    let connected = (await a.next()).is_some()
+                    let sent = await a.send_frame(0, fill(1, 80), 0)
+                    let back = (await a.next_frame()).map(fn(f): f.data == fill(1, 80))
+                    print("nối không có kênh dữ liệu", accepted.is_ok(), connected, back, (await a.send_text(0, "x")).is_err())
+                    await a.close()
+                    print("bên kia nhận", await running)
+                    await b.close()
+
+async fn mismatch():
+    match await meet_with([webrtc.video(), webrtc.audio()], [webrtc.video_h264(), webrtc.audio()], fn(s): s):
+        Err(e) => print("lệch", e)
+        Ok((a, b)) =>
+            print("lệch cách nén", a.track_open(0), a.track_open(1), b.track_open(0), b.track_open(1))
+            await a.close()
+            await b.close()
+    match await meet_with([webrtc.video()], [], fn(s): s):
+        Err(e) => print("lệch", e)
+        Ok((a, b)) =>
+            print("bên kia không có track", a.track_open(0), (await a.send_frame(0, [16], 0)).is_err())
+            await a.close()
+            await b.close()
+
 async fn main():
     print("SDP hỏng", (await webrtc.answer("v=0\r\n", webrtc.options())).is_err())
     await chat()
     await flood()
     await wrong_identity()
     await relayed()
+    await play()
+    await only_sound()
+    await talk_only()
+    await mismatch()
     var all: list[task.Task[bool]] = []
     for i in range(12):
         all.push(one_of_many(i))

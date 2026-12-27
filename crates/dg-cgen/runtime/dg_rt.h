@@ -5300,7 +5300,8 @@ static int64_t dg_term_key(void) { return dg_term.key; }
 #ifdef DG_DTLS
 #ifdef __wasm__
 static int64_t dg_dtls_new(void* print) { dg_u8s_set(print, NULL, 0); return -1; }
-static int64_t dg_dtls_start(int64_t id, int64_t client, void* peer) { (void)id; (void)client; (void)peer; return 6; }
+static int64_t dg_dtls_start(int64_t id, int64_t client, int64_t media, void* peer) { (void)id; (void)client; (void)media; (void)peer; return 6; }
+static int64_t dg_dtls_media_keys(int64_t id, void* out) { (void)id; (void)out; return 6; }
 static int64_t dg_dtls_step(int64_t id, void* in, int64_t now) { (void)id; (void)in; (void)now; return 6; }
 static int64_t dg_dtls_read(int64_t id, void* in, int64_t now, void* out) { (void)id; (void)in; (void)now; (void)out; return 6; }
 static int64_t dg_dtls_write(int64_t id, void* data, int64_t now) { (void)id; (void)data; (void)now; return 6; }
@@ -5313,7 +5314,8 @@ static void dg_dtls_close(int64_t id) { (void)id; }
 void* dgd_new(void);
 void dgd_free(void* s);
 const unsigned char* dgd_fingerprint(void* s);
-int dgd_start(void* s, int client, const unsigned char* peer);
+int dgd_start(void* s, int client, int media, const unsigned char* peer);
+int dgd_media_keys(void* s, unsigned char out[60]);
 int dgd_handshake(void* s, const unsigned char* in, size_t n, int64_t now);
 int dgd_read(void* s, const unsigned char* in, size_t n, int64_t now, unsigned char* p, size_t cap, size_t* got);
 int dgd_more(void* s);
@@ -5348,10 +5350,17 @@ static int64_t dg_dtls_new(void* print) {
     dg_u8s_set(print, (const char*)dgd_fingerprint(c), 32);
     return (int64_t)dg_dtls_slots[at].gen << 32 | at;
 }
-static int64_t dg_dtls_start(int64_t id, int64_t client, void* peer) {
+static int64_t dg_dtls_start(int64_t id, int64_t client, int64_t media, void* peer) {
     void* c = dg_dtls_get(id);
     dg_u8s* p = (dg_u8s*)peer;
-    return c && p->len == 32 && dgd_start(c, client != 0, p->data) ? 0 : 6;
+    return c && p->len == 32 && dgd_start(c, client != 0, media != 0, p->data) ? 0 : 6;
+}
+static int64_t dg_dtls_media_keys(int64_t id, void* out) {
+    void* c = dg_dtls_get(id);
+    unsigned char keys[60];
+    if (!c || !dgd_media_keys(c, keys)) return 6;
+    dg_u8s_set(out, (const char*)keys, sizeof keys);
+    return 0;
 }
 static int64_t dg_dtls_step(int64_t id, void* in, int64_t now) {
     void* c = dg_dtls_get(id);

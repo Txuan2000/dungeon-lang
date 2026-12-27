@@ -1,0 +1,885 @@
+## Âm thanh và hình ảnh qua RTP (RFC 3550) cho WebRTC: chia khung đã nén (Opus, VP8, H.264) thành gói, ráp lại ở đầu nhận, xin gửi lại gói mất (NACK), xin khung khóa (PLI)
+## và báo cáo RTCP. Thuần tính toán: không mở socket, không đọc đồng hồ; người gọi đưa vào giờ `now` tính bằng mili giây. Ứng dụng thường chỉ cần `std.webrtc`.
+
+import std.bin
+import std.ice
+import std.sdp
+import std.srtp
+
+## @internal
+const PAYLOAD: int = 1100
+## @internal
+const FRAME_LIMIT: int = 1048576
+## @internal
+const KEPT: int = 1024
+## @internal
+const SPAN: int = 1024
+## @internal
+const WAITING_FRAMES: int = 256
+## @internal
+const WAITING_BYTES: int = 8388608
+## @internal
+const NACK_TRIES: int = 10
+## @internal
+const REPORT_MS: int = 1000
+
+## Một khung đã nén, trọn vẹn. Với H.264, `data` là các NAL có mã bắt đầu `00 00 00 01` (Annex B).
+struct Frame:
+    ## Số thứ tự của track trong `Options.tracks`.
+    track: int
+    data: list[u8]
+    ## Giờ của khung tính bằng micro giây, kể từ khung đầu tiên nhận được của track này.
+    time_us: int
+    ## Giải mã được mà không cần khung trước nó. Luôn đúng với Opus.
+    key: bool
+
+## @internal
+struct Packet:
+    last: bool
+    kind: int
+    seq: int
+    time: int
+    ssrc: int
+    mid: str
+    body: list[u8]
+
+## @internal
+fn parse(raw: list[u8], mid_id: int) -> Option[Packet]:
+    let from = srtp.header_size(raw)
+    if from < 0:
+        return None
+    var end = raw.len()
+    if (raw[0] & 32) != 0:
+        let pad = raw[end - 1].to_int()
+        if pad == 0 or from + pad > end:
+            return None
+        end -= pad
+    var mid = ""
+    let ext = 12 + (raw[0] & 15).to_int() * 4
+    if mid_id > 0 and (raw[0] & 16) != 0 and ice.be16(raw, ext) == 0xBEDE:
+        var at = ext + 4
+        while at < from:
+            let id = (raw[at] >> 4).to_int()
+            let size = (raw[at] & 15).to_int() + 1
+            if raw[at] == 0:
+                at += 1
+                continue
+            if id == 15 or at + 1 + size > from:
+                break
+            if id == mid_id:
+                mid = bin.lossy_text(raw.slice(at + 1, at + 1 + size))
+            at += 1 + size
+    return Some(Packet(last=raw[1] >= 128, kind=(raw[1] & 127).to_int(), seq=ice.be16(raw, 2), time=ice.be32(raw, 4), ssrc=ice.be32(raw, 8), mid=mid, body=raw.slice(from, end)))
+
+## @internal
+fn write(last: bool, kind: int, seq: int, time: int, ssrc: int, body: list[u8]) -> list[u8]:
+    var out: list[u8] = [128]
+    bin.put_u8(out, kind + (128 if last else 0))
+    bin.put_u16_be(out, seq & 0xFFFF)
+    bin.put_u32_be(out, time & 0xFFFFFFFF)
+    bin.put_u32_be(out, ssrc)
+    out.extend(body)
+    return out
+
+## Vị trí `(đầu, cuối)` của từng NAL trong một khung H.264 dạng Annex B.
+## @internal
+fn nal_units(frame: list[u8]) -> list[(int, int)]:
+    var out: list[(int, int)] = []
+    var from = -1
+    var zeros = 0
+    for i in range(frame.len()):
+        if frame[i] == 1 and zeros >= 2:
+            if from >= 0 and i - zeros > from:
+                out.push((from, i - zeros))
+            from = i + 1
+        zeros = zeros + 1 if frame[i] == 0 else 0
+    if from >= 0 and frame.len() - zeros > from:
+        out.push((from, frame.len() - zeros))
+    return out
+
+## @internal
+fn split_nal(nal: list[u8], out: inout list[list[u8]]):
+    if nal.len() <= PAYLOAD:
+        out.push(nal)
+        return
+    var at = 1
+    while at < nal.len():
+        let end = at + PAYLOAD if at + PAYLOAD < nal.len() else nal.len()
+        var edge: u8 = 0
+        if at == 1:
+            edge = 128
+        elif end == nal.len():
+            edge = 64
+        var piece: list[u8] = [(nal[0] & 224) | 28, (nal[0] & 31) | edge]
+        piece.extend(nal.slice(at, end))
+        out.push(piece)
+        at = end
+
+## Chia một khung thành phần thân của các gói RTP.
+## @internal
+fn pieces(codec: sdp.Codec, frame: list[u8], picture: int) -> Result[list[list[u8]], str]:
+    if frame.is_empty() or frame.len() > FRAME_LIMIT:
+        return Err("khung rỗng hoặc dài quá 1 MiB")
+    var out: list[list[u8]] = []
+    match codec:
+        Opus =>
+            if frame.len() > PAYLOAD:
+                return Err(f"khung Opus dài quá {PAYLOAD} byte")
+            out.push(frame)
+        Vp8 =>
+            var at = 0
+            while at < frame.len():
+                let end = at + PAYLOAD if at + PAYLOAD < frame.len() else frame.len()
+                var piece: list[u8] = [144 if at == 0 else 128, 128]
+                bin.put_u16_be(piece, (picture & 0x7FFF) | 0x8000)
+                piece.extend(frame.slice(at, end))
+                out.push(piece)
+                at = end
+        H264 =>
+            for (from, to) in nal_units(frame):
+                let kind = (frame[from] & 31).to_int()
+                if kind == 0 or kind > 23:
+                    return Err(f"NAL loại {kind} không gửi được")
+                if kind != 9 and kind != 12:
+                    split_nal(frame.slice(from, to), out)
+            if out.is_empty():
+                return Err("khung H.264 phải có dạng Annex B (mỗi NAL đứng sau 00 00 01)")
+    return Ok(out)
+
+## Ý nghĩa của phần thân một gói: mở đầu khung, mở đầu khung khóa, và dữ liệu. Dữ liệu rỗng là gói chỉ có phần đệm.
+## @internal
+struct Part:
+    starts: bool
+    starts_key: bool
+    data: list[u8]
+
+## @internal
+fn open_vp8(body: list[u8]) -> Option[Part]:
+    var at = 1
+    if body[0] >= 128:
+        if body.len() < 2:
+            return None
+        let more = body[1]
+        at = 2
+        if more >= 128:
+            if at >= body.len():
+                return None
+            at += 2 if body[at] >= 128 else 1
+        if (more & 64) != 0:
+            at += 1
+        if (more & 48) != 0:
+            at += 1
+    if at >= body.len():
+        return None
+    let starts = (body[0] & 23) == 16
+    return Some(Part(starts=starts, starts_key=starts and (body[at] & 1) == 0, data=body.slice(at, body.len())))
+
+## @internal
+fn add_nal(out: inout list[u8], nal: list[u8]):
+    out.extend([0, 0, 0, 1])
+    out.extend(nal)
+
+## @internal
+fn is_key_nal(kind: int) -> bool:
+    return kind == 5 or kind == 7
+
+## @internal
+fn open_h264(body: list[u8]) -> Option[Part]:
+    if body.len() < 2:
+        return None
+    let kind = (body[0] & 31).to_int()
+    var data: list[u8] = []
+    if kind >= 1 and kind <= 23:
+        add_nal(data, body)
+        return Some(Part(starts=true, starts_key=is_key_nal(kind), data=data))
+    if kind == 24:
+        var at = 1
+        var key = false
+        while at + 2 <= body.len():
+            let size = ice.be16(body, at)
+            if size == 0 or at + 2 + size > body.len():
+                return None
+            key = key or is_key_nal((body[at + 2] & 31).to_int())
+            add_nal(data, body.slice(at + 2, at + 2 + size))
+            at += 2 + size
+        return Some(Part(starts=true, starts_key=key, data=data)) if not data.is_empty() else None
+    if kind == 28:
+        let starts = body[1] >= 128
+        if starts:
+            add_nal(data, [(body[0] & 224) | (body[1] & 31)])
+        data.extend(body.slice(2, body.len()))
+        return Some(Part(starts=starts, starts_key=starts and is_key_nal((body[1] & 31).to_int()), data=data))
+    return None
+
+## `None` khi phần thân sai dạng.
+## @internal
+fn open_body(codec: sdp.Codec, body: list[u8]) -> Option[Part]:
+    if body.is_empty():
+        return Some(Part(starts=false, starts_key=false, data=[]))
+    match codec:
+        Opus => return Some(Part(starts=true, starts_key=true, data=body))
+        Vp8 => return open_vp8(body)
+        H264 => return open_h264(body)
+
+## @internal
+struct Held:
+    last: bool
+    time: int
+    part: Option[Part]
+
+## @internal
+struct Missing:
+    index: int
+    tries: int
+    again: int
+
+## @internal
+struct Receiver:
+    line: sdp.MediaLine
+    ssrc: int
+    held: dict[int, Held]
+    next: int
+    top: int
+    needs_key: bool
+    stuck_since: int
+    missing: list[Missing]
+    ask_at: int
+    clock_top: int
+    clock_first: int
+    first: int
+    got: int
+    reported: int
+    reported_got: int
+    jitter: float
+    transit: int
+    report_mid: int
+    report_at: int
+    frames: list[Frame]
+    bytes: int
+
+## @internal
+struct Kept:
+    index: int
+    sent_at: int
+    data: list[u8]
+
+## @internal
+struct Sender:
+    line: sdp.MediaLine
+    index: int
+    time_base: int
+    picture: int
+    packets: int
+    octets: int
+    last_time: int
+    last_at: int
+    kept: list[Kept]
+    key_wanted: bool
+    lost: int
+
+## Tình trạng đường truyền của một track đang gửi, theo báo cáo mới nhất của bên kia.
+struct Quality:
+    ## Phần trăm gói bị mất giữa hai báo cáo.
+    lost_percent: int
+    ## Thời gian đi và về tính bằng mili giây; 0 khi chưa biết.
+    round_trip_ms: int
+
+## Mọi track của một kết nối.
+struct Media:
+    ## @internal
+    ready: bool
+    ## @internal
+    outward: list[srtp.Context]
+    ## @internal
+    inward: list[srtp.Context]
+    ## @internal
+    senders: list[Sender]
+    ## @internal
+    receivers: list[Receiver]
+    ## @internal
+    out: list[list[u8]]
+    ## @internal
+    cname: str
+    ## @internal
+    own_ssrc: int
+    ## @internal
+    round_trip: int
+    ## @internal
+    report_due: int
+
+## @internal
+fn media(lines: list[sdp.MediaLine], cname: str, seeds: list[int]) -> Media:
+    var senders: list[Sender] = []
+    var receivers: list[Receiver] = []
+    for i in range(lines.len()):
+        let line = lines[i]
+        let seed = seeds[i]
+        if line.sends:
+            senders.push(Sender(line=line, index=seed & 0x7FFF, time_base=(seed >> 15) & 0xFFFFFFFF, picture=seed & 0x3FFF, packets=0, octets=0, last_time=0, last_at=-1, kept=[], key_wanted=false, lost=0))
+        if line.receives:
+            receivers.push(receiver(line, -1))
+    var own = 1
+    if not senders.is_empty():
+        own = senders[0].line.ssrc
+    elif not lines.is_empty():
+        own = lines[0].ssrc
+    return Media(ready=false, outward=[], inward=[], senders=senders, receivers=receivers, out=[], cname=cname, own_ssrc=own, round_trip=0, report_due=0)
+
+## @internal
+fn receiver(line: sdp.MediaLine, ssrc: int) -> Receiver:
+    return Receiver(line=line, ssrc=ssrc, held={}, next=-1, top=-1, needs_key=line.codec != sdp.Codec.Opus, stuck_since=-1, missing=[], ask_at=0, clock_top=-1, clock_first=0, first=-1, got=0, reported=0, reported_got=0, jitter=0.0, transit=0, report_mid=0, report_at=0, frames=[], bytes=0)
+
+## @internal
+fn clock_of(codec: sdp.Codec) -> int:
+    return 48000 if codec == sdp.Codec.Opus else 90000
+
+## @internal
+fn sooner(a: int, b: int) -> int:
+    if a < 0:
+        return b
+    return a if b < 0 or a < b else b
+
+impl Receiver:
+    ## @internal
+    fn is_video(self) -> bool:
+        return self.line.codec != sdp.Codec.Opus
+
+    ## @internal
+    fn arrive(inout self, p: Packet, index: int, now: int):
+        if self.first < 0:
+            self.first = index
+            self.ask_at = now + 50
+        self.got += 1
+        self.measure(p.time, now)
+        if self.next < 0:
+            self.next = index
+            self.top = index - 1
+        if index < self.next:
+            if self.clock_top >= 0 or not self.needs_key or self.next - index > 64:
+                return
+            for i in range(index, self.next):
+                self.missing.push(Missing(index=i, tries=0, again=now + 10))
+            self.next = index
+        if index - self.next > SPAN:
+            self.restart(index)
+        if index > self.top:
+            for i in range(self.top + 1, index):
+                self.missing.push(Missing(index=i, tries=0, again=now + 10))
+            self.top = index
+        else:
+            self.missing = self.missing.filter(fn(m): m.index != index)
+        self.held[index] = Held(last=p.last, time=p.time, part=open_body(self.line.codec, p.body))
+        self.drain(now)
+
+    ## @internal
+    fn measure(inout self, time: int, now: int):
+        let transit = now * (clock_of(self.line.codec) / 1000) - time
+        if self.got > 1:
+            var d = (transit - self.transit) & 0xFFFFFFFF
+            if d >= 0x80000000:
+                d = 0x100000000 - d
+            self.jitter += (d.to_float() - self.jitter) / 16.0
+        self.transit = transit
+
+    ## @internal
+    fn restart(inout self, index: int):
+        self.held = {}
+        self.missing = []
+        self.stuck_since = -1
+        self.next = index
+        self.top = index - 1
+        self.needs_key = self.is_video()
+
+    ## @internal
+    fn move_to(inout self, index: int):
+        for i in range(self.next, index):
+            let gone = self.held.remove(i)
+        self.next = index
+        self.stuck_since = -1
+        self.missing = self.missing.filter(fn(m): m.index >= index)
+
+    ## @internal
+    fn decodable(self, part: Part) -> bool:
+        if self.line.codec != sdp.Codec.H264:
+            return true
+        for (from, _) in nal_units(part.data):
+            if (part.data[from] & 31) == 7:
+                return true
+        return false
+
+    ## @internal
+    fn find_key(inout self) -> bool:
+        for i in range(self.next, self.top + 1):
+            match self.held.get(i):
+                Some(h) =>
+                    match h.part:
+                        Some(part) =>
+                            if part.starts_key and self.decodable(part):
+                                self.move_to(i)
+                                self.needs_key = false
+                                return true
+                        None => pass
+                None => pass
+        return false
+
+    ## @internal
+    fn frame_end(self) -> int:
+        var time = -1
+        for i in range(self.next, self.top + 1):
+            match self.held.get(i):
+                None => return -1
+                Some(h) =>
+                    if time >= 0 and h.time != time:
+                        return i - 1
+                    if h.last or not self.is_video():
+                        return i
+                    time = h.time
+        return -1
+
+    ## @internal
+    fn drain(inout self, now: int):
+        while true:
+            if self.needs_key and not self.find_key():
+                break
+            let end = self.frame_end()
+            if end < 0:
+                break
+            self.finish_frame(end)
+        if self.missing.is_empty() or self.needs_key:
+            self.stuck_since = -1
+        elif self.stuck_since < 0:
+            self.stuck_since = now
+
+    ## @internal
+    fn finish_frame(inout self, end: int):
+        var data: list[u8] = []
+        var key = false
+        var sound = true
+        var time = 0
+        for i in range(self.next, end + 1):
+            match self.held.get(i):
+                None => sound = false
+                Some(h) =>
+                    time = h.time
+                    match h.part:
+                        None => sound = false
+                        Some(part) =>
+                            if data.is_empty() and not part.data.is_empty() and not part.starts:
+                                sound = false
+                            key = key or part.starts_key
+                            data.extend(part.data)
+        self.move_to(end + 1)
+        if not sound:
+            self.needs_key = self.is_video()
+        elif not data.is_empty():
+            let at = self.micros(time)
+            self.deliver(Frame(track=self.line.track, data=data, time_us=at, key=key))
+
+    ## @internal
+    fn micros(inout self, time: int) -> int:
+        if self.clock_top < 0:
+            self.clock_top = time
+            self.clock_first = time
+        var step = (time - self.clock_top) & 0xFFFFFFFF
+        if step >= 0x80000000:
+            step -= 0x100000000
+        self.clock_top += step
+        return (self.clock_top - self.clock_first) * 1000 / (clock_of(self.line.codec) / 1000)
+
+    ## @internal
+    fn deliver(inout self, frame: Frame):
+        if self.frames.len() >= WAITING_FRAMES or self.bytes + frame.data.len() > WAITING_BYTES:
+            self.frames = []
+            self.bytes = 0
+            if self.is_video() and not frame.key:
+                self.needs_key = true
+                return
+        self.bytes += frame.data.len()
+        self.frames.push(frame)
+
+    ## @internal
+    fn patience(self) -> int:
+        if not self.is_video():
+            return 60
+        return 500 if self.line.nack else 100
+
+    ## @internal
+    fn give_up(inout self, now: int):
+        if self.stuck_since < 0 or now - self.stuck_since < self.patience():
+            return
+        var from = self.next
+        while from <= self.top and self.held.contains(from):
+            from += 1
+        while from <= self.top and not self.held.contains(from):
+            from += 1
+        self.move_to(from)
+        self.needs_key = self.is_video()
+        self.drain(now)
+
+    ## @internal
+    fn lost_now(inout self, now: int, again: int) -> list[int]:
+        var out: list[int] = []
+        if not self.line.nack:
+            return out
+        for i in range(self.missing.len()):
+            if self.missing[i].again <= now and self.missing[i].tries < NACK_TRIES and out.len() < 128:
+                out.push(self.missing[i].index)
+                self.missing[i].tries += 1
+                self.missing[i].again = now + again
+        return out
+
+    ## @internal
+    fn wants_key(inout self, now: int) -> bool:
+        if not self.needs_key or self.ssrc < 0 or not self.line.pli or now < self.ask_at:
+            return false
+        self.ask_at = now + 500
+        return true
+
+    ## @internal
+    fn next_timer(self) -> int:
+        var at = -1
+        if self.stuck_since >= 0:
+            at = self.stuck_since + self.patience()
+        if self.line.nack:
+            for m in self.missing:
+                if m.tries < NACK_TRIES:
+                    at = sooner(at, m.again)
+        if self.needs_key and self.ssrc >= 0 and self.line.pli:
+            at = sooner(at, self.ask_at)
+        return at
+
+    ## @internal
+    fn report(inout self, out: inout list[u8], now: int):
+        let expected = self.top - self.first + 1
+        let lost = expected - self.got
+        let recent = expected - self.reported
+        let recent_lost = recent - (self.got - self.reported_got)
+        self.reported = expected
+        self.reported_got = self.got
+        var share = 0
+        if recent > 0 and recent_lost > 0:
+            share = recent_lost * 256 / recent
+            if share > 255:
+                share = 255
+        let total = lost if lost < 0x7FFFFF else 0x7FFFFF
+        let waited = (now - self.report_at) * 65536 / 1000 if self.report_mid != 0 else 0
+        bin.put_u32_be(out, self.ssrc)
+        bin.put_u32_be(out, (share << 24) | (total & 0xFFFFFF))
+        bin.put_u32_be(out, self.top & 0xFFFFFFFF)
+        bin.put_u32_be(out, self.jitter.to_int() & 0xFFFFFFFF)
+        bin.put_u32_be(out, self.report_mid)
+        bin.put_u32_be(out, waited & 0xFFFFFFFF)
+
+## @internal
+fn control(out: inout list[u8], kind: int, count: int, body: list[u8]):
+    bin.put_u8(out, 128 + count)
+    bin.put_u8(out, kind)
+    bin.put_u16_be(out, body.len() / 4)
+    out.extend(body)
+
+## @internal
+fn nack_list(lost: list[int]) -> list[u8]:
+    var out: list[u8] = []
+    var at = 0
+    while at < lost.len():
+        let base = lost[at]
+        var bits = 0
+        at += 1
+        while at < lost.len() and lost[at] - base <= 16:
+            bits = bits | (1 << (lost[at] - base - 1))
+            at += 1
+        bin.put_u16_be(out, base & 0xFFFF)
+        bin.put_u16_be(out, bits)
+    return out
+
+## @internal
+fn mid_ntp(now: int) -> int:
+    return (((now / 1000) & 0xFFFF) << 16) | (now % 1000 * 65536 / 1000)
+
+impl Media:
+    ## Đưa vào 60 byte khóa của DTLS (`dtls.Session.media_keys`); từ đây mới gửi và nhận được.
+    ## @internal
+    fn start(inout self, keys: list[u8], client: bool, now: int) -> Result[bool, str]:
+        if keys.len() != 60:
+            return Err("khóa SRTP phải dài 60 byte")
+        let of_client = srtp.context(keys.slice(0, 16), keys.slice(32, 46))?
+        let of_server = srtp.context(keys.slice(16, 32), keys.slice(46, 60))?
+        self.outward = [of_client if client else of_server]
+        self.inward = [of_server if client else of_client]
+        self.ready = true
+        self.report_due = now + REPORT_MS / 2
+        return Ok(true)
+
+    ## @internal
+    fn sender(self, track: int) -> int:
+        for i in range(self.senders.len()):
+            if self.senders[i].line.track == track:
+                return i
+        return -1
+
+    ## @internal
+    fn receiver_of(self, track: int) -> int:
+        for i in range(self.receivers.len()):
+            if self.receivers[i].line.track == track:
+                return i
+        return -1
+
+    ## @internal
+    fn send(inout self, track: int, data: list[u8], time_us: int, now: int) -> Result[bool, str]:
+        let i = self.sender(track)
+        if i < 0:
+            return Err(f"track {track} không gửi được: bên kia không nhận hoặc `send` đang tắt")
+        if not self.ready:
+            return Err("chưa kết nối")
+        if time_us < 0:
+            return Err("giờ của khung không được âm")
+        let line = self.senders[i].line
+        let bodies = pieces(line.codec, data, self.senders[i].picture)?
+        let clock = clock_of(line.codec)
+        let time = (self.senders[i].time_base + time_us / 1000000 * clock + time_us % 1000000 * clock / 1000000) & 0xFFFFFFFF
+        self.senders[i].picture += 1
+        self.senders[i].last_time = time
+        self.senders[i].last_at = now
+        for k in range(bodies.len()):
+            let index = self.senders[i].index
+            let last = k + 1 == bodies.len() and line.codec != sdp.Codec.Opus
+            let sealed = self.outward[0].protect(write(last, line.kind, index, time, line.ssrc, bodies[k]), index)?
+            if line.nack:
+                let kept = Kept(index=index, sent_at=now, data=sealed)
+                if self.senders[i].kept.len() < KEPT:
+                    self.senders[i].kept.push(kept)
+                else:
+                    self.senders[i].kept[self.senders[i].packets % KEPT] = kept
+            self.senders[i].index += 1
+            self.senders[i].packets += 1
+            self.senders[i].octets += bodies[k].len()
+            self.out.push(sealed)
+        return Ok(true)
+
+    ## Nhận một gói SRTP hoặc SRTCP; gói giả hay sai dạng bị bỏ.
+    ## @internal
+    fn receive(inout self, data: list[u8], now: int):
+        if not self.ready or data.len() < 12:
+            return
+        if data[1] >= 192 and data[1] <= 223:
+            match self.inward[0].unprotect_control(data):
+                Some(plain) => self.read_control(plain, now)
+                None => pass
+            return
+        match self.inward[0].unprotect(data):
+            None => pass
+            Some((plain, index)) =>
+                let ext = 0 if self.receivers.is_empty() else self.receivers[0].line.mid_ext
+                match parse(plain, ext):
+                    None => pass
+                    Some(p) =>
+                        let i = self.route(p)
+                        if i >= 0:
+                            self.receivers[i].arrive(p, index, now)
+
+    ## @internal
+    fn route(inout self, p: Packet) -> int:
+        for i in range(self.receivers.len()):
+            if self.receivers[i].ssrc == p.ssrc:
+                return i if self.receivers[i].line.expects(p.kind) else -1
+        var by_kind = -1
+        var fits = 0
+        var found = -1
+        for i in range(self.receivers.len()):
+            let line = self.receivers[i].line
+            if not line.expects(p.kind):
+                continue
+            if (p.mid != "" and p.mid == line.mid) or line.peer_ssrcs.contains(p.ssrc):
+                found = i
+            by_kind = i
+            fits += 1
+        if found < 0 and fits == 1:
+            found = by_kind
+        if found >= 0:
+            let line = self.receivers[found].line
+            let frames = self.receivers[found].frames
+            let bytes = self.receivers[found].bytes
+            self.receivers[found] = receiver(line, p.ssrc)
+            self.receivers[found].frames = frames
+            self.receivers[found].bytes = bytes
+        return found
+
+    ## @internal
+    fn read_control(inout self, all: list[u8], now: int):
+        var at = 0
+        while at + 8 <= all.len():
+            let size = ice.be16(all, at + 2) * 4 + 4
+            if (all[at] >> 6) != 2 or at + size > all.len():
+                return
+            let count = (all[at] & 31).to_int()
+            let part = all.slice(at, at + size)
+            match part[1].to_int():
+                200 =>
+                    if size >= 28:
+                        for i in range(self.receivers.len()):
+                            if self.receivers[i].ssrc == ice.be32(part, 4):
+                                self.receivers[i].report_mid = ((ice.be32(part, 8) & 0xFFFF) << 16) | (ice.be32(part, 12) >> 16)
+                                self.receivers[i].report_at = now
+                        self.read_reports(part, 28, count, now)
+                201 => self.read_reports(part, 8, count, now)
+                205 =>
+                    if count == 1:
+                        self.resend(part, now)
+                206 =>
+                    if size >= 12 and (count == 1 or count == 4):
+                        self.key_asked(part, count)
+                _ => pass
+            at += size
+
+    ## @internal
+    fn read_reports(inout self, part: list[u8], from: int, count: int, now: int):
+        for k in range(count):
+            let at = from + k * 24
+            if at + 24 > part.len():
+                return
+            for i in range(self.senders.len()):
+                if self.senders[i].line.ssrc == ice.be32(part, at):
+                    self.senders[i].lost = part[at + 4].to_int() * 100 / 256
+                    let mid = ice.be32(part, at + 16)
+                    let trip = (mid_ntp(now) - mid - ice.be32(part, at + 20)) & 0xFFFFFFFF
+                    if mid != 0 and trip < 0xA00000:
+                        self.round_trip = trip * 1000 / 65536 + 1
+
+    ## @internal
+    fn resend(inout self, part: list[u8], now: int):
+        for i in range(self.senders.len()):
+            if part.len() < 16 or self.senders[i].line.ssrc != ice.be32(part, 8):
+                continue
+            var at = 12
+            while at + 4 <= part.len():
+                let base = ice.be16(part, at)
+                let bits = ice.be16(part, at + 2)
+                self.resend_one(i, base, now)
+                for k in range(16):
+                    if ((bits >> k) & 1) == 1:
+                        self.resend_one(i, (base + k + 1) & 0xFFFF, now)
+                at += 4
+
+    ## @internal
+    fn resend_one(inout self, i: int, seq: int, now: int):
+        let back = (self.senders[i].index - 1 - seq) & 0xFFFF
+        if back >= self.senders[i].kept.len():
+            return
+        let at = (self.senders[i].packets - 1 - back) % KEPT
+        if now - self.senders[i].kept[at].sent_at >= 10:
+            self.senders[i].kept[at].sent_at = now
+            self.out.push(self.senders[i].kept[at].data)
+
+    ## @internal
+    fn key_asked(inout self, part: list[u8], format: int):
+        for i in range(self.senders.len()):
+            let own = self.senders[i].line.ssrc
+            if format == 1 and ice.be32(part, 8) == own:
+                self.senders[i].key_wanted = true
+            var at = 12
+            while format == 4 and at + 8 <= part.len():
+                if ice.be32(part, at) == own:
+                    self.senders[i].key_wanted = true
+                at += 8
+
+    ## @internal
+    fn poll(inout self, now: int):
+        if not self.ready:
+            return
+        var asks: list[u8] = []
+        let again = self.round_trip * 3 / 2 if self.round_trip > 27 else 40
+        for i in range(self.receivers.len()):
+            self.receivers[i].give_up(now)
+            let lost = self.receivers[i].lost_now(now, again)
+            if not lost.is_empty():
+                var body = self.about(i)
+                body.extend(nack_list(lost))
+                control(asks, 205, 1, body)
+            if self.receivers[i].wants_key(now):
+                control(asks, 206, 1, self.about(i))
+        if asks.is_empty() and now < self.report_due:
+            return
+        var all = self.reports(now)
+        all.extend(asks)
+        match self.outward[0].protect_control(all):
+            Ok(sealed) => self.out.push(sealed)
+            Err(_) => pass
+
+    ## @internal
+    fn about(self, i: int) -> list[u8]:
+        var out: list[u8] = []
+        bin.put_u32_be(out, self.own_ssrc)
+        bin.put_u32_be(out, self.receivers[i].ssrc)
+        return out
+
+    ## @internal
+    fn reports(inout self, now: int) -> list[u8]:
+        var blocks: list[u8] = []
+        var count = 0
+        let full = now >= self.report_due
+        if full:
+            self.report_due = now + REPORT_MS
+            for i in range(self.receivers.len()):
+                if self.receivers[i].got > 0 and count < 31:
+                    self.receivers[i].report(blocks, now)
+                    count += 1
+        var out: list[u8] = []
+        for s in self.senders:
+            if full and s.packets > 0:
+                var body: list[u8] = []
+                bin.put_u32_be(body, s.line.ssrc)
+                bin.put_u32_be(body, (now / 1000) & 0xFFFFFFFF)
+                bin.put_u32_be(body, now % 1000 * 4294967296 / 1000)
+                bin.put_u32_be(body, (s.last_time + (now - s.last_at) * (clock_of(s.line.codec) / 1000)) & 0xFFFFFFFF)
+                bin.put_u32_be(body, s.packets & 0xFFFFFFFF)
+                bin.put_u32_be(body, s.octets & 0xFFFFFFFF)
+                body.extend(blocks)
+                control(out, 200, count, body)
+                blocks = []
+                count = 0
+        if out.is_empty() or count > 0:
+            var body: list[u8] = []
+            bin.put_u32_be(body, self.own_ssrc)
+            body.extend(blocks)
+            control(out, 201, count, body)
+        var name: list[u8] = []
+        bin.put_u32_be(name, self.own_ssrc)
+        name.push(1)
+        bin.put_u8(name, self.cname.len())
+        name.extend(bin.from_text(self.cname))
+        name.push(0)
+        while name.len() % 4 != 0:
+            name.push(0)
+        control(out, 202, 1, name)
+        return out
+
+    ## @internal
+    fn next_timer(self) -> int:
+        if not self.ready:
+            return -1
+        var at = self.report_due
+        for r in self.receivers:
+            at = sooner(at, r.next_timer())
+        return at
+
+    ## @internal
+    fn take_out(inout self) -> list[list[u8]]:
+        let out = self.out
+        self.out = []
+        return out
+
+    ## @internal
+    fn has_frames(self) -> bool:
+        for r in self.receivers:
+            if not r.frames.is_empty():
+                return true
+        return false
+
+    ## @internal
+    fn take_frame(inout self) -> Option[Frame]:
+        for i in range(self.receivers.len()):
+            if not self.receivers[i].frames.is_empty():
+                let f = self.receivers[i].frames.remove(0)
+                self.receivers[i].bytes -= f.data.len()
+                return Some(f)
+        return None

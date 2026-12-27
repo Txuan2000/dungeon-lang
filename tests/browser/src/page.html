@@ -52,7 +52,93 @@ const kinds = async pc => {
     return "?"
 }
 
+const colors = [[230, 40, 40], [40, 200, 60], [50, 70, 230]]
+
+const sources = async () => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 320
+    canvas.height = 240
+    document.body.append(canvas)
+    const pen = canvas.getContext("2d")
+    let step = 0
+    const drawing = setInterval(() => {
+        pen.fillStyle = `rgb(${colors[Math.floor(step++ / 20) % 3]})`
+        pen.fillRect(0, 0, 320, 240)
+    }, 50)
+    const audio = new AudioContext()
+    const speaker = audio.createMediaStreamDestination()
+    const tone = audio.createOscillator()
+    tone.connect(speaker)
+    tone.start()
+    await Promise.race([audio.resume(), new Promise(done => setTimeout(done, 1000))])
+    return {
+        loud: audio.state === "running",
+        tracks: [speaker.stream.getAudioTracks()[0], canvas.captureStream(20).getVideoTracks()[0]],
+        stop: () => { clearInterval(drawing); audio.close(); canvas.remove() },
+    }
+}
+
+const watch = async (pc, incoming, loud) => {
+    const video = document.createElement("video")
+    video.muted = video.playsInline = true
+    video.srcObject = new MediaStream(incoming)
+    document.body.append(video)
+    video.play()
+    const sound = new Audio()
+    sound.srcObject = new MediaStream(incoming.filter(track => track.kind === "audio"))
+    loud &&= await sound.play().then(() => true, () => false)
+    const probe = document.createElement("canvas")
+    probe.width = probe.height = 1
+    const pen = probe.getContext("2d", { willReadFrequently: true })
+    const seen = new Set()
+    let decoded = 0, energy = 0, heard = 0
+    while (seen.size < 3 || decoded < 40 || (loud && (energy <= 0 || heard < 50))) {
+        await new Promise(done => setTimeout(done, 50))
+        if (video.videoWidth === 320) {
+            pen.drawImage(video, 0, 0, 1, 1)
+            const [r, g, b] = pen.getImageData(0, 0, 1, 1).data
+            colors.forEach(([x, y, z], i) => {
+                if (Math.abs(r - x) + Math.abs(g - y) + Math.abs(b - z) < 60) seen.add(i)
+            })
+        }
+        for (const s of (await pc.getStats()).values()) {
+            if (s.type !== "inbound-rtp") continue
+            if (s.kind === "video") decoded = s.framesDecoded
+            else { energy = s.totalAudioEnergy ?? 1; heard = s.packetsReceived }
+        }
+        watch.last = `${seen.size} màu, ${decoded} khung hình, ${heard} gói tiếng, năng lượng ${energy.toFixed(3)}`
+    }
+    video.remove()
+    sound.pause()
+    return watch.last + (loud ? "" : ", trình duyệt không cho phát tiếng tự động")
+}
+
+const media = async (name, pc, connect) => {
+    const source = await sources()
+    const incoming = []
+    const arrived = new Promise(done => {
+        pc.ontrack = ({ track }) => incoming.push(track) === 2 && done()
+    })
+    try {
+        await connect(source.tracks)
+        await within(arrived, "track")
+        return await within(watch(pc, incoming, source.loud), "xem hình").catch(error => { throw new Error(`${error.message}: ${watch.last}`) })
+    } finally {
+        source.stop()
+    }
+}
+
+const has = (kind, type) => RTCRtpSender.getCapabilities(kind).codecs.some(c => c.mimeType.toLowerCase() === type)
+
 const pageOffers = async (name, pc) => {
+    if (name.startsWith("media")) {
+        return media(name, pc, async tracks => {
+            tracks.forEach(track => pc.addTrack(track))
+            await pc.setLocalDescription(await pc.createOffer())
+            await within(gathered(pc), "tìm địa chỉ")
+            await pc.setRemoteDescription({ type: "answer", sdp: await post("/answer/" + name, pc.localDescription.sdp) })
+        })
+    }
     const talking = exchange(pc.createDataChannel("trang"))
     await pc.setLocalDescription(await pc.createOffer())
     await within(gathered(pc), "tìm địa chỉ")
@@ -61,6 +147,16 @@ const pageOffers = async (name, pc) => {
 }
 
 const pageAnswers = async (name, pc) => {
+    if (name.startsWith("media")) {
+        return media(name, pc, async tracks => {
+            const offer = JSON.parse(await post("/offer/" + name, ""))
+            await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp })
+            tracks.forEach(track => pc.addTrack(track))
+            await pc.setLocalDescription(await pc.createAnswer())
+            await within(gathered(pc), "tìm địa chỉ")
+            await post("/accept/" + offer.id, pc.localDescription.sdp)
+        })
+    }
     const talking = new Promise((done, fail) => {
         pc.ondatachannel = event => exchange(event.channel).then(done, fail)
     })
@@ -77,14 +173,19 @@ const main = async () => {
     let good = true
     const iceServers = await (await fetch("/ice")).json()
     for (const name of await (await fetch("/cases")).json()) {
+        if (name === "media-h264" && !has("video", "video/h264")) {
+            lines.push("SKIP media-h264: trình duyệt này không có H.264")
+            continue
+        }
         for (const [who, run] of [["trang gọi", pageOffers], ["Dungeon gọi", pageAnswers]]) {
-            const pc = new RTCPeerConnection(name === "direct" ? {} : { iceServers })
+            const near = !name.startsWith("relay")
+            const pc = new RTCPeerConnection(near ? {} : { iceServers })
             try {
-                await run(name, pc)
+                const seen = await run(name, pc)
                 const kind = await kinds(pc)
-                const right = name === "direct" || kind !== "host"
+                const right = near || kind !== "host"
                 good &&= right
-                lines.push(`${right ? "PASS" : "FAIL"} ${name}, ${who}: ứng viên của Dungeon là ${kind}`)
+                lines.push(`${right ? "PASS" : "FAIL"} ${name}, ${who}: ứng viên của Dungeon là ${kind}${seen ? "; " + seen : ""}`)
             } catch (error) {
                 good = false
                 lines.push(`FAIL ${name}, ${who}: ${error}`)

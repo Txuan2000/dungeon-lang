@@ -4,7 +4,11 @@
 
 ## [Chưa phát hành]
 
+**Cần để ý khi nâng cấp:** `webrtc.Options` có thêm field `tracks`; mã tự dựng `Options(..)` thay vì gọi `webrtc.options()` phải thêm `tracks=[]`.
+
 ### Thêm
+- `std.webrtc` gửi và nhận âm thanh, hình ảnh với trình duyệt: khai `Options.tracks` bằng `audio()` (Opus), `video()` (VP8), `video_h264()`, rồi dùng `send_frame` và `next_frame` với khung đã nén. Gói mất được xin lại, có `ask_keyframe`, `keyframe_wanted` và `quality` (tỉ lệ mất, độ trễ).
+  Module không nén hay giải nén, một khung dài tối đa 1 MiB; chưa có simulcast, ước lượng băng thông và đổi track giữa cuộc gọi.
 - `dg build --release --incremental`: dịch bản release theo từng khối và nhớ lại khối không đổi. Với chương trình 730 nghìn dòng LLVM IR, mỗi lần sửa còn 3–6 giây thay vì khoảng 60 giây, lần đầu 24 giây.
   Đổi lại, phần tính toán dùng nhiều hàm của thư viện runtime có thể chạy chậm hơn tới khoảng 30% (đa số bài đo không đổi), nên bản phát hành vẫn nên dùng `--release` thường. Chương trình nhỏ được dịch như cũ.
 

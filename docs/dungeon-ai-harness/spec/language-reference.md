@@ -450,11 +450,11 @@ Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64`, `windows-arm
 | Dòng lệnh tương tác | `term`, `keys`, `editor`, `width`, `io` |
 | Dữ liệu | `json`, `yaml`, `toml`, `base64`, `bin`, `gzip`, `sqlite` (có FTS5) |
 | Văn bản | `diff`, `qr` |
-| Mạng | `fetch` (HTTP client, `stream` cho SSE), `http` (server), `ws`, `net` (TCP, UDP, TLS), `webrtc` (kênh dữ liệu) |
+| Mạng | `fetch` (HTTP client, `stream` cho SSE), `http` (server), `ws`, `net` (TCP, UDP, TLS), `webrtc` (kênh dữ liệu, âm thanh và hình ảnh đã nén) |
 | Chạy đồng thời | `task` (`async`), `thread`, `pool` |
 | Mật mã, số ngẫu nhiên, toán | `crypto`, `random`, `math` |
 
-`dtls`, `ice`, `turn`, `sctp`, `sdp`, `h2` là phần lõi mà `webrtc`, `http` và `fetch` dùng; ứng dụng thường không gọi trực tiếp.
+`dtls`, `srtp`, `rtp`, `ice`, `turn`, `sctp`, `sdp`, `h2` là phần lõi mà `webrtc`, `http` và `fetch` dùng; ứng dụng thường không gọi trực tiếp.
 
 ## Ngữ nghĩa giá trị
 
