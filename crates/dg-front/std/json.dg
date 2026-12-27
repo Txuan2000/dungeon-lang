@@ -194,13 +194,23 @@ fn parse_number(p: inout Parser) -> Result[Value, Error]:
             p.pos = start
             return Err(fail(p, "số không hợp lệ"))
 
+when os == "none":
+    ## @internal
+    fn deepest() -> int:
+        return 256
+
+when os != "none":
+    ## @internal
+    fn deepest() -> int:
+        return 512
+
 ## @internal
 fn parse_value(p: inout Parser, depth: int) -> Result[Value, Error]:
     skip_ws(p)
     if p.pos >= p.cs.len():
         return Err(fail(p, "mong đợi một giá trị nhưng dữ liệu đã hết"))
-    if depth > 512:
-        return Err(fail(p, "lồng nhau quá sâu (tối đa 512 tầng)"))
+    if depth > deepest():
+        return Err(fail(p, f"lồng nhau quá sâu (tối đa {deepest()} tầng)"))
     let c = p.cs[p.pos]
     if c == '{':
         p.pos = p.pos + 1
@@ -265,7 +275,7 @@ fn parse_value(p: inout Parser, depth: int) -> Result[Value, Error]:
         return Ok(Value.Null)
     return Err(fail(p, "ký tự không mong đợi, cần một giá trị JSON"))
 
-## Phân tích văn bản JSON chuẩn. Từ chối `01`, `1.`, `+1`, dấu phẩy thừa, ký tự điều khiển trần; lồng tối đa 512 tầng.
+## Phân tích văn bản JSON chuẩn. Từ chối `01`, `1.`, `+1`, dấu phẩy thừa, ký tự điều khiển trần; lồng tối đa 512 tầng, riêng đích JavaScript 256 tầng.
 fn parse(s: str) -> Result[Value, Error]:
     var p = Parser(cs=s.chars(), pos=0)
     let v = parse_value(p, 0)?

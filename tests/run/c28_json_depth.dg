@@ -1,0 +1,22 @@
+import std.json
+
+when os == "none":
+    fn deepest() -> int:
+        return 256
+
+when os != "none":
+    fn deepest() -> int:
+        return 512
+
+fn nested(open: str, close: str, n: int) -> str:
+    return open.repeat(n) + "1" + close.repeat(n)
+
+fn accepted(text: str) -> bool:
+    match json.parse(text):
+        Ok(v) => return json.to_str(v) == text
+        Err(e) => return false
+
+fn main():
+    let most = deepest()
+    for (open, close) in [("[", "]"), ("{\"a\":", "}")]:
+        print(accepted(nested(open, close, most)), accepted(nested(open, close, most + 1)), accepted(nested(open, close, 5000)))
