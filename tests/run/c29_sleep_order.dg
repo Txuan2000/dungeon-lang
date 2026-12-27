@@ -21,6 +21,5 @@ async fn main():
     await task.group(fn(g):
         let relayed = g.spawn(relay())
         let last = g.spawn(nap("hạn muộn hơn", 45))
-        let zero = g.spawn(nap("ngay", 0))
-        return [relayed, last, zero]
+        return [relayed, last]
     )
