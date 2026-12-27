@@ -9,6 +9,9 @@ qua TCP ok
 mất gói 20%, 100 hạt ok
 sai mật khẩu ok
 máy chủ TURN không nhận tên đăng nhập hoặc mật khẩu
+chỗ cũ còn giữ địa chỉ này ok
+máy chủ không nhả chỗ cũ ok
+máy chủ TURN từ chối (mã 437)
 không ai trả lời ok
 máy chủ TURN không trả lời
 gia hạn một giờ, nonce đổi giữa chừng ok

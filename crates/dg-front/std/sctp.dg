@@ -613,10 +613,10 @@ impl Assoc:
                 self.rx[j] = x
                 from = j
                 j = tsn_add(j, -1)
+        if d != 1 or self.rx_high != tsn:
+            self.sack_now = true
         if d == 1:
             self.advance_cum()
-        else:
-            self.sack_now = true
         let s = self.rx[tsn].start
         let f = self.rx[tsn].end
         if s >= 0 and f >= 0:
@@ -644,12 +644,11 @@ impl Assoc:
         var data: list[u8] = []
         let first = self.rx[s]
         var t = s
-        var chunks = 0
         while true:
             data.extend(self.rx[t].data)
-            chunks += 1
             if tsn_diff(t, self.cum_tsn) <= 0:
                 self.rx.remove(t)
+                self.rx_count -= 1
             else:
                 var x = self.rx[t]
                 x.done = true
@@ -659,7 +658,6 @@ impl Assoc:
                 break
             t = tsn_add(t, 1)
         let ordered = (first.flags & 4) == 0
-        self.rx_count -= chunks
         if ordered:
             self.rx_count += 1
         let m = Message(sid=first.sid, ppid=first.ppid, data=data, ordered=ordered, ssn=first.ssn)

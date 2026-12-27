@@ -346,6 +346,25 @@ fn replay() -> bool:
     run_for(s, 3000)
     return same and quiet and s.got[1].len() == got_b + 1
 
+fn repair() -> bool:
+    var s = connected(64, 0)
+    let table = sctp.crc_table()
+    let tag = s.a.my_tag
+    let base = s.a.cum_tsn
+    s.a.poll(s.now)
+    let before = s.a.take_out()
+    var prompt = true
+    for (step, flags) in [(5, 7), (2, 6), (3, 4), (4, 5), (1, 7)]:
+        s.a.receive(mkpacket(table, tag, data_chunk(sctp.tsn_add(base, step), 0, 0, flags, [7])), s.now)
+        prompt = prompt and not s.a.take_out().is_empty()
+    let whole = s.a.cum_tsn == sctp.tsn_add(base, 5) and s.a.rx.is_empty()
+    s.a.receive(mkpacket(table, tag, data_chunk(sctp.tsn_add(base, 6), 0, 0, 7, [7])), s.now)
+    let relaxed = s.a.take_out().is_empty()
+    if not prompt or not whole or not relaxed or s.a.rx_count != 0 or s.a.rx_bytes != 0:
+        print(prompt, whole, relaxed, s.a.rx_count, s.a.rx_bytes)
+        return false
+    return true
+
 fn bad_packets() -> bool:
     var s = connected(61, 0)
     let table = sctp.crc_table()
@@ -515,6 +534,7 @@ fn main():
     check("ABORT", abort_peer())
     check("phát lại gói cũ không đặt lại association", replay())
     check("gói sai thẻ, sai checksum, quá ngắn", bad_packets())
+    check("gói vá lỗ hổng được xác nhận ngay", repair())
     check("tràn bộ nhớ nhận bị chặn", flood())
     check("tin quá max_message bị bỏ", oversize())
     check("giới hạn gửi", send_errors())

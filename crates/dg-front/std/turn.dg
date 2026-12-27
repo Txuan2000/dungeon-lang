@@ -12,6 +12,10 @@ const HELD_LIMIT: int = 16
 const PEER_LIMIT: int = 128
 ## @internal
 const RENEW_MS: int = 240000
+## @internal
+const CLASH_LIMIT: int = 2
+## @internal
+const CLASH_WAIT_MS: int = 1500
 
 ## Kết quả của `handle`: gói không phải của TURN, gói điều khiển đã xử lý xong, hoặc dữ liệu `(địa chỉ bên kia, nội dung)`.
 enum Got:
@@ -79,11 +83,15 @@ struct Client:
     ## @internal
     quiet_at: int
     ## @internal
+    clashes: int
+    ## @internal
+    again_at: int
+    ## @internal
     rng: random.Rng
 
 ## Client mới; `seed` là hạt giống cho mã giao dịch, nên lấy từ `random.secure_int`.
 fn client(username: str, password: str, reliable: bool, seed: int) -> Client:
-    return Client(username=username, password=password, reliable=reliable, relayed="", mapped="", why="", state=State.Asking, realm=[], nonce=[], key=[], routes=[], asks=[], out=[], refresh_at=-1, expires_at=-1, quiet_at=-1, rng=random.rng(seed))
+    return Client(username=username, password=password, reliable=reliable, relayed="", mapped="", why="", state=State.Asking, realm=[], nonce=[], key=[], routes=[], asks=[], out=[], refresh_at=-1, expires_at=-1, quiet_at=-1, clashes=0, again_at=-1, rng=random.rng(seed))
 
 ## @internal
 fn md5_constants() -> list[int]:
@@ -158,7 +166,7 @@ fn attr(m: ice.Stun, kind: int) -> list[u8]:
     return []
 
 impl Client:
-    ## Xin máy chủ một địa chỉ chuyển tiếp.
+    ## Xin máy chủ một địa chỉ chuyển tiếp. Máy chủ còn giữ chỗ cũ của cùng địa chỉ (mã 437) thì trả chỗ đó rồi xin lại, tối đa hai lần.
     fn start(inout self, now: int):
         self.ask(0x0003, [(0x0019, [17, 0, 0, 0])], -1, 0, now)
 
@@ -291,6 +299,11 @@ impl Client:
         if asked.signed and not ice.check_integrity(data, m, self.key):
             return
         let gone = self.asks.remove(i)
+        if asked.kind == 0x0003 and m.error == 437 and self.clashes < CLASH_LIMIT:
+            self.clashes += 1
+            self.again_at = now + CLASH_WAIT_MS
+            self.ask(0x0004, [(0x000D, [0, 0, 0, 0])], -1, 0, now)
+            return
         if not good:
             self.refused(asked, f"máy chủ TURN từ chối (mã {m.error})", now)
             return
@@ -311,6 +324,8 @@ impl Client:
                 self.lose("máy chủ TURN trả lời thiếu địa chỉ")
                 return
             self.state = State.Ready
+        if self.state != State.Ready:
+            return
         let life = attr(m, 0x000D)
         let seconds = ice.be32(life, 0) if life.len() == 4 else 600
         self.expires_at = now + seconds * 1000
@@ -318,6 +333,8 @@ impl Client:
 
     ## @internal
     fn refused(inout self, asked: Ask, why: str, now: int):
+        if asked.kind == 0x0004 and self.state == State.Asking:
+            return
         if asked.kind == 0x0009:
             if not self.routes[asked.route].ready:
                 self.routes[asked.route].dead = true
@@ -345,6 +362,10 @@ impl Client:
                 let packet = self.asks[i].packet
                 self.push(packet, now)
                 i += 1
+        if self.state == State.Asking and self.again_at >= 0 and now >= self.again_at:
+            self.again_at = -1
+            self.key = []
+            self.start(now)
         if self.state != State.Ready:
             return
         if self.refresh_at >= 0 and now >= self.refresh_at:
@@ -365,6 +386,8 @@ impl Client:
         var t = -1
         for a in self.asks:
             t = ice.soonest(t, a.next_at)
+        if self.state == State.Asking:
+            t = ice.soonest(t, self.again_at)
         if self.state == State.Ready:
             t = ice.soonest(t, self.refresh_at)
             for r in self.routes:
