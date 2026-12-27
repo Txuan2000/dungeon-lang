@@ -575,33 +575,75 @@ fn copy_within(r: &mut dyn Read, w: &mut dyn Write, room: &mut u64) -> Result<()
     Ok(())
 }
 
+struct Failed {
+    passing: bool,
+    why: String,
+}
+
+impl Failed {
+    fn for_good(why: String) -> Failed {
+        Failed {
+            passing: false,
+            why,
+        }
+    }
+}
+
+fn is_passing(e: &ureq::Error) -> bool {
+    use ureq::Error::*;
+    match e {
+        Io(e) => e.kind() != std::io::ErrorKind::TimedOut,
+        HostNotFound | ConnectionFailed => true,
+        StatusCode(code) => *code >= 500,
+        _ => false,
+    }
+}
+
 fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Result<String, String> {
+    let pauses = [Duration::from_secs(1), Duration::from_secs(3)];
+    for pause in pauses {
+        match download_once(url, dest, size, https_only) {
+            Err(e) if e.passing => eprintln!("{}; thử lại sau {} giây", e.why, pause.as_secs()),
+            done => return done.map_err(|e| e.why),
+        }
+        std::thread::sleep(pause);
+    }
+    download_once(url, dest, size, https_only).map_err(|e| e.why)
+}
+
+fn download_once(
+    url: &str,
+    dest: &Path,
+    size: Option<u64>,
+    https_only: bool,
+) -> Result<String, Failed> {
     let agent = http_agent(https_only, true, SILENT_SERVER);
-    let mut resp = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("tải {url} thất bại: {e}"))?;
+    let mut resp = agent.get(url).call().map_err(|e| Failed {
+        passing: is_passing(&e),
+        why: format!("tải {url} thất bại: {e}"),
+    })?;
     let total = size.or_else(|| resp.body().content_length());
     let mut reader = resp.body_mut().as_reader();
-    let mut file = fs::File::create(dest).map_err(|e| format!("không ghi được file tạm: {e}"))?;
+    let disk = |e: std::io::Error| Failed::for_good(format!("không ghi được file tạm: {e}"));
+    let mut file = fs::File::create(dest).map_err(disk)?;
     let mut hasher = Sha256::new();
     let (mut buf, mut got, mut last_pct) = (vec![0u8; 1 << 16], 0u64, 0u64);
     loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("lỗi khi tải {url}: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| Failed {
+            passing: e.kind() != std::io::ErrorKind::TimedOut,
+            why: format!("lỗi khi tải {url}: {e}"),
+        })?;
         if n == 0 {
             break;
         }
         if got + n as u64 > MAX_DOWNLOAD {
-            return Err(format!(
+            return Err(Failed::for_good(format!(
                 "{url} lớn hơn {} MiB, dừng lại",
                 MAX_DOWNLOAD >> 20
-            ));
+            )));
         }
         hasher.update(&buf[..n]);
-        file.write_all(&buf[..n])
-            .map_err(|e| format!("không ghi được file tạm: {e}"))?;
+        file.write_all(&buf[..n]).map_err(disk)?;
         got += n as u64;
         if let Some(total) = total {
             let pct = got * 100 / total.max(1);
@@ -2950,6 +2992,40 @@ mod tests {
         check_zig_exe(&want, &dir).unwrap();
         assert!(check_zig_exe(&"0".repeat(64), &dir).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn answer_in_turn(answers: &'static [&'static str]) -> (String, std::thread::JoinHandle<()>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", l.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for answer in answers {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0u8; 4096]).unwrap();
+                s.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        (url, server)
+    }
+
+    #[test]
+    fn a_download_survives_a_network_that_blinks() {
+        let dest = std::env::temp_dir().join(format!("dg-blink-{}", std::process::id()));
+        let (url, server) = answer_in_turn(&[
+            "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nhalf",
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nwhole",
+        ]);
+        let hash = download(&url, &dest, None, false).unwrap();
+        server.join().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"whole");
+        assert_eq!(hash, hex(&Sha256::digest(b"whole")));
+
+        let (url, server) =
+            answer_in_turn(&["HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"]);
+        let err = download(&url, &dest, None, false).unwrap_err();
+        server.join().unwrap();
+        assert!(err.contains("404"), "{err}");
+        let _ = fs::remove_file(&dest);
     }
 
     #[test]

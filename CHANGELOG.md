@@ -4,6 +4,9 @@
 
 ## [Chưa phát hành]
 
+### Sửa
+- `dg` thử tải lại tối đa hai lần khi mạng lỗi tạm thời (mất phân giải tên, đứt kết nối, máy chủ trả 5xx) thay vì hỏng ngay cả lần build. Lỗi 4xx, sai mã băm và hết giờ chờ vẫn dừng ngay.
+
 ## [0.1.3] — 2026-12-27
 
 WebRTC đi được qua TURN, regex có lớp Unicode, `std.html`, và các lỗi tìm được khi rà soát mã nguồn. Nên nâng cấp từ `0.1.2` nếu dùng `async`, `std.sqlite` nhiều kết nối, hay `dg verify`.
