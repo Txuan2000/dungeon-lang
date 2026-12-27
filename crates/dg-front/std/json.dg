@@ -194,12 +194,12 @@ fn parse_number(p: inout Parser) -> Result[Value, Error]:
             p.pos = start
             return Err(fail(p, "số không hợp lệ"))
 
-when os == "none":
+when os == "none" or os == "wasi":
     ## @internal
     fn deepest() -> int:
         return 256
 
-when os != "none":
+when os != "none" and os != "wasi":
     ## @internal
     fn deepest() -> int:
         return 512
@@ -275,7 +275,7 @@ fn parse_value(p: inout Parser, depth: int) -> Result[Value, Error]:
         return Ok(Value.Null)
     return Err(fail(p, "ký tự không mong đợi, cần một giá trị JSON"))
 
-## Phân tích văn bản JSON chuẩn. Từ chối `01`, `1.`, `+1`, dấu phẩy thừa, ký tự điều khiển trần; lồng tối đa 512 tầng, riêng đích JavaScript 256 tầng.
+## Phân tích văn bản JSON chuẩn. Từ chối `01`, `1.`, `+1`, dấu phẩy thừa, ký tự điều khiển trần; lồng tối đa 512 tầng, riêng đích JavaScript và WASM 256 tầng.
 fn parse(s: str) -> Result[Value, Error]:
     var p = Parser(cs=s.chars(), pos=0)
     let v = parse_value(p, 0)?

@@ -30,7 +30,7 @@ Mỗi dòng có thể tách thành một commit riêng và hoàn tác độc l�
 |---|---|---|
 | COR-03 | Khi `main` xong, task đang sẵn sàng có được chạy nốt không? | Có, chạy tới điểm treo kế tiếp; task đợi kênh đã đóng thì bị huỷ thay vì panic |
 | SEC-03 | Hạ giới hạn JSON trên JS xuống 256 tầng? | Có; native giữ 512 |
-| SEC-03 | Hạ cả `wasm32` xuống 256 tầng? | Chưa quyết định |
+| SEC-03 | Hạ cả `wasm32` xuống 256 tầng? | Có |
 
 ## Đợt 3 — Cải thiện
 
