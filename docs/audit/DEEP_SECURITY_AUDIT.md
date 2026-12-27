@@ -21,8 +21,8 @@ Có 12 mục, 9 đã sửa. Nặng nhất là BLD-01: build dùng lại mã cũ 
 | BLD-03 | Low | Object rỗng trong cache làm hỏng mọi lần build sau | Đã sửa, có test |
 | BLD-04 | Low | Tên gói lạ trong index của registry làm `dg` panic | Đã sửa, có test |
 | BLD-05 | Info | Khoá cache không có phiên bản `dg` | Đã sửa |
-| COR-03 | Low | Task đang đợi kênh có thể panic đúng lúc `main` kết thúc | Chưa sửa, cần quyết định |
-| SEC-03 | Low | JS: JSON lồng gần 512 tầng có thể tràn ngăn xếp | Chưa sửa, cần quyết định |
+| COR-03 | Low | Task đang đợi kênh có thể panic đúng lúc `main` kết thúc | Đã sửa |
+| SEC-03 | Low | JS: JSON lồng gần 512 tầng có thể tràn ngăn xếp | Đã sửa |
 | PERF-01 | Low | Giá trị `owned` dùng lần cuối vẫn bị sao chép sâu khi đưa vào list hoặc dict | Chưa sửa |
 
 COR: xem `COMPILER_CORRECTNESS.md`, `MEMORY_SAFETY.md`. BLD, PERF: `BUILD_PERFORMANCE.md`. Thứ tự xử lý: `REMEDIATION_PLAN.md`.
@@ -58,12 +58,13 @@ COR: xem `COMPILER_CORRECTNESS.md`, `MEMORY_SAFETY.md`. BLD, PERF: `BUILD_PERFOR
 - **Sửa**: từ chối mọi tên chỉ gồm dấu chấm và dấu cách. Linux và macOS giữ nguyên, vì ở đó `...` là tên hợp lệ.
 - **Test**: `tests/run/c08_fs_entries`.
 
-## SEC-03 — JSON sâu trên JavaScript (chưa sửa)
+## SEC-03 — JSON sâu trên JavaScript (đã sửa)
 
 - **Nơi**: `crates/dg-front/std/json.dg:202`, giới hạn 512 tầng.
 - **Hiện tượng**: với ngăn xếp mặc định của Node, 512 tầng chạy được khi gọi từ mức nông. Khi chỗ gọi đã sâu, hoặc với `--stack-size=700`, chương trình panic "tràn ngăn xếp" từ khoảng 300 tầng, thay vì trả `Err`.
 - **Ảnh hưởng**: chương trình JS đọc JSON lạ có thể bị dừng. Không ảnh hưởng bản native.
-- **Vì sao chưa sửa**: hạ giới hạn trên JS sẽ từ chối dữ liệu hôm nay còn đọc được. Đề xuất 256 tầng riêng cho JS nếu người dùng đồng ý.
+- **Cách sửa**: giới hạn 256 tầng riêng cho JS, sâu hơn thì trả `Err`; native giữ 512. Dữ liệu lồng 257 đến 512 tầng nay bị từ chối trên JS. Chỗ gọi đã rất sâu vẫn có thể tràn ngăn xếp.
+- **Test**: `tests/run/c28_json_depth`.
 
 ## Đã kiểm, không thấy lỗi
 

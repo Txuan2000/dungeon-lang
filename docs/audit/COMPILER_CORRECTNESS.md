@@ -50,12 +50,13 @@ Dấu vết hàm gọi khác nhau giữa debug và release là theo thiết kế
 - **Sửa**: từ chối tham số kiểu có hơn 100 phần tử lồng nhau, và báo riêng cho kiểu tự chứa mình với tham số lớn dần. Chương trình bị từ chối thêm chỉ là loại trước đây không dịch xong, hoặc dùng một kiểu có hơn 100 thành phần làm tham số.
 - **Test**: `tests/fail/36_generic_calls_grow_forever.dg`, `36_generic_type_grows_forever.dg`.
 
-## COR-03 — Task đang đợi panic khi `main` kết thúc (chưa sửa)
+## COR-03 — Task đang đợi panic khi `main` kết thúc (đã sửa)
 
 - **Mức**: Low. **Nơi**: `crates/dg-cgen/runtime/dg_rt.h:2542` `dg_run_loop`.
 - **Hiện tượng**: `main` giữ `Sender`, một task đang `await rx.recv()`. Khi `main` xong, `Sender` bị huỷ, task được đánh thức và panic "kênh đã đóng", mã thoát 101 dù `main` đã chạy trọn.
 - **Đối chiếu**: `DESIGN.md` nói `main` xong thì huỷ mọi task còn treo. Đã dựng lại trên debug.
-- **Vì sao chưa sửa**: dừng hàng đợi ngay khi `main` xong cũng sẽ cắt các task đang sẵn sàng chạy, tức là đổi hành vi người dùng thấy được. Cần quyết định.
+- **Cách sửa**: khi `main` đã xong, `dg_task_wait` gặp kênh đóng thì để task nằm yên và `dg_tasks_end` huỷ nó. Task đang sẵn sàng vẫn chạy như trước, nên không cắt hành vi nào người dùng đang thấy.
+- **Test**: `tests/run/c27_waiting_when_main_ends`; bản cũ thoát mã 101.
 
 ## Đã kiểm khác
 
