@@ -39,6 +39,8 @@ async fn main():
     let r4 = fs.write_text(root + "/web/css/a b.css", "p{}")
     let r5 = fs.write_text(root + "/web/.git/config", "bí mật")
     let r6 = fs.write_text(root + "/mat.txt", "bí mật")
+    let r7 = fs.write_text(root + "/web/.env.local", "bí mật")
+    let r8 = fs.write_text(root + "/web/bản~1.txt", "ngã")
     match fs.stat(root + "/web/index.html"):
         Ok(s) => print("stat", s.size, s.modified_ms > 1700000000000)
         Err(_) => print("stat lỗi")
@@ -61,6 +63,7 @@ async fn main():
                 "/../mat.txt", "/%2e%2e/mat.txt", "/..%2fmat.txt", "/css/..%5c..%5cmat.txt", "/css/../../mat.txt",
                 "/.git/config", "/index.html.", "/index.html%20", "/index.html::$DATA", "/C:%5cWindows%5cwin.ini",
                 "//mat.txt", "/NUL", "/con.txt", "/COM1", "/./index.html",
+                "/GIT~1/config", "/git~1/config", "/ENV~1", "/ENV~1.LOC", "/ENVLOC~1", "/b%E1%BA%A3n~1.txt",
             ]
             for t in targets:
                 let a = addr
@@ -89,5 +92,5 @@ async fn main():
             print(weak.split("\r\n")[0])
             srv.close()
             let stopped = await running
-    for p in ["/web/css/a b.css", "/web/css", "/web/.git/config", "/web/.git", "/web/index.html", "/web", "/mat.txt", ""]:
+    for p in ["/web/css/a b.css", "/web/css", "/web/.git/config", "/web/.git", "/web/index.html", "/web/.env.local", "/web/bản~1.txt", "/web", "/mat.txt", ""]:
         let gone = fs.remove(root + p)

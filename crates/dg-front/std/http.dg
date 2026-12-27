@@ -808,13 +808,27 @@ fn is_safe_name(s: str) -> bool:
         return false
     return not ((stem.starts_with("COM") or stem.starts_with("LPT")) and stem.chars().len() == 4)
 
+when os == "windows":
+    ## @internal
+    fn is_short_alias(folder: str, name: str) -> bool:
+        if not name.contains("~"):
+            return false
+        match fs.list_dir(folder):
+            Err(_) => return true
+            Ok(names) => return not names.any(fn(n): n.to_lower() == name.to_lower())
+
+when os != "windows":
+    ## @internal
+    fn is_short_alias(folder: str, name: str) -> bool:
+        return false
+
 ## @internal
 fn send_file(dir: str, segs: list[str], r: Request, max_age: int) -> Response:
     var path = dir
     for i in range(segs.len()):
         if segs[i] == "" and i + 1 == segs.len():
             break
-        if not is_safe_name(segs[i]):
+        if not is_safe_name(segs[i]) or is_short_alias(path, segs[i]):
             return status_page(404)
         path += "/" + segs[i]
     if segs[segs.len() - 1] == "":
