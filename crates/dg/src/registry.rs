@@ -198,12 +198,17 @@ pub fn parse_index(name: &str, text: &str) -> Result<Vec<IndexVersion>, String> 
         let (Some(url), Some(sha256)) = (s("url"), s("sha256")) else {
             return Err(format!("gói `{name}` {ver}: thiếu `url` hoặc `sha256`"));
         };
-        if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        if !crate::cdeps::is_sha256(&sha256) {
             return Err(format!("gói `{name}` {ver}: `sha256` phải là 64 ký tự hex"));
         }
         let mut deps = BTreeMap::new();
         for (k, v) in e["deps"].as_object().into_iter().flatten() {
             let req = v.as_str().ok_or("`deps` phải ánh xạ tên → chuỗi")?;
+            if !crate::cdeps::is_registry_name(k) {
+                return Err(format!(
+                    "gói `{name}` {ver}: tên gói phụ thuộc `{k}` không hợp lệ"
+                ));
+            }
             parse_req(req).map_err(|m| format!("gói `{name}` {ver}: {m}"))?;
             deps.insert(k.clone(), req.to_string());
         }
@@ -484,6 +489,33 @@ mod tests {
 
     fn m(req: &str, v: &str) -> bool {
         parse_req(req).unwrap().matches(parse_version(v).unwrap())
+    }
+
+    #[test]
+    fn index_dependency_names_are_checked() {
+        let index = |dep: &str| {
+            let sha = "a".repeat(64);
+            parse_index(
+                "@o/a",
+                &format!(
+                    r#"{{"versions":[{{"version":"1.0.0","url":"https://x/a.tar.gz","sha256":"{sha}","deps":{{"{dep}":"^1.0"}}}}]}}"#
+                ),
+            )
+        };
+        assert!(index("@o/b").is_ok());
+        for bad in [
+            "",
+            "é",
+            "b",
+            "@o",
+            "@o/",
+            "@/b",
+            "@o/../../b",
+            "@o/b?x",
+            "@o/src",
+        ] {
+            assert!(index(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

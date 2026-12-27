@@ -1,0 +1,6 @@
+Ok(3) Ok(1) Ok(50)
+Ok(false) Ok(2) Ok(true)
+Ok(3) Ok(50) true Ok(2)
+Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng") Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng") Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng")
+Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng") Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng") Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng")
+Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng") Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng") false Err("lỗi đủ dài để nằm ngoài biến, phải được giải phóng")

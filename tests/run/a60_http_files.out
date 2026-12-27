@@ -22,6 +22,12 @@ stat thư mục: lỗi
 /con.txt => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
 /COM1 => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
 /./index.html => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/GIT~1/config => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/git~1/config => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/ENV~1 => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/ENV~1.LOC => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/ENVLOC~1 => HTTP/1.1 404 Not Found text/plain; charset=utf-8 - 14
+/b%E1%BA%A3n~1.txt => HTTP/1.1 200 OK text/plain; charset=utf-8 - 4
 public, max-age=60 HTTP/1.1 304 Not Modified -
 bytes=0-3 => HTTP/1.1 206 Partial Content bytes 0-3/14 4 4
 bytes=4- => HTTP/1.1 206 Partial Content bytes 4-13/14 10 10

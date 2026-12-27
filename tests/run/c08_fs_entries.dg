@@ -11,4 +11,6 @@ fn main():
                 print(e.name, e.kind, e.size, (time.unix_ms() - e.modified).abs() < 60000)
             print(fs.list_dir(d).unwrap_or([]) == all.map(fn(e): e.name))
     print(fs.entries(d + "/a").is_err(), fs.entries(d + "/không có").is_err(), fs.entries(d + "/*").is_err(), fs.entries(d + "/con/cháu").unwrap_or([]).len())
+    for name in [".", "..", ". ", ".. ", " .", ". ."]:
+        print(fs.remove_all(d + "/con/" + name).is_err(), fs.exists(d + "/con/cháu"))
     print(fs.remove_all(d))

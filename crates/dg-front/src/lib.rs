@@ -691,12 +691,17 @@ fn run_pipeline(
         }
         tables.push(table);
         blame_caller(&mut diags, before, i, &callers, sm);
+        let known = order.len();
         for (callee, targs, span) in reqs {
             request((callee, targs), &mut ids, &mut order);
             callers.resize(order.len(), Some((i, span)));
         }
         i += 1;
-        if order.len() > 5000 {
+        if order.len() > 5000
+            || order[known..]
+                .iter()
+                .any(|(_, targs)| types::too_big(targs))
+        {
             diags.push(Diag::error(
                 g.fns[f].decl.span,
                 "quá nhiều bản đơn hình hóa (generic đệ quy vô hạn?)",

@@ -202,10 +202,19 @@ fn remove(path: str) -> Result[(), Error]:
         return Err(to_error(code, msg))
     return Ok(())
 
+when os == "linux" or os == "macos":
+    ## @internal
+    fn names_a_folder(name: str) -> bool:
+        return name == "" or name == "." or name == ".."
+
+when os != "linux" and os != "macos":
+    ## @internal
+    fn names_a_folder(name: str) -> bool:
+        return name.chars().all(fn(c): c == '.' or c == ' ')
+
 ## @internal
 fn can_remove_all(p: str) -> bool:
-    let name = path.file_name(p)
-    return name != "" and name != "." and name != ".."
+    return not names_a_folder(path.file_name(p))
 
 ## Xóa file, hoặc thư mục cùng mọi thứ bên trong. Liên kết tới nơi khác thì chỉ xóa liên kết, không đụng nơi nó trỏ tới, kể cả khi có
 ## chương trình khác tráo thư mục thành liên kết trong lúc xóa. Từ chối thư mục gốc, `.` và `..`.

@@ -79,6 +79,31 @@ fn changing_the_c_source_rebuilds_the_object() {
 }
 
 #[test]
+fn changing_a_header_included_by_the_header_rebuilds() {
+    let m = manifest("");
+    let inline = |v: i32| format!("static inline int value(void) {{ return {v}; }}\n");
+    let dir = project(
+        "subheader",
+        &[
+            ("dg.toml", &m),
+            ("src/main.dg", MAIN),
+            ("csrc/lib.h", "#include \"deep/a.h\"\n"),
+            ("csrc/deep/a.h", "#include \"b.h\"\n"),
+            ("csrc/deep/b.h", &inline(1)),
+            ("csrc/lib.c", "int unused;\n"),
+        ],
+    );
+    let release = || {
+        let o = dg(&dir, &["run", "--release"]);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        text(&o.stdout).trim().to_string()
+    };
+    assert_eq!((run_ok(&dir), release()), ("1".into(), "1".into()));
+    fs::write(dir.join("csrc/deep/b.h"), inline(2)).unwrap();
+    assert_eq!((run_ok(&dir), release()), ("2".into(), "2".into()));
+}
+
+#[test]
 fn a_c_compile_error_is_reported_not_swallowed() {
     let dir = simple("cerror", "int value(void) { return missing_symbol; }\n", "");
     let o = dg(&dir, &["build"]);

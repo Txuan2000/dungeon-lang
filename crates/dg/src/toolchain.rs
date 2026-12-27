@@ -25,6 +25,7 @@ fn uniq() -> String {
 }
 
 pub const ZIG_VERSION: &str = "0.17.1";
+const DG_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct ZigDist {
     host: &'static str,
@@ -890,7 +891,15 @@ pub fn build_objects(
         let mut h = Sha256::new();
         let release_s = release.to_string();
         // "h1": objects are built with the S16 flags (PIC for the linux -pie link).
-        let head = [ZIG_VERSION, "h2", target.triple, &release_s, &r.id, src];
+        let head = [
+            DG_VERSION,
+            ZIG_VERSION,
+            "h2",
+            target.triple,
+            &release_s,
+            &r.id,
+            src,
+        ];
         let flags = r
             .dep
             .defines
@@ -904,7 +913,7 @@ pub fn build_objects(
         }
         h.update(&content);
         let obj = obj_dir.join(format!("{}.o", &hex(&h.finalize())[..32]));
-        if !obj.is_file() {
+        if !is_whole_object(&obj) {
             todo.push((r, src, obj.clone()));
         }
         objs.push(obj);
@@ -1149,7 +1158,7 @@ pub fn cache_clif_object(bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = cache_root()?.join("clif");
     fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
     let path = dir.join(format!("{}.user.o", &hex(&Sha256::digest(bytes))[..32]));
-    if !path.exists() {
+    if !is_whole_object(&path) {
         let tmp = dir.join(format!("{}.user.tmp", uniq()));
         fs::write(&tmp, bytes)
             .and_then(|()| fs::rename(&tmp, &path))
@@ -1438,9 +1447,9 @@ pub const HELPER_FAILED: &str = "biên dịch đơn vị helper";
 
 /// Hashes C header inputs for helper compilation without leaking absolute project dir paths into
 /// the cache key (N3). When `headers` is empty (`import c` not used), no header inputs apply.
-fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) {
+fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) -> Result<(), String> {
     if headers.is_empty() {
-        return;
+        return Ok(());
     }
     for d in &env.defines {
         h.update(d.as_bytes());
@@ -1449,13 +1458,25 @@ fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) {
     for hd in headers {
         h.update(hd.as_bytes());
         h.update([1]);
-        for i in &env.include {
-            if let Ok(b) = fs::read(i.join(hd)) {
-                h.update(&b);
-                h.update([2]);
-            }
+        for path in env
+            .include
+            .iter()
+            .map(|i| i.join(hd))
+            .filter(|p| p.is_file())
+        {
+            h.update(crate::cdeps::project_headers(&path, &env.include)?.2);
+            h.update([2]);
         }
     }
+    Ok(())
+}
+
+fn is_whole_object(path: &Path) -> bool {
+    let mut start = [0; 16];
+    fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut start))
+        .is_ok()
+        && start != [0; 16]
 }
 
 pub fn separate_runtime(target: &Target) -> bool {
@@ -1493,15 +1514,15 @@ pub fn link_clif(
     let compile =
         |src: &str, headers: &[String], extra: &[&str]| -> Result<(String, PathBuf), String> {
             let mut h = Sha256::new();
-            h.update(format!("{ZIG_VERSION}\0{}\0", target.triple));
+            h.update(format!("{DG_VERSION}\0{ZIG_VERSION}\0{}\0", target.triple));
             for e in extra {
                 h.update(e);
             }
             h.update(src);
-            hash_c_headers(&mut h, env, headers);
+            hash_c_headers(&mut h, env, headers)?;
             let key = hex(&h.finalize())[..32].to_string();
             let obj = dir.join(format!("{key}.o"));
-            if obj.exists() {
+            if is_whole_object(&obj) {
                 return Ok((key, obj));
             }
             let wd = WorkDir::new(&dir)?;
@@ -1521,7 +1542,7 @@ pub fn link_clif(
             run(cmd, HELPER_FAILED)?;
             if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
                 let _ = fs::remove_file(wd.dir.join(&tmp));
-                if !obj.exists() {
+                if !is_whole_object(&obj) {
                     return Err(format!("không ghi được {}: {e}", obj.display()));
                 }
             }
@@ -1691,12 +1712,12 @@ impl LlvmCompiler {
         let triple = &self.triple;
         let mut h = inputs.clone();
         h.update(format!(
-            "llvm-unit\0{ZIG_VERSION}\0{triple}\0{ext}\0{emit:?}\0"
+            "llvm-unit\0{DG_VERSION}\0{ZIG_VERSION}\0{triple}\0{ext}\0{emit:?}\0"
         ));
         h.update(src);
         let key = hex(&h.finalize())[..32].to_string();
         let obj = self.dir.join(format!("{key}.o"));
-        if obj.exists() {
+        if is_whole_object(&obj) {
             return Ok(obj);
         }
         let wd = WorkDir::new(&self.dir)?;
@@ -1716,7 +1737,7 @@ impl LlvmCompiler {
         run_for_llvm(cmd, HELPER_FAILED, triple)?;
         if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
             let _ = fs::remove_file(wd.dir.join(&tmp));
-            if !obj.exists() {
+            if !is_whole_object(&obj) {
                 return Err(format!("không ghi được {}: {e}", obj.display()));
             }
         }
@@ -1731,7 +1752,7 @@ impl LlvmCompiler {
         emit: Emit,
     ) -> Result<PathBuf, String> {
         let mut inputs = Sha256::new();
-        hash_c_headers(&mut inputs, env, unit.headers);
+        hash_c_headers(&mut inputs, env, unit.headers)?;
         let mut flags = vec![
             "-std=c11",
             "-fno-strict-aliasing",
@@ -3061,6 +3082,30 @@ mod tests {
             z.write_all(b"hi").unwrap();
         }
         z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn damaged_objects_are_not_reused() {
+        let path = std::env::temp_dir().join(format!("dg-damaged-{}.o", uniq()));
+        let bytes = [7; 64];
+        assert_eq!(
+            cache_clif_object(&bytes).map(|p| is_whole_object(&p)),
+            Ok(true)
+        );
+        for (content, whole) in [
+            (&[][..], false),
+            (&[0; 64], false),
+            (&[1; 8], false),
+            (&bytes, true),
+        ] {
+            fs::write(&path, content).unwrap();
+            assert_eq!(is_whole_object(&path), whole, "{content:?}");
+        }
+        let _ = fs::remove_file(&path);
+        let cached = cache_clif_object(&bytes).unwrap();
+        fs::write(&cached, []).unwrap();
+        assert_eq!(cache_clif_object(&bytes).unwrap(), cached);
+        assert_eq!(fs::read(&cached).unwrap(), bytes);
     }
 
     #[test]

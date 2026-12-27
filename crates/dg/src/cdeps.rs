@@ -520,13 +520,16 @@ pub fn check_host_deps(m: &Manifest, target: &str, host: &str) -> Result<(), Str
     Ok(())
 }
 
+pub fn is_registry_name(name: &str) -> bool {
+    name.strip_prefix('@')
+        .and_then(|full| full.split_once('/'))
+        .is_some_and(|(owner, n)| valid_name(owner) && valid_name(n) && n != "src")
+}
+
 fn parse_pkg_dep(name: &str, v: &Value) -> Result<PkgDep, String> {
     let ctx = format!("[deps.{name}]");
-    if let Some(full) = name.strip_prefix('@') {
-        let ok = full
-            .split_once('/')
-            .is_some_and(|(o, n)| valid_name(o) && valid_name(n) && n != "src");
-        let req = v.as_str().filter(|_| ok);
+    if name.starts_with('@') {
+        let req = v.as_str().filter(|_| is_registry_name(name));
         let Some(req) = req else {
             return Err(format!(
                 "dg.toml: {ctx}: gói registry viết `\"@chủ/tên\" = \"^1.2\"` (chủ, tên: chữ, số, `_`, `-`)"
@@ -563,10 +566,7 @@ fn parse_pkg_dep(name: &str, v: &Value) -> Result<PkgDep, String> {
             _ => return Err(unknown(k, &ctx, "path, git, tag, url, sha256")),
         }
     }
-    if sha
-        .as_ref()
-        .is_some_and(|s| s.len() != 64 || !s.chars().all(|c| c.is_ascii_hexdigit()))
-    {
+    if sha.as_ref().is_some_and(|s| !is_sha256(s)) {
         return Err(format!("dg.toml: {ctx}: `sha256` phải là 64 ký tự hex"));
     }
     let source = match (path, git, tag, url) {
@@ -678,7 +678,7 @@ fn parse_cdep(name: &str, t: &Table, os: &str) -> Result<CDep, String> {
                 ));
             }
             if let Some(s) = &sha {
-                if s.len() != 64 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+                if !is_sha256(s) {
                     return Err(format!("dg.toml: {ctx}: `sha256` phải là 64 ký tự hex"));
                 }
             }
@@ -792,6 +792,10 @@ fn add_list(d: &mut CDep, key: &str, v: &Value, ctx: &str) -> Result<(), String>
 /// dg.lock: c-dep name → (url, sha256).
 pub type Lock = BTreeMap<String, (String, String)>;
 
+pub fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 pub fn parse_lock(text: &str) -> Result<Lock, String> {
     parse_lock_section(text, "c-deps")
 }
@@ -809,6 +813,9 @@ pub fn parse_lock_section(text: &str, section: &str) -> Result<Lock, String> {
         let (Some(url), Some(sha)) = (field("url"), field("sha256")) else {
             return Err(bad());
         };
+        if !is_sha256(&sha) {
+            return Err(bad());
+        }
         lock.insert(name.clone(), (url, sha));
     }
     Ok(lock)
@@ -1330,7 +1337,7 @@ pub fn binding(
 
 /// `header` and every `#include "..."` it pulls in (recursively) that resolves next to the
 /// including file or in `include` dirs. Returns (identifiers in those files, hash of contents).
-fn project_headers(
+pub fn project_headers(
     header: &Path,
     include: &[PathBuf],
 ) -> Result<(HashSet<String>, HashSet<String>, String), String> {
@@ -1749,6 +1756,10 @@ b = {{ git = \"https://github.com/o/b\", tag = \"v1\" }}
         let back = parse_lock(&render_lock(&lock)).unwrap();
         assert_eq!(back, lock);
         assert!(parse_lock("[c-deps.x]\nurl = 1\n").is_err());
+        for sha in ["", "../elsewhere", "C:/elsewhere", &"g".repeat(64)] {
+            let text = format!("[deps.x]\nurl = \"https://a/b.zip\"\nsha256 = \"{sha}\"\n");
+            assert!(parse_lock_section(&text, "deps").is_err(), "{sha}");
+        }
         let m = parse_manifest(RAYLIB, "linux").unwrap();
         let d = &m.c_deps.iter().find(|d| d.name == "raylib").unwrap();
         assert_eq!(

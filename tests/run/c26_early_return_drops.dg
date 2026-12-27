@@ -1,0 +1,75 @@
+struct Pair:
+    a: str
+    b: str
+
+enum Shape:
+    Two(str, str)
+    Named(Pair)
+
+fn made(s: str) -> str:
+    return s + " đủ dài để nằm ngoài biến, phải được giải phóng"
+
+fn fails(n: int) -> Result[str, str]:
+    if n > 2:
+        return Err(made("lỗi"))
+    return Ok(made("được"))
+
+fn keep(a: owned str, b: owned str) -> int:
+    return a.len() + b.len()
+
+fn in_list(n: int) -> Result[int, str]:
+    let xs = [made("một"), made("hai"), fails(n)?]
+    return Ok(xs.len())
+
+fn in_tuple(n: int) -> Result[int, str]:
+    let t = (made("một"), [made("hai")], fails(n)?)
+    return Ok(t.1.len())
+
+fn in_struct(n: int) -> Result[int, str]:
+    let p = Pair(a=made("một"), b=fails(n)?)
+    return Ok(p.a.chars().len())
+
+fn in_enum(n: int) -> Result[bool, str]:
+    let s = Two(made("một"), fails(n)?)
+    return Ok(s == Named(Pair(a="", b="")))
+
+fn in_dict(n: int) -> Result[int, str]:
+    let d = {made("một"): made("hai"), fails(n)?: made("ba")}
+    return Ok(d.len())
+
+fn in_call(n: int) -> Result[bool, str]:
+    let moved = made("biến")
+    return Ok(keep(moved, fails(n)?) > 0)
+
+fn in_method(n: int) -> Result[int, str]:
+    var xs = [made("một")]
+    var d: dict[str, str] = {}
+    d[made("khóa")] = fails(n)?
+    xs.insert(0, fails(n)?)
+    return Ok(xs.len() + d.len())
+
+fn position(n: int) -> Result[int, str]:
+    let t = fails(n)?
+    return Ok(t.len() - t.len())
+
+fn in_assignment(n: int) -> Result[int, str]:
+    var xs = [made("cũ")]
+    xs[position(n)?] = made("mới")
+    return Ok(xs[0].chars().len())
+
+fn nested(n: int) -> Result[int, str]:
+    let xs = [[made("một")], [made("hai"), made("ba") + fails(n)?]]
+    return Ok(xs.len())
+
+async fn later(n: int) -> Result[str, str]:
+    return fails(n)
+
+async fn in_await(n: int) -> Result[int, str]:
+    let xs = [made("một"), (await later(n))?]
+    return Ok(xs.len())
+
+async fn main():
+    for n in [1, 5]:
+        print(in_list(n), in_tuple(n), in_struct(n))
+        print(in_enum(n), in_dict(n), in_call(n))
+        print(in_method(n), in_assignment(n), nested(n).is_ok(), await in_await(n))

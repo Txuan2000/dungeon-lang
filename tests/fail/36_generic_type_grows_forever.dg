@@ -1,0 +1,8 @@
+# expect-error-line: 3
+# hint: tham số ngày càng lớn
+struct Node[T]:
+    value: T
+    next: list[Node[list[T]]]
+
+fn main():
+    print(1)
