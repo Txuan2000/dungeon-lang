@@ -1,0 +1,23 @@
+enum Shape:
+    Circle(int)
+    Label(str)
+    Box(int, int)
+
+fn pick(i: int) -> Shape:
+    if i % 16 == 0:
+        return Label("abc")
+    if i % 2 == 0:
+        return Circle(i % 10)
+    return Box(i % 5, i % 7)
+
+fn area(s: Shape) -> int:
+    match s:
+        Circle(r) => return 3 * r * r
+        Label(t) => return t.len()
+        Box(a, b) => return a * b
+
+fn main():
+    var total = 0
+    for i in range(60000000):
+        total += area(pick(i))
+    print(total)

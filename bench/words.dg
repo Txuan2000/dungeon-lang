@@ -1,0 +1,20 @@
+fn first(line: str) -> str:
+    let parts = line.split(" ")
+    if parts.len() == 0:
+        return ""
+    return parts[0]
+
+fn same(a: str, b: str) -> bool:
+    let x = a
+    let y = b
+    return x == y
+
+fn main():
+    let lines = ["the quick fox", "a b c d", "hello world", "x"]
+    var n = 0
+    for i in range(1500000):
+        for j in range(4):
+            let w = first(lines[j])
+            if same(w, "hello") or w.starts_with("t"):
+                n += w.len()
+    print(n)

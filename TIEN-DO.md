@@ -150,7 +150,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Hạng mục | Hiện trạng | Xử lý |
 | --- | --- | --- |
-| N5 (bảng duy nhất hiện hành; `RUNS=15 bash bench/run.sh`, windows-x64, LLVM release, min-of-15 xen kẽ, ms, nền main `dee4cc8`, 07/12/2026; máy nhiễu ±10%): Dungeon / C / Rust / Rust+kiểm-tràn — fib 466 / 337 / 353 / 524 (1,38× C; 0,89× Rust+ov); dictcount 78 / 65 / 114 / 114 (1,20× C; 0,68×); sieve 99 / 84 / 101 / 103 (1,18× C; 0,96×); nbody 122 / 120 / 123 / 125 (1,02× C; 0,98×); strbuild 53 / 52 / 52 / 52 (1,02× C; 1,02×). Các số N5 cũ ở trên là lịch sử | Chi phí còn lại so với C là kiểm tràn/biên bắt buộc theo S2/S3 (fib: C có kiểm tràn cộng cũng 535 ms); định nghĩa "ngang" ở DESIGN.md mục N5 | — |
+| N5 (bảng duy nhất hiện hành; `RUNS=15 bash bench/run.sh`, windows-x64, LLVM release, min-of-15 xen kẽ, ms, nền main `abb01e0`, 27/12/2026; máy nhiễu ±10%): Dungeon / C / Rust / Rust+kiểm-tràn — fib 442 / 309 / 294 / 488 (1,43× C; 0,91× Rust+ov); dictcount 84 / 68 / 111 / 110 (1,24× C; 0,76×); sieve 86 / 75 / 94 / 93 (1,15× C; 0,92×); nbody 119 / 118 / 121 / 119 (1,01× C; 1,00×); strbuild 58 / 57 / 57 / 57 (1,02× C; 1,02×). Giá trị ngắn hạn (chuỗi, struct, enum, danh sách; thêm 27/12/2026): shortlist 74 / 72 / 89 / 88 (1,03× C; 0,84×); records 208 / 336 / 460 / 465 (0,62× C; 0,45×); shapes 122 / 152 / 156 / 143 (0,80× C; 0,85×); words 293 / 1049–1702 / 1050 / 1054 (nhanh hơn C ít nhất 3,5 lần; 0,28×; bản C dùng `malloc` của Windows nên dao động mạnh). Bốn bài này canh việc LLVM chèn hàm dọn dẹp: tắt chèn thì shortlist chậm 25 lần mà năm bài cũ không đổi. Các số N5 cũ ở trên là lịch sử | Chi phí còn lại so với C là kiểm tràn/biên bắt buộc theo S2/S3 (fib: C có kiểm tràn cộng cũng 535 ms); định nghĩa "ngang" ở DESIGN.md mục N5 | — |
 
 
 **Công cụ**
