@@ -113,6 +113,18 @@ impl Ty {
     }
 }
 
+const LARGEST_TYPE: usize = 100;
+
+pub fn too_big(targs: &[Ty]) -> bool {
+    let nodes = std::cell::Cell::new(0);
+    targs.iter().any(|t| {
+        t.any(&|_| {
+            nodes.set(nodes.get() + 1);
+            nodes.get() > LARGEST_TYPE
+        })
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VarKind {
     Any,

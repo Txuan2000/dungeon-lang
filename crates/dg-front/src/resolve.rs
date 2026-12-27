@@ -1429,11 +1429,53 @@ impl Globals {
         }
     }
 
+    fn keeps_growing(&self, a: AdtId, targs: &[Ty]) -> bool {
+        const MOST_INSTANCES: usize = 1000;
+        if targs.is_empty() {
+            return false;
+        }
+        let found = std::cell::RefCell::new(vec![(a, targs.to_vec())]);
+        let mut next = 0;
+        loop {
+            let Some((b, args)) = found.borrow().get(next).cloned() else {
+                return false;
+            };
+            next += 1;
+            for member in self.members(b, &args).iter().flatten() {
+                member.any(&|t| {
+                    if let Ty::Adt(c, args) = t {
+                        let one = (*c, args.clone());
+                        let mut found = found.borrow_mut();
+                        if !args.is_empty() && !found.contains(&one) {
+                            found.push(one);
+                        }
+                    }
+                    false
+                });
+            }
+            let found = found.borrow();
+            if found.len() > MOST_INSTANCES || found[next..].iter().any(|(_, args)| too_big(args)) {
+                return true;
+            }
+        }
+    }
+
     /// Reject a struct/enum that contains itself by value (infinite size).
     fn check_recursive(&self, a: AdtId, diags: &mut Vec<Diag>) {
         let targs: Vec<Ty> = (0..self.adts[a].generics.len() as u32)
             .map(Ty::Param)
             .collect();
+        if self.keeps_growing(a, &targs) {
+            let n = &self.adts[a].name;
+            diags.push(
+                Diag::error(
+                    self.adts[a].span,
+                    format!("kiểu generic `{n}` chứa chính nó với tham số ngày càng lớn, nên có vô hạn kiểu"),
+                )
+                .help(format!("dùng lại đúng tham số của `{n}` ở phần đệ quy")),
+            );
+            return;
+        }
         for (i, tys) in self.members(a, &targs).iter().enumerate() {
             let mut seen = vec![];
             if tys.iter().any(|t| self.contains_adt(t, a, &mut seen)) {
