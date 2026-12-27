@@ -99,14 +99,22 @@ struct Exits {
 fn in_function(f: &mut Func, types: &Types) -> usize {
     let mut copied = Set::new();
     let mut dropped = Set::new();
+    let mut aliased = Set::new();
+    let locals: Vec<Ty> = f.locals.iter().map(|l| l.ty.clone()).collect();
     each_block(&mut f.body, &mut |b| {
-        for s in b {
+        for (i, s) in b.iter().enumerate() {
             match s {
                 Stmt::Assign(Place::Local(_), Rvalue::Clone(Place::Local(y))) => {
                     copied.insert(*y);
                 }
                 Stmt::Drop(Place::Local(y)) => {
                     dropped.insert(*y);
+                }
+                Stmt::Assign(_, Rvalue::Use(Operand::Copy(p))) => {
+                    let shared = place_type(types.all, &locals, p).is_none_or(|t| !t.is_copy());
+                    if shared && !emptied(p, b.get(i + 1)) {
+                        aliased.insert(root(p));
+                    }
                 }
                 _ => {}
             }
@@ -117,10 +125,10 @@ fn in_function(f: &mut Func, types: &Types) -> usize {
         candidates: copied
             .intersection(&dropped)
             .copied()
-            .filter(|y| types.plain(&f.locals[*y].ty) && !f.captures.contains(y))
+            .filter(|y| types.plain(&locals[*y]) && !f.captures.contains(y) && !aliased.contains(y))
             .collect(),
-        locals: f.locals.iter().map(|l| l.ty.clone()).collect(),
-        borrowed_by: vec![Set::new(); f.locals.len()],
+        borrowed_by: vec![Set::new(); locals.len()],
+        locals,
     };
     uses.follow_borrows(&mut f.body);
     let mut moved = 0;
@@ -133,6 +141,13 @@ fn in_function(f: &mut Func, types: &Types) -> usize {
         );
     }
     moved
+}
+
+fn emptied(p: &Place, next: Option<&Stmt>) -> bool {
+    matches!(
+        (p, next),
+        (Place::Local(y), Some(Stmt::Assign(Place::Local(z), Rvalue::Zero(_)))) if y == z
+    )
 }
 
 impl Uses<'_> {

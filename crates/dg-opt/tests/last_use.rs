@@ -1,5 +1,5 @@
 use dg_front::TargetInfo;
-use dg_ir::{Program, Rvalue, Stmt};
+use dg_ir::{Func, IntTy, Local, Operand, Place, Program, Rvalue, Stmt, Ty};
 
 fn compiled(src: &str) -> Program {
     let mut sm = dg_ast::SourceMap::default();
@@ -79,4 +79,44 @@ fn a_shared_cell_keeps_its_owner_until_the_end_of_the_scope() {
 fn a_raw_pointer_into_the_buffer_keeps_the_copy() {
     let f = "fn f(a: owned list[int]) -> int:\n    var n = 0\n    unsafe:\n        let p = a.as_ptr()\n        let all = [a]\n        n = all.len()\n    return n\n";
     assert_eq!(copies_left(f), 1);
+}
+
+#[test]
+fn a_local_with_a_shallow_alias_keeps_the_copy() {
+    let list = Ty::List(Box::new(Ty::Int(IntTy::I64)));
+    let local = |x| Place::Local(x);
+    let read = |x| Rvalue::Use(Operand::Copy(Place::Local(x)));
+    let mut p = compiled("fn main():\n    print(0)\n");
+    for (aliased, kept) in [(false, 0), (true, 1)] {
+        let mut body = vec![
+            Stmt::Assign(local(0), Rvalue::List(Ty::Int(IntTy::I64), vec![])),
+            Stmt::Assign(local(1), read(0)),
+            Stmt::Assign(local(2), Rvalue::Clone(local(0))),
+            Stmt::Drop(local(2)),
+            Stmt::Drop(local(0)),
+        ];
+        if !aliased {
+            body.remove(1);
+        }
+        p.funcs.push(Func {
+            name: format!("made{kept}"),
+            params: vec![],
+            ret: Ty::Unit,
+            locals: vec![
+                Local {
+                    name: "x".into(),
+                    ty: list.clone()
+                };
+                3
+            ],
+            body,
+            extern_c: None,
+            c_abi: false,
+            c_varargs: false,
+            captures: vec![],
+            read_only: vec![],
+        });
+        dg_opt::move_last_uses(&mut p);
+        assert_eq!(copies(&p, &format!("made{kept}")), kept);
+    }
 }
