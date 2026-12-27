@@ -1258,8 +1258,59 @@ function x_dg_time_sleep_ms(n) {
 // A future is a JS Promise (`async function` results), a task group a plain object collecting the
 // promises of its children. Panics are rejections carrying PANIC, so a child's panic reaches the
 // awaiter of the group (see the `unhandledRejection` handler of the generated main for detached tasks).
+const SLEEP = { heap: [], made: 0, turn: null, timer: null, due: 0, firing: false };
+const LONGEST_TIMEOUT = 0x7fffffff;
+function clock_ms() { return Number(x_dg_time_now_ms()); }
+function sleep_before(a, b) { return a.at < b.at || (a.at === b.at && a.made < b.made); }
+function sleep_put(t) {
+  const h = SLEEP.heap;
+  let i = h.length;
+  for (let up; i > 0 && sleep_before(t, h[up = (i - 1) >> 1]); i = up) h[i] = h[up];
+  h[i] = t;
+}
+function sleep_take() {
+  const h = SLEEP.heap, first = h[0], t = h.pop();
+  if (h.length === 0) return first;
+  let i = 0;
+  for (let k = 1; k < h.length; k = 2 * i + 1) {
+    if (k + 1 < h.length && sleep_before(h[k + 1], h[k])) k++;
+    if (!sleep_before(h[k], t)) break;
+    h[i] = h[k];
+    i = k;
+  }
+  h[i] = t;
+  return first;
+}
+function sleep_arm() {
+  if (SLEEP.firing || SLEEP.heap.length === 0) return;
+  const at = SLEEP.heap[0].at;
+  if (SLEEP.timer !== null && SLEEP.due <= at) return;
+  clearTimeout(SLEEP.timer);
+  SLEEP.due = at;
+  SLEEP.timer = setTimeout(sleep_fire, Math.min(Math.max(at - clock_ms(), 0), LONGEST_TIMEOUT));
+}
+function sleep_fire() {
+  SLEEP.timer = null;
+  SLEEP.turn = null;
+  SLEEP.firing = SLEEP.heap.length > 0 && SLEEP.heap[0].at <= clock_ms();
+  if (!SLEEP.firing) return sleep_arm();
+  const t = sleep_take();
+  SLEEP.turn = t.at;
+  t.res();
+  setImmediate(sleep_fire);
+}
+function sleep_base() {
+  if (SLEEP.turn === null) {
+    SLEEP.turn = clock_ms();
+    setImmediate(() => { SLEEP.turn = null; });
+  }
+  return SLEEP.turn;
+}
 function task_sleep(ms) {
-  return new Promise((res) => setTimeout(res, ms <= 0n ? 0 : Number(ms)));
+  return new Promise((res) => {
+    sleep_put({ at: ms > 0n ? sleep_base() + Number(ms) : clock_ms(), made: SLEEP.made++, res });
+    sleep_arm();
+  });
 }
 function group_add(g, p) {
   g.ps.push(p);

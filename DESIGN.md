@@ -1189,7 +1189,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (`dg_ir::validate::async_out`). Builtin mới trước lowering: `Await`, `TaskGroup`, `GroupSpawn`, `Sleep`, `Cancelled` (`() -> bool`: task hiện tại bị hủy); sau lowering
   (chỉ do `asynclower` sinh): `TaskSpawn`, `TaskWait`, `TaskYield`, `GroupNew/Wait/End`, `RunLoop`. Không có kiểu IR mới
   (`Group` dùng `Ty::Scope`), `Func`/`Program` không thêm trường (test cũ giữ nguyên).
-- Backend JS **không** chạy `asynclower`: hàm async -> `async function`, `Await` -> `await`, `Sleep` -> `setTimeout`
+- Backend JS **không** chạy `asynclower`: hàm async -> `async function`, `Await` -> `await`, `Sleep` -> heap riêng theo (hạn, thứ tự tạo) với đồng hồ cơ sở như runtime C, một `setTimeout` cho hạn gần nhất
   promise, `TaskGroup` -> `task_group(body)` (đợi `Promise.all` các con); future là Promise (`Ty::Receiver`).
 - Backend C / Cranelift: `main.rs` gọi `lower_async` (rồi validate lại) trước `dg_opt`/`emit_c*`/`dg_clif::compile`.
   Mỗi hàm async `f` giữ `FuncId`, thành **constructor** (tạo kênh `(tx, rx)`, một closure heap `CloNew` mà các giá trị bắt
@@ -1233,6 +1233,9 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   khung bị hủy không rò).
 - `main` xong: `dg_tasks_end` hủy cùng cách mọi task còn treo (danh sách `dg_suspended`), rồi xả waiter của socket và timer. Từ lúc bắt đầu hủy (`dg_closing`),
   `dg_task_wake` không làm gì nữa: hàng đợi sẵn sàng không bao giờ giữ con trỏ tới task vừa giải phóng. Test `tests/run/b88_tasks_left_at_exit` (ASan trong CI).
+- Kênh đóng sau khi `main` đã xong (thường vì chính `main` giữ `Sender`): task đợi nó không panic mà nằm yên, rồi `dg_tasks_end` hủy như mọi task còn treo. Task đã sẵn sàng
+  thì vẫn chạy tới điểm treo kế tiếp. Kênh đóng khi `main` chưa xong vẫn panic. **Ngoài `unsafe:` có gây UB được không? Không**: không có đường hủy mới, khung của task được
+  giải phóng đúng một lần bởi `dg_task_cancel`. Test `tests/run/c27_waiting_when_main_ends`.
 - Executor một thread: hàng đợi sẵn sàng FIFO (`dg_task_wake`), `dg_task_spawn(clo, poll)` poll ngay lần đầu,
   `dg_run_loop(rx)` chạy tới khi `rx` có giá trị. Timer: heap nhị phân theo (hạn, thứ tự tạo); `dg_task_sleep(ms)`
   trả kênh; tới hạn thì gửi 0 và drop sender. **Xác định**: mỗi lần chỉ bắn một timer tới hạn rồi chạy hết hàng đợi sẵn

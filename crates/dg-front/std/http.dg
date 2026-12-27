@@ -808,7 +808,7 @@ fn is_safe_name(s: str) -> bool:
         return false
     return not ((stem.starts_with("COM") or stem.starts_with("LPT")) and stem.chars().len() == 4)
 
-when os == "windows":
+when os != "linux" and os != "macos":
     ## @internal
     fn is_short_alias(folder: str, name: str) -> bool:
         if not name.contains("~"):
@@ -817,7 +817,7 @@ when os == "windows":
             Err(_) => return true
             Ok(names) => return not names.any(fn(n): n.to_lower() == name.to_lower())
 
-when os != "windows":
+when os == "linux" or os == "macos":
     ## @internal
     fn is_short_alias(folder: str, name: str) -> bool:
         return false

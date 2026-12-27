@@ -24,12 +24,13 @@ Mỗi dòng có thể tách thành một commit riêng và hoàn tác độc l�
 - Trên WASM và JS, `remove_all` cũng từ chối tên chỉ gồm dấu chấm và dấu cách, kể cả khi chạy trên Linux.
 - Kiểu dùng làm tham số generic có hơn 100 thành phần bị từ chối.
 
-## Đợt 2 — Cần quyết định
+## Đợt 2 — Quyết định
 
-| Mã | Câu hỏi | Đề xuất |
+| Mã | Câu hỏi | Quyết định |
 |---|---|---|
-| COR-03 | Khi `main` xong, task đang sẵn sàng có được chạy nốt không? | Huỷ luôn, đúng như `DESIGN.md` viết |
+| COR-03 | Khi `main` xong, task đang sẵn sàng có được chạy nốt không? | Có, chạy tới điểm treo kế tiếp; task đợi kênh đã đóng thì bị huỷ thay vì panic |
 | SEC-03 | Hạ giới hạn JSON trên JS xuống 256 tầng? | Có; native giữ 512 |
+| SEC-03 | Hạ cả `wasm32` xuống 256 tầng? | Có |
 
 ## Đợt 3 — Cải thiện
 
