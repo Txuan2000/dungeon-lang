@@ -1,0 +1,95 @@
+# Kiểm toán bảo mật và trình biên dịch — Dungeon
+
+Ngày 2026-12-27. Nguồn: `main` tại `e2f19e2`, cây sạch. Máy: Windows 11 x64, rustc 1.100.1, zig 0.17.1, Node 24.19.
+Số dòng dưới đây tính theo `e2f19e2`. Mọi phát hiện có chữ "đã dựng lại" đều chạy được trên bản đó và chạy lại sau khi sửa.
+
+## Kết luận
+
+Không tìm thấy lỗi bộ nhớ (use-after-free, double free, đọc ghi ngoài biên) nào chạm tới được khi không dùng `unsafe:`. Chương trình sinh ngẫu nhiên cho cùng kết quả trên mọi backend.
+Có 12 mục, 9 đã sửa. Nặng nhất là BLD-01: build dùng lại mã cũ mà không báo gì.
+
+## Bảng phát hiện
+
+| Mã | Mức | Nội dung | Trạng thái |
+|---|---|---|---|
+| BLD-01 | High | Sửa header C lồng trong header khác, `dg build` vẫn cho chương trình cũ | Đã sửa, có test |
+| COR-01 | Medium | Rò bộ nhớ khi `?` hoặc huỷ task thoát giữa một biểu thức | Đã sửa, có test |
+| SEC-01 | Medium | Windows: `app.files` trả file ẩn qua tên ngắn 8.3 | Đã sửa, có test |
+| SEC-02 | Medium | Windows: `fs.remove_all("x/. ")` xoá chính `x` | Đã sửa, có test |
+| COR-02 | Low | Compiler chạy mãi với generic có tham số lớn dần | Đã sửa, có test |
+| BLD-02 | Low | `sha256` trong `dg.lock` không được kiểm, dùng làm đường dẫn | Đã sửa, có test |
+| BLD-03 | Low | Object rỗng trong cache làm hỏng mọi lần build sau | Đã sửa, có test |
+| BLD-04 | Low | Tên gói lạ trong index của registry làm `dg` panic | Đã sửa, có test |
+| BLD-05 | Info | Khoá cache không có phiên bản `dg` | Đã sửa |
+| COR-03 | Low | Task đang đợi kênh có thể panic đúng lúc `main` kết thúc | Chưa sửa, cần quyết định |
+| SEC-03 | Low | JS: JSON lồng gần 512 tầng có thể tràn ngăn xếp | Chưa sửa, cần quyết định |
+| PERF-01 | Low | Giá trị `owned` dùng lần cuối vẫn bị sao chép sâu khi đưa vào list hoặc dict | Chưa sửa |
+
+COR: xem `COMPILER_CORRECTNESS.md`, `MEMORY_SAFETY.md`. BLD, PERF: `BUILD_PERFORMANCE.md`. Thứ tự xử lý: `REMEDIATION_PLAN.md`.
+
+## Ranh giới tin cậy
+
+| Dữ liệu từ ngoài | Nơi nhận |
+|---|---|
+| Mã nguồn `.dg`, `dg.toml`, `dg.lock`, index registry, gói nén | `dg-front`, `cdeps.rs`, `registry.rs`, `toolchain.rs` |
+| Mã build của gói (S11) | chương trình riêng, giới hạn bộ nhớ, thời gian, môi trường |
+| Header và mã C, Rust, Python ghép vào | ngoài bảo đảm của ngôn ngữ; chỉ dùng trong `unsafe:` |
+| Mạng: HTTP/1, HTTP/2, WebSocket, TLS, DTLS, STUN, SCTP | `std` viết bằng Dungeon, cộng Schannel, OpenSSL, mbedTLS |
+| File, tiến trình, biến môi trường | `std.fs`, `std.process`, `std.os` |
+| Cache `~/.dg` | tin tưởng: ai ghi được vào đó thì đã có quyền của người dùng (DESIGN.md) |
+
+## SEC-01 — File ẩn lộ qua tên ngắn 8.3
+
+- **Nơi**: `crates/dg-front/std/http.dg:800` `is_safe_name`, `:812` `send_file`.
+- **Nguyên nhân**: bộ lọc chặn tên bắt đầu bằng dấu chấm, nhưng Windows đặt thêm cho `.git` tên `GIT~1`. Tên này không có dấu chấm nên lọt.
+- **Kích hoạt**: `GET /GIT~1/config` hoặc `/ENV~1.LOC` trên ổ còn bật tên 8.3 (thường là ổ C).
+- **Ảnh hưởng**: người lạ đọc được `.git`, `.env.*` nằm trong thư mục được phục vụ.
+- **Bằng chứng**: bản cũ trả 200 cùng nội dung; bản sửa trả 404. File thật tên `bản~1.txt` vẫn đọc được.
+- **Sửa**: trên Windows, tên có `~` phải có mặt nguyên văn (không kể hoa thường) trong danh sách thư mục.
+- **Test**: `tests/run/a60_http_files`. Test chỉ bắt được lỗi cũ khi ổ chạy test có tên 8.3.
+
+## SEC-02 — `remove_all` xoá nhầm thư mục
+
+- **Nơi**: `crates/dg-front/std/fs.dg:206` `can_remove_all`.
+- **Nguyên nhân**: hàm từ chối `.` và `..`, nhưng Windows bỏ dấu cách và dấu chấm ở cuối tên, nên `". "` cũng là `.`.
+- **Kích hoạt**: `fs.remove_all("hộp/bên_trong/. ")`.
+- **Ảnh hưởng**: mất dữ liệu khi phần cuối đường dẫn đến từ bên ngoài. Các tên `".. "`, `"..."`, `".. ."` cũng vậy: đều xoá chính thư mục đứng trước, không xoá thư mục cha.
+- **Bằng chứng**: bản cũ trả `Ok(0)` và thư mục biến mất; bản sửa trả lỗi, file còn nguyên. Chỉ thử trong thư mục tạm.
+- **Sửa**: từ chối mọi tên chỉ gồm dấu chấm và dấu cách. Linux và macOS giữ nguyên, vì ở đó `...` là tên hợp lệ.
+- **Test**: `tests/run/c08_fs_entries`.
+
+## SEC-03 — JSON sâu trên JavaScript (chưa sửa)
+
+- **Nơi**: `crates/dg-front/std/json.dg:202`, giới hạn 512 tầng.
+- **Hiện tượng**: với ngăn xếp mặc định của Node, 512 tầng chạy được khi gọi từ mức nông. Khi chỗ gọi đã sâu, hoặc với `--stack-size=700`, chương trình panic "tràn ngăn xếp" từ khoảng 300 tầng, thay vì trả `Err`.
+- **Ảnh hưởng**: chương trình JS đọc JSON lạ có thể bị dừng. Không ảnh hưởng bản native.
+- **Vì sao chưa sửa**: hạ giới hạn trên JS sẽ từ chối dữ liệu hôm nay còn đọc được. Đề xuất 256 tầng riêng cho JS nếu người dùng đồng ý.
+
+## Đã kiểm, không thấy lỗi
+
+Hai cột dưới tách phần tôi tự chạy và phần do agent phụ chạy hoặc đọc mà tôi không lặp lại.
+
+**Tự chạy**
+- Gói độc cho ICE, STUN, TURN, SCTP, SDP: `tests/fuzz/webrtc_fuzz.dg` (mới), 20.000 mầm. Có đi qua trạng thái đã kết nối của ICE, SCTP và trạng thái sẵn sàng của TURN. Không panic, không treo.
+- Tràn ngăn xếp khi sao chép và huỷ cấu trúc sâu 150.000 tầng trong thread: panic rõ ràng, mã 101.
+
+**Do agent phụ kiểm**
+- HTTP/1: nhập nhằng độ dài và `chunked`, header xuống dòng, chuyển hướng, bom gzip. HTTP/2: ngập khung. WebSocket: khung sai.
+- Đường dẫn: `..`, mã hoá phần trăm, `::$DATA`, tên thiết bị, junction khi xoá.
+- `std.process`: từ chối `.bat` và `.cmd`, trích dẫn tham số. TLS: Schannel với đối phương gửi rác, kiểm chứng chỉ với `ca_pem`.
+- Giải nén tar và zip: `..`, đường dẫn tuyệt đối, liên kết. Hộp cát của mã build (S11).
+
+## Chưa kiểm
+
+- ASan, LSan, TSan, QEMU, và mọi nhánh mã Linux, macOS: chỉ có trên CI. Các sửa đổi này **chưa được đẩy lên nên CI chưa chạy**.
+- `cargo-fuzz`, Valgrind: máy không có. Miri: không chạy, vì mọi crate trừ `dg` đều cấm `unsafe`, còn `unsafe` trong `dg` là gọi Win32 và POSIX mà Miri không mô phỏng.
+- Hàm host của WASM, TLS hai chiều ở phía server, phần ghép Python: chỉ có test sẵn, không kiểm sâu thêm.
+- Giả thuyết chưa chứng minh: `dg_home()` lùi về `./.dg-cache` khi thư mục nhà không ghi được, nên một repo lạ có thể kèm sẵn object; chữ ký bản cập nhật chỉ phủ nội dung file, không phủ số phiên bản, nên registry npm bị chiếm có thể đưa bản cũ có chữ ký thật. Cả hai cần thử nghiệm riêng.
+
+## Năm câu hỏi
+
+1. **Đủ an toàn cho production chưa?** Trên Windows x64, sau các sửa đổi này: có, cho chương trình không phụ thuộc vào ba mục còn mở. Linux và macOS phải đợi CI xanh cho đúng commit. Bản 0.1.3 đang phát hành còn SEC-01 và SEC-02, nên server Windows phục vụ file tĩnh không nên để `.git`, `.env` trong thư mục đó.
+2. **Ngữ nghĩa giữa các backend có nhất quán không?** Có, trong phạm vi đã thử: không lượt nào khác nhau (chi tiết ở `COMPILER_CORRECTNESS.md`).
+3. **Build tăng dần có đáng tin không?** Phần chia khối: có. Phần cache của header C: trước đây không, nay có.
+4. **Phải sửa gì trước bản kế tiếp?** Gộp chín sửa đổi, đợi `sanitize` và Linux xanh. BLD-01, SEC-01, SEC-02 đủ lý do để ra bản vá.
+5. **Còn rủi ro gì?** Ba mục còn mở, các nhánh chỉ kiểm được trên CI, và phần nằm ngoài bảo đảm: mã C, Rust, Python ghép vào.

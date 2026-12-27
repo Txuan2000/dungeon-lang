@@ -15,6 +15,13 @@
 - `dg` thử tải lại tối đa hai lần khi mạng lỗi tạm thời (mất phân giải tên, đứt kết nối, máy chủ trả 5xx) thay vì hỏng ngay cả lần build. Lỗi 4xx, sai mã băm và hết giờ chờ vẫn dừng ngay.
 - `std.sqlite`: việc nhường lượt ghi nay có tác dụng cả giữa hai chương trình khác nhau cùng ghi một file (cùng người dùng, cùng máy); trước đây một bên có thể đợi hết 5 giây rồi nhận lỗi 5.
 - Trên Windows, chương trình con chạy được trong thư mục dài hơn 258 ký tự khi ổ đĩa có tên ngắn 8.3 (thường là ổ C). Ổ không có thì vẫn báo lỗi, vì Windows không có cách nào khác.
+- `dg build` và `dg run` dùng lại mã cũ khi chỉ sửa một header C nằm trong header được `import c` (ví dụ `lib.h` gọi `a.h`, sửa `a.h`). Cả bản debug lẫn release đều bị.
+- Rò bộ nhớ khi `?` thoát sớm, hoặc task bị huỷ ở `await`, giữa một danh sách, struct, dict hay lời gọi có phần tử trước đó đã tính xong: `[a(), b(), c()?]`.
+- Trình biên dịch chạy mãi với hàm hoặc kiểu generic tự gọi lại với tham số lớn dần (`f[list[T]]` trong `f[T]`); nay báo lỗi.
+- Trên Windows, `app.files` của `std.http` trả cả file ẩn khi hỏi bằng tên ngắn 8.3 (`GIT~1/config`); nay trả 404.
+- Trên Windows, `fs.remove_all("thư_mục/. ")` (có dấu cách hoặc thêm dấu chấm sau `.`, `..`) xoá chính thư mục đó; nay bị từ chối như `.` và `..`.
+- Object hỏng trong cache (rỗng hoặc toàn số 0, thường do mất điện) được dịch lại thay vì làm mọi lần build sau đó hỏng. Bản `dg` mới không dùng lại object của bản cũ.
+- `dg.lock` có `sha256` không phải 64 ký tự hex bị từ chối, và tên gói phụ thuộc trong index của registry được kiểm như trong `dg.toml`.
 
 ## [0.1.3] — 2026-12-27
 
