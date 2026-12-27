@@ -2,6 +2,7 @@ import std.bin
 import std.fs
 import std.http
 import std.net
+import std.os
 
 async fn raw(addr: str, target: str, extra: str) -> str:
     var got: list[u8] = []
@@ -32,7 +33,7 @@ fn pick(reply: str, name: str) -> str:
     return "-"
 
 async fn main():
-    let root = "_a60_http_files"
+    let root = fs.real_path(os.temp_dir()).unwrap_or(".") + f"/_a60_http_files_{os.pid()}"
     let r1 = fs.create_dir_all(root + "/web/css")
     let r2 = fs.create_dir_all(root + "/web/.git")
     let r3 = fs.write_text(root + "/web/index.html", "<h1>Chào</h1>")
