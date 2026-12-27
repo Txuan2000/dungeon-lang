@@ -1,0 +1,26 @@
+import std.task
+import std.time
+
+async fn nap(name: str, ms: int):
+    await task.sleep_ms(ms)
+    print(name, ms)
+
+async fn relay():
+    await task.sleep_ms(10)
+    time.sleep_ms(40)
+    await nap("sau khi máy bận", 30)
+
+async fn main():
+    await task.group(fn(g):
+        let slow = g.spawn(nap("tạo trước", 60))
+        time.sleep_ms(40)
+        let quick = g.spawn(nap("tạo sau", 30))
+        let same = g.spawn(nap("cùng hạn, tạo sau", 60))
+        return [slow, quick, same]
+    )
+    await task.group(fn(g):
+        let relayed = g.spawn(relay())
+        let last = g.spawn(nap("hạn muộn hơn", 45))
+        let zero = g.spawn(nap("ngay", 0))
+        return [relayed, last, zero]
+    )

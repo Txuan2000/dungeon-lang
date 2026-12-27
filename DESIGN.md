@@ -1189,7 +1189,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   (`dg_ir::validate::async_out`). Builtin mới trước lowering: `Await`, `TaskGroup`, `GroupSpawn`, `Sleep`, `Cancelled` (`() -> bool`: task hiện tại bị hủy); sau lowering
   (chỉ do `asynclower` sinh): `TaskSpawn`, `TaskWait`, `TaskYield`, `GroupNew/Wait/End`, `RunLoop`. Không có kiểu IR mới
   (`Group` dùng `Ty::Scope`), `Func`/`Program` không thêm trường (test cũ giữ nguyên).
-- Backend JS **không** chạy `asynclower`: hàm async -> `async function`, `Await` -> `await`, `Sleep` -> `setTimeout`
+- Backend JS **không** chạy `asynclower`: hàm async -> `async function`, `Await` -> `await`, `Sleep` -> heap riêng theo (hạn, thứ tự tạo) với đồng hồ cơ sở như runtime C, một `setTimeout` cho hạn gần nhất
   promise, `TaskGroup` -> `task_group(body)` (đợi `Promise.all` các con); future là Promise (`Ty::Receiver`).
 - Backend C / Cranelift: `main.rs` gọi `lower_async` (rồi validate lại) trước `dg_opt`/`emit_c*`/`dg_clif::compile`.
   Mỗi hàm async `f` giữ `FuncId`, thành **constructor** (tạo kênh `(tx, rx)`, một closure heap `CloNew` mà các giá trị bắt
