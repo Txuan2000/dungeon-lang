@@ -154,6 +154,17 @@ là `dg_f18_area`, field của struct là `f0`, `f1`... theo thứ tự khai bá
 biến báo "optimized out" và thứ tự dòng có thể nhảy. Bản có `-g` chứa đường dẫn thư mục nguồn của bạn,
 đừng phát hành nó.
 
+## Bản release của chương trình lớn
+
+`dg build --release` tối ưu lại cả chương trình mỗi lần, nên chương trình lớn mất cả phút dù chỉ sửa một dòng. Khi đang
+viết mà vẫn cần tốc độ release, thêm `--incremental`: `dg` chia chương trình thành khối và chỉ dịch lại khối đã đổi.
+
+```sh
+dg build --release --incremental
+```
+
+Kết quả chạy giống hệt, nhưng có đoạn chậm hơn bản thường (0 đến khoảng 30%). Bản đem phát hành thì bỏ `--incremental`.
+
 ## Cross-compile
 
 `dg targets` liệt kê đích; `--target` chọn đích. Zig lo trình biên dịch và libc nên không cần cài toolchain

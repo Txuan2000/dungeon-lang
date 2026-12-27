@@ -3088,6 +3088,10 @@ static wchar_t* dg_reachable(wchar_t* w) {
     dg_free(w);
     return full;
 }
+static wchar_t* dg_unverbatim(wchar_t* p) {
+    if (!wcsncmp(p, L"\\\\?\\UNC\\", 8)) { p[6] = L'\\'; return p + 6; }
+    return dg_is_verbatim(p) ? p + 4 : p;
+}
 static dg_pc* dg_pc_new(dg_str p) {
     dg_pc* w = dg_pc_raw(p);
     return w ? dg_reachable(w) : NULL;
@@ -3464,9 +3468,7 @@ static int64_t dg_fs_real_path(dg_str path, dg_str* out, dg_str* err) {
     if (n == 0 || n >= 32768) e = n ? ENAMETOOLONG : dg_win_errno();
     CloseHandle(h);
     if (!e) {
-        wchar_t* p = b;
-        if (!wcsncmp(p, L"\\\\?\\UNC\\", 8)) { p += 6; p[0] = L'\\'; }
-        else if (!wcsncmp(p, L"\\\\?\\", 4)) p += 4;
+        wchar_t* p = dg_unverbatim(b);
         dg_set_owned_str(out, dg_str_from_w(p, (int)(n - (unsigned long)(p - b))));
     }
     dg_free(b);
@@ -4077,6 +4079,26 @@ static BOOL dg_proc_create(wchar_t* exe, wchar_t* line, wchar_t* env, wchar_t* d
     dg_free(list);
     return ok;
 }
+static const char* dg_proc_dir(wchar_t** dir) {
+    wchar_t* full = dg_verbatim(*dir);
+    unsigned long a = full ? GetFileAttributesW(full) : INVALID_FILE_ATTRIBUTES;
+    const char* why = a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) ? "thư mục làm việc không tồn tại" : NULL;
+    if (!why && wcslen(full) >= 258) {
+        unsigned long cap = GetShortPathNameW(full, NULL, 0);
+        wchar_t* brief = (wchar_t*)dg_alloc(((size_t)cap + 1) * sizeof(wchar_t));
+        unsigned long n = cap ? GetShortPathNameW(full, brief, cap) : 0;
+        wchar_t* plain = dg_unverbatim(full);
+        if (wcslen(plain) >= 258 && n && n < cap) plain = dg_unverbatim(brief);
+        if (wcslen(plain) < 258) {
+            dg_free(*dir);
+            *dir = (wchar_t*)dg_alloc((wcslen(plain) + 1) * sizeof(wchar_t));
+            memcpy(*dir, plain, (wcslen(plain) + 1) * sizeof(wchar_t));
+        } else why = "Windows không cho thư mục làm việc dài quá 258 ký tự, và ổ đĩa này không có tên ngắn 8.3 để thay";
+        dg_free(brief);
+    }
+    dg_free(full);
+    return why;
+}
 typedef struct { wchar_t *exe, *line, *env, *dir; } dg_cmdline;
 static void dg_proc_unprepare(dg_cmdline* cl) {
     dg_free(cl->line);
@@ -4122,10 +4144,10 @@ static int64_t dg_proc_prepare(dg_str cmd, dg_str args, dg_str cwd, dg_str env, 
     line[ll] = 0; /* dg_proc_quote reserves room for the terminator via the +4 slack */
     size_t dn = 0;
     wchar_t* dir = cwd.len > 0 ? dg_proc_wide(cwd.ptr, cwd.len, &dn) : NULL;
-    unsigned long da = dir ? GetFileAttributesW(dir) : 0;
+    const char* why = cwd.len == 0 ? NULL : dir ? dg_proc_dir(&dir) : "thư mục làm việc không hợp lệ";
     wchar_t* block = env.len > 0 ? dg_proc_env(env) : NULL;
-    if ((cwd.len > 0 && (!dir || dn >= 258 || da == INVALID_FILE_ATTRIBUTES || !(da & FILE_ATTRIBUTE_DIRECTORY))) || (env.len > 0 && !block)) {
-        const char* why = env.len > 0 && !block ? "biến môi trường không hợp lệ" : dn >= 258 ? "Windows không cho thư mục làm việc dài quá 258 ký tự" : "thư mục làm việc không tồn tại";
+    if (env.len > 0 && !block) why = "biến môi trường không hợp lệ";
+    if (why) {
         dg_free(line); dg_free(exe); dg_free(dir); dg_free(block);
         return dg_proc_fail(4, cmd, why, msg);
     }

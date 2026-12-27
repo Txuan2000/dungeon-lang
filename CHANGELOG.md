@@ -4,8 +4,17 @@
 
 ## [Chưa phát hành]
 
+### Thêm
+- `dg build --release --incremental`: dịch bản release theo từng khối và nhớ lại khối không đổi. Với chương trình 730 nghìn dòng LLVM IR, mỗi lần sửa còn 3–6 giây thay vì khoảng 60 giây, lần đầu 24 giây.
+  Đổi lại, phần tính toán dùng nhiều hàm của thư viện runtime có thể chạy chậm hơn tới khoảng 30% (đa số bài đo không đổi), nên bản phát hành vẫn nên dùng `--release` thường. Chương trình nhỏ được dịch như cũ.
+
+### Đổi
+- `dg build --release` nhanh hơn khoảng 8% với chương trình lớn, vì không còn mang thông tin gỡ lỗi không dùng tới qua LLVM.
+
 ### Sửa
 - `dg` thử tải lại tối đa hai lần khi mạng lỗi tạm thời (mất phân giải tên, đứt kết nối, máy chủ trả 5xx) thay vì hỏng ngay cả lần build. Lỗi 4xx, sai mã băm và hết giờ chờ vẫn dừng ngay.
+- `std.sqlite`: việc nhường lượt ghi nay có tác dụng cả giữa hai chương trình khác nhau cùng ghi một file (cùng người dùng, cùng máy); trước đây một bên có thể đợi hết 5 giây rồi nhận lỗi 5.
+- Trên Windows, chương trình con chạy được trong thư mục dài hơn 258 ký tự khi ổ đĩa có tên ngắn 8.3 (thường là ổ C). Ổ không có thì vẫn báo lỗi, vì Windows không có cách nào khác.
 
 ## [0.1.3] — 2026-12-27
 

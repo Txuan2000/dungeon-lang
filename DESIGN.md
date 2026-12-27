@@ -1794,6 +1794,20 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
 ### Căn hàm (07/12/2026)
 - Hàm người dùng sinh `define ... align 32` (mặc định IR là 16). `bench/fib` (chỉ call/ret) chậm hơn đường C ~7-10% (min-of-15: 476 vs 437 ms) dù mã máy gần như y hệt; nguyên nhân là vị trí hàm so với cửa sổ nạp lệnh, không phải chất lượng codegen. `align 32` và `align 64` đều đưa fib về ngang C (434/435 vs 437 ms), dictcount/sieve/nbody/strbuild không đổi (trong nhiễu). Đây là tinh chỉnh bố cục đo được, không phải bảo đảm: một thay đổi codegen khác có thể làm lệch lại. Sau khi release link bằng linker riêng (ráp đợt 2) fib với `align 32` chậm lại 478 vs 437 ms (vị trí hàm đổi), `align 64` đưa về 434; hiện dùng `align 64`.
 
+### Bản release theo khối (`--release --incremental`, 27/12/2026)
+
+LLVM chiếm gần hết thời gian build release và luôn làm lại từ đầu dù chỉ sửa một dòng. `dg_llvm::split` nhận hai văn bản LLVM IR (chương trình và runtime chưa tối ưu), chia hàm vào 2–32 khối,
+mỗi khối là một module dịch và cache riêng theo mã băm nội dung, tối đa một nửa số nhân CPU và có xét RAM trống, rồi liên kết như thường.
+
+- **Khối chỉ đổi khi nội dung của nó đổi.** Hàm, kiểu và hằng số đặt tên theo tên gốc hoặc nội dung thay cho số thứ tự; số của thuộc tính và metadata đánh lại trong từng khối. Chuỗi vị trí `file:dòng:cột`
+  nằm hết trong khối dữ liệu, nên chèn một dòng chỉ dịch lại khối đó. Hàm vào khối nào là do mã băm tên, nên thêm hàm chỉ đổi khối chứa nó và khối gọi nó.
+- **Giữ tốc độ chạy.** Hàm từ 200 dòng trở xuống được chép kèm vào khối gọi nó dạng `available_externally` (LLVM chèn được rồi bỏ bản chép), ngưỡng giảm dần theo độ sâu. Không chép thì vòng lặp dùng list ngắn hạn
+  chậm 26 lần. Đo khi bị chia: 9 trên 11 bài trong ±4%, JSON chậm 8%, xử lý chuỗi `words` chậm 26%.
+- **S1:** không đổi ngữ nghĩa. Thân hàm giữ nguyên từng lệnh, chỉ đổi tên và liên kết; kiểm tràn, kiểm biên và `sspstrong` còn nguyên. Tên trùng, biến có dạng lạ hay dòng không nhận ra được thì từ chối chia,
+  in ghi chú và dịch cả chương trình như cũ, không đoán.
+- **Kiểm:** test đơn vị trong `split.rs`; CI chạy mọi chương trình `tests/run` và `tests/ffi` với khối 300 dòng (cờ ẩn `--incremental=300`) và so từng byte với bản debug.
+- Runtime của mọi bản release không `-g` nay dịch với `-g0`: trước đây bitcode mang khoảng 150 nghìn dòng metadata gỡ lỗi không ai dùng (chương trình lớn: 70 giây còn 64).
+
 ## Giai đoạn 6 (MVP 5): LSP formatting + code action, `dg add` gói Dungeon
 
 - **LSP `textDocument/formatting`:** cả tài liệu, qua `dg_fmt::format` (cùng ngữ nghĩa `dg fmt`); file không parse
@@ -2089,9 +2103,13 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
 - **`std.sqlite`**: SQLite được biên dịch vào chương trình khi có dùng. Bảng số hiệu có khóa và đếm lượt dùng, nên `close()` trong lúc thread khác đang truy vấn thì kết nối chỉ được giải phóng khi truy vấn đó xong. Mỗi truy vấn giữ khóa của kết nối
   từ lúc chuẩn bị tới lúc lấy thông báo lỗi. Bật `DEFENSIVE`, tắt `TRUSTED_SCHEMA`, bỏ nạp extension. Lớp bọc cũ trong `examples/web_todo` giữ con trỏ thô trong `struct` chép được, nên dùng bản sao sau `close()` là
   use-after-free; ví dụ đã chuyển sang `std.sqlite` và không còn `unsafe`.
-- **Nhường khóa ghi trong `std.sqlite`**: cách chờ có sẵn của SQLite ngủ tới 100 ms mỗi lần dò, nên một kết nối ghi liên tục làm kết nối kia đợi hết 5 giây rồi lỗi. Nay dò lại mỗi 1 ms; ai đợi quá 500 ms thì tăng một bộ đếm atomic theo file,
-  và kết nối vừa ghi xong ngoài transaction dừng tối đa 4 lần ngủ 1 ms khi bộ đếm khác 0. Đo với 24 bản chạy cùng lúc trên Windows: từ 4 trên 10 lượt có lỗi 5 xuống 0 trên 18 lượt. Chỉ giúp các kết nối trong cùng tiến trình; giữa hai tiến trình
-  thì vẫn là đợi tối đa 5 giây. Ngoài `unsafe:` có thể gây UB không? Không: dữ liệu dùng chung là mảng `atomic_int` tĩnh, không cấp phát và không giữ con trỏ tới kết nối.
+- **Nhường khóa ghi trong `std.sqlite`**: cách chờ có sẵn của SQLite ngủ tới 100 ms mỗi lần dò, nên một kết nối ghi liên tục làm kết nối kia đợi hết 5 giây rồi lỗi. Nay mọi bên dò mỗi 1 ms; bên nào
+  đợi quá 500 ms thì ghi "đang bị đói" (một mốc giờ, tự hết hạn sau 100 ms) vào ô của file đó, bên vừa ghi xong và bên mới đợi đứng ngoài tới khi ô được xóa, tối đa 500 ms. Bảng ô nằm trong 4 KiB bộ nhớ dùng
+  chung giữa các chương trình của cùng người dùng (`Local\dungeon-sqlite-1` trên Windows, `/dev/shm` trên Linux, `shm_open` trên macOS; không tạo được thì dùng bảng riêng trong chương trình).
+  Windows bỏ tên của vùng nhớ khi handle cuối đóng nên handle được giữ tới khi thoát. Trang chỉ chứa mốc giờ đọc ghi bằng thao tác nguyên tử, không có con trỏ hay độ dài: chương trình khác ghi bậy vào
+  đó nhiều nhất làm chậm mỗi lần ghi 500 ms, không thể gây lỗi bộ nhớ (S1). Đo: 6 chương trình cùng ghi một file trên Windows, bản cũ 5 rồi 41 lỗi trong hai lượt, bản mới 0 lỗi trong 8 lượt.
+- **Thư mục làm việc dài của chương trình con (Windows)**: `CreateProcessW` không nhận quá 258 ký tự dù chương trình đã khai hỗ trợ đường dẫn dài. Khi vượt, runtime dùng tên ngắn 8.3 của ổ đĩa; ổ
+  không có tên ngắn thì trả lỗi. Không dùng junction trong thư mục tạm vì công cụ dọn dẹp có thể đi theo nó và xóa dữ liệu thật, và không mượn ký tự ổ đĩa của người dùng.
 - **`std.webrtc`**: `std.sdp`, `std.ice`, `std.sctp` thuần Dungeon và không đụng tới socket hay đồng hồ, nên kiểm được bằng mạng giả tất định; `std.webrtc` nối chúng với `std.dtls` và một socket UDP cho mỗi địa chỉ IP.
   Mọi gói tới từ mạng là dữ liệu không tin được: gói sai bị bỏ, bộ nhớ nhận có trần (cửa sổ SCTP 1 MiB, 1024 tin và 256 KiB chờ ứng dụng). Socket luôn được đọc kể cả khi ứng dụng chậm lấy tin; bên kia bị chặn bằng cửa sổ SCTP, vì
   ngừng đọc socket thì mất cả gói xác nhận và hai bên khóa nhau. Kết nối hết thì socket và phiên DTLS được trả ngay, không đợi `close()`.

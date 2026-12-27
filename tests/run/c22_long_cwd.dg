@@ -1,0 +1,24 @@
+import std.fs
+import std.os
+import std.process
+import std.time
+
+fn child(cwd: str) -> str:
+    var o = process.options()
+    o.cwd = cwd
+    match process.run_with(os.exe_path(), ["con"], o):
+        Ok(r) => return r.stdout.trim()
+        Err(Other(m)) => return "đúng chỗ" if m.contains("8.3") else m
+        Err(_) => return "SAI"
+
+fn main():
+    let args = os.args()
+    if args.len() == 1 and args[0] == "con":
+        print(fs.read_text("a.txt").unwrap_or("SAI"))
+        return
+    let top = f"tmp_c22_long_cwd_{time.unix_ms()}"
+    let deep = top + ("/tầng-" + "x".repeat(50)).repeat(6)
+    print("dài hơn 300:", deep.len() > 300, fs.create_dir_all(deep).is_ok())
+    print(fs.write_text(deep + "/a.txt", "đúng chỗ").is_ok(), child(deep))
+    print(child(deep + "/không-có").ends_with("không tồn tại") or os.name() != "windows")
+    print(fs.remove_all(top).is_ok())

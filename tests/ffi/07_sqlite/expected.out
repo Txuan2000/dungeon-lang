@@ -42,3 +42,8 @@ thư mục sâu true
 đóng khi đang dùng true
 dọn true
 Ok(true)
+ba chương trình cùng ghi, lỗi 0
+ghi được 1000
+ghi được 1000
+[[Int(5000)]]
+Ok(true)

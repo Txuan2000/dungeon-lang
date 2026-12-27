@@ -1637,52 +1637,83 @@ fn llvm_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+#[derive(Clone, Copy)]
+pub struct Incremental<'a> {
+    pub program: &'a dg_ir::Program,
+    pub lines_per_part: usize,
+}
+
 pub struct LlvmUnit<'a> {
     pub user_ll: &'a str,
     pub helper_c: &'a str,
     pub headers: &'a [String],
     pub kind: Output,
+    pub incremental: Option<Incremental<'a>>,
 }
 
-fn llvm_object(unit: &LlvmUnit, target: &Target, env: &CEnv) -> Result<PathBuf, String> {
-    let LlvmUnit {
-        user_ll,
-        helper_c,
-        headers,
-        kind,
-    } = *unit;
-    let zig = ensure_zig()?;
-    let dir = llvm_dir()?;
-    let triple = triple_for(kind, target);
-    // One cached object per distinct source: `src` is compiled in a private work dir.
-    let compile = |src: &str,
-                   ext: &str,
-                   extra: &[&str],
-                   inputs: &Sha256,
-                   bitcode: bool|
-     -> Result<PathBuf, String> {
+#[derive(Clone, Copy, Debug)]
+enum Emit {
+    Object,
+    Bitcode,
+    Text,
+}
+
+struct LlvmCompiler {
+    zig: PathBuf,
+    dir: PathBuf,
+    triple: String,
+    position: Option<&'static str>,
+}
+
+impl LlvmCompiler {
+    fn new(kind: Output, target: &Target) -> Result<Self, String> {
+        Ok(LlvmCompiler {
+            zig: ensure_zig()?,
+            dir: llvm_dir()?,
+            triple: triple_for(kind, target),
+            position: match (target.os, kind) {
+                ("windows", _) => None,
+                (_, Output::PythonModule) => Some("-fPIC"),
+                ("linux", _) => Some("-fPIE"),
+                _ => None,
+            },
+        })
+    }
+
+    fn compile(
+        &self,
+        src: &str,
+        ext: &str,
+        flags: &[&str],
+        inputs: &Sha256,
+        emit: Emit,
+    ) -> Result<PathBuf, String> {
+        let triple = &self.triple;
         let mut h = inputs.clone();
         h.update(format!(
-            "llvm-bitcode\0{ZIG_VERSION}\0{triple}\0{ext}\0{bitcode}\0"
+            "llvm-unit\0{ZIG_VERSION}\0{triple}\0{ext}\0{emit:?}\0"
         ));
         h.update(src);
         let key = hex(&h.finalize())[..32].to_string();
-        let obj = dir.join(format!("{key}.o"));
+        let obj = self.dir.join(format!("{key}.o"));
         if obj.exists() {
             return Ok(obj);
         }
-        let wd = WorkDir::new(&dir)?;
+        let wd = WorkDir::new(&self.dir)?;
         let name = format!("{key}.{ext}");
         fs::write(wd.dir.join(&name), src).map_err(|e| format!("không ghi được {name}: {e}"))?;
         let tmp = format!("{key}.tmp{}.o", uniq());
-        let mut cmd = zig_command(&zig)?;
+        let mut cmd = zig_command(&self.zig)?;
         cmd.current_dir(&wd.dir)
-            .args(["cc", "-O3", "-c", "-target", &triple]);
-        if bitcode {
-            cmd.arg("-emit-llvm");
-        }
-        cmd.args(extra).args(["-o", &tmp, &name]);
-        run_for_llvm(cmd, HELPER_FAILED, &triple)?;
+            .args(["cc", "-O3", "-target", triple])
+            .args(match emit {
+                Emit::Object => &["-c"][..],
+                Emit::Bitcode => &["-c", "-emit-llvm"],
+                Emit::Text => &["-S", "-emit-llvm"],
+            })
+            .args(flags)
+            .args(["-o", &tmp, &name]);
+        run_for_llvm(cmd, HELPER_FAILED, triple)?;
         if let Err(e) = fs::rename(wd.dir.join(&tmp), &obj) {
             let _ = fs::remove_file(wd.dir.join(&tmp));
             if !obj.exists() {
@@ -1690,61 +1721,120 @@ fn llvm_object(unit: &LlvmUnit, target: &Target, env: &CEnv) -> Result<PathBuf, 
             }
         }
         Ok(obj)
-    };
-    let mut hin = Sha256::new();
-    hash_c_headers(&mut hin, env, headers);
-    let mut cflags = vec![
-        "-std=c11",
-        "-fno-strict-aliasing",
-        "-fwrapv",
-        "-fno-sanitize=undefined",
-    ];
-    let position = match (target.os, kind) {
-        ("windows", _) => None,
-        (_, Output::PythonModule) => Some("-fPIC"),
-        ("linux", _) => Some("-fPIE"),
-        _ => None,
-    };
-    let hardening = hardening(target, false).iter().filter(|f| **f != "-fPIE");
-    cflags.extend(hardening);
-    cflags.extend(position);
-    let inc = if headers.is_empty() {
-        vec![]
-    } else {
-        env.include_args()
-    };
-    cflags.extend(inc.iter().map(String::as_str));
-    hin.update(position.unwrap_or_default());
-    if kind == Output::DebuggableProgram {
-        hin.update("-g");
-        cflags.push("-g");
     }
-    let helper_o = compile(helper_c, "c", &cflags, &hin, true)?;
+
+    fn helper(
+        &self,
+        unit: &LlvmUnit,
+        target: &Target,
+        env: &CEnv,
+        emit: Emit,
+    ) -> Result<PathBuf, String> {
+        let mut inputs = Sha256::new();
+        hash_c_headers(&mut inputs, env, unit.headers);
+        let mut flags = vec![
+            "-std=c11",
+            "-fno-strict-aliasing",
+            "-fwrapv",
+            "-fno-sanitize=undefined",
+        ];
+        flags.extend(hardening(target, false).iter().filter(|f| **f != "-fPIE"));
+        flags.extend(self.position);
+        let include = if unit.headers.is_empty() {
+            vec![]
+        } else {
+            env.include_args()
+        };
+        flags.extend(include.iter().map(String::as_str));
+        inputs.update(self.position.unwrap_or_default());
+        let symbols = if unit.kind == Output::DebuggableProgram {
+            "-g"
+        } else {
+            "-g0"
+        };
+        inputs.update(symbols);
+        flags.push(symbols);
+        if let Emit::Text = emit {
+            flags.extend(["-Xclang", "-disable-llvm-passes"]);
+        }
+        self.compile(unit.helper_c, "c", &flags, &inputs, emit)
+    }
+
+    fn ir(&self, src: &str, inputs: &Sha256, extra: &[&str]) -> Result<PathBuf, String> {
+        let mut inputs = inputs.clone();
+        inputs.update("sections-gc");
+        inputs.update(self.position.unwrap_or_default());
+        let mut flags = vec![
+            "-Wno-override-module",
+            "-ffunction-sections",
+            "-fdata-sections",
+        ];
+        flags.extend(extra);
+        flags.extend(self.position);
+        self.compile(src, "ll", &flags, &inputs, Emit::Object)
+            .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))
+    }
+}
+
+fn llvm_object(unit: &LlvmUnit, target: &Target, env: &CEnv) -> Result<PathBuf, String> {
+    let llvm = LlvmCompiler::new(unit.kind, target)?;
+    let helper = llvm.helper(unit, target, env, Emit::Bitcode)?;
     // The helper bitcode is merged into the user module before optimization
     // (`-mlink-builtin-bitcode`, so the wrappers still inline) and emitted as ONE native object.
-    let abs = helper_o.to_string_lossy().to_string(); // under dg_home(): absolute
-    let mut mh = Sha256::new();
-    mh.update("sections-gc"); // flags below are not part of the key
-    mh.update(position.unwrap_or_default());
-    mh.update(
-        helper_o
+    let path = helper.to_string_lossy();
+    let mut inputs = Sha256::new();
+    inputs.update(
+        helper
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .as_bytes(),
     );
-    let mut ir_flags = vec![
-        "-Wno-override-module",
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-Xclang",
-        "-mlink-builtin-bitcode",
-        "-Xclang",
-        &abs,
-    ];
-    ir_flags.extend(position);
-    compile(user_ll, "ll", &ir_flags, &mh, false)
-        .map_err(|e| e.replacen(HELPER_FAILED, "biên dịch LLVM IR", 1))
+    let merge = ["-Xclang", "-mlink-builtin-bitcode", "-Xclang", &path];
+    llvm.ir(unit.user_ll, &inputs, &merge)
+}
+
+const PART_MEMORY_MB: u64 = 700;
+const DATA_AND_ONE_PART: usize = 2;
+
+fn llvm_parts(
+    unit: &LlvmUnit,
+    split: Incremental,
+    target: &Target,
+    env: &CEnv,
+) -> Result<Option<Vec<PathBuf>>, String> {
+    let llvm = LlvmCompiler::new(unit.kind, target)?;
+    let helper = llvm.helper(unit, target, env, Emit::Text)?;
+    let text = fs::read_to_string(&helper)
+        .map_err(|e| format!("không đọc được {}: {e}", helper.display()))?
+        .replace("\r\n", "\n");
+    let parts =
+        match dg_llvm::split::split(unit.user_ll, &text, split.program, split.lines_per_part) {
+            Ok(parts) if parts.len() <= DATA_AND_ONE_PART => return Ok(None),
+            Ok(parts) => parts,
+            Err(why) => {
+                eprintln!("ghi chú: không chia khối được ({why}), dịch cả chương trình một lần");
+                return Ok(None);
+            }
+        };
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let fit = free_memory_mb().map_or(2, |mb| mb / 4 * 3 / PART_MEMORY_MB);
+    let at_once = usize::try_from(fit)
+        .unwrap_or(cpus)
+        .clamp(1, cpus.div_ceil(2));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let built: Vec<_> = parts.iter().map(|_| std::sync::OnceLock::new()).collect();
+    std::thread::scope(|s| {
+        for _ in 0..at_once.min(parts.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(part) = parts.get(i) else { break };
+                let _ = built[i].set(llvm.ir(part, &Sha256::new(), &[]));
+            });
+        }
+    });
+    let objects: Result<Vec<_>, _> = built.into_iter().filter_map(|b| b.into_inner()).collect();
+    objects.map(Some)
 }
 
 pub fn link_llvm_python(
@@ -1791,7 +1881,17 @@ pub fn link_llvm(
     env: &CEnv,
     objects: &[PathBuf],
 ) -> Result<(), String> {
-    let program = llvm_object(unit, target, env)?;
+    let parts = match unit.incremental {
+        Some(split) => llvm_parts(unit, split, target, env)?,
+        None => None,
+    };
+    let mut all = match parts {
+        Some(parts) => parts,
+        None => vec![llvm_object(unit, target, env)?],
+    };
+    all.extend_from_slice(objects);
+    let program = all.remove(0);
+    let objects = &all[..];
     let debuggable = unit.kind == Output::DebuggableProgram;
     let helper_c = unit.helper_c;
     let zig = ensure_zig()?;

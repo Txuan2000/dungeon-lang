@@ -1,5 +1,6 @@
 import std.fs
 import std.os
+import std.process
 import std.sqlite
 import std.thread
 
@@ -82,6 +83,48 @@ fn threads() -> Result[bool, sqlite.Error]:
     print("dọn", fs.remove_all(folder).is_ok())
     return Ok(true)
 
+fn insert_many(path: str, rows: int) -> int:
+    var done = 0
+    match sqlite.open(path):
+        Err(e) => return -e.code
+        Ok(db) =>
+            for i in range(rows):
+                if db.query("insert into n(i) values (?)", [sqlite.Value.Int(i)]).is_ok():
+                    done += 1
+            db.close()
+    return done
+
+fn processes() -> Result[bool, sqlite.Error]:
+    let path = os.temp_dir() + f"/dg-sqlite-two-{os.pid()}.db"
+    let db = sqlite.open(path)?
+    let made = db.script("pragma journal_mode = wal; pragma synchronous = off; create table n(i)")?
+    let other = path
+    thread.scope(fn(s):
+        let others = [s.spawn(fn(): child(other)), s.spawn(fn(): child(other))]
+        var busy = 0
+        for i in range(3000):
+            if db.query("insert into n(i) values (?)", [sqlite.Value.Int(i)]).is_err():
+                busy += 1
+        print("ba chương trình cùng ghi, lỗi", busy)
+        for one in others:
+            print(one.join())
+    )
+    print(db.query("select count(*) from n", [])?)
+    db.close()
+    for tail in ["", "-wal", "-shm"]:
+        let gone = fs.remove(path + tail)
+    return Ok(true)
+
+fn child(path: str) -> str:
+    match process.run(os.exe_path(), [path]):
+        Ok(r) => return r.stdout.trim()
+        Err(e) => return f"{e}"
+
 fn main():
+    let args = os.args()
+    if args.len() == 1:
+        print("ghi được", insert_many(args[0], 1000))
+        return
     print(all())
     print(threads())
+    print(processes())
