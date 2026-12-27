@@ -1,0 +1,246 @@
+import std.bin
+import std.ice
+import std.os
+import std.random
+import std.sctp
+import std.sdp
+import std.turn
+
+fn arg(i: int, default: int) -> int:
+    let a = os.args()
+    if i < a.len():
+        return a[i].parse_int().unwrap_or(default)
+    return default
+
+fn pick(rng: inout random.Rng, xs: list[int]) -> int:
+    return xs[rng.next_int(0, xs.len() - 1)]
+
+fn some_bytes(rng: inout random.Rng, least: int, most: int) -> list[u8]:
+    var out: list[u8] = []
+    for _ in range(rng.next_int(least, most)):
+        out.push(rng.next_int(0, 255).to_u8())
+    return out
+
+fn sized(rng: inout random.Rng, sizes: list[int]) -> list[u8]:
+    let n = pick(rng, sizes)
+    return some_bytes(rng, n, n)
+
+fn coin(rng: inout random.Rng) -> bool:
+    return rng.next_int(0, 1) == 0
+
+fn odd_number(rng: inout random.Rng) -> int:
+    return pick(rng, [0, 1, 2, 3, 4, 7, 8, 12, 16, 20, 127, 128, 255, 256, 1200, 32767, 32768, 65534, 65535])
+
+fn put(data: inout list[u8], at: int, value: int, size: int):
+    for i in range(size):
+        if at + i < data.len():
+            data[at + i] = ((value >> (8 * (size - 1 - i))) & 255).to_u8()
+
+fn mutate(rng: inout random.Rng, data: list[u8], from: int) -> list[u8]:
+    var out = data
+    for _ in range(rng.next_int(1, 4)):
+        if out.len() <= from:
+            break
+        let at = rng.next_int(from, out.len() - 1)
+        match rng.next_int(0, 5):
+            0 => out[at] = rng.next_int(0, 255).to_u8()
+            1 => put(out, at, odd_number(rng), 2)
+            2 => put(out, at, pick(rng, [0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0xFFFFFFFE]), 4)
+            3 => out = out.slice(0, at)
+            4 => out.extend(some_bytes(rng, 1, 40))
+            _ => out.extend(out.slice(at, out.len()))
+    return out
+
+fn seal(data: list[u8]) -> list[u8]:
+    var out = data
+    for i in range(8, 12):
+        if i < out.len():
+            out[i] = 0
+    let sum = sctp.crc32c(out)
+    for i in range(4):
+        if 8 + i < out.len():
+            out[8 + i] = ((sum >> (8 * i)) & 255).to_u8()
+    return out
+
+fn made(client: bool, rng: inout random.Rng) -> sctp.Assoc:
+    match sctp.assoc(sctp.config(client), some_bytes(rng, 64, 64)):
+        Ok(a) => return a
+        Err(e) => panic(e)
+
+fn forged(rng: inout random.Rng, like: list[u8]) -> list[u8]:
+    var out = like.slice(0, 12)
+    for _ in range(rng.next_int(1, 4)):
+        let kind = pick(rng, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 130, 192, 255])
+        let body = some_bytes(rng, 0, 60)
+        out.extend([kind.to_u8(), rng.next_int(0, 7).to_u8(), 0, 0])
+        put(out, out.len() - 2, body.len() + 4 if rng.next_int(0, 9) > 0 else odd_number(rng), 2)
+        out.extend(body)
+        while out.len() % 4 != 0:
+            out.push(0)
+    return out
+
+fn sctp_peer(rng: inout random.Rng):
+    var a = made(true, rng)
+    var b = made(false, rng)
+    var now = 1000
+    a.start(now)
+    b.start(now)
+    let hostile_from = rng.next_int(0, 8)
+    for turn in range(60):
+        let to_b = a.take_out()
+        let to_a = b.take_out()
+        for p in to_b:
+            b.receive(p, now)
+        for p in to_a:
+            if turn >= hostile_from and p.len() >= 16 and rng.next_int(0, 2) > 0:
+                let first = forged(rng, p) if rng.next_int(0, 2) == 0 else mutate(rng, p, 12)
+                a.receive(seal(first), now)
+            a.receive(p, now)
+        if a.take_out().len() > 3000 or a.take_events().len() > 3000:
+            panic("một gói tạo ra quá nhiều việc")
+        let events = b.take_events()
+        if turn == 6:
+            let ordered = coin(rng)
+            let limit = rng.next_int(0, 50)
+            let opened = a.open_channel("k", "", ordered, rng.next_int(0, 2), limit, now)
+            let other = b.open_channel("h", "", true, 0, 0, now)
+        if turn > 8:
+            for s in [0, 1]:
+                let sent = b.send(s, false, some_bytes(rng, 0, 3000), now)
+                let back = a.send(s, true, bin.from_text("xin chào"), now)
+        if turn == 40:
+            let closed = b.close_channel(1, now)
+        now += pick(rng, [1, 20, 200, 1000, 5000])
+        a.poll(now)
+        b.poll(now)
+        let next = a.next_timer()
+
+fn stun_packets(rng: inout random.Rng):
+    let key = bin.from_text("matkhau")
+    let txid = some_bytes(rng, 12, 12)
+    var attrs: list[(int, list[u8])] = []
+    for _ in range(rng.next_int(0, 6)):
+        let kind = pick(rng, [1, 6, 8, 9, 12, 13, 18, 20, 21, 22, 32, 36, 37, 0x8028, 0x8029, 0x802A, 0x8022, 0x7777])
+        attrs.push((kind, sized(rng, [0, 1, 3, 4, 5, 8, 20, 40])))
+    let kind = pick(rng, [1, 0x101, 0x111, 3, 0x103, 0x113, 4, 0x104, 8, 0x108, 9, 0x109, 0x16, 0x17])
+    let signed = coin(rng)
+    let packet = ice.build(kind, txid, attrs, key, signed, coin(rng))
+    for data in [packet, mutate(rng, packet, 0), some_bytes(rng, 0, 60)]:
+        let class = ice.classify(data)
+        match ice.decode(data):
+            Err(_) => pass
+            Ok(m) =>
+                let whole = ice.check_integrity(data, m, key)
+        let size = turn.frame_size(data)
+
+fn ice_peer(rng: inout random.Rng):
+    var a = ice.agent(ice.config(coin(rng), "abcd", "matkhaucuaaaaaaaaaaaaaaa", 7))
+    var b = ice.agent(ice.config(coin(rng), "efgh", "matkhaucuabbbbbbbbbbbbbb", 9))
+    let first = a.add_host("sa", "10.0.0.1", 1000)
+    let second = b.add_host("sb", "10.0.0.2", 2000)
+    a.start_gathering(0)
+    b.start_gathering(0)
+    a.set_remote("efgh", "matkhaucuabbbbbbbbbbbbbb", b.local_candidates(), 0)
+    b.set_remote("abcd", "matkhaucuaaaaaaaaaaaaaaa", a.local_candidates(), 0)
+    var now = 0
+    for _ in range(30):
+        for o in a.take_out():
+            let route = b.handle("sb", "10.0.0.1:1000", o.data, now)
+        for o in b.take_out():
+            let from = pick_text(rng, ["10.0.0.2:2000", "10.9.9.9:1", "[2001:db8::1]:5"])
+            let bad = a.handle("sa", from, mutate(rng, o.data, 0), now)
+            match ice.decode(o.data):
+                Err(_) => pass
+                Ok(m) =>
+                    let which = pick(rng, [6, 36, 37, 0x8029, 0x802A, 32, 9])
+                    let extra = [(which, sized(rng, [0, 1, 4, 8, 9, 20]))]
+                    for key in ["matkhaucuaaaaaaaaaaaaaaa", "matkhaucuabbbbbbbbbbbbbb"]:
+                        let signed = ice.build(m.kind, m.txid, extra, bin.from_text(key), true, true)
+                        let route = a.handle("sa", "10.0.0.2:2000", signed, now)
+            let good = a.handle("sa", "10.0.0.2:2000", o.data, now)
+        now += pick(rng, [5, 50, 500, 5000])
+        a.poll(now)
+        b.poll(now)
+        let next = a.next_timer()
+
+fn pick_text(rng: inout random.Rng, xs: list[str]) -> str:
+    return xs[rng.next_int(0, xs.len() - 1)]
+
+fn honest(m: ice.Stun) -> list[u8]:
+    let key = turn.md5(bin.from_text("ann:phòng:matkhau"))
+    if m.username == "":
+        let asked = [(20, bin.from_text("phòng")), (21, bin.from_text("n1")), (9, ice.error_attr(401, "x"))]
+        return ice.build(m.kind | 0x110, m.txid, asked, key, false, false)
+    let relayed = ice.xor_mapped([10, 0, 0, 8], 5000, m.txid)
+    let given = [(22, relayed), (32, relayed), (13, ice.u32_attr(600))]
+    return ice.build(m.kind | 0x100, m.txid, given, key, true, false)
+
+fn turn_server(rng: inout random.Rng):
+    var c = turn.client("ann", "matkhau", false, 5)
+    c.start(0)
+    var now = 0
+    let hostile_from = rng.next_int(0, 12)
+    for step in range(30):
+        c.send("10.0.0.9:9", [1, 2, 3], now)
+        for sent in c.take_out():
+            match ice.decode(sent):
+                Err(_) => pass
+                Ok(m) =>
+                    if step < hostile_from:
+                        let accepted = c.handle(honest(m), now)
+                        continue
+                    var attrs: list[(int, list[u8])] = []
+                    for _ in range(rng.next_int(0, 5)):
+                        let kind = pick(rng, [1, 9, 12, 13, 18, 19, 20, 21, 22, 32])
+                        attrs.push((kind, sized(rng, [0, 1, 4, 8, 20])))
+                    if coin(rng):
+                        attrs.push((20, bin.from_text("phòng")))
+                        attrs.push((21, bin.from_text("n1")))
+                        attrs.push((9, ice.error_attr(401, "x")))
+                    let kind = m.kind | pick(rng, [0x100, 0x110])
+                    let answer = ice.build(kind, m.txid, attrs, turn.md5(bin.from_text("ann:phòng:matkhau")), coin(rng), false)
+                    let got = c.handle(answer if coin(rng) else mutate(rng, answer, 0), now)
+        if step >= hostile_from:
+            let channel = c.handle(mutate(rng, [64, 0, 0, 4, 1, 2, 3, 4], 0), now)
+        now += pick(rng, [5, 500, 5000, 300000])
+        c.poll(now)
+        let next = c.next_timer()
+
+fn descriptions(rng: inout random.Rng):
+    let line = "a=candidate:1 1 udp 2130706431 10.0.0.1 1000 typ host"
+    let whole = f"v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:abcd\r\na=ice-pwd:matkhaucuaaaaaaaaaaaaaaa\r\na=fingerprint:sha-256 {"AB:".repeat(31)}AB\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n{line}\r\n"
+    let broken = mutate(rng, bin.from_text(whole), 0)
+    match bin.to_text(broken, 0, broken.len()):
+        None => pass
+        Some(text) =>
+            match sdp.parse(text):
+                Err(_) => pass
+                Ok(d) =>
+                    for c in d.candidates:
+                        let again = sdp.candidate_text(c)
+    let part = mutate(rng, bin.from_text(line.slice(12, line.len())), 0)
+    match bin.to_text(part, 0, part.len()):
+        None => pass
+        Some(text) =>
+            let c = sdp.parse_candidate(text)
+            let address = ice.normalize_addr(text)
+            let split = ice.split_addr(text)
+    let ip = sized(rng, [4, 16])
+    match ice.parse_ip(ice.format_ip(ip)):
+        Some(back) =>
+            if back != ip:
+                panic(f"địa chỉ đổi: {ip} {back}")
+        None => panic(f"không đọc lại được địa chỉ {ip}")
+
+fn main():
+    let seed0 = arg(0, 1)
+    let iters = arg(1, 100)
+    for i in range(iters):
+        var rng = random.rng(seed0 + i)
+        for _ in range(40):
+            stun_packets(rng)
+            descriptions(rng)
+        sctp_peer(rng)
+        ice_peer(rng)
+        turn_server(rng)
+    print(f"ok {seed0}")
