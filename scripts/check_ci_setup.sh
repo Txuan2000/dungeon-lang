@@ -75,3 +75,9 @@ if ! grep -A1 '^static void dg_task_cancel_on_panic(void) {' "$runtime" | tail -
     exit 1
 fi
 echo "a worker thread's panic does not touch the executor"
+
+if grep -n 'getContext("2d")' "${BROWSER_PAGE:-tests/browser/src/page.html}"; then
+    echo "FAIL Safari on GitHub sends no frames from a canvas drawn by the GPU; ask for { willReadFrequently: true }"
+    exit 1
+fi
+echo "the browser page draws where Safari can capture it"

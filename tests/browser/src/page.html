@@ -59,7 +59,7 @@ const sources = async () => {
     canvas.width = 320
     canvas.height = 240
     document.body.append(canvas)
-    const pen = canvas.getContext("2d")
+    const pen = canvas.getContext("2d", { willReadFrequently: true })
     let step = 0
     const drawing = setInterval(() => {
         pen.fillStyle = `rgb(${colors[Math.floor(step++ / 20) % 3]})`
