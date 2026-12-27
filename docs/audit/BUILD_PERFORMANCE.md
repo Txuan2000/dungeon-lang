@@ -80,4 +80,4 @@ Bộ nhớ khi build không đo riêng trong đợt này.
 - **Đề xuất**: khi biến `owned` hoặc biến cục bộ được dùng lần cuối, chuyển quyền sở hữu thay vì sao chép. Kết quả nhìn thấy không đổi. Cần đợt riêng, có đo.
 - **Sửa**: `crates/dg-opt/src/last_use.rs`. Chuỗi 2000 tầng: 150 ms còn dưới 1 ms ở debug, 105 ms còn dưới 1 ms ở release, 67 ms còn dưới 1 ms trên JS.
   Trong 245 chương trình của `bench`, `tests/run`, `examples`: 15.082 chỗ sao chép sâu còn 13.467, số lần kiểm biên giữ nguyên (6174).
-- **Test**: `crates/dg-opt/tests/last_use.rs` (chỗ phải chuyển và chỗ phải giữ bản sao), `tests/run/c30_last_use`, `c31_last_use_threads`.
+- **Test**: `crates/dg-opt/tests/last_use.rs` (chỗ phải chuyển và chỗ phải giữ bản sao), `tests/run/c30_last_use`, `c31_last_use_threads`. `scripts/fuzz_backends.py` có thêm bản đối chứng `copies` (`-g`, không chuyển).
