@@ -4,6 +4,12 @@
 
 ## [Chưa phát hành]
 
+## [0.1.3] — 2026-12-27
+
+WebRTC đi được qua TURN, regex có lớp Unicode, `std.html`, và các lỗi tìm được khi rà soát mã nguồn. Nên nâng cấp từ `0.1.2` nếu dùng `async`, `std.sqlite` nhiều kết nối, hay `dg verify`.
+
+**Cần để ý khi nâng cấp:** `dg verify` nay exit 1 khi file không có gì để chứng minh; script CI dựa vào exit 0 ở trường hợp đó phải sửa lại.
+
 ### Thêm
 - `std.webrtc` đi qua máy chủ TURN khi hai bên không nối thẳng được: `Options.turn` nhận `turn:` (UDP), `turn:...?transport=tcp` và `turns:` (TLS); `Options.relay_only` chỉ đi qua TURN và không để lộ địa chỉ của mình.
   Phần giao thức nằm ở `std.turn`, không đụng tới socket.
@@ -21,6 +27,7 @@
 - `read(max)` với `max` nhỏ hơn 4 không còn làm hỏng ký tự nhiều byte.
 - JavaScript in vài số thực (như `1e15 + 0.3`) lệch chữ số cuối so với bản native.
 - `std.sqlite`: khi hai kết nối trong cùng chương trình ghi liên tục vào một file, một bên có thể bị bỏ đói tới hết 5 giây rồi nhận lỗi 5 (`database is locked`). Nay bên đợi quá nửa giây được nhường lượt. Bản 0.1.2 có lỗi này.
+- Panic trong thread nền (`task.blocking`, `std.pool`) đọc một biến của executor mà không đồng bộ: tranh chấp dữ liệu, dù giá trị đọc được bị bỏ đi. Bản 0.1.2 có lỗi này.
 - Hai lần build đầu tiên chạy song song không còn làm một bên bỏ bộ link riêng và in ghi chú "linker riêng không link được".
 - Tải gói dừng ở 1 GiB và giải nén dừng ở 4 GiB, thay vì ghi tới khi đầy ổ đĩa.
 

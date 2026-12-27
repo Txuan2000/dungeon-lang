@@ -2397,8 +2397,9 @@ static void dg_tasks_cancel(void) {
     }
 }
 static void dg_task_cancel_on_panic(void) {
+    if (dg_in_thread) return;
     dg_task* x = dg_cur_task;
-    if (!x || dg_in_thread) return; /* a thread panic just ends the process: `dg_cur_task` is the executor's */
+    if (!x) return;
     dg_closing = true;
     for (dg_task* y = x; y; y = y->eager ? y->parent : NULL) y->mark = 1;
     for (dg_task* y = x; y; ) {

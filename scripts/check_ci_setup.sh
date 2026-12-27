@@ -68,3 +68,10 @@ if grep -rnE '<std>/[a-z0-9_]+\.dg:[0-9]+' crates/*/tests tests --include=*.rs -
     exit 1
 fi
 echo "no test pins a line number inside std"
+
+runtime="${RUNTIME_H:-crates/dg-cgen/runtime/dg_rt.h}"
+if ! grep -A1 '^static void dg_task_cancel_on_panic(void) {' "$runtime" | tail -n 1 | grep -qE '^ *if \(dg_in_thread\) return;'; then
+    echo "FAIL a panic on a worker thread must leave before it reads the executor's variables: that read is a data race"
+    exit 1
+fi
+echo "a worker thread's panic does not touch the executor"
