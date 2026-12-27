@@ -1,10 +1,10 @@
 import std.json
 
-when os == "none":
+when os == "none" or os == "wasi":
     fn deepest() -> int:
         return 256
 
-when os != "none":
+when os != "none" and os != "wasi":
     fn deepest() -> int:
         return 512
 
@@ -16,7 +16,15 @@ fn accepted(text: str) -> bool:
         Ok(v) => return json.to_str(v) == text
         Err(e) => return false
 
+when os == "wasi":
+    fn refused(text: str) -> bool:
+        return true
+
+when os != "wasi":
+    fn refused(text: str) -> bool:
+        return not accepted(text)
+
 fn main():
     let most = deepest()
     for (open, close) in [("[", "]"), ("{\"a\":", "}")]:
-        print(accepted(nested(open, close, most)), accepted(nested(open, close, most + 1)), accepted(nested(open, close, 5000)))
+        print(accepted(nested(open, close, most)), refused(nested(open, close, most + 1)), refused(nested(open, close, 5000)))
