@@ -6,6 +6,8 @@
 
 ### Sửa
 - `dg` thử tải lại tối đa hai lần khi mạng lỗi tạm thời (mất phân giải tên, đứt kết nối, máy chủ trả 5xx) thay vì hỏng ngay cả lần build. Lỗi 4xx, sai mã băm và hết giờ chờ vẫn dừng ngay.
+- `std.sqlite`: việc nhường lượt ghi nay có tác dụng cả giữa hai chương trình khác nhau cùng ghi một file (cùng người dùng, cùng máy); trước đây một bên có thể đợi hết 5 giây rồi nhận lỗi 5.
+- Trên Windows, chương trình con chạy được trong thư mục dài hơn 258 ký tự khi ổ đĩa có tên ngắn 8.3 (thường là ổ C). Ổ không có thì vẫn báo lỗi, vì Windows không có cách nào khác.
 
 ## [0.1.3] — 2026-12-27
 

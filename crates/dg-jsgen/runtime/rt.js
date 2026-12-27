@@ -1064,6 +1064,7 @@ function proc_prepare(cmd, packed, cwd, env, msg) {
   if ((packed !== "" && !packed.endsWith("\0")) || (env !== "" && !env.endsWith("\0"))) return fail(4n, "tham số thiếu NUL kết thúc"); // S1: raw entry point
   let args = packed.split("\0").slice(0, -1);
   if (cwd !== "" && !require("fs").statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return fail(4n, "thư mục làm việc không tồn tại");
+  if (cwd !== "" && process.platform === "win32" && require("path").resolve(cwd).length >= 258) return fail(4n, "Windows không cho thư mục làm việc dài quá 258 ký tự; bản JavaScript không thay được bằng tên ngắn 8.3");
   if (cwd !== "" && /[\/\\]/.test(cmd)) cmd = require("path").resolve(cmd);
   const vars = { ...process.env };
   for (const e of env.split("\0").slice(0, -1)) {

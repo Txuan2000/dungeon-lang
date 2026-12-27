@@ -2089,9 +2089,13 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
 - **`std.sqlite`**: SQLite được biên dịch vào chương trình khi có dùng. Bảng số hiệu có khóa và đếm lượt dùng, nên `close()` trong lúc thread khác đang truy vấn thì kết nối chỉ được giải phóng khi truy vấn đó xong. Mỗi truy vấn giữ khóa của kết nối
   từ lúc chuẩn bị tới lúc lấy thông báo lỗi. Bật `DEFENSIVE`, tắt `TRUSTED_SCHEMA`, bỏ nạp extension. Lớp bọc cũ trong `examples/web_todo` giữ con trỏ thô trong `struct` chép được, nên dùng bản sao sau `close()` là
   use-after-free; ví dụ đã chuyển sang `std.sqlite` và không còn `unsafe`.
-- **Nhường khóa ghi trong `std.sqlite`**: cách chờ có sẵn của SQLite ngủ tới 100 ms mỗi lần dò, nên một kết nối ghi liên tục làm kết nối kia đợi hết 5 giây rồi lỗi. Nay dò lại mỗi 1 ms; ai đợi quá 500 ms thì tăng một bộ đếm atomic theo file,
-  và kết nối vừa ghi xong ngoài transaction dừng tối đa 4 lần ngủ 1 ms khi bộ đếm khác 0. Đo với 24 bản chạy cùng lúc trên Windows: từ 4 trên 10 lượt có lỗi 5 xuống 0 trên 18 lượt. Chỉ giúp các kết nối trong cùng tiến trình; giữa hai tiến trình
-  thì vẫn là đợi tối đa 5 giây. Ngoài `unsafe:` có thể gây UB không? Không: dữ liệu dùng chung là mảng `atomic_int` tĩnh, không cấp phát và không giữ con trỏ tới kết nối.
+- **Nhường khóa ghi trong `std.sqlite`**: cách chờ có sẵn của SQLite ngủ tới 100 ms mỗi lần dò, nên một kết nối ghi liên tục làm kết nối kia đợi hết 5 giây rồi lỗi. Nay mọi bên dò mỗi 1 ms; bên nào
+  đợi quá 500 ms thì ghi "đang bị đói" (một mốc giờ, tự hết hạn sau 100 ms) vào ô của file đó, bên vừa ghi xong và bên mới đợi đứng ngoài tới khi ô được xóa, tối đa 500 ms. Bảng ô nằm trong 4 KiB bộ nhớ dùng
+  chung giữa các chương trình của cùng người dùng (`Local\dungeon-sqlite-1` trên Windows, `/dev/shm` trên Linux, `shm_open` trên macOS; không tạo được thì dùng bảng riêng trong chương trình).
+  Windows bỏ tên của vùng nhớ khi handle cuối đóng nên handle được giữ tới khi thoát. Trang chỉ chứa mốc giờ đọc ghi bằng thao tác nguyên tử, không có con trỏ hay độ dài: chương trình khác ghi bậy vào
+  đó nhiều nhất làm chậm mỗi lần ghi 500 ms, không thể gây lỗi bộ nhớ (S1). Đo: 6 chương trình cùng ghi một file trên Windows, bản cũ 5 rồi 41 lỗi trong hai lượt, bản mới 0 lỗi trong 8 lượt.
+- **Thư mục làm việc dài của chương trình con (Windows)**: `CreateProcessW` không nhận quá 258 ký tự dù chương trình đã khai hỗ trợ đường dẫn dài. Khi vượt, runtime dùng tên ngắn 8.3 của ổ đĩa; ổ
+  không có tên ngắn thì trả lỗi. Không dùng junction trong thư mục tạm vì công cụ dọn dẹp có thể đi theo nó và xóa dữ liệu thật, và không mượn ký tự ổ đĩa của người dùng.
 - **`std.webrtc`**: `std.sdp`, `std.ice`, `std.sctp` thuần Dungeon và không đụng tới socket hay đồng hồ, nên kiểm được bằng mạng giả tất định; `std.webrtc` nối chúng với `std.dtls` và một socket UDP cho mỗi địa chỉ IP.
   Mọi gói tới từ mạng là dữ liệu không tin được: gói sai bị bỏ, bộ nhớ nhận có trần (cửa sổ SCTP 1 MiB, 1024 tin và 256 KiB chờ ứng dụng). Socket luôn được đọc kể cả khi ứng dụng chậm lấy tin; bên kia bị chặn bằng cửa sổ SCTP, vì
   ngừng đọc socket thì mất cả gói xác nhận và hai bên khóa nhau. Kết nối hết thì socket và phiên DTLS được trả ngay, không đợi `close()`.

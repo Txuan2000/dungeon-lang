@@ -1,4 +1,6 @@
-#ifndef _WIN32
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <stdatomic.h>
@@ -9,7 +11,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #endif
 #include "sqlite3.h"
 
@@ -98,38 +105,88 @@ static int64_t dgs_now_ms(void) {
 #endif
 }
 
-enum { DGS_GIVE_UP_MS = 5000, DGS_STARVED_MS = 500, DGS_FILES = 64 };
-static atomic_int dgs_starved[DGS_FILES];
-static _Thread_local atomic_int* dgs_starved_here;
+enum { DGS_GIVE_UP_MS = 5000, DGS_STARVED_MS = 500, DGS_ASK_MS = 100, DGS_FILES = 512 };
+typedef _Atomic int64_t dgs_slot;
+#define DGS_PAGE (DGS_FILES * sizeof(dgs_slot))
 
-static atomic_int* dgs_starved_on(sqlite3* c) {
+#ifdef _WIN32
+static dgs_slot* dgs_shared_page(void) {
+    HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, DGS_PAGE, L"Local\\dungeon-sqlite-1");
+    if (!m) return NULL;
+    dgs_slot* page = (dgs_slot*)MapViewOfFile(m, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, DGS_PAGE);
+    if (!page) CloseHandle(m);
+    return page;
+}
+static void dgs_unshare_page(dgs_slot* page) { UnmapViewOfFile(page); }
+#else
+static dgs_slot* dgs_shared_page(void) {
+    char name[64];
+#ifdef __APPLE__
+    snprintf(name, sizeof name, "/dungeon-sqlite-1-%lu", (unsigned long)geteuid());
+    int fd = shm_open(name, O_RDWR | O_CREAT, 0600);
+#else
+    snprintf(name, sizeof name, "/dev/shm/dungeon-sqlite-1-%lu", (unsigned long)geteuid());
+    int fd = open(name, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+#endif
+    if (fd < 0) return NULL;
+    struct stat st;
+    void* page = MAP_FAILED;
+    if (fstat(fd, &st) == 0 && st.st_uid == geteuid() && (st.st_size >= (off_t)DGS_PAGE || ftruncate(fd, (off_t)DGS_PAGE) == 0 || (fstat(fd, &st) == 0 && st.st_size >= (off_t)DGS_PAGE)))
+        page = mmap(NULL, DGS_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    return page == MAP_FAILED ? NULL : (dgs_slot*)page;
+}
+static void dgs_unshare_page(dgs_slot* page) { munmap((void*)page, DGS_PAGE); }
+#endif
+
+static dgs_slot* dgs_starved_on(sqlite3* c) {
+    static dgs_slot own[DGS_FILES];
+    static _Atomic(dgs_slot*) shared;
+    dgs_slot* page = atomic_load(&shared);
+    if (!page) {
+        dgs_slot* mine = dgs_shared_page();
+        if (atomic_compare_exchange_strong(&shared, &page, mine ? mine : own)) page = mine ? mine : own;
+        else if (mine) dgs_unshare_page(mine);
+    }
     const char* path = sqlite3_db_filename(c, "main");
     uint32_t h = 2166136261u;
-    while (path && *path) h = (h ^ (unsigned char)*path++) * 16777619u;
-    return &dgs_starved[h % DGS_FILES];
+    for (; path && *path; path++) {
+        unsigned char b = (unsigned char)*path;
+#ifdef _WIN32
+        if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+#endif
+        h = (h ^ b) * 16777619u;
+    }
+    return &page[h % DGS_FILES];
 }
 
-static int dgs_wait_for_lock(void* starved, int earlier_tries) {
+static _Thread_local dgs_slot* dgs_asked;
+
+static int dgs_is_starved(dgs_slot* starved) {
+    int64_t left = atomic_load(starved) - dgs_now_ms();
+    return left > 0 && left <= DGS_ASK_MS;
+}
+
+static void dgs_give_way(dgs_slot* starved, int64_t until) {
+    while (dgs_is_starved(starved) && dgs_now_ms() < until) sqlite3_sleep(1);
+}
+
+static int dgs_wait_for_lock(void* ctx, int earlier_tries) {
     static _Thread_local int64_t since;
-    if (earlier_tries == 0) since = dgs_now_ms();
-    int64_t waited = dgs_now_ms() - since;
-    if (waited >= DGS_GIVE_UP_MS) return 0;
-    if (waited >= DGS_STARVED_MS && !dgs_starved_here) {
-        dgs_starved_here = (atomic_int*)starved;
-        atomic_fetch_add(dgs_starved_here, 1);
-    }
+    dgs_slot* starved = (dgs_slot*)ctx;
+    int64_t now = dgs_now_ms();
+    if (earlier_tries == 0) since = now;
+    if (now - since >= DGS_GIVE_UP_MS) return 0;
+    if (now - since >= DGS_STARVED_MS) atomic_store(dgs_asked = starved, now + DGS_ASK_MS);
+    else dgs_give_way(starved, since + DGS_STARVED_MS);
     sqlite3_sleep(1);
     return 1;
 }
 
 static void dgs_statement_ended(sqlite3* c, int wrote) {
-    if (dgs_starved_here) {
-        atomic_fetch_sub(dgs_starved_here, 1);
-        dgs_starved_here = NULL;
-    }
-    if (!wrote || !sqlite3_get_autocommit(c)) return;
-    atomic_int* starved = dgs_starved_on(c);
-    for (int i = 0; i < 4 && atomic_load(starved) > 0; i++) sqlite3_sleep(1);
+    if (dgs_asked) atomic_store(dgs_asked, 0);
+    dgs_asked = NULL;
+    if (wrote && sqlite3_get_autocommit(c)) dgs_give_way(dgs_starved_on(c), dgs_now_ms() + DGS_STARVED_MS);
 }
 
 int dgs_open(const char* path, void** db, char** why) {
