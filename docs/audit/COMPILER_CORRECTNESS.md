@@ -58,6 +58,14 @@ Dấu vết hàm gọi khác nhau giữa debug và release là theo thiết kế
 - **Cách sửa**: khi `main` đã xong, `dg_task_wait` gặp kênh đóng thì để task nằm yên và `dg_tasks_end` huỷ nó. Task đang sẵn sàng vẫn chạy như trước, nên không cắt hành vi nào người dùng đang thấy.
 - **Test**: `tests/run/c27_waiting_when_main_ends`; bản cũ thoát mã 101.
 
+## COR-04 — JS thức các task sai thứ tự khi máy chậm (đã sửa)
+
+- **Mức**: Low. **Nơi**: `crates/dg-jsgen/runtime/rt.js`, `task_sleep`.
+- **Nguyên nhân**: mỗi lần ngủ là một `setTimeout` tính từ giờ thật lúc gọi. Runtime C tính mọi hạn trong một lượt từ cùng một mốc, nên hai đích lệch nhau khi có việc nặng xen giữa.
+- **Hiện tượng**: ngủ 60 ms, bận 40 ms, ngủ 30 ms. Native thức cái 30 trước, JS thức cái 60 trước. CI Windows ARM gặp ở `a55_async_nested_groups`.
+- **Cách sửa**: JS dùng cùng quy tắc (hạn, thứ tự tạo) và cùng cách chọn mốc như runtime C.
+- **Test**: `tests/run/c29_sleep_order`; bản cũ in sai trên JS.
+
 ## Đã kiểm khác
 
 - Vòng lặp vô hạn không bị clang coi là UB: `while x != 0` không bao giờ dừng vẫn lặp trên cả bốn cách dịch, không rơi xuống dòng sau.

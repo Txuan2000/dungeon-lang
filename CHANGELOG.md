@@ -23,6 +23,7 @@
 - Object hỏng trong cache (rỗng hoặc toàn số 0, thường do mất điện) được dịch lại thay vì làm mọi lần build sau đó hỏng. Bản `dg` mới không dùng lại object của bản cũ.
 - `dg.lock` có `sha256` không phải 64 ký tự hex bị từ chối, và tên gói phụ thuộc trong index của registry được kiểm như trong `dg.toml`.
 - Task còn đợi một kênh mà `main` giữ `Sender` không còn làm chương trình thoát mã 101 với "kênh đã đóng" khi `main` xong; nó bị huỷ như mọi task còn treo.
+- Đích JavaScript: các task ngủ bằng `task.sleep_ms` thức đúng thứ tự như bản native kể cả khi máy bận. `task.sleep_ms(0)` không còn mất khoảng 15 ms mỗi lần trên Windows.
 - Đích JavaScript: `json.parse` nhận tối đa 256 tầng lồng nhau (trước là 512, có thể tràn ngăn xếp); sâu hơn thì trả `Err`. Bản native vẫn 512.
 
 ## [0.1.3] — 2026-12-27

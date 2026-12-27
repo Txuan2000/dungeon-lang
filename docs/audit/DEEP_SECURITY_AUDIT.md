@@ -22,6 +22,7 @@ Có 12 mục, 9 đã sửa. Nặng nhất là BLD-01: build dùng lại mã cũ 
 | BLD-04 | Low | Tên gói lạ trong index của registry làm `dg` panic | Đã sửa, có test |
 | BLD-05 | Info | Khoá cache không có phiên bản `dg` | Đã sửa |
 | COR-03 | Low | Task đang đợi kênh có thể panic đúng lúc `main` kết thúc | Đã sửa |
+| COR-04 | Low | JS: task ngủ thức sai thứ tự khi máy chậm, khác bản native | Đã sửa |
 | SEC-03 | Low | JS: JSON lồng gần 512 tầng có thể tràn ngăn xếp | Đã sửa |
 | PERF-01 | Low | Giá trị `owned` dùng lần cuối vẫn bị sao chép sâu khi đưa vào list hoặc dict | Chưa sửa |
 
@@ -64,6 +65,7 @@ COR: xem `COMPILER_CORRECTNESS.md`, `MEMORY_SAFETY.md`. BLD, PERF: `BUILD_PERFOR
 - **Hiện tượng**: với ngăn xếp mặc định của Node, 512 tầng chạy được khi gọi từ mức nông. Khi chỗ gọi đã sâu, hoặc với `--stack-size=700`, chương trình panic "tràn ngăn xếp" từ khoảng 300 tầng, thay vì trả `Err`.
 - **Ảnh hưởng**: chương trình JS đọc JSON lạ có thể bị dừng. Không ảnh hưởng bản native.
 - **Cách sửa**: giới hạn 256 tầng riêng cho JS, sâu hơn thì trả `Err`; native giữ 512. Dữ liệu lồng 257 đến 512 tầng nay bị từ chối trên JS. Chỗ gọi đã rất sâu vẫn có thể tràn ngăn xếp.
+- **Còn lại**: `wasm32` bản debug chạy trong Node cũng tràn ngăn xếp từ khoảng 300 tầng (256 tầng chạy được); bản release chạy được 512. Chưa đổi giới hạn, cần quyết định.
 - **Test**: `tests/run/c28_json_depth`.
 
 ## Đã kiểm, không thấy lỗi
