@@ -35,8 +35,9 @@ done
 
 export TURN_HOST=turn.test TURN_CA="$work/cert.pem"
 failed=0
-"$program" host 127.0.0.1:8471 google-chrome --headless=new --no-sandbox --no-first-run "--user-data-dir=$work/chrome" || failed=1
+"$program" host 127.0.0.1:8471 google-chrome --headless=new --no-sandbox --no-first-run --autoplay-policy=no-user-gesture-required "--user-data-dir=$work/chrome" || failed=1
 mkdir "$work/firefox"
+printf 'user_pref("media.autoplay.default", 0);\nuser_pref("media.autoplay.blocking_policy", 0);\n' >"$work/firefox/user.js"
 "$program" host 127.0.0.1:8472 firefox --headless --no-remote --profile "$work/firefox" || failed=1
 if [ "$failed" = 1 ]; then
     tail -150 "$work/turn.log"

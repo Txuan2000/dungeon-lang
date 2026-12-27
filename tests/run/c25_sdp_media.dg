@@ -1,0 +1,59 @@
+import std.sdp
+
+fn head(bundle: str) -> str:
+    return f"v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE {bundle}\r\n"
+
+fn carrier(mid: str) -> str:
+    return f"c=IN IP4 0.0.0.0\r\na=ice-ufrag:abcd\r\na=ice-pwd:0123456789012345678901\r\na=fingerprint:sha-256 {["AB"].len()}\r\na=mid:{mid}\r\n".replace("sha-256 1", "sha-256 " + "AB:".repeat(31) + "AB") + "a=setup:actpass\r\na=rtcp-mux\r\n"
+
+fn audio(mid: str, way: str) -> str:
+    return "m=audio 9 UDP/TLS/RTP/SAVPF 111 63 0\r\n" + carrier(mid) + f"a={way}\r\na=extmap:4/recvonly urn:ietf:params:rtp-hdrext:sdes:mid\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10\r\na=rtcp-fb:111 transport-cc\r\na=rtpmap:0 PCMU/8000\r\na=ssrc:11 cname:x\r\na=ssrc:11 msid:x y\r\na=ssrc:99999999999 cname:x\r\n"
+
+fn video(mid: str, port: int) -> str:
+    return f"m=video {port} UDP/TLS/RTP/SAVPF 96 97 98 102 104\r\n" + carrier(mid) + "a=rtpmap:96 VP8/90000\r\na=rtcp-fb:* nack\r\na=rtcp-fb:96 nack pli\r\na=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\na=rtpmap:98 H264/90000\r\na=fmtp:98 packetization-mode=0;profile-level-id=42e01f\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 packetization-mode=1;profile-level-id=640c1f\r\na=rtpmap:104 H264/90000\r\na=fmtp:104 packetization-mode=1;profile-level-id=42e01f\r\n"
+
+fn data(mid: str) -> str:
+    return "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n" + carrier(mid) + "a=sctp-port:5000\r\n"
+
+fn track(codec: sdp.Codec) -> sdp.Track:
+    return sdp.Track(codec=codec, send=true, receive=true)
+
+fn show(name: str, text: str, tracks: list[sdp.Track], answering: bool):
+    var ssrcs: list[int] = []
+    for i in range(tracks.len()):
+        ssrcs.push(1000 + i)
+    match sdp.negotiate(text, sdp.wanted(tracks, ssrcs), answering):
+        Err(e) => print(name, "lỗi:", e)
+        Ok((d, lines)) =>
+            print(name, "kênh dữ liệu:", d.data_index >= 0)
+            for l in lines:
+                print("  phần", l.section, "track", l.track, l.mid, l.kind, l.sends, l.receives, l.nack, l.pli, l.fir, l.peer_ssrcs, l.mid_ext)
+
+fn local() -> sdp.Local:
+    let c = sdp.Candidate(foundation="1", component=1, protocol="udp", priority=5, ip="10.0.0.1", port=7, kind="host", raddr="", rport=0)
+    return sdp.Local(ufrag="efgh", pwd="p".repeat(22), fingerprint="CD", sctp_port=5000, max_message_size=9, candidates=[c], session_id=3)
+
+fn main():
+    let both = [track(sdp.Codec.Opus), track(sdp.Codec.Vp8)]
+    show("đủ", head("a v d") + audio("a", "sendrecv") + video("v", 9) + data("d"), both, true)
+    show("không có kênh dữ liệu", head("a v") + audio("a", "sendonly") + video("v", 9), both, true)
+    show("H.264 chọn đúng loại", head("v") + video("v", 9), [track(sdp.Codec.H264)], true)
+    show("ngoài nhóm BUNDLE", head("d") + audio("a", "sendrecv") + data("d"), both, true)
+    show("cổng 0 nhưng trong nhóm", head("d v") + data("d") + video("v", 0), both, true)
+    show("answer từ chối", head("d") + data("d") + audio("a", "sendrecv").replace("m=audio 9", "m=audio 0"), both, false)
+    show("hai phần video, một track", head("v w d") + video("v", 9) + video("w", 9) + data("d"), both, true)
+    show("chỉ nghe", head("a") + audio("a", "recvonly"), both, true)
+    show("không có rtcp-mux", head("a") + audio("a", "sendrecv").replace("a=rtcp-mux\r\n", ""), both, true)
+    show("không có gì chung", head("a") + audio("a", "sendrecv"), [track(sdp.Codec.Vp8)], true)
+    show("rỗng", "", both, true)
+    let offer = head("v a d") + video("v", 9) + audio("a", "recvonly") + data("d")
+    match sdp.negotiate(offer, sdp.wanted([track(sdp.Codec.Opus)], [1000]), true):
+        Err(e) => print(e)
+        Ok((d, lines)) => print(sdp.write_media_answer(d, local(), lines, "tên"))
+    print(sdp.write_media_offer(local(), sdp.wanted(both, [1000, 1001]), "tên"))
+    var odd = 0
+    for i in range(offer.len()):
+        match sdp.negotiate(offer.slice(0, i), sdp.wanted(both, [1, 2]), true):
+            Ok(_) => odd += 1
+            Err(_) => pass
+    print("cắt cụt không hỏng", odd > 0)

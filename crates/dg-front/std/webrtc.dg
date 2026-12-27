@@ -1,5 +1,5 @@
-## Kênh dữ liệu WebRTC (dùng trong `async fn`): nói chuyện thẳng với trình duyệt hay điện thoại, kể cả khi hai bên ở sau NAT, mã hóa đầu cuối bằng DTLS.
-## Chỉ có kênh dữ liệu, không có âm thanh hay hình ảnh. Không có trên JavaScript và WebAssembly.
+## WebRTC (dùng trong `async fn`): kênh dữ liệu, âm thanh và hình ảnh nói chuyện thẳng với trình duyệt hay điện thoại, kể cả khi hai bên ở sau NAT, mã hóa đầu cuối bằng
+## DTLS và SRTP. Không có trên JavaScript và WebAssembly.
 ##
 ##     let peer = (await webrtc.answer(offer_sdp, webrtc.options()))?
 ##     send_to_browser(peer.sdp)
@@ -10,6 +10,17 @@
 ##             Some(_) => pass
 ##     await peer.close()
 ##
+## Âm thanh và hình ảnh: khai track trong `Options.tracks`, rồi gửi và nhận từng khung **đã nén** (Opus, VP8, H.264); module không nén hay giải nén, không dùng micro, loa,
+## camera. Gói mất được xin lại, khung hỏng bị bỏ và bên gửi được xin khung khóa.
+##
+##     var opt = webrtc.options()
+##     opt.tracks = [webrtc.audio(), webrtc.video()]
+##     let peer = (await webrtc.answer(offer_sdp, opt))?
+##     while true:
+##         match await peer.next_frame():
+##             None => break
+##             Some(f) => await peer.send_frame(f.track, f.data, f.time_us)
+##
 ## `offer_sdp` và `peer.sdp` phải được trao qua một đường khác (WebSocket, HTTP): nơi đó bảo đảm mình đang nói chuyện với ai.
 
 import std.bin
@@ -17,6 +28,7 @@ import std.dtls
 import std.ice
 import std.net
 import std.random
+import std.rtp
 import std.sctp
 import std.sdp
 import std.task
@@ -58,6 +70,9 @@ struct Options:
     gather_ms: int
     ## Thời gian tối đa để kết nối, tính từ khi có SDP của cả hai bên.
     connect_ms: int
+    ## Các track âm thanh, hình ảnh: `audio()`, `video()`, `video_h264()`. Vị trí trong danh sách là số hiệu track dùng ở `send_frame` và `Frame.track`.
+    ## Khi trả lời một offer, track thứ nhất hợp loại được ghép với phần `m=` đầu tiên hợp loại, và cứ thế tiếp.
+    tracks: list[sdp.Track]
 
 ## Việc xảy ra trên kết nối. `channel` là số hiệu kênh, dùng cho `send_text`, `send_bytes`, `close_channel`.
 enum Event:
@@ -82,6 +97,8 @@ struct Glance:
     ended: bool
     gathered: bool
     news: bool
+    frames: bool
+    unsent: bool
     wait: int
 
 ## @internal
@@ -122,6 +139,11 @@ struct Core:
     events: list[Event]
     held: int
     packets: list[Packet]
+    offered: list[sdp.MediaLine]
+    cname: str
+    has_data: bool
+    lines: list[sdp.MediaLine]
+    media: rtp.Media
 
 ## Kết nối tới một bên, tạo bằng `answer` hoặc `offer`. Bản sao cùng chỉ một kết nối.
 struct Peer:
@@ -136,11 +158,25 @@ struct Peer:
     ## @internal
     writer_key: int
     ## @internal
+    frame_key: int
+    ## @internal
     closed: Rc[bool]
 
 ## Mặc định: không có máy chủ STUN và TURN, đợi chúng 4 giây, kết nối tối đa 60 giây.
 fn options() -> Options:
-    return Options(stun=[], turn=[], relay_only=false, gather_ms=4000, connect_ms=60000)
+    return Options(stun=[], turn=[], relay_only=false, gather_ms=4000, connect_ms=60000, tracks=[])
+
+## Track âm thanh Opus, cả gửi lẫn nhận; đặt `send` hoặc `receive` thành `false` để chỉ dùng một chiều.
+fn audio() -> sdp.Track:
+    return sdp.Track(codec=sdp.Codec.Opus, send=true, receive=true)
+
+## Track hình ảnh VP8, cả gửi lẫn nhận.
+fn video() -> sdp.Track:
+    return sdp.Track(codec=sdp.Codec.Vp8, send=true, receive=true)
+
+## Track hình ảnh H.264 (Constrained Baseline 3.1), cả gửi lẫn nhận. Khung có dạng Annex B; khung khóa phải kèm SPS và PPS.
+fn video_h264() -> sdp.Track:
+    return sdp.Track(codec=sdp.Codec.H264, send=true, receive=true)
 
 impl Core:
     ## @internal
@@ -163,7 +199,9 @@ impl Core:
         match got:
             Err(e) => self.finish(e)
             Ok(messages) =>
-                if self.secure.connected and self.assoc.is_empty():
+                if self.secure.connected and not self.media.ready and not self.lines.is_empty():
+                    self.open_media(now)
+                if self.secure.connected and self.assoc.is_empty() and self.has_data:
                     var cfg = sctp.config(self.client)
                     cfg.peer_max_message = self.peer_max
                     cfg.remote_port = self.peer_port
@@ -177,11 +215,22 @@ impl Core:
                 self.plain(messages, now)
 
     ## @internal
+    fn open_media(inout self, now: int):
+        match self.secure.media_keys():
+            None => self.finish("bên kia không nhận khóa SRTP cho âm thanh, hình ảnh")
+            Some(keys) =>
+                match self.media.start(keys, self.client, now):
+                    Err(why) => self.finish(why)
+                    Ok(_) =>
+                        if not self.has_data:
+                            self.events.push(Connected)
+
+    ## @internal
     fn begin(inout self, now: int):
         if self.started or self.peer_print == "":
             return
         self.started = true
-        match self.secure.start(self.client, self.peer_print):
+        match self.secure.begin(self.client, self.peer_print, not self.lines.is_empty()):
             Err(e) => self.finish(e)
             Ok(_) =>
                 let first = self.secure.tick(now)
@@ -206,6 +255,10 @@ impl Core:
 
     ## @internal
     fn take(inout self, socket: str, sender: str, data: list[u8], now: int):
+        if self.media.ready and not data.is_empty() and data[0] >= 128 and data[0] < 192:
+            if self.agent.accepts(ice.normalize_addr(sender).unwrap_or("")):
+                self.media.receive(data, now)
+            return
         match self.agent.handle(socket, sender, data, now):
             ToDtls =>
                 self.last = Some((socket, sender))
@@ -241,6 +294,8 @@ impl Core:
                 match self.secure.send(p, now):
                     Err(why) => self.finish(why)
                     Ok(_) => pass
+        if not self.ended:
+            self.media.poll(now)
         self.collect(now)
 
     ## @internal
@@ -283,7 +338,8 @@ impl Core:
     fn collect(inout self, now: int):
         for o in self.agent.take_out():
             self.route(o.socket, o.remote, o.data, now)
-        let sealed = self.secure.outgoing()
+        var sealed = self.secure.outgoing()
+        sealed.extend(self.media.take_out())
         if not sealed.is_empty():
             let pair = self.agent.selected_pair()
             match pair if pair.is_some() else self.last:
@@ -336,6 +392,9 @@ impl Core:
                 if self.started and t < at:
                     at = t
             None => pass
+        let media_at = self.media.next_timer()
+        if media_at >= 0 and media_at < at:
+            at = media_at
         if not self.assoc.is_empty():
             let t = self.assoc[0].next_timer()
             if t >= 0 and t < at:
@@ -344,7 +403,7 @@ impl Core:
 
     ## @internal
     fn glance(self, now: int) -> Glance:
-        return Glance(ended=self.ended, gathered=self.gathered, news=not self.events.is_empty(), wait=self.waiting(now))
+        return Glance(ended=self.ended, gathered=self.gathered, news=not self.events.is_empty(), frames=self.media.has_frames(), unsent=self.unsent(), wait=self.waiting(now))
 
     ## @internal
     fn take_event(inout self) -> Option[Event]:
@@ -359,7 +418,7 @@ impl Core:
 
 ## @internal
 fn glance(p: Peer) -> Glance:
-    let out = rc(Glance(ended=true, gathered=true, news=false, wait=0))
+    let out = rc(Glance(ended=true, gathered=true, news=false, frames=false, unsent=false, wait=0))
     p.core.update(fn(c: inout Core): out.set(c.glance(time.now_ms())))
     return out.get()
 
@@ -369,7 +428,9 @@ fn advance(p: Peer):
     let g = glance(p)
     if g.ended or g.gathered or g.news:
         net.unpark_raw(p.key)
-    if p.core.get().unsent():
+    if g.ended or g.frames:
+        net.unpark_raw(p.frame_key)
+    if g.unsent:
         net.unpark_raw(p.writer_key)
 
 ## @internal
@@ -392,6 +453,7 @@ fn release(p: Peer):
         s.close()
     p.core.update(fn(c: inout Core): c.secure.close())
     net.unpark_raw(p.key)
+    net.unpark_raw(p.frame_key)
     net.unpark_raw(p.writer_key)
 
 ## @internal
@@ -606,8 +668,8 @@ async fn prepare(opt: Options, controlling: bool) -> Result[Peer, str]:
                     else:
                         relay.client.start(now)
                 relays.push(relay)
-            let core = Core(agent=agent, relays=relays, hidden=opt.relay_only, gather_until=now + opt.gather_ms, secure=secure, assoc=[], client=false, peer_print="", peer_max=0, peer_port=5000, started=false, ended=false, gathered=false, last=None, names={}, events=[], held=0, packets=[])
-            let peer = Peer(sdp="", core=rc(core), sockets=sockets, key=net.park_key_raw(), writer_key=net.park_key_raw(), closed=rc(false))
+            let core = Core(agent=agent, relays=relays, hidden=opt.relay_only, gather_until=now + opt.gather_ms, secure=secure, assoc=[], client=false, peer_print="", peer_max=0, peer_port=5000, started=false, ended=false, gathered=false, last=None, names={}, events=[], held=0, packets=[], offered=[], cname="", has_data=true, lines=[], media=rtp.media([], "", []))
+            let peer = Peer(sdp="", core=rc(core), sockets=sockets, key=net.park_key_raw(), writer_key=net.park_key_raw(), frame_key=net.park_key_raw(), closed=rc(false))
             for i in range(sockets.len()):
                 let own = peer
                 let running = listen(own, i)
@@ -627,9 +689,15 @@ async fn prepare(opt: Options, controlling: bool) -> Result[Peer, str]:
 
 impl Peer:
     ## @internal
-    fn meet(self, d: sdp.Description, client: bool):
+    fn meet(self, d: sdp.Description, lines: list[sdp.MediaLine], client: bool):
+        var seeds: list[int] = []
+        for _ in lines:
+            seeds.push(random.secure_int(0, 9007199254740991))
         self.core.update(fn(c: inout Core):
             c.client = client
+            c.has_data = d.data_index >= 0
+            c.lines = lines
+            c.media = rtp.media(lines, c.cname, seeds)
             c.peer_print = d.fingerprint
             c.peer_max = d.max_message_size
             c.peer_port = d.sctp_port
@@ -638,9 +706,54 @@ impl Peer:
 
     ## Nhận answer cho một `offer`.
     fn accept(self, answer_sdp: str) -> Result[bool, str]:
-        let d = sdp.parse(answer_sdp)?
-        self.meet(d, d.setup == "passive")
+        let (d, lines) = sdp.negotiate(answer_sdp, self.core.get().offered, false)?
+        self.meet(d, lines, d.setup == "passive")
         return Ok(true)
+
+    ## Gửi một khung đã nén trên track `track`. `time_us` là lúc ghi khung, tính bằng micro giây trên một đồng hồ chung cho mọi track (để bên kia khớp tiếng với hình).
+    ## Khung không đợi tới lượt: mạng chậm thì gói mất chứ khung không dồn lại, nên hãy hạ chất lượng theo `quality`. `Err` khi track không gửi được, khung sai dạng, chưa có
+    ## `Connected` hoặc kết nối đã hết.
+    fn send_frame(self, track: int, data: list[u8], time_us: int) -> task.Task[Result[bool, str]]:
+        return push_frame(self, track, data, time_us)
+
+    ## Khung tiếp theo nhận được trên bất kỳ track nào; `None` khi kết nối chấm dứt. Lấy chậm quá thì khung cũ bị bỏ. Gọi song song với `next`.
+    fn next_frame(self) -> task.Task[Option[rtp.Frame]]:
+        return take_frame(self)
+
+    ## Track này đã được bên kia nhận hay chưa: `(mình gửi được, mình nhận được)`.
+    fn track_open(self, track: int) -> (bool, bool):
+        let out = rc((false, false))
+        self.core.update(fn(c: inout Core): out.set((c.media.sender(track) >= 0, c.media.receiver_of(track) >= 0)))
+        return out.get()
+
+    ## Xin bên kia gửi một khung khóa; các khung khác bị bỏ cho tới khi khung khóa tới. Khi mất khung thì module tự xin.
+    fn ask_keyframe(self, track: int):
+        self.core.update(fn(c: inout Core):
+            let i = c.media.receiver_of(track)
+            if i >= 0 and c.media.receivers[i].line.pli:
+                c.media.receivers[i].needs_key = true
+        )
+
+    ## Bên kia có đang xin khung khóa cho track này không; hỏi xong thì lời xin được xóa. `true` thì khung gửi tiếp theo phải là khung khóa.
+    fn keyframe_wanted(self, track: int) -> bool:
+        let out = rc(false)
+        self.core.update(fn(c: inout Core):
+            let i = c.media.sender(track)
+            if i >= 0:
+                out.set(c.media.senders[i].key_wanted)
+                c.media.senders[i].key_wanted = false
+        )
+        return out.get()
+
+    ## Tình trạng đường truyền của track đang gửi, theo bên kia báo mỗi giây.
+    fn quality(self, track: int) -> rtp.Quality:
+        let out = rc(rtp.Quality(lost_percent=0, round_trip_ms=0))
+        self.core.update(fn(c: inout Core):
+            let i = c.media.sender(track)
+            if i >= 0:
+                out.set(rtp.Quality(lost_percent=c.media.senders[i].lost, round_trip_ms=c.media.round_trip))
+        )
+        return out.get()
 
     ## Việc tiếp theo; `None` sau khi kết nối chấm dứt hoặc đã `close()`. Phải gọi đều: quá nhiều tin chưa lấy thì bên kia bị bắt đợi.
     fn next(self) -> task.Task[Option[Event]]:
@@ -698,6 +811,31 @@ async fn next_event(p: Peer) -> Option[Event]:
     return None
 
 ## @internal
+async fn push_frame(p: Peer, track: int, data: list[u8], time_us: int) -> Result[bool, str]:
+    let out: Rc[Result[bool, str]] = rc(Err("kết nối đã chấm dứt"))
+    p.core.update(fn(c: inout Core):
+        if not c.ended:
+            let now = time.now_ms()
+            out.set(c.media.send(track, data, time_us, now))
+            c.collect(now)
+    )
+    let same = p
+    await flush(same)
+    return out.get()
+
+## @internal
+async fn take_frame(p: Peer) -> Option[rtp.Frame]:
+    while true:
+        let first: Rc[Option[rtp.Frame]] = rc(None)
+        p.core.update(fn(c: inout Core): first.set(c.media.take_frame()))
+        if first.get().is_some():
+            return first.get()
+        if p.closed.get() or glance(p).ended:
+            return None
+        let woken = await net.park_raw(p.frame_key, net.never())
+    return None
+
+## @internal
 async fn deliver(p: Peer, channel: int, text: bool, data: list[u8]) -> Result[bool, str]:
     while true:
         let out: Rc[Option[Result[bool, str]]] = rc(None)
@@ -736,23 +874,42 @@ async fn shut(p: Peer):
     await flush(same)
     net.unpark_raw(p.writer_key)
     let until = time.now_ms() + 1000
-    while p.core.get().unsent() and time.now_ms() < until:
+    while glance(p).unsent and time.now_ms() < until:
         await task.sleep_ms(1)
     release(p)
 
 ## @internal
 async fn make_answer(offer: str, opt: Options) -> Result[Peer, str]:
-    let d = sdp.parse(offer)?
+    let cname = f"dungeon{random.secure_int(1, 9007199254740991)}"
+    let (d, lines) = sdp.negotiate(offer, sdp.wanted(opt.tracks, fresh_ssrcs(opt.tracks.len())), true)?
     var peer = (await prepare(opt, false))?
-    peer.sdp = local_sdp(peer, fn(local): sdp.write_answer(d, local))
-    peer.meet(d, sdp.answer_setup(d.setup) == "active")
+    peer.core.update(fn(c: inout Core):
+        c.cname = cname
+    )
+    peer.sdp = local_sdp(peer, fn(local): sdp.write_media_answer(d, local, lines, cname))
+    peer.meet(d, lines, sdp.answer_setup(d.setup) == "active")
     return Ok(peer)
 
 ## @internal
 async fn make_offer(opt: Options) -> Result[Peer, str]:
+    let cname = f"dungeon{random.secure_int(1, 9007199254740991)}"
+    let lines = sdp.wanted(opt.tracks, fresh_ssrcs(opt.tracks.len()))
     var peer = (await prepare(opt, true))?
-    peer.sdp = local_sdp(peer, fn(local): sdp.write_offer(local))
+    peer.core.update(fn(c: inout Core):
+        c.cname = cname
+        c.offered = lines
+    )
+    peer.sdp = local_sdp(peer, fn(local): sdp.write_media_offer(local, lines, cname))
     return Ok(peer)
+
+## @internal
+fn fresh_ssrcs(count: int) -> list[int]:
+    var out: list[int] = []
+    while out.len() < count:
+        let one = random.secure_int(1, 4294967295)
+        if not out.contains(one):
+            out.push(one)
+    return out
 
 ## Trả lời `offer_sdp` của trình duyệt. Trả về khi đã tìm hết địa chỉ của mình (nhiều nhất `gather_ms`), nên `peer.sdp` gửi một lần là đủ, không cần trickle ICE.
 fn answer(offer_sdp: str, opt: Options) -> task.Task[Result[Peer, str]]:

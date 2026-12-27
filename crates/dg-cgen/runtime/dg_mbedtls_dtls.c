@@ -7,6 +7,7 @@
 #include "mbedtls/entropy.h"
 #include "mbedtls/error.h"
 #include "mbedtls/pk.h"
+#include "mbedtls/platform_util.h"
 #include "mbedtls/psa_util.h"
 #include "mbedtls/sha256.h"
 #include "mbedtls/ssl.h"
@@ -21,13 +22,13 @@ typedef struct {
     mbedtls_ssl_config conf;
     mbedtls_x509_crt cert;
     mbedtls_pk_context key;
-    unsigned char mine[32], peer[32];
+    unsigned char mine[32], peer[32], media_keys[60];
     const unsigned char* in;
     size_t in_len;
     unsigned char* out;
     size_t out_len, out_cap, out_at;
     int64_t now, soon, late;
-    int started, done, failed, closed;
+    int started, done, failed, closed, has_media_keys;
 } dgd_conn;
 
 #ifdef _WIN32
@@ -96,6 +97,16 @@ static int dgd_verify(void* ctx, mbedtls_x509_crt* crt, int depth, uint32_t* fla
     return 0;
 }
 
+static void dgd_keep_media_keys(void* ctx, mbedtls_ssl_key_export_type type, const unsigned char* secret, size_t n,
+                                const unsigned char client[32], const unsigned char server[32], mbedtls_tls_prf_types prf) {
+    dgd_conn* c = (dgd_conn*)ctx;
+    unsigned char both[64];
+    if (type != MBEDTLS_SSL_KEY_EXPORT_TLS12_MASTER_SECRET) return;
+    memcpy(both, client, 32);
+    memcpy(both + 32, server, 32);
+    c->has_media_keys = mbedtls_ssl_tls_prf(prf, secret, n, "EXTRACTOR-dtls_srtp", both, sizeof both, c->media_keys, sizeof c->media_keys) == 0;
+}
+
 static int dgd_make_cert(dgd_conn* c) {
     unsigned char der[1024], serial[16];
     mbedtls_x509write_cert w;
@@ -125,6 +136,7 @@ void dgd_free(void* s) {
     mbedtls_x509_crt_free(&c->cert);
     mbedtls_pk_free(&c->key);
     free(c->out);
+    mbedtls_platform_zeroize(c->media_keys, sizeof c->media_keys);
     free(c);
 }
 
@@ -143,7 +155,8 @@ void* dgd_new(void) {
 
 const unsigned char* dgd_fingerprint(void* s) { return ((dgd_conn*)s)->mine; }
 
-int dgd_start(void* s, int client, const unsigned char* peer) {
+int dgd_start(void* s, int client, int media, const unsigned char* peer) {
+    static const mbedtls_ssl_srtp_profile profiles[] = {MBEDTLS_TLS_SRTP_AES128_CM_HMAC_SHA1_80, MBEDTLS_TLS_SRTP_UNSET};
     dgd_conn* c = (dgd_conn*)s;
     if (c->started) return 0;
     c->started = 1;
@@ -157,8 +170,10 @@ int dgd_start(void* s, int client, const unsigned char* peer) {
     mbedtls_ssl_conf_ca_chain(f, &c->cert, NULL);
     mbedtls_ssl_conf_cert_req_ca_list(f, MBEDTLS_SSL_CERT_REQ_CA_LIST_DISABLED);
     mbedtls_ssl_conf_verify(f, dgd_verify, c);
+    if (media && mbedtls_ssl_conf_dtls_srtp_protection_profiles(f, profiles) != 0) return 0;
     if (mbedtls_ssl_conf_own_cert(f, &c->cert, &c->key) != 0 || mbedtls_ssl_setup(&c->ssl, f) != 0) return 0;
     if (client && mbedtls_ssl_set_hostname(&c->ssl, NULL) != 0) return 0;
+    if (media) mbedtls_ssl_set_export_keys_cb(&c->ssl, dgd_keep_media_keys, c);
     mbedtls_ssl_set_mtu(&c->ssl, DGD_MTU);
     mbedtls_ssl_set_bio(&c->ssl, c, dgd_send, dgd_recv, NULL);
     mbedtls_ssl_set_timer_cb(&c->ssl, c, dgd_set_timer, dgd_get_timer);
@@ -184,6 +199,16 @@ int dgd_handshake(void* s, const unsigned char* in, size_t n, int64_t now) {
     if (rc != 0) return dgd_status(c, rc);
     c->done = 1;
     return 0;
+}
+
+int dgd_media_keys(void* s, unsigned char out[60]) {
+    dgd_conn* c = (dgd_conn*)s;
+    mbedtls_dtls_srtp_info info;
+    if (!c->done || c->failed || !c->has_media_keys) return 0;
+    mbedtls_ssl_get_dtls_srtp_negotiation_result(&c->ssl, &info);
+    if (info.MBEDTLS_PRIVATE(chosen_dtls_srtp_profile) != MBEDTLS_TLS_SRTP_AES128_CM_HMAC_SHA1_80) return 0;
+    memcpy(out, c->media_keys, sizeof c->media_keys);
+    return 1;
 }
 
 int dgd_read(void* s, const unsigned char* in, size_t n, int64_t now, unsigned char* p, size_t cap, size_t* got) {

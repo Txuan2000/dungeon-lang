@@ -1,0 +1,84 @@
+import std.crypto
+import std.srtp
+
+fn bytes(hex: str) -> list[u8]:
+    let digits = "0123456789abcdef"
+    var out: list[u8] = []
+    for i in range(hex.len() / 2):
+        let high = digits.find(hex.slice(i * 2, i * 2 + 1)).unwrap_or(0)
+        out.push((high * 16 + digits.find(hex.slice(i * 2 + 1, i * 2 + 2)).unwrap_or(0)).to_u8())
+    return out
+
+fn packet(seq: int, text: int) -> list[u8]:
+    var out = bytes("800f0000decafbadcafebabe")
+    out[2] = (seq >> 8).to_u8()
+    out[3] = (seq & 255).to_u8()
+    for _ in range(20):
+        out.push(text.to_u8())
+    return out
+
+fn opened(c: inout srtp.Context, sealed: list[u8]) -> (list[u8], int):
+    return c.unprotect(sealed).unwrap_or(([], -1))
+
+fn check() -> Result[bool, str]:
+    let key = bytes("e1f97a0d3e018be0d64fa32c06de4139")
+    let salt = bytes("0ec675ad498afeebb6960b3aabe6")
+    var out = srtp.context(key, salt)?
+    var back = srtp.context(key, salt)?
+    print("khóa auth", crypto.hex(out.media.auth))
+    print("muối", crypto.hex(out.media.salt))
+
+    let plain = bytes("800f1234decafbadcafebabeabababababababababababababababab")
+    let sealed = out.protect(plain, 0x1234)?
+    print("rtp ", crypto.hex(sealed))
+    let first = opened(back, sealed)
+    print("mở được", first.0 == plain, first.1 == 0x1234)
+    print("lặp lại", back.unprotect(sealed).is_none())
+
+    let control = bytes("81c8000bcafebabeabababababababababababababababab")
+    let hidden = out.protect_control(control)?
+    print("rtcp", crypto.hex(hidden))
+    print("mở được", back.unprotect_control(hidden).unwrap_or([]) == control)
+    print("lặp lại", back.unprotect_control(hidden).is_none())
+
+    var bad = 0
+    for i in range(sealed.len()):
+        var changed = sealed
+        changed[i] = changed[i] ^ 1
+        var fresh = srtp.context(key, salt)?
+        if fresh.unprotect(changed).is_none():
+            bad += 1
+    var bad_control = 0
+    for i in range(hidden.len()):
+        var changed = hidden
+        changed[i] = changed[i] ^ 1
+        var fresh = srtp.context(key, salt)?
+        if fresh.unprotect_control(changed).is_none():
+            bad_control += 1
+    print("sửa một bit", bad == sealed.len(), bad_control == hidden.len())
+    var cut = 0
+    for n in range(sealed.len()):
+        var fresh = srtp.context(key, salt)?
+        if fresh.unprotect(sealed.slice(0, n)).is_none() and fresh.unprotect_control(hidden.slice(0, n if n < hidden.len() else 0)).is_none():
+            cut += 1
+    print("cắt cụt", cut == sealed.len())
+
+    var far = srtp.context(key, salt)?
+    var good = 0
+    for step in range(1000):
+        let index = 65000 + step * 70
+        match far.unprotect(out.protect(packet(index & 0xFFFF, index & 255), index)?):
+            Some((p, at)) =>
+                if at == index and p == packet(index & 0xFFFF, index & 255):
+                    good += 1
+            None => pass
+    print("qua vòng số", good)
+    let late = 134900
+    print("đến muộn", opened(far, out.protect(packet(late & 0xFFFF, 1), late)?).1 == late)
+    let old = 133000
+    print("quá cũ", far.unprotect(out.protect(packet(old & 0xFFFF, 1), old)?).is_none())
+    print("sai số", out.protect(plain, 1).is_err(), out.protect([1, 2, 3], 0).is_err(), srtp.context([1], salt).is_err())
+    return Ok(true)
+
+fn main():
+    print(check())

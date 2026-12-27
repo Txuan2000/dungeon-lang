@@ -94,6 +94,8 @@ const SDP_SRC: &str = include_str!("../std/sdp.dg");
 const ICE_SRC: &str = include_str!("../std/ice.dg");
 const TURN_SRC: &str = include_str!("../std/turn.dg");
 const SCTP_SRC: &str = include_str!("../std/sctp.dg");
+const SRTP_SRC: &str = include_str!("../std/srtp.dg");
+const RTP_SRC: &str = include_str!("../std/rtp.dg");
 const WEBRTC_SRC: &str = include_str!("../std/webrtc.dg");
 const GLOBS_SRC: &str = include_str!("../std/globs.dg");
 const IGNORE_SRC: &str = include_str!("../std/ignore.dg");
@@ -140,6 +142,8 @@ fn std_src(name: &str) -> Option<&'static str> {
         "ice" => Some(ICE_SRC),
         "turn" => Some(TURN_SRC),
         "sctp" => Some(SCTP_SRC),
+        "srtp" => Some(SRTP_SRC),
+        "rtp" => Some(RTP_SRC),
         "webrtc" => Some(WEBRTC_SRC),
         "globs" => Some(GLOBS_SRC),
         "ignore" => Some(IGNORE_SRC),

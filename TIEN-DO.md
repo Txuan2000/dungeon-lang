@@ -89,7 +89,9 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   `editor`, `width`), AES-GCM, `std.base64`, SQLite có FTS5, YAML, QR, diff, DTLS 1.2 và kênh dữ liệu WebRTC (`std.webrtc`, đã nói chuyện với Chrome và
   aiortc), duyệt và tìm trong mã nguồn (`std.ignore`, `globs`, `grep`).
 - **27/12/2026 (bản 0.1.3):** WebRTC qua TURN (UDP, TCP, TLS), regex có lớp Unicode và cờ giữa mẫu, đường dẫn dài trên Windows. CI có job `browsers`
-  nói chuyện với Chrome, Firefox, Safari, coturn và qua UDP IPv6 giữa hai mạng ảo (`scripts/check_browsers.sh`). WebRTC chưa có âm thanh và hình ảnh.
+  nói chuyện với Chrome, Firefox, Safari, coturn và qua UDP IPv6 giữa hai mạng ảo (`scripts/check_browsers.sh`).
+- **27/12/2026 (chưa phát hành):** WebRTC có âm thanh và hình ảnh (Opus, VP8, H.264, khung đã nén; `std.srtp`, `std.rtp`), `dg build --release --incremental`,
+  `std.sqlite` nhường lượt ghi giữa các chương trình, chương trình con chạy trong thư mục dài trên Windows.
 - **27/12/2026 (rà soát theo review, PR #39 và #41, bản 0.1.3):** vòng lặp I/O async tự nhường lượt, `read` không cắt đôi ký tự UTF-8, `std.html`,
   `dg check --json`, `dg symbols --json`, `dg verify` thoát 1 khi không có gì để chứng minh và kiểm được module không có `main`, giới hạn dung lượng
   tải và giải nén gói. ASan và TSan nay chạy cả `tests/panic`. Báo cáo và lộ trình: `docs/review-2026-12/`. Bộ đo AI Harness chưa đo mô hình nào.

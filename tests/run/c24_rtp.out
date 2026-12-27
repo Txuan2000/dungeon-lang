@@ -1,0 +1,23 @@
+NAL [(4, 5), (8, 10), (14, 15)]
+không có mã bắt đầu true
+khung rỗng true
+Opus quá dài true
+VP8 [[144, 128, 129, 44, 16, 1, 2]]
+STAP-A Some([0, 0, 0, 1, 103, 1, 0, 0, 0, 1, 104, 2, 3]) Some(true)
+STAP-A hỏng true true
+VP8 hỏng true true true true
+NACK [255, 255, 0, 17, 0, 16, 0, 1]
+Ok(true)
+Opus 0 Ok("đủ, nối liền tới cuối, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: false, có mất gói: false, đo được trễ: true, trễ dưới 700 ms: true")
+VP8  0 Ok("đủ, nối liền tới cuối, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: false, có mất gói: false, đo được trễ: true, trễ dưới 700 ms: true")
+H264 0 Ok("đủ, nối liền tới cuối, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: false, có mất gói: false, đo được trễ: true, trễ dưới 700 ms: true")
+Opus 5 Ok("thiếu, có chỗ hụt, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: false, có mất gói: true, đo được trễ: true, trễ dưới 700 ms: true")
+VP8  5 Ok("đủ, nối liền tới cuối, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: false, có mất gói: true, đo được trễ: true, trễ dưới 700 ms: true")
+H264 5 Ok("đủ, nối liền tới cuối, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: false, có mất gói: true, đo được trễ: true, trễ dưới 700 ms: true")
+Opus 20 Ok("thiếu, có chỗ hụt, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: false, có mất gói: true, đo được trễ: true, trễ dưới 700 ms: true")
+VP8  20 Ok("thiếu, nối liền tới cuối, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: true, có mất gói: true, đo được trễ: false, trễ dưới 700 ms: true")
+H264 20 Ok("thiếu, nối liền tới cuối, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: true, có mất gói: true, đo được trễ: true, trễ dưới 700 ms: true")
+VP8 không gửi lại Ok("thiếu, có chỗ hụt, trên 60%: true, sai 0, không vỡ hình: true, xin khung khóa: true, có mất gói: true, đo được trễ: true, trễ dưới 700 ms: true")
+khung khóa mất nửa đầu thì đợi khung khóa sau Ok([0, 1, 6, 7])
+quá 1 MiB true
+rác true

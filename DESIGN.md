@@ -2116,6 +2116,11 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
 - **`std.webrtc`**: `std.sdp`, `std.ice`, `std.sctp` thuần Dungeon và không đụng tới socket hay đồng hồ, nên kiểm được bằng mạng giả tất định; `std.webrtc` nối chúng với `std.dtls` và một socket UDP cho mỗi địa chỉ IP.
   Mọi gói tới từ mạng là dữ liệu không tin được: gói sai bị bỏ, bộ nhớ nhận có trần (cửa sổ SCTP 1 MiB, 1024 tin và 256 KiB chờ ứng dụng). Socket luôn được đọc kể cả khi ứng dụng chậm lấy tin; bên kia bị chặn bằng cửa sổ SCTP, vì
   ngừng đọc socket thì mất cả gói xác nhận và hai bên khóa nhau. Kết nối hết thì socket và phiên DTLS được trả ngay, không đợi `close()`.
+- **Âm thanh và hình ảnh trong `std.webrtc`**: ngoài `unsafe:` có thể gây UB không? Không. `std.srtp` (AES-128-CTR và HMAC-SHA1-80, RFC 3711) và `std.rtp` (đóng gói Opus, VP8, H.264, xếp lại thứ tự, xin gửi lại, xin
+  khung khóa, báo cáo RTCP) thuần Dungeon, không đụng tới socket hay đồng hồ, không thêm `unsafe`. Phần C chỉ thêm việc đọc 60 byte khóa sau khi bắt tay: với DTLS 1.2, bên gửi loạt gói bắt tay cuối
+  chưa có `ssl->transform` cho tới khi nhận được dữ liệu của bên kia, và `mbedtls_ssl_export_keying_material` (3.6.8) đọc con trỏ null ở lúc đó, nên khóa được tính ngay trong hàm báo khóa của nó và xóa trắng khi đóng phiên. Mọi gói tới là dữ liệu không tin được: thẻ được so với thời gian không đổi
+  trước khi giải mã, gói lặp bị bỏ theo cửa sổ 1024, tối đa 64 nguồn một chiều; độ dài sai thì bỏ gói. Phiên không thương lượng được SRTP thì không gửi track nào, không bao giờ gửi không mã hóa.
+  SRTP xử lý khoảng 25 µs mỗi gói 1100 byte mỗi chiều (đo trên máy phát triển, Windows). Module không nén, không giải nén; chưa có simulcast, RTX, FEC, ước lượng băng thông, giãn nhịp gửi và thương lượng lại giữa cuộc gọi.
 - **`std.ignore`, `std.globs`, `std.grep`**: thuần Dungeon. Glob chạy bằng máy trạng thái không quay lui nên mẫu hiểm độc không làm treo. `fs.entries` lấy loại và kích thước ngay từ lần liệt kê, thay cho ba lời gọi hệ điều hành mỗi file;
   không đi theo symlink hay junction. `std.grep` không tạo thread khi chạy trên JavaScript.
 - **Không có trên WebAssembly và JavaScript**: DTLS, WebRTC, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.

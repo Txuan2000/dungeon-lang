@@ -1,0 +1,189 @@
+import std.rtp
+import std.sdp
+
+struct Flight:
+    at: int
+    to_b: bool
+    data: list[u8]
+
+struct Net:
+    seed: int
+    loss: int
+    flights: list[Flight]
+    lost: int
+
+impl Net:
+    fn roll(inout self, below: int) -> int:
+        self.seed = (self.seed * 1103515245 + 12345) & 0x7FFFFFFF
+        return (self.seed >> 8) % below
+
+    fn carry(inout self, packets: list[list[u8]], to_b: bool, now: int):
+        for p in packets:
+            if self.roll(100) < self.loss:
+                self.lost += 1
+                continue
+            let delay = 20 + self.roll(15)
+            self.flights.push(Flight(at=now + delay, to_b=to_b, data=p))
+            if self.loss > 0 and self.roll(50) == 0:
+                self.flights.push(Flight(at=now + 30, to_b=to_b, data=p))
+
+fn content(codec: sdp.Codec, n: int, key: bool, size: int) -> list[u8]:
+    var out: list[u8] = []
+    if codec == sdp.Codec.H264:
+        if key:
+            out = [0, 0, 0, 1, 0x67, 66, 224, 31, 0, 0, 0, 1, 0x68, 206, 60, 128]
+        out.extend([0, 0, 0, 1, 0x65 if key else 0x41])
+    else:
+        out.push(16 if key else 17)
+    var v = n * 7919 + 13
+    while out.len() < size:
+        v = (v * 1103515245 + 12345) & 0x7FFFFFFF
+        out.push((((v >> 16) & 127) + 2).to_u8())
+    return out
+
+fn pair(codec: sdp.Codec) -> Result[(rtp.Media, rtp.Media), str]:
+    let lines = sdp.wanted([sdp.Track(codec=codec, send=true, receive=true)], [0xFFFF0001])
+    var back = lines
+    back[0].ssrc = 77
+    var keys: list[u8] = []
+    for i in range(60):
+        keys.push((i * 3).to_u8())
+    var a = rtp.media(lines, "a", [0x7FFFFFFFFFFF])
+    var b = rtp.media(back, "b", [5])
+    let one = a.start(keys, true, 0)?
+    let two = b.start(keys, false, 0)?
+    return Ok((a, b))
+
+fn stream(codec: sdp.Codec, loss: int, frames: int, size: int, nack: bool) -> Result[str, str]:
+    var (a, b) = pair(codec)?
+    a.senders[0].line.nack = nack
+    b.receivers[0].line.nack = nack
+    var net = Net(seed=loss + 1, loss=loss, flights=[], lost=0)
+    let every = 20 if codec == sdp.Codec.Opus else 33
+    var sent: list[list[u8]] = []
+    var keys: list[bool] = []
+    var good = 0
+    var wrong = 0
+    var last = -1
+    var origin = -1
+    var holes = 0
+    var asked = 0
+    var steady = true
+    var worst = 0
+    for now in range(frames * every + 800):
+        if now % every == 0 and sent.len() < frames:
+            var key = sent.is_empty() or codec == sdp.Codec.Opus
+            if a.senders[0].key_wanted:
+                a.senders[0].key_wanted = false
+                asked += 1
+                key = true
+            let data = content(codec, sent.len(), key, size * 8 if key and codec != sdp.Codec.Opus else size)
+            let done = a.send(0, data, sent.len() * every * 1000, now)?
+            sent.push(data)
+            keys.push(key)
+        var still: list[Flight] = []
+        for f in net.flights:
+            if f.at > now:
+                still.push(f)
+            elif f.to_b:
+                b.receive(f.data, now)
+            else:
+                a.receive(f.data, now)
+        net.flights = still
+        a.poll(now)
+        b.poll(now)
+        net.carry(a.take_out(), true, now)
+        net.carry(b.take_out(), false, now)
+        while true:
+            match b.take_frame():
+                None => break
+                Some(f) =>
+                    var n = last + 1
+                    while n < sent.len() and f.data != sent[n]:
+                        n += 1
+                    if origin < 0:
+                        origin = n
+                        last = n - 1
+                    let drift = f.time_us - (n - origin) * every * 1000
+                    if n < sent.len() and f.key == keys[n] and drift > -12 and drift < 12:
+                        good += 1
+                        if n != last + 1:
+                            holes += 1
+                            steady = steady and f.key
+                        if now - n * every > worst:
+                            worst = now - n * every
+                        last = n
+                    else:
+                        wrong += 1
+    let kept = "đủ" if good == frames else "thiếu"
+    let some = good * 100 / frames
+    let resent = "nối liền tới cuối" if last >= frames - 5 and holes == 0 else "có chỗ hụt"
+    return Ok(f"{kept}, {resent}, trên 60%: {some > 60}, sai {wrong}, không vỡ hình: {steady}, xin khung khóa: {asked > 0}, có mất gói: {net.lost > 0}, đo được trễ: {a.round_trip > 0 and a.round_trip < 200}, trễ dưới 700 ms: {worst < 700}")
+
+fn shapes() -> Result[bool, str]:
+    print("NAL", rtp.nal_units([0, 0, 0, 1, 9, 0, 0, 1, 7, 8, 0, 0, 0, 1, 5]))
+    print("không có mã bắt đầu", rtp.pieces(sdp.Codec.H264, [1, 2, 3], 0).is_err())
+    print("khung rỗng", rtp.pieces(sdp.Codec.Vp8, [], 0).is_err())
+    print("Opus quá dài", rtp.pieces(sdp.Codec.Opus, content(sdp.Codec.Opus, 0, true, 1101), 0).is_err())
+    print("VP8", rtp.pieces(sdp.Codec.Vp8, [16, 1, 2], 300)?)
+    let h = rtp.open_h264([24, 0, 2, 0x67, 1, 0, 3, 0x68, 2, 3])
+    print("STAP-A", h.map(fn(p): p.data), h.map(fn(p): p.starts_key))
+    print("STAP-A hỏng", rtp.open_h264([24, 0, 9, 1]).is_none(), rtp.open_h264([24, 0, 0, 1]).is_none())
+    print("VP8 hỏng", rtp.open_vp8([128]).is_none(), rtp.open_vp8([128, 128]).is_none(), rtp.open_vp8([144, 128, 200]).is_none(), rtp.open_vp8([144, 240, 1]).is_none())
+    print("NACK", rtp.nack_list([65535, 65536, 65540, 65552, 65553]))
+    return Ok(true)
+
+fn half_a_key() -> Result[list[int], str]:
+    var (a, b) = pair(sdp.Codec.H264)?
+    a.senders[0].line.nack = false
+    b.receivers[0].line.nack = false
+    let key: list[u8] = [0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3, 0, 0, 1, 0x65, 4]
+    let other: list[u8] = [0, 0, 1, 0x41, 5]
+    var seen: list[int] = []
+    var n = 0
+    for (frame, from) in [(key, 0), (other, 0), (other, 1), (other, 0), (key, 3), (other, 0), (key, 0), (other, 0)]:
+        let ok = a.send(0, frame, n * 200000, n * 200)?
+        let sent = a.take_out()
+        for i in range(from, sent.len()):
+            b.receive(sent[i], n * 200)
+        b.poll(n * 200 + 150)
+        while b.take_frame().is_some():
+            seen.push(n)
+        n += 1
+    return Ok(seen)
+
+fn junk() -> Result[int, str]:
+    var (a, b) = pair(sdp.Codec.H264)?
+    b.receivers[0].ssrc = 5
+    var net = Net(seed=9, loss=0, flights=[], lost=0)
+    for n in range(3000):
+        var raw: list[u8] = [(128 + net.roll(32)).to_u8(), net.roll(256).to_u8()]
+        for _ in range(net.roll(60)):
+            let byte = net.roll(256).to_u8()
+            raw.push(byte)
+        b.receive(raw, n)
+        match rtp.parse(raw, 1):
+            Some(p) =>
+                var part = rtp.open_body(sdp.Codec.H264, p.body)
+                part = rtp.open_body(sdp.Codec.Vp8, p.body)
+                let index = n * 3 + net.roll(9)
+                b.receivers[0].arrive(p, index, n)
+            None => pass
+        if raw.len() % 4 == 0:
+            b.read_control(raw, n)
+        b.poll(n)
+        let gone = b.take_out()
+        while b.take_frame().is_some():
+            pass
+    return Ok(b.receivers[0].held.len())
+
+fn main():
+    print(shapes())
+    for loss in [0, 5, 20]:
+        print("Opus", loss, stream(sdp.Codec.Opus, loss, 100, 90, false))
+        print("VP8 ", loss, stream(sdp.Codec.Vp8, loss, 40, 2500, true))
+        print("H264", loss, stream(sdp.Codec.H264, loss, 40, 2500, true))
+    print("VP8 không gửi lại", stream(sdp.Codec.Vp8, 3, 60, 2500, false))
+    print("khung khóa mất nửa đầu thì đợi khung khóa sau", half_a_key())
+    print("quá 1 MiB", rtp.pieces(sdp.Codec.Vp8, content(sdp.Codec.Vp8, 0, true, 1048577), 0).is_err())
+    print("rác", junk().is_ok())
