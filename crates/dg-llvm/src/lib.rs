@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod debug;
+pub mod split;
 
 pub use debug::DebugFormat;
 use debug::{DebugInfo, FuncDebug};
@@ -133,6 +134,7 @@ struct Cg<'a> {
     decls: BTreeMap<String, String>,
     /// Data blobs (byte strings) by content.
     blobs: HashMap<Vec<u8>, usize>,
+    locations: HashMap<String, usize>,
     /// `dg_str` constants by text.
     strs: HashMap<String, usize>,
     globals: String,
@@ -162,6 +164,14 @@ fn tbaa_module() -> String {
     o
 }
 
+fn escaped(bytes: &[u8]) -> String {
+    let mut lit = String::new();
+    for b in bytes {
+        let _ = write!(lit, "\\{b:02X}");
+    }
+    lit
+}
+
 impl Cg<'_> {
     fn fname(&self, f: FuncId) -> String {
         if self.cbs[f] {
@@ -179,24 +189,29 @@ impl Cg<'_> {
         let n = self.blobs.len();
         let id = *self.blobs.entry(bytes.clone()).or_insert(n);
         if id == n {
-            let mut lit = String::new();
-            for b in &bytes {
-                let _ = write!(lit, "\\{b:02X}");
-            }
             let _ = writeln!(
                 self.globals,
-                "@dg_s{id} = private unnamed_addr constant [{} x i8] c\"{lit}\", align 1",
-                bytes.len()
+                "@dg_s{id} = private unnamed_addr constant [{} x i8] c\"{}\", align 1",
+                bytes.len(),
+                escaped(&bytes)
             );
         }
         format!("@dg_s{id}")
     }
 
-    /// Pointer to the NUL-terminated C string `s`.
-    fn cstr(&mut self, s: &str) -> String {
-        let mut b = s.as_bytes().to_vec();
-        b.push(0);
-        self.blob(b)
+    fn location(&mut self, at: &str) -> String {
+        let n = self.locations.len();
+        let id = *self.locations.entry(at.to_string()).or_insert(n);
+        if id == n {
+            let _ = writeln!(
+                self.globals,
+                "@{}{id} = private unnamed_addr constant [{} x i8] c\"{}\\00\", align 1",
+                split::LOCATION_PREFIX,
+                at.len() + 1,
+                escaped(at.as_bytes())
+            );
+        }
+        format!("@{}{id}", split::LOCATION_PREFIX)
     }
 
     /// Address of a static `dg_str {ptr, len, rc = 0}`.
@@ -507,7 +522,7 @@ impl Fx<'_, '_> {
 
     fn loc_ptr(&mut self) -> String {
         match self.loc.clone() {
-            Some(l) => self.cg.cstr(&l),
+            Some(l) => self.cg.location(&l),
             None => "null".into(),
         }
     }
@@ -1823,6 +1838,7 @@ fn compile_with(
         lay: Layouts::new(p),
         decls: BTreeMap::new(),
         blobs: HashMap::new(),
+        locations: HashMap::new(),
         strs: HashMap::new(),
         globals: String::new(),
         wraps: BTreeMap::new(),

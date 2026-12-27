@@ -106,6 +106,16 @@ t_run() {
         diff -u "$CASE.o" "$CASE.ro" | head -n 20
         diff -u "$CASE.e" "$CASE.re" | head -n 20
     fi
+    [ "${DG_TEST_SPLIT:-${CI:+1}}" = 1 ] || return
+    run_dg build "$file" --release --incremental=300 -o "$CASE-inc$exe" >"$CASE.ie" 2>&1
+    if ! grep -q 'ghi chú' "$CASE.ie" && "$CASE-inc$exe" >"$CASE.io" 2>"$CASE.ie" \
+        && cmp -s "$CASE.o" "$CASE.io" && cmp -s "$CASE.e" "$CASE.ie"; then
+        pass "incremental==debug $file"
+    else
+        fail "incremental!=debug $file"
+        diff -u "$CASE.o" "$CASE.io" | head -n 20
+        head -n 20 "$CASE.ie"
+    fi
 }
 
 t_ffi() {
@@ -126,6 +136,7 @@ t_ffi() {
 t_ffi_modes() {
     t_ffi "$1"
     t_ffi "$1" --release
+    t_ffi "$1" "--release --incremental=300"
 }
 
 t_panic() {

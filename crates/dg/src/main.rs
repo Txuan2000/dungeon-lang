@@ -144,6 +144,7 @@ cách dùng:
   dg run [file.dg] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
   dg run --target js [file.dg]                    sinh JavaScript rồi chạy bằng node
   dg build [file.dg] [--release] [--target X] [-o out] [--deny-unsafe]
+  dg build --release --incremental [file.dg] ...  chương trình lớn: sửa xong dịch lại vài giây, chạy có thể chậm hơn 0-30%
   dg build -g [file.dg] ...                       bản có thông tin gỡ lỗi (gdb, lldb, Visual Studio)
   dg build --python [file.dg] ...                 module CPython (.pyd/.so) từ các hàm @export_python
   dg check [file.dg] [--target X] [--deny-unsafe] [--json]   chỉ kiểm tra lỗi, không cần zig
@@ -170,6 +171,7 @@ Không có file.dg: dùng dg.toml gần nhất từ thư mục hiện tại đi 
 struct Opts {
     file: Option<String>,
     release: bool,
+    incremental: Option<usize>,
     target: Option<String>,
     out: Option<String>,
     deny_unsafe: bool,
@@ -194,6 +196,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         file: None,
         release: false,
+        incremental: None,
         target: None,
         out: None,
         deny_unsafe: false,
@@ -214,6 +217,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 break;
             }
             "--release" => o.release = true,
+            "--incremental" => o.incremental = Some(dg_llvm::split::LINES_PER_PART),
             "--deny-unsafe" => o.deny_unsafe = true,
             "--python" => o.python = true,
             "-g" => o.debugger = true,
@@ -227,6 +231,10 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             },
             "--target" => o.target = Some(it.next().ok_or("--target cần một giá trị")?.clone()),
             "-o" => o.out = Some(it.next().ok_or("-o cần một giá trị")?.clone()),
+            s if s.starts_with("--incremental=") => {
+                let lines = s["--incremental=".len()..].parse();
+                o.incremental = Some(lines.map_err(|_| format!("tùy chọn không hợp lệ: `{s}`"))?);
+            }
             s if s.starts_with('-') => return Err(format!("tùy chọn không hợp lệ: `{s}`")),
             s if o.file.is_none() => o.file = Some(s.to_string()),
             s => return Err(format!("thừa đối số: `{s}`")),
@@ -753,6 +761,14 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
                 .into(),
         ));
     }
+    let whole_only = js || o.python || o.debugger || o.clif || o.c_only;
+    if o.incremental.is_some() && (!o.release || whole_only || matches!(target.os, "wasi" | "none"))
+    {
+        return Err(Some(
+            "`--incremental` chỉ dùng kèm --release cho chương trình native (không kèm -g, --python, --backend c|clif, target js hay wasm)"
+                .into(),
+        ));
+    }
     let orig = enter_project_root(&o.file)?;
     let input = load_input(&o.file, target)?;
     let target = match o.target {
@@ -1110,6 +1126,10 @@ fn try_llvm(
                     helper_c: &helper,
                     headers: &program.c_headers,
                     kind,
+                    incremental: o.incremental.map(|lines_per_part| toolchain::Incremental {
+                        program,
+                        lines_per_part,
+                    }),
                 };
                 let linked = match output {
                     Native::Python(module) => {

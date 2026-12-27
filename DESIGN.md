@@ -1794,6 +1794,20 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
 ### Căn hàm (07/12/2026)
 - Hàm người dùng sinh `define ... align 32` (mặc định IR là 16). `bench/fib` (chỉ call/ret) chậm hơn đường C ~7-10% (min-of-15: 476 vs 437 ms) dù mã máy gần như y hệt; nguyên nhân là vị trí hàm so với cửa sổ nạp lệnh, không phải chất lượng codegen. `align 32` và `align 64` đều đưa fib về ngang C (434/435 vs 437 ms), dictcount/sieve/nbody/strbuild không đổi (trong nhiễu). Đây là tinh chỉnh bố cục đo được, không phải bảo đảm: một thay đổi codegen khác có thể làm lệch lại. Sau khi release link bằng linker riêng (ráp đợt 2) fib với `align 32` chậm lại 478 vs 437 ms (vị trí hàm đổi), `align 64` đưa về 434; hiện dùng `align 64`.
 
+### Bản release theo khối (`--release --incremental`, 27/12/2026)
+
+LLVM chiếm gần hết thời gian build release và luôn làm lại từ đầu dù chỉ sửa một dòng. `dg_llvm::split` nhận hai văn bản LLVM IR (chương trình và runtime chưa tối ưu), chia hàm vào 2–32 khối,
+mỗi khối là một module dịch và cache riêng theo mã băm nội dung, tối đa một nửa số nhân CPU và có xét RAM trống, rồi liên kết như thường.
+
+- **Khối chỉ đổi khi nội dung của nó đổi.** Hàm, kiểu và hằng số đặt tên theo tên gốc hoặc nội dung thay cho số thứ tự; số của thuộc tính và metadata đánh lại trong từng khối. Chuỗi vị trí `file:dòng:cột`
+  nằm hết trong khối dữ liệu, nên chèn một dòng chỉ dịch lại khối đó. Hàm vào khối nào là do mã băm tên, nên thêm hàm chỉ đổi khối chứa nó và khối gọi nó.
+- **Giữ tốc độ chạy.** Hàm từ 200 dòng trở xuống được chép kèm vào khối gọi nó dạng `available_externally` (LLVM chèn được rồi bỏ bản chép), ngưỡng giảm dần theo độ sâu. Không chép thì vòng lặp dùng list ngắn hạn
+  chậm 26 lần. Đo khi bị chia: 9 trên 11 bài trong ±4%, JSON chậm 8%, xử lý chuỗi `words` chậm 26%.
+- **S1:** không đổi ngữ nghĩa. Thân hàm giữ nguyên từng lệnh, chỉ đổi tên và liên kết; kiểm tràn, kiểm biên và `sspstrong` còn nguyên. Tên trùng, biến có dạng lạ hay dòng không nhận ra được thì từ chối chia,
+  in ghi chú và dịch cả chương trình như cũ, không đoán.
+- **Kiểm:** test đơn vị trong `split.rs`; CI chạy mọi chương trình `tests/run` và `tests/ffi` với khối 300 dòng (cờ ẩn `--incremental=300`) và so từng byte với bản debug.
+- Runtime của mọi bản release không `-g` nay dịch với `-g0`: trước đây bitcode mang khoảng 150 nghìn dòng metadata gỡ lỗi không ai dùng (chương trình lớn: 70 giây còn 64).
+
 ## Giai đoạn 6 (MVP 5): LSP formatting + code action, `dg add` gói Dungeon
 
 - **LSP `textDocument/formatting`:** cả tài liệu, qua `dg_fmt::format` (cùng ngữ nghĩa `dg fmt`); file không parse
