@@ -2194,13 +2194,23 @@ static void dg_bt_waiters(char* b, size_t cap, size_t* n, int64_t lines) {
     }
 }
 #endif
+static dg_chan* dg_main_rx;
+static bool dg_chan_has(dg_chan* c) {
+    dg_lock(&c->m);
+    bool r = c->len > 0;
+    dg_unlock(&c->m);
+    return r;
+}
+static bool dg_main_done(void) { return dg_main_rx && dg_chan_has(dg_main_rx); }
 static void dg_task_wait(dg_chan* c, const char* at) {
     dg_task_suspend(dg_cur_task, at);
     dg_lock(&c->m);
     if (c->len > 0) dg_task_wake(dg_cur_task);
     else if (c->senders == 0) {
-        dg_unlock(&c->m);
-        dg_panic_cstr_at(at, "kênh đã đóng: mọi Sender đã bị hủy");
+        if (!dg_main_done()) {
+            dg_unlock(&c->m);
+            dg_panic_cstr_at(at, "kênh đã đóng: mọi Sender đã bị hủy");
+        }
     } else if (c->waiter && c->waiter != dg_cur_task) {
         dg_unlock(&c->m);
         dg_panic_cstr_at(at, "hai task cùng đợi một kênh: mỗi kênh chỉ có một task đợi tại một thời điểm");
@@ -2524,11 +2534,10 @@ static void dg_run_ready(void) {
         dg_task_run(t);
     }
 }
-static bool dg_chan_has(dg_chan* c) {
-    dg_lock(&c->m);
-    bool r = c->len > 0;
-    dg_unlock(&c->m);
-    return r;
+static void dg_loop_finish(void) {
+    dg_main_rx = NULL;
+    dg_loop_end();
+    dg_tasks_end();
 }
 /* Runs ready tasks and timers until `rx` has its value; panics when nothing is left that could
    produce it. Due timers fire one at a time, in (deadline, creation) order, and the ready queue is
@@ -2540,12 +2549,13 @@ static void dg_wk_net_init(void) {}
 static bool dg_wk_net_post(void) { return false; }
 #endif
 static void dg_run_loop(dg_chan* rx) {
+    dg_main_rx = rx;
     for (;;) {
         dg_stop_deliver();
         dg_int_deliver();
         dg_run_ready();
         dg_loc_p = NULL;
-        if (dg_chan_has(rx)) { dg_loop_end(); dg_tasks_end(); return; }
+        if (dg_main_done()) { dg_loop_finish(); return; }
         int ext = dg_remote_state();
 #ifdef DG_NET
         int64_t nw = dg_nwaiters;
@@ -2575,7 +2585,7 @@ static void dg_run_loop(dg_chan* rx) {
             dg_chan_send(t.c, &z);
             dg_drop_tx(&t.c);
             dg_run_ready();
-            if (dg_chan_has(rx)) { dg_loop_end(); dg_tasks_end(); return; }
+            if (dg_main_done()) { dg_loop_finish(); return; }
         }
     }
 }

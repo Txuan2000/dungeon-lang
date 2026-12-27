@@ -1,0 +1,37 @@
+import std.task
+import std.thread
+
+async fn read(rx: thread.Receiver[int]) -> int:
+    return await rx.recv()
+
+async fn drain(rx: thread.Receiver[int], name: owned str):
+    while true:
+        let same = rx
+        let got = await read(same)
+        print(name, "nhận", got)
+
+async fn both(one: thread.Receiver[int], two: thread.Receiver[int]):
+    let all = await task.group(fn(g): [g.spawn(read(one)), g.spawn(read(two))])
+    print("không bao giờ in", all)
+
+async fn shared(gate: thread.Receiver[int], rx: thread.Receiver[int], name: owned str):
+    let opened = await gate.recv()
+    print(name, "qua cổng")
+    print("không bao giờ in", name, opened, await rx.recv())
+
+async fn main():
+    let (tx, rx) = thread.channel[int]()
+    let draining = drain(rx, "a")
+    let (first, one) = thread.channel[int]()
+    let (second, two) = thread.channel[int]()
+    let (gate_b, b) = thread.channel[int]()
+    let (gate_c, c) = thread.channel[int]()
+    let (quiet, silent) = thread.channel[int]()
+    let quiet_b = silent
+    let sb = shared(b, quiet_b, "b")
+    let sc = shared(c, silent, "c")
+    tx.send(1)
+    tx.send(2)
+    gate_b.send(1)
+    gate_c.send(1)
+    print("main xong")
