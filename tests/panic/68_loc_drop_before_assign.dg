@@ -1,0 +1,4 @@
+# expect-panic: .dg:4:5
+fn main():
+    var names = ["a"]
+    names[2] = ("x" if names[0] == "a" else "z")
