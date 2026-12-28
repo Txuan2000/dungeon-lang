@@ -5,28 +5,45 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 0"
 
 permissions:
   contents: read
 
 concurrency:
-  group: platforms-${{ github.ref }}
+  group: platforms-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci_scope.py
+
   native:
-    name: ${{ matrix.host.name }} (${{ matrix.part }})
-    runs-on: ${{ matrix.host.runner }}
+    needs: scope
+    if: needs.scope.outputs.native != '[]'
+    name: ${{ matrix.name }} (${{ matrix.part }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        host:
-          - { name: macos-arm64, runner: macos-latest }
-          - { name: macos-x64, runner: macos-15-intel }
-          - { name: linux-arm64, runner: ubuntu-24.04-arm }
-          - { name: windows-arm64, runner: windows-11-arm }
-        part: [crates, dg, compilers, run-all]
+        include: ${{ fromJSON(needs.scope.outputs.native) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/setup
@@ -36,7 +53,7 @@ jobs:
           cargo build -p dg
           (cd examples/raylib_game && ../../target/debug/dg build)
       - name: Rust targets for `import rust`
-        if: matrix.host.name == 'windows-arm64' && matrix.part == 'dg'
+        if: matrix.name == 'windows-arm64' && matrix.part == 'dg'
         shell: bash
         run: |
           rustup target add aarch64-pc-windows-gnullvm wasm32-wasip1
