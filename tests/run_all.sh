@@ -28,7 +28,7 @@ cd "$repo_root" || exit 1
 
 jobs_max="${DG_TEST_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # hang guard per dg invocation (not a correctness check); parallel runs share the CPU, so it is roomier
-time_limit="${DG_TEST_TIMEOUT:-60}"
+time_limit="${DG_TEST_TIMEOUT:-180}"
 
 run_dg() {
     if command -v timeout >/dev/null; then
