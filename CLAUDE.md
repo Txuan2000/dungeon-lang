@@ -21,7 +21,7 @@
 - Tính năng mới đụng tới con trỏ, FFI, thread, bộ nhớ: viết trong đầu bài toán "ngoài `unsafe:` có thể gây UB không?" trước khi code, và
   ghi câu trả lời vào `DESIGN.md`. Phải có test `tests/fail/` chứng minh thao tác nguy hiểm bị chặn ngoài `unsafe:`.
 - Mỗi thay đổi runtime C (`crates/dg-cgen/runtime/dg_rt.h`) phải qua ASan+UBSan+LSan (`scripts/check_asan.sh`) và TSan
-  (`scripts/check_tsan.sh`) trong job `sanitize` của CI trước khi gộp; tại máy chạy `scripts/check_sanitize.sh` (UBSan).
+  (`scripts/check_tsan.sh`) trong job `sanitize` và `sanitize-tls` của CI trước khi gộp; tại máy chạy `scripts/check_sanitize.sh` (UBSan).
 - Crate Rust: `#![forbid(unsafe_code)]` trừ `crates/dg/src/toolchain.rs` (cần `unsafe` cho Win32). Không thêm `unsafe` Rust ở nơi khác.
 - Quyết định đã có theo tinh thần này: con trỏ C `ptr[T]` chỉ dereference trong `unsafe:`; `cfn(..)` (con trỏ hàm C) chỉ **gọi** trong
   `unsafe:`; đọc field union trong `unsafe:`; closure thoát ra ngoài chỉ bắt theo giá trị.
@@ -34,7 +34,11 @@
   test trên debug, release, JS, FFI, panic, lỗi biên dịch), rồi in danh sách mọi thứ **chưa kiểm**. Nó phải exit 0 trước khi push.
 - **Kiểm đầy đủ là việc của CI GitHub**: `cargo test`, Linux, sanitizer, QEMU, fuzz, tái lập. Không chạy cả `cargo test --workspace` tại máy; sửa file test Rust
   nào hoặc phần nó kiểm thì chạy riêng file đó (`cargo test -p <crate> --test <file>`). `make verify-full` chạy hết tại máy khi người dùng yêu cầu.
-- Chỉ nói "xong, đã kiểm hết" khi `make verify` exit 0 **và** CI xanh cho đúng commit đó; nếu không thì báo đúng phần chưa kiểm.
+- **CI chỉ chạy job mà file đã sửa ảnh hưởng tới**; quy tắc ở `scripts/ci_scope.py`. File không khớp quy tắc nào thì chạy tất cả. Thêm test hay script đọc
+  một file ngoài nhóm của nó thì sửa quy tắc trong cùng PR. Trên `main` chỉ chạy job mà PR chưa xanh trên đúng mã đó.
+- Chỉ nói "xong, đã kiểm hết" khi `make verify` exit 0 **và** mọi job CI được chọn cho đúng commit đó đều xanh; nếu không thì báo đúng phần chưa kiểm.
+- **Trước khi phát hành phải có một lượt CI đầy đủ xanh cho đúng commit phát hành.** PR đổi số phiên bản chạy tất cả vì có sửa `Cargo.toml`; ngoài ra CI chạy
+  đầy đủ mỗi tuần, và chạy tay bằng `gh workflow run ci.yml` và `gh workflow run platforms.yml`.
 - Lỗi mà chỉ test Rust bắt được thì thêm một ca trong `tests/run` (nếu biểu diễn được bằng chương trình Dungeon) để kiểm nhanh cũng bắt được.
 - **Tại máy chỉ kiểm Windows; Linux chỉ kiểm trên CI GitHub** (test, QEMU, ASan/UBSan/LSan, TSan, fuzz). Không bật WSL khi người dùng
   chưa yêu cầu (`verify_all.sh --linux`, `DG_TEST_WSL=1`). Chưa có CI xanh cho đúng commit đó thì nói rõ "Linux chưa kiểm".

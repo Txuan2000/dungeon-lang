@@ -16,8 +16,8 @@ NATIVE = {
     "windows-arm64": "windows-11-arm",
 }
 BROWSERS = {"Chrome, Firefox, TURN, IPv6": "ubuntu-latest", "Safari": "macos-latest"}
-SINGLE = ["lint", "audit", "run-all-linux", "python", "cross", "scratch", "repro-linux", "repro-windows",
-          "fuzz", "proofs", "sanitize"]
+SINGLE = ["docs", "lint", "audit", "run-all-linux", "python", "cross", "scratch", "repro-linux", "repro-windows",
+          "fuzz", "proofs", "sanitize", "sanitize-tls"]
 ALL = frozenset(
     SINGLE
     + [f"test-linux ({p})" for p in LINUX]
@@ -25,6 +25,48 @@ ALL = frozenset(
     + [f"browsers ({b})" for b in BROWSERS]
     + [f"{n} ({p})" for n in NATIVE for p in WINDOWS])
 FILLS_CACHE = frozenset(n for n in ALL if n.endswith("(crates)"))
+
+
+def everywhere(part: str) -> set[str]:
+    return {n for n in ALL if n.endswith(f"({part})") or n == f"{part}-linux"}
+
+
+CHECKED = {"docs", "lint", "audit"}
+DESKTOP = {"test-linux (crates)", "test-windows (crates)"}
+WEB = {f"browsers ({b})" for b in BROWSERS}
+PROGRAMS = CHECKED | everywhere("run-all") | {
+    "test-linux (crates)", "test-linux (dg)", "test-linux (compilers)", "sanitize"}
+COMMANDS = CHECKED | DESKTOP | everywhere("dg") | {"run-all-linux"}
+STD = PROGRAMS | everywhere("dg") | {"python"}
+BACKEND = (CHECKED | DESKTOP | everywhere("dg") | everywhere("compilers") | everywhere("run-all")
+           | {"python", "cross", "scratch", "repro-linux", "repro-windows"})
+OFFLINE_STD = "diff|editor|globs|grep|html|ignore|keys|qr|regex|term|toml|unicode|width|yaml"
+
+RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
+    (r"^crates/dg-front/std/(prelude|task|thread)\.dg$", ALL),
+    (rf"^crates/dg-front/std/({OFFLINE_STD})\.dg$", STD),
+    (r"^crates/dg-front/std/", STD | WEB | {"sanitize-tls"}),
+    (r"^(docs|other-request|editors)/|^[^/]+\.md$|^(npm|examples|fuzz)/(.*/)?[^/]*\.md$", {"docs"}),
+    (r"^crates/dg/src/(lsp/.*|lsp|inspect|doc|add|publish|registry|release)\.rs$|^crates/dg-fmt/|^tests/(fmt|doc)/",
+     COMMANDS),
+    (r"^crates/dg/tests/(c_deps_cases|clif_\w+|llvm_diff)\.rs$", CHECKED | everywhere("compilers")),
+    (r"^crates/dg/tests/(python_call|rust_deps)\.rs$", CHECKED | everywhere("dg") | {"python"}),
+    (r"^crates/dg/tests/\w+\.rs$|^npm/", CHECKED | everywhere("dg")),
+    (r"^crates/dg-(llvm|clif|link)/", BACKEND),
+    (r"^crates/dg-cbind/", BACKEND | {"sanitize"}),
+    (r"^crates/dg-jsgen/", CHECKED | DESKTOP | everywhere("run-all") | {"test-linux (dg)", "test-windows (dg)"}),
+    (r"^crates/dg-verify/|^crates/dg/src/verify\.rs$|^tests/verify/",
+     CHECKED | everywhere("crates") | {"run-all-linux", "test-windows (run-all)", "proofs"}),
+    (r"^tests/(run|panic|stdin)/", PROGRAMS),
+    (r"^tests/fail/", CHECKED | {"test-linux (crates)", "run-all-linux", "test-windows (run-all)"}),
+    (r"^tests/(term|test_cmd)/|^scripts/(check|test)_terminal\.", CHECKED | everywhere("run-all")),
+    (r"^tests/proofs/|^scripts/(check_proofs\.sh|fuzz_verify\.py)$", CHECKED | {"proofs"}),
+    (r"^tests/browser/|^scripts/check_browsers\.sh$", CHECKED | WEB),
+    (r"^tests/fuzz/|^scripts/(check_asan|check_tsan|fuzz_local)\.sh$", CHECKED | {"sanitize"}),
+    (r"^scripts/check_asan_tls\.sh$", CHECKED | {"sanitize-tls"}),
+    (r"^bench/", CHECKED | {"test-windows (dg)"}),
+    (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build)\.sh$", CHECKED),
+]]
 CACHE_KEY = re.compile(r"(^|/)Cargo\.(lock|toml)$|^crates/dg/src/toolchain\.rs$|^\.github/actions/setup/")
 
 
@@ -69,19 +111,28 @@ def passed(head: str, fetch=api) -> set[str]:
     return names
 
 
+def jobs_for(files: list[str]) -> set[str]:
+    jobs: set[str] = set()
+    for f in files:
+        jobs |= next((some for pattern, some in RULES if pattern.search(f)), ALL)
+    return jobs
+
+
 def left_on_main(files: list[str], already: set[str]) -> set[str]:
-    keep = set(ALL - already)
+    keep = jobs_for(files) - already
     if any(CACHE_KEY.search(f) for f in files):
         keep |= FILLS_CACHE
     return keep
 
 
 def decide(event: str, before: str) -> set[str]:
-    if event != "push":
+    if event not in ("push", "pull_request"):
         return set(ALL)
     try:
+        if event == "pull_request":
+            return jobs_for(changed("HEAD^1", "HEAD"))
         head = tested_head(before)
-        return left_on_main(changed(before, "HEAD"), passed(head)) if head else set(ALL)
+        return left_on_main(changed(before, "HEAD"), passed(head) if head else set())
     except Exception as e:
         print(f"::warning::running every job, because the tested ones could not be found: {e}")
         return set(ALL)
