@@ -2,7 +2,9 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Phiên bản theo `[workspace.package]` trong `Cargo.toml`.
 
-## [Chưa phát hành]
+## [0.1.4] — 2026-12-28
+
+Bản vá các lỗi tìm được khi rà soát bảo mật và tính đúng của trình biên dịch, trong đó có hai lỗi bảo mật trên Windows (`app.files` trả file ẩn, `fs.remove_all` xoá nhầm thư mục). WebRTC có âm thanh và hình ảnh. Nên nâng cấp từ `0.1.3`.
 
 **Cần để ý khi nâng cấp:** `webrtc.Options` có thêm field `tracks`; mã tự dựng `Options(..)` thay vì gọi `webrtc.options()` phải thêm `tracks=[]`.
 

@@ -114,7 +114,10 @@ async fn browse(desk: Desk, url: str, command: list[str]):
     await task.sleep_ms(500)
     var args = command.slice(1, command.len())
     args.push(url)
-    match process.start(command[0], args, process.launch()):
+    var how = process.launch()
+    how.stdout = process.Wiring.Nothing
+    how.stderr = process.Wiring.Nothing
+    match process.start(command[0], args, how):
         Err(e) => print("không mở được trình duyệt", e)
         Ok(child) => desk.browser.update(fn(all: inout list[process.Child]): all.push(child))
 
