@@ -30,7 +30,7 @@ fn item_end(s: &str) -> (usize, Option<usize>) {
             b'(' => paren += 1,
             b')' => paren -= 1,
             b'{' => {
-                if brace == 0 && paren == 0 && open.is_none() {
+                if brace == 0 && paren == 0 && open.is_none() && !s[..i].trim_end().ends_with('=') {
                     open = Some(i);
                 }
                 brace += 1;
@@ -95,13 +95,14 @@ mod tests {
 
     #[test]
     fn splits_items() {
-        let src = "static inline int a(void) { return 1; }\nstatic int b(int x,\n  int y) {\n  if (x) { return \"}\"[0]; }\n  return y;\n}\nstatic _Thread_local int t[3]; /* c */\nstatic long n = -1; /* d */\nstatic void c(void) { }\n#define X 1\n";
+        let src = "static inline int a(void) { return 1; }\nstatic int b(int x,\n  int y) {\n  if (x) { return \"}\"[0]; }\n  return y;\n}\nstatic _Thread_local int t[3]; /* c */\nstatic long n = -1; /* d */\nstatic void c(void) { }\n#define X 1\nstatic _Thread_local pair p = { .a = -1, .b = 2 };\nstatic const int k[][2] = {\n  { 1, 2 },\n};\n";
         let (d, l) = split(src);
         assert_eq!(
             d,
-            "static inline int a(void) { return 1; }\nint b(int x,\n  int y);\nextern _Thread_local int t[3];\nextern long n;\nvoid c(void);\n#define X 1\n"
+            "static inline int a(void) { return 1; }\nint b(int x,\n  int y);\nextern _Thread_local int t[3];\nextern long n;\nvoid c(void);\n#define X 1\nextern _Thread_local pair p;\nextern const int k[][2];\n"
         );
         assert!(l.contains("\nint b(int x,") && l.contains("\n_Thread_local int t[3];"));
+        assert!(l.contains("\n_Thread_local pair p = { .a = -1, .b = 2 };\n"));
         assert!(!l.contains("static void") && l.contains("static inline int a"));
     }
 }

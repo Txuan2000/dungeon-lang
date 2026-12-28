@@ -228,3 +228,68 @@ fn url_dep_with_an_unknown_hash_is_not_built_from_anything_else() {
     let o = dg(&dir, &["build"]);
     assert!(!o.status.success());
 }
+
+const RUN_ON_A_C_THREAD: &str = r#"#include "lib.h"
+#ifdef _WIN32
+#include <windows.h>
+static DWORD WINAPI body(LPVOID f) { ((int32_t (*)(int32_t))f)(7); return 0; }
+void on_c_thread(int32_t (*f)(int32_t)) {
+    HANDLE t = CreateThread(NULL, 0, body, (LPVOID)f, 0, NULL);
+    WaitForSingleObject(t, INFINITE);
+}
+#else
+#include <pthread.h>
+static void* body(void* f) { ((int32_t (*)(int32_t))f)(7); return 0; }
+void on_c_thread(int32_t (*f)(int32_t)) {
+    pthread_t t;
+    if (pthread_create(&t, 0, body, (void*)f) == 0) pthread_join(t, 0);
+}
+#endif
+"#;
+
+fn callback_on_a_c_thread(name: &str, body: &str) -> Output {
+    let main = format!(
+        "import c \"lib.h\"\nimport std.net\nimport std.os\n\nfn body(n: i32) -> i32:\n    {body}\n    return n\n\n@safe\nfn start():\n    unsafe:\n        on_c_thread(body)\n\nfn main():\n    start()\n    print(\"done\")\n"
+    );
+    let dir = project(
+        name,
+        &[
+            ("dg.toml", &manifest("")),
+            ("src/main.dg", &main),
+            (
+                "csrc/lib.h",
+                "#pragma once\n#include <stdint.h>\nvoid on_c_thread(int32_t (*f)(int32_t));\n",
+            ),
+            ("csrc/lib.c", RUN_ON_A_C_THREAD),
+        ],
+    );
+    dg(&dir, &["run"])
+}
+
+#[test]
+fn a_callback_on_a_thread_of_c_stays_off_the_event_loop() {
+    for (k, call) in [
+        "let l = net.listen(\"127.0.0.1:0\")",
+        "let u = net.udp_bind(\"127.0.0.1:0\")",
+        "let c = net.tls_config(\"\", \"\")",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let o = callback_on_a_c_thread(&format!("c-thread-{k}"), call);
+        let err = text(&o.stderr);
+        assert_eq!(
+            o.status.code(),
+            Some(101),
+            "{call}: {}{err}",
+            text(&o.stdout)
+        );
+        assert!(
+            err.contains("executor chỉ chạy trên thread của `main`"),
+            "{call}: {err}"
+        );
+    }
+    let o = callback_on_a_c_thread("c-thread-plain", "print(n, net.local_ips().len() >= 0)");
+    assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+    assert_eq!(text(&o.stdout), "7 true\ndone\n");
+}

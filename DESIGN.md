@@ -1247,7 +1247,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   trước), rồi hủy chính các nơi đang đợi nhóm và mọi task còn treo, bỏ hàng đợi sẵn sàng, xả timer còn lại, rồi `exit(101)`.
   Chỉ task đang chạy dở trên stack C giữ nguyên khung (không thể poll lại giữa chừng). Panic lần hai trong lúc dọn thì thoát ngay. Build `DG_ALLOC_CHECK` in thêm `dg: live allocations after cancel: N` (test dùng để chứng minh
   khung bị hủy không rò).
-- `main` xong: `dg_tasks_end` hủy cùng cách mọi task còn treo (danh sách `dg_suspended`), rồi xả waiter của socket và timer. Từ lúc bắt đầu hủy (`dg_closing`),
+- `main` xong: `dg_tasks_end` hủy cùng cách mọi task còn treo (danh sách `dg_x.suspended`), rồi xả waiter của socket và timer. Từ lúc bắt đầu hủy (`dg_x.closing`),
   `dg_task_wake` không làm gì nữa: hàng đợi sẵn sàng không bao giờ giữ con trỏ tới task vừa giải phóng. Test `tests/run/b88_tasks_left_at_exit` (ASan trong CI).
 - Kênh đóng sau khi `main` đã xong (thường vì chính `main` giữ `Sender`): task đợi nó không panic mà nằm yên, rồi `dg_tasks_end` hủy như mọi task còn treo. Task đã sẵn sàng
   thì vẫn chạy tới điểm treo kế tiếp. Kênh đóng khi `main` chưa xong vẫn panic. **Ngoài `unsafe:` có gây UB được không? Không**: không có đường hủy mới, khung của task được
@@ -1427,7 +1427,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   chia sẻ của đầu nhận, nên `await rx.recv()` lặp lại được). Kênh đóng hết Sender mà không có giá trị: panic `kênh đã đóng`;
   hai task cùng đợi một kênh: panic. Mẫu dùng: task async tạo `thread.channel`, `await rx.recv()` (treo), rồi chạy
   `thread.scope(fn(s): s.spawn(fn(): tx.send(tính_toán())))`; thread gửi kết quả, task được đánh thức khi executor chạy lại.
-- **Quy tắc**: mọi trạng thái executor (hàng đợi sẵn sàng, timer, nhóm, `dg_cur_task`, waiter socket) thuộc thread chạy `main`.
+- **Quy tắc**: mọi trạng thái executor (hàng đợi sẵn sàng, timer, nhóm, `dg_x.cur`, waiter socket) thuộc thread chạy `main`.
   Thread của `std.thread` chỉ đụng được một đường: `dg_chan_send`/`dg_drop_tx` lên kênh có task đang đợi. Từ thread, việc
   đánh thức đi qua danh sách đánh thức từ xa (mutex, `dg_wake`), executor chuyển vào hàng đợi ở đầu `dg_run_ready`; gửi từ
   chính thread executor giữ đường nhanh (không khóa). `dg_task_wait` đăng ký waiter dưới khóa của kênh; `dg_task_cancel`
@@ -1443,9 +1443,16 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `async fn`.
 - **Bị chặn (chạy)**: `async fn` hay timer bị khởi động từ thread bằng đường vòng (hàm thường `return f(..)` được gọi trong
   thread) là panic `không gọi được async fn / task.sleep_ms từ trong thread` (`dg_exec_only`); panic trong thread không chạm
-  `dg_cur_task`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định).
+  `dg_x.cur`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định).
 - **Socket thuộc thread của `main`**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread khác là panic (`dg_exec_only`). Trước
   0.1.1, hai thread cùng `close()` tranh chấp bảng nội bộ không khóa từ mã an toàn (vi phạm S1).
+- **Chốt nhận đúng thread của executor** (`dg_x.on`, bật khi runtime khởi tạo), không phải "không phải thread do Dungeon tạo". Tới 0.1.4, callback C chạy trên
+  thread của thư viện C lọt qua chốt: `net.listen` trong đó ghi bảng socket không khóa từ mã an toàn (vi phạm S1). Nay là panic
+  (`a_callback_on_a_thread_of_c_stays_off_the_event_loop`); `net.local_ips()` không đụng bảng nên vẫn gọi được.
+- **Trạng thái executor thuộc riêng thread** (29/12/2026, bước 1 của `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`): `dg_exec dg_x` (task đang chạy, hàng đợi, timer) và các
+  bảng `DG_EXEC_OWN` (socket, TLS, DTLS, tiến trình con, khóa chờ) là thread-local; mỗi task nhớ executor của nó (`home`). Vẫn chỉ `main` có executor. Với
+  `--python` các bảng dùng chung cho mọi thread Python vì GIL đã tuần tự hóa. Biến toàn cục ghi được còn lại phải khai lý do trong
+  `scripts/check_runtime_globals.py`. **Ngoài `unsafe:` có gây UB được không? Không**: không thread nào khác đọc được trạng thái này, và chốt vẫn còn.
 
 ### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)
 

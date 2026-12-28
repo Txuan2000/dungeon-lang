@@ -1,6 +1,6 @@
 # Đề xuất: `async` trên nhiều nhân (F26)
 
-Trạng thái: **chờ duyệt, chưa có dòng code nào** (28/12/2026).
+Trạng thái: **bước 1 đã duyệt và làm xong** (29/12/2026); các bước sau chờ duyệt. Chưa có gì chạy song song: chốt panic còn nguyên.
 
 ## Vì sao cần
 
@@ -69,8 +69,21 @@ Không thêm `unsafe:` nào cho người dùng, và không thêm `unsafe` Rust.
 3. Socket có chủ, chuyển kết nối vừa nhận sang thread khác.
 4. `http.serve_threads`, ví dụ, tài liệu, số đo.
 
+## Kết quả bước 1
+
+So với `main`, Windows x64, đếm chu kỳ CPU của tiến trình ghim một nhân, 90 lượt xen kẽ, phân vị 10%. Hai bản giống hệt nhau lệch tới ±1%.
+
+| Bài | Chênh lệch |
+| --- | --- |
+| `std.http`, `/plain` và `/items` | không đo được chênh lệch (dưới 1%) |
+| `await` một task trả ngay | 0% |
+| Gửi rồi `await rx.recv()` | +1,8% |
+| Chỉ gọi `task.sleep_ms(0)` liên tục | +2 đến +3% (khoảng 23 chu kỳ mỗi lần), vượt mức 2% ở riêng bài này |
+
+Bước này tìm ra một lỗi S1 có sẵn: callback C chạy trên thread của thư viện C lọt qua chốt. Đã sửa, xem `DESIGN.md`.
+
 ## Chưa biết
 
-- Giá của việc đọc biến riêng theo thread trên Windows và macOS: chưa đo. Bước 1 trả lời câu này trước khi làm tiếp.
+- Giá của việc đọc biến riêng theo thread trên macOS và Linux: chưa đo.
 - Tốc độ khi mỗi request mở một kết nối mới: một thread nhận kết nối có thể thành nút thắt. Chưa đo.
 - Chưa đo trên Linux và macOS.

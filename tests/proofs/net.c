@@ -30,6 +30,7 @@ ssize_t send(int fd, const void* data, size_t n, int flags) {
 }
 
 void proof_net_address_u7(void) {
+    dg_x.on = true;
     dg_str addr = any_str_of(5), msg = { NULL, 0, NULL };
     int64_t colon = -1;
     bool has_nul = false;
@@ -56,6 +57,7 @@ void proof_net_address_u7(void) {
 }
 
 void proof_net_send_range_u3(void) {
+    dg_x.on = true;
     int64_t len = any_i64(), off = any_i64(), sent = -1;
     ASSUME(len >= 0 && len <= 3 << 20);
     char* data = (char*)dg_alloc((size_t)len);
@@ -70,6 +72,7 @@ void proof_net_send_range_u3(void) {
 }
 
 void proof_net_deadline(void) {
+    dg_x.on = true;
     int64_t now = any_i64(), ms = any_i64();
     ASSUME(now >= 0);
     int64_t at = dg_deadline(now, ms);
@@ -78,6 +81,7 @@ void proof_net_deadline(void) {
 }
 
 void proof_net_split_text_u7(void) {
+    dg_x.on = true;
     char bytes[6];
     int64_t n = any_i64();
     ASSUME(n >= 0 && n <= 6);
@@ -87,6 +91,7 @@ void proof_net_split_text_u7(void) {
 }
 
 void proof_net_kept_bytes_u5(void) {
+    dg_x.on = true;
     for (int n = 1; n <= 3; n++) {
         char bytes[4], kept[4];
         dg_part_put(7, bytes, n);
@@ -99,6 +104,7 @@ void proof_net_kept_bytes_u5(void) {
 }
 
 void proof_net_stale_handle_u4(void) {
+    dg_x.on = true;
     dg_capslots = 2;
     dg_slots = (dg_slot*)calloc(2, sizeof(dg_slot));
     dg_slots[1].gen = any_u32();
@@ -133,10 +139,10 @@ static void wait_and_wake(int64_t first, int64_t second, bool writing) {
     dg_chan** list = writing ? &dg_slots[0].w : &dg_slots[0].r;
     dg_chan* a = wait_on(list, first);
     dg_chan* b = wait_on(list, second);
-    PROVE(dg_nwaiters == 2 && dg_ntimers == (first != INT64_MAX) + (second != INT64_MAX), "both wait");
-    bool late = dg_ntimers > 0, a_late = late && dg_timers[0].c == a;
+    PROVE(dg_nwaiters == 2 && dg_x.ntimers == (first != INT64_MAX) + (second != INT64_MAX), "both wait");
+    bool late = dg_x.ntimers > 0, a_late = late && dg_x.timers[0].c == a;
     if (late) {
-        dg_timer t = dg_timer_take(0);
+        dg_timer t = dg_timer_take(&dg_x, 0);
         dg_net_expire(&t);
         int64_t z = 1;
         dg_chan_send(t.c, &z);
@@ -144,19 +150,20 @@ static void wait_and_wake(int64_t first, int64_t second, bool writing) {
         PROVE(dg_nwaiters == 1, "a waiter past its deadline leaves the list");
     }
     dg_slot_wake(list);
-    PROVE(dg_nwaiters == 0 && dg_ntimers == 0 && !*list, "nobody waits and no timer is left");
+    PROVE(dg_nwaiters == 0 && dg_x.ntimers == 0 && !*list, "nobody waits and no timer is left");
     check_wait(&a, a_late);
     check_wait(&b, late && !a_late);
     PROVE(dg_live_allocs == 0, "nothing is left");
 }
 
 void proof_net_waiters_u65(void) {
+    dg_x.on = true;
     dg_capslots = 1;
     dg_slots = (dg_slot*)calloc(1, sizeof(dg_slot));
     wait_and_wake(INT64_MAX, INT64_MAX, false);
     wait_and_wake(5, INT64_MAX, true);
     wait_and_wake(9, 5, false);
     wait_and_wake(5, 5, true);
-    free(dg_timers);
+    free(dg_x.timers);
     free(dg_slots);
 }

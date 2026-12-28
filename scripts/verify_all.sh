@@ -64,6 +64,7 @@ add() { names+=("$1"); where+=("$2"); isfast+=("$3"); cmds+=("$4"); }
 add fmt          host  1 'cargo fmt --all --check'
 add clippy       host  1 'cargo clippy --workspace --all-targets -- -D warnings'
 add host-access  host  1 'bash scripts/check_host_access.sh'
+add runtime-vars host  1 'python3 scripts/check_runtime_globals.py'
 add ci-setup     host  1 'bash scripts/check_ci_setup.sh && python3 scripts/test_ci_scope.py'
 add build        host  1 'cargo build -p dg'
 add cargo-test   host  0 'cargo test --workspace --no-fail-fast -- --nocapture'

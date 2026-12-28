@@ -61,6 +61,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: bash scripts/check_host_access.sh
+      - run: python3 scripts/check_runtime_globals.py
       - run: python3 scripts/test_ci_scope.py
 
   # R-09: known-vulnerability scan of Cargo.lock (ignores live in .cargo/audit.toml, each with a reason).
