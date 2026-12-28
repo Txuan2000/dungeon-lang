@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 INTS = {"i8": (-128, 127), "i16": (-32768, 32767), "i32": (-(2**31), 2**31 - 1), "int": (-(2**63), 2**63 - 1),
         "u8": (0, 255), "u16": (0, 65535), "u32": (0, 2**32 - 1), "u64": (0, 2**64 - 1)}
@@ -472,8 +473,6 @@ def sanitized(options, path, out, work):
     done = run([options.zig, "cc", *windows, "-std=c11", "-fno-strict-aliasing", "-g", "-O0", "-fsanitize=undefined",
                 "-fno-sanitize-trap=undefined", out + ".c", "-o", out, *(["-lws2_32"] if windows else ["-lm", "-pthread"])], 300, work)
     os.remove(out + ".c")
-    if os.path.exists(out[:-4] + ".pdb"):
-        os.remove(out[:-4] + ".pdb")
     return done
 
 
@@ -523,6 +522,9 @@ def one_program(options, seed, work):
             problems.append(f"case {case}: {base_name} exit {base[0]}")
     for backend, command in programs.items():
         os.remove(command[-1])
+        symbols = os.path.splitext(command[-1])[0] + ".pdb"
+        if os.path.exists(symbols):
+            os.remove(symbols)
     return ("differs" if problems else f"ok {panics}"), problems, path
 
 
@@ -531,10 +533,12 @@ def describe(result):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser()
     p.add_argument("dg")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--count", type=int, default=10)
+    p.add_argument("--seconds", type=int, help="keep going for this long instead of --count programs")
     p.add_argument("--cases", type=int, default=12)
     p.add_argument("--backends", default="copies,clif,llvm,split,c,san,js")
     p.add_argument("--keep")
@@ -548,7 +552,10 @@ def main():
     os.makedirs(work, exist_ok=True)
     totals = {"ok": 0, "rejected": 0, "differs": 0, "compiler-crash": 0}
     panics = 0
-    for seed in range(options.seed, options.seed + options.count):
+    started = time.monotonic()
+    seed = options.seed - 1
+    while time.monotonic() - started < options.seconds if options.seconds else seed + 1 < options.seed + options.count:
+        seed += 1
         verdict, problems, path = one_program(options, seed, work)
         if verdict.startswith("ok"):
             panics += int(verdict.split()[1])
@@ -562,7 +569,7 @@ def main():
                 print("   ", problem.replace("\n", "\n        "))
             sys.stdout.flush()
     print(f"{totals}, {totals['ok'] * options.cases} runs agree on {','.join(options.backends)}, {panics} of them panicked")
-    return 1 if totals["differs"] or totals["compiler-crash"] else 0
+    return 1 if totals["differs"] or totals["compiler-crash"] or not totals["ok"] else 0
 
 
 if __name__ == "__main__":

@@ -262,6 +262,23 @@ jobs:
           set -e
           diff -u repro-hashes/repro-hashes-Linux.txt repro-hashes/repro-hashes-Windows.txt
 
+  backends:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'backends')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - run: cargo build -p dg
+      - name: New random programs do the same on every backend
+        run: python3 scripts/fuzz_backends.py target/debug/dg --seconds 180 --seed "${GITHUB_RUN_ID}000" --keep different-programs
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: failure()
+        with:
+          name: different-programs
+          path: different-programs
+
   # S19: fuzz the lexer and parser (libFuzzer needs nightly; Linux only).
   fuzz:
     needs: scope

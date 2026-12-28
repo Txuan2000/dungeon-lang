@@ -81,3 +81,18 @@ if grep -n 'getContext("2d")' "${BROWSER_PAGE:-tests/browser/src/page.html}"; th
     exit 1
 fi
 echo "the browser page draws where Safari can capture it"
+
+if ! PYTHONIOENCODING=cp1252 python3 - <<'PY'
+import sys
+
+sys.path.insert(0, "scripts")
+import fuzz_backends
+
+fuzz_backends.one_program = lambda options, seed, work: ("rejected", ["lỗi: tên đã bị move 日本"], "x.dg")
+sys.argv = ["fuzz_backends.py", "dg", "--count", "1"]
+fuzz_backends.main()
+PY
+then
+    echo "FAIL fuzz_backends.py must print any text on GitHub's Windows machines"
+    exit 1
+fi

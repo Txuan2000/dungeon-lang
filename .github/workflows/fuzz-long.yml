@@ -4,12 +4,17 @@ on:
   schedule:
     - cron: "17 1 * * 0"
   workflow_dispatch:
+    inputs:
+      only:
+        type: choice
+        options: ["", parser, stdlib, backends, game-server]
 
 permissions:
   contents: read
 
 jobs:
   parser:
+    if: ${{ !inputs.only || inputs.only == 'parser' }}
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +42,7 @@ jobs:
           path: fuzz/artifacts
 
   stdlib:
+    if: ${{ !inputs.only || inputs.only == 'stdlib' }}
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +56,29 @@ jobs:
       - name: Three hours of random seeds with UBSan and the allocation check
         run: FUZZ_SECONDS=10800 FUZZ_BATCHES=1000000 FUZZ_ITERS=500 bash scripts/fuzz_local.sh target/debug/dg "${{ matrix.driver }}"
 
+  backends:
+    if: ${{ !inputs.only || inputs.only == 'backends' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - run: cargo build -p dg
+      - name: An hour of random programs that must do the same on every backend
+        shell: bash
+        run: python3 scripts/fuzz_backends.py target/debug/dg --seconds 3600 --seed "${GITHUB_RUN_ID}000" --keep different-programs
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: failure()
+        with:
+          name: different-programs-${{ matrix.os }}
+          path: different-programs
+
   game-server:
+    if: ${{ !inputs.only || inputs.only == 'game-server' }}
     strategy:
       fail-fast: false
       matrix:
