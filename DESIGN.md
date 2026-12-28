@@ -822,7 +822,8 @@ mọi thứ chưa hỗ trợ trả `Err` rõ ràng để `toolchain.rs` quay v�
   `c_abi` bao ngoài trả về thì ném lại panic với thông báo gốc (exit 101).
 - **str:** chuỗi heap có header `[rc][cap][bytes]`; `s += x` nối tại chỗ khi sở hữu duy nhất.
 - **Linker:** `dg-link` sinh static-PIE (rcrt1.o + `R_X86_64_RELATIVE`, RELRO, BIND_NOW) cho debug linux-x64.
-- **Cache:** `~/.dg` nếu ghi được, không thì `./.dg-cache` (quyết định một lần mỗi tiến trình).
+- **Cache:** `~/.dg` nếu ghi được; không thì `dg-<uid>` trong thư mục tạm, phải thuộc chính người dùng và chỉ người đó vào được (Windows: `%TEMP%\dg-cache`); không
+  có cả hai thì báo lỗi. Không bao giờ dùng thư mục nằm cạnh mã nguồn: cache được tin tưởng, nên một repo lạ có thể kèm sẵn chương trình cho `dg` chạy.
 
 ## Script build + `[host-deps]` (S11, 04/12/2026)
 

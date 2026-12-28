@@ -336,29 +336,63 @@ fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
 const MARKER: &str = ".dg-sha256";
 const ZIG_CHECKED: &str = ".dg-exe-ok";
 
-/// `~/.dg`; when the home dir is unknown or not writable (empty containers, read-only HOME)
-/// `./.dg-cache` under the current directory. HOME is the only input, decided once per process.
 pub(crate) fn dg_home() -> Result<PathBuf, String> {
     static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     HOME.get_or_init(|| {
         #[allow(deprecated)] // fixed on Windows since Rust 1.85; avoids a crate for one call
-        let home = std::env::home_dir().map(|h| h.join(".dg"));
-        let writable = |d: &Path| {
-            fs::create_dir_all(d).is_ok() && {
-                let probe = d.join(format!(".w-{}", std::process::id()));
-                let ok = fs::write(&probe, b"").is_ok();
-                let _ = fs::remove_file(&probe);
-                ok
-            }
-        };
-        match home {
-            Some(h) if writable(&h) => Ok(h),
-            _ => std::env::current_dir()
-                .map(|c| c.join(".dg-cache"))
-                .map_err(|e| format!("không xác định được thư mục cache: {e}")),
-        }
+        let home = std::env::home_dir();
+        home_or_temp(home, &std::env::temp_dir())
     })
     .clone()
+}
+
+fn home_or_temp(home: Option<PathBuf>, temp: &Path) -> Result<PathBuf, String> {
+    if let Some(dir) = home.map(|h| h.join(".dg")).filter(|d| writable(d)) {
+        return Ok(dir);
+    }
+    private_dir(temp).map_err(|e| {
+        format!(
+            "không có chỗ lưu cache: thư mục người dùng không ghi được, và {}: {e}\n  đặt biến {} tới một thư mục ghi được",
+            temp.display(),
+            if cfg!(windows) { "USERPROFILE" } else { "HOME" }
+        )
+    })
+}
+
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".w-{}", std::process::id()));
+    let ok = fs::create_dir_all(dir).is_ok() && fs::write(&probe, b"").is_ok();
+    let _ = fs::remove_file(&probe);
+    ok
+}
+
+#[cfg(unix)]
+fn private_dir(temp: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    fs::create_dir_all(temp)?;
+    let probe = temp.join(format!(".dg-{}-{}", std::process::id(), uniq()));
+    let me = fs::File::create_new(&probe)?.metadata()?.uid();
+    fs::remove_file(&probe)?;
+    let dir = temp.join(format!("dg-{me}"));
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let found = fs::symlink_metadata(&dir)?;
+    if !found.is_dir() || found.uid() != me || found.mode() & 0o077 != 0 {
+        return Err(std::io::Error::other(format!(
+            "{} không phải thư mục riêng của người dùng này",
+            dir.display()
+        )));
+    }
+    Ok(dir)
+}
+
+#[cfg(not(unix))]
+fn private_dir(temp: &Path) -> std::io::Result<PathBuf> {
+    let dir = temp.join("dg-cache");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 fn host_key() -> String {
@@ -2865,14 +2899,7 @@ pub fn self_update(check_only: bool) -> Result<(), String> {
     let exe =
         std::env::current_exe().map_err(|e| format!("không xác định được dg đang chạy: {e}"))?;
     let key = crate::release::PUBLIC_KEY_HEX;
-    self_update_from(
-        REGISTRY,
-        true,
-        key,
-        &exe,
-        env!("CARGO_PKG_VERSION"),
-        check_only,
-    )
+    self_update_from(REGISTRY, true, key, &exe, DG_VERSION, check_only)
 }
 
 /// S14: version check -> download -> sha512 integrity -> Ed25519 signature -> replace `exe`.
@@ -2912,6 +2939,7 @@ fn self_update_from(
     eprintln!("đang tải {tarball}...");
     let tgz = get_bytes(&agent, &tarball, MAX_PKG)?;
     let bin = crate::release::open_package(&tgz, &integrity, pub_hex)?;
+    crate::release::check_version(&bin, &latest)?;
     eprintln!("đã kiểm tra checksum và chữ ký số, đang thay binary...");
     replace_exe(exe, &bin).map_err(|e| format!("không thay được {}: {e}", exe.display()))?;
     println!("đã cập nhật dg lên {latest}");
@@ -2945,6 +2973,45 @@ fn replace_exe(exe: &Path, bin: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cache_is_never_a_folder_that_came_with_the_source() {
+        let root = std::env::temp_dir().join(format!("dg-homes-{}", std::process::id()));
+        let temp = root.join("temp");
+        fs::create_dir_all(&root).unwrap();
+        let blocked = root.join("file");
+        fs::write(&blocked, "").unwrap();
+        assert_eq!(
+            home_or_temp(Some(root.clone()), &temp).unwrap(),
+            root.join(".dg")
+        );
+        for home in [None, Some(blocked.clone())] {
+            let dir = home_or_temp(home, &temp).unwrap();
+            assert_eq!(dir.parent(), Some(temp.as_path()));
+            assert!(dir.is_dir());
+        }
+        let err = home_or_temp(None, &blocked).unwrap_err();
+        assert!(err.contains("HOME") || err.contains("USERPROFILE"), "{err}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temp_cache_someone_else_could_have_filled_is_refused() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("dg-shared-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let dir = private_dir(&root).unwrap();
+        assert_eq!(private_dir(&root).unwrap(), dir);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(private_dir(&root).is_err());
+        fs::remove_dir(&dir).unwrap();
+        let other = root.join("other");
+        fs::create_dir(&other).unwrap();
+        symlink(&other, &dir).unwrap();
+        assert!(private_dir(&root).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn solvers_running_at_once_fit_in_the_free_memory() {
@@ -3510,6 +3577,10 @@ mod selfupdate_tests {
         base
     }
 
+    fn binary(version: &str) -> Vec<u8> {
+        format!("\u{7f}ELF {} rest", crate::release::version_mark(version)).into_bytes()
+    }
+
     fn pkg(bin: &[u8], seed: &[u8]) -> Vec<u8> {
         tgz(&[
             (bin_name(), bin),
@@ -3540,9 +3611,24 @@ mod selfupdate_tests {
 
     #[test]
     fn newer_signed_replaces() {
-        let (r, now) = run("ok", "0.2.0", pkg(b"NEW", TEST_SEED), None, false);
+        let new = binary("0.2.0");
+        let (r, now) = run("ok", "0.2.0", pkg(&new, TEST_SEED), None, false);
         r.unwrap();
-        assert_eq!(now, b"NEW");
+        assert_eq!(now, new);
+    }
+
+    #[test]
+    fn an_older_signed_binary_offered_as_new_is_refused() {
+        for old in [
+            binary("0.0.9"),
+            binary("0.2.0-rc.1"),
+            binary("10.2.0"),
+            b"BEFORE MARKS".to_vec(),
+        ] {
+            let (r, now) = run("old", "0.2.0", pkg(&old, TEST_SEED), None, false);
+            assert!(r.unwrap_err().contains("không phải bản 0.2.0"));
+            assert_eq!(now, b"OLD");
+        }
     }
 
     #[test]
