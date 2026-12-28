@@ -596,6 +596,8 @@ fn may_panic(s: &S) -> bool {
     let (target, rv) = match s {
         S::Assign(p, rv) => (place_indexed(p), rv),
         S::Eval(rv) => (false, rv),
+        S::Drop(p) | S::Switch { scrut: p, .. } => return place_indexed(p),
+        S::If { cond: o, .. } | S::Return(Some(o)) => return op_indexed(o),
         _ => return false,
     };
     target

@@ -1,0 +1,8 @@
+# expect-panic: .dg:6:5
+fn main():
+    let found = [Some("a")]
+    let n = found.len()
+
+    match found[n]:
+        Some(s) => print(s)
+        None => print("none")

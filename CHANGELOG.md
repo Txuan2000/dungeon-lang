@@ -8,6 +8,7 @@
 - `dg <lệnh> --help` in cách dùng của riêng lệnh đó; trước đây `dg new --help` tạo một project tên `--help`. Tên project không còn được bắt đầu bằng `-`.
 - `dg --help` liệt kê cách thêm gói Dungeon: `dg add @chủ/tên`, `--path` và `--git`.
 - Dùng `std.thread` với `--target js` nay báo lỗi nêu đúng `js` thay vì `wasm32`.
+- Vượt biên trong `v[i] = giá_trị` (kiểu như `str`, `list`) và `match v[i]:` nay báo đúng dòng; trước đây thông báo thiếu vị trí hoặc chỉ sang dòng khác.
 
 ## [0.1.4] — 2026-12-28
 

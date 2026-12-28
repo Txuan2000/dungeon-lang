@@ -515,6 +515,8 @@ def one_program(options, seed, work):
         base_name = next(iter(seen))
         base = seen[base_name]
         panics += base[0] == 101
+        if base[0] == 101 and base_name != "js" and "\n  tại " not in base[2]:
+            problems.append(f"case {case}: {base_name} panics without a location: {describe(base)}")
         for backend, got in seen.items():
             same = got[0] == base[0] and got[1] == base[1] and (got[2] == base[2] if backend != "js" else got[2] == base[2].split("\n")[0])
             if not same:
