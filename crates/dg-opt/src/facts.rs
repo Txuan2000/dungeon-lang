@@ -307,32 +307,11 @@ impl<'a> Shape<'a> {
     }
 
     fn type_of(&self, p: &Place) -> Option<&Ty> {
-        Some(match p {
-            Place::Local(x) => &self.local_types[*x],
-            Place::Deref(q) => match self.type_of(q)? {
-                Ty::Ref(t) => t,
-                _ => return None,
-            },
-            Place::Field(q, i) => match self.definition(q)? {
-                TypeDefKind::Struct { fields, .. } => &fields.get(*i)?.1,
-                _ => return None,
-            },
-            Place::VariantField(q, variant, i) => match self.definition(q)? {
-                TypeDefKind::Enum { variants } => variants.get(*variant)?.1.get(*i)?,
-                _ => return None,
-            },
-            Place::Index(q, _) | Place::IndexU(q, _) => match self.type_of(q)? {
-                Ty::List(t) | Ty::Array(t, _) => t,
-                _ => return None,
-            },
-        })
+        crate::place_type(self.types, &self.local_types, p)
     }
 
     fn definition(&self, p: &Place) -> Option<&TypeDefKind> {
-        match self.type_of(p)? {
-            Ty::Adt(t) => Some(&self.types.get(*t)?.kind),
-            _ => None,
-        }
+        crate::definition(self.types, &self.local_types, p)
     }
 
     fn array_length(&self, p: &Place) -> Option<Val> {

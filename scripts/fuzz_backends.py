@@ -10,7 +10,8 @@ import tempfile
 INTS = {"i8": (-128, 127), "i16": (-32768, 32767), "i32": (-(2**31), 2**31 - 1), "int": (-(2**63), 2**63 - 1),
         "u8": (0, 255), "u16": (0, 65535), "u32": (0, 2**32 - 1), "u64": (0, 2**64 - 1)}
 BACKENDS = {"clif": ["build"], "llvm": ["build", "--release"], "split": ["build", "--release", "--incremental=300"],
-            "c": ["build", "--backend", "c"], "js": ["build", "--target", "js"]}
+            "c": ["build", "--backend", "c"], "js": ["build", "--target", "js"],
+            "copies": ["build", "-g"]}
 WORDS = ["", "a", "Xin chào", "é", "z9", "tab\\t", "日本", "🙂", "0", "-12", "Zz"]
 
 
@@ -535,7 +536,7 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--count", type=int, default=10)
     p.add_argument("--cases", type=int, default=12)
-    p.add_argument("--backends", default="clif,llvm,split,c,san,js")
+    p.add_argument("--backends", default="copies,clif,llvm,split,c,san,js")
     p.add_argument("--keep")
     p.add_argument("--show", type=int, default=4)
     options = p.parse_args()
