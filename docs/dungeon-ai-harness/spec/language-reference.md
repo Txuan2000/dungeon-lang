@@ -1,6 +1,6 @@
 # Dungeon — tham chiếu ngôn ngữ cho AI
 
-Phiên bản đặc tả: khớp compiler 0.1.3. Mục ghi **(đề xuất)** là chưa chốt.
+Phiên bản đặc tả: khớp compiler 0.1.4. Mục ghi **(đề xuất)** là chưa chốt.
 
 ## 1. Tệp và cấu trúc
 
