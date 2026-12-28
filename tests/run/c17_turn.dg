@@ -13,11 +13,13 @@ struct Server:
     released: int
     binds: int
     deny_peer: str
+    stale: bool
+    stuck: bool
     peers: dict[int, str]
     echoed: list[str]
 
 fn server(password: str, lifetime: int) -> Server:
-    return Server(key=turn.md5(bin.from_text("ann:phòng:" + password)), nonce="n1", lifetime=lifetime, allocated=false, refreshed=0, released=0, binds=0, deny_peer="", peers={}, echoed=[])
+    return Server(key=turn.md5(bin.from_text("ann:phòng:" + password)), nonce="n1", lifetime=lifetime, allocated=false, refreshed=0, released=0, binds=0, deny_peer="", stale=false, stuck=false, peers={}, echoed=[])
 
 fn find(m: ice.Stun, kind: int) -> list[u8]:
     for (t, v) in m.attrs:
@@ -36,7 +38,7 @@ impl Server:
         if code == 401 or code == 438:
             all.push((0x0014, bin.from_text("phòng")))
             all.push((0x0015, bin.from_text(self.nonce)))
-        return ice.build(m.kind + 0x0110, m.txid, all, [], false, false)
+        return ice.build(m.kind + 0x0110, m.txid, all, self.key, code == 437, false)
 
     fn reply(inout self, data: list[u8]) -> list[list[u8]]:
         if data[0].to_int() >= 64:
@@ -55,6 +57,13 @@ impl Server:
                 if find(m, 0x0015) != bin.from_text(self.nonce):
                     return [self.refuse(m, 438)]
                 var all: list[(int, list[u8])] = []
+                if m.kind == 0x0003 and (self.stale or self.stuck):
+                    self.binds += 1
+                    return [self.refuse(m, 437)]
+                if m.kind == 0x0004 and self.stale:
+                    self.stale = false
+                    self.released += 1
+                    return [self.refuse(m, 437)]
                 if m.kind == 0x0003:
                     self.allocated = true
                     all.push((0x0016, ice.xor_mapped([198, 51, 100, 9], 50000, m.txid)))
@@ -140,6 +149,20 @@ fn main():
     let a = run(wrong, s, 0, 60000, 0, rng)
     check("sai mật khẩu", wrong.lost() and not s.allocated)
     print(wrong.why)
+
+    var old = server("đúng", 600)
+    old.stale = true
+    var again = turn.client("ann", "đúng", false, 8)
+    again.start(0)
+    let g = run(again, old, 0, 4000, 0, rng)
+    check("chỗ cũ còn giữ địa chỉ này", again.ready() and old.released == 1)
+    old.stuck = true
+    old.binds = 0
+    var never = turn.client("ann", "đúng", false, 9)
+    never.start(0)
+    let h = run(never, old, 0, 60000, 0, rng)
+    check("máy chủ không nhả chỗ cũ", never.lost() and old.binds == 3)
+    print(never.why)
 
     var alone = turn.client("ann", "đúng", false, 6)
     alone.start(0)

@@ -27,6 +27,8 @@
 - Object hỏng trong cache (rỗng hoặc toàn số 0, thường do mất điện) được dịch lại thay vì làm mọi lần build sau đó hỏng. Bản `dg` mới không dùng lại object của bản cũ.
 - `dg.lock` có `sha256` không phải 64 ký tự hex bị từ chối, và tên gói phụ thuộc trong index của registry được kiểm như trong `dg.toml`.
 - Task còn đợi một kênh mà `main` giữ `Sender` không còn làm chương trình thoát mã 101 với "kênh đã đóng" khi `main` xong; nó bị huỷ như mọi task còn treo.
+- `std.webrtc`: sau khi mất gói, kênh dữ liệu nhận từ Chrome có thể tụt xuống khoảng 6 gói mỗi giây và trông như treo, vì gói lấp chỗ trống bị xác nhận chậm 200 ms. Nay được xác nhận ngay như RFC 9260 quy định.
+- `std.webrtc` qua TURN: khi máy chủ còn giữ chỗ cũ của cùng địa chỉ (mã 437), `offer`/`answer` trả chỗ đó rồi xin lại thay vì báo lỗi ngay.
 - Đích JavaScript: các task ngủ bằng `task.sleep_ms` thức đúng thứ tự như bản native kể cả khi máy bận. `task.sleep_ms(0)` không còn mất khoảng 15 ms mỗi lần trên Windows.
 - Đích JavaScript và WASM: `json.parse` nhận tối đa 256 tầng lồng nhau (trước là 512, có thể tràn ngăn xếp); sâu hơn thì trả `Err`. Bản native vẫn 512.
 

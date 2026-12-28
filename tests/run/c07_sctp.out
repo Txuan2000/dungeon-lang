@@ -15,6 +15,7 @@ heartbeat và đứt liên lạc ok
 ABORT ok
 phát lại gói cũ không đặt lại association ok
 gói sai thẻ, sai checksum, quá ngắn ok
+gói vá lỗ hổng được xác nhận ngay ok
 tràn bộ nhớ nhận bị chặn ok
 tin quá max_message bị bỏ ok
 giới hạn gửi ok
