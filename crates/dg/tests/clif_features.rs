@@ -27,6 +27,20 @@ fn root() -> PathBuf {
 
 type Out = (String, String, Option<i32>);
 
+fn is_progress(line: &str) -> bool {
+    line.starts_with("đang biên dịch")
+        || line.starts_with("đang tải")
+        || (line.starts_with("tải ") && line.contains("; thử lại sau "))
+        || (line.starts_with("  ") && line.ends_with('%'))
+}
+
+#[test]
+fn a_retried_download_is_progress_and_a_failed_one_is_not() {
+    let failed = "tải https://sqlite.org/2026/sqlite-amalgamation-3540100.zip thất bại: io: failed to lookup address information: nodename nor servname provided, or not known";
+    assert!(is_progress(&format!("{failed}; thử lại sau 1 giây")));
+    assert!(!is_progress(failed));
+}
+
 fn dg(cwd: &Path, args: &[&str], extra: &[&str]) -> Out {
     let o = Command::new(env!("CARGO_BIN_EXE_dg"))
         .current_dir(cwd)
@@ -46,8 +60,7 @@ fn same(cwd: &Path, args: &[&str], what: &str) -> Out {
     let strip = |mut o: Out| {
         o.1 =
             o.1.lines()
-                .filter(|l| !l.starts_with("đang biên dịch") && !l.starts_with("đang tải"))
-                .filter(|l| !(l.starts_with("  ") && l.ends_with('%')))
+                .filter(|l| !is_progress(l))
                 .map(|l| format!("{l}\n"))
                 .collect();
         o
