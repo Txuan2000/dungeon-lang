@@ -548,7 +548,7 @@ Bảo mật được đặt ở bốn tầng: ngôn ngữ, FFI, chuỗi cung ứ
 | S11 | Chuỗi cung ứng | Gói không được chạy code tùy ý lúc build (không có `build.rs` như Rust). Cách build C deps khai báo dạng dữ liệu; gói nào cần script phải được cấp quyền trong `[permissions]` và chạy trong sandbox | 3 |
 | S12 | Chuỗi cung ứng | Registry: phiên bản đã đăng không sửa được, chỉ yank được; tên gói theo namespace để chống giả mạo tên | 5 |
 | S13 | Chuỗi cung ứng | `dg audit` đối chiếu `dg.lock` với cơ sở dữ liệu lỗ hổng | 5 |
-| S14 | Chuỗi cung ứng | Bản phát hành `dg` có chữ ký số và checksum; `dg self-update` kiểm tra chữ ký trước khi thay binary | 4 |
+| S14 | Chuỗi cung ứng | Bản phát hành `dg` có chữ ký số và checksum; `dg self-update` kiểm tra chữ ký và phiên bản trước khi thay binary | 4 |
 | S15 | Công cụ | Mở project bằng editor (`dg lsp`) không bao giờ chạy code của project hay của gói phụ thuộc | 5 |
 | S16 | Output | File release bật sẵn PIE/ASLR, NX, RELRO, stack canary trên các target có hỗ trợ | 4 |
 | S17 | Stdlib | `std.random.secure_int`/`secure_bytes` lấy từ nguồn ngẫu nhiên của hệ điều hành; so sánh hằng thời gian cho dữ liệu bí mật; mật mã chỉ dùng thư viện đã được kiểm định, không tự viết. Ngoại lệ duy nhất: SHA-1 nội bộ của `std.ws` cho bắt tay WebSocket (RFC 6455 bắt buộc, không bảo vệ dữ liệu), không lộ ra cho người dùng, kiểm bằng vector FIPS | 5 |

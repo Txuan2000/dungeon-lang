@@ -44,13 +44,17 @@ for p in $progs; do
     "$qemu" "$out/$p-arm64" > "$out/$p.arm.stdout" && cmp "$out/$p.arm.stdout" "$repo/tests/run/$p.out" && echo "ok arm64 (qemu) $p" || { echo "FAIL arm64 $p"; fail=1; }
   else echo "ok arm64 (ELF header only) $p"; fi
 done
-# Empty container: no HOME mount, no HOME env, only the repo copy mounted read-write at /work. dg must fall back to
-# /work/.dg-cache (it downloads zig there) and still build.
 rm -rf "$work/.dg-cache" "$work/.nohome-out"
-mkdir -p "$work/.nohome-out"
-docker run --rm --user "$(id -u):$(id -g)" -v "$work:/work" -w /work "$img" \
-  build --release --target linux-x64 -o /work/.nohome-out/01 tests/run/01_arithmetic.dg
-"$work/.nohome-out/01" | cmp - "$repo/tests/run/01_arithmetic.out" && echo "ok no-HOME fallback (.dg-cache)" || { echo "FAIL no-HOME"; fail=1; }
-[ -d "$work/.dg-cache" ] || { echo "FAIL no .dg-cache created"; fail=1; }
+mkdir -p "$work/.nohome-out" "$work/.dg-cache/toolchain" "$out/tmp"
+without_home() {
+  docker run --rm --user "$(id -u):$(id -g)" -v "$work:/work" -w /work "$@" \
+    build --release --target linux-x64 -o /work/.nohome-out/01 tests/run/01_arithmetic.dg
+}
+without_home -v "$out/tmp:/tmp" "$img"
+"$work/.nohome-out/01" | cmp - "$repo/tests/run/01_arithmetic.out" && echo "ok no HOME: cache in /tmp" || { echo "FAIL no HOME"; fail=1; }
+[ -d "$out/tmp/dg-$(id -u)/toolchain" ] || { echo "FAIL no cache in /tmp"; fail=1; }
+said=$(without_home "$img" 2>&1) && { echo "FAIL built with nowhere to keep the cache"; fail=1; }
+grep -q 'HOME' <<<"$said" && echo "ok no HOME, no /tmp: says what to set" || { echo "FAIL $said"; fail=1; }
+[ -z "$(ls -A "$work/.dg-cache/toolchain")" ] && [ "$(ls -A "$work/.dg-cache")" = toolchain ] && echo "ok .dg-cache next to the source is not used" || { echo "FAIL .dg-cache was used"; fail=1; }
 rm -rf "$work/.dg-cache" "$work/.nohome-out"
 exit $fail

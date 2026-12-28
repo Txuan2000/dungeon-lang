@@ -16,6 +16,16 @@ fn targets_lists_js() {
 }
 
 #[test]
+fn the_binary_carries_the_version_that_self_update_looks_for() {
+    let version = env!("CARGO_PKG_VERSION");
+    let shown = dg(&["--version"]).stdout;
+    assert!(String::from_utf8_lossy(&shown).starts_with(&format!("dg {version} (zig ")));
+    let mark = format!("dg-release={version};");
+    let bytes = std::fs::read(env!("CARGO_BIN_EXE_dg")).unwrap();
+    assert!(bytes.windows(mark.len()).any(|w| w == mark.as_bytes()));
+}
+
+#[test]
 fn run_target_js() {
     if Command::new("node").arg("--version").output().is_err() {
         return;

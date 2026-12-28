@@ -593,11 +593,7 @@ fn run_command() -> ExitCode {
     }
     match cmd.as_str() {
         "--version" | "-V" | "version" => {
-            println!(
-                "dg {} (zig {})",
-                env!("CARGO_PKG_VERSION"),
-                toolchain::ZIG_VERSION
-            );
+            println!("dg {} (zig {})", release::version(), toolchain::ZIG_VERSION);
             ExitCode::SUCCESS
         }
         "help" | "--help" | "-h" => {

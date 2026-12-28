@@ -155,6 +155,29 @@ pub fn open_package(tgz: &[u8], integrity: &str, pub_hex: &str) -> Result<Vec<u8
     Ok(bin)
 }
 
+const MARK_START: &str = "dg-release=";
+const MARK: &str = concat!("dg-release=", env!("CARGO_PKG_VERSION"), ";");
+
+#[inline(never)]
+pub fn version() -> &'static str {
+    let mark = std::hint::black_box(MARK);
+    mark.trim_start_matches(MARK_START).trim_end_matches(';')
+}
+
+pub fn version_mark(version: &str) -> String {
+    format!("{MARK_START}{version};")
+}
+
+pub fn check_version(bin: &[u8], version: &str) -> Result<(), String> {
+    let mark = version_mark(version);
+    if bin.windows(mark.len()).any(|w| w == mark.as_bytes()) {
+        return Ok(());
+    }
+    Err(format!(
+        "file tải về có chữ ký thật nhưng không phải bản {version}, dừng lại (registry có thể đang đưa bản cũ)"
+    ))
+}
+
 fn sig_path(file: &Path) -> PathBuf {
     let mut s = file.as_os_str().to_owned();
     s.push(".sig");

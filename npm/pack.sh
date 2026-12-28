@@ -47,6 +47,7 @@ python3 third_party.py dg-linux-x64/THIRD-PARTY-LICENSES.txt x86_64-unknown-linu
 # S14: sign every binary, verify with the embedded public key (so a key/constant mismatch fails here),
 # then write SHA256SUMS.
 for b in dg-win32-x64/dg.exe dg-linux-x64/dg; do
+  grep -aqF "dg-release=$v;" "$b" || { echo "$b: không mang phiên bản $v, dg self-update sẽ từ chối nó"; exit 1; }
   "$signer" toolchain sign "$b" --key "$DG_SIGNING_KEY"
   "$signer" toolchain verify "$b"
   (cd "$(dirname "$b")" && sha256sum "$(basename "$b")" "$(basename "$b").sig" > SHA256SUMS)

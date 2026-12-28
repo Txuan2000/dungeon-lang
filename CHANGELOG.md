@@ -4,6 +4,10 @@
 
 ## [Chưa phát hành]
 
+### Bảo mật
+- `dg` không còn dùng `./.dg-cache` khi thư mục người dùng không ghi được: một repo lạ có thể kèm sẵn thư mục đó và khiến `dg` chạy chương trình bên trong. Cache khi ấy nằm trong thư mục tạm, chỉ người dùng hiện tại vào được. Container không có cả hai phải đặt `HOME`.
+- `dg self-update` từ chối file có chữ ký thật nhưng không đúng phiên bản mà registry báo, nên registry bị chiếm không thể đưa người dùng về một bản cũ còn lỗi.
+
 ### Sửa
 - `dg <lệnh> --help` in cách dùng của riêng lệnh đó; trước đây `dg new --help` tạo một project tên `--help`. Tên project không còn được bắt đầu bằng `-`.
 - `dg --help` liệt kê cách thêm gói Dungeon: `dg add @chủ/tên`, `--path` và `--git`.

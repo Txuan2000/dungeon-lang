@@ -6,7 +6,7 @@ Số dòng dưới đây tính theo `e2f19e2`. Mọi phát hiện có chữ "đ�
 ## Kết luận
 
 Không tìm thấy lỗi bộ nhớ (use-after-free, double free, đọc ghi ngoài biên) nào chạm tới được khi không dùng `unsafe:`. Chương trình sinh ngẫu nhiên cho cùng kết quả trên mọi backend.
-Có 13 mục, đã sửa cả 13 trong bản 0.1.4. Nặng nhất là BLD-01: build dùng lại mã cũ mà không báo gì.
+Có 13 mục, đã sửa cả 13 trong bản 0.1.4; hai mục SEC-04, SEC-05 tìm thêm sau đó sẽ có bản sửa trong bản kế tiếp. Nặng nhất là BLD-01: build dùng lại mã cũ mà không báo gì.
 
 ## Bảng phát hiện
 
@@ -24,6 +24,8 @@ Có 13 mục, đã sửa cả 13 trong bản 0.1.4. Nặng nhất là BLD-01: bu
 | COR-03 | Low | Task đang đợi kênh có thể panic đúng lúc `main` kết thúc | Đã sửa |
 | COR-04 | Low | JS: task ngủ thức sai thứ tự khi máy chậm, khác bản native | Đã sửa |
 | SEC-03 | Low | JS, WASM: JSON lồng gần 512 tầng có thể tràn ngăn xếp | Đã sửa |
+| SEC-04 | Medium | Thư mục người dùng không ghi được thì `dg` tin `./.dg-cache`; repo lạ kèm sẵn "zig" giả ở đó là được chạy | Đã sửa, có test |
+| SEC-05 | Low | `dg self-update` nhận bản cũ có chữ ký thật nếu registry bị chiếm báo đó là bản mới | Đã sửa, có test |
 | PERF-01 | Low | Giá trị `owned` dùng lần cuối vẫn bị sao chép sâu khi đưa vào list hoặc dict | Đã sửa |
 
 COR: xem `COMPILER_CORRECTNESS.md`, `MEMORY_SAFETY.md`. BLD, PERF: `BUILD_PERFORMANCE.md`. Thứ tự xử lý: `REMEDIATION_PLAN.md`.
@@ -88,12 +90,12 @@ Hai cột dưới tách phần tôi tự chạy và phần do agent phụ chạy
 - ASan, LSan, TSan, QEMU, và mọi nhánh mã Linux, macOS: chỉ có trên CI. CI xanh cả 38 job cho đúng commit của bản 0.1.4 (`7548817`).
 - `cargo-fuzz`, Valgrind: máy không có. Miri: không chạy, vì mọi crate trừ `dg` đều cấm `unsafe`, còn `unsafe` trong `dg` là gọi Win32 và POSIX mà Miri không mô phỏng.
 - Hàm host của WASM, TLS hai chiều ở phía server, phần ghép Python: chỉ có test sẵn, không kiểm sâu thêm.
-- Giả thuyết chưa chứng minh: `dg_home()` lùi về `./.dg-cache` khi thư mục nhà không ghi được, nên một repo lạ có thể kèm sẵn object; chữ ký bản cập nhật chỉ phủ nội dung file, không phủ số phiên bản, nên registry npm bị chiếm có thể đưa bản cũ có chữ ký thật. Cả hai cần thử nghiệm riêng.
+- Hai giả thuyết ban đầu nêu ở mục này đã được dựng lại, đều là lỗi thật và đã sửa sau bản 0.1.4: SEC-04 và SEC-05.
 
 ## Năm câu hỏi
 
 1. **Đủ an toàn cho production chưa?** Từ bản 0.1.4, trong phạm vi đã kiểm: có. Bản 0.1.3 trở về trước còn SEC-01 và SEC-02; chương trình build bằng bản đó phải được build lại, vì lỗi nằm trong thư viện chuẩn được dịch vào chương trình.
 2. **Ngữ nghĩa giữa các backend có nhất quán không?** Có, trong phạm vi đã thử: không lượt nào khác nhau (chi tiết ở `COMPILER_CORRECTNESS.md`).
 3. **Build tăng dần có đáng tin không?** Phần chia khối: có. Phần cache của header C: trước đây không, nay có.
-4. **Phải sửa gì trước bản kế tiếp?** Không còn phát hiện nào chưa sửa. Hai giả thuyết ở mục "Chưa kiểm" vẫn cần thử nghiệm riêng.
+4. **Phải sửa gì trước bản kế tiếp?** Không còn phát hiện nào chưa sửa. Bản 0.1.4 còn SEC-04 và SEC-05; bản kế tiếp có bản sửa.
 5. **Còn rủi ro gì?** Các nhánh chỉ kiểm được trên CI, và phần nằm ngoài bảo đảm: mã C, Rust, Python ghép vào.
