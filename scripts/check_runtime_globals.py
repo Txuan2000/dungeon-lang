@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+import re
+import sys
+from pathlib import Path
+
+RUNTIME = Path(__file__).resolve().parent.parent / "crates/dg-cgen/runtime/dg_rt.h"
+OWNED = re.compile(r"\b(_Thread_local|__thread|DG_EXEC_OWN)\b")
+GUARDED_BY_EXEC = "chỉ hàm đã qua dg_exec_only đọc và ghi"
+SHARED = {
+    "atomic": "dg_live_allocs dg_hash_k0 dg_hash_k1 dg_hash_ready dg_wk_sent dg_stop_hit dg_stop_on dg_int_on dg_int_hit "
+              "dg_groups dg_group_die panicking once seq dg_term",
+    "dg_rmx": "dg_rmx dg_job_cv dg_job_end dg_rhead dg_job_head dg_job_tail dg_jobs dg_jobs_queued dg_job_threads "
+              "dg_job_idle dg_job_limit dg_wk_up dg_posted dg_nposted dg_capposted dg_sources",
+    "mutex riêng": "dg_rc_waits_m dg_rc_waits dg_sqlite_m dg_sqlite_slots dg_sqlite_n dg_dns_mx dg_dns_head dg_dns_tail "
+                   "dg_dns_threads dg_py_mx dg_pya dg_py_entry tried loaded",
+    "ghi một lần trước khi thread khác đọc": "dg_wk_event dg_wk dg_iocp dg_net_up dg_afd_ioctl dg_group_old dg_group_once "
+                                             "dg_group_quiet dg_exit_hook ksp",
+    GUARDED_BY_EXEC: "dg_stop_ws dg_nstop dg_capstop dg_int_key dg_tlsa dg_tls_loaded dg_tls_cfgs dg_tls_ncfg on state "
+                     "begin end hooked",
+    "chỉ bản kiểm thử": "dg_alloc_left",
+}
+
+
+def declared(line):
+    m = re.match(r"\s*static\s+(.*)", re.sub(r"/\*.*?\*/|//.*", "", line))
+    if not m or OWNED.search(line):
+        return []
+    head = re.split(r"[;={]", m.group(1), maxsplit=1)[0]
+    pointer = re.match(r"[^()]*\(\s*(?:WINAPI\s*)?\*\s*(const\s+)?(\w+)", head)
+    if pointer:
+        return [] if pointer.group(1) else [pointer.group(2)]
+    if "(" in head or not re.search(r"[;=]", m.group(1)):
+        return []
+    if re.search(r"\bconst\b", head.rsplit("*", 1)[-1]):
+        return []
+    return [re.findall(r"\w+", re.sub(r"\[.*?\]", "", part))[-1] for part in head.split(",")]
+
+
+def unexplained(source):
+    known = {name for names in SHARED.values() for name in names.split()}
+    found = [(n, name) for n, line in enumerate(source.splitlines(), 1) for name in declared(line)]
+    return [(n, name) for n, name in found if name not in known], known - {name for _, name in found}
+
+
+def self_test():
+    cases = {
+        "static int64_t dg_a, *dg_b;": ["dg_a", "dg_b"],
+        "    static bool on;": ["on"],
+        "static dg_x* dg_tab[N];": ["dg_tab"],
+        "static const char* dg_text;": ["dg_text"],
+        "static void (*dg_hook)(void);": ["dg_hook"],
+        "static const uint8_t dg_k[4] = { 1 };": [],
+        "static const char* const dg_names[] = { 0 };": [],
+        "static _Thread_local int dg_t;": [],
+        "static DG_EXEC_OWN int dg_t;": [],
+        "static int dg_f(int a) { return a; }": [],
+        "static inline void dg_f(void);": [],
+    }
+    return [line for line, names in cases.items() if declared(line) != names]
+
+
+def main():
+    wrong = self_test()
+    new, gone = unexplained(RUNTIME.read_text(encoding="utf-8"))
+    for line in wrong:
+        print(f"FAIL self test: {line}")
+    for n, name in new:
+        print(f"{RUNTIME.name}:{n}: `{name}` là biến toàn cục ghi được mà chưa khai vì sao nhiều thread dùng được: đánh dấu "
+              f"DG_EXEC_OWN hoặc _Thread_local, hoặc thêm vào SHARED kèm khóa bảo vệ nó")
+    for name in sorted(gone):
+        print(f"SHARED còn khai `{name}` nhưng runtime không còn biến này")
+    return 1 if wrong or new or gone else 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

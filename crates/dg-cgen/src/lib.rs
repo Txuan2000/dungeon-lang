@@ -921,7 +921,7 @@ impl<'a> Gen<'a> {
                 call_args.push(format!("{}a{k}", if byref { "&" } else { "" }));
             }
             let call = format!("{}({})", self.func_cname(*fid), call_args.join(", "));
-            body.push_str("    jmp_buf jb;\n    jmp_buf* prev = dg_py_jmp;\n    dg_frame* pb = dg_py_base;\n    DG_BT_SAVE();\n    if (setjmp(jb)) { dg_py_jmp = prev; dg_py_base = pb; DG_BT_RESTORE(); PyErr_SetString(PyExc_RuntimeError, dg_py_msg); goto fail; }\n    dg_py_jmp = &jb;\n    dg_py_base = dg_fr_top;\n");
+            body.push_str("#ifdef DG_THREADS\n    dg_x.on = true;\n#endif\n    jmp_buf jb;\n    jmp_buf* prev = dg_py_jmp;\n    dg_frame* pb = dg_py_base;\n    DG_BT_SAVE();\n    if (setjmp(jb)) { dg_py_jmp = prev; dg_py_base = pb; DG_BT_RESTORE(); PyErr_SetString(PyExc_RuntimeError, dg_py_msg); goto fail; }\n    dg_py_jmp = &jb;\n    dg_py_base = dg_fr_top;\n");
             match &f.ret {
                 Ty::Unit => {
                     let _ = writeln!(
@@ -2942,7 +2942,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
             ),
             JobCount => format!("dg_job_count({}, {})", v(self, 0), v(self, 1)),
             TaskWait => format!("dg_task_wait({}, {})", v(self, 0), self.loc),
-            TaskYield => "dg_task_wake(dg_cur_task)".to_string(),
+            TaskYield => "dg_task_wake(dg_x.cur)".to_string(),
             Cancelled => "dg_task_cancelled()".to_string(),
             GroupNew => "((dg_scope*)dg_group_new())".to_string(),
             GroupWait => format!("dg_group_wait((dg_group*){}, {})", v(self, 0), self.loc),

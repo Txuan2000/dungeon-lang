@@ -65,10 +65,10 @@ RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^tests/fuzz/|^scripts/(check_asan|check_tsan|fuzz_local)\.sh$", CHECKED | {"sanitize"}),
     (r"^scripts/check_asan_tls\.sh$", CHECKED | {"sanitize-tls"}),
     (r"^bench/", CHECKED | {"test-windows (dg)"}),
-    (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build)\.sh$", CHECKED),
+    (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build)\.sh$|^scripts/check_runtime_globals\.py$", CHECKED),
 ]]
 STAGES = {
-    "fmt": "lint", "clippy": "lint", "host-access": "lint", "audit": "audit", "ai-harness": "docs",
+    "fmt": "lint", "clippy": "lint", "host-access": "lint", "runtime-vars": "lint", "audit": "audit", "ai-harness": "docs",
     "run-all": "run-all-linux", "terminal": "test-windows (run-all)", "drivers": "sanitize", "c-warnings": "sanitize",
     "parser": "test-windows (crates)", "std-docs": "test-linux (crates)", "samples": "test-windows (dg)",
     "cross-build": "cross", "mac-link": "cross", "linker": "scratch",

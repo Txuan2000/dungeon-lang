@@ -1420,8 +1420,11 @@ static void dg_cond_broadcast(dg_cond* c) { pthread_cond_broadcast(c); }
 static void dg_cond_signal(dg_cond* c) { pthread_cond_signal(c); }
 #endif
 
-/* True on every thread started by `dg_scope_spawn`; false on the thread that runs `main` and the async executor. */
-static _Thread_local bool dg_in_thread;
+#ifdef DG_PYEXT
+#define DG_EXEC_OWN
+#else
+#define DG_EXEC_OWN _Thread_local
+#endif
 /* A thread spawned on a scope; owned by the scope, freed when the scope ends. */
 typedef struct dg_thread {
     dg_os_thread os;
@@ -1463,12 +1466,11 @@ static void dg_thread_origin(const char* origin) {
 static bool dg_os_start(dg_thread* t) { (void)t; return false; }
 static void dg_os_join(dg_thread* t) { (void)t; }
 #elif defined(_WIN32)
-static DWORD WINAPI dg_thread_main(LPVOID t) { dg_in_thread = true; dg_thread_origin(((dg_thread*)t)->origin); dg_stack_guard_thread(); ((dg_thread*)t)->run((dg_thread*)t); return 0; }
+static DWORD WINAPI dg_thread_main(LPVOID t) { dg_thread_origin(((dg_thread*)t)->origin); dg_stack_guard_thread(); ((dg_thread*)t)->run((dg_thread*)t); return 0; }
 static bool dg_os_start(dg_thread* t) { t->os = CreateThread(NULL, 0, dg_thread_main, t, 0, NULL); return t->os != NULL; }
 static void dg_os_join(dg_thread* t) { WaitForSingleObject(t->os, INFINITE); CloseHandle(t->os); }
 #else
 static void* dg_thread_main(void* t) {
-    dg_in_thread = true;
     dg_thread_origin(((dg_thread*)t)->origin);
     dg_stack_guard_thread();
     pthread_cleanup_push(dg_stack_guard_thread_end, NULL);
@@ -1701,6 +1703,7 @@ static void dg_fmt_rx(dg_sb* sb, dg_chan* const* v) { (void)v; dg_sb_lit(sb, "th
    and, during its eager first poll, the task that called it (`parent`). */
 typedef struct dg_task {
     dg_clo* clo;
+    struct dg_exec* home;
     bool (*poll)(dg_clo*); /* per backend calling convention */
     struct dg_task* next;  /* ready queue link */
     struct dg_task* rnext; /* remote wake list link (see dg_wake) */
@@ -1713,7 +1716,9 @@ typedef struct dg_task {
     struct dg_task *aprev, *anext;
     struct dg_group* groups;
     dg_chan* waiting;      /* future this task is suspended on */
+#ifdef DG_BT
     const char* bt_fn;
+#endif
     const char* at;
 } dg_task;
 typedef struct dg_group {
@@ -1726,13 +1731,16 @@ typedef struct dg_group {
 typedef struct { int64_t at, seq; dg_chan* c; int64_t fd; void* wait; } dg_timer;
 typedef struct dg_parked { int64_t key; dg_chan* c; struct dg_parked *prev, *next; } dg_parked;
 
-static dg_task* dg_cur_task;
-static dg_task* dg_suspended;
-static bool dg_closing;
-static dg_task *dg_rq_head, *dg_rq_tail;
-static dg_timer* dg_timers;
-static int64_t dg_ntimers, dg_captimers, dg_timer_seq;
-static int64_t dg_loop_now = -1; /* ms; refreshed once per event-loop turn: timers made in one turn share a base */
+typedef struct dg_exec {
+    dg_task *cur, *suspended, *ready, *ready_last;
+    dg_chan* main_rx;
+    bool on, closing;
+    dg_timer* timers;
+    int64_t ntimers, captimers, timer_seq;
+    int64_t now;
+    int64_t turned;
+} dg_exec;
+static _Thread_local dg_exec dg_x = { .now = -1, .turned = -1 };
 
 static int64_t dg_now_ms(void) {
 #ifdef _WIN32
@@ -1748,11 +1756,13 @@ static int64_t dg_now_ms(void) {
 }
 static void dg_task_wake(void* p) {
     dg_task* t = (dg_task*)p;
-    if (!t || t->queued || dg_closing) return;
+    if (!t || t->queued) return;
+    dg_exec* x = t->home;
+    if (x->closing) return;
     t->queued = true;
     t->next = NULL;
-    if (dg_rq_tail) dg_rq_tail->next = t; else dg_rq_head = t;
-    dg_rq_tail = t;
+    if (x->ready_last) x->ready_last->next = t; else x->ready = t;
+    x->ready_last = t;
 }
 typedef struct dg_job {
     dg_clo* clo;
@@ -1822,12 +1832,12 @@ static void dg_wk_drain(void) {
 }
 static void dg_job_park(void) { dg_job_parks = true; }
 static void dg_exec_only(void) {
-    if (dg_in_thread) {
+    if (!dg_x.on) {
         dg_panic_cstr("không gọi được `async fn` / `task.sleep_ms` / socket từ trong thread: executor chỉ chạy trên thread của `main`");
     }
 }
 static void dg_wake(void* p) {
-    if (!dg_in_thread) { dg_task_wake(p); return; }
+    if (dg_x.on) { dg_task_wake(p); return; }
     dg_task* t = (dg_task*)p;
     dg_lock(&dg_rmx);
     t->rnext = dg_rhead;
@@ -1870,7 +1880,6 @@ static void dg_job_count(int64_t jobs, int64_t threads) {
     dg_unlock(&dg_rmx);
 }
 static void dg_job_loop(void) {
-    dg_in_thread = true;
     dg_lock(&dg_rmx);
     for (;;) {
         while (!dg_job_head) {
@@ -2108,10 +2117,11 @@ static void dg_group_unlink(dg_task* t) {
     if (t->gnext) t->gnext->gprev = t->gprev;
     t->grp = NULL;
 }
-static bool dg_task_cancelled(void) { return dg_cur_task && dg_cur_task->cancelled; }
+static bool dg_task_cancelled(void) { dg_task* t = dg_x.cur; return t && t->cancelled; }
 static bool dg_task_run(dg_task* t) { /* true: finished (t is freed) */
-    dg_task* prev = dg_cur_task;
-    dg_cur_task = t;
+    dg_exec* x = t->home;
+    dg_task* prev = x->cur;
+    x->cur = t;
     t->waiting = NULL;
 #ifdef DG_BT
     int64_t base = dg_bt_base;
@@ -2123,10 +2133,10 @@ static bool dg_task_run(dg_task* t) { /* true: finished (t is freed) */
     dg_bt_base = base;
     dg_bt_task = resumed;
 #endif
-    dg_cur_task = prev;
+    x->cur = prev;
     if (!fin) { t->eager = false; return false; }
     if (t->anext) t->anext->aprev = t->aprev;
-    if (t->aprev) t->aprev->anext = t->anext; else if (dg_suspended == t) dg_suspended = t->anext;
+    if (t->aprev) t->aprev->anext = t->anext; else if (x->suspended == t) x->suspended = t->anext;
     dg_group_unlink(t);
     dg_drop_clo(&t->clo);
     dg_free(t);
@@ -2136,16 +2146,18 @@ static bool dg_task_run(dg_task* t) { /* true: finished (t is freed) */
    until its first suspension). */
 static void dg_task_spawn(dg_clo* c, bool (*poll)(dg_clo*)) {
     dg_exec_only();
+    dg_exec* x = &dg_x;
     dg_task* t = (dg_task*)dg_alloc(sizeof *t);
     memset(t, 0, sizeof *t);
     t->clo = c;
+    t->home = x;
     t->poll = poll;
-    t->parent = dg_cur_task;
+    t->parent = x->cur;
     if (c->envn > 0) { /* `asynclower` puts the result Sender first: the future knows its task */
         dg_chan* tx = *(dg_chan**)c->env[0];
         if (tx) tx->task = t;
     }
-    if (dg_loop_now < 0) dg_loop_now = dg_now_ms();
+    if (x->now < 0) x->now = dg_now_ms();
     t->eager = true;
 #ifdef DG_BT
     dg_bt_ent starter = { NULL, NULL, NULL };
@@ -2164,9 +2176,9 @@ static void dg_task_spawn(dg_clo* c, bool (*poll)(dg_clo*)) {
     if (depth > 0) DG_BT_E(depth - 1) = starter;
 #endif
     if (finished) return;
-    t->anext = dg_suspended;
-    if (dg_suspended) dg_suspended->aprev = t;
-    dg_suspended = t;
+    t->anext = x->suspended;
+    if (x->suspended) x->suspended->aprev = t;
+    x->suspended = t;
 }
 static void dg_task_suspend(dg_task* t, const char* at) {
     if (!t) return;
@@ -2194,34 +2206,34 @@ static void dg_bt_waiters(char* b, size_t cap, size_t* n, int64_t lines) {
     }
 }
 #endif
-static dg_chan* dg_main_rx;
 static bool dg_chan_has(dg_chan* c) {
     dg_lock(&c->m);
     bool r = c->len > 0;
     dg_unlock(&c->m);
     return r;
 }
-static bool dg_main_done(void) { return dg_main_rx && dg_chan_has(dg_main_rx); }
+static bool dg_main_done(dg_exec* x) { return x->main_rx && dg_chan_has(x->main_rx); }
 static void dg_task_wait(dg_chan* c, const char* at) {
-    dg_task_suspend(dg_cur_task, at);
+    dg_task* t = dg_x.cur;
+    dg_task_suspend(t, at);
     dg_lock(&c->m);
-    if (c->len > 0) dg_task_wake(dg_cur_task);
+    if (c->len > 0) dg_task_wake(t);
     else if (c->senders == 0) {
-        if (!dg_main_done()) {
+        if (!dg_main_done(t->home)) {
             dg_unlock(&c->m);
             dg_panic_cstr_at(at, "kênh đã đóng: mọi Sender đã bị hủy");
         }
-    } else if (c->waiter && c->waiter != dg_cur_task) {
+    } else if (c->waiter && c->waiter != t) {
         dg_unlock(&c->m);
         dg_panic_cstr_at(at, "hai task cùng đợi một kênh: mỗi kênh chỉ có một task đợi tại một thời điểm");
-    } else c->waiter = dg_cur_task;
-    dg_cur_task->waiting = c;
+    } else c->waiter = t;
+    t->waiting = c;
     dg_unlock(&c->m);
 }
 static dg_group* dg_group_new(void) {
     dg_group* g = (dg_group*)dg_alloc(sizeof *g);
     memset(g, 0, sizeof *g);
-    g->owner = dg_cur_task;
+    g->owner = dg_x.cur;
     if (g->owner) { g->up = g->owner->groups; g->owner->groups = g; }
     return g;
 }
@@ -2243,9 +2255,9 @@ static dg_chan* dg_group_add(dg_group* g, dg_chan* c) {
     return c;
 }
 static bool dg_group_wait(dg_group* g, const char* at) {
-    dg_task_suspend(dg_cur_task, at);
+    dg_task_suspend(dg_x.cur, at);
     if (g->pending == 0) return true;
-    g->waiter = dg_cur_task;
+    g->waiter = dg_x.cur;
     return false;
 }
 static void dg_group_end(dg_group* g) {
@@ -2257,56 +2269,55 @@ static void dg_group_end(dg_group* g) {
     dg_free(g);
 }
 static bool dg_timer_less(const dg_timer* a, const dg_timer* b) { return a->at < b->at || (a->at == b->at && a->seq < b->seq); }
-static void dg_timer_put(int64_t i, dg_timer t) {
-    dg_timers[i] = t;
+static inline void dg_timer_put(dg_timer* ts, int64_t i, dg_timer t) {
+    ts[i] = t;
     t.c->timer = i + 1;
 }
-static void dg_timer_sift(int64_t i, dg_timer t) {
-    while (i > 0 && dg_timer_less(&t, &dg_timers[(i - 1) / 2])) { dg_timer_put(i, dg_timers[(i - 1) / 2]); i = (i - 1) / 2; }
+static void dg_timer_sift(dg_timer* ts, int64_t n, int64_t i, dg_timer t) {
+    while (i > 0 && dg_timer_less(&t, &ts[(i - 1) / 2])) { dg_timer_put(ts, i, ts[(i - 1) / 2]); i = (i - 1) / 2; }
     for (;;) {
         int64_t k = 2 * i + 1;
-        if (k >= dg_ntimers) break;
-        if (k + 1 < dg_ntimers && dg_timer_less(&dg_timers[k + 1], &dg_timers[k])) k++;
-        if (!dg_timer_less(&dg_timers[k], &t)) break;
-        dg_timer_put(i, dg_timers[k]);
+        if (k >= n) break;
+        if (k + 1 < n && dg_timer_less(&ts[k + 1], &ts[k])) k++;
+        if (!dg_timer_less(&ts[k], &t)) break;
+        dg_timer_put(ts, i, ts[k]);
         i = k;
     }
-    dg_timer_put(i, t);
+    dg_timer_put(ts, i, t);
 }
-static void dg_timer_add(dg_timer t) {
-    if (dg_ntimers == dg_captimers) {
-        dg_captimers = dg_captimers ? dg_captimers * 2 : 64;
-        dg_timers = (dg_timer*)realloc(dg_timers, (size_t)dg_captimers * sizeof(dg_timer));
-        if (!dg_timers) dg_panic_oom();
+static void dg_timer_add(dg_exec* x, dg_timer t) {
+    if (x->ntimers == x->captimers) {
+        x->captimers = x->captimers ? x->captimers * 2 : 64;
+        x->timers = (dg_timer*)realloc(x->timers, (size_t)x->captimers * sizeof(dg_timer));
+        if (!x->timers) dg_panic_oom();
     }
-    t.seq = dg_timer_seq++;
-    int64_t i = dg_ntimers;
-    dg_timers[i] = t;
-    dg_ntimers++;
-    dg_timer_sift(i, t);
+    t.seq = x->timer_seq++;
+    int64_t i = x->ntimers++;
+    x->timers[i] = t;
+    dg_timer_sift(x->timers, x->ntimers, i, t);
 }
-static dg_timer dg_timer_take(int64_t i) {
-    dg_timer t = dg_timers[i], last = dg_timers[--dg_ntimers];
-    if (i < dg_ntimers) dg_timer_sift(i, last);
+static dg_timer dg_timer_take(dg_exec* x, int64_t i) {
+    dg_timer t = x->timers[i], last = x->timers[--x->ntimers];
+    if (i < x->ntimers) dg_timer_sift(x->timers, x->ntimers, i, last);
     t.c->timer = 0;
     return t;
 }
 static dg_chan* dg_task_sleep(int64_t ms) {
     dg_exec_only();
+    dg_exec* x = &dg_x;
     dg_chan* c = dg_chan_new(1, NULL);
-    if (dg_loop_now < 0) dg_loop_now = dg_now_ms();
-    dg_timer t = { ms > 0 ? dg_deadline(dg_loop_now, ms) : dg_now_ms(), 0, c, -1, NULL };
-    dg_timer_add(t);
+    if (x->now < 0) x->now = dg_now_ms();
+    dg_timer t = { ms > 0 ? dg_deadline(x->now, ms) : dg_now_ms(), 0, c, -1, NULL };
+    dg_timer_add(x, t);
     return c;
 }
 enum { DG_PARK_BUCKETS = 256 };
-static dg_parked* dg_park_tab[DG_PARK_BUCKETS];
-static int64_t dg_park_last;
-static int64_t dg_loop_turned = -1;
+static DG_EXEC_OWN dg_parked* dg_park_tab[DG_PARK_BUCKETS];
+static DG_EXEC_OWN int64_t dg_park_last;
 static int64_t dg_loop_due(void) {
     int64_t now = dg_now_ms();
-    if (dg_loop_turned < 0) dg_loop_turned = now;
-    return now - dg_loop_turned >= 5;
+    if (dg_x.turned < 0) dg_x.turned = now;
+    return now - dg_x.turned >= 5;
 }
 static int64_t dg_task_park_key(void) { dg_exec_only(); return ++dg_park_last; }
 static dg_chan* dg_park_remove(dg_parked* p) {
@@ -2329,7 +2340,7 @@ static dg_chan* dg_task_park(int64_t key, int64_t at) {
     *head = p;
     if (at != INT64_MAX) {
         dg_timer t = { at, 0, dg_clone_tx(&c), -1, p };
-        dg_timer_add(t);
+        dg_timer_add(&dg_x, t);
     }
     return c;
 }
@@ -2341,13 +2352,14 @@ static void dg_task_unpark(int64_t key) {
         next = p->next;
         if (p->key != key) continue;
         dg_chan* c = dg_park_remove(p);
-        if (c->timer) { dg_timer t = dg_timer_take(c->timer - 1); dg_drop_tx(&t.c); }
+        if (c->timer) { dg_timer t = dg_timer_take(&dg_x, c->timer - 1); dg_drop_tx(&t.c); }
         int64_t z = 0;
         dg_chan_send(c, &z);
         dg_drop_tx(&c);
     }
 }
 static int64_t dg_os_interrupt_key(void) {
+    dg_exec_only();
     if (!dg_int_key) {
         dg_int_key = dg_task_park_key();
         dg_stop_listen();
@@ -2400,17 +2412,17 @@ static void dg_task_cancel(dg_task* c) {
 }
 static void dg_tasks_cancel(void) {
     for (;;) {
-        dg_task* t = dg_suspended;
+        dg_task* t = dg_x.suspended;
         while (t && t->mark) t = t->anext;
         if (!t) return;
         dg_task_cancel(t);
     }
 }
 static void dg_task_cancel_on_panic(void) {
-    if (dg_in_thread) return;
-    dg_task* x = dg_cur_task;
+    if (!dg_x.on) return;
+    dg_task* x = dg_x.cur;
     if (!x) return;
-    dg_closing = true;
+    dg_x.closing = true;
     for (dg_task* y = x; y; y = y->eager ? y->parent : NULL) y->mark = 1;
     for (dg_task* y = x; y; ) {
         for (dg_group* g = y->groups; g; g = g->up)
@@ -2426,14 +2438,14 @@ static void dg_task_cancel_on_panic(void) {
         y = up;
     }
     dg_tasks_cancel();
-    while (dg_ntimers > 0) { dg_timer t = dg_timer_take(0); dg_drop_tx(&t.c); } /* stale sleepers */
+    while (dg_x.ntimers > 0) { dg_timer t = dg_timer_take(&dg_x, 0); dg_drop_tx(&t.c); } /* stale sleepers */
     dg_park_end();
 #ifdef DG_ALLOC_CHECK
     fprintf(stderr, "dg: live allocations after cancel: %lld\n", (long long)dg_live_allocs);
 #endif
 }
 #ifdef DG_NET
-static int64_t dg_nwaiters;
+static DG_EXEC_OWN int64_t dg_nwaiters;
 #ifndef __wasm__
 #ifdef _WIN32
 #define DG_SLOT(fd) ((fd) >> 2)
@@ -2446,10 +2458,10 @@ typedef struct { dg_chan* r; dg_chan* w; struct dg_afd_wait* poll; uint32_t gen;
 #endif
 #define DG_SLOT(fd) (fd)
 typedef struct { dg_chan* r; dg_chan* w; uint32_t gen; } dg_slot;
-static int dg_evfd = -1;
+static DG_EXEC_OWN int dg_evfd = -1;
 #endif
-static dg_slot* dg_slots;
-static int64_t dg_capslots;
+static DG_EXEC_OWN dg_slot* dg_slots;
+static DG_EXEC_OWN int64_t dg_capslots;
 #endif
 static void dg_net_poll(int64_t wait_ms);
 static void dg_net_expire(dg_timer* t);
@@ -2458,7 +2470,7 @@ static void dg_net_close_os(int64_t fd);
 #endif
 static void dg_net_ready(dg_chan** c) {
     if (!*c) return;
-    if ((*c)->timer) { dg_timer t = dg_timer_take((*c)->timer - 1); dg_drop_tx(&t.c); }
+    if ((*c)->timer) { dg_timer t = dg_timer_take(&dg_x, (*c)->timer - 1); dg_drop_tx(&t.c); }
     int64_t z = 0;
     dg_chan_send(*c, &z);
     dg_drop_tx(c);
@@ -2515,27 +2527,27 @@ static bool dg_slot_drop(dg_chan** list, const dg_chan* c) {
 #endif
 #endif
 static void dg_tasks_end(void) {
-    dg_closing = true;
+    dg_x.closing = true;
     dg_tasks_cancel();
 #if defined(DG_NET) && !defined(__wasm__)
     for (int64_t i = 0; i < dg_capslots; i++) { dg_slot_wake(&dg_slots[i].r); dg_slot_wake(&dg_slots[i].w); }
 #endif
-    while (dg_ntimers > 0) { dg_timer t = dg_timer_take(0); dg_drop_tx(&t.c); }
+    while (dg_x.ntimers > 0) { dg_timer t = dg_timer_take(&dg_x, 0); dg_drop_tx(&t.c); }
     dg_park_end();
     dg_jobs_wait();
 }
-static void dg_run_ready(void) {
+static void dg_run_ready(dg_exec* x) {
     dg_remote_drain();
-    while (dg_rq_head) {
-        dg_task* t = dg_rq_head;
-        dg_rq_head = t->next;
-        if (!dg_rq_head) dg_rq_tail = NULL;
+    while (x->ready) {
+        dg_task* t = x->ready;
+        x->ready = t->next;
+        if (!x->ready) x->ready_last = NULL;
         t->queued = false;
         dg_task_run(t);
     }
 }
 static void dg_loop_finish(void) {
-    dg_main_rx = NULL;
+    dg_x.main_rx = NULL;
     dg_loop_end();
     dg_tasks_end();
 }
@@ -2549,22 +2561,23 @@ static void dg_wk_net_init(void) {}
 static bool dg_wk_net_post(void) { return false; }
 #endif
 static void dg_run_loop(dg_chan* rx) {
-    dg_main_rx = rx;
+    dg_exec* x = &dg_x;
+    x->main_rx = rx;
     for (;;) {
         dg_stop_deliver();
         dg_int_deliver();
-        dg_run_ready();
+        dg_run_ready(x);
         dg_loc_p = NULL;
-        if (dg_main_done()) { dg_loop_finish(); return; }
+        if (dg_main_done(x)) { dg_loop_finish(); return; }
         int ext = dg_remote_state();
 #ifdef DG_NET
         int64_t nw = dg_nwaiters;
 #else
         int64_t nw = 0;
 #endif
-        if (dg_ntimers == 0 && nw == 0 && ext == 2) dg_panic_cstr_at(rx->task ? ((dg_task*)rx->task)->at : NULL, "bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
+        if (x->ntimers == 0 && nw == 0 && ext == 2) dg_panic_cstr_at(rx->task ? ((dg_task*)rx->task)->at : NULL, "bế tắc: không còn task nào chạy được nhưng `main` chưa xong");
         int64_t now = dg_now_ms();
-        int64_t wait = dg_ntimers > 0 ? (dg_timers[0].at > now ? dg_timers[0].at - now : 0) : -1;
+        int64_t wait = x->ntimers > 0 ? (x->timers[0].at > now ? x->timers[0].at - now : 0) : -1;
         if (ext == 0) wait = 0;
 #ifdef DG_NET
         if (nw > 0 || (dg_wk_up && ext != 0)) dg_net_poll(wait);
@@ -2572,11 +2585,11 @@ static void dg_run_loop(dg_chan* rx) {
 #endif
         dg_io_wait(wait);
         now = dg_now_ms();
-        dg_loop_now = dg_loop_turned = now;
-        int64_t turn = dg_timer_seq;
-        while (dg_ntimers > 0 && dg_timers[0].at <= now && dg_timers[0].seq < turn) {
-            dg_timer t = dg_timer_take(0);
-            dg_loop_now = t.at;
+        x->now = x->turned = now;
+        int64_t turn = x->timer_seq;
+        while (x->ntimers > 0 && x->timers[0].at <= now && x->timers[0].seq < turn) {
+            dg_timer t = dg_timer_take(x, 0);
+            x->now = t.at;
 #ifdef DG_NET
             if (t.fd >= 0) dg_net_expire(&t);
 #endif
@@ -2584,8 +2597,8 @@ static void dg_run_loop(dg_chan* rx) {
             int64_t z = 1;
             dg_chan_send(t.c, &z);
             dg_drop_tx(&t.c);
-            dg_run_ready();
-            if (dg_main_done()) { dg_loop_finish(); return; }
+            dg_run_ready(x);
+            if (dg_main_done(x)) { dg_loop_finish(); return; }
         }
     }
 }
@@ -2969,6 +2982,9 @@ static double dg_math_round(double x) { return round(x); }
 
 static void dg_rt_init(void) {
     dg_stack_guard_init();
+#ifdef DG_THREADS
+    dg_x.on = true;
+#endif
 #ifdef _WIN32
     SetConsoleOutputCP(65001);
     SetConsoleCP(65001); /* std.io stdin */
@@ -4507,8 +4523,8 @@ typedef struct dg_kid {
 #endif
 } dg_kid;
 typedef struct { dg_kid* k; uint32_t gen; } dg_kid_slot;
-static dg_kid_slot* dg_kids;
-static int64_t dg_nkids;
+static DG_EXEC_OWN dg_kid_slot* dg_kids;
+static DG_EXEC_OWN int64_t dg_nkids;
 
 static void dg_kbuf_add(dg_kbuf* b, const char* p, int64_t n) {
     if (b->head > 0 && b->head + b->len + n > b->cap && b->head >= b->len) {
@@ -5335,8 +5351,8 @@ int64_t dgd_timer(void* s);
 void dgd_bye(void* s);
 void dgd_error(void* s, char* b, size_t cap);
 typedef struct { void* c; uint32_t gen; } dg_dtls_slot;
-static dg_dtls_slot* dg_dtls_slots;
-static int64_t dg_dtls_n;
+static DG_EXEC_OWN dg_dtls_slot* dg_dtls_slots;
+static DG_EXEC_OWN int64_t dg_dtls_n;
 static void* dg_dtls_get(int64_t id) {
     dg_exec_only();
     int64_t at = id & 0xffffffff;
@@ -5652,12 +5668,18 @@ static dg_afd_ioctl_fn dg_afd_ioctl;
 #define DG_AFD_READ (0x1 | 0x8 | 0x80 | DG_AFD_BAD)   /* receive|disconnect|accept */
 #define DG_AFD_WRITE (0x4 | DG_AFD_BAD)               /* send */
 #endif
-static void dg_net_init(void) {
-    if (dg_net_up) return;
-    dg_net_up = true;
+static void dg_net_start(void) {
 #ifdef _WIN32
     WSADATA d;
     WSAStartup(MAKEWORD(2, 2), &d);
+#endif
+}
+static void dg_net_init(void) {
+    dg_exec_only();
+    if (dg_net_up) return;
+    dg_net_up = true;
+    dg_net_start();
+#ifdef _WIN32
     dg_iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
     dg_afd_ioctl = (dg_afd_ioctl_fn)(void*)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtDeviceIoControlFile");
     if (!dg_iocp || !dg_afd_ioctl) { fputs("std.net: không khởi tạo được IOCP\n", stderr); exit(1); }
@@ -5741,8 +5763,8 @@ typedef struct dg_dns {
     int rfd, wfd;
 #endif
 } dg_dns;
-static dg_dns** dg_dns_tab;
-static int64_t dg_dns_cap;
+static DG_EXEC_OWN dg_dns** dg_dns_tab;
+static DG_EXEC_OWN int64_t dg_dns_cap;
 static void dg_dns_release(dg_dns* d) {
     if (DG_ATOMIC_ADD(&d->refs, -1) != 0) return;
     if (d->res) freeaddrinfo(d->res);
@@ -6053,7 +6075,7 @@ static int64_t dg_net_deadline(int64_t ms) { return dg_deadline(dg_now_ms(), ms)
 static dg_chan* dg_net_limit(dg_chan* c, int64_t fd, void* wait, int64_t at) {
     if (at != INT64_MAX && !dg_chan_has(c)) {
         dg_timer t = { at, 0, dg_clone_tx(&c), fd, wait };
-        dg_timer_add(t);
+        dg_timer_add(&dg_x, t);
     }
     return c;
 }
@@ -6175,7 +6197,7 @@ static void dg_net_ip_route(dg_sb* sb, int family, const char* there) {
     freeaddrinfo(to);
 }
 static void dg_net_local_ips(dg_str* out) {
-    dg_net_init();
+    dg_net_start();
     dg_sb sb = { NULL, 0, 0 };
     dg_net_ip_route(&sb, AF_INET, "192.0.2.1");
     dg_net_ip_route(&sb, AF_INET6, "2001:db8::1");
@@ -6255,8 +6277,8 @@ static int64_t dg_net_connect_done(int64_t fd, dg_str* msg) {
     return e == 0 ? 0 : dg_net_fail(e, msg);
 }
 typedef struct { int64_t fd; int n; char b[4]; } dg_utf8_part;
-static dg_utf8_part* dg_parts;
-static int64_t dg_nparts, dg_capparts;
+static DG_EXEC_OWN dg_utf8_part* dg_parts;
+static DG_EXEC_OWN int64_t dg_nparts, dg_capparts;
 static int dg_part_take(int64_t fd, char* out) {
     for (int64_t i = 0; i < dg_nparts; i++)
         if (dg_parts[i].fd == fd) {
@@ -6898,8 +6920,8 @@ static void dg_tls_peer_der(dg_tls* t, void* out) {
     if (x) dg_tlsa.x509_free(x);
 }
 #endif
-static dg_tls** dg_tls_tab;
-static int64_t dg_tls_captab;
+static DG_EXEC_OWN dg_tls** dg_tls_tab;
+static DG_EXEC_OWN int64_t dg_tls_captab;
 static void** dg_tls_cfgs;
 static int64_t dg_tls_ncfg;
 static void dg_tls_free(dg_tls* t) {
@@ -6927,6 +6949,7 @@ static void dg_tls_add(dg_tls* t) {
     dg_tls_tab[at] = t;
 }
 static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, int64_t own, int64_t web, dg_str* msg) {
+    dg_exec_only();
     if (own < -1 || own >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     if (dg_tls_missing()) return dg_tls_msg(msg, dg_tls_missing());
@@ -6970,6 +6993,7 @@ static int64_t dg_tls_revoke(int64_t id, dg_str clients, dg_str crls, dg_str* ms
     return why ? dg_tls_msg(msg, why) : 0;
 }
 static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) {
+    dg_exec_only();
     if (id < 0 || id >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
@@ -7098,8 +7122,8 @@ typedef struct {
 typedef struct { CredHandle in, out; HCERTSTORE clients, crls; } dg_tls_identity;
 static dg_tls_identity* dg_tls_cfgs;
 static int64_t dg_tls_ncfg;
-static dg_tls** dg_tls_tab;
-static int64_t dg_tls_captab;
+static DG_EXEC_OWN dg_tls** dg_tls_tab;
+static DG_EXEC_OWN int64_t dg_tls_captab;
 /* secur32 / crypt32 are loaded on the first TLS use (LoadLibraryEx from System32 only), not linked: the C
    program has no dead-code elimination, so a link-time dependency would burden every `std.net` program. The
    header prototypes stay; each call below goes through a pointer of the same name prefixed `dg_f_`. */
@@ -7608,6 +7632,7 @@ static int64_t dg_tls_revoke(int64_t id, dg_str clients, dg_str crls, dg_str* ms
     return 0;
 }
 static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) {
+    dg_exec_only();
     if (id < 0 || id >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     dg_tls* t = (dg_tls*)calloc(1, sizeof *t);
@@ -7624,6 +7649,7 @@ static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) {
     return 0;
 }
 static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, int64_t own, int64_t web, dg_str* msg) {
+    dg_exec_only();
     if (own < -1 || own >= dg_tls_ncfg) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     if (!dg_tls_load()) return dg_tls_msg(msg, "không nạp được secur32/crypt32 (Schannel)");

@@ -24,40 +24,41 @@ static dg_chan timed[TIMERS];
 
 static bool heap_is_right(void) {
     bool right = true;
-    for (int64_t i = 0; i < TIMERS; i++) if (i < dg_ntimers) {
-        right = right && dg_timers[i].c->timer == i + 1;
-        right = right && (i == 0 || !dg_timer_less(&dg_timers[i], &dg_timers[(i - 1) / 2]));
+    for (int64_t i = 0; i < TIMERS; i++) if (i < dg_x.ntimers) {
+        right = right && dg_x.timers[i].c->timer == i + 1;
+        right = right && (i == 0 || !dg_timer_less(&dg_x.timers[i], &dg_x.timers[(i - 1) / 2]));
     }
     return right;
 }
 
 static void any_timer_heap(int64_t count) {
-    dg_captimers = count;
-    dg_timers = (dg_timer*)malloc((size_t)count * sizeof(dg_timer));
-    dg_ntimers = count;
-    dg_timer_seq = TIMERS;
+    dg_x.captimers = count;
+    dg_x.timers = (dg_timer*)malloc((size_t)count * sizeof(dg_timer));
+    dg_x.ntimers = count;
+    dg_x.timer_seq = TIMERS;
     for (int64_t i = 0; i < count; i++) {
-        dg_timers[i] = (dg_timer){ any_i64(), any_u8() % TIMERS, &timed[i], -1, NULL };
+        dg_x.timers[i] = (dg_timer){ any_i64(), any_u8() % TIMERS, &timed[i], -1, NULL };
         timed[i].timer = i + 1;
     }
     ASSUME(heap_is_right());
 }
 
 void proof_timer_add_u8(void) {
+    dg_x.on = true;
     any_timer_heap(4);
     dg_timer t = { any_i64(), 0, &timed[4], -1, NULL };
-    dg_timer_add(t);
-    PROVE(dg_ntimers == 5 && dg_captimers == 8 && heap_is_right(), "still a heap, and each channel knows where its timer is");
-    PROVE(timed[4].timer > 0 && dg_timers[timed[4].timer - 1].at == t.at, "the new timer is in it");
-    free(dg_timers);
+    dg_timer_add(&dg_x, t);
+    PROVE(dg_x.ntimers == 5 && dg_x.captimers == 8 && heap_is_right(), "still a heap, and each channel knows where its timer is");
+    PROVE(timed[4].timer > 0 && dg_x.timers[timed[4].timer - 1].at == t.at, "the new timer is in it");
+    free(dg_x.timers);
 }
 
 static void take_timer(int64_t count, int64_t at) {
     any_timer_heap(count);
-    dg_timer t = dg_timer_take(at);
+    dg_timer t = dg_timer_take(&dg_x, at);
     PROVE(t.c == &timed[at] && t.c->timer == 0, "the asked timer is taken and forgotten");
-    PROVE(dg_ntimers == count - 1 && heap_is_right(), "still a heap, and each channel knows where its timer is");
-    free(dg_timers);
+    PROVE(dg_x.ntimers == count - 1 && heap_is_right(), "still a heap, and each channel knows where its timer is");
+    free(dg_x.timers);
 }
 
 void proof_timer_take_first_u8(void) { take_timer(5, 0); }
@@ -77,7 +78,7 @@ static void check_parked(int64_t bucket, int n) {
 }
 
 static void expire_first_timer(void) {
-    dg_timer t = dg_timer_take(0);
+    dg_timer t = dg_timer_take(&dg_x, 0);
     dg_chan* c = dg_park_remove((dg_parked*)t.wait);
     PROVE(c == t.c, "the timer and the parked entry share one channel");
     dg_drop_tx(&c);
@@ -112,6 +113,7 @@ static void park_three_unpark(const int64_t* key, int64_t first) {
 }
 
 void proof_park_unpark_any_order_u257(void) {
+    dg_x.on = true;
     dg_park_last = 1 + DG_PARK_BUCKETS;
     for (int order = 0; order < 8; order++) {
         int64_t key[3];
@@ -123,31 +125,32 @@ void proof_park_unpark_any_order_u257(void) {
 static void park_two_with_deadlines(int64_t at, int64_t other, bool unpark_first) {
     dg_chan* a = dg_task_park(1, at);
     dg_chan* b = dg_task_park(1 + DG_PARK_BUCKETS, other);
-    PROVE(dg_ntimers == 2 && a->refs == 3 && b->refs == 3, "the timer owns its own end");
+    PROVE(dg_x.ntimers == 2 && a->refs == 3 && b->refs == 3, "the timer owns its own end");
     bool a_first = at <= other;
-    PROVE((dg_timers[0].c == a) == a_first, "the earlier deadline is first");
+    PROVE((dg_x.timers[0].c == a) == a_first, "the earlier deadline is first");
     if (unpark_first) {
         dg_task_unpark(1);
-        PROVE(dg_ntimers == 1 && dg_timers[0].c == b && b->timer == 1, "unparking takes the timer away");
+        PROVE(dg_x.ntimers == 1 && dg_x.timers[0].c == b && b->timer == 1, "unparking takes the timer away");
         check_answer(&a, true, 0);
         expire_first_timer();
         check_answer(&b, true, 1);
     } else {
         expire_first_timer();
         dg_task_unpark(a_first ? 1 : 1 + DG_PARK_BUCKETS);
-        PROVE(dg_ntimers == 1, "a late unpark finds nobody");
+        PROVE(dg_x.ntimers == 1, "a late unpark finds nobody");
         check_answer(a_first ? &a : &b, true, 1);
         expire_first_timer();
         check_answer(a_first ? &b : &a, true, 1);
     }
     check_parked(1, 0);
-    PROVE(dg_live_allocs == 0 && dg_ntimers == 0, "nothing is left");
+    PROVE(dg_live_allocs == 0 && dg_x.ntimers == 0, "nothing is left");
 }
 
 void proof_park_with_deadline_u65(void) {
+    dg_x.on = true;
     dg_park_last = 1 + DG_PARK_BUCKETS;
     for (int way = 0; way < 4; way++) park_two_with_deadlines(way & 1 ? 5 : 9, 7, way & 2);
-    free(dg_timers);
+    free(dg_x.timers);
 }
 
 typedef struct frame {
@@ -175,6 +178,7 @@ static void drop_frame(dg_clo* c) {
 }
 
 static dg_chan* start(int id) {
+    dg_x.on = true;
     frame* f = (frame*)dg_alloc(sizeof *f);
     memset(f, 0, sizeof *f);
     f->clo.drop = drop_frame;
@@ -202,7 +206,7 @@ static bool panic_in(frame* f) {
     panicked = true;
     dg_task_cancel_on_panic();
     for (int i = 0; i < TASKS; i++) PROVE(ended[i] <= 1 && ended[i] == freed[i], "a cancelled task is freed once");
-    for (dg_task* t = dg_suspended; t; t = t->anext) PROVE(t->mark == 1, "only the panicking task and its callers are left");
+    for (dg_task* t = dg_x.suspended; t; t = t->anext) PROVE(t->mark == 1, "only the panicking task and its callers are left");
     return finish(f, false);
 }
 
@@ -252,17 +256,17 @@ static bool poll_task(dg_clo* c) {
 
 static void nothing_left(int64_t tasks) {
     for (int i = 0; i < tasks; i++) PROVE(ended[i] == 1 && freed[i] == 1, "every task ended and was freed once");
-    PROVE(!dg_suspended && dg_ntimers == 0, "no task and no timer is left");
+    PROVE(!dg_x.suspended && dg_x.ntimers == 0, "no task and no timer is left");
     PROVE(dg_live_allocs == 0, "no memory is left");
-    free(dg_timers);
+    free(dg_x.timers);
 }
 
 static void wake_up(int id) {
-    dg_timer t = dg_timer_take(sleeping[id]->timer - 1);
+    dg_timer t = dg_timer_take(&dg_x, sleeping[id]->timer - 1);
     int64_t z = 1;
     dg_chan_send(t.c, &z);
     dg_drop_tx(&t.c);
-    dg_run_ready();
+    dg_run_ready(&dg_x);
 }
 
 static void panic_case(int who, bool at_once, int inner) {
