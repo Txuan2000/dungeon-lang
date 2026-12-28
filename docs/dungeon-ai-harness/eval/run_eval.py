@@ -50,6 +50,7 @@ from dg_lint import lint_source  # noqa: E402
 CONTEXT_FILES = ["AGENTS.md", "spec/language-reference.md", "spec/anti-patterns.md"]
 CONTEXT_EXAMPLES = ["03_struct_enum_match.dg", "04_ownership.dg", "05_result_option.dg"]
 
+_DECLARATION = re.compile(r"^(@|import |when |((async|ref) )?(fn|struct|enum|impl|trait|const)\b)", re.M)
 _FENCE = re.compile(r"```([\w+-]*)[^\n]*\n(.*?)```", re.S)
 
 
@@ -102,36 +103,28 @@ def extract_code_blocks(text: str) -> list[str]:
     return [body for lang, body in blocks if lang.lower() not in ("toml", "bash", "sh", "text")]
 
 
-def check_with_dg(blocks: list[str], executable: str) -> list[str]:
-    reasons: list[str] = []
+def joined(parts: list[str]) -> str:
+    lines = "\n\n".join(parts).splitlines()
+    imports = list(dict.fromkeys(l for l in lines if l.startswith("import ")))
+    return "\n".join([*imports, "", *(l for l in lines if not l.startswith("import "))]) + "\n"
+
+
+def check_one(source: str, executable: str) -> str | None:
+    if not re.search(r"^(async\s+)?fn\s+main\s*\(", source, re.M):
+        source = source.rstrip("\n") + "\n\nfn main():\n    panic(\"eval\")\n"
     with tempfile.TemporaryDirectory() as temp_dir:
-        for i, block in enumerate(blocks):
-            source = Path(temp_dir) / f"block-{i + 1}.dg"
-            # câu trả lời thường chỉ là một hàm; dg check đòi có điểm vào `main`
-            if not re.search(r"^\s*fn\s+main\s*\(", block, re.M):
-                block = block.rstrip("\n") + "\n\nfn main():\n    panic(\"eval\")\n"
-            source.write_text(block, encoding="utf-8")
-            try:
-                result = subprocess.run(
-                    [executable, "check", str(source)],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=30,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                reasons.append("dg check: timeout sau 30 giây")
-                continue
-            except OSError as e:
-                reasons.append(f"dg check: {e}")
-                continue
-            if result.returncode != 0:
-                output = result.stderr + "\n" + result.stdout
-                lines = [line.strip() for line in output.splitlines() if line.strip()]
-                error = next((line for line in lines if line.startswith("lỗi:")), None)
-                reasons.append(f"dg check: {error or (lines[0] if lines else 'lệnh thất bại')}")
+        (Path(temp_dir) / "block.dg").write_text(source, encoding="utf-8")
+        return run_dg(executable, ["check", "block.dg"], temp_dir)
+
+
+def check_with_dg(blocks: list[str], executable: str) -> list[str]:
+    blocks = [b for b in blocks if _DECLARATION.search(b)] or blocks
+    reasons: list[str] = []
+    for i, block in enumerate(blocks):
+        why = check_one(block, executable)
+        beside = [blocks[: i + 1], blocks, *([other, block] for other in blocks if other is not block)] if len(blocks) > 1 else []
+        if why and not any(check_one(joined(parts), executable) is None for parts in beside):
+            reasons.append(why)
     return reasons
 
 
@@ -148,17 +141,20 @@ def run_dg(executable: str, args: list[str], cwd: str) -> str | None:
     return f"dg {args[0]}: {told}"
 
 
-def run_hidden_tests(task: dict, code: str, executable: str) -> list[str]:
+def run_hidden_tests(task: dict, blocks: list[str], executable: str) -> list[str]:
     hidden = EVAL / "tests" / f"{task['id']}.dg"
     if not hidden.is_file():
         return []
-    lines = (code + "\n\n" + hidden.read_text(encoding="utf-8")).splitlines()
-    imports = list(dict.fromkeys(l for l in lines if l.startswith("import ")))
-    rest = [l for l in lines if not l.startswith("import ")]
-    with tempfile.TemporaryDirectory() as temp_dir:
-        (Path(temp_dir) / "answer.dg").write_text("\n".join([*imports, "", *rest]) + "\n", encoding="utf-8")
-        steps = [["test", "answer.dg"]] + ([["verify", "answer.dg"]] if task.get("verify") else [])
-        return [why for step in steps if (why := run_dg(executable, step, temp_dir))]
+    steps = [["test", "answer.dg"]] + ([["verify", "answer.dg"]] if task.get("verify") else [])
+    failures: list[str] = []
+    for answer in (blocks, blocks[:1]):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = joined([*answer, hidden.read_text(encoding="utf-8")])
+            (Path(temp_dir) / "answer.dg").write_text(source, encoding="utf-8")
+            failures = [why for step in steps if (why := run_dg(executable, step, temp_dir))]
+        if not failures or len(blocks) == 1:
+            break
+    return failures
 
 
 def score(task: dict, response: str, dg: str | None = None) -> dict:
@@ -181,17 +177,57 @@ def score(task: dict, response: str, dg: str | None = None) -> dict:
                 if d.level == "error":
                     reasons.append(f"lint dòng {d.line} {d.code}: {d.msg}")
             if dg is not None:
-                errors = check_with_dg(extract_code_blocks(response), dg)
+                blocks = extract_code_blocks(response)
+                errors = check_with_dg(blocks, dg)
                 compiled = not errors
-                failures = run_hidden_tests(task, code, dg) if compiled else []
+                failures = run_hidden_tests(task, blocks, dg) if compiled else []
                 if (EVAL / "tests" / f"{task['id']}.dg").is_file():
                     tested = compiled and not failures
                 reasons.extend(errors + failures)
     return {"ok": not reasons, "compiled": compiled, "tested": tested, "reasons": reasons}
 
 
+SPLIT_ANSWERS = [
+    (True, ["import std.fs\n\nfn one() -> int:\n    return 1\n", "import std.fs\n\nfn main():\n    print(one())\n"]),
+    (True, ["import std.task\n\nasync fn main():\n    await task.sleep_ms(1)\n"]),
+    (True, ["fn one() -> int:\n    return 1\n", "fn one() -> int:\n    return 2 - 1\n"]),
+    (True, ["fn one() -> int:\n    return 1\n", "let x = one()\nprint(x)\n"]),
+    (True, ["fn one() -> int:\n    return 1\n", "fn one() -> int:\n    return 2 - 1\n", "@test\nfn t():\n    assert_eq(one(), 1)\n"]),
+    (False, ["let x = 1\nprint(x)\n"]),
+    (False, ["fn one() -> int:\n    return 1\n", "fn main():\n    print(two())\n"]),
+]
+
+
+def stale_signatures(spec: str, std: Path) -> list[str]:
+    stale: list[str] = []
+    source = ""
+    for line in spec.split("Chữ ký hay dùng", 1)[1].split("```")[1].splitlines():
+        if line.startswith("import std."):
+            source = (std / f"{line.removeprefix('import std.')}.dg").read_text(encoding="utf-8")
+        elif line.startswith("enum "):
+            name, variants = line.removeprefix("enum ").split(": ", 1)
+            real = re.search(rf"^enum {name}:\n((?:    .+\n)+)", source, re.M)
+            if not real or real.group(1).split() != variants.replace(" | ", " ").split():
+                stale.append(line)
+        elif line.startswith("fn ") and not re.search(rf"^{re.escape(line)}(:|\s*#.*)?$", source, re.M):
+            stale.append(line)
+    return stale
+
+
 def self_test(tasks: list[dict], dg: str) -> int:
     bad = 0
+    spec = (ROOT / "spec" / "language-reference.md").read_text(encoding="utf-8")
+    for line in stale_signatures(spec, ROOT.parent.parent / "crates" / "dg-front" / "std"):
+        bad += 1
+        print(f"FAIL spec: std không có `{line}`")
+    example = next(b for b in extract_code_blocks(spec) if "async fn main" in b)
+    if why := check_one(example, dg):
+        bad += 1
+        print(f"FAIL spec: ví dụ async: {why}")
+    for fine, blocks in SPLIT_ANSWERS:
+        if (not check_with_dg(blocks, dg)) != fine:
+            bad += 1
+            print(f"FAIL split answer {blocks}")
     for t in tasks:
         if not (EVAL / "tests" / f"{t['id']}.dg").is_file():
             continue
@@ -221,12 +257,12 @@ def measure(results: list[tuple[dict, list[dict]]]) -> dict:
     return {
         "tasks": len(results),
         "samples": max((len(s) for _, s in results), default=0),
-        "pass_at_1": rate([s[0]["ok"] for _, s in results]),
+        "pass_at_1": rate([s["ok"] for s in runs]),
         "pass_at_k": rate([any(x["ok"] for x in s) for _, s in results]),
         "compile_rate": rate([s["compiled"] for s in runs]),
         "test_pass_rate": rate([s["tested"] for s in runs]),
         "tokens": sum(s.get("tokens", 0) for s in runs),
-        "pass_at_1_by_tier": {str(k): rate([s[0]["ok"] for t, s in results if t["tier"] == k]) for k in tiers},
+        "pass_at_1_by_tier": {str(k): rate([x["ok"] for t, s in results if t["tier"] == k for x in s]) for k in tiers},
     }
 
 
