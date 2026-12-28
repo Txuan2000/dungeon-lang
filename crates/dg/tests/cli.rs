@@ -100,3 +100,57 @@ fn symbols_are_lsp_document_symbols() {
     assert_eq!(html.children.as_ref().unwrap()[0].name, "markup");
     assert!(symbols.iter().any(|s| s.name == "safe_url"));
 }
+
+#[test]
+fn every_command_explains_itself() {
+    let usage = String::from_utf8(dg(&["--help"]).stdout).unwrap();
+    let commands: Vec<&str> = usage
+        .lines()
+        .filter_map(|l| l.strip_prefix("  dg ")?.split_whitespace().next())
+        .filter(|c| !c.starts_with('-'))
+        .collect();
+    assert!(commands.contains(&"new") && commands.contains(&"add"));
+    for cmd in commands {
+        for flag in ["--help", "-h"] {
+            let out = dg(&[cmd, flag]);
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "dg {cmd} {flag}");
+            assert!(text.contains(&format!("  dg {cmd}")), "dg {cmd} {flag}");
+        }
+    }
+    let add = String::from_utf8(dg(&["add", "--help"]).stdout).unwrap();
+    for form in ["@chủ/tên", "--path", "--git"] {
+        assert!(add.contains(form), "{form}");
+    }
+    assert_eq!(dg(&["no-such-command", "--help"]).status.code(), Some(2));
+}
+
+#[test]
+fn new_does_not_take_a_flag_for_a_name() {
+    let dir = std::env::temp_dir().join(format!("dg-new-flag-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for flag in ["--help", "--force"] {
+        Command::new(env!("CARGO_BIN_EXE_dg"))
+            .args(["new", flag])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(!dir.join(flag).exists(), "{flag}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn thread_error_names_the_target() {
+    let file = std::env::temp_dir().join(format!("dg-thread-{}.dg", std::process::id()));
+    std::fs::write(&file, "import std.thread\n\nfn main():\n    print(1)\n").unwrap();
+    for target in ["js", "wasm32"] {
+        let out = dg(&["check", file.to_str().unwrap(), "--target", target]);
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            text.contains(&format!("`std.thread` không có trên {target}")),
+            "{text}"
+        );
+    }
+    std::fs::remove_file(&file).unwrap();
+}
