@@ -14,11 +14,12 @@ dungeon-ai-harness/
 ├── spec/
 │   ├── language-reference.md   # cú pháp + ngữ nghĩa — nguồn chân lý
 │   ├── anti-patterns.md        # thói quen Python/Rust bị cấm
-│   └── grammar.ebnf            # ngữ pháp bản nháp
-├── examples/                   # 10 file .dg mẫu + dg.toml
+│   └── grammar.ebnf            # ngữ pháp, theo parser của compiler
+├── examples/                   # 11 file .dg mẫu + dg.toml
 ├── tools/dg_lint.py           # linter, không cần thư viện ngoài
 ├── eval/
-│   ├── tasks.jsonl             # 17 bài đánh giá
+│   ├── tasks.jsonl             # 22 bài đánh giá, chia bốn tầng
+│   ├── tests/, refs/, wrong/  # test ẩn, lời giải mẫu, lời giải sai
 │   └── run_eval.py             # chấm điểm model
 └── skill/SKILL.md              # skill cho Claude
 ```
@@ -27,7 +28,7 @@ dungeon-ai-harness/
 | --- | --- |
 | Claude Code | Chép `AGENTS.md`, `spec/`, `examples/`, `tools/` vào gốc repo; thêm vào `CLAUDE.md` dòng "Đọc AGENTS.md trước khi đụng vào file .dg" |
 | Skill của Claude | `skill/SKILL.md` → `.claude/skills/dungeon-lang/SKILL.md`; `spec/` + `examples/` vào `references/`; `dg_lint.py` vào `scripts/` |
-| Agent local (llama.cpp) | System prompt = `AGENTS.md` + `language-reference.md` + `anti-patterns.md` + 3 ví dụ (khoảng 12 nghìn ký tự); cho agent tool chạy `dg check file.dg`, hoặc `python3 tools/dg_lint.py --stdin` nếu binary chưa có |
+| Agent local (llama.cpp) | System prompt = `AGENTS.md` + `language-reference.md` + `anti-patterns.md` + 3 ví dụ (tổng khoảng 30 nghìn ký tự); cho agent tool chạy `dg check file.dg`, hoặc `python3 tools/dg_lint.py --stdin` nếu binary chưa có |
 
 Tự kiểm tra bằng `dg check file.dg`: đây là kiểm tra có thẩm quyền về kiểu, ownership
 và exhaustiveness; sửa mọi dòng `lỗi:`. Dùng `dg run file.dg` để biên dịch và chạy.
@@ -92,7 +93,7 @@ Model đã thấy rất nhiều Python và Rust nên hay viết trượt sang ha
 
 ## 4. Ví dụ chuẩn
 
-Mười file mẫu trong `examples/` đều qua linter. AI dùng chúng để bắt chước phong cách viết.
+Mười một file mẫu trong `examples/` đều qua linter. AI dùng chúng để bắt chước phong cách viết.
 
 | File | Nội dung |
 | --- | --- |
@@ -106,10 +107,11 @@ Mười file mẫu trong `examples/` đều qua linter. AI dùng chúng để b�
 | `08_concurrency.dg` | `thread.scope`, `channel` |
 | `09_ffi_c.dg` | `import c`, `@safe`, `unsafe:` |
 | `10_when_target.dg` | `when os == ...`, `@export_python`, `wrapping_mul` |
+| `11_contracts.dg` | Hợp đồng `requires`, `ensures`, `invariant` |
 
 ## 5. Linter `dg_lint`
 
-`tools/dg_lint.py` kiểm tra cú pháp ở mức bề mặt, chỉ dùng thư viện chuẩn của Python, thoát với mã 1 nếu có `error`. Nó bỏ qua nội dung chuỗi và chú thích, và không kiểm tra thụt lề của các dòng nằm trong ngoặc (lambda nhiều dòng, đối số xuống dòng).
+`tools/dg_lint.py` kiểm tra cú pháp ở mức bề mặt, chỉ dùng thư viện chuẩn của Python, thoát với mã 1 nếu có `error`. Nó bỏ qua nội dung chuỗi và chú thích, và không kiểm tra thụt lề của các dòng nằm trong ngoặc (lambda nhiều dòng, đối số xuống dòng, dict nhiều dòng).
 
 ```bash
 python3 tools/dg_lint.py file.dg other.dg
@@ -132,18 +134,20 @@ Giới hạn: linter không kiểm tra kiểu, ownership hay tên hàm có tồn
 
 ## 6. Bộ eval
 
-17 bài trong `eval/tasks.jsonl` đo xem model có viết Dungeon đúng không. Một bài đạt khi câu trả lời khớp mọi mẫu `must_match`, code không chứa mẫu `must_not_match`, và (nếu `lint: true`) code qua `dg_lint` không có lỗi. Thêm `--dg PATH` để chạy `PATH check` trên từng khối code Dungeon.
+22 bài trong `eval/tasks.jsonl` đo xem model có viết Dungeon đúng không. Một bài đạt khi câu trả lời khớp mọi mẫu `must_match`, code không chứa mẫu `must_not_match`, và (nếu `lint: true`) code qua `dg_lint` không có lỗi. Thêm `--dg PATH` để chạy `PATH check` trên từng khối code Dungeon; 11 bài có test ẩn thì câu trả lời còn được biên dịch rồi chạy cùng test đó, nên hãy chạy trong container hoặc máy ảo.
 
 | Nhóm | Số bài | Kiểm tra |
 | --- | --- | --- |
-| write | 5 | Viết hàm, enum + match, `Result`, `Option` |
+| write | 7 | Viết hàm, enum + match, `Result`, `Option` |
 | ownership | 3 | `inout`, `owned`, `ref struct` thay cho `&` và lifetime |
-| concurrency | 1 | `thread.scope` thay cho goroutine |
+| concurrency | 2 | `thread.scope` thay cho goroutine |
 | ffi | 1 | `import c`, `@safe`, `unsafe:` |
 | translate | 2 | Dịch từ Python; dịch hàm Rust có lifetime (phải nói rõ phương án thay thế) |
 | fix | 2 | Sửa code bị viết kiểu Rust và kiểu Python |
 | explain | 2 | Giải thích ownership; không bịa ra cú pháp macro |
 | project | 1 | Viết `dg.toml` có `[c-deps]`, không dùng `build.rs` |
+| std | 1 | Dùng đúng thư viện chuẩn |
+| verify | 1 | Viết hợp đồng để `dg verify` chứng minh được |
 
 ```bash
 # gọi model qua API tương thích OpenAI (llama-server, Ollama, vLLM...)
@@ -157,6 +161,12 @@ python3 eval/run_eval.py --responses eval/out.jsonl
 
 # kiểm tra thêm bằng compiler thật
 python3 eval/run_eval.py --responses eval/out.jsonl --dg /path/to/dg
+
+# hỏi mỗi bài 5 lần, ghi số liệu ra file
+python3 eval/run_eval.py --endpoint http://localhost:8080/v1 --samples 5 --json eval/out.json
+
+# kiểm chính bộ chấm (CI chạy lệnh này)
+python3 eval/run_eval.py --self-test --dg dg
 ```
 
 Kết quả in theo từng bài (PASS/FAIL kèm lý do), theo nhóm, và tổng phần trăm. Nếu endpoint cần xác thực, đặt token vào biến môi trường `DG_EVAL_API_KEY`.

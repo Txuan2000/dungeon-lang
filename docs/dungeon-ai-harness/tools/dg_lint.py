@@ -41,6 +41,24 @@ def strip_line(line: str) -> str:
     return s.rstrip()
 
 
+_TOKEN_RE = re.compile(
+    r'#[^\n]*|f?"""(?P<triple>(?:\\.|[^\\])*?)"""(?P<rest>[^\n]*)|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'', re.S)
+
+
+def blank_triple_strings(text: str) -> str:
+    return _TOKEN_RE.sub(
+        lambda m: m[0] if m["triple"] is None else '""' + m["rest"] + "\n" * m["triple"].count("\n"), text)
+
+
+_DICT_OPEN = re.compile(r"(?:[=(,\[:{]|\breturn)\s*\{\s*$")
+
+
+def hide_dict_braces(code: str, inside: bool) -> str:
+    if inside or _DICT_OPEN.search(code):
+        return code.replace("{", "[").replace("}", "]")
+    return code
+
+
 def indent_of(raw: str) -> str:
     return raw[: len(raw) - len(raw.lstrip(" \t"))]
 
@@ -74,7 +92,8 @@ BANNED = [
     (re.compile(r"^\s*(?:pub\s+)?impl\b.*\bfor\b.*\{"), "E114", "`impl` mở khối bằng `:`"),
 ]
 
-_FN_HEADER = re.compile(r"^\s*(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*\((.*)\)\s*(->\s*.+?)?\s*:\s*$")
+_FN_HEADER = re.compile(r"^\s*(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*"
+                        r"\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*(->\s*.+?)?\s*:\s*$")
 _LAMBDA = re.compile(r"\bfn\s*\(")
 
 
@@ -112,7 +131,7 @@ def check_fn_params(code: str, ln: int, out: list[Diag]) -> tuple[str, bool] | N
 
 def lint_source(text: str) -> list[Diag]:
     out: list[Diag] = []
-    raw_lines = text.split("\n")
+    raw_lines = blank_triple_strings(text).split("\n")
     lines = [(i + 1, raw, strip_line(raw)) for i, raw in enumerate(raw_lines)]
     code_lines = [(ln, raw, code) for ln, raw, code in lines if code.strip()]
 
@@ -127,6 +146,7 @@ def lint_source(text: str) -> list[Diag]:
     for idx, (ln, raw, code) in enumerate(code_lines):
         ind = indent_of(raw)
         continuation = depth > 0
+        code = hide_dict_braces(code, continuation)
 
         if "\t" in ind:
             out.append(Diag(ln, "error", "E001", "thụt lề bằng tab: dùng 4 dấu cách"))

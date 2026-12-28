@@ -36,7 +36,7 @@ Biến phải được gán trước khi dùng. Không có biến chưa khởi t
 | Số nguyên | `int` (64-bit), `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64` |
 | Số thực | `float` (64-bit), `f32` |
 | Khác | `bool`, `char`, `str` (UTF-8) |
-| Tập hợp | `list[T]`, `dict[K, V]`, tuple `(A, B)` |
+| Tập hợp | `list[T]`, `dict[K, V]`, `array[T, N]` (cỡ cố định), tuple `(A, B)`; dữ liệu nhị phân là `list[u8]` |
 | Lựa chọn | `Option[T]` = `Some(x)` / `None` |
 | Lỗi | `Result[T, E]` = `Ok(x)` / `Err(e)` |
 | Chia sẻ | `Rc[T]`, `Arc[T]` (luôn tường minh); liên kết ngược: `Weak[Rc[T]]`, `Weak[Arc[T]]` |
@@ -44,6 +44,7 @@ Biến phải được gán trước khi dùng. Không có biến chưa khởi t
 
 Generic dùng ngoặc vuông: `list[int]`, `fn max[T: Ord](a: T, b: T) -> T:`.
 Tràn số nguyên gây panic ở cả debug và release; muốn quay vòng dùng `wrapping_add` v.v.
+Phép bit: `&`, `|`, `^`, `<<`, `>>`; không có `~`, `**`, `//`. Gán gộp chỉ có `+=`, `-=`, `*=`, `/=`, `%=`.
 
 ## 5. Hàm
 
@@ -161,7 +162,7 @@ let label = "chết" if hp <= 0 else "sống"   # biểu thức if: hai nhánh c
 ```
 
 `match` phải phủ mọi trường hợp; mỗi nhánh dạng `Pattern => biểu_thức`
-hoặc `Pattern =>` rồi khối thụt lề. `_` là nhánh mặc định.
+hoặc `Pattern =>` rồi khối thụt lề. `_` là nhánh mặc định; `A | B => ...` gộp nhiều mẫu.
 
 ## 9. Lỗi
 
@@ -369,7 +370,8 @@ name    = "first_game"
 version = "0.1.0"
 
 [deps]
-json = "1.2"
+shapes = { path = "../shapes" }    # hoặc { git = "https://github.com/o/r", tag = "v1.2" }
+# "@chu/ten" = "^1.2"              # gói từ registry: tên luôn có dạng "@chủ/tên"
 
 [c-deps.raylib]
 url = "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
@@ -385,17 +387,19 @@ sources = ["src/rglfw.c"]
 libs = ["opengl32", "gdi32", "winmm"]
 
 [host-deps]       # project không còn cross-compile được
-python = ">=3.10"
+python = "python3"   # tên lệnh hoặc đường dẫn tuyệt đối tới trình thông dịch
 ```
 
-Gói không được chạy code tùy ý lúc build (không có `build.rs`).
+Gói không được chạy code tùy ý lúc build. Script build viết bằng Dungeon (`script = "gen.dg"` trong `[c-deps.<name>]`,
+hoặc trong `[build]` cho cả project) và crate Rust (`cargo = true`) chỉ chạy khi `[permissions.<name>]`
+cho phép rõ bằng `read`, `write`, `env`, `run`; script không có mạng.
 
-Mỗi mục `[c-deps.<name>]` mô tả một dependency C: `url` lấy mã nguồn nén qua HTTPS,
+Mỗi mục `[c-deps.<name>]` mô tả một dependency C: `url` lấy mã nguồn nén (`.tar.gz`, `.tgz`, `.zip`) qua HTTPS,
 `sha256` kiểm tra nội dung nếu được khai báo, `path` dùng mã nguồn cục bộ thay cho
 `url`. `include` là thư mục header tương đối, `sources` là file C hoặc C++ cần biên dịch,
 `defines` là macro dạng `NAME` hoặc `NAME=VALUE`, `libs` là tên thư viện nối link.
 Trong `[c-deps.<name>]`, có thể dùng `git = "https://github.com/o/r"` cùng `tag = "x"`
-thay cho `url`; chỉ hỗ trợ GitHub (`github.com`).
+thay cho `url`; hỗ trợ `github.com`, `gitlab.com`, `codeberg.org` và `git.sr.ht`.
 
 Các bảng con theo hệ điều hành bổ sung hoặc cộng cấu hình cho phần chung:
 `[c-deps.<name>.linux]`, `[c-deps.<name>.windows]`,
@@ -403,10 +407,14 @@ Các bảng con theo hệ điều hành bổ sung hoặc cộng cấu hình cho 
 
 ## 16. Lệnh CLI
 
-`dg new` · `dg run` · `dg build [--release] [--target X]` · `dg test` · `dg fmt` ·
-`dg add` · `dg targets` · `dg lsp` · `dg audit`
+`dg new` · `dg check [--json]` · `dg run` · `dg build [--release] [--target X]` · `dg test` · `dg verify` ·
+`dg fmt` · `dg symbols <file.dg> --json` · `dg doc` · `dg add` · `dg update` · `dg audit` · `dg bindgen` ·
+`dg targets` · `dg lsp`; `dg --help` in đủ mọi lệnh.
 
-`dg add raylib` và `dg add sqlite` thêm cấu hình C dependency có sẵn. `dg build --deny-unsafe`
+`dg build --release --incremental` dành cho chương trình lớn: lần dịch lại nhanh hơn, chương trình có thể chạy chậm hơn 0–30%.
+
+`dg add raylib` và `dg add sqlite` thêm cấu hình C dependency có sẵn; `dg add @chủ/tên[@phiên-bản]`,
+`dg add <tên> --path <thư mục>` và `dg add <tên> --git <url> --tag <tag>` thêm gói Dungeon. `dg build --deny-unsafe`
 và `dg run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`.
 
 ### Kiểm thử
@@ -421,8 +429,8 @@ in `test <tên> ... ok` hoặc `test <tên> ... LỖI` (stderr thụt vào 4 d�
 `dg fmt` áp dụng một kiểu định dạng duy nhất; `dg fmt --check` chỉ kiểm tra và thoát lỗi nếu
 có file cần định dạng.
 
-Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64`, `windows-arm64`,
-`macos-arm64`, `macos-x64`, `wasm32`, `js` (sau).
+Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `linux-x64-gnu`, `linux-arm64-gnu`, `windows-x64`,
+`windows-arm64`, `macos-arm64`, `macos-x64`, `wasm32`, `js` (chạy bằng node).
 
 ## Hàm và method có sẵn (đã cài đặt)
 
@@ -446,13 +454,14 @@ Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `windows-x64`, `windows-arm
 | --- | --- |
 | File, thư mục, đường dẫn | `fs` (`entries` trả loại, kích thước, giờ sửa trong một lần gọi), `path` |
 | Duyệt mã nguồn, tìm trong file | `ignore` (theo `.gitignore`), `globs`, `grep`, `regex` |
-| Tiến trình, môi trường, giờ | `process` (`run`, `run_timeout`, `start` để đọc và ghi dần), `os`, `time` |
+| Tiến trình, môi trường, giờ | `process` (`run`, `run_timeout`, `start(cmd, args, process.launch())` để đọc và ghi dần; phải đọc cả `out` lẫn `err`, hoặc đặt đầu ra không cần thành `process.Wiring.Nothing`, vì ống đầy sẽ làm tiến trình con đứng lại), `os`, `time` |
 | Dòng lệnh tương tác | `term`, `keys`, `editor`, `width`, `io` |
 | Dữ liệu | `json`, `yaml`, `toml`, `base64`, `bin`, `gzip`, `sqlite` (có FTS5) |
-| Văn bản | `diff`, `qr` |
+| Văn bản | `diff`, `qr`, `html` (tạo HTML đã escape), `unicode` (tập ký tự theo loại, hệ chữ) |
 | Mạng | `fetch` (HTTP client, `stream` cho SSE), `http` (server), `ws`, `net` (TCP, UDP, TLS), `webrtc` (kênh dữ liệu, âm thanh và hình ảnh đã nén) |
 | Chạy đồng thời | `task` (`async`), `thread`, `pool` |
 | Mật mã, số ngẫu nhiên, toán | `crypto`, `random`, `math` |
+| Gọi Python | `python` (dùng qua `import py`) |
 
 `dtls`, `srtp`, `rtp`, `ice`, `turn`, `sctp`, `sdp`, `h2` là phần lõi mà `webrtc`, `http` và `fetch` dùng; ứng dụng thường không gọi trực tiếp.
 

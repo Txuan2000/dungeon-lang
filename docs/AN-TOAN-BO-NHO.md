@@ -71,7 +71,7 @@ panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `
 | Ref qua `await` | (Send/Pin) | C/R | tham số async nhận theo giá trị, `inout` bị cấm | `run/ms_async_by_value`, `fail/a55_async_inout_param` |
 | `Group` sống lâu hơn `task.group` | E0597 | R | `task.Group` như `thread.Scope`: chỉ dùng làm receiver của `.spawn`, không trả/lưu/bắt vào closure | `fail/ms_group_escapes_scope` |
 | FFI: con trỏ thô / gọi C ngoài `unsafe:` | cần `unsafe` | R | `ptr` đọc/ghi, gọi C, đọc `union` cần `unsafe:` | `fail/23_c_call_outside_unsafe`, `24_ptr_read_outside_unsafe`, `25_unsafe_fn_without_safe`, `34_union_read_outside_unsafe` |
-| Tràn stack do đệ quy vô hạn | abort có thông báo | C | **đã sửa**: `panic: tràn ngăn xếp (đệ quy quá sâu)`, exit 101 (Windows: vectored handler + SetThreadStackGuarantee; POSIX: sigaltstack, chưa chạy thử trên POSIX; JS: RangeError). `dg run` không còn trả 0 khi native crash | `panic/ms_stack_overflow`, `ms_stack_overflow_thread`, `ms_stack_overflow_async` |
+| Tràn stack do đệ quy vô hạn | abort có thông báo | C | **đã sửa**: `panic: tràn ngăn xếp (đệ quy quá sâu)`, exit 101 (Windows: vectored handler + SetThreadStackGuarantee; POSIX: sigaltstack, CI chạy trên Linux và macOS; JS: RangeError). `dg run` không còn trả 0 khi native crash | `panic/ms_stack_overflow`, `ms_stack_overflow_thread`, `ms_stack_overflow_async` |
 
 Tổng kết các test thêm trong đợt này: **28** `fail/ms_*` (R), **3** `run/ms_*` (C, mỗi file nhiều tình huống),
 **7** `panic/ms_*` (P), **6** chương trình hở. Các test `run` chạy qua C debug (đã có UBSan), Cranelift, `--release`
@@ -85,8 +85,9 @@ view cạnh sửa của chủ trong các dạng được kiểm tra ở bảng, 
 chia sẻ chỉ qua giá trị/channel), mọi truy cập ngoài biên là panic có vị trí.
 
 **Không bảo đảm:**
-- **Runtime C (`dg_rt.h`) và mã C do compiler sinh được tin cậy.** Không có chứng minh hình thức; kiểm tra
-  bằng test, UBSan ở build debug, và `docs/AUDIT-RUNTIME.md` (fuzz stdlib/runtime còn thiếu — xem mục 5).
+- **Runtime C (`dg_rt.h`) và mã C do compiler sinh được tin cậy.** CBMC chứng minh một phần
+  runtime trong giới hạn kích thước (bảng ở `DESIGN.md`, job CI `proofs`); phần còn lại kiểm bằng test, ASan/UBSan/LSan/TSan trên CI, fuzz
+  (`tests/fuzz`) và `docs/AUDIT-RUNTIME.md`.
 - **`unsafe:` và `@safe`**: `ptr[T]` (`as_ptr`, `offset`, `read`, `write`) và hàm C do người viết khẳng định
   an toàn. Dangling pointer sau khi list đổi chỗ bộ nhớ là việc của người viết khối `unsafe:`.
   Chỉ có kiểm null lúc chạy.
@@ -141,12 +142,11 @@ Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương 
 Cũng quan sát (không phải lỗ): `fn make(s: str) -> View` (trả `ref struct` theo giá trị) biên dịch được và an toàn
 vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay vì panic.
 
-## 5. Chưa làm được trên Windows, để chờ Linux
+## 5. Kiểm trên Linux
 
-Theo quyết định "chỉ Windows" nên các mục sau **chưa chạy**: ThreadSanitizer cho thread/async/channel;
-AddressSanitizer (UBSan đã có ở debug nhưng không bắt use-after-free của lỗ 1–2); fuzz phần sinh mã và so kết
-quả giữa các backend; audit `dg_rt.h`; Miri-tương-đương không có. Test `ms_threads_shared_read` được viết
-dạng stress để dùng lại cho TSan/ASan.
+CI GitHub chạy ThreadSanitizer cho thread/async/channel, AddressSanitizer (bắt được use-after-free của lỗ 1–2, điều UBSan không làm được) và fuzz thư viện chuẩn
+ở mỗi PR. `dg_rt.h` đã được audit (`docs/AUDIT-RUNTIME.md`). `scripts/fuzz_backends.py` sinh chương trình rồi so mọi backend, hiện chạy tay.
+Không có công cụ tương đương Miri. Test `ms_threads_shared_read` viết dạng stress để TSan và ASan dùng lại.
 
 ## 6. Chi phí so với Rust
 

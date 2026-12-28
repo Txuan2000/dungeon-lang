@@ -201,6 +201,12 @@ def self_test(tasks: list[dict], dg: str) -> int:
             fine = got["ok"] if kind == "refs" else got["compiled"] and not got["tested"]
             bad += not fine
             print(f"{'ok  ' if fine else 'FAIL'} {kind:<5} {t['id']}" + ("" if fine else f": {got['reasons']}"))
+    repo = ROOT.parent.parent
+    for path in [*repo.glob("crates/dg-front/std/*.dg"), *repo.glob("tests/run/*.dg")]:
+        for d in lint_source(path.read_text(encoding="utf-8")):
+            if d.level == "error":
+                bad += 1
+                print("FAIL lint", d.format(str(path)))
     return 1 if bad else 0
 
 

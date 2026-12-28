@@ -188,15 +188,15 @@ fn sum_parallel(xs: list[int]) -> int:
 
 ## 6. Backend và chế độ build
 
-Dungeon có hai chế độ build: Cranelift cho debug để biên dịch tức thì, và sinh ra C rồi dùng `zig cc` cho release để có tối ưu ngang LLVM/GCC.
+Dungeon có hai chế độ build: Cranelift cho debug để biên dịch tức thì, và sinh LLVM IR rồi dịch bằng LLVM trong zig cho release. Phần nào hai backend này chưa hỗ trợ thì `dg` lùi về backend sinh C (`zig cc`).
 
 | Chế độ | Lệnh | Backend | Ưu tiên |
 | --- | --- | --- | --- |
-| Debug | `dg run`, `dg build` | Cranelift, nhúng sẵn trong binary | Tốc độ biên dịch, không phụ thuộc gì |
-| Release | `dg build --release` | Sinh ra C, rồi gọi `zig cc` | Tốc độ chạy của chương trình |
+| Debug | `dg run`, `dg build` | Cranelift, nhúng sẵn trong binary | Tốc độ biên dịch |
+| Release | `dg build --release` | Sinh LLVM IR, dịch bằng zig | Tốc độ chạy của chương trình |
 
-- Cranelift sinh mã x86_64, aarch64, riscv64. Linker tự viết bằng crate `object`.
-- `zig cc` được tự tải về `~/.dg/toolchain/` ở lần build release đầu tiên, với phiên bản và hash SHA-256 ghim cứng theo phiên bản `dg`.
+- Cranelift sinh mã x86_64 và aarch64 cho Windows x64, Linux và macOS; các target khác dùng backend sinh C ở bản debug. Linker tự viết dùng cho Windows x64 và Linux x64/arm64 (musl) khi không có thư viện hệ thống; còn lại link bằng zig.
+- zig được tự tải về `~/.dg/toolchain/` ở lần build đầu tiên (cả debug cũng cần, để dịch phần runtime viết bằng C), với phiên bản và hash SHA-256 ghim cứng theo phiên bản `dg`.
 - Giai đoạn 1 chỉ dùng backend sinh C để sớm có ngôn ngữ chạy được. Cranelift được thêm ở giai đoạn 4.
 
 ## 7. Cross-compile
@@ -206,10 +206,10 @@ Mọi target được chọn bằng một cờ, từ bất kỳ máy host nào: 
 | Target | Độ khó | Ghi chú |
 | --- | --- | --- |
 | Linux x64 / arm64 / riscv64 | Dễ | Link tĩnh, gọi syscall trực tiếp hoặc dùng musl |
-| WebAssembly (`wasm32`) | Dễ | Chỉ có ở chế độ release (sinh C + `zig cc`) |
+| WebAssembly (`wasm32`) | Dễ | Luôn qua backend sinh C (`zig cc`), cả debug lẫn release |
 | Windows x64 / arm64 | Vừa | Tự sinh import stub cho `kernel32`/`ucrt`, không cần Visual Studio |
 | macOS arm64 / x64 | Vừa | Cần ký ad-hoc để chạy được trên Apple Silicon |
-| Nhúng, không OS | Vừa | Chế độ `--no-std` |
+| Nhúng, không OS | Vừa | Chế độ `--no-std`, chưa có |
 | Android / iOS | Khó | Cần NDK/SDK, làm sau cùng |
 
 **Thư viện chuẩn chia lớp theo target** bằng `when os == ...`, nên code người dùng chỉ gọi `std.os` mà không phải tự rẽ nhánh.
@@ -218,7 +218,7 @@ Mọi target được chọn bằng một cờ, từ bất kỳ máy host nào: 
 
 Hai giới hạn chấp nhận: gọi Python luôn cần `libpython` của máy đích; thư viện Rust hoặc C++ đã build sẵn chỉ dùng được cho đúng target đã build.
 
-**Web:** `wasm32` là target web đầu tiên, đủ cho game và tool chạy trong trình duyệt. Khi làm framework web sẽ thêm target `js` (backend sinh JavaScript) cho tầng UI; logic nặng vẫn chạy bằng wasm.
+**Web:** `wasm32` là target web đầu tiên, đủ cho game và tool chạy trong trình duyệt. Target `js` (backend sinh JavaScript) dành cho tầng UI; logic nặng vẫn chạy bằng wasm.
 
 ## 8. Nguyên tắc không phụ thuộc máy host
 
@@ -255,7 +255,7 @@ Toàn bộ công cụ nằm trong file `dg`. Thư viện chuẩn và runtime đ�
 | `dg run [file.dg]` | Biên dịch debug và chạy ngay |
 | `dg build [--release] [--target X]` | Biên dịch ra file thực thi |
 | `dg test` | Chạy test |
-| `dg fmt` | Định dạng code theo một chuẩn duy nhất, không có tuỳ chọn |
+| `dg fmt` | Định dạng code theo một chuẩn duy nhất, không chỉnh được kiểu; `--check` chỉ kiểm tra |
 | `dg add <gói>` | Thêm thư viện vào `dg.toml` |
 | `dg targets` | Liệt kê các target được hỗ trợ |
 | `dg lsp` | Chạy language server cho VS Code và các editor khác |
@@ -266,10 +266,16 @@ Các lệnh bổ sung đã có:
 
 | Lệnh | Chức năng |
 | --- | --- |
-| `dg check [file.dg]` | Chỉ kiểm tra lỗi, không cần Zig |
+| `dg check [file.dg] [--json]` | Chỉ kiểm tra lỗi, không cần Zig |
 | `dg test [file.dg] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
 | `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh hợp đồng và `@no_panic` cho mọi đầu vào; exit 0 chỉ khi có hàm để kiểm và mọi hàm được chứng minh mà không cần giả định; không kiểm tính kết thúc và hết ngăn xếp; hàm còn dựa vào hàm được gọi chưa chứng minh thì báo riêng và exit 1 |
 | `dg emit-c [file.dg] [--release]` | In mã C sinh ra |
+| `dg build --release --incremental` | Chương trình lớn: dịch lại nhanh hơn, chạy có thể chậm hơn 0–30% |
+| `dg build -g` | Kèm thông tin gỡ lỗi cho gdb, lldb, Visual Studio |
+| `dg symbols <file.dg> --json` | Các hàm, kiểu và field của một file |
+| `dg bindgen <header.h>` | In binding Dungeon sinh từ header C |
+| `dg update`, `dg audit`, `dg publish` | Giải lại phiên bản, tra lỗ hổng, đóng gói cho registry |
+| `dg toolchain install` | Tải zig trước khi cần |
 | `dg build --python` | Sinh module CPython từ các hàm `@export_python` |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn |
 | `dg self-update [--check]` | Cập nhật `dg` sau khi kiểm tra checksum và chữ ký số (S14) |
@@ -353,7 +359,7 @@ fn main():
 
 ### 10.2. `std.process`
 
-`import std.process` chạy chương trình con, không qua shell: `process.run(cmd, args)` trả `Result[Output, Error]`, `Output` gồm `code`, `stdout`, `stderr`; `process.run_timeout(cmd, args, ms)` giết tiến trình khi quá hạn. Mã thoát khác 0 vẫn là `Ok`. Lỗi: `NotFound`, `PermissionDenied`, `TimedOut`, `Other`. `process.start(..)` chạy chương trình con song song với các task `async`: ghi stdin, đọc stdout/stderr dần, đợi có hạn, giết cả cây tiến trình.
+`import std.process` chạy chương trình con, không qua shell: `process.run(cmd, args)` trả `Result[Output, Error]`, `Output` gồm `code`, `stdout`, `stderr`; `process.run_timeout(cmd, args, ms)` giết tiến trình khi quá hạn. Mã thoát khác 0 vẫn là `Ok`. Lỗi: `NotFound`, `PermissionDenied`, `TimedOut`, `Other`. `process.start(cmd, args, process.launch())` chạy chương trình con song song với các task `async`: ghi stdin, đọc stdout/stderr dần, đợi có hạn, giết cả cây tiến trình. Ống không ai đọc sẽ đầy và làm tiến trình con đứng lại, nên đầu ra không cần thì đặt `process.Wiring.Nothing`.
 
 ```dg
 import std.process
@@ -375,14 +381,15 @@ name    = "first_game"
 version = "0.1.0"
 
 [deps]
-json = "1.2"
+shapes     = { path = "../shapes" }    # hoặc { git = "https://...", tag = "..." }
+"@chu/ten" = "^1.2"                    # gói từ registry
 
 [c-deps]          # tải mã nguồn, build bằng zig cc cho đúng target
 sdl2   = { git = "https://github.com/libsdl-org/SDL", tag = "release-2.30.0" }
 sqlite = { url = "https://sqlite.org/.../sqlite-amalgamation.zip" }
 
 [host-deps]       # lối thoát: project không còn cross-compile được
-python = ">=3.10"
+python = "python3"
 ```
 
 Các khóa bổ sung của `dg.toml`:
@@ -430,16 +437,16 @@ Mã nguồn .dg ──▶ Lexer ──▶ Parser ──▶ Kiểm tra kiểu
                           ┌───────────────────┴───────────────────┐
                           ▼                                       ▼
           Debug · dg run, dg build             Release · dg build --release
-          Cranelift ──▶ Linker tự viết           Sinh mã C ──▶ zig cc
-          (x64, arm64,   (ELF, PE, Mach-O)       (tối ưu qua   (tự tải,
-           riscv64)                                LLVM)         ghim hash)
+          Cranelift ──▶ Linker tự viết           Sinh LLVM IR ──▶ zig
+          (x64, arm64)   (ELF, PE; còn lại       (tối ưu qua   (tự tải,
+                          link bằng zig)          LLVM)         ghim hash)
                           └───────────────────┬───────────────────┘
                                               ▼
                                 File thực thi cho target
                              (một file, không phụ thuộc host)
 ```
 
-Mọi bước đến IR dùng chung; chỉ backend khác nhau. Mọi truy cập ra bên ngoài (tải Zig, gọi `zig cc`, đọc cache) chỉ nằm trong `src/toolchain.rs`.
+Mọi bước đến IR dùng chung; chỉ backend khác nhau. Target hay tính năng mà Cranelift hoặc LLVM IR chưa hỗ trợ thì đi qua backend sinh C. Mọi truy cập ra bên ngoài (tải Zig, gọi `zig cc`, đọc cache) chỉ nằm trong `src/toolchain.rs`.
 
 | Việc | Crate Rust đề xuất |
 | --- | --- |
@@ -467,10 +474,10 @@ Tám giai đoạn, mỗi giai đoạn kết thúc bằng một mốc chạy đư
 6. **Mở rộng.** Rust qua cbindgen, gọi Python, C++ tập con, Windows/macOS bằng backend tự viết, backend sinh JS cho tầng UI web, các pass tối ưu riêng trên IR.
     - Mốc: cùng một project build giống từng byte trên host Linux và Windows.
 7. **Backend web.** Bộ công cụ dựng ứng dụng web phía server: HTTP server, định tuyến và handler, request/response
-    JSON, middleware, cấu hình, phục vụ file tĩnh và kết nối cơ sở dữ liệu qua pool. Tận dụng `std.async`, `std.net`
+    JSON, middleware, cấu hình, phục vụ file tĩnh và kết nối cơ sở dữ liệu qua pool. Tận dụng `std.task`, `std.net`
     và backend JS/wasm đã có; có hướng dẫn triển khai ứng dụng.
     - Mốc: ứng dụng web mẫu có REST API, lưu dữ liệu, phục vụ trang tĩnh và chạy được trên target được hỗ trợ.
-8. **Server game.** Dữ liệu nhị phân qua mạng (`bytes`, đọc/ghi số nguyên theo thứ tự byte), executor async đa
+8. **Server game.** Dữ liệu nhị phân qua mạng (`list[u8]`, đọc/ghi số nguyên theo thứ tự byte), executor async đa
     luồng, HTTP/1.1 server tối thiểu + WebSocket, tắt êm khi nhận tín hiệu dừng, giới hạn mặc định chống DoS. Cần
     trước: nợ mạng của giai đoạn 5–6 (UDP, timeout từng thao tác, DNS không chặn, epoll/kqueue, TLS trên
     Linux/macOS và TLS phía server). Kế hoạch: `docs/KE-HOACH-GIAI-DOAN-8.md`.
@@ -507,7 +514,7 @@ Mã `F` là yêu cầu chức năng, `N` là yêu cầu phi chức năng; cột 
 | F22 | `std.process`: chạy chương trình con không qua shell (mục 10.2) | 4 |
 | F23 | `[permissions]`, `[build]`, `[host-deps]` theo hệ điều hành trong `dg.toml` (mục 11) | 3 |
 | F24 | `dg build/run/test/check` không tham số tìm `dg.toml` gần nhất từ thư mục hiện tại đi lên | 4 |
-| F25 | Kiểu `bytes` cho dữ liệu nhị phân; `std.net` (TCP/UDP/TLS) đọc/ghi `bytes`; đọc/ghi số nguyên và số thực theo little/big-endian | 8 |
+| F25 | Dữ liệu nhị phân là `list[u8]`; `std.net` (TCP/UDP/TLS) đọc/ghi `list[u8]`; `std.bin` đọc/ghi số nguyên và số thực theo little/big-endian | 8 |
 | F26 | Executor async đa luồng: task chạy trên nhiều nhân CPU, chỉ task thỏa `Send` mới được chuyển thread | 8 |
 | F27 | HTTP/1.1 server tối thiểu và WebSocket (RFC 6455) phía server, trên TCP và TLS | 8 |
 | F28 | Bắt tín hiệu dừng (Ctrl+C, SIGTERM) thành sự kiện async để tắt server êm | 8 |
@@ -544,8 +551,8 @@ Bảo mật được đặt ở bốn tầng: ngôn ngữ, FFI, chuỗi cung ứ
 | S14 | Chuỗi cung ứng | Bản phát hành `dg` có chữ ký số và checksum; `dg self-update` kiểm tra chữ ký trước khi thay binary | 4 |
 | S15 | Công cụ | Mở project bằng editor (`dg lsp`) không bao giờ chạy code của project hay của gói phụ thuộc | 5 |
 | S16 | Output | File release bật sẵn PIE/ASLR, NX, RELRO, stack canary trên các target có hỗ trợ | 4 |
-| S17 | Stdlib | `std.random.secure` lấy từ nguồn ngẫu nhiên của hệ điều hành; so sánh hằng thời gian cho dữ liệu bí mật; mật mã chỉ dùng thư viện đã được kiểm định, không tự viết. Ngoại lệ duy nhất: SHA-1 nội bộ của `std.ws` cho bắt tay WebSocket (RFC 6455 bắt buộc, không bảo vệ dữ liệu), không lộ ra cho người dùng, kiểm bằng vector FIPS | 5 |
-| S18 | Web | Template của framework web tự escape HTML (chống XSS); code JS sinh ra không dùng `eval`, chạy được dưới CSP chặt | 6 |
+| S17 | Stdlib | `std.random.secure_int`/`secure_bytes` lấy từ nguồn ngẫu nhiên của hệ điều hành; so sánh hằng thời gian cho dữ liệu bí mật; mật mã chỉ dùng thư viện đã được kiểm định, không tự viết. Ngoại lệ duy nhất: SHA-1 nội bộ của `std.ws` cho bắt tay WebSocket (RFC 6455 bắt buộc, không bảo vệ dữ liệu), không lộ ra cho người dùng, kiểm bằng vector FIPS | 5 |
+| S18 | Web | HTML tạo bằng `std.html` tự escape theo ngữ cảnh (chống XSS); code JS sinh ra không dùng `eval`, chạy được dưới CSP chặt | 6 |
 | S19 | Quy trình | Fuzz lexer, parser và stdlib trong CI; chạy sanitizer cho runtime viết bằng C | 2 |
 | S20 | Quy trình | Có `SECURITY.md`, kênh báo lỗi riêng tư và quy trình công bố lỗ hổng | 4 |
 | S21 | Mạng | Server mặc định có giới hạn: kích thước header HTTP, frame/message WebSocket, gói UDP, số kết nối và timeout nhàn rỗi; muốn nới phải cấu hình tường minh | 8 |

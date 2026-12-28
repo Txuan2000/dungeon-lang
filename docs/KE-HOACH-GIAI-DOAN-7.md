@@ -2,7 +2,7 @@
 
 Mục tiêu: dùng Dungeon để xây dựng và triển khai ứng dụng web phía server. Giai đoạn này tạo trải nghiệm web tổng quát; server game nhiều người chơi thuộc giai đoạn 8.
 
-**Trạng thái (24/12/2026): MVP xong; pool bất đồng bộ (`std.pool`) thêm ngày 25/12/2026.** `std.http` và `examples/web_todo`; thiết kế ở `DESIGN.md`, mục `std.http`.
+**Trạng thái (24/12/2026): MVP xong; pool bất đồng bộ (`std.pool`) thêm ngày 25/12/2026, HTTP/2 cùng ngày; WebSocket và UDP xong ở giai đoạn 8.** `std.http` và `examples/web_todo`; thiết kế ở `DESIGN.md`, mục `std.http`.
 
 ## Phạm vi MVP
 

@@ -2,6 +2,8 @@
 
 Ngày: 12/12/2026 · Nguồn: dự án `dng-code` (D:\ws\rust\dng-code)
 
+> Ghi theo tên lúc đó: `dng` nay là `dg`, đuôi `.dng` nay là `.dg` (`.dng` vẫn đọc được), `dng_rt.h` nay là `dg_rt.h`.
+
 ## Bối cảnh
 
 dng-code dùng Dungeon làm **ngôn ngữ chính thức cho extension mặc định** (`dng-code/extensions/`).

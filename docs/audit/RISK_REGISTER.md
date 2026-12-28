@@ -141,25 +141,25 @@ Tóm tắt:
 
 Giới hạn async (chưa dùng chung với `std.thread`, task tách rời bị bỏ), TLS/UDP/DNS bất đồng bộ, `[c-deps]` trong gói, registry (`dg publish`, chữ ký chỉ mục), LSP phân tích lại toàn project mỗi lần tìm tham chiếu, `dg_net_read` cắt UTF-8 giữa hai gói TCP, `dg_dremove` O(n), seed hash cố định (HashDoS), `std.process` thừa kế handle trên Windows, Python 3.8–3.13 chưa thử, WASI chưa chạy runtime thật. Giữ nguyên trong danh sách nợ giai đoạn sau.
 
-## Cập nhật trạng thái (16/12/2026)
+## Cập nhật trạng thái (28/12/2026)
 
 | ID | Trạng thái |
 |---|---|
 | R-01 | ĐÃ SỬA (2d2fb0e, 3aea0cc) |
 | R-02 | ĐÃ SỬA (musl: giới hạn ngăn xếp lấy từ RLIMIT_STACK; WSL: 3 chương trình tràn ngăn xếp exit 101) |
 | R-03 | ĐÃ SỬA (2d2fb0e) |
-| R-04 | MỞ (chưa có phút Actions; đã thêm permissions + ghim SHA + job audit). 17/12/2026: chủ dự án quyết định không tính là nợ của giai đoạn; rủi ro vẫn mở, kiểm chứng tại máy bằng `make verify` |
-| R-05 | ĐÃ SỬA phần Linux (epoll; 2000 socket rảnh 172 ms so với 1093 ms); macOS còn poll |
+| R-04 | ĐÃ SỬA (CI tự chạy cho mỗi PR và mỗi lần push vào `main` từ 23/12/2026) |
+| R-05 | ĐÃ SỬA (Linux dùng epoll: 2000 socket rảnh 172 ms so với 1093 ms; macOS dùng kqueue) |
 | R-06 | ĐÃ SỬA một phần (project_root không cần node; dòng SKIPPED: đếm được) |
-| R-07 | ĐÃ SỬA một phần (`scripts/check_qemu.sh`: cả 128 chương trình `tests/run` chạy thật dưới QEMU linux-arm64 và linux-riscv64, 128/128 mỗi bên; macOS, Windows arm64 và wasm32-wasi vẫn chưa chạy) |
-| R-08 | ĐÃ SỬA một phần (CHANGELOG, CONTRIBUTING; chưa gắn tag) |
+| R-07 | ĐÃ SỬA (CI chạy thật trên macOS x64/arm64, Linux arm64, Windows arm64, và wasm32 qua node; `tests/run` chạy dưới QEMU linux-arm64 và linux-riscv64) |
+| R-08 | ĐÃ SỬA (CHANGELOG, CONTRIBUTING; tag từ `v0.1.1`) |
 | R-09 | ĐÃ SỬA (cargo audit trong CI; serde_json cập nhật; curve25519-dalek: backend serial) |
-| R-10 | ĐÃ SỬA một phần (POSIX glibc/macOS nạp OpenSSL bằng `dlopen`; test vòng 64 KB, sai tên máy, CA lạ, 6 client đồng thời đều đạt trên Linux x64 glibc; musl tĩnh và wasm vẫn `Err`; macOS chưa thử; chưa TLS server) |
-| R-11 | ĐÃ SỬA phần lớn (test đột biến cố định seed cho `std.json` và cho giải nén tar.gz/zip; `scripts/check_tsan.sh`: 22 chương trình có thread sạch; ASan+UBSan 128/128 sau các thay đổi runtime; chưa có cargo-fuzz/libFuzzer chạy dài) |
+| R-10 | ĐÃ SỬA trừ wasm (Linux glibc nạp OpenSSL bằng `dlopen`; Linux musl tĩnh và macOS dùng mbedTLS link sẵn; có TLS phía máy chủ; wasm vẫn `Err`) |
+| R-11 | ĐÃ SỬA phần lớn (test đột biến cố định seed cho `std.json` và cho giải nén tar.gz/zip; `scripts/check_tsan.sh`: 22 chương trình có thread sạch; ASan+UBSan 128/128 sau các thay đổi runtime; `fuzz-long.yml` chạy cargo-fuzz và fuzz thư viện chuẩn 3 giờ mỗi tuần) |
 | R-12 | ĐÃ SỬA |
 | R-13 | ĐÃ SỬA |
 | R-14 | ĐÃ SỬA |
 | R-15 | ĐÃ SỬA |
 | R-16 | ĐÃ SỬA |
 
-Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 481/481, `run_all.sh` 444/444. Windows: `run_all.sh` 558/558.
+Số đo ngày 16/12/2026. Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 481/481, `run_all.sh` 444/444. Windows: `run_all.sh` 558/558.

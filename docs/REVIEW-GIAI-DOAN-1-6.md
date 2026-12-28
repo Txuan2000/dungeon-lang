@@ -4,6 +4,9 @@
 không dựa vào tài liệu tiến độ. Hai agent đọc code độc lập (giai đoạn 1–3 và 4–6, chỉ đọc + chạy thử bằng binary đã
 build); các phát hiện nghiêm trọng được kiểm lại bằng tay (mục "Đã kiểm lại"). Chỉ kiểm chứng trên Windows.
 
+> Báo cáo ngày 07/12/2026, giữ nguyên làm hồ sơ. Từ đó F13 và S9 đã làm xong (`import rust`, `import py`, 25/12/2026), CI kiểm mọi nền tảng ở mỗi PR và chạy game raylib
+> trên Linux. Trạng thái hiện tại: `TIEN-DO.md`.
+
 ## Tổng hợp
 
 | Kết luận | Giai đoạn 1–3 (24 mục) | Giai đoạn 4–6 (28 mục) |

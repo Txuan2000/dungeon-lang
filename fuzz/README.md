@@ -12,5 +12,5 @@ cargo +nightly fuzz run parse -- -max_total_time=60
 To exercise indentation-heavy input, run `cargo +nightly fuzz run parse_indent
 -- -max_total_time=60`.
 
-CI one-liner (after installing `cargo-fuzz`): `cargo +nightly fuzz run parse
--- -max_total_time=60`
+CI runs each target for 60 seconds on every pull request, and for three hours
+once a week (`.github/workflows/fuzz-long.yml`).

@@ -1,4 +1,4 @@
-# Dungeon compiler — thiết kế triển khai (giai đoạn 1 + lõi giai đoạn 2)
+# Dungeon compiler — thiết kế triển khai
 
 Đặc tả gốc: `docs/Dungeon-dac-ta-va-yeu-cau.md`, `docs/dungeon-ai-harness/spec/*`. File này ghi các
 quyết định triển khai mà đặc tả chưa nói. Mâu thuẫn giữa hai bên → theo đặc tả, sửa file này.
@@ -14,6 +14,12 @@ quyết định triển khai mà đặc tả chưa nói. Mâu thuẫn giữa hai
 | `dg-cgen` | IR → C11 + runtime C nhúng | `emit_c(&program) -> String` |
 | `dg-cbind` | Zig do `zig translate-c` in ra → mã nguồn module binding `.dg` (giai đoạn 3) | `generate(zig, baseline, &opts) -> Binding` |
 | `dg-fmt` | `dg fmt`: định dạng chuẩn, kiểm AST không đổi (giai đoạn 4) | `format(src) -> Result<String, String>` |
+| `dg-opt` | tối ưu IR trước mọi backend release | `optimize(&mut program)` |
+| `dg-clif` | IR → object bằng Cranelift, cho bản debug | `compile(&program, target)` |
+| `dg-llvm` | IR → LLVM IR, cho `--release` | `compile(&program, target)` |
+| `dg-jsgen` | IR → JavaScript | `emit_js(&program)` |
+| `dg-link` | linker ELF và PE/COFF tự viết | `link_static(..)`, `link_pe(..)` |
+| `dg-verify` | IR → câu hỏi SMT cho `dg verify` | `verify(..)` |
 | `dg` | CLI + `toolchain.rs` (tải Zig ghim hash, gọi `zig cc`) | binary `dg` |
 
 Cần sửa hợp đồng (`dg-ast`, `dg-ir`, chữ ký API)? Không tự sửa: ghi vào báo cáo cuối cho người điều phối.
@@ -94,7 +100,7 @@ Gọi hàm cũng được dùng đối số có tên.
 
 **Module.** `import std.fs` nạp `std/fs.dg` (nhúng `include_str!` trong dg-front); truy cập bằng
 `fs.read_text`, kiểu `fs.Error`. Bên trong module, tên của chính module dùng trần. `import` khác
-std → lỗi chưa hỗ trợ. `std/prelude.dg` luôn được nạp: `enum Option[T]: Some(T) None` và
+std nạp module của project hoặc của gói trong `[deps]` (xem "Gói Dungeon"); không thấy file → lỗi. `std/prelude.dg` luôn được nạp: `enum Option[T]: Some(T) None` và
 `enum Result[T, E]: Ok(T) Err(E)` (thứ tự variant là hợp đồng với IR).
 `@extern("sym")` + `fn` không thân chỉ được dùng trong std → `Func::extern_c`.
 S7/S1: shim `@extern` tên `*_raw` hoặc `__*` (tin người gọi: biên `off`, NUL cuối `args`...) chỉ gọi được từ module std; mã người dùng gọi → lỗi biên dịch "hàm nội bộ của module std" (`FnDef::is_std_private`, `check.rs`), không có trong gợi ý của LSP/`dg doc`. `@extern` có tên công khai (`math.sin`, `io.write`, `time.now_ms`...) vẫn gọi được. Hàm `## @internal` thuần Dungeon chỉ ẩn khỏi tài liệu: chúng an toàn bộ nhớ nhờ kiểm tra của chính ngôn ngữ, không bị cấm. Runtime C/JS còn kiểm đối số (`dg_net_write`/`dg_tls_write` với `off`, `dg_proc_run` với `args` thiếu NUL) như lớp phòng thủ thứ hai.
@@ -132,12 +138,13 @@ kiểm tra kiểu. `os` ∈ linux/windows/macos/wasi/none, `arch` ∈ x86_64/aar
 | `panic(msg: str)` | → never | Builtin Panic |
 | `range(n)`, `range(a, b)` | chỉ trong `for` | hạ thành vòng lặp |
 | `s.len() s.at(i) s.slice(a,b) s.lines() s.split(sep) s.trim() s.parse_int() s.contains(x) s.starts_with(x) s.ends_with(x) s.chars()` | str | Builtin Str* |
+| `s.strip_prefix(x) s.strip_suffix(x) -> Option[str]`, `s.count(x) -> int` | str | viết bằng Dungeon trong `std/prelude.dg` |
 | `xs.len() xs.is_empty() xs.at(i) xs.push(x) xs.pop() xs.remove(i) xs.insert(i,x) xs.clear() xs.slice(a,b)` + `xs[i]`, `xs[i] = v` | list (`at` = clone phần tử, `slice` = bản sao `[a, b)`; `push/pop/remove/insert/clear` cần `inout`) | Builtin List* / Place::Index |
 | `assert(cond)`, `assert(cond, msg: str)`, `assert_eq(a, b)` | giai đoạn 4, xem "dg test" | If + Panic(Format) |
 | `random.secure_int(lo, hi) -> int`, `random.secure_bytes(n) -> list[u8]` (`import std.random`) | CSPRNG của OS (S17), `lo > hi` → panic | `@extern dg_random_secure_int` |
 | `random.rng(seed) -> Rng`, `rng.next_int(lo, hi)`, `rng.next_float()` (inout) | splitmix64 tất định, không an toàn mật mã | `@extern dg_rng_int/dg_rng_float` |
 | `crypto.constant_time_eq(a: str, b: str) -> bool` (`import std.crypto`) | so sánh hằng thời gian (S17) | `@extern dg_crypto_constant_time_eq` |
-| `io.read_line() io.read_all() io.write(s) io.eprint(s)`, `os.args() os.env(n) os.exit(c) os.name() os.arch()`, `fs.write_text/append_text/exists/is_dir/list_dir/create_dir_all/remove/rename`, `path.join/parent/file_name/extension/with_extension/is_absolute`, `time.now_ms() unix_ms() sleep_ms(n)` (`import std.io` ...), `os.exe_path()`, `process.run/run_timeout` (`import std.process`) | xem "std.io / os / fs / path / time" và "std.process" | `@extern dg_io_* dg_os_* dg_fs_* dg_time_*` (path: thuần Dungeon) |
+| `io.read_line() io.read_all() io.write(s) io.eprint(s) io.flush()`, `os.args() os.env(n) os.exit(c) os.name() os.arch() os.pid() os.temp_dir()`, `fs.read_text/write_text/append_text/read_bytes/write_bytes/append_bytes/stat/exists/is_dir/is_link/real_path/list_dir/entries/walk/glob/create_dir_all/remove/remove_all/rename`, `path.join/parent/file_name/extension/with_extension/is_absolute`, `time.now_ms() unix_ms() sleep_ms(n)` (`import std.io` ...), `os.exe_path()`, `process.run/run_timeout/run_with/start` (`import std.process`) | xem "std.io / os / fs / path / time" và "std.process" | `@extern dg_io_* dg_os_* dg_fs_* dg_time_*` (path: thuần Dungeon) |
 | `x.to_int() to_i8..to_i64 to_u8..to_u64 to_float() to_f32() to_char()` | chuyển kiểu số có kiểm tra | Cast |
 | `x.wrapping_add(y) wrapping_sub wrapping_mul` | số nguyên | Bin Wrap* |
 | `x.abs()`, `f.sqrt()` | số | IntAbs / FloatAbs / FloatSqrt |
@@ -447,7 +454,7 @@ Gỡ hai giới hạn của phần trên. Các quy tắc "chỉ được gọi h
   `CallFn` nhận operand `Fn` hoặc `Clo`; `ThreadScope`/`ScopeSpawn` nhận `Fn` hoặc `Clo`
   (`ScopeSpawn` với `Clo` tiêu thụ nó: thread giữ cho tới khi scope kết thúc).
   C: `dg_clo*` = khối heap `{rc, code, drop, env[], envn}` + giá trị bắt (`rc` đếm chủ sở hữu thêm,
-  nguyên tử). JS: hàm JS (clone = chính nó). Cranelift: `Ty::Clo`/`CloNew`/`CloView` → unsupported → C.
+  nguyên tử). JS: hàm JS (clone = chính nó). Cranelift cũng dịch `Ty::Clo`/`CloNew`/`CloView`; chỉ hàm C variadic nhận closure mới quay về C.
 - **F-string lồng:** `{x:>{w}}`, `{f:.{p}}`, `{x:*^{w}.{p}}`: độ rộng / precision lấy từ biểu thức số
   nguyên (mọi kiểu int) trong `{...}`; fill vẫn là ký tự literal. Biểu thức âm → panic
   ``độ rộng định dạng không được âm: -3`` / ``precision định dạng không được âm: ..``; quá lớn (độ rộng
@@ -497,7 +504,7 @@ có, xem S11 bên dưới). `std/process.dg` + `dg_proc_run` trong `dg_rt.h` (m�
 | `os.exe_path() -> str` | đường dẫn tuyệt đối của chính chương trình (Windows `GetModuleFileNameW`, Linux `/proc/self/exe`, macOS `_NSGetExecutablePath`; wasi `""`); JS: đường dẫn file `.js` |
 
 - KHÔNG qua shell: `cmd` tìm trong PATH (không tìm trong thư mục hiện tại), tham số truyền nguyên văn, stdin của con là
-  rỗng (`/dev/null` / `NUL`). Tham số chứa NUL → `Other` (đóng gói thành chuỗi kết thúc bằng NUL: `[]` khác `[""]`).
+  rỗng (`/dev/null` / `NUL`); muốn gửi dữ liệu vào thì dùng `run_with` hoặc `start`. Tham số chứa NUL → `Other` (đóng gói thành chuỗi kết thúc bằng NUL: `[]` khác `[""]`).
 - Đầu ra không phải UTF-8: mỗi đoạn sai thay bằng U+FFFD theo quy tắc "maximal subpart" (giống `Buffer.toString`
   của Node) — khác `fs.read_text` (lỗi) vì stdout của con chỉ là dữ liệu cần xem, không đáng làm hỏng cả kết quả.
 - POSIX: `posix_spawnp` + `poll` trên hai ống (`FD_CLOEXEC`), `kill(SIGKILL)` khi quá hạn. Windows: tự tìm chương
@@ -594,10 +601,10 @@ Một kiểu duy nhất, không tùy chọn:
   NX_COMPAT, HIGH_ENTROPY_VA).
 - `dg add <tên>`: danh mục C dep có sẵn trong `dg` (`raylib` 5.5 — bảng đã kiểm, `sqlite` amalgamation —
   url + sha256 tự đo). Thêm bảng `[c-deps.<tên>]` vào cuối dg.toml nếu chưa có (giữ nguyên phần còn lại
-  của file), ghi lock. Tên không có trong danh mục → lỗi liệt kê danh mục; gói Dungeon → "cần registry
-  (giai đoạn 5)".
+  của file), ghi lock. Tên không có trong danh mục → lỗi liệt kê danh mục. Gói Dungeon: `dg add @chủ/tên`,
+  `dg add <tên> --path DIR`, `dg add <tên> --git URL --tag TAG` (xem "Gói Dungeon").
 - `git = "https://github.com/o/r"` + `tag = "x"` → tải `https://github.com/o/r/archive/refs/tags/x.tar.gz`
-  (chỉ github.com; host khác → lỗi), luật sha256/lock như `url`.
+  (tương tự với gitlab.com, codeberg.org, git.sr.ht; host khác → lỗi, dùng `url`), luật sha256/lock như `url`.
 - Lọc binding: header tìm thấy trong thư mục include của project/c-dep → CLI gom identifier của header đó
   và mọi `#include "..."` tìm được (đệ quy) → `Opts.only`; header hệ thống → `None`. Khóa cache
   translate-c gồm nội dung mọi file đó.
@@ -676,15 +683,15 @@ nằm trong `unsafe:` như giai đoạn 3.
   giá trị). C: `((R(*)(A,B))f)(a,b)`; Cranelift/LLVM: wrapper `WrapOp::CallCFn`. `--target js`: lỗi như mọi FFI C.
   Hiển thị: `ptr(0x…)`/`ptr(null)`.
 - `cfn` không `Send` (hàm C có thể phụ thuộc thread); panic trong callback Dungeon được ném lại sau khi lời gọi `cfn` trở về.
-- Chưa làm: tạo con trỏ null từ Dungeon (`null_cfn`) và so sánh `==` hai `cfn`.
+- `null_cfn()` tạo con trỏ null; `==`/`!=` so địa chỉ hai `cfn`. Cả hai dùng được ngoài `unsafe:` vì không gọi hàm C.
 
 ### Ngôn ngữ (dg-front, dg-parse)
 
 - Kiểu `array[T, N]` (N là số nguyên literal > 0) dùng được ở mọi chỗ kiểu (field, tham số, biến). Copy.
   T: số, bool, `ptr`, struct C, mảng. Literal: `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong đợi là `array[f32, 4]`
   (sai số phần tử → lỗi ``mảng `array[f32, 4]` cần đúng 4 phần tử, có 3``). `a[i]` đọc/ghi có kiểm biên
-  (panic "chỉ số ngoài phạm vi"), `a.len()` (hằng N), `for x in a:`, hiển thị `[1.0, 2.0]`, `==` không hỗ
-  trợ. `a.to_str()` chỉ cho `array[u8, N]` (đọc tới byte 0) — an toàn.
+  (panic "chỉ số ngoài phạm vi"), `a.len()` (hằng N), `for x in a:`, hiển thị `[1.0, 2.0]`, `==`/`!=` so từng
+  phần tử. `a.to_str()` chỉ cho `array[u8, N]` (đọc tới byte 0) — an toàn.
 - Struct `@c_union`: tạo bằng **đúng một** field có tên (`U(i=1)`; khác → lỗi
   ``union C `U` được tạo bằng đúng một field``); ghi field an toàn; **đọc** field phải trong `unsafe:`
   (lỗi ``đọc field `i` của union C phải nằm trong khối `unsafe:` ``). Hiển thị `U(..)`.
@@ -735,8 +742,8 @@ Làm từng bước nhỏ (người dùng yêu cầu mỗi lần 1–2 lượt a
   xoá thứ tiến trình khác đang đọc. Hệ thống file không hỗ trợ khoá thì không dọn.
 - Object helper được cache theo hash nội dung C của nó (`~/.dg/cache/clif/<hash>.o`): sửa thân hàm không
   đổi tập kiểu → không gọi zig để biên dịch, chỉ còn bước link (vẫn bằng zig ở bước A).
-- Chương trình dùng gì chưa hỗ trợ (bắt đầu: struct C từ header, thread, closure nếu khó) → `Err` và CLI
-  quay về đường C như cũ, in một dòng ghi chú. Đường mặc định chưa đổi cho tới khi khác biệt bằng 0.
+- Chương trình dùng gì Cranelift chưa hỗ trợ (struct C opaque theo giá trị, hàm C variadic nhận closure) → `Err` và CLI
+  quay về đường C, in một dòng ghi chú.
 - Kiểm tra: chạy cả `tests/run` + `tests/panic` bằng cả hai đường, so stdout/stderr/mã thoát từng byte.
 
 **Mở rộng (25/12/2026):** Cranelift cũng là mặc định cho bản debug linux-arm64 (link bằng `dg-link`), macos-x64 và macos-arm64 (link bằng zig).
@@ -959,7 +966,7 @@ lib_dirs = ["/usr/lib"]      # -L
   được phép), `struct Error: msg: str, line: int, col: int` (dòng/cột 1-based, cột đếm ký tự Unicode).
 - `json.parse(s) -> Result[json.Value, json.Error]`: JSON chuẩn (RFC 8259), `\uXXXX` kể cả cặp surrogate (nửa đơn
   lẻ → lỗi), ký tự điều khiển trần trong chuỗi → lỗi, không nhận `01`, `1.`, `+1`, dấu phẩy thừa; lồng tối đa 512
-  tầng; khóa trùng: giữ vị trí đầu, giá trị cuối. Số là `float` (dùng `str.parse_float`).
+  tầng (256 trên đích JavaScript và WASM); khóa trùng: giữ vị trí đầu, giá trị cuối. Số là `float` (dùng `str.parse_float`).
 - `json.to_str(v) -> str`: gọn (không khoảng trắng), thứ tự khóa = thứ tự chèn; số nguyên giá trị in không có `.0`;
   NaN/inf → `null`; chỉ escape `" \ \n \r \t` và điều khiển < 0x20 (`\u00XX`), còn lại UTF-8 nguyên. `json.describe(e)`
   → "JSON lỗi ở dòng L, cột C: <msg>". Không có pretty-printer.
@@ -1038,22 +1045,23 @@ lib_dirs = ["/usr/lib"]      # -L
 
 ## Gói Dungeon (5.4)
 
-Phần 1 của bước 5.4: `[deps]` kiểu `path` và `git`. Registry + `dg audit` làm ở đợt sau (mã đã chừa chỗ: `PkgSource` thêm biến thể, `dg.lock` đã có mục `[deps.*]`).
+`[deps]` kiểu `path` và `git`. Gói từ registry (`"@chủ/tên" = "^1.2"`), `dg update` và `dg audit`: xem mục registry bên dưới.
 
 - **Khai báo:** `util = { path = "../util" }` (tương đối so với thư mục `dg.toml` khai báo nó) hoặc
   `util = { git = "https://github.com/o/r", tag = "v1.2.0" }` (cùng 4 host và cùng cách ra URL tarball như `[c-deps]`;
-  `sha256` ghim tùy chọn). `util = "1.2"` (registry) → lỗi rõ. Tên gói: chữ/số/`_`/`-`, không được là `src`.
+  `sha256` ghim tùy chọn). Tên gói: chữ/số/`_`/`-`, không được là `src`.
 - **Gói:** thư mục có `dg.toml` (`[package] name` phải bằng khóa trong `[deps]`, `version`) và `src/`.
 - **Ánh xạ module** (một không gian tên toàn cục): `import util` → `src/lib.dg`; `import util.parse` →
   `src/parse.dg`; `import util.a.b` → `src/a/b.dg`. Trong gói, module anh em cũng import bằng tên đầy đủ
   (`import util.parse`), module của gói phụ thuộc bằng tên gói đó. Module của project trùng tên gói → lỗi.
 - **Bắc cầu:** `[deps]` của gói được giải tiếp (BFS). Cùng tên nhưng khác nguồn (thư mục path khác, hoặc URL/tag khác)
-  → lỗi "hai nguồn khác nhau" (chưa có MVS). Gói từ git chỉ được phụ thuộc gói git.
+  → lỗi "hai nguồn khác nhau"; chỉ gói registry được chọn phiên bản bằng MVS. Gói từ git chỉ được phụ thuộc gói git, gói registry chỉ được
+  phụ thuộc gói registry.
 - **`dg.lock`:** mục `[deps.<tên>]` `url` + `sha256` (chỉ gói git, gồm cả gián tiếp), cạnh `[c-deps.*]`; mỗi bên giữ nguyên
   phần của bên kia khi ghi. Lần đầu: cảnh báo TOFU rồi ghi. Tải về sai hash → lỗi cứng trước khi giải nén.
 - **Cache:** `~/.dg/cache/pkg/<sha256-của-archive>/`, giải nén an toàn (dùng `toolchain::extract`: không `..`, symlink),
   rồi "niêm phong": file `.dg-tree-sha256` (hash cả cây) + chỉ đọc (unix: cả thư mục). **Mỗi lần build** hash lại cây và
-  so với dấu; lệch → lỗi cứng. Không có thư mục gói trong project. Không giới hạn kích thước (c-deps cũng không có).
+  so với dấu; lệch → lỗi cứng. Không có thư mục gói trong project. Mỗi file tải về tối đa 1 GiB, giải nén tối đa 4 GiB (c-deps cũng vậy).
 - **S11:** gói có `[build] script` hoặc `[c-deps]` có `script` cần `[permissions.<gói>]` ở project GỐC (gói không tự cấp:
   `[permissions]` trong dg.toml của gói bị bỏ qua, `[host-deps]` là lỗi); quyền thừa cho gói không có script cũng lỗi. Có quyền:
   script chạy bằng đúng sandbox của c-dep. Gói gián tiếp cũng cấp quyền như vậy; quyền không ứng với gói nào trong đồ thị là lỗi.
@@ -1295,8 +1303,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   waiter bị gỡ (poll của socket vẫn treo, lần đợi sau dùng lại) và future trả 1 -> `Err(TimedOut)`; socket vẫn mở.
 - **Phân giải tên ở nền**: địa chỉ số xử lý tại chỗ; tên máy chạy `getaddrinfo` trong một thread tách rời, báo về bằng gói IOCP
   (Windows) hoặc đóng đầu ghi của pipe (POSIX), nên thread đó không chạm trạng thái executor. Bản ghi tra cứu đếm tham chiếu
-  nguyên tử (thread + vòng lặp), hết hạn thì vòng lặp bỏ phần của mình. `connect` thử lần lượt mọi địa chỉ. Mỗi tên đang tra
-  là một thread, chưa có trần. `listen`/`udp_bind` vẫn phân giải đồng bộ.
+  nguyên tử (thread + vòng lặp), hết hạn thì vòng lặp bỏ phần của mình. `connect` thử lần lượt mọi địa chỉ. Tối đa 64 thread tra
+  cùng lúc (`DG_DNS_THREADS`), tên thứ 65 xếp hàng. `listen`/`udp_bind` vẫn phân giải đồng bộ.
 - **Byte thô**: `read_bytes`/`write_bytes` trên `list[u8]`. `read` (chữ) giữ lại tối đa 3 byte của ký tự dở tới lượt đọc sau, kể cả khi
   mới chỉ có phần đầu của ký tự đó; `U+FFFD` chỉ còn cho byte sai thật hoặc khi hết luồng.
 - **UDP**: `net.udp_bind`, `send_to`, `recv_from(max)`; gói dài hơn `max` là `Err`, không cắt âm thầm; gửi tối đa 65507 byte.
@@ -1347,8 +1355,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Linux tĩnh (musl, đích mặc định `linux-*`) và macOS**: mbedTLS 3.6 LTS được biên dịch và link vào chương trình, chỉ khi chương trình có gọi TLS. `dg` tải mã nguồn
   một lần (URL và SHA-256 ghim trong `crates/dg/src/bundled.rs`), object nằm trong cache như mọi `[c-deps]`. Vì thư viện nằm trong binary, **vá lỗi bảo mật
   của mbedTLS cần bản `dg` mới và build lại chương trình**; muốn dùng OpenSSL do hệ điều hành cập nhật thì build `--target linux-x64-gnu`.
-  Kho CA: `SSL_CERT_FILE`, nếu không có thì các đường dẫn quen thuộc trong `/etc` (ảnh container rỗng phải tự có file CA; trên macOS là `/etc/ssl/cert.pem`, chứng chỉ thêm riêng vào Keychain không được dùng). Đã tắt: DTLS, thương lượng lại,
-  PSK, trao đổi khóa RSA tĩnh.
+  Kho CA: `SSL_CERT_FILE`, nếu không có thì các đường dẫn quen thuộc trong `/etc` (ảnh container rỗng phải tự có file CA; trên macOS là `/etc/ssl/cert.pem`, chứng chỉ thêm riêng vào Keychain không được dùng). Đã tắt: thương lượng lại,
+  PSK, trao đổi khóa RSA tĩnh; DTLS chỉ bật khi chương trình dùng `std.dtls`.
   Ngoài `unsafe:` có gây UB được không? Không: phần C (`runtime/dg_mbedtls.c`) sau cùng hợp đồng với OpenSSL, trạng thái mỗi kết nối tra theo fd ở
   runtime, sau lỗi đầu tiên mọi lời gọi trên kết nối đó chỉ trả lại lỗi. Code Dungeon không thấy con trỏ nào.
 - **Tên máy là địa chỉ IP** được so với địa chỉ ghi trong chứng chỉ (SAN kiểu IP), không so như tên DNS, và không gửi SNI ở OpenSSL.
@@ -1401,7 +1409,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Header trả về** chứa CR/LF hay tên sai → thay bằng 500, không gửi. `Content-Length`, `Connection`, `Transfer-Encoding` của handler bị
   bỏ, server tự tính.
 - **File tĩnh** (`app.files(prefix, dir, max_age)`): mỗi đoạn đã giải mã phải là tên thường: cấm rỗng, bắt đầu bằng `.`, kết thúc bằng `.`
-  hoặc dấu cách, chứa `/ \ : * ? " < > |` hay ký tự điều khiển, tên thiết bị Windows; mọi hệ điều hành dùng chung luật. ETag từ kích
+  hoặc dấu cách, chứa `/ \ : * ? " < > |` hay ký tự điều khiển, tên thiết bị Windows; mọi hệ điều hành dùng chung luật. Riêng Windows còn từ chối tên
+  ngắn 8.3 (đoạn có `~` mà thư mục không có đúng tên đó), vì `GIT~1` cũng là `.git`. ETag từ kích
   thước và giờ sửa (giây), trần 64 MiB mỗi file. Symlink trong thư mục được đi theo. Đọc file là đồng bộ.
 - **S1**: không có con trỏ hay thread mới nào ở phía người dùng. Closure `fn(..) -> task.Task[T]` được gọi `async fn` trong giá trị trả về;
   closure lưu trữ loại này không `Send` (`tests/fail/a59_async_closure_to_thread`) và kiểm tra lúc chạy của executor vẫn nằm phía sau.
@@ -1448,7 +1457,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - `regex`: máy Pike (tập luồng theo thứ tự ưu tiên), thời gian O(độ dài mẫu × độ dài văn bản) nên không có ReDoS; mẫu khai triển tối đa 50.000 bước, nhóm lồng tối
   đa 200. Đối chiếu 80.000 cặp mẫu/văn bản ngẫu nhiên với `re` của Python: không lệch. Vòng lặp có thân khớp rỗng (`(a|)*`) theo luật RE2/Rust, khác Python.
 - `fs.remove_all` không đi theo liên kết, kể cả khi bị tráo giữa chừng (lỗi loại CVE-2022-21658 của Rust): POSIX dùng `openat(O_NOFOLLOW)` và `unlinkat`; Windows giữ
-  handle của thư mục mà không cho chia sẻ quyền xóa trong lúc xóa bên trong. Từ chối thư mục gốc, `.`, `..` trước khi đụng tới hệ thống file.
+  handle của thư mục mà không cho chia sẻ quyền xóa trong lúc xóa bên trong. Từ chối thư mục gốc, `.`, `..` trước khi đụng tới hệ thống file; trên Windows
+  là mọi tên chỉ gồm dấu chấm và dấu cách (`. `, `...`), vì Windows bỏ các ký tự đó ở cuối tên.
 
 ### Thu hồi chứng chỉ máy khách (25/12/2026)
 
@@ -1671,8 +1681,8 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 - `panic(msg)` không chuyển `msg` đi: thông điệp được chép trước khi unwind, nên khung của hàm vẫn drop nó.
 - `dg-opt` giữ các `Drop` nằm sau một panic khi chương trình có callback C hoặc export Python: chúng không chạy, nhưng cho biết local nào
   là chủ sở hữu. Bỏ chúng thì khung dọn thiếu slot và rò.
-- Module Python debug trên windows-x64: đơn vị C là helper + glue (`emit_helper_unit_python`), mỗi export có một vỏ C tĩnh mang tên hàm cũ,
-  đổi struct theo giá trị sang quy ước con trỏ của `dg-clif` (cùng `clif_target` với callback). `--release` và Linux vẫn qua C.
+- Module Python debug (mọi đích Cranelift hỗ trợ): đơn vị C là helper + glue (`emit_helper_unit_python`), mỗi export có một vỏ C tĩnh mang tên hàm cũ,
+  đổi struct theo giá trị sang quy ước con trỏ của `dg-clif` (cùng `clif_target` với callback). `--release` đi đường LLVM. Backend không hỗ trợ chương trình thì mới quay về C.
 - **Ngoài `unsafe:` có thể gây UB không?** Không có đường mới từ mã Dungeon: chỉ callback C (gọi trong `unsafe:`) và export mới tới được
   unwind. Drop hai lần bị chặn bằng quy tắc zero ở trên; bản cố ý bỏ lệnh zero làm `callback_ownership` hỏng ở mọi chế độ có giá trị chuyển đi.
 - **Trạng thái không phải local (25/12/2026).** Chỉ hai builtin giữ trạng thái trong lúc chạy mã người dùng, và cả hai tự đặt một `dg_frame`:
@@ -1713,7 +1723,7 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
   Hàm người dùng là `internal` nên LLVM inline được; thuộc tính `sspstrong` thay cho `-fstack-protector-strong`
   mà đường C nhận từ cờ hardening.
 - **Phạm vi / quay về C**: kiểm tra tập con dùng chung với Cranelift (`dg_clif::supported`:
-  struct C opaque theo giá trị, hàm C variadic nhận closure) + chế độ test + chế độ python.
+  struct C opaque theo giá trị, hàm C variadic nhận closure) + chế độ test.
   Quay về C in một dòng `ghi chú: backend llvm chưa hỗ trợ (lý do), dùng backend C`.
 - **Tự làm thêm cho tốc độ**: `ListLen`/`StrLen` (đọc `len`), nhánh nhanh của `ListPush` (`len < cap`; tăng
   dung lượng vẫn qua wrapper), `FloatSqrt/Abs`, `IntAbs`, `CharIsDigit`, `PtrIsNull`; metadata `!tbaa` cho
@@ -1727,7 +1737,7 @@ lẫn arm64. `linux-riscv64` cũng vậy; `wasm32` và `--backend c` giữ đư�
   giá trị qua con trỏ. Ghi sai thuộc tính này là đọc bit rác, nên `tests/ffi/04_cases` gọi một callback `i8/u16/bool` từ giá trị rộng
   hơn, ở cả debug và release trên mọi máy CI.
 - **Kiểm tra**: `crates/dg/tests/llvm_diff.rs` chạy `tests/run` + `tests/panic` bằng `--release --backend c`
-  và `--release --backend llvm`, so stdout/stderr/mã thoát từng byte; ngưỡng `MAX_FALLBACKS`. Đo tốc độ:
+  và `--release --backend llvm`, so stdout/stderr/mã thoát từng byte; lùi về C in một dòng ra stderr nên cũng bị tính là khác. Đo tốc độ:
   `BACKEND=llvm bash bench/run.sh` (so với `BACKEND=c`).
 - **Giới hạn**: object
   helper là bitcode nên thư viện runtime dựng sẵn (nếu có) cũng phải có bản bitcode để inline; mỗi biểu thức tạm

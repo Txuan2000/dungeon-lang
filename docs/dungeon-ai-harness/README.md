@@ -9,8 +9,8 @@ dungeon-ai-harness/
 ├── spec/
 │   ├── language-reference.md   # cú pháp + ngữ nghĩa — nguồn chân lý
 │   ├── anti-patterns.md        # thói quen Python/Rust bị cấm
-│   └── grammar.ebnf            # ngữ pháp bản nháp
-├── examples/                   # 10 file .dg mẫu + dg.toml
+│   └── grammar.ebnf            # ngữ pháp, theo parser của compiler
+├── examples/                   # 11 file .dg mẫu + dg.toml
 ├── tools/dg_lint.py           # linter bề mặt, không cần thư viện ngoài
 ├── eval/
 │   ├── tasks.jsonl             # 22 bài đánh giá, chia bốn tầng
@@ -34,7 +34,7 @@ Hoặc cài làm skill: chép `skill/SKILL.md` thành `.claude/skills/dungeon-la
 ## Dùng với agent local (llama.cpp)
 
 - System prompt = nội dung `AGENTS.md` + `spec/language-reference.md` + `spec/anti-patterns.md`
-  (khoảng 12 nghìn ký tự, cộng 3 ví dụ). Hàm `build_system_prompt()` trong `eval/run_eval.py` ghép sẵn.
+  (cộng 3 ví dụ là khoảng 30 nghìn ký tự). Hàm `build_system_prompt()` trong `eval/run_eval.py` ghép sẵn.
 - Cho agent một tool chạy `dg check file.dg` để xác thực kiểu, ownership và exhaustiveness;
   nếu chưa có binary `dg`, dùng `python3 tools/dg_lint.py --stdin` làm kiểm tra dự phòng.
 - Dùng `dg run file.dg` để biên dịch và chạy chương trình.
