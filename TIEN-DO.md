@@ -94,11 +94,12 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   `std.sqlite` nhường lượt ghi giữa các chương trình, chương trình con chạy trong thư mục dài trên Windows.
 - **27/12/2026 (rà soát theo review, PR #39 và #41, bản 0.1.3):** vòng lặp I/O async tự nhường lượt, `read` không cắt đôi ký tự UTF-8, `std.html`,
   `dg check --json`, `dg symbols --json`, `dg verify` thoát 1 khi không có gì để chứng minh và kiểm được module không có `main`, giới hạn dung lượng
-  tải và giải nén gói. ASan và TSan nay chạy cả `tests/panic`. Báo cáo và lộ trình: `docs/review-2026-12/`. Bộ đo AI Harness chưa đo mô hình nào.
+  tải và giải nén gói. ASan và TSan nay chạy cả `tests/panic`. Báo cáo và lộ trình: `docs/review-2026-12/`. Bộ đo AI Harness khi đó chưa đo mô hình nào.
 - **28/12/2026 (kiểm toán bảo mật và trình biên dịch, PR #46–#51, bản 0.1.4):** sửa cả 13 phát hiện: hai lỗi bảo mật trên Windows (tên ngắn 8.3 trong
   `app.files`, `fs.remove_all("x/. ")`), build dùng lại mã cũ khi sửa header C lồng, rò bộ nhớ khi `?` hoặc huỷ task thoát giữa biểu thức, generic có
   tham số lớn dần, JSON lồng sâu trên JS và WASM; lần dùng cuối của một giá trị là chuyển thay vì sao chép (`dg_opt::move_last_uses`). WebRTC phục hồi
   nhanh sau khi mất gói. `scripts/fuzz_backends.py` sinh chương trình rồi so mọi backend (từ 28/12/2026 chạy trong CI: ba phút khi sửa trình biên dịch, một giờ mỗi tuần). Báo cáo: `docs/audit/DEEP_SECURITY_AUDIT.md`.
+- **28/12/2026 (đo AI Harness lần đầu):** Sonnet 5.5 đạt 4,5% khi không có tài liệu, 89% với harness cũ, 100% sau khi bổ sung `std.json`, async và `ref struct` (cùng 22 bài nên lạc quan). Bộ chấm được sửa để không đánh trượt câu trả lời đúng nằm ở nhiều khối. Số liệu: `docs/AI-Harness.md`.
 - **28/12/2026 (đối chiếu tài liệu với mã, PR #53):** mọi tài liệu được so với mã của bản 0.1.4. Nặng nhất là bộ AI Harness: `dg.toml` mẫu bị compiler từ chối,
   `grammar.ebnf` thiếu phép bit, `%=`, `pass`, biểu thức `if`, hợp đồng, và `dg_lint.py` báo lỗi trên dict nhiều dòng, chuỗi ba nháy, kiểu trả về là tuple.
   `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.
@@ -129,7 +130,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 | --- | --- | --- |
 | Async | Task tách rời bị hủy khi `main` xong (bộ nhớ được dọn, `Pool` còn mở được đóng); panic không bắt được nên sau khi hủy các task anh em, panic kết thúc chương trình (không "ném lại" cho bên chờ group); mọi task đang treo được dọn khi panic, chỉ khung của task đang chạy dở trên stack là để hệ điều hành thu lại | 6 |
 | `std.net` | Windows dùng IOCP + AFD poll (giao diện kernel không có tài liệu chính thức, như libuv/mio); thứ tự đánh thức trên Windows theo thứ tự hoàn tất; Linux dùng epoll, macOS dùng kqueue; TLS (khách và máy chủ) có trên Windows (Schannel), JS (Node `tls`) và Linux glibc qua OpenSSL nạp bằng `dlopen` lúc chạy (không cần header lúc build), Linux musl tĩnh và macOS qua mbedTLS link sẵn; wasm trả `Err`, máy khách trình được chứng chỉ (`tls_connect_as`); máy chủ đòi được chứng chỉ máy khách (`tls_config_mutual`) và đọc được tên trong đó, chặn được chứng chỉ máy khách đã thu hồi (`TlsConfig.revoke`); chưa kiểm tra thu hồi chứng chỉ của máy chủ; JS `listen` dùng `net._createServerHandle` (hàm nội bộ mà mô-đun `cluster` của Node cũng dùng; Node chưa có API công khai mở cổng đồng bộ theo địa chỉ) | 6 |
-| Gói | Registry chưa có Actions tự kiểm PR (kiểm sha256, `@chủ` ↔ tài khoản GitHub); người duyệt kiểm bằng tay | 6 |
+| Gói | Registry tự kiểm mỗi PR (sha256, `@chủ` ↔ tài khoản GitHub, phiên bản đã đăng không đổi). PR sửa được chính workflow của nó, nên người gộp vẫn phải xem PR chỉ đụng `index/` | 6 |
 | An toàn bộ nhớ | Chứng minh bằng CBMC chỉ trong giới hạn kích thước (bảng ở `DESIGN.md`); xen kẽ thread tổng quát chỉ do TSan kiểm; ASan/UBSan (gcc) và TSan (`scripts/check_tsan.sh`) chạy trên Linux trong CI, không có trên Windows (zig không link ASan, gcc WinLibs không có libasan); fuzz dài 3 giờ mỗi mục tiêu chạy hằng tuần (`fuzz-long.yml`) | 6 |
 | Linux | Đã kiểm lại 23/12 trên WSL2 (`make verify`): toàn bộ test đạt (kể cả test tái lập có gói phụ thuộc). CI kiểm Linux trên mỗi PR | — |
 | CI | Chạy tự động trên GitHub cho mỗi PR và mỗi lần push vào `main` (Linux x64/arm64, Windows x64/arm64, macOS Intel/arm64, wasm32 qua node, CPython 3.8–3.14, QEMU, sanitizer, fuzz); `make verify` là bản kiểm nhanh tại máy | Job macOS hay phải chờ máy của GitHub |

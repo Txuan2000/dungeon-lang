@@ -149,6 +149,18 @@ Giới hạn: linter không kiểm tra kiểu, ownership hay tên hàm có tồn
 | std | 1 | Dùng đúng thư viện chuẩn |
 | verify | 1 | Viết hợp đồng để `dg verify` chứng minh được |
 
+**Kết quả đo ngày 28/12/2026** (`claude-sonnet-5-5`, mỗi bài hỏi 3 lần, chấm bằng `dg check` và test ẩn, model không có công cụ nào):
+
+| Ngữ cảnh đưa cho model | Đạt | Biên dịch được | Qua test ẩn |
+| --- | --- | --- | --- |
+| Không có tài liệu | 4,5% | 0% | 0% |
+| Harness trước đợt đo | 89% | 91% | 82% |
+| Harness sau khi bổ sung | 100% | 100% | 100% |
+
+- Lần đo đầu cho thấy tài liệu thiếu cách dùng `std.json` và cách chạy nhiều task cùng lúc: cả 6 câu trả lời của hai bài này đều trượt. Mục
+  "async/await" và "Chữ ký hay dùng" trong `spec/language-reference.md` được thêm vì vậy; `--self-test` so chữ ký ở đó với mã của `std`.
+- Con số 100% là lạc quan: tài liệu được bổ sung dựa trên chính 22 bài này, và các bài đều ngắn. Chưa đo model khác, và chưa đo việc viết cả một ứng dụng.
+
 ```bash
 # gọi model qua API tương thích OpenAI (llama-server, Ollama, vLLM...)
 python3 eval/run_eval.py --endpoint http://localhost:8080/v1 --save eval/out.jsonl --verbose
