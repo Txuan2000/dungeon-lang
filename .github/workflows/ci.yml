@@ -5,18 +5,44 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 0"
 
 # Least privilege: no job writes to the repo (R-15). Actions are pinned by commit SHA; the comment keeps the tag.
 permissions:
   contents: read
 
-# A newer run on the same ref cancels the older one still running.
+# A newer push to a pull request cancels its older run. Runs on main never cancel each other: each covers only what its
+# own merge left untested.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      jobs: ${{ steps.scope.outputs.jobs }}
+      linux: ${{ steps.scope.outputs.linux }}
+      windows: ${{ steps.scope.outputs.windows }}
+      browsers: ${{ steps.scope.outputs.browsers }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci_scope.py
+
   lint:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'lint')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -24,9 +50,12 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: bash scripts/check_host_access.sh
+      - run: python3 scripts/test_ci_scope.py
 
   # R-09: known-vulnerability scan of Cargo.lock (ignores live in .cargo/audit.toml, each with a reason).
   audit:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'audit')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -39,19 +68,23 @@ jobs:
       - run: cargo audit
 
   test-linux:
+    needs: scope
+    if: needs.scope.outputs.linux != '[]'
     name: test-linux (${{ matrix.part }})
     timeout-minutes: 60
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [crates, dg, compilers]
+        part: ${{ fromJSON(needs.scope.outputs.linux) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/setup
       - run: bash scripts/ci_test.sh ${{ matrix.part }}
 
   run-all-linux:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'run-all-linux')
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -69,13 +102,15 @@ jobs:
           ! grep -q '^SKIP raylib' gui.log
 
   test-windows:
+    needs: scope
+    if: needs.scope.outputs.windows != '[]'
     name: test-windows (${{ matrix.part }})
     timeout-minutes: 60
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [crates, dg, compilers, run-all]
+        part: ${{ fromJSON(needs.scope.outputs.windows) }}
     steps:
       - name: Exclude build dirs from Defender
         continue-on-error: true
@@ -91,6 +126,8 @@ jobs:
         run: bash scripts/ci_test.sh ${{ matrix.part }}
 
   python:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'python')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -121,6 +158,8 @@ jobs:
           DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps
 
   cross:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'cross')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -152,6 +191,8 @@ jobs:
   # Spec §13 phase 4: the static musl dg alone in an empty FROM scratch image (no CA bundle, no /tmp, no
   # /etc) builds for linux-x64 and linux-arm64, downloading the pinned zig itself. Verified locally in WSL.
   scratch:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'scratch')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -161,6 +202,8 @@ jobs:
       - run: bash scripts/check_scratch.sh
 
   repro-linux:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'repro-linux')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -176,6 +219,8 @@ jobs:
           path: repro-hashes-${{ runner.os }}.txt
 
   repro-windows:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'repro-windows')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -209,6 +254,8 @@ jobs:
 
   # S19: fuzz the lexer and parser (libFuzzer needs nightly; Linux only).
   fuzz:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'fuzz')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -223,6 +270,8 @@ jobs:
           done
 
   proofs:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'proofs')
     runs-on: ubuntu-24.04
     env:
       CBMC_DEB: ubuntu-24.04-cbmc-6.11.0-Linux.deb
@@ -243,15 +292,15 @@ jobs:
         run: python3 scripts/fuzz_verify.py target/debug/dg fuzz-verify --rounds 3
 
   browsers:
+    needs: scope
+    if: needs.scope.outputs.browsers != '[]'
     name: browsers (${{ matrix.host.name }})
     runs-on: ${{ matrix.host.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        host:
-          - { name: "Chrome, Firefox, TURN, IPv6", runner: ubuntu-latest }
-          - { name: Safari, runner: macos-latest }
+        host: ${{ fromJSON(needs.scope.outputs.browsers) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/setup
@@ -267,6 +316,8 @@ jobs:
         run: bash scripts/check_browsers.sh target/debug/dg
 
   sanitize:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'sanitize')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
