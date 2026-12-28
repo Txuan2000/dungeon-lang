@@ -44,7 +44,7 @@ Khoảng 45 chương trình nhỏ (tràn số mọi cỡ, `MIN / -1`, dịch bit
 1. Số thực trên JavaScript lệch chữ số cuối. **Đã làm:** sửa, và so 119 995 số ngẫu nhiên với cách in của C: 0 khác biệt (mã cũ lệch 898).
 2. Đệ quy sâu: `f(20000)` chạy được trên bản native, còn trên JavaScript thì panic tràn ngăn xếp vì ngăn xếp mặc định của Node nhỏ hơn. Panic rõ ràng, không sai kết quả. Giữ nguyên, ghi vào tài liệu ngôn ngữ.
 
-**Đề xuất:** fuzz so chéo sinh chương trình nhỏ hợp lệ rồi so bốn backend. Hiện `fuzz/fuzz_targets` chỉ fuzz parser.
+**Đề xuất:** fuzz so chéo sinh chương trình nhỏ hợp lệ rồi so bốn backend. **Đã làm (27/12/2026):** `scripts/fuzz_backends.py`, chạy tay, chưa nằm trong CI.
 
 ## D. Gói thư viện
 

@@ -1,5 +1,7 @@
 # AUDIT_SUMMARY — dành cho quản lý dự án
 
+> Báo cáo ngày 15/12/2026, giữ nguyên làm hồ sơ. Các phát hiện R-xx và S-xx đã sửa tới đâu: xem "Cập nhật trạng thái" trong `RISK_REGISTER.md`.
+
 Ngày: 2026-12-15 · Commit: `c8826f7` (`main` sau PR #2) · Phạm vi: toàn bộ repo, trên Windows x64 và Linux x64 (WSL2). Không sửa mã nguồn.
 
 ## Kết luận một đoạn

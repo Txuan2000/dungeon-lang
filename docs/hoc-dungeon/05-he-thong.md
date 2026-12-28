@@ -104,7 +104,7 @@ tổng = 35, dòng lỗi = 1
 thoát khỏi scope. `spawn` trả handle, `join()` lấy kết quả. `thread.channel[T]()` là kênh FIFO: `send` move giá
 trị đi, `recv` đợi, `try_recv` trả `Option`. Dữ liệu chuyển giữa thread phải thỏa `Send` (ngầm; loại trừ
 `ptr[T]`, `ref struct`, kiểu `fn`...), và biến mà thread mượn chỉ được đọc nên không có data race.
-`std.thread` không có trên `wasm32` và chưa có trên đích `js`.
+`std.thread` không có trên `wasm32` và đích `js`.
 
 ```dg
 import std.thread

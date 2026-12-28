@@ -17,12 +17,13 @@ Put the resulting binary on your `PATH`, or set the VS Code setting
 from the first workspace folder.
 
 The language server provides diagnostics while typing, outline/document symbols,
-go to definition within the same file, and keyword/method completion. Hover and
-type information are not available yet.
+hover, inlay hints, completion, and go to definition, find references and rename
+across files (definitions in `std` open too).
 
 ## Install locally
 
-Copy or symlink this folder into your VS Code extensions directory:
+Run `npm install` in this folder first: the extension needs `vscode-languageclient`.
+Then copy or symlink the folder into your VS Code extensions directory:
 
 - Windows: `%USERPROFILE%\.vscode\extensions\dungeon-lang`
 - macOS/Linux: `~/.vscode/extensions/dungeon-lang`

@@ -6,7 +6,7 @@ Số dòng dưới đây tính theo `e2f19e2`. Mọi phát hiện có chữ "đ�
 ## Kết luận
 
 Không tìm thấy lỗi bộ nhớ (use-after-free, double free, đọc ghi ngoài biên) nào chạm tới được khi không dùng `unsafe:`. Chương trình sinh ngẫu nhiên cho cùng kết quả trên mọi backend.
-Có 12 mục, 9 đã sửa. Nặng nhất là BLD-01: build dùng lại mã cũ mà không báo gì.
+Có 13 mục, đã sửa cả 13 trong bản 0.1.4. Nặng nhất là BLD-01: build dùng lại mã cũ mà không báo gì.
 
 ## Bảng phát hiện
 
@@ -85,15 +85,15 @@ Hai cột dưới tách phần tôi tự chạy và phần do agent phụ chạy
 
 ## Chưa kiểm
 
-- ASan, LSan, TSan, QEMU, và mọi nhánh mã Linux, macOS: chỉ có trên CI. Các sửa đổi này **chưa được đẩy lên nên CI chưa chạy**.
+- ASan, LSan, TSan, QEMU, và mọi nhánh mã Linux, macOS: chỉ có trên CI. CI xanh cả 38 job cho đúng commit của bản 0.1.4 (`7548817`).
 - `cargo-fuzz`, Valgrind: máy không có. Miri: không chạy, vì mọi crate trừ `dg` đều cấm `unsafe`, còn `unsafe` trong `dg` là gọi Win32 và POSIX mà Miri không mô phỏng.
 - Hàm host của WASM, TLS hai chiều ở phía server, phần ghép Python: chỉ có test sẵn, không kiểm sâu thêm.
 - Giả thuyết chưa chứng minh: `dg_home()` lùi về `./.dg-cache` khi thư mục nhà không ghi được, nên một repo lạ có thể kèm sẵn object; chữ ký bản cập nhật chỉ phủ nội dung file, không phủ số phiên bản, nên registry npm bị chiếm có thể đưa bản cũ có chữ ký thật. Cả hai cần thử nghiệm riêng.
 
 ## Năm câu hỏi
 
-1. **Đủ an toàn cho production chưa?** Trên Windows x64, sau các sửa đổi này: có. Linux và macOS phải đợi CI xanh cho đúng commit. Bản 0.1.3 đang phát hành còn SEC-01 và SEC-02, nên server Windows phục vụ file tĩnh không nên để `.git`, `.env` trong thư mục đó.
+1. **Đủ an toàn cho production chưa?** Từ bản 0.1.4, trong phạm vi đã kiểm: có. Bản 0.1.3 trở về trước còn SEC-01 và SEC-02; chương trình build bằng bản đó phải được build lại, vì lỗi nằm trong thư viện chuẩn được dịch vào chương trình.
 2. **Ngữ nghĩa giữa các backend có nhất quán không?** Có, trong phạm vi đã thử: không lượt nào khác nhau (chi tiết ở `COMPILER_CORRECTNESS.md`).
 3. **Build tăng dần có đáng tin không?** Phần chia khối: có. Phần cache của header C: trước đây không, nay có.
-4. **Phải sửa gì trước bản kế tiếp?** Gộp các sửa đổi, đợi `sanitize` và Linux xanh. BLD-01, SEC-01, SEC-02 đủ lý do để ra bản vá.
+4. **Phải sửa gì trước bản kế tiếp?** Không còn phát hiện nào chưa sửa. Hai giả thuyết ở mục "Chưa kiểm" vẫn cần thử nghiệm riêng.
 5. **Còn rủi ro gì?** Các nhánh chỉ kiểm được trên CI, và phần nằm ngoài bảo đảm: mã C, Rust, Python ghép vào.

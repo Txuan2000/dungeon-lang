@@ -1,5 +1,7 @@
 # SECURITY_AUDIT
 
+> Báo cáo ngày 15/12/2026, giữ nguyên làm hồ sơ. Các phát hiện R-xx và S-xx đã sửa tới đâu: xem "Cập nhật trạng thái" trong `RISK_REGISTER.md`.
+
 Phạm vi: toolchain `dg`, runtime C/JS, chuỗi cung ứng, phát hành. Mức: Critical / High / Medium / Low / Informational. **Không có phát hiện Critical hoặc High.** Không có công cụ quét lỗ hổng dependency (`cargo-audit`, `cargo-deny`) nên phần đó là NOT_VERIFIED. Không có lệnh nào tải hoặc thực thi mã ngoài đã được chạy.
 
 ## 1. Phát hiện

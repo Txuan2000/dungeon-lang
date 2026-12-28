@@ -66,4 +66,4 @@ Chạy: `bash tests/run_all.sh target/debug/dg tests/ffi`, `... c3_`, `cargo tes
 Build và chạy thật trên windows-x64 và linux-x64-gnu (`crates/dg/tests/milestones.rs`, chạy cần `DG_TEST_GUI=1`). Kịch bản phím
 `DG_DEMO_KEYS` (L R U D `.` và `r`) kiểm 15 trường hợp (mô hình luật chơi để tính kết quả mong đợi: `tests/support/raylib_game_model.py`): bốn bức tường, đứng yên, ăn xu, bị quái đánh, thua (hp = 0), phím sau khi
 thua bị bỏ qua, `R` chơi lại, thắng (đủ 4 xu), phím sau khi thắng bị bỏ qua, `R` sau khi thắng, `R` khi đang chơi không có tác dụng.
-macOS: chưa có (cần SDK Cocoa).
+CI chạy kịch bản này trên Linux ở mỗi PR (màn hình ảo). macOS: CI build với SDK Cocoa, chưa chạy thật.

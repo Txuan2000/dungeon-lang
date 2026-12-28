@@ -1,10 +1,12 @@
 # Kế hoạch khắc phục
 
-Mọi sửa đổi nằm trên nhánh `audit/deep-security`, mỗi nhóm lỗi một commit. Không đổi API công khai, không thêm `unsafe`, không chạm runtime C.
+**Trạng thái (28/12/2026):** đợt 1, đợt 2 và PERF-01 đã gộp vào `main` và phát hành trong bản 0.1.4.
 
-## Đợt 1 — Đã sửa, đề nghị gộp
+Mỗi nhóm lỗi một commit. Không đổi API công khai, không thêm `unsafe`, không chạm runtime C.
 
-Mỗi dòng có thể tách thành một commit riêng và hoàn tác độc lập.
+## Đợt 1 — Đã sửa, đã gộp
+
+Mỗi dòng hoàn tác được độc lập.
 
 | Mã | File | Test |
 |---|---|---|
@@ -16,8 +18,6 @@ Mỗi dòng có thể tách thành một commit riêng và hoàn tác độc l�
 | BLD-02, BLD-04 | `cdeps.rs`, `registry.rs`, dữ liệu giả trong `pkg.rs` | test đơn vị |
 | BLD-03, BLD-05 | `toolchain.rs` | test đơn vị |
 | Bộ kiểm mới | `scripts/fuzz_backends.py`, `tests/fuzz/webrtc_fuzz.dg` | chính nó |
-
-Điều kiện gộp: `make verify` thoát 0 tại máy, rồi CI xanh, nhất là `sanitize` (ASan, LSan, TSan) cho COR-01.
 
 **Cần để ý khi nâng cấp**
 - `dg.lock` bị sửa tay với `sha256` sai dạng sẽ báo lỗi.

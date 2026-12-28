@@ -90,6 +90,7 @@ dg run main.dg
 0
 ```
 
-Gói (package) từ git hoặc registry là việc sắp tới; hiện có module cục bộ và `[c-deps]` (mã C).
+Gói (package) nằm ở `[deps]` trong `dg.toml`; `dg add` thêm giúp bạn: `dg add @chủ/tên` (registry), `dg add tên --git URL --tag TAG`
+hoặc `dg add tên --path thư_mục`. Mã C thì khai ở `[c-deps]`.
 
 Tiếp theo: [Chương 5. Làm việc với hệ thống](05-he-thong.md).

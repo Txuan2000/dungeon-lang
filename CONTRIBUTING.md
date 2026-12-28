@@ -1,11 +1,11 @@
 # Đóng góp
 
 ## Trước khi mở PR
-1. `cargo fmt --all --check` và `cargo clippy --workspace --all-targets -- -D warnings` sạch.
-2. `cargo test --workspace` và `bash tests/run_all.sh target/debug/dg` xanh. Test tự bỏ qua in dòng `SKIPPED:`
-   (`cargo test -- --nocapture 2>&1 | grep -c SKIPPED`): ghi số bị bỏ qua và lý do vào mô tả PR.
-3. Windows: `bash scripts/check_sanitize.sh target/debug/dg` (UBSan). Đổi runtime POSIX (`dg_rt.h`): chạy thêm trên
-   Linux (CI GitHub), kèm vòng ASan.
+1. `make verify` exit 0: fmt, clippy, `cargo audit`, `tests/run_all.sh` và vài kiểm tra nhanh khác. Nó in danh sách mọi thứ chưa kiểm.
+2. Sửa file test Rust nào thì chạy riêng file đó (`cargo test -p <crate> --test <file>`); CI chạy cả `cargo test --workspace`. Test tự
+   bỏ qua in dòng `SKIPPED`: ghi lý do vào mô tả PR.
+3. Windows: `bash scripts/check_sanitize.sh target/debug/dg` (UBSan). Đổi runtime POSIX (`dg_rt.h`): job `sanitize` của CI
+   (ASan, UBSan, LSan, TSan trên Linux) phải xanh.
 4. Lỗi sửa kèm test tái hiện được lỗi trước khi sửa; không nới lỏng test cũ hay đổi `.out` cho "qua".
 
 ## Quy ước

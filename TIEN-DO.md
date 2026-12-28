@@ -1,12 +1,12 @@
 # Tiến độ Dungeon
 
-Cập nhật 26/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
+Cập nhật 28/12/2026. Đối chiếu theo bảng yêu cầu F/N/S trong `docs/Dungeon-dac-ta-va-yeu-cau.md` §14.
 Hợp đồng triển khai chi tiết nằm trong `DESIGN.md`.
 
-Kiểm nhanh gần nhất (26/12/2026, nhánh `feat/contracts`, Windows, `make verify` 14/14 stage PASS): `tests/run_all.sh` 1083/1083. Linux, macOS và `cargo test` do CI kiểm ở mỗi PR.
+Kiểm nhanh gần nhất (28/12/2026, nhánh `docs/release-0.1.4`, Windows, `make verify` 17/17 stage PASS): `tests/run_all.sh` 1081/1081. Linux, macOS và `cargo test` do CI kiểm ở mỗi PR.
 
 Lần đo đầy đủ tại máy gần nhất (23/12/2026, nhánh `feat/cfn-function-pointers`, `make verify` 15/15 stage PASS): Windows `cargo test --workspace --no-fail-fast` 503/503, `tests/run_all.sh` 571/571, clippy `-D warnings` và `fmt --check` sạch, `cargo audit` sạch (một ngoại lệ có lý do trong `.cargo/audit.toml`). Linux (WSL2 Ubuntu 24.04, không có `node`): `cargo test --workspace` 497/497, `run_all.sh` 457/457; ASan+UBSan+LSan 129/129, TSan 22/22 sạch; QEMU linux-arm64 và linux-riscv64 129/129 mỗi đích. `scripts/check_sanitize.sh` (UBSan trên Windows) không nằm trong `make verify`, lần chạy gần nhất 14/12: 177/177.
-`examples/raylib_game`: build và chạy thật trên windows-x64 và linux-x64-gnu, kiểm bằng test tự động (`crates/dg/tests/milestones.rs`, bỏ qua khi thiếu zig, cache raylib hoặc header X11). Việc chạy (120 khung hình thoát mã 0 và kịch bản phím `DG_DEMO_KEYS`) chỉ kiểm khi bật `DG_TEST_GUI=1` (mở cửa sổ; đạt 16/12/2026 trên Windows và WSL2). Người chơi vẫn nên thử bằng tay cảm giác chơi.
+`examples/raylib_game`: build và chạy thật trên windows-x64 và linux-x64-gnu, kiểm bằng test tự động (`crates/dg/tests/milestones.rs`, bỏ qua khi thiếu zig, cache raylib hoặc header X11). Việc chạy (120 khung hình thoát mã 0 và kịch bản phím `DG_DEMO_KEYS`) chỉ kiểm khi bật `DG_TEST_GUI=1` (mở cửa sổ; đạt 16/12/2026 trên Windows và WSL2); CI chạy nó trên Linux ở mỗi PR (màn hình ảo). Người chơi vẫn nên thử bằng tay cảm giác chơi.
 
 Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [docs/KE-HOACH-GIAI-DOAN-5.md](docs/KE-HOACH-GIAI-DOAN-5.md).
 
@@ -33,7 +33,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **FFI C:** `import c "x.h"` qua `zig translate-c` (cả macro hằng), callback (`fn(...)` → tên hàm
   top-level), hàm varargs (`@c_varargs`), union (`@c_union`, đọc field trong `unsafe:`), mảng cố định
   `array[T, N]`, `p.cast[U]()`, `[c-deps]` (`url` / `git`+`tag`
-  GitHub / `path`) có SHA-256 trong `dg.lock`, `ptr[T]`, `unsafe:` + `@safe`.
+  trên GitHub, GitLab, Codeberg, sourcehut / `path`) có SHA-256 trong `dg.lock`, `ptr[T]`, `unsafe:` + `@safe`.
 - **4.H (04/12/2026):** vị trí panic không còn tốn chi phí khi không panic (vị trí là hằng số truyền vào
   nhánh lỗi; fib 2,1× → 1,46× C); hướng dẫn "Học Dungeon trong 30 phút" (`docs/hoc-dungeon/`, 16 ví dụ
   trong `examples/hoc/` đều nằm trong bộ test); `dg doc` sinh tài liệu Markdown cho std từ chú thích `##`.
@@ -67,7 +67,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **07/12/2026 (trả nợ giai đoạn 6):** release windows-x64 link bằng linker PE riêng (helper gộp vào module LLVM của chương trình bằng `-mlink-builtin-bitcode`, một object native; zig chỉ còn biên dịch LLVM); linker PE có section GC (exe hello release ~13 KB, trước ~74 KB); dict lấy chỉ số từ bit cao của hash (dictcount 1,6× → 1,18× C viết tay). Bench release (`bench/run.sh`, best-of-15, Dungeon/C viết tay): dictcount 1,18×, fib 1,45×, nbody 1,00×, sieve 1,16×, strbuild 1,06×.
 - **14/12/2026:** email báo lỗi bảo mật đã điền vào `SECURITY.md` (S20); khóa ký phát hành đã được sao lưu ngoại tuyến.
 - **07–12/12/2026 (sau MVP giai đoạn 6):** `std.bin` ghi số nguyên `put_*` (u8…u64, i8…i64, LE/BE; việc p7 t01 do Qwen viết, đã review); biểu thức `if` (`let x = a if c else b`, kiểm kiểu và move giữa các nhánh; test `b73_pass_if_expr`, `fail/if_expr_*`); `std.json` thêm `get`/`at`/`as_str`/`as_num`/`as_bool`/`obj` (test 96); `io.flush()`; khóa cache helper C không còn chứa đường dẫn tuyệt đối của project (N3); thêm giai đoạn 7 Backend web vào lộ trình (F29), dời Server game sang giai đoạn 8; `other-request/` ghi góp ý từ dg-code.
-- **16/12/2026 (xử lý góp ý audit, `docs/audit/RISK_REGISTER.md`):** R-02 tràn ngăn xếp thread chính dưới musl lại là panic + exit 101; R-05 `std.net` Linux dùng epoll (2000 socket rảnh: 172 ms so với 1093 ms); R-12/R-13/R-15/R-16, R-09 (`cargo audit` trong CI, `serde_json` 1.0.157), tài liệu và CHANGELOG/CONTRIBUTING. R-07: cả `tests/run` (128 chương trình) đạt dưới QEMU linux-arm64 và linux-riscv64; R-10: TLS client POSIX glibc/macOS qua `dlopen` OpenSSL (test Linux x64 glibc đạt; musl tĩnh/wasm vẫn `Err`; macOS chưa thử); R-11: test đột biến `std.json` + giải nén, TSan 22 chương trình sạch, ASan+UBSan 128/128. Còn mở: R-04 (CI tự động, chủ dự án không tính là nợ giai đoạn), macOS/Windows arm64/WASI chạy thật, TLS server, fuzz chạy dài, tag phát hành. Method `str` mới `strip_prefix`, `strip_suffix`, `count` (test `std_str_strip_count`); kế hoạch liên thông Rust/C++/Python: [docs/KE-HOACH-LIEN-THONG-RUST-CPP.md](docs/KE-HOACH-LIEN-THONG-RUST-CPP.md) (F13, S9; chưa có code).
+- **16/12/2026 (xử lý góp ý audit, `docs/audit/RISK_REGISTER.md`):** R-02 tràn ngăn xếp thread chính dưới musl lại là panic + exit 101; R-05 `std.net` Linux dùng epoll (2000 socket rảnh: 172 ms so với 1093 ms); R-12/R-13/R-15/R-16, R-09 (`cargo audit` trong CI, `serde_json` 1.0.157), tài liệu và CHANGELOG/CONTRIBUTING. R-07: cả `tests/run` (128 chương trình) đạt dưới QEMU linux-arm64 và linux-riscv64; R-10: TLS client POSIX glibc/macOS qua `dlopen` OpenSSL (test Linux x64 glibc đạt; musl tĩnh/wasm vẫn `Err`; macOS chưa thử); R-11: test đột biến `std.json` + giải nén, TSan 22 chương trình sạch, ASan+UBSan 128/128. Các mục còn mở lúc đó (CI tự động, macOS và Windows arm64 chạy thật, TLS server, TLS trên musl và macOS, fuzz chạy dài, tag phát hành) đều đã xong từ 23/12/2026; TLS trên wasm vẫn `Err`. Method `str` mới `strip_prefix`, `strip_suffix`, `count` (test `std_str_strip_count`); kế hoạch liên thông Rust/C++/Python: [docs/KE-HOACH-LIEN-THONG-RUST-CPP.md](docs/KE-HOACH-LIEN-THONG-RUST-CPP.md) (F13, S9; làm xong 25/12/2026).
 - **23/12/2026 (PR #4, hoàn thiện mốc 3):** kiểu `cfn(A, B) -> R` (con trỏ hàm C làm giá trị, chỉ gọi trong `unsafe:`, không `Send`; panic trong callback được ném lại); `import c` nhập field/kết quả con trỏ hàm, hàm `static inline` và macro là biểu thức số nguyên (trộn nhiều kiểu số nguyên hoặc ép kiểu làm đổi giá trị thì bỏ qua, không gán giá trị sai); `make verify` (`scripts/verify_all.sh`) gom mọi kiểm tra và liệt kê phần chưa kiểm; `scripts/check_asan.sh`; sửa test linker bị bỏ qua âm thầm trên Linux.
 - **23/12/2026 (`Rc`/`Arc`):** ô chia sẻ tường minh trên cả C, Cranelift, LLVM và JS (xem `DESIGN.md`); khi thử phá đã tìm ra và chặn lỗ hổng có sẵn: closure mang `JoinHandle` ra khỏi `thread.scope`.
 - **24/12/2026 (`Weak`, hoàn thiện `Rc`/`Arc`):** thêm `Weak`; hủy chuỗi `Rc`/`Arc` dài không còn tràn ngăn xếp; `Arc` chờ nhau theo vòng thì panic thay vì treo; CI chạy fuzz stdlib (`tests/fuzz`).
@@ -90,11 +90,18 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   aiortc), duyệt và tìm trong mã nguồn (`std.ignore`, `globs`, `grep`).
 - **27/12/2026 (bản 0.1.3):** WebRTC qua TURN (UDP, TCP, TLS), regex có lớp Unicode và cờ giữa mẫu, đường dẫn dài trên Windows. CI có job `browsers`
   nói chuyện với Chrome, Firefox, Safari, coturn và qua UDP IPv6 giữa hai mạng ảo (`scripts/check_browsers.sh`).
-- **27/12/2026 (chưa phát hành):** WebRTC có âm thanh và hình ảnh (Opus, VP8, H.264, khung đã nén; `std.srtp`, `std.rtp`), `dg build --release --incremental`,
+- **27/12/2026 (bản 0.1.4):** WebRTC có âm thanh và hình ảnh (Opus, VP8, H.264, khung đã nén; `std.srtp`, `std.rtp`), `dg build --release --incremental`,
   `std.sqlite` nhường lượt ghi giữa các chương trình, chương trình con chạy trong thư mục dài trên Windows.
 - **27/12/2026 (rà soát theo review, PR #39 và #41, bản 0.1.3):** vòng lặp I/O async tự nhường lượt, `read` không cắt đôi ký tự UTF-8, `std.html`,
   `dg check --json`, `dg symbols --json`, `dg verify` thoát 1 khi không có gì để chứng minh và kiểm được module không có `main`, giới hạn dung lượng
   tải và giải nén gói. ASan và TSan nay chạy cả `tests/panic`. Báo cáo và lộ trình: `docs/review-2026-12/`. Bộ đo AI Harness chưa đo mô hình nào.
+- **28/12/2026 (kiểm toán bảo mật và trình biên dịch, PR #46–#51, bản 0.1.4):** sửa cả 13 phát hiện: hai lỗi bảo mật trên Windows (tên ngắn 8.3 trong
+  `app.files`, `fs.remove_all("x/. ")`), build dùng lại mã cũ khi sửa header C lồng, rò bộ nhớ khi `?` hoặc huỷ task thoát giữa biểu thức, generic có
+  tham số lớn dần, JSON lồng sâu trên JS và WASM; lần dùng cuối của một giá trị là chuyển thay vì sao chép (`dg_opt::move_last_uses`). WebRTC phục hồi
+  nhanh sau khi mất gói. `scripts/fuzz_backends.py` sinh chương trình rồi so mọi backend (chạy tay, chưa nằm trong CI). Báo cáo: `docs/audit/DEEP_SECURITY_AUDIT.md`.
+- **28/12/2026 (đối chiếu tài liệu với mã, PR #53):** mọi tài liệu được so với mã của bản 0.1.4. Nặng nhất là bộ AI Harness: `dg.toml` mẫu bị compiler từ chối,
+  `grammar.ebnf` thiếu phép bit, `%=`, `pass`, biểu thức `if`, hợp đồng, và `dg_lint.py` báo lỗi trên dict nhiều dòng, chuỗi ba nháy, kiểu trả về là tuple.
+  `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.
 
 ## Giới hạn đã biết — xử lý ở giai đoạn sau
 
@@ -159,7 +166,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| Backend clif: bản debug của windows-arm64 và linux-riscv64 còn qua C; callback C sở hữu giá trị heap chạy trên cả Cranelift và LLVM (khung dọn chung với backend C); c-dep có `libs` dùng zig link | 98/98 chương trình test đi clif | 5 |
+| Backend clif: bản debug của windows-arm64 và linux-riscv64 còn qua C; callback C sở hữu giá trị heap chạy trên cả Cranelift và LLVM (khung dọn chung với backend C); c-dep có `libs` dùng zig link | Mọi chương trình trong `tests/run` và `tests/panic` đi clif trên windows-x64, linux và macOS (`clif_diff.rs`) | 5 |
 | Linker tự viết (static-PIE, linux-x64 và linux-arm64): chưa có IFUNC, link động, TLS descriptor trên x64, bảng nhảy cho lời gọi xa hơn 128 MB trên arm64; không gộp CIE, không tail-merge chuỗi; `.symtab` thiếu symbol do linker tạo; bỏ section debug nén; PIE báo lỗi với `R_X86_64_32` tới symbol cần dời hoặc `R_X86_64_64` trong section chỉ đọc | Gặp trường hợp chưa hỗ trợ → lùi về zig | 6 |
 
 ## Đợt 1 (04/12/2026) — đã xong

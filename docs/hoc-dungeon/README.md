@@ -18,16 +18,7 @@ Tham chiếu thư viện chuẩn: chạy `dg doc` rồi mở `dg-doc/index.md`.
 
 ## Cài đặt
 
-Hiện tại cách chắc chắn là build từ mã nguồn (cần Rust toolchain):
-
-```sh
-cargo build --release -p dg
-```
-
-Binary nằm ở `target/release/dg` (Windows: `dg.exe`). Lần chạy đầu `dg` tự tải Zig ghim phiên bản và
-kiểm SHA-256 (Zig là trình biên dịch C mà `dg` dùng ở phía sau).
-
-Hoặc cài bản dựng sẵn (Windows x64, Linux x64; bản `0.1.4` trên npm).
+Cài bản dựng sẵn (Windows x64, Linux x64; bản `0.1.4` trên npm):
 
 - npm: `npm install -g @dungeon2k/dng` (gói `@dungeon2k/dng` kéo theo gói binary đúng nền tảng).
 - Bộ cài một lệnh, không cần Node: `sh scripts/install.sh` (Linux) hoặc `powershell -File scripts\install.ps1`
@@ -36,6 +27,14 @@ Hoặc cài bản dựng sẵn (Windows x64, Linux x64; bản `0.1.4` trên npm)
   binary vừa cài (sai thì xóa đúng file đó và dừng). Bộ cài không tự sửa `PATH`; nó in dòng cần thêm. Bước verify
   này chỉ chống hỏng file: khóa công khai nằm ngay trong binary, còn TLS + `dist.integrity` mới bảo vệ lúc tải.
   `dg self-update` mới kiểm chữ ký Ed25519 đầy đủ.
+
+Máy khác (macOS, ARM64) thì build từ mã nguồn, cần Rust toolchain; binary nằm ở `target/release/dg` (Windows: `dg.exe`):
+
+```sh
+cargo build --release -p dg
+```
+
+Lần chạy đầu `dg` tự tải Zig ghim phiên bản và kiểm SHA-256 (Zig là trình biên dịch C mà `dg` dùng ở phía sau).
 
 Kiểm tra:
 

@@ -1,5 +1,7 @@
 # CROSS_PLATFORM_AUDIT
 
+> Báo cáo ngày 15/12/2026, giữ nguyên làm hồ sơ. Các phát hiện R-xx và S-xx đã sửa tới đâu: xem "Cập nhật trạng thái" trong `RISK_REGISTER.md`.
+
 Phân biệt: **RAN** (đã chạy thật trong audit), **CROSS-BUILT** (cross-compile thành công, chưa chạy), **SOURCE_ONLY** (chỉ kiểm bằng đọc mã), **NO_ENV** (không có môi trường). Không tuyên bố hỗ trợ chỉ vì có target trong mã.
 
 ## 1. Ma trận

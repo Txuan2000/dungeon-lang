@@ -1,94 +1,94 @@
-(* Dungeon grammar — draft 2026-12-01
-   Lexer emits NEWLINE, INDENT, DEDENT from 4-space indentation (like Python).
-   Productions marked (* proposal *) are not final. *)
+(* Dungeon grammar, matching crates/dg-parse of dg 0.1.4.
+   Lexer emits NEWLINE, INDENT, DEDENT from 4-space indentation (like Python);
+   inside ( ) [ ] { } line breaks are ignored, except in the block of a multi-line lambda.
+   Every comma-separated list may end with a trailing comma. *)
 
-file          = { NEWLINE | import_stmt | top_decl } ;
+file          = { NEWLINE | item } ;
+item          = { attribute } ( import_stmt | fn_decl | struct_decl | enum_decl
+                              | trait_decl | impl_decl | when_item ) ;
+attribute     = "@" IDENT [ "(" [ expr { "," expr } ] ")" ] NEWLINE ;
 
-import_stmt   = "import" ( module_path
-                         | ("c" | "rust" | "py") STRING [ "as" IDENT ] ) NEWLINE ;
-module_path   = IDENT { "." IDENT } [ "as" IDENT ] ;
-
-top_decl      = { attribute } ( fn_decl | struct_decl | enum_decl
-                              | trait_decl | impl_decl | when_decl ) ;
-attribute     = "@" IDENT [ "(" [ args ] ")" ] NEWLINE ;
+import_stmt   = "import" ( IDENT { "." IDENT } | ( "c" | "rust" | "py" ) STRING )
+                [ "as" IDENT ] NEWLINE ;
 
 fn_decl       = [ "async" ] "fn" IDENT [ generics ] "(" [ params ] ")"
-                [ "->" type ] ":" block ;
+                [ "->" [ "ref" ] type ] ( ":" fn_block | NEWLINE ) ;
+(* No body: only a trait method or a fn with the extern attribute. *)
 generics      = "[" generic { "," generic } "]" ;
 generic       = IDENT [ ":" type { "+" type } ] ;
 params        = param { "," param } ;
-param         = "self" | ( "inout" | "owned" ) "self"
+param         = [ "inout" | "owned" ] "self"
               | IDENT ":" [ "inout" | "owned" ] type ;
 
 struct_decl   = [ "ref" ] "struct" IDENT [ generics ] ":" NEWLINE
                 INDENT field { field } DEDENT ;
-field         = IDENT ":" type NEWLINE ;
+field         = IDENT ":" [ "ref" ] type NEWLINE ;
 
 enum_decl     = "enum" IDENT [ generics ] ":" NEWLINE
                 INDENT variant { variant } DEDENT ;
 variant       = IDENT [ "(" type { "," type } ")" ] NEWLINE ;
 
-trait_decl    = "trait" IDENT [ generics ] ":" NEWLINE                (* proposal *)
-                INDENT { fn_sig NEWLINE | fn_decl } DEDENT ;
-fn_sig        = "fn" IDENT [ generics ] "(" [ params ] ")" [ "->" type ] ;
-impl_decl     = "impl" [ type "for" ] type ":" NEWLINE                (* proposal *)
-                INDENT fn_decl { fn_decl } DEDENT ;
+trait_decl    = "trait" IDENT [ generics ] ":" NEWLINE
+                INDENT { attribute } fn_decl { { attribute } fn_decl } DEDENT ;
+(* A trait method with a body is the default implementation; an impl may override it. *)
+impl_decl     = "impl" [ type "for" ] type ":" NEWLINE
+                INDENT { attribute } fn_decl { { attribute } fn_decl } DEDENT ;
 
-when_decl     = "when" expr ":" block ;                              (* compile-time *)
+when_item     = "when" expr ":" NEWLINE INDENT item { item } DEDENT ;  (* compile-time *)
 
-type          = IDENT [ "[" type { "," type } "]" ]
+type          = IDENT { "." IDENT } [ "[" type_arg { "," type_arg } "]" ]
+              | ( "fn" | "cfn" ) "(" [ type { "," type } ] ")" [ "->" type ] [ "+" "Send" ]
               | "(" type { "," type } ")" ;
+type_arg      = type | INT ;                                 (* INT: array[T, N] *)
 
 block         = NEWLINE INDENT stmt { stmt } DEDENT ;
-stmt          = ( "let" | "var" ) pattern [ ":" type ] "=" expr NEWLINE
-              | target assign_op expr NEWLINE
-              | "return" [ expr ] NEWLINE
-              | "break" NEWLINE | "continue" NEWLINE
-              | if_stmt | for_stmt | while_stmt | match_stmt
+fn_block      = NEWLINE INDENT { ( "requires" | "ensures" ) expr NEWLINE } { stmt } DEDENT ;
+loop_block    = NEWLINE INDENT { "invariant" expr NEWLINE } { stmt } DEDENT ;
+stmt          = simple_stmt | if_stmt | for_stmt | while_stmt | match_stmt
+              | ( "let" | "var" ) pattern [ ":" type ] "=" expr NEWLINE
               | "unsafe" ":" block
-              | when_decl
-              | expr NEWLINE ;
-assign_op     = "=" | "+=" | "-=" | "*=" | "/=" ;
-target        = IDENT { "." IDENT | "[" expr "]" } ;
+              | "when" expr ":" block ;                      (* compile-time *)
+simple_stmt   = ( "return" [ expr ] | "break" | "continue" | "pass"
+                | target assign_op expr | expr ) NEWLINE ;
+assign_op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+target        = IDENT | postfix "." ( IDENT | INT ) | postfix "[" expr "]" ;
 
-if_stmt       = "if" expr ":" block { "elif" expr ":" block }
-                [ "else" ":" block ] ;                               (* proposal *)
-for_stmt      = "for" pattern "in" expr ":" block ;                  (* proposal *)
-while_stmt    = "while" expr ":" block ;                             (* proposal *)
-
+if_stmt       = "if" expr ":" block { "elif" expr ":" block } [ "else" ":" block ] ;
+for_stmt      = "for" pattern "in" expr ":" loop_block ;
+while_stmt    = "while" expr ":" loop_block ;
 match_stmt    = "match" expr ":" NEWLINE INDENT arm { arm } DEDENT ;
-arm           = pattern "=>" ( expr NEWLINE | block ) ;
-pattern       = "_" | literal | IDENT [ "(" pattern { "," pattern } ")" ]
+arm           = pattern "=>" ( simple_stmt | block ) ;
+
+pattern       = pattern_one { "|" pattern_one } ;
+pattern_one   = "_" | [ "-" ] ( INT | FLOAT ) | STRING | CHAR | "true" | "false"
+              | IDENT { "." IDENT } [ "(" pattern { "," pattern } ")" ]
               | "(" pattern { "," pattern } ")" ;
 
-expr          = or_expr ;
+(* Loosest to tightest. Comparisons do not chain: write `a < b and b < c`. *)
+expr          = or_expr [ "if" or_expr "else" expr ] ;
 or_expr       = and_expr { "or" and_expr } ;
 and_expr      = not_expr { "and" not_expr } ;
 not_expr      = "not" not_expr | cmp_expr ;
-cmp_expr      = add_expr { ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) add_expr } ;
+cmp_expr      = bit_or [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) bit_or ] ;
+bit_or        = bit_xor { "|" bit_xor } ;
+bit_xor       = bit_and { "^" bit_and } ;
+bit_and       = shift { "&" shift } ;
+shift         = add_expr { ( "<<" | ">>" ) add_expr } ;
 add_expr      = mul_expr { ( "+" | "-" ) mul_expr } ;
 mul_expr      = unary { ( "*" | "/" | "%" ) unary } ;
-unary         = [ "-" ] postfix ;
-postfix       = primary { "." IDENT | "(" [ args ] ")" | "[" expr "]" | "?" }
-              | "await" postfix ;
+unary         = "-" unary | "await" postfix | postfix ;      (* `await f()?` is `(await f())?` *)
+postfix       = primary { "." ( IDENT | INT ) | "(" [ args ] ")" | "?"
+                        | "[" ( expr | type { "," type } ) "]" } ;   (* types: `f[int](x)` *)
 args          = arg { "," arg } ;
 arg           = [ IDENT "=" ] expr ;
-primary       = literal | IDENT | "(" expr { "," expr } ")"
+primary       = literal | IDENT | lambda
+              | "(" expr { "," expr } ")"
               | "[" [ expr { "," expr } ] "]"
-              | lambda ;
-lambda        = "fn" "(" [ IDENT { "," IDENT } ] ")" ":" ( expr | block ) ;
+              | "{" [ expr ":" expr { "," expr ":" expr } ] "}" ;    (* dict, never a block *)
+lambda        = [ "async" ] "fn" "(" [ lambda_param { "," lambda_param } ] ")" [ "->" type ]
+                ":" ( expr | block ) ;
+lambda_param  = IDENT [ ":" [ "inout" | "owned" ] type ] ;
 literal       = INT | FLOAT | STRING | FSTRING | CHAR | "true" | "false" ;
-
-(* Additions for phase 1+2. These productions extend the expression and declaration
-   forms above; dictionary braces are expression syntax, never a statement block. *)
-dict_type     = "dict" "[" type "," type "]" ;
-dict_literal  = "{" [ dict_entry { "," dict_entry } [ "," ] ] "}" ;
-dict_entry    = expr ":" expr ;
-dict_empty    = "{" "}" ;                  (* value types inferred from context *)
-dict_method   = "len" | "is_empty" | "get" | "contains" | "insert"
-              | "remove" | "keys" | "values" | "clear" ;
-dict_for      = "for" pattern "in" expr ":" block ;
-(* dict_for iterates keys in insertion order. Keys are integer, bool, char, or str. *)
 
 format_spec   = [ fill align | align ] [ "0" ] [ width ] [ "." precision ] [ format_type ] ;
 fill          = any_character_except_braces ;
@@ -99,18 +99,9 @@ format_type   = "x" | "X" | "b" ;
 fstring_field = "{" expr [ ":" format_spec ] "}" ;
 (* Precision is valid only for floats; format_type is valid only for integers. *)
 
-triple_string = TRIPLE_STRING | FTRIPLE_STRING ;
-(* The lexer preserves line breaks in triple-quoted strings; FTRIPLE_STRING interpolates fields. *)
+(* STRING and FSTRING may use triple quotes, which keep line breaks: """...""", f"""...""".
+   Raw strings r"..." and r"""...""" have no escapes. *)
 
-trait_method  = fn_sig NEWLINE | fn_decl ;
-(* A trait method with a body is the default implementation; an impl may override it. *)
-generic_impl  = "impl" IDENT "[" IDENT { "," IDENT } "]" ":" NEWLINE
-                INDENT fn_decl { fn_decl } DEDENT ;
-generic_trait_impl
-              = "impl" IDENT "for" IDENT "[" IDENT { "," IDENT } "]" ":" NEWLINE
-                INDENT fn_decl { fn_decl } DEDENT ;
-explicit_type_call
-              = IDENT "[" type { "," type } "]" "(" [ args ] ")" ;
 (* Generic bodies may call only methods from the type parameter's bounds;
    comparisons require Ord for ordering and Eq for equality. *)
 (* Recursive struct/enum types by value are rejected. list and dict storage

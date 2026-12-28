@@ -37,10 +37,10 @@ Chưa đọc: mã huỷ khung `async` và `RcBegin`/`RcEnd` trong `dg-cgen`, ph�
 | Fuzz gói WebRTC | 20.000 mầm | không panic |
 | Chứng minh runtime bằng CBMC | `scripts/check_proofs.sh`, bản sửa | đạt |
 | Tràn ngăn xếp | đệ quy thường, sao chép và huỷ sâu trong thread | panic mã 101, không sập |
-| ASan, LSan, TSan | chỉ trên CI Linux | **chưa chạy cho các sửa đổi này** |
+| ASan, LSan, TSan | job `sanitize` trên CI Linux, commit `7548817` (bản 0.1.4) | đạt |
 
 ## Câu hỏi S1 cho từng sửa đổi
 
 Ngoài `unsafe:`, các sửa đổi có thể gây hành vi không xác định không?
-- COR-01 đổi việc giải phóng, nên là sửa đổi duy nhất đáng lo: giải phóng hai lần nếu một giá trị nằm trong danh sách hai lượt. Giá trị giữ lại luôn là bản riêng do `consume` hoặc `move_var` tạo ra, và được gỡ khỏi danh sách trước khi nơi nhận lấy nó. Bộ đếm vùng nhớ sẽ báo cả rò lẫn giải phóng thừa; mọi lượt chạy đều về đúng 0. ASan trên CI là bước xác nhận cuối.
+- COR-01 đổi việc giải phóng, nên là sửa đổi duy nhất đáng lo: giải phóng hai lần nếu một giá trị nằm trong danh sách hai lượt. Giá trị giữ lại luôn là bản riêng do `consume` hoặc `move_var` tạo ra, và được gỡ khỏi danh sách trước khi nơi nhận lấy nó. Bộ đếm vùng nhớ sẽ báo cả rò lẫn giải phóng thừa; mọi lượt chạy đều về đúng 0. ASan trên CI cũng sạch.
 - Các sửa đổi khác nằm trong compiler, trong std viết bằng Dungeon, hoặc trong công cụ build; không chạm runtime C.
