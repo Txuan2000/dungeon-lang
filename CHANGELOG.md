@@ -2,6 +2,13 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Phiên bản theo `[workspace.package]` trong `Cargo.toml`.
 
+## [Chưa phát hành]
+
+### Sửa
+- `dg <lệnh> --help` in cách dùng của riêng lệnh đó; trước đây `dg new --help` tạo một project tên `--help`. Tên project không còn được bắt đầu bằng `-`.
+- `dg --help` liệt kê cách thêm gói Dungeon: `dg add @chủ/tên`, `--path` và `--git`.
+- Dùng `std.thread` với `--target js` nay báo lỗi nêu đúng `js` thay vì `wasm32`.
+
 ## [0.1.4] — 2026-12-28
 
 Bản vá các lỗi tìm được khi rà soát bảo mật và tính đúng của trình biên dịch, trong đó có hai lỗi bảo mật trên Windows (`app.files` trả file ẩn, `fs.remove_all` xoá nhầm thư mục). WebRTC có âm thanh và hình ảnh. Nên nâng cấp từ `0.1.3`.

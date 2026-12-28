@@ -21,10 +21,10 @@ verify:
 verify-full:
 	bash scripts/verify_all.sh --full
 
-CRATES := dg dg-ast dg-cbind dg-cgen dg-clif dg-fmt dg-front dg-ir dg-jsgen dg-link dg-llvm dg-opt dg-parse
+CRATES := $(notdir $(patsubst %/Cargo.toml,%,$(wildcard crates/*/Cargo.toml)))
 
 # Workspace crates and the git-ignored test/fuzz outputs only: the compiled dependencies in target/ stay, so the next
-# build is incremental (a few crates, not cranelift/sha2/...). Keep CRATES equal to `cargo metadata --no-deps`.
+# build is incremental (a few crates, not cranelift/sha2/...).
 clean:
 	cargo clean $(addprefix -p ,$(CRATES))
 	rm -rf build tests/run/build fuzz/target fuzz/artifacts

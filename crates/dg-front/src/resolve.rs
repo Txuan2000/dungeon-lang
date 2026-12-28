@@ -1019,7 +1019,15 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
             let full = imp.path.join(".");
             if imp.path.len() == 2 && imp.path[0] == "std" {
                 if imp.path[1] == "thread" && g.target.arch == "wasm32" && g.modules[mid].user {
-                    diags.push(Diag::error(imp.span, "`std.thread` không có trên wasm32"));
+                    let place = if g.target.os == "none" {
+                        "js"
+                    } else {
+                        "wasm32"
+                    };
+                    diags.push(Diag::error(
+                        imp.span,
+                        format!("`std.thread` không có trên {place}"),
+                    ));
                     poison(g, &local);
                     return;
                 }

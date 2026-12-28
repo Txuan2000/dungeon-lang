@@ -154,6 +154,8 @@ cách dùng:
   dg fmt [--check] [file|thư mục...]               định dạng mã nguồn
   dg doc [--out thư mục]                           sinh tài liệu Markdown của thư viện chuẩn
   dg add <tên>                                   thêm C dep có sẵn (raylib, sqlite)
+  dg add @chủ/tên[@phiên-bản] [--index URL]        thêm gói Dungeon từ registry
+  dg add <tên> --path DIR | --git URL --tag TAG    thêm gói Dungeon từ thư mục hoặc từ git
   dg emit-c [file.dg] [--release] [--target X]    in mã C sinh ra
   dg update [@chủ/tên] [--index URL]               giải lại phiên bản registry (mới nhất thỏa mãn), ghi dg.lock
   dg audit [--offline] [--index URL]               tra advisories của gói trong dg.lock (exit 1 nếu có)
@@ -562,6 +564,18 @@ fn main() -> ExitCode {
     }
 }
 
+fn usage_of(cmd: &str) -> String {
+    let lines: Vec<&str> = USAGE
+        .lines()
+        .filter(|l| {
+            l.strip_prefix("  dg ")
+                .and_then(|l| l.split_whitespace().next())
+                == Some(cmd)
+        })
+        .collect();
+    lines.join("\n")
+}
+
 fn run_command() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
@@ -570,6 +584,13 @@ fn run_command() -> ExitCode {
     };
     let rest = &args[1..];
     toolchain::cleanup_old_exe();
+    if matches!(rest.first().map(String::as_str), Some("--help" | "-h")) {
+        let usage = usage_of(cmd);
+        if !usage.is_empty() {
+            println!("cách dùng:\n{usage}");
+            return ExitCode::SUCCESS;
+        }
+    }
     match cmd.as_str() {
         "--version" | "-V" | "version" => {
             println!(
@@ -595,7 +616,9 @@ fn run_command() -> ExitCode {
             ExitCode::SUCCESS
         }
         "new" => match rest {
-            [name] => new_project(name).map_or_else(fail, |_| ExitCode::SUCCESS),
+            [name] if !name.starts_with('-') => {
+                new_project(name).map_or_else(fail, |_| ExitCode::SUCCESS)
+            }
             _ => fail("cách dùng: dg new <tên>"),
         },
         "lsp" => {
