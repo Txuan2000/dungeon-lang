@@ -144,6 +144,14 @@ class Jobs(unittest.TestCase):
         self.assertNotIn("\n", json.dumps(out))
 
 
+class Local(unittest.TestCase):
+    def test_every_quick_stage_is_tied_to_a_job(self):
+        text = (ROOT / "scripts" / "verify_all.sh").read_text(encoding="utf-8")
+        quick = set(re.findall(r"^add (\S+) +host +1 ", text, re.M))
+        self.assertEqual(set(ci_scope.STAGES), quick - {"build", "ci-setup"})
+        self.assertLessEqual(set(ci_scope.STAGES.values()), ALL)
+
+
 class Files(unittest.TestCase):
     def jobs(self, *files):
         return ci_scope.jobs_for(list(files))

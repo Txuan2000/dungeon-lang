@@ -67,6 +67,12 @@ RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^bench/", CHECKED | {"test-windows (dg)"}),
     (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build)\.sh$", CHECKED),
 ]]
+STAGES = {
+    "fmt": "lint", "clippy": "lint", "host-access": "lint", "audit": "audit", "ai-harness": "docs",
+    "run-all": "run-all-linux", "terminal": "test-windows (run-all)", "drivers": "sanitize", "c-warnings": "sanitize",
+    "parser": "test-windows (crates)", "std-docs": "test-linux (crates)", "samples": "test-windows (dg)",
+    "cross-build": "cross", "mac-link": "cross", "linker": "scratch",
+}
 CACHE_KEY = re.compile(r"(^|/)Cargo\.(lock|toml)$|^crates/dg/src/toolchain\.rs$|^\.github/actions/setup/")
 
 
@@ -151,7 +157,18 @@ def outputs(jobs: set[str]) -> dict[str, list]:
     }
 
 
+def local() -> int:
+    base = git("merge-base", "origin/main", "HEAD")
+    new = git("-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard").splitlines()
+    files = git("-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", base).splitlines() + new
+    jobs = jobs_for(files) if files else set(ALL)
+    print(" ".join(stage for stage, job in STAGES.items() if job not in jobs))
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--skipped-stages"]:
+        return local()
     jobs = decide(os.environ["GITHUB_EVENT_NAME"], os.environ.get("BEFORE", ""))
     print(f"{len(jobs)} of {len(ALL)} jobs run")
     for name in sorted(ALL):

@@ -4,7 +4,7 @@
 # chỉ exit 0 khi danh sách đó rỗng.
 # Cần bash >= 4 (mảng kết hợp); macOS cài `brew install bash`.
 #
-#   scripts/verify_all.sh [--full] [--no-gui] [--linux] [--only a,b] [--skip a,b] [--rounds N] [--list]
+#   scripts/verify_all.sh [--all] [--full] [--no-gui] [--linux] [--only a,b] [--skip a,b] [--rounds N] [--list]
 #
 #   --full      thêm cargo-test, GUI, fuzz trên máy này (khoảng nửa giờ), chạy lần lượt
 #   --no-gui    không chạy phần mở cửa sổ (game raylib); sẽ được báo là CHƯA KIỂM
@@ -32,9 +32,10 @@ export DG_BIN="$target/debug/dg"
 out="${VERIFY_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 
-full=0; gui=1; rounds=1; linux=0; only=""; skip=""; list=0
+full=0; gui=1; rounds=1; linux=0; only=""; skip=""; list=0; every=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --all) every=1 ;;
         --full) full=1 ;;
         --no-gui) gui=0 ;;
         --linux) linux=1; full=1 ;;
@@ -113,12 +114,18 @@ if [ "$list" = 1 ]; then
     exit 0
 fi
 
+unaffected=""
+if [ "$every" = 0 ] && [ "$full" = 0 ] && [ -z "$only" ]; then
+    unaffected="$(python3 scripts/ci_scope.py --skipped-stages | tr -d '\r')"
+fi
+
 declare -A status note
 in_list() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 wanted() { # name fast where
     [ "$linux" = 1 ] || [ "$3" = host ] || return 1
     [ -z "$only" ] || in_list "$1" "$only" || return 1
     [ -z "$skip" ] || ! in_list "$1" "$skip" || return 1
+    ! in_list "$1" "${unaffected// /,}" || return 1
     [ "$full" = 1 ] || [ -n "$only" ] || [ "$2" = 1 ] || return 1
     return 0
 }
@@ -273,6 +280,7 @@ for i in "${!names[@]}"; do
     { [ "$s" = UNCHECKED ] || [ "$s" = NOTRUN ]; } && nopen=$((nopen + 1))
 done
 echo
+[ -z "$unaffected" ] || { echo "---- KHÔNG CHẠY vì thay đổi không ảnh hưởng tới (\`--all\` để chạy hết) ----"; echo "  $unaffected"; echo; }
 echo "---- CHƯA KIỂM trên máy này (làm được, nhưng chưa xong): $nopen ----"
 for i in "${!names[@]}"; do
     n="${names[$i]}"; s="${status[$n]:-}"
@@ -286,5 +294,5 @@ echo
 echo "log từng stage: $out"
 if [ "$nfail" -gt 0 ]; then echo "KẾT LUẬN: $nfail stage FAIL"; exit 1; fi
 if [ "$nopen" -gt 0 ]; then echo "KẾT LUẬN: không FAIL nhưng còn $nopen stage chưa kiểm xong"; exit 2; fi
-echo "KẾT LUẬN: mọi stage chạy được đều PASS và không có phần nào bị bỏ qua"
+echo "KẾT LUẬN: mọi stage ${unaffected:+cần cho thay đổi này }chạy được đều PASS và không có phần nào bị bỏ qua"
 exit 0
