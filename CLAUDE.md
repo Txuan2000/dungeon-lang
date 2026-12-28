@@ -32,6 +32,7 @@
 - Ngôn ngữ trả lời và tài liệu: tiếng Việt. Thông báo lỗi của compiler cũng bằng tiếng Việt.
 - **Tại máy: kiểm nhanh bằng `make verify` (`scripts/verify_all.sh`)**, khoảng một phút: fmt, clippy, `cargo audit` và `tests/run_all.sh` (mọi chương trình
   test trên debug, release, JS, FFI, panic, lỗi biên dịch), rồi in danh sách mọi thứ **chưa kiểm**. Nó phải exit 0 trước khi push.
+  Nó bỏ stage mà các file đã sửa so với `origin/main` không ảnh hưởng tới; `bash scripts/verify_all.sh --all` chạy mọi stage.
 - **Kiểm đầy đủ là việc của CI GitHub**: `cargo test`, Linux, sanitizer, QEMU, fuzz, tái lập. Không chạy cả `cargo test --workspace` tại máy; sửa file test Rust
   nào hoặc phần nó kiểm thì chạy riêng file đó (`cargo test -p <crate> --test <file>`). `make verify-full` chạy hết tại máy khi người dùng yêu cầu.
 - **CI chỉ chạy job mà file đã sửa ảnh hưởng tới**; quy tắc ở `scripts/ci_scope.py`. File không khớp quy tắc nào thì chạy tất cả. Thêm test hay script đọc
