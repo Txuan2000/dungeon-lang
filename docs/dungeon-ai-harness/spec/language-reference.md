@@ -111,7 +111,8 @@ ref struct Tokens:
 ```
 
 `ref struct` chỉ sống trên stack: không lưu vào struct thường, không đưa vào `list`,
-không chuyển sang thread khác.
+không chuyển sang thread khác, không làm đối số generic (`Option[Tokens]`, `Result[Tokens, str]` là lỗi). Hàm tạo trả thẳng `Tokens`;
+đầu vào có thể sai thì kiểm trước bằng một hàm trả `bool`.
 
 ## 7. Struct, enum, trait
 
@@ -219,6 +220,37 @@ let next = rx.try_recv()
   capture chỉ đọc, không thể sửa dữ liệu từ thread.
 - `std.thread` không có trên target `wasm32`.
 - `async fn` / `await`; không có green thread / goroutine.
+
+### async/await
+
+```dg
+import std.task
+
+async fn load(name: str, ms: int) -> str:
+    await task.sleep_ms(ms)
+    return name
+
+async fn main():
+    var running: list[task.Task[str]] = []
+    for name in ["a", "b"]:
+        running.push(load(name, 50))
+    for t in running:
+        print(await t)
+    let both = await task.group(fn(g):
+        let x = g.spawn(load("x", 10))
+        let y = g.spawn(load("y", 10))
+        return (x, y)
+    )
+    let n = await task.blocking(fn(): 6 * 7)
+    print(await both.0, await both.1, n)
+```
+
+- Gọi một `async fn` là nó **chạy ngay**, tới chỗ đợi đầu tiên, và trả `task.Task[T]`; `await` lấy kết quả. Muốn chạy đồng thời thì gọi hết trước,
+  giữ các `task.Task[T]` trong list, rồi mới `await` từng cái. `await f(x)` ngay trong vòng lặp là chạy lần lượt. Không có `task.spawn`.
+- Không được bỏ kết quả `task.Task`: gán vào biến, `await`, hoặc đăng ký vào nhóm.
+- `await task.group(fn(g): ...)` đợi mọi task đã `g.spawn(...)`; một task panic thì cả nhóm bị huỷ. `g.spawn` chỉ có ở `g` của nhóm.
+- `await task.blocking(fn(): ...)` chạy việc nặng (tính toán, SQLite, hàm C) trên thread khác. `time.sleep_ms` chặn mọi task; trong `async fn` dùng `await task.sleep_ms(ms)`.
+- Chỉ `async fn` mới `await` và gọi `async fn` khác được; điểm vào là `async fn main()`. Tham số không được là `inout`.
 
 ## 12. Import và FFI
 
@@ -462,6 +494,44 @@ Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `linux-x64-gnu`, `linux-arm
 | Chạy đồng thời | `task` (`async`), `thread`, `pool` |
 | Mật mã, số ngẫu nhiên, toán | `crypto`, `random`, `math` |
 | Gọi Python | `python` (dùng qua `import py`) |
+
+Chữ ký hay dùng (module khác: xem `dg doc`):
+
+```text
+import std.json
+enum Value: Null | Bool(bool) | Num(float) | Str(str) | Arr(list[Value]) | Obj(dict[str, Value])
+fn parse(s: str) -> Result[Value, Error]
+fn to_str(v: Value) -> str
+fn describe(e: Error) -> str
+fn get(v: Value, key: str) -> Option[Value]
+fn at(v: Value, i: int) -> Option[Value]
+fn as_str(v: Value) -> Option[str]
+fn as_num(v: Value) -> Option[float]
+fn as_bool(v: Value) -> Option[bool]
+fn obj(pairs: list[(str, Value)]) -> Value
+
+import std.fs
+fn read_text(path: str) -> Result[str, Error]
+fn write_text(path: str, text: str) -> Result[(), Error]
+fn append_text(path: str, text: str) -> Result[(), Error]
+fn exists(path: str) -> bool
+fn list_dir(path: str) -> Result[list[str], Error]
+fn create_dir_all(path: str) -> Result[(), Error]
+fn remove(path: str) -> Result[(), Error]
+
+import std.os
+fn args() -> list[str]
+fn env(name: str) -> Option[str]
+fn exit(code: int)
+
+import std.time
+fn now_ms() -> int
+fn unix_ms() -> int
+fn sleep_ms(n: int)
+```
+
+Số JSON luôn là `float` (`json.Value.Num`), không có variant số nguyên: lấy số nguyên bằng `json.as_num(v)` rồi `.to_int()`. Lỗi của `json` in bằng
+`json.describe(e)`; lỗi của `fs` là `fs.Error.NotFound(đường dẫn)` hoặc `fs.Error.Io(thông báo)`.
 
 `dtls`, `srtp`, `rtp`, `ice`, `turn`, `sctp`, `sdp`, `h2` là phần lõi mà `webrtc`, `http` và `fetch` dùng; ứng dụng thường không gọi trực tiếp.
 

@@ -94,11 +94,12 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   `std.sqlite` nhường lượt ghi giữa các chương trình, chương trình con chạy trong thư mục dài trên Windows.
 - **27/12/2026 (rà soát theo review, PR #39 và #41, bản 0.1.3):** vòng lặp I/O async tự nhường lượt, `read` không cắt đôi ký tự UTF-8, `std.html`,
   `dg check --json`, `dg symbols --json`, `dg verify` thoát 1 khi không có gì để chứng minh và kiểm được module không có `main`, giới hạn dung lượng
-  tải và giải nén gói. ASan và TSan nay chạy cả `tests/panic`. Báo cáo và lộ trình: `docs/review-2026-12/`. Bộ đo AI Harness chưa đo mô hình nào.
+  tải và giải nén gói. ASan và TSan nay chạy cả `tests/panic`. Báo cáo và lộ trình: `docs/review-2026-12/`. Bộ đo AI Harness khi đó chưa đo mô hình nào.
 - **28/12/2026 (kiểm toán bảo mật và trình biên dịch, PR #46–#51, bản 0.1.4):** sửa cả 13 phát hiện: hai lỗi bảo mật trên Windows (tên ngắn 8.3 trong
   `app.files`, `fs.remove_all("x/. ")`), build dùng lại mã cũ khi sửa header C lồng, rò bộ nhớ khi `?` hoặc huỷ task thoát giữa biểu thức, generic có
   tham số lớn dần, JSON lồng sâu trên JS và WASM; lần dùng cuối của một giá trị là chuyển thay vì sao chép (`dg_opt::move_last_uses`). WebRTC phục hồi
   nhanh sau khi mất gói. `scripts/fuzz_backends.py` sinh chương trình rồi so mọi backend (chạy tay, chưa nằm trong CI). Báo cáo: `docs/audit/DEEP_SECURITY_AUDIT.md`.
+- **28/12/2026 (đo AI Harness lần đầu):** Sonnet 5.5 đạt 4,5% khi không có tài liệu, 89% với harness cũ, 100% sau khi bổ sung `std.json`, async và `ref struct` (cùng 22 bài nên lạc quan). Bộ chấm được sửa để không đánh trượt câu trả lời đúng nằm ở nhiều khối. Số liệu: `docs/AI-Harness.md`.
 - **28/12/2026 (đối chiếu tài liệu với mã, PR #53):** mọi tài liệu được so với mã của bản 0.1.4. Nặng nhất là bộ AI Harness: `dg.toml` mẫu bị compiler từ chối,
   `grammar.ebnf` thiếu phép bit, `%=`, `pass`, biểu thức `if`, hợp đồng, và `dg_lint.py` báo lỗi trên dict nhiều dòng, chuỗi ba nháy, kiểu trả về là tuple.
   `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.
