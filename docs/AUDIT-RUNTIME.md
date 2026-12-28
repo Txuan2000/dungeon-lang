@@ -60,7 +60,7 @@ dict 32 bit, chặn `len >= UINT32_MAX`), tăng trưởng ring buffer của chan
 
 ## 4. Trên Linux
 
-Đã có trong job CI `sanitize`: ASan + UBSan + LSan cho `tests/run`, `tests/panic`, `tests/ffi` và TLS, không có `-fwrapv` (`check_asan.sh`, `check_asan_tls.sh`); TSan cho mọi chương trình dùng
+Đã có trong job CI `sanitize` và `sanitize-tls`: ASan + UBSan + LSan cho `tests/run`, `tests/panic`, `tests/ffi` và TLS, không có `-fwrapv` (`check_asan.sh`, `check_asan_tls.sh`); TSan cho mọi chương trình dùng
 thread, task hay mạng (`check_tsan.sh`); fuzz thư viện chuẩn (`tests/fuzz`, dài hơn trong `fuzz-long.yml`).
 
 Còn lại:

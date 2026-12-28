@@ -87,6 +87,12 @@ class OnMain(unittest.TestCase):
         self.merge("topic")
         self.assertIsNone(ci_scope.tested_head(start))
 
+    def test_a_pull_request_runs_what_its_files_need(self):
+        self.git("switch", "-qc", "topic")
+        self.commit("b.md")
+        self.merge("topic")
+        self.assertEqual(ci_scope.decide("pull_request", ""), {"docs"})
+
     def test_an_unreachable_api_runs_every_job(self):
         self.git("switch", "-qc", "topic")
         self.commit("b")
@@ -115,13 +121,15 @@ class Jobs(unittest.TestCase):
 
     def test_a_green_pull_request_leaves_nothing_for_main(self):
         self.assertEqual(ci_scope.left_on_main(["README.md"], set(ALL)), set())
+        self.assertEqual(ci_scope.left_on_main(["crates/dg-ir/src/lib.rs"], set(ALL) - {"macos-x64 (dg)"}),
+                         {"macos-x64 (dg)"})
 
     def test_new_dependencies_are_compiled_on_main_to_fill_its_cache(self):
         self.assertEqual(ci_scope.left_on_main(["Cargo.lock"], set(ALL)), set(FILLS_CACHE))
         self.assertEqual(len(FILLS_CACHE), 6)
 
-    def test_everything_but_a_push_runs_every_job(self):
-        for event in ("pull_request", "schedule", "workflow_dispatch"):
+    def test_weekly_and_manual_runs_are_complete(self):
+        for event in ("schedule", "workflow_dispatch"):
             self.assertEqual(ci_scope.decide(event, ""), ALL)
 
     def test_the_two_reproducibility_jobs_go_together(self):
@@ -134,6 +142,73 @@ class Jobs(unittest.TestCase):
         self.assertEqual(out["browsers"], [{"name": "Safari", "runner": "macos-latest"}])
         self.assertEqual(out["native"], [{"name": "macos-x64", "runner": "macos-15-intel", "part": "run-all"}])
         self.assertNotIn("\n", json.dumps(out))
+
+
+class Files(unittest.TestCase):
+    def jobs(self, *files):
+        return ci_scope.jobs_for(list(files))
+
+    def test_the_core_and_anything_unknown_run_every_job(self):
+        for f in ("crates/dg-cgen/runtime/dg_rt.h", "crates/dg-cgen/src/lib.rs", "crates/dg-ir/src/lib.rs",
+                  "crates/dg-opt/src/lib.rs", "crates/dg-parse/src/parser.rs", "crates/dg-ast/src/lib.rs",
+                  "crates/dg-front/src/resolve.rs", "crates/dg-front/std/prelude.dg", "crates/dg/src/main.rs",
+                  "crates/dg/src/toolchain.rs", "Cargo.lock", "Cargo.toml",
+                  ".github/workflows/ci.yml", ".github/actions/setup/action.yml", "scripts/ci_scope.py",
+                  "scripts/ci_test.sh", "tests/run_all.sh", "tests/ffi/07_sqlite/src/main.dg", ".gitattributes",
+                  "examples/web_todo/src/main.dg", "a/new/place.xyz"):
+            self.assertEqual(self.jobs(f), ALL, f)
+        self.assertEqual(self.jobs("README.md", "crates/dg-cgen/runtime/dg_rt.h"), ALL)
+
+    def test_documents_run_only_the_document_job(self):
+        self.assertEqual(self.jobs("README.md", "docs/audit/X.md", "docs/dungeon-ai-harness/spec/grammar.ebnf",
+                                   "npm/dg/README.md", "examples/web_todo/README.md"), {"docs"})
+
+    def test_every_source_file_is_linted(self):
+        tracked = subprocess.run(["git", "ls-files", "crates", "scripts", "tests", "Cargo.lock"], cwd=ROOT, check=True,
+                                 capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+        self.assertGreater(len(tracked), 1000)
+        for f in tracked:
+            self.assertLessEqual({"lint", "docs"}, self.jobs(f), f)
+
+    def test_each_rule_names_real_jobs_and_matches_a_file(self):
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True, text=True,
+                                 encoding="utf-8").stdout.splitlines()
+        first = {next((i for i, (p, _) in enumerate(ci_scope.RULES) if p.search(f)), None) for f in tracked}
+        for i, (pattern, jobs) in enumerate(ci_scope.RULES):
+            self.assertIn(i, first, pattern.pattern)
+            self.assertLessEqual(set(jobs), ALL, pattern.pattern)
+
+    def test_a_change_runs_the_tests_that_read_it(self):
+        both = {"macos-x64 (dg)", "windows-arm64 (dg)"}
+        for f, needed in {
+            "crates/dg-front/std/yaml.dg": both | {"sanitize", "macos-arm64 (run-all)", "linux-arm64 (run-all)"},
+            "crates/dg-front/std/webrtc.dg": both | {"sanitize", "sanitize-tls", "browsers (Safari)"},
+            "crates/dg/src/lsp/nav.rs": both | {"test-linux (crates)"},
+            "crates/dg/tests/clif_diff.rs": {"macos-arm64 (compilers)", "test-linux (compilers)"},
+            "crates/dg/tests/rust_deps.rs": {"python", "windows-arm64 (dg)"},
+            "crates/dg-llvm/src/lib.rs": both | {"cross", "repro-linux", "scratch", "macos-x64 (compilers)"},
+            "crates/dg-cbind/src/lib.rs": both | {"sanitize", "test-windows (compilers)"},
+            "crates/dg-verify/src/lib.rs": {"proofs", "macos-x64 (crates)", "run-all-linux"},
+            "tests/run/01_arithmetic.dg": {"sanitize", "windows-arm64 (run-all)", "test-linux (compilers)"},
+            "tests/browser/src/page.html": {"browsers (Safari)"},
+        }.items():
+            self.assertLessEqual(needed, self.jobs(f), f)
+
+    def test_programs_checked_over_tls_or_in_a_browser_use_no_offline_module(self):
+        std = ROOT / "crates" / "dg-front" / "std"
+
+        def imports(path):
+            return set(re.findall(r"^import std\.(\w+)", path.read_text(encoding="utf-8"), re.M))
+
+        script = (ROOT / "scripts" / "check_asan_tls.sh").read_text(encoding="utf-8")
+        programs = [ROOT / p for p in re.findall(r"tests/ffi/\w+/src", script)] + [ROOT / "tests" / "browser" / "src"]
+        self.assertGreater(len(programs), 3)
+        used = {"http", "ws", "net", "fetch"}
+        for f in (f for d in programs for f in d.glob("*.dg")):
+            used |= imports(f)
+        while (more := {m for u in used for m in imports(std / f"{u}.dg")} - used):
+            used |= more
+        self.assertEqual(used & set(ci_scope.OFFLINE_STD.split("|")), set())
 
 
 if __name__ == "__main__":
