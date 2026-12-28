@@ -1,0 +1,127 @@
+import std.task
+
+struct N:
+    v: int
+    kids: list[N]
+
+struct Pair:
+    left: list[str]
+    right: list[str]
+
+enum Shape:
+    Empty
+    Many(list[str])
+
+ref struct View:
+    rows: ref list[str]
+
+fn tail(all: list[list[str]]) -> ref list[str]:
+    return all[0]
+
+fn view(all: list[list[str]]) -> View:
+    return View(rows=tail(all))
+
+fn wrap(n: owned N) -> N:
+    return N(v=n.v + 1, kids=[n])
+
+fn twice(n: owned N) -> N:
+    return N(v=0, kids=[n, n])
+
+fn then_read(rows: owned list[str], all: inout list[list[str]]) -> int:
+    all.push(rows)
+    rows.push("sau")
+    return rows.len()
+
+fn one_side(rows: owned list[str], keep: bool, all: inout list[list[str]]) -> int:
+    if keep:
+        all.push(rows)
+    else:
+        return rows.len()
+    return 0
+
+fn checked(rows: owned list[str]) -> list[list[str]]:
+    ensures old(rows.len()) == result[0].len()
+    return [rows]
+
+fn into_itself(n: owned N) -> N:
+    n.kids.push(n)
+    return n
+
+fn in_a_loop(rows: owned list[str]) -> list[list[str]]:
+    var all: list[list[str]] = []
+    for i in range(3):
+        rows.push(f"{i}")
+        all.push(rows)
+    return all
+
+fn leaves_early(rows: owned list[str]) -> list[list[str]]:
+    var all: list[list[str]] = []
+    var i = 0
+    while true:
+        i += 1
+        if i == 2:
+            continue
+        if i == 4:
+            all.push(rows)
+            break
+        rows.push(f"{i}")
+    return all
+
+fn through_a_view(rows: owned list[list[str]]) -> (list[list[list[str]]], int):
+    let v = view(rows)
+    let all = [rows]
+    return (all, v.rows.len())
+
+fn through_a_closure(rows: owned list[str]) -> (list[list[str]], int):
+    let count = fn(): rows.len()
+    let all = [rows]
+    return (all, count())
+
+fn fresh_each_turn() -> dict[str, list[str]]:
+    var out: dict[str, list[str]] = {}
+    for i in range(3):
+        var row = [f"a{i}"]
+        row.push("b")
+        let key = f"k{i}"
+        out[key] = row
+    return out
+
+fn matched(s: owned Shape) -> (Shape, int):
+    var n = 0
+    match s:
+        Many(rows) => n = rows.len()
+        Empty => pass
+    return (s, n)
+
+async fn across_await(rows: owned list[str]) -> list[list[str]]:
+    await task.sleep_ms(1)
+    let all = [rows]
+    await task.sleep_ms(1)
+    return all
+
+fn fails(rows: owned list[str], bad: str) -> Result[list[list[str]], str]:
+    let n = bad.parse_int().ok_or("không phải số")?
+    return Ok([rows, [f"{n}"]])
+
+async fn main():
+    var n = N(v=0, kids=[])
+    for _ in range(4):
+        n = wrap(n)
+    print(n)
+    print(twice(N(v=7, kids=[N(v=8, kids=[])])))
+    var all: list[list[str]] = []
+    print(then_read(["a"], all))
+    print(one_side(["b"], true, all))
+    print(one_side(["c", "d"], false, all))
+    print(all)
+    print(checked(["x", "y"]))
+    print(into_itself(N(v=1, kids=[N(v=2, kids=[])])))
+    print(in_a_loop(["r"]), leaves_early(["e"]))
+    print(through_a_view([["v", "w"]]), through_a_closure(["p", "q"]))
+    print(fresh_each_turn())
+    print(matched(Shape.Many(["m"])), matched(Shape.Empty))
+    print(await across_await(["await"]))
+    print(fails(["f"], "12"), fails(["f"], "x"))
+    let both = ["same"]
+    let pair = Pair(left=both, right=both)
+    print(pair)

@@ -72,9 +72,12 @@ Trên chương trình thật (730 nghìn dòng LLVM IR, đo trước đây): rel
 Không có thay đổi: mã C sinh ra cho cả 9 bài đo giống hệt trước và sau. Trong `tests/run`, 201 chương trình giống hệt; 24 chương trình khác đều dùng `std.fs`, `std.http` đã sửa hoặc có `?` giữa biểu thức.
 Bộ nhớ khi build không đo riêng trong đợt này.
 
-### PERF-01 — `owned` dùng lần cuối vẫn bị sao chép
+### PERF-01 — `owned` dùng lần cuối vẫn bị sao chép (đã sửa)
 
 - **Mức**: Low (hiệu năng). **Nơi**: `crates/dg-front/src/lower.rs`, `consume`.
 - **Hiện tượng**: `fn wrap(n: owned N) -> N: return N(kids=[n])` sao chép sâu `n` rồi huỷ bản gốc. Xây chuỗi dần thành chi phí bậc hai: 500, 1000, 2000 tầng mất 9, 34, 134 ms ở release. Agent phụ đo 70.000 tầng trên backend C mất 238 giây.
 - **Ảnh hưởng**: chỉ chậm, không sai. Rust ở đây di chuyển miễn phí, nên lệch với mục tiêu của dự án.
 - **Đề xuất**: khi biến `owned` hoặc biến cục bộ được dùng lần cuối, chuyển quyền sở hữu thay vì sao chép. Kết quả nhìn thấy không đổi. Cần đợt riêng, có đo.
+- **Sửa**: `crates/dg-opt/src/last_use.rs`. Chuỗi 2000 tầng: 150 ms còn dưới 1 ms ở debug, 105 ms còn dưới 1 ms ở release, 67 ms còn dưới 1 ms trên JS.
+  Trong 245 chương trình của `bench`, `tests/run`, `examples`: 15.082 chỗ sao chép sâu còn 13.467, số lần kiểm biên giữ nguyên (6174).
+- **Test**: `crates/dg-opt/tests/last_use.rs` (chỗ phải chuyển và chỗ phải giữ bản sao), `tests/run/c30_last_use`, `c31_last_use_threads`. `scripts/fuzz_backends.py` có thêm bản đối chứng `copies` (`-g`, không chuyển).

@@ -39,6 +39,11 @@ vào `owned` đều tạo bản sao độc lập về mặt ngữ nghĩa. Riêng
   Gán lại `var` đã move thì dùng được lại. Move có điều kiện (một nhánh) → sau đó coi như đã move.
   Move trong vòng lặp một biến khai báo ngoài vòng lặp → lỗi.
 - `return x` với x là biến cục bộ sở hữu = move (tối ưu, không quan sát được).
+- Lần dùng cuối của một biến cục bộ hay tham số `owned` ở chỗ phải sao chép (`[x]`, `xs.push(x)`, `d[k] = x`, `S(f=x)`) = move, ở cả debug lẫn release
+  và mọi backend (`dg_opt::move_last_uses`, chạy trên IR trước khi hạ `async`; tắt với `-g` để trình gỡ lỗi còn thấy giá trị).
+  **Ngoài `unsafe:` có thể gây UB không? Không:** chỉ đổi `t = clone x` thành `t = x; x = 0` khi trên mọi đường đi sau đó không còn chỗ nào nhắc tới `x`
+  hay tới một giá trị có thể đang mượn `x`; `Drop` của số 0 không làm gì, nên không huỷ đôi. Giữ nguyên bản sao khi kiểu có `Rc`, `Weak`, closure, kênh hay
+  con trỏ (lúc huỷ nhìn thấy được), khi đã lấy con trỏ C vào `x`, hoặc khi một tham chiếu tới `x` đi vào nơi có thể cất nó (closure, thread, danh sách view).
 - Còn lại (field, phần tử, tham số mượn) truyền vào `owned` → clone ngầm.
 - Kiểu Copy: số, `bool`, `char`. Còn lại (str, list, struct, enum, tuple chứa non-Copy) không Copy.
 

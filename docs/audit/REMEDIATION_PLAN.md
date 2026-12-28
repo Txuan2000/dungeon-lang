@@ -34,7 +34,7 @@ Mỗi dòng có thể tách thành một commit riêng và hoàn tác độc l�
 
 ## Đợt 3 — Cải thiện
 
-1. PERF-01: chuyển thay vì sao chép ở lần dùng cuối. Đo bằng `bench/run.sh`.
+1. PERF-01: chuyển thay vì sao chép ở lần dùng cuối. **Đã làm.**
 2. Đưa `fuzz_backends.py` vào CI, khoảng 60 giây mỗi lần với mầm ngẫu nhiên. `webrtc_fuzz.dg` thì `fuzz_local.sh` tự nhận.
 3. Mở rộng bộ sinh sang closure cất lại, `Rc`, `async`, thread.
 4. Dựng thử hai giả thuyết còn lại: `./.dg-cache` trong repo lạ, và bản cập nhật cũ có chữ ký thật.
