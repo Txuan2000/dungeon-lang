@@ -533,6 +533,7 @@ def describe(result):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser()
     p.add_argument("dg")
     p.add_argument("--seed", type=int, default=1)
