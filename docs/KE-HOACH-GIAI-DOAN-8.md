@@ -64,6 +64,8 @@ bộ đa luồng, ráp nhiều tầng) ghi "Sonnet" — người dùng quyết n
   trễ p99 5 ms, nên một nhân còn dư cho quy mô mục tiêu. Executor đa luồng bắt mọi task phải thỏa `Send` và thêm khóa vào đường nóng của mạng,
   tức là chậm và khó dùng hơn cho mọi chương trình. Việc nặng dùng `task.blocking` hoặc `std.thread`; cần nhiều nhân thì chạy nhiều tiến trình.
   Làm F26 khi có số đo cho thấy một server thật đầy một nhân vì mạng.
+- **28/12/2026: đã có số đo đó** (`std.http` dừng ở đúng một nhân; bốn vòng lặp độc lập cho 3,5–3,9 lần). Đề xuất chờ duyệt, không bắt task phải `Send`:
+  `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`.
 - **F26 (executor đa luồng) dời khỏi MVP.** Mẫu thay thế cho MVP: mô phỏng nặng chạy ở `std.thread`, mạng chạy trên
   executor một thread, nối bằng `await rx.recv()` (đã có).
 - **Mốc nghiệm thu MVP trên Windows** (như giai đoạn 6); Linux (epoll, TLS POSIX) vẫn là nợ đợt 0.
