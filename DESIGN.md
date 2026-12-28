@@ -1152,7 +1152,9 @@ project. Không thêm chữ ký Ed25519 riêng: người dùng vẫn phải lấ
   index, ghi `build/publish/<tên>-<bản>.tar.gz` và file index đã thêm mục mới. Không tải gì lên. Chỉ đóng gói dg.toml, `src/`, script build,
   thư mục C cục bộ, README/LICENSE/CHANGELOG, nên `.env` hay khóa để nhầm trong project không lọt ra; cùng nội dung cho cùng từng byte.
 - File index luôn tải mới khi phải chọn phiên bản (cố ý không cache: build thường dùng dg.lock và không đụng mạng).
-- **Giới hạn:** tên chủ ↔ tài khoản GitHub do người duyệt PR kiểm; `--index` chỉ dành cho `update`/`audit`/`publish`, build dùng dg.toml.
+- **Kiểm PR đăng gói** (repo `dungeon-registry`, `scripts/check.py`, workflow `Check package`): `@chủ` là tài khoản mở PR hoặc tổ chức có người đó là thành viên công
+  khai; phiên bản đã đăng chỉ đổi được `yanked`; tarball đúng sha256, tên, phiên bản, `deps` và không có đường dẫn thoát ra ngoài. Mã kiểm lấy từ `main`, token chỉ đọc.
+- **Giới hạn:** workflow chạy theo bản trong PR (GitHub mặc định chặn `pull_request_target` trên repo công khai), nên người gộp phải thấy PR chỉ đụng `index/`; `--index` chỉ dành cho `update`/`audit`/`publish`, build dùng dg.toml.
 - **Việc của người duy trì registry (repo `dungeon-registry`):** tạo repo, nhánh `main`, thư mục `index/<chủ>/` và
   `advisories/<chủ>/`, host tarball ở https (vd. GitHub release), ghi sha256 của file tar.gz vào index.
 

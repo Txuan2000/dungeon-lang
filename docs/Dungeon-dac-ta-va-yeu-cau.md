@@ -546,7 +546,7 @@ Bảo mật được đặt ở bốn tầng: ngôn ngữ, FFI, chuỗi cung ứ
 | S9 | FFI | Gọi Python bị coi là ranh giới tin cậy: chỉ bật được qua `[host-deps]` và có cảnh báo | 6 |
 | S10 | Chuỗi cung ứng | Mọi thứ tải về (gói, mã nguồn C, Zig) đi qua HTTPS và được kiểm tra SHA-256 trong `dg.lock`; sai hash thì dừng build | 1 |
 | S11 | Chuỗi cung ứng | Gói không được chạy code tùy ý lúc build (không có `build.rs` như Rust). Cách build C deps khai báo dạng dữ liệu; gói nào cần script phải được cấp quyền trong `[permissions]` và chạy trong sandbox | 3 |
-| S12 | Chuỗi cung ứng | Registry: phiên bản đã đăng không sửa được, chỉ yank được; tên gói theo namespace để chống giả mạo tên | 5 |
+| S12 | Chuỗi cung ứng | Registry: phiên bản đã đăng không sửa được, chỉ yank được; tên gói theo namespace để chống giả mạo tên; mỗi PR đăng gói được kiểm tự động (chủ, sha256, phiên bản cũ không đổi) | 5 |
 | S13 | Chuỗi cung ứng | `dg audit` đối chiếu `dg.lock` với cơ sở dữ liệu lỗ hổng | 5 |
 | S14 | Chuỗi cung ứng | Bản phát hành `dg` có chữ ký số và checksum; `dg self-update` kiểm tra chữ ký trước khi thay binary | 4 |
 | S15 | Công cụ | Mở project bằng editor (`dg lsp`) không bao giờ chạy code của project hay của gói phụ thuộc | 5 |
