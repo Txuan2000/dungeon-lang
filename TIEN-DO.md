@@ -98,7 +98,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **28/12/2026 (kiểm toán bảo mật và trình biên dịch, PR #46–#51, bản 0.1.4):** sửa cả 13 phát hiện: hai lỗi bảo mật trên Windows (tên ngắn 8.3 trong
   `app.files`, `fs.remove_all("x/. ")`), build dùng lại mã cũ khi sửa header C lồng, rò bộ nhớ khi `?` hoặc huỷ task thoát giữa biểu thức, generic có
   tham số lớn dần, JSON lồng sâu trên JS và WASM; lần dùng cuối của một giá trị là chuyển thay vì sao chép (`dg_opt::move_last_uses`). WebRTC phục hồi
-  nhanh sau khi mất gói. `scripts/fuzz_backends.py` sinh chương trình rồi so mọi backend (chạy tay, chưa nằm trong CI). Báo cáo: `docs/audit/DEEP_SECURITY_AUDIT.md`.
+  nhanh sau khi mất gói. `scripts/fuzz_backends.py` sinh chương trình rồi so mọi backend (từ 28/12/2026 chạy trong CI: ba phút khi sửa trình biên dịch, một giờ mỗi tuần). Báo cáo: `docs/audit/DEEP_SECURITY_AUDIT.md`.
 - **28/12/2026 (đối chiếu tài liệu với mã, PR #53):** mọi tài liệu được so với mã của bản 0.1.4. Nặng nhất là bộ AI Harness: `dg.toml` mẫu bị compiler từ chối,
   `grammar.ebnf` thiếu phép bit, `%=`, `pass`, biểu thức `if`, hợp đồng, và `dg_lint.py` báo lỗi trên dict nhiều dòng, chuỗi ba nháy, kiểu trả về là tuple.
   `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.

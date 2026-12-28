@@ -17,7 +17,7 @@ NATIVE = {
 }
 BROWSERS = {"Chrome, Firefox, TURN, IPv6": "ubuntu-latest", "Safari": "macos-latest"}
 SINGLE = ["docs", "lint", "audit", "run-all-linux", "python", "cross", "scratch", "repro-linux", "repro-windows",
-          "fuzz", "proofs", "sanitize", "sanitize-tls"]
+          "backends", "fuzz", "proofs", "sanitize", "sanitize-tls"]
 ALL = frozenset(
     SINGLE
     + [f"test-linux ({p})" for p in LINUX]
@@ -39,7 +39,7 @@ PROGRAMS = CHECKED | everywhere("run-all") | {
 COMMANDS = CHECKED | DESKTOP | everywhere("dg") | {"run-all-linux"}
 STD = PROGRAMS | everywhere("dg") | {"python"}
 BACKEND = (CHECKED | DESKTOP | everywhere("dg") | everywhere("compilers") | everywhere("run-all")
-           | {"python", "cross", "scratch", "repro-linux", "repro-windows"})
+           | {"backends", "python", "cross", "scratch", "repro-linux", "repro-windows"})
 OFFLINE_STD = "diff|editor|globs|grep|html|ignore|keys|qr|regex|term|toml|unicode|width|yaml"
 
 RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
@@ -54,13 +54,14 @@ RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^crates/dg/tests/\w+\.rs$|^npm/", CHECKED | everywhere("dg")),
     (r"^crates/dg-(llvm|clif|link)/", BACKEND),
     (r"^crates/dg-cbind/", BACKEND | {"sanitize"}),
-    (r"^crates/dg-jsgen/", CHECKED | DESKTOP | everywhere("run-all") | {"test-linux (dg)", "test-windows (dg)"}),
+    (r"^crates/dg-jsgen/", CHECKED | DESKTOP | everywhere("run-all") | {"backends", "test-linux (dg)", "test-windows (dg)"}),
     (r"^crates/dg-verify/|^crates/dg/src/verify\.rs$|^tests/verify/",
      CHECKED | everywhere("crates") | {"run-all-linux", "test-windows (run-all)", "proofs"}),
     (r"^tests/(run|panic|stdin)/", PROGRAMS),
     (r"^tests/fail/", CHECKED | {"test-linux (crates)", "run-all-linux", "test-windows (run-all)"}),
     (r"^tests/(term|test_cmd)/|^scripts/(check|test)_terminal\.", CHECKED | everywhere("run-all")),
     (r"^tests/proofs/|^scripts/(check_proofs\.sh|fuzz_verify\.py)$", CHECKED | {"proofs"}),
+    (r"^scripts/fuzz_backends\.py$", CHECKED | {"backends"}),
     (r"^tests/browser/|^scripts/check_browsers\.sh$", CHECKED | WEB),
     (r"^tests/fuzz/|^scripts/(check_asan|check_tsan|fuzz_local)\.sh$", CHECKED | {"sanitize"}),
     (r"^scripts/check_asan_tls\.sh$", CHECKED | {"sanitize-tls"}),

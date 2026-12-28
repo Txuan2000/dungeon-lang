@@ -145,7 +145,7 @@ vì `str` là view có refcount; `xs.pop()` trên list rỗng trả `None` thay 
 ## 5. Kiểm trên Linux
 
 CI GitHub chạy ThreadSanitizer cho thread/async/channel, AddressSanitizer (bắt được use-after-free của lỗ 1–2, điều UBSan không làm được) và fuzz thư viện chuẩn
-ở mỗi PR. `dg_rt.h` đã được audit (`docs/AUDIT-RUNTIME.md`). `scripts/fuzz_backends.py` sinh chương trình rồi so mọi backend, hiện chạy tay.
+ở mỗi PR. `dg_rt.h` đã được audit (`docs/AUDIT-RUNTIME.md`). `scripts/fuzz_backends.py` sinh chương trình mới rồi so mọi backend: ba phút trong job `backends` khi sửa trình biên dịch, một giờ mỗi tuần (`fuzz-long.yml`).
 Không có công cụ tương đương Miri. Test `ms_threads_shared_read` viết dạng stress để TSan và ASan dùng lại.
 
 ## 6. Chi phí so với Rust
