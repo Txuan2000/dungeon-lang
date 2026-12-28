@@ -83,7 +83,8 @@ struct Launch:
     ## `true`: vẫn chạy tiếp khi `close()` hoặc khi chương trình này kết thúc, và `kill()` chỉ giết đúng tiến trình đó trên Windows.
     outlive: bool
 
-## Mặc định: cả ba luồng nối ống, chết cùng chương trình này.
+## Mặc định: cả ba luồng nối ống, chết cùng chương trình này. Ống không ai đọc sẽ đầy (thường sau 64 KB) và tiến trình con
+## đứng lại ở lần ghi kế tiếp; đầu ra nào không cần thì đặt `Nothing`.
 fn launch() -> Launch:
     return Launch(cwd="", env={}, stdin=Piped, stdout=Piped, stderr=Piped, outlive=false)
 
