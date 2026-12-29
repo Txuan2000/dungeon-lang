@@ -221,6 +221,8 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
+**Đã publish `0.1.6` lên npm (29/12/2026)**, commit `5c9283b`, tag `v0.1.6`: CI xanh 42/42 job trên Windows, Linux và macOS cho đúng commit đó. `async` và máy chủ HTTP trên nhiều nhân. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, `dg self-update` từ 0.1.4 và cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
+
 **Đã publish `0.1.5` lên npm (29/12/2026)**, commit `0f7b37b`, tag `v0.1.5`: CI xanh 43/43 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá bốn lỗi bảo mật. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
 
 **Đã publish `0.1.4` lên npm (28/12/2026)**, commit `7548817`, tag `v0.1.4`: CI xanh 38/38 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá hai lỗi bảo mật SEC-01, SEC-02 của đợt audit. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.3, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
