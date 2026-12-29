@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: struct cần căn lề trên 16 byte
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let w: list[g.Wide] = []

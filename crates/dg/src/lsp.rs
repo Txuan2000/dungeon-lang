@@ -349,11 +349,11 @@ fn publish_diagnostics(
 }
 
 /// `import c` in the editor: only what is already installed/cached (no download, no C build).
-fn c_header(uri: &Uri, header: &str) -> Result<String, String> {
+fn c_header(uri: &Uri, header: &str) -> Result<dg_front::CBinding, String> {
     let path = uri_path(uri).ok_or("`import c` chỉ hỗ trợ file trên đĩa")?;
     let target = crate::host_target()?;
     let env = crate::cdeps::offline_env(&path, target)?;
-    crate::cdeps::binding(&env, target, header, false).map(|b| b.dg_src)
+    crate::cdeps::binding(&env, target, header, false).map(crate::cdeps::for_front_end)
 }
 
 /// `file:///d%3A/x/a.dg` → `d:/x/a.dg` (absolute local path).

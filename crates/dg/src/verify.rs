@@ -61,7 +61,11 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }
     let mode = dg_front::Mode::Verify;
-    let (fe, _) = front(&input, target, &env, &pkgs, mode, Asked::default())?;
+    let asked = Asked {
+        c_notes: true,
+        ..Asked::default()
+    };
+    let (fe, _) = front(&input, target, &env, &pkgs, mode, asked)?;
     let to_verify = fe
         .to_verify
         .ok_or_else(|| Some("lỗi nội bộ: thiếu chương trình để kiểm chứng".to_string()))?;

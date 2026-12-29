@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: callback có `...`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        g.set_logger(main)

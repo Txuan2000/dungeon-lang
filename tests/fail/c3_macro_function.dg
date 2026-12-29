@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: `int ADD_int(int a, int b) { return ADD(a, b); }`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.ADD(1, 2))

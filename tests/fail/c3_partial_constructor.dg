@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: binding bỏ bớt field C: `value` (`long double`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.Reading(id=1).id)

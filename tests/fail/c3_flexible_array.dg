@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: mảng cuối struct không ghi độ dài
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.tail_new().read().data)

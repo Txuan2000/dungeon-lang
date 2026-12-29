@@ -1,0 +1,13 @@
+import c "whole.h" as g
+
+@safe
+fn main():
+    unsafe:
+        var p = g.packet_make(100)
+        g.packet_grow(p, 23)
+        let kept: list[g.Packet] = [g.packet_make(7), p]
+        print(g.packet_size(kept[1]))
+        print(g.packet_size(kept[0]))
+        let flags: list[g.Flags] = [g.flags_make(3), g.flags_make(17)]
+        print(g.flags_level(flags[1]))
+        print(g.wide_second(g.wide_shared()))

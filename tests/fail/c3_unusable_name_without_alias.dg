@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: `precise` của header C "cgaps.h" không dùng được từ Dungeon
+import c "cgaps.h"
+
+@safe
+fn main():
+    unsafe:
+        print(precise(1.0))

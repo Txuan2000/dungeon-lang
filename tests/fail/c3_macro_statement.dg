@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: macro là câu lệnh thì gọi nó trong thân hàm bọc
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.REPEAT)

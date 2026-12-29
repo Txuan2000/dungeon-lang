@@ -1,0 +1,6 @@
+# expect-error-line: 6
+# hint: gọi hàm C `counter` phải nằm trong khối `unsafe:`
+import c "cgaps.h" as g
+
+fn main():
+    let p = g.counter()

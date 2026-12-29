@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: kiểu `_Atomic`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        g.add_one(null_ptr())

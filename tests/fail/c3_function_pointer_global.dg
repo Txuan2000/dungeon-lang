@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: biến toàn cục là con trỏ hàm
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let h = g.hook()

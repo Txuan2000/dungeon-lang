@@ -1371,6 +1371,9 @@ fn link_c(
             ));
         }
         if !out.status.success() {
+            if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
+                return Err(why);
+            }
             return Err(format!(
             "mã C sinh ra không biên dịch được bằng zig cc ({}).\n\
              Đây là lỗi nội bộ (bug) của dg, không phải lỗi trong code của bạn — hãy báo lại kèm file {}.\n{}{}",
@@ -1537,6 +1540,9 @@ pub fn link_clif(
         if out.status.success() {
             return Ok(());
         }
+        if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
+            return Err(why);
+        }
         Err(format!(
             "{what} thất bại ({}); đây là lỗi nội bộ của backend clif.
 {}{}",
@@ -1671,6 +1677,34 @@ pub fn link_clif(
     Ok(())
 }
 
+fn missing_c_code(linker_output: &str) -> Option<String> {
+    let mut names: Vec<&str> = vec![];
+    for line in linker_output.lines() {
+        let Some((_, name)) = line.split_once("undefined symbol: ") else {
+            continue;
+        };
+        let name = name.split_whitespace().next()?;
+        let mach_o = line.starts_with("error: undefined symbol: _");
+        let name = if mach_o { &name[1..] } else { name };
+        if name.starts_with("dg_") {
+            return None;
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    Some(format!(
+        "không tìm thấy mã của {}: header C có khai báo nhưng không có file nguồn hay thư viện nào chứa nó.\n\
+         \x20  = cách sửa: thêm file `.c` hoặc `.cpp` định nghĩa nó vào `sources` của `[c-deps]`, hoặc tên thư viện vào `libs`; hàm viết bằng C++ phải nằm trong `extern \"C\"`\n{}",
+        list.join(", "),
+        linker_output.trim_end()
+    ))
+}
+
 fn run_for_llvm(mut cmd: Command, what: &str, triple: &str) -> Result<(), String> {
     let out = cmd
         .stdin(Stdio::null())
@@ -1678,6 +1712,9 @@ fn run_for_llvm(mut cmd: Command, what: &str, triple: &str) -> Result<(), String
         .map_err(|e| format!("không chạy được zig: {e}"))?;
     if out.status.success() {
         return Ok(());
+    }
+    if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
+        return Err(why);
     }
     Err(format!(
         "{what} thất bại ({triple}); đây là lỗi nội bộ của backend llvm.\n{}{}",
@@ -2973,6 +3010,22 @@ fn replace_exe(exe: &Path, bin: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_c_definition_is_explained() {
+        let lld = "lld-link: error: undefined symbol: sum2\n>>> referenced by a.o\n\nld.lld: error: undefined symbol: counter\nld.lld: error: undefined symbol: sum2\n";
+        let why = missing_c_code(lld).unwrap();
+        assert!(
+            why.starts_with("không tìm thấy mã của `sum2`, `counter`:"),
+            "{why}"
+        );
+        assert!(why.contains("`sources`") && why.contains("`libs`"), "{why}");
+        assert!(missing_c_code("error: undefined symbol: dg_alloc\n").is_none());
+        assert!(missing_c_code("error: undefined symbol: _dg_alloc\n").is_none());
+        let mach_o = missing_c_code("error: undefined symbol: _sum2\n").unwrap();
+        assert!(mach_o.contains("`sum2`"), "{mach_o}");
+        assert!(missing_c_code("error: something else\n").is_none());
+    }
 
     #[test]
     fn the_cache_is_never_a_folder_that_came_with_the_source() {

@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: số `i128`: Dungeon không có kiểu số cùng độ rộng
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let x = g.huge()

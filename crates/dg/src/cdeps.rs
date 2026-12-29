@@ -1293,29 +1293,14 @@ pub fn binding(
         }
         None => (None, None, String::new()),
     };
-    let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key, "")?;
-    let mut macros = dg_cbind::brace_macros(&zig_src, only.as_ref());
-    let mut typed = None;
-    while typed.is_none() && !macros.is_empty() {
-        let extra: String = macros
+    let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key, "")
+        .map_err(|why| explain_cpp(header, why))?;
+    let typed = ask(&zig, target, env, header, &key, {
+        dg_cbind::brace_macros(&zig_src, only.as_ref())
             .iter()
             .map(|m| dg_cbind::typed_declaration(m))
-            .collect();
-        match toolchain::translate_c(&zig, target, env, Some(header), &key, &extra) {
-            Ok(text) => typed = Some(text),
-            Err(why) => {
-                let before = macros.len();
-                let mut line = 1;
-                macros.retain(|_| {
-                    line += 1;
-                    !why.contains(&format!("wrapper.h:{line}:"))
-                });
-                if macros.len() == before {
-                    break;
-                }
-            }
-        }
-    }
+            .collect()
+    });
     let zig_src = typed.map_or_else(
         || zig_src.clone(),
         |t| dg_cbind::fill_brace_macros(&zig_src, &t),
@@ -1331,9 +1316,127 @@ pub fn binding(
         ptr_bits: if target.arch == "wasm32" { 32 } else { 64 },
         only: only.as_ref(),
         static_fns: statics.as_ref(),
+        answers: None,
+    };
+    let first = dg_cbind::generate(&zig_src, &baseline, &opts);
+    if first.questions.is_empty() {
+        return Ok(first);
+    }
+    let answers = ask(&zig, target, env, header, &key, first.questions).unwrap_or_default();
+    let opts = dg_cbind::Opts {
+        answers: Some(&answers),
+        ..opts
     };
     Ok(dg_cbind::generate(&zig_src, &baseline, &opts))
 }
+
+pub fn for_front_end(b: dg_cbind::Binding) -> dg_front::CBinding {
+    let reasons = b.skipped.into_iter().map(|s| (s.name, (s.why, s.fix)));
+    dg_front::CBinding {
+        source: b.dg_src,
+        skipped: reasons.rev().collect(),
+    }
+}
+
+pub fn unusable_names_note(env: &CEnv, header: &str, b: &dg_cbind::Binding) -> Option<String> {
+    let of_the_system = !env.include.iter().any(|i| i.join(header).is_file());
+    let names: Vec<&str> = b
+        .skipped
+        .iter()
+        .filter(|s| s.noted)
+        .map(|s| s.name.as_str())
+        .collect();
+    if names.is_empty() || of_the_system {
+        return None;
+    }
+    let shown = names[..names.len().min(5)].join(", ");
+    let more = if names.len() > 5 { ", ..." } else { "" };
+    Some(format!(
+        "ghi chú: \"{header}\" có {} khai báo C không dùng được hoặc chỉ dùng được một phần ({shown}{more}); nguyên nhân và cách làm: `dg bindgen {header}`",
+        names.len()
+    ))
+}
+
+fn ask(
+    zig: &Path,
+    target: &Target,
+    env: &CEnv,
+    header: &str,
+    key: &str,
+    mut lines: Vec<String>,
+) -> Option<String> {
+    while !lines.is_empty() {
+        let why = match toolchain::translate_c(zig, target, env, Some(header), key, &lines.concat())
+        {
+            Ok(text) => return Some(text),
+            Err(why) => why,
+        };
+        let before = lines.len();
+        let mut line = 1;
+        lines.retain(|_| {
+            line += 1;
+            !why.contains(&format!("wrapper.h:{line}:"))
+        });
+        for optional in [dg_cbind::asks_about_a_macro, dg_cbind::asks_about_volatile] {
+            if lines.len() == before {
+                lines.retain(|l| !optional(l));
+            }
+        }
+        if lines.len() == before {
+            break;
+        }
+    }
+    None
+}
+
+fn explain_cpp(header: &str, why: String) -> String {
+    let cpp_file = [".hpp", ".hh", ".hxx", ".h++"]
+        .iter()
+        .any(|e| header.ends_with(e));
+    let cpp_code = [
+        "namespace",
+        "class",
+        "template",
+        "using",
+        "constexpr",
+        "typename",
+    ]
+    .iter()
+    .any(|w| why.contains(&format!("unknown type name '{w}'")))
+        || CPP_HEADERS.iter().any(|h| {
+            why.contains(&format!("'{h}' not found"))
+                || why.contains(&format!("'{h}' file not found"))
+        });
+    if !cpp_file && !cpp_code {
+        return why;
+    }
+    format!(
+        "`{header}` là header C++, `import c` chỉ đọc được header C (lớp, template, ngoại lệ và nạp chồng hàm của C++ không có cách gọi ổn định từ ngôn ngữ khác).\n\
+         Cách dùng thư viện C++: viết một header C khai báo các hàm bọc, ví dụ\n\
+         \x20   #ifdef __cplusplus\n    extern \"C\" {{\n    #endif\n    typedef struct Obj Obj;\n    Obj *obj_new(void);\n    int obj_size(const Obj *o);\n    void obj_free(Obj *o);\n    #ifdef __cplusplus\n    }}\n    #endif\n\
+         rồi cài đặt chúng trong một file `.cpp` thuộc `sources` của `[c-deps]` (bắt mọi ngoại lệ trong hàm bọc) và `import c` header C đó.\n\
+         Lỗi gốc: {why}"
+    )
+}
+
+const CPP_HEADERS: [&str; 16] = [
+    "string",
+    "vector",
+    "memory",
+    "map",
+    "iostream",
+    "functional",
+    "utility",
+    "algorithm",
+    "cstdint",
+    "cstddef",
+    "optional",
+    "array",
+    "type_traits",
+    "unordered_map",
+    "string_view",
+    "cstring",
+];
 
 /// `header` and every `#include "..."` it pulls in (recursively) that resolves next to the
 /// including file or in `include` dirs. Returns (identifiers in those files, hash of contents).
@@ -1358,7 +1461,14 @@ pub fn project_headers(
             let Some(rest) = line.trim_start().strip_prefix('#') else {
                 continue;
             };
-            let Some(rest) = rest.trim_start().strip_prefix("include") else {
+            let rest = rest.trim_start();
+            if let Some(name) = rest.strip_prefix("define").and_then(|r| {
+                r.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .find(|w| !w.is_empty())
+            }) {
+                idents.insert(dg_cbind::defined_macro(name));
+            }
+            let Some(rest) = rest.strip_prefix("include") else {
                 continue;
             };
             let Some(name) = rest

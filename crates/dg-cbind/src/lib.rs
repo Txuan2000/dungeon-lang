@@ -6,7 +6,13 @@
 //! general Zig parser: top-level declarations start at column 0 and end when brackets balance.
 #![forbid(unsafe_code)]
 
+mod cause;
 mod num;
+mod probe;
+
+use cause::{dungeon_name, Cause};
+pub use cause::{Skipped, WRAPPER_PLACE};
+pub use probe::{asks_about_a_macro, asks_about_volatile};
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,13 +31,17 @@ pub struct Opts<'a> {
     /// it is in this set: a plain `inline` function has no external symbol in C99, so calling it can fail to
     /// link. `None` (system headers): no body function is bound.
     pub static_fns: Option<&'a std::collections::HashSet<String>>,
+    /// translate-c output of the header followed by `Binding::questions`; `None` before they were asked.
+    pub answers: Option<&'a str>,
 }
 
 pub struct Binding {
     /// Dungeon source of the binding module.
     pub dg_src: String,
-    /// Declarations that were dropped: (name, reason in Vietnamese). Shown by `dg bindgen`.
-    pub skipped: Vec<(String, String)>,
+    /// Declarations that were dropped or are only partly usable. Shown by `dg bindgen` and in errors.
+    pub skipped: Vec<Skipped>,
+    /// C lines whose translation settles what the Zig source alone does not say: pass it back as `Opts::answers`.
+    pub questions: Vec<String>,
 }
 
 /// Dungeon keywords (language reference §2) plus `const`, `self`, `pass`.
@@ -50,17 +60,9 @@ const ZIG_PRIMS: &[&str] = &[
     "void", "noreturn",
 ];
 
-const R_UNDERSCORE: &str = "tên bắt đầu bằng `_`";
-const R_KEYWORD: &str = "tên trùng từ khóa Dungeon";
 /// Public so `dg bindgen` can fold these (hundreds per header) into one summary line.
 pub const R_BASELINE: &str = "tên có sẵn của trình biên dịch (baseline)";
 pub const R_NOT_PROJECT: &str = "không khai báo trong header của project";
-const R_DUP: &str = "tên trùng với khai báo khác";
-const R_BODY: &str = "hàm inline/có thân";
-const R_MACRO_FN: &str = "macro hàm";
-const R_CONST: &str = "hằng/macro không dịch được";
-const R_NO_FIELDS: &str = "struct không có field ánh xạ được";
-const R_OTHER: &str = "khai báo không hỗ trợ";
 
 enum Kind {
     ExternFn,
@@ -72,7 +74,10 @@ enum Kind {
         ann: Option<String>,
         rhs: String,
     },
-    Other,
+    Global {
+        ty: String,
+    },
+    StaticVar,
 }
 
 struct Decl {
@@ -83,7 +88,6 @@ struct Decl {
 }
 
 struct CStruct {
-    zig: String,
     name: String,
     c_type: String,
     is_union: bool,
@@ -91,7 +95,11 @@ struct CStruct {
     body: Option<String>,
     fields: Vec<(String, String)>,
     partial: bool,
+    dropped: Vec<(String, Cause)>,
+    limit: Option<Cause>,
 }
+
+const MAX_ALIGN: u32 = 16;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ctx {
@@ -118,6 +126,9 @@ pub fn generate(zig_src: &str, baseline_zig_src: &str, opts: &Opts) -> Binding {
     let mut g = Gen {
         opts,
         baseline,
+        warnings: warnings(zig_src),
+        answers: opts.answers.map(probe::Answers::new),
+        questions: Vec::new(),
         skipped: Vec::new(),
         used: HashSet::new(),
         structs: Vec::new(),
@@ -130,7 +141,10 @@ pub fn generate(zig_src: &str, baseline_zig_src: &str, opts: &Opts) -> Binding {
 struct Gen<'a> {
     opts: &'a Opts<'a>,
     baseline: HashSet<String>,
-    skipped: Vec<(String, String)>,
+    warnings: HashMap<String, String>,
+    answers: Option<probe::Answers>,
+    questions: Vec<String>,
+    skipped: Vec<Skipped>,
     /// Names of emitted items (one namespace for structs, fns and consts).
     used: HashSet<String>,
     structs: Vec<CStruct>,
@@ -200,11 +214,11 @@ impl Gen<'_> {
             // `only` is applied at the end: types used by kept items stay (e.g. `FILE`).
             if let Some(r) = self.base_reason(&name) {
                 let r = if self.excluded(&name) {
-                    R_NOT_PROJECT
+                    Cause::NotProject
                 } else {
                     r
                 };
-                self.skip(&name, r);
+                self.skip(&name, &r);
                 continue;
             }
             // C has separate tag/function namespaces (`struct stat` + `stat()`); Dungeon does not.
@@ -217,82 +231,69 @@ impl Gen<'_> {
             {
                 name = format!("{name}_{}", if is_union { "union" } else { "struct" });
             }
+            name = dungeon_name(&name);
             if !self.used.insert(name.clone()) {
-                self.skip(&name, R_DUP);
+                self.skip(&name, &Cause::Duplicate);
                 continue;
             }
-            self.by_zig.insert(zig.clone(), self.structs.len());
+            let (body, limit) = self.shape(&zig, &c_type, body);
+            self.by_zig.insert(zig, self.structs.len());
             self.structs.push(CStruct {
-                zig,
                 name,
                 c_type,
                 is_union,
                 body,
                 fields: Vec::new(),
                 partial: false,
+                dropped: Vec::new(),
+                limit,
             });
         }
 
-        // Fields depend on which structs are emitted; dropping an empty struct can empty another.
-        loop {
-            for i in 0..self.structs.len() {
-                let Some(body) = self.structs[i].body.clone() else {
-                    continue;
-                };
-                let mut fields = Vec::new();
-                let mut partial = false;
-                for item in split_top(&body, &[',', ';']) {
-                    let item = item.trim();
-                    if item.is_empty() || item.starts_with("pub ") || item.starts_with("const ") {
-                        continue; // nested `pub const X = __root.X;`
-                    }
-                    let Some((fname, rest)) = item.split_once(':') else {
-                        continue;
-                    };
-                    let fname = unq(fname.trim()).to_string();
-                    let fty = rest.split('=').next().unwrap_or("").trim();
-                    match self.map_ty(fty, Ctx::Field, 0) {
-                        Some(t) if !KEYWORDS.contains(&fname.as_str()) => fields.push((fname, t)),
-                        _ => partial = true,
+        for i in 0..self.structs.len() {
+            let Some(body) = self.structs[i].body.clone() else {
+                continue;
+            };
+            let mut fields = Vec::new();
+            let mut dropped = Vec::new();
+            for (name, ty) in fields_of(&body) {
+                match self.map_ty(ty, Ctx::Field, 0) {
+                    Some(t) if !KEYWORDS.contains(&name) => fields.push((name.to_string(), t)),
+                    Some(_) => dropped.push((name.to_string(), Cause::KeywordField)),
+                    None => {
+                        let cause = self.field_cause(name, ty);
+                        let name = match cause {
+                            Cause::FlexibleArray => name.trim_start_matches('_'),
+                            _ => name,
+                        };
+                        dropped.push((name.to_string(), cause));
                     }
                 }
-                self.structs[i].fields = fields;
-                self.structs[i].partial = partial;
             }
-            let empty: Vec<usize> = (0..self.structs.len())
-                .filter(|&i| self.structs[i].body.is_some() && self.structs[i].fields.is_empty())
-                .collect();
-            if empty.is_empty() {
-                break;
+            let s = &mut self.structs[i];
+            if fields.is_empty() && s.limit.is_none() {
+                s.limit = Some(Cause::NoFields);
             }
-            for &i in empty.iter().rev() {
-                let s = self.structs.remove(i);
-                self.used.remove(&s.name);
-                let r = if self.excluded(&s.name) {
-                    R_NOT_PROJECT
-                } else {
-                    R_NO_FIELDS
-                };
-                self.skip(&s.name, r);
+            s.partial = !dropped.is_empty() || fields.is_empty();
+            if unanswered(&self.answers, &s.c_type) {
+                s.body = None;
+                s.limit = Some(Cause::OverAligned);
             }
-            self.by_zig = self
-                .structs
-                .iter()
-                .enumerate()
-                .map(|(i, s)| (s.zig.clone(), i))
-                .collect();
+            s.fields = fields;
+            s.dropped = dropped;
         }
 
         let mut fns = Vec::new();
         for d in decls {
             let fixed = match d.kind {
                 Kind::ExternFn | Kind::BodyFn => None,
-                Kind::InlineFn => Some(R_MACRO_FN),
-                Kind::Other => Some(R_OTHER),
-                Kind::Const { .. } => continue,
+                Kind::InlineFn => Some(Cause::MacroFn(macro_params(&d.rest))),
+                Kind::StaticVar => Some(Cause::StaticVar),
+                Kind::Const { .. } | Kind::Global { .. } => continue,
             };
             if let Some(r) = self.name_reason(&d.name).or(fixed) {
-                self.skip(&d.name, r);
+                let r = self.of_this_header(&d.name, r);
+                self.skip(&d.name, &r);
                 continue;
             }
             // a `static inline` function translated with its body: the generated C includes the header, so the
@@ -303,7 +304,7 @@ impl Gen<'_> {
                 {
                     Some(sig) => sig,
                     None => {
-                        self.skip(&d.name, R_BODY);
+                        self.skip(&d.name, &Cause::Inline);
                         continue;
                     }
                 }
@@ -311,8 +312,22 @@ impl Gen<'_> {
                 d.rest.clone()
             };
             match self.extern_fn(&d.name, &sig) {
-                Ok(text) if self.used.insert(d.name.clone()) => fns.push(text),
-                Ok(_) => self.skip(&d.name, R_DUP),
+                Ok(text) if self.used.insert(dungeon_name(&d.name)) => fns.push(text),
+                Ok(_) => self.skip(&d.name, &Cause::Duplicate),
+                Err(r) => self.skip(&d.name, &r),
+            }
+        }
+        for d in decls {
+            let Kind::Global { ty } = &d.kind else {
+                continue;
+            };
+            if let Some(r) = self.name_reason(&d.name) {
+                self.skip(&d.name, &r);
+                continue;
+            }
+            match self.global(&d.name, ty) {
+                Ok(text) if self.used.insert(dungeon_name(&d.name)) => fns.push(text),
+                Ok(_) => self.skip(&d.name, &Cause::Duplicate),
                 Err(r) => self.skip(&d.name, &r),
             }
         }
@@ -330,18 +345,35 @@ impl Gen<'_> {
             if ann.is_none()
                 && (rhs.starts_with("extern ") || rhs.starts_with("opaque") || self.is_type(rhs, 0))
             {
-                continue; // type declarations and typedef aliases
-            }
-            if let Some(r) = self.name_reason(&d.name) {
-                self.skip(&d.name, r);
+                self.note_typedef(&d.name, rhs);
                 continue;
             }
-            match self.const_value(ann.as_deref(), rhs) {
-                Some((ty, v)) if self.used.insert(d.name.clone()) => {
-                    consts.push(format!("const {}: {ty} = {v}\n", d.name))
+            if let Some(r) = self.name_reason(&d.name) {
+                self.skip(&d.name, &r);
+                continue;
+            }
+            let value = self.const_value(ann.as_deref(), rhs).or_else(|| {
+                self.answers
+                    .as_ref()?
+                    .macro_value(&d.name, self.opts.c_long_bits)
+            });
+            match value {
+                Some((ty, v)) if self.used.insert(dungeon_name(&d.name)) => {
+                    consts.push(format!("const {}: {ty} = {v}\n", dungeon_name(&d.name)))
                 }
-                Some(_) => self.skip(&d.name, R_DUP),
-                None => self.skip(&d.name, R_CONST),
+                Some(_) => self.skip(&d.name, &Cause::Duplicate),
+                None => {
+                    let cause = self.const_cause(&d.name, rhs);
+                    let names_a_type =
+                        rhs.starts_with("@Vector") || rhs.contains("typedef child type");
+                    if matches!(cause, Cause::Macro(_)) && self.opts.only.is_some() {
+                        self.questions.push(probe::macro_value(&d.name));
+                    }
+                    let cause = self.of_this_header(&d.name, cause);
+                    let mut skipped = cause.skipped(&d.name);
+                    skipped.noted &= !names_a_type;
+                    self.skipped.push(skipped);
+                }
             }
         }
 
@@ -362,11 +394,23 @@ impl Gen<'_> {
         }
         let all = std::mem::take(&mut self.structs);
         for (s, k) in all.into_iter().zip(keep) {
-            if k {
-                self.structs.push(s);
-            } else {
-                self.skip(&s.name, R_NOT_PROJECT);
+            if !k {
+                self.skip(&s.name, &Cause::NotProject);
+                continue;
             }
+            if s.body.is_some() || matches!(s.limit, Some(Cause::BitFields)) {
+                self.questions.push(probe::alignment(&s.c_type));
+            }
+            if let Some(limit) = &s.limit {
+                self.skip(&s.name, limit);
+            }
+            if s.body.is_some() {
+                self.volatile_fields(&s);
+            }
+            for (field, cause) in s.dropped.iter().filter(|_| s.body.is_some()) {
+                self.skip(&format!("{}.{field}", s.name), cause);
+            }
+            self.structs.push(s);
         }
 
         let mut out = format!(
@@ -378,10 +422,10 @@ impl Gen<'_> {
             if s.is_union {
                 out.push_str("@c_union\n");
             }
-            if s.partial {
+            if s.partial && s.body.is_some() {
                 out.push_str("@c_partial\n");
             }
-            if s.body.is_none() {
+            if s.fields.is_empty() || s.body.is_none() {
                 out.push_str(&format!("struct {}\n", s.name));
                 continue;
             }
@@ -401,40 +445,260 @@ impl Gen<'_> {
         Binding {
             dg_src: out,
             skipped: std::mem::take(&mut self.skipped),
+            questions: std::mem::take(&mut self.questions),
         }
     }
 
-    fn skip(&mut self, name: &str, reason: &str) {
-        self.skipped.push((name.to_string(), reason.to_string()));
+    fn skip(&mut self, name: &str, cause: &Cause) {
+        self.skipped.push(cause.skipped(name));
+    }
+
+    fn of_this_header(&self, name: &str, cause: Cause) -> Cause {
+        let elsewhere = self
+            .opts
+            .only
+            .is_some_and(|o| !o.contains(&defined_macro(name)));
+        match cause {
+            Cause::Macro(_) | Cause::MacroFn(_) if elsewhere => Cause::NotProject,
+            cause => cause,
+        }
+    }
+
+    fn volatile_fields(&mut self, s: &CStruct) {
+        if !self.opts.only.is_some_and(|o| o.contains("volatile")) {
+            return;
+        }
+        for (field, ty) in &s.fields {
+            let key = format!("{}__{field}", s.name);
+            match self.answers.as_ref().and_then(|a| a.is_volatile(&key)) {
+                Some(true) => self.skip(&format!("{}.{field}", s.name), &Cause::VolatileField),
+                Some(false) => {}
+                None => self
+                    .questions
+                    .push(probe::volatile_field(&key, &s.c_type, field, ty)),
+            }
+        }
+    }
+
+    fn shape(
+        &self,
+        zig: &str,
+        c_type: &str,
+        body: Option<String>,
+    ) -> (Option<String>, Option<Cause>) {
+        let bit_fields = body.is_none()
+            && self
+                .warnings
+                .get(zig)
+                .is_some_and(|w| w.contains("bitfield"));
+        match self.answers.as_ref().and_then(|a| a.alignment(c_type)) {
+            Some(n) if n > MAX_ALIGN => (None, Some(Cause::OverAligned)),
+            Some(_) if bit_fields => (Some(String::new()), Some(Cause::BitFields)),
+            _ => (body, bit_fields.then_some(Cause::BitFields)),
+        }
+    }
+
+    fn note_typedef(&mut self, name: &str, rhs: &str) {
+        let tag = ["struct_", "union_", "enum_"]
+            .iter()
+            .any(|p| name.starts_with(p));
+        if tag || self.used.contains(name) || self.name_reason(name).is_some() {
+            return;
+        }
+        if let Some(t) = self.map_ty(rhs, Ctx::Field, 0).filter(|t| t != name) {
+            self.skip(name, &Cause::Typedef(t));
+        }
+    }
+
+    fn global(&mut self, name: &str, ty: &str) -> Result<String, Cause> {
+        let ty = ty.split(" align(").next().unwrap_or(ty).trim();
+        let open_array = ty.strip_prefix("@extern [*c]");
+        let object = open_array.unwrap_or(ty);
+        let (element, dims) = self.element(object);
+        if self.fn_ptr(element, 0).is_some() {
+            return Err(Cause::FnPointerGlobal);
+        }
+        let pointer = format!("[*c]{object}");
+        let mapped = self
+            .map_ty(&pointer, Ctx::Ret, 0)
+            .ok_or_else(|| self.cause(&pointer, 0))?;
+        let dims = dims + usize::from(open_array.is_some());
+        match self.answers.as_ref().and_then(|a| a.is_volatile(name)) {
+            Some(false) => Ok(format!(
+                "@extern(\"&{name}\")\nfn {}() -> {mapped}\n",
+                dungeon_name(name)
+            )),
+            Some(true) => Err(Cause::VolatileGlobal),
+            None => {
+                self.questions.push(probe::volatile(name, dims));
+                Err(Cause::UncheckedGlobal)
+            }
+        }
+    }
+
+    fn element<'s>(&'s self, t: &'s str) -> (&'s str, usize) {
+        let (mut t, mut dims) = (t.trim(), 0);
+        for _ in 0..32 {
+            let array = t
+                .strip_prefix('[')
+                .and_then(|r| r.split_once(']'))
+                .filter(|(n, _)| n.parse::<u32>().is_ok_and(|n| n > 0));
+            if let Some((_, rest)) = array {
+                t = rest.trim();
+                dims += 1;
+                continue;
+            }
+            match self.aliases.get(unq(t)) {
+                Some(rhs) if rhs.starts_with('[') && !rhs.starts_with("[*") => t = rhs,
+                _ => break,
+            }
+        }
+        (t, dims)
+    }
+
+    fn field_cause(&self, name: &str, ty: &str) -> Cause {
+        if name.starts_with("unnamed_") || ty.contains("_unnamed_") {
+            return Cause::AnonymousField;
+        }
+        match ty.split_once(" align(") {
+            Some((plain, align)) if self.map_ty(plain, Ctx::Field, 0).is_some() => {
+                Cause::Aligned(align.trim_end_matches(')').parse().unwrap_or(0))
+            }
+            Some((plain, _)) => self.cause(plain, 0),
+            None => self.cause(ty, 0),
+        }
+    }
+
+    fn const_cause(&self, name: &str, rhs: &str) -> Cause {
+        if rhs.starts_with("@Vector") {
+            return Cause::Vector;
+        }
+        let Some(why) = rhs
+            .strip_prefix("@compileError(\"")
+            .and_then(|r| r.strip_suffix("\")"))
+        else {
+            return Cause::Macro(String::new());
+        };
+        if !why.starts_with("unable to resolve") {
+            return Cause::Macro(why.replace('`', "'"));
+        }
+        let warning = self.warnings.get(name).map_or(why, String::as_str);
+        if warning.contains("_Complex") {
+            Cause::Complex
+        } else if warning.contains("_Atomic") || name.starts_with("atomic_") {
+            Cause::Atomic
+        } else {
+            Cause::Untranslated(warning.replace('`', "'"))
+        }
+    }
+
+    fn cause(&self, t: &str, depth: u32) -> Cause {
+        let t = t.trim();
+        let unknown = || Cause::Unknown(t.replace('`', "'"));
+        if depth > 16 {
+            return unknown();
+        }
+        if let Some(f) = self.fn_ptr(t, 0) {
+            return self.callback_cause(f, depth);
+        }
+        for prefix in ["[*c]", "?*", "*", "[*]"] {
+            let Some(inner) = t.strip_prefix(prefix) else {
+                continue;
+            };
+            let inner = inner.strip_prefix("const ").unwrap_or(inner);
+            if inner.starts_with("volatile ") {
+                return Cause::Volatile;
+            }
+            return match self.element(inner) {
+                (e, dims) if dims > 0 && self.map_ty(e, Ctx::Pointee, 0).is_some() => {
+                    Cause::ArrayPointerField
+                }
+                (e, _) => self.cause(e, depth + 1),
+            };
+        }
+        if t.starts_with("[0]") {
+            return Cause::FlexibleArray;
+        }
+        if t.starts_with('[') {
+            let (element, _) = self.element(t);
+            return if self.fn_ptr(element, 0).is_some() {
+                Cause::FnPointerArray
+            } else if element == t {
+                unknown()
+            } else {
+                self.cause(element, depth + 1)
+            };
+        }
+        if t.starts_with("@Vector") {
+            return Cause::Vector;
+        }
+        let id = unq(t);
+        if id.ends_with("va_list") {
+            return Cause::VaList;
+        }
+        match id {
+            "c_longdouble" => return Cause::LongDouble,
+            "u128" | "i128" | "f16" | "f80" | "f128" => return Cause::WideNumber(id.into()),
+            _ => {}
+        }
+        if let Some(&i) = self.by_zig.get(id) {
+            return Cause::ByValue(self.structs[i].name.clone());
+        }
+        match self.aliases.get(id) {
+            Some(rhs) if rhs.starts_with("@compileError") => self.const_cause(id, rhs),
+            Some(rhs) => self.cause(rhs, depth + 1),
+            None => unknown(),
+        }
+    }
+
+    fn callback_cause(&self, f: &str, depth: u32) -> Cause {
+        let unknown = || Cause::Unknown(f.replace('`', "'"));
+        let Some(rest) = f.find("fn").map(|i| f[i + 2..].trim()) else {
+            return unknown();
+        };
+        let Some(close) = matching_close(rest) else {
+            return unknown();
+        };
+        let ret = rest[close + 1..].trim();
+        let ret = ret.strip_prefix("callconv(.c)").unwrap_or(ret).trim();
+        let params = split_top(&rest[1..close], &[',']);
+        if params.iter().any(|p| p.trim() == "...") {
+            return Cause::VariadicCallback;
+        }
+        params
+            .into_iter()
+            .map(param_type)
+            .chain([ret])
+            .filter(|t| !t.is_empty() && *t != "void")
+            .find(|t| self.map_ty(t, Ctx::Ret, 0).is_none())
+            .map_or_else(unknown, |t| self.cause(t, depth + 1))
     }
 
     fn excluded(&self, name: &str) -> bool {
         self.opts.only.is_some_and(|o| !o.contains(name))
     }
 
-    fn name_reason(&self, name: &str) -> Option<&'static str> {
+    fn name_reason(&self, name: &str) -> Option<Cause> {
         if self.excluded(name) {
-            Some(R_NOT_PROJECT) // first, so system-header noise all lands under one reason
+            Some(Cause::NotProject) // first, so system-header noise all lands under one reason
         } else {
             self.base_reason(name)
         }
     }
 
-    fn base_reason(&self, name: &str) -> Option<&'static str> {
+    fn base_reason(&self, name: &str) -> Option<Cause> {
         if name.starts_with('_') {
-            Some(R_UNDERSCORE)
-        } else if KEYWORDS.contains(&name) {
-            Some(R_KEYWORD)
+            Some(Cause::Underscore)
         } else if self.baseline.contains(name) {
-            Some(R_BASELINE)
+            Some(Cause::Baseline)
         } else {
             None
         }
     }
 
     /// `rest` = `(params) ret;`
-    fn extern_fn(&self, name: &str, rest: &str) -> Result<String, String> {
-        let close = matching_close(rest).ok_or_else(|| R_OTHER.to_string())?;
+    fn extern_fn(&self, name: &str, rest: &str) -> Result<String, Cause> {
+        let close = matching_close(rest).ok_or_else(|| Cause::Untranslated(String::new()))?;
         let params = &rest[1..close];
         let ret = rest[close + 1..].trim().trim_end_matches(';').trim();
         let mut ps = Vec::new();
@@ -459,24 +723,21 @@ impl Gen<'_> {
                 Some(f) => self.callback(f),
                 None => self.map_ty(pty, Ctx::Param, 0),
             }
-            .ok_or_else(|| unmappable(pty))?;
-            let pname = if KEYWORDS.contains(&pname.as_str()) {
-                format!("{pname}_")
-            } else {
-                pname
-            };
-            ps.push(format!("{pname}: {t}"));
+            .ok_or_else(|| self.cause(pty, 0))?;
+            ps.push(format!("{}: {t}", dungeon_name(&pname)));
         }
         let ret = match ret {
             "void" => String::new(),
             r => format!(
                 " -> {}",
-                self.map_ty(r, Ctx::Ret, 0).ok_or_else(|| unmappable(r))?
+                self.map_ty(r, Ctx::Ret, 0)
+                    .ok_or_else(|| self.cause(r, 0))?
             ),
         };
         let va = if varargs { "@c_varargs\n" } else { "" };
         Ok(format!(
-            "@extern(\"{name}\")\n{va}fn {name}({}){ret}\n",
+            "@extern(\"{name}\")\n{va}fn {}({}){ret}\n",
+            dungeon_name(name),
             ps.join(", ")
         ))
     }
@@ -502,13 +763,8 @@ impl Gen<'_> {
         let ret = ret.strip_prefix("callconv(.c)").unwrap_or(ret).trim();
         let mut ps = Vec::new();
         for p in split_top(&rest[1..close], &[',']) {
-            let p = p.trim();
-            // `name: T` or a bare type.
-            let ty = match p.split_once(':') {
-                Some((n, t)) if !n.contains('(') => t.trim(),
-                _ => p,
-            };
-            if !p.is_empty() {
+            let ty = param_type(p);
+            if !ty.is_empty() {
                 ps.push(self.map_ty(ty, Ctx::Ret, 0)?);
             }
         }
@@ -539,19 +795,29 @@ impl Gen<'_> {
                 Some(i) => (true, i.trim()),
                 None => (false, inner.trim()),
             };
+            let (is_volatile, inner) = match inner.strip_prefix("volatile ") {
+                Some(i) if ctx == Ctx::Param => (true, i.trim()),
+                _ => (false, inner),
+            };
+            let (inner, dims) = if ctx == Ctx::Field {
+                (inner, 0)
+            } else {
+                self.element(inner)
+            };
+            let plain = !is_volatile && dims == 0;
             let elem = if inner == "anyopaque" {
                 "u8".to_string()
             } else {
                 self.map_ty(inner, Ctx::Pointee, depth + 1)?
             };
-            if ctx == Ctx::Param && is_const && elem == "u8" && inner != "anyopaque" {
+            if plain && ctx == Ctx::Param && is_const && elem == "u8" && inner != "anyopaque" {
                 return Some("str".into());
             }
             let has_fields = self
                 .structs
                 .iter()
                 .any(|s| s.name == elem && s.body.is_some());
-            if ctx == Ctx::Param && !is_const && has_fields {
+            if plain && ctx == Ctx::Param && !is_const && has_fields {
                 return Some(format!("inout {elem}"));
             }
             return Some(format!("ptr[{elem}]"));
@@ -621,8 +887,8 @@ impl Gen<'_> {
 
     /// Returns (Dungeon type, value text).
     fn const_value(&self, ann: Option<&str>, rhs: &str) -> Option<(String, String)> {
-        if rhs.len() >= 2 && rhs.starts_with('"') && rhs.ends_with('"') {
-            return Some(("str".into(), rhs.to_string()));
+        if rhs.starts_with('"') {
+            return string_literal(rhs).map(|text| ("str".into(), text));
         }
         if let Some(inner) = rhs
             .strip_prefix("@import(\"std\").mem.zeroInit(")
@@ -768,8 +1034,89 @@ fn add_idents(set: &mut HashSet<String>, text: &str) {
     );
 }
 
-fn unmappable(t: &str) -> String {
-    format!("kiểu không ánh xạ được: `{t}`")
+pub fn defined_macro(name: &str) -> String {
+    format!("#define {name}")
+}
+
+fn string_literal(rhs: &str) -> Option<String> {
+    let mut out = String::from("\"");
+    let mut rest = rhs;
+    loop {
+        let body = rest.trim_start().strip_prefix('"')?;
+        let mut escaped = false;
+        let end = body.find(|c| {
+            let closes = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes
+        })?;
+        out.push_str(&body[..end]);
+        rest = body[end + 1..].trim_start();
+        if rest.is_empty() {
+            out.push('"');
+            return Some(out);
+        }
+        rest = rest.strip_prefix("++")?;
+    }
+}
+
+fn warnings(zig: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut seen = String::new();
+    for line in zig.lines() {
+        if let Some((_, text)) = line
+            .strip_prefix("//")
+            .and_then(|l| l.split_once("warning: "))
+        {
+            if !seen.is_empty() {
+                seen.push_str("; ");
+            }
+            seen.push_str(text.trim());
+        } else if let Some(d) = parse_decl(line).filter(|_| !seen.is_empty()) {
+            out.insert(d.name, std::mem::take(&mut seen));
+        } else if !line.is_empty() && !line.starts_with("//") {
+            seen.clear();
+        }
+    }
+    out
+}
+
+fn fields_of(body: &str) -> Vec<(&str, &str)> {
+    split_top(body, &[',', ';'])
+        .into_iter()
+        .map(str::trim)
+        .filter(|item| !item.starts_with("pub ") && !item.starts_with("const "))
+        .filter_map(|item| item.split_once(':'))
+        .map(|(name, rest)| {
+            let ty = rest.split('=').next().unwrap_or("");
+            (unq(name.trim()), ty.trim())
+        })
+        .collect()
+}
+
+fn unanswered(answers: &Option<probe::Answers>, c_type: &str) -> bool {
+    answers
+        .as_ref()
+        .is_some_and(|a| a.alignment(c_type).is_none())
+}
+
+fn param_type(p: &str) -> &str {
+    let p = p.trim();
+    match p.split_once(':') {
+        Some((n, t)) if !n.contains('(') => t.trim(),
+        _ => p,
+    }
+}
+
+fn macro_params(rest: &str) -> String {
+    let Some(close) = matching_close(rest) else {
+        return String::new();
+    };
+    split_top(&rest[1..close], &[','])
+        .into_iter()
+        .filter_map(|p| p.split_once(':'))
+        .map(|(name, _)| unq(name.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Literal for a field of Dungeon type `ty` from its zig text: a scalar, or for `array[T, N]` a
@@ -917,8 +1264,10 @@ fn parse_decl(stmt: &str) -> Option<Decl> {
     .into_iter()
     .find_map(|(p, k)| stmt.strip_prefix(p).map(|r| (k, r)))?;
     // `pub extern var x`, `pub extern const x`, ...: name is the last word before `:`/`=`.
+    let is_extern = rest.starts_with("extern ");
     let rest = if kind_word == 5 {
         rest.trim_start_matches("extern ")
+            .trim_start_matches("threadlocal ")
             .trim_start_matches("var ")
             .trim_start_matches("const ")
     } else {
@@ -945,13 +1294,25 @@ fn parse_decl(stmt: &str) -> Option<Decl> {
                 None => (None, after.strip_prefix('=')?),
             };
             let rhs = rhs.trim().trim_end_matches(';').trim().to_string();
-            Kind::Const {
-                public: kind_word == 3,
-                ann,
-                rhs,
+            match ann {
+                Some(pointer) if rhs.starts_with("@extern(") => Kind::Global {
+                    ty: format!("@extern {pointer}"),
+                },
+                ann => Kind::Const {
+                    public: kind_word == 3,
+                    ann,
+                    rhs,
+                },
             }
         }
-        _ => Kind::Other,
+        _ if is_extern => Kind::Global {
+            ty: after
+                .strip_prefix(':')?
+                .trim_end_matches(';')
+                .trim()
+                .to_string(),
+        },
+        _ => Kind::StaticVar,
     };
     Some(Decl {
         name,

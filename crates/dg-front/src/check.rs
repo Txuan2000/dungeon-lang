@@ -2833,6 +2833,10 @@ impl<'g> Cx<'g> {
                         Some(ItemRef::Const(c)) => Some(P::Const(c)),
                         Some(_) => Some(P::Other("tên")),
                         None => {
+                            if let Some(d) = g.unusable_c_name(m, n, e.span) {
+                                self.err(d);
+                                return Some(P::Error);
+                            }
                             let mut d = Diag::error(
                                 e.span,
                                 format!("module `{}` không có `{n}`", g.modules[m].name),
@@ -2881,6 +2885,10 @@ impl<'g> Cx<'g> {
     }
 
     fn unknown_name(&mut self, span: Span, n: &str, what: &str) {
+        if let Some(d) = self.g.unusable_c_name(self.module, n, span) {
+            self.err(d);
+            return;
+        }
         let mut cands: Vec<String> = self
             .scopes
             .iter()
@@ -3023,6 +3031,18 @@ impl<'g> Cx<'g> {
                 let text = format!("const {}: {}", cd.name, self.g.ty_name(&cd.ty));
                 self.record_hover(e.span, PendingHoverKind::Text(text));
                 cd.ty.clone()
+            }
+            P::Fn(f) if self.g.fns[f].is_c_global() => {
+                self.err(
+                    Diag::error(
+                        e.span,
+                        format!("`{n}` là biến toàn cục C, chỉ dùng được qua con trỏ tới nó"),
+                    )
+                    .help(format!(
+                        "trong `unsafe:`: đọc bằng `{n}().read()`, ghi bằng `{n}().write(v)`, phần tử thứ `i` của mảng bằng `{n}().offset(i).read()`"
+                    )),
+                );
+                Ty::Err
             }
             P::Fn(f) => {
                 let (ps, r) = self.fn_value(e, f, n, false);
@@ -3171,6 +3191,10 @@ impl<'g> Cx<'g> {
                         ty
                     }
                     None => {
+                        if let Some(d) = self.g.unusable_c_field(a, name, e.span) {
+                            self.err(d);
+                            return Ty::Err;
+                        }
                         let mut d = Diag::error(
                             e.span,
                             format!("struct `{}` không có field `{name}`", ad.display),
@@ -3181,6 +3205,12 @@ impl<'g> Cx<'g> {
                             suggest(name, ad.fields.iter().map(|(f, _)| f.as_str()))
                         {
                             d = d.help(format!("có phải ý bạn là `{s}`?"));
+                        }
+                        let dropped = self.g.dropped_c_fields(a);
+                        if d.help.is_none() && !dropped.is_empty() {
+                            d = d.help(format!(
+                                "binding bỏ bớt field C: {dropped}; đọc chúng bằng hàm bọc C"
+                            ));
                         }
                         self.err(d);
                         Ty::Err
@@ -5289,10 +5319,14 @@ impl<'g> Cx<'g> {
     fn struct_ctor(&mut self, e: &'g Expr, a: AdtId, args: &'g [Arg], callee_span: Span) -> Ty {
         let ad = &self.g.adts[a];
         if ad.c_partial || ad.opaque {
-            let why = if ad.opaque {
-                "kiểu opaque, chỉ dùng qua `ptr[...]`"
-            } else {
-                "binding bỏ bớt field C không ánh xạ được (`@c_partial`)"
+            let dropped = self.g.dropped_c_fields(a);
+            let why = match self.g.c_limit(a) {
+                Some((why, _)) => why.clone(),
+                None if ad.opaque => "kiểu opaque, chỉ dùng qua `ptr[...]`".to_string(),
+                None if dropped.is_empty() => {
+                    "binding bỏ bớt field C không ánh xạ được (`@c_partial`)".to_string()
+                }
+                None => format!("binding bỏ bớt field C: {dropped}"),
             };
             self.err(
                 Diag::error(
@@ -6000,7 +6034,7 @@ impl<'g> Cx<'g> {
                         .help("ghi kiểu cho biến");
                 } else if need == Need::Eq || need == Need::Ord {
                     d = d.help(if need == Need::Eq {
-                        "`==`/`!=` cần mọi phần của kiểu so sánh được: không có `fn`, `Rc`, `Task`, `ref struct` hay union C"
+                        "`==`/`!=` cần mọi phần của kiểu so sánh được: không có `fn`, `Rc`, `Task`, `ref struct`, union C hay struct C có field không nhập được"
                     } else {
                         "`<`, `<=`, `>`, `>=` chỉ cho số, char, str, và list/tuple/array của chúng"
                     });

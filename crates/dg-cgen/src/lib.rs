@@ -2565,7 +2565,11 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 _ => e,
             });
         }
-        let mut call = format!("{}({})", self.func_cname(fid), a.join(", "));
+        let global = callee.extern_c.as_deref().and_then(|s| s.strip_prefix('&'));
+        let mut call = match global {
+            Some(name) => format!("(&{name})"),
+            None => format!("{}({})", self.func_cname(fid), a.join(", ")),
+        };
         if let Ty::Ptr(_) = callee.ret {
             call = format!("(({}){call})", self.cty(&callee.ret));
         }

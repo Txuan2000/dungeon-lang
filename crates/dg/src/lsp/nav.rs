@@ -154,7 +154,7 @@ pub struct Ctx<'a> {
     pub python: Option<&'static str>,
     cache: &'a Cache,
     loaded: RefCell<HashMap<String, Loaded>>,
-    headers: RefCell<HashMap<String, Result<String, String>>>,
+    headers: RefCell<HashMap<String, Result<dg_front::CBinding, String>>>,
 }
 
 pub fn file_key(path: &Path) -> String {
@@ -260,7 +260,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    pub fn header(&self, uri: &Uri, name: &str) -> Result<String, String> {
+    pub fn header(&self, uri: &Uri, name: &str) -> Result<dg_front::CBinding, String> {
         if let Some(found) = self.headers.borrow().get(name) {
             return found.clone();
         }

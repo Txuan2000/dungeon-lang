@@ -255,6 +255,10 @@ struct Input {
     manifest: Option<Manifest>,
 }
 
+fn project_around() -> bool {
+    std::env::current_dir().is_ok_and(|d| d.ancestors().any(|d| d.join("dg.toml").is_file()))
+}
+
 /// Project mode (no file argument): like cargo, use the nearest `dg.toml` at or above the cwd as
 /// the project root by moving the cwd there (sources, `build/`, panic locations are all
 /// root-relative). Returns the original cwd when it moved; `exec_path` goes back before running.
@@ -403,6 +407,7 @@ type UnsafeCounts = Vec<(String, usize)>;
 #[derive(Clone, Copy, Default)]
 struct Asked {
     deny_unsafe: bool,
+    c_notes: bool,
     debugger: bool,
     json: bool,
 }
@@ -427,8 +432,19 @@ fn front(
         os: target.os.to_string(),
         arch: target.arch.to_string(),
     };
-    let headers: dg_front::CHeaders =
-        &|h: &str| cdeps::binding(env, target, h, true).map(|b| b.dg_src);
+    let headers: dg_front::CHeaders = &|h: &str| {
+        let binding = cdeps::binding(env, target, h, true).map_err(|why| {
+            let alone = input.manifest.is_none() && why.contains(&format!("'{h}' not found"));
+            match alone.then(project_around) {
+                Some(true) => format!("{why}\nĐang chạy một file lẻ nên `dg.toml` không được đọc; chạy lệnh trong thư mục project mà không kèm tên file để dùng `[c-deps]`"),
+                _ => why,
+            }
+        })?;
+        if let Some(note) = cdeps::unusable_names_note(env, h, &binding).filter(|_| asked.c_notes) {
+            eprintln!("{note}");
+        }
+        Ok(cdeps::for_front_end(binding))
+    };
     let mod_dir = main_dir(input);
     let modules: dg_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, pkgs, n);
     let loaders = dg_front::Loaders {
@@ -830,6 +846,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     };
     let asked = Asked {
         deny_unsafe: o.deny_unsafe,
+        c_notes: cmd != "run",
         debugger: o.debugger,
         json: o.json,
     };
@@ -1425,15 +1442,29 @@ fn bindgen_cmd(args: &[String]) -> Result<(), String> {
     print!("{}", b.dg_src);
     // Hundreds of compiler/system names: one summary line per such reason.
     let folded = [dg_cbind::R_BASELINE, dg_cbind::R_NOT_PROJECT];
-    for (name, why) in b
+    for s in b
         .skipped
         .iter()
-        .filter(|(_, why)| !folded.contains(&why.as_str()))
+        .filter(|s| !folded.contains(&s.why.as_str()))
     {
-        println!("# bỏ qua: {name} — {why}");
+        if s.fix.starts_with("viết `") {
+            println!("# {} là {}", s.name, s.why);
+            continue;
+        }
+        println!("# bỏ qua: {} — {}", s.name, s.why);
+        if s.noted {
+            let fix = s.fix.replace(dg_cbind::WRAPPER_PLACE, "");
+            println!("#   cách làm: {fix}");
+        }
+    }
+    if b.skipped.iter().any(|s| s.noted) {
+        println!(
+            "# mọi hàm bọc{}",
+            dg_cbind::WRAPPER_PLACE.replace("; đặt hàm bọc", ": đặt")
+        );
     }
     for r in folded {
-        let n = b.skipped.iter().filter(|(_, why)| why == r).count();
+        let n = b.skipped.iter().filter(|s| s.why == r).count();
         if n > 0 {
             println!("# bỏ qua: {n} tên — {r}");
         }

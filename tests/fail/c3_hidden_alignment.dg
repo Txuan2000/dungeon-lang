@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: `ptr[Hidden]`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let kept = [g.hidden_make()]

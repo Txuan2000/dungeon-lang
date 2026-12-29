@@ -285,12 +285,20 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
 - Hằng: `pub const X: c_int = 65;` (giá trị enum), `pub const X = @as(T, lit);`, chuỗi, và
   `zeroInit(CLITERAL(Color), .{ a, b, c, d })` / `.{ .r = .. }` → struct literal có tên field.
   Số âm giữ dấu. Hằng không rõ kiểu (`@as` thiếu) → `i32`/`float` theo dạng literal.
-- Bỏ qua (ghi vào `skipped` kèm lý do): tên bắt đầu bằng `_`, tên trùng từ khóa Dungeon (bảng từ khóa
-  đặc tả + `const`, `self`, `pass`), tên có trong baseline, tên trùng nhau, hàm varargs (`...`), hàm có
-  kiểu không ánh xạ được (con trỏ hàm, mảng, union, `c_longdouble`), hàm `inline`/có thân (`pub fn`),
-  macro hàm, `@import`/`@cImport` lạ. Struct có field không ánh xạ được → giữ field ánh xạ được +
-  `@c_partial`; field tên trùng từ khóa cũng bị bỏ (→ `@c_partial`). Khai báo lồng trong struct
-  (`pub const X = __root.X;`) bỏ qua. Tên tham số trùng từ khóa → thêm `_` vào cuối.
+- Con trỏ tới mảng ở tham số và kết quả (`[*c][4]c_int`, từ `int m[3][4]`) → con trỏ tới phần tử (`ptr[i32]`): cùng địa chỉ, các phần tử liền nhau.
+  Tham số `volatile T*` → `ptr[T]`, vì chỉ đưa con trỏ cho C; `volatile` ở kết quả, biến, và kiểu `_Atomic` thì không nhập.
+- Biến toàn cục `extern T x;` → `@extern("&x") fn x() -> ptr[T]`; backend C sinh `&x`. **Ngoài `unsafe:` có gây UB không? Không**: gọi `x()` là gọi hàm C nên
+  phải trong `unsafe:`, đọc ghi qua `ptr` cũng vậy, và `ptr` không phải `Send`.
+- Tên trùng từ khóa → thêm `_` (`match` → `match_`), như tên tham số.
+- **Hỏi lại trình dịch C** (`Binding::questions` → `Opts::answers`): zig làm mất `volatile` của biến và field, không cho biết căn lề, và không tính được một số macro.
+  `cdeps::binding` dịch header lần nữa kèm các `enum { dg_ask_... = ... }` rồi sinh lại binding. Mọi struct có thân đều bị hỏi căn lề, vì
+  `typedef struct {..} T __attribute__((aligned(64)))` không để lại dấu vết gì. Không có câu trả lời thì chọn phía an toàn: biến không nhập, struct chỉ dùng sau `ptr`.
+- Struct cần căn lề trên 16 byte là opaque: `list`, `Arc`, closure cấp phát bằng `malloc`, chỉ bảo đảm 16, nên giữ nó theo giá trị là UB. Struct packed và struct
+  có bitfield giữ được theo giá trị nhưng không có field: mượn `inout` một field lệch căn lề là UB.
+- Bỏ qua (ghi vào `skipped` kèm nguyên nhân và cách làm, `cause.rs`): tên bắt đầu bằng `_`, tên có trong baseline, tên trùng nhau, hàm có kiểu không ánh xạ được,
+  hàm `inline` không `static`, macro hàm. Struct có field không ánh xạ được → giữ field ánh xạ được + `@c_partial`, ghi `Struct.field` vào `skipped`; field tên trùng
+  từ khóa cũng vậy. Khai báo lồng trong struct (`pub const X = __root.X;`) bỏ qua. `dg-front` nhận `CBinding { source, skipped }` nên lỗi tại chỗ dùng nói được
+  nguyên nhân; `dg build|check|verify` in một dòng ghi chú cho header của project.
 - Thứ tự output: struct (theo thứ tự xuất hiện), rồi hàm, rồi const. Kết quả tất định (cùng đầu vào
   → cùng byte).
 

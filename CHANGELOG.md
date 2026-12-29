@@ -4,6 +4,19 @@
 
 ## [Chưa phát hành]
 
+**Cần để ý khi nâng cấp:** struct C cần căn lề trên 16 byte nay chỉ dùng qua `ptr[...]`; trước đây giữ nó theo giá trị trong `list` có thể gây lỗi bộ nhớ.
+`==` trên struct C có field không nhập được nay là lỗi biên dịch; trước đây nó bỏ qua các field đó và có thể trả `true` sai.
+
+### Thêm
+- `import c` nhập biến toàn cục (`extern int counter;`) thành hàm trả con trỏ: `unsafe:` rồi `lib.counter().read()`, `.write(v)`; mảng dùng `.offset(i)`.
+- `import c` nhập tham số mảng nhiều chiều (`int m[3][4]` → `ptr[i32]`), tham số `volatile T*`, struct packed và struct có bitfield (giữ, truyền, trả cả struct), hàm trùng từ khóa (`match` → `match_`), và
+  macro mà chỉ C tính được (`sizeof`, tràn số không dấu, dịch phải số âm).
+- Dùng một khai báo C không nhập được thì lỗi nói nguyên nhân và mẫu hàm bọc C. `dg build`, `check` và `verify` ghi chú khi header của project có khai báo như vậy; `dg bindgen x.h` liệt kê tất cả.
+- `import c` một header C++ hướng dẫn cách bọc bằng `extern "C"`. Thiếu mã của hàm C lúc link thì nói tên hàm và chỗ cần thêm, thay vì báo lỗi nội bộ.
+
+### Sửa
+- Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.
+
 ## [0.1.6] — 2026-12-29
 
 `async` và máy chủ HTTP chạy được trên nhiều nhân. Chương trình cũ không đổi hành vi: mặc định vẫn là một thread.

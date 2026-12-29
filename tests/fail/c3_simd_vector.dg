@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: kiểu vector SIMD
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let x = g.add_v4(1.0)

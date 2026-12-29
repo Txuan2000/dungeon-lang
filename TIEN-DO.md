@@ -154,6 +154,9 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
+| Khai báo C không có cách biểu diễn an toàn (`long double`, `va_list`, `_Atomic`, macro hàm, field bitfield..., header C++) | Báo nguyên nhân và mẫu hàm bọc C tại chỗ dùng; danh sách ở `docs/KIEM-THU-MOC-3.md` | Không làm: dùng hàm bọc C |
+| Game raylib trên máy Mac thật | CI chỉ build và vẽ ra ảnh, vì máy macOS của GitHub không có GPU | Cần người chạy thử |
+| Tải thật từ GitHub/sqlite.org và kiểm chứng chỉ TLS của máy chủ ngoài | Chỉ thử tay; CI dùng cây đã niêm phong trong cache | Không đưa mạng ngoài vào CI |
 | Callback C truyền dưới dạng `void*` | Hợp lệ với zig cc mặc định, cảnh báo nếu bật `-pedantic` | 6 (khi có backend tự viết) |
 
 **Backend JS / tối ưu IR**

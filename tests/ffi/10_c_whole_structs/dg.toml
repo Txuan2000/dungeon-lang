@@ -1,0 +1,8 @@
+[package]
+name = "ffi_whole_structs"
+version = "0.1.0"
+
+[c-deps.whole]
+path = "csrc"
+include = ["."]
+sources = ["whole.c"]

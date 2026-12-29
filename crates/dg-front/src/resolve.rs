@@ -29,6 +29,7 @@ pub struct ModuleInfo {
     pub scope: HashMap<String, (ItemRef, Span)>,
     /// `Some(header)`: binding module of `import c "header"`.
     pub c_header: Option<String>,
+    pub c_skipped: crate::CSkipped,
     /// C binding modules imported without alias: their names are usable bare here.
     pub bare: Vec<ModId>,
     /// Module written by the user (`import util` -> `util.dg`); named by its dotted path.
@@ -137,6 +138,10 @@ pub struct TraitDef {
 }
 
 impl FnDef {
+    pub fn is_c_global(&self) -> bool {
+        self.extern_c.as_deref().is_some_and(|s| s.starts_with('&'))
+    }
+
     /// S7/S1: a std `@extern` shim (`*_raw`, `__*`) trusts its caller (bounds, NUL ends), so only std may call it.
     pub fn is_std_private(&self) -> bool {
         self.extern_c.is_some()
@@ -428,6 +433,7 @@ pub const STD_MODULES: &[&str] = &["fs", "thread", "task"];
 /// `mods`: (name, module, is a C binding); C binding modules are named by their header.
 pub fn collect(
     mods: &[(String, &Module, ModKind)],
+    mut c_skipped: HashMap<String, crate::CSkipped>,
     target: &TargetInfo,
     diags: &mut Vec<Diag>,
     collect_refs: bool,
@@ -458,6 +464,7 @@ pub fn collect(
             name: name.clone(),
             scope: HashMap::new(),
             c_header: (*kind == ModKind::C).then(|| name.clone()),
+            c_skipped: c_skipped.remove(name).unwrap_or_default(),
             bare: vec![],
             user: *kind == ModKind::User,
         });
@@ -1200,6 +1207,57 @@ impl Globals {
             .map(|(r, _)| *r)
     }
 
+    pub fn unusable_c_name(&self, mid: ModId, name: &str, span: Span) -> Option<Diag> {
+        let own = self.modules[mid].c_header.is_some().then_some(mid);
+        own.iter()
+            .chain(&self.modules[mid].bare)
+            .find_map(|m| self.unusable_in(*m, name, span))
+    }
+
+    fn unusable_in(&self, header: ModId, name: &str, span: Span) -> Option<Diag> {
+        let m = &self.modules[header];
+        let (why, fix) = m.c_skipped.get(name)?;
+        let header = m.c_header.as_deref().unwrap_or(&m.name);
+        Some(
+            Diag::error(
+                span,
+                format!("`{name}` của header C \"{header}\" không dùng được từ Dungeon: {why}"),
+            )
+            .help(fix),
+        )
+    }
+
+    pub fn unusable_c_field(&self, a: AdtId, field: &str, span: Span) -> Option<Diag> {
+        let ad = &self.adts[a];
+        self.unusable_in(ad.module, &format!("{}.{field}", ad.name), span)
+            .or_else(|| {
+                let (why, fix) = self.c_limit(a)?;
+                let msg = format!(
+                    "không đọc được field `{field}` của struct C `{}`: {why}",
+                    ad.name
+                );
+                Some(Diag::error(span, msg).help(fix))
+            })
+    }
+
+    pub fn dropped_c_fields(&self, a: AdtId) -> String {
+        let ad = &self.adts[a];
+        let prefix = format!("{}.", ad.name);
+        self.modules[ad.module]
+            .c_skipped
+            .iter()
+            .filter_map(|(name, (why, _))| {
+                Some(format!("`{}` ({why})", name.strip_prefix(&prefix)?))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub fn c_limit(&self, a: AdtId) -> Option<&(String, String)> {
+        let ad = &self.adts[a];
+        self.modules[ad.module].c_skipped.get(&ad.name)
+    }
+
     /// Copy types: see `types::is_copy`, plus C structs (POD).
     pub fn is_copy(&self, t: &Ty) -> bool {
         is_copy(t) || matches!(t, Ty::Adt(a, _) if self.adts[*a].c_name.is_some())
@@ -1832,11 +1890,14 @@ impl Globals {
                 match item {
                     Some(ItemRef::Adt(a)) if self.adts[a].opaque && !in_ptr => {
                         let n = &self.adts[a].name;
+                        let why = self
+                            .c_limit(a)
+                            .map_or(String::new(), |(why, _)| format!(": {why}"));
                         diags.push(
                             Diag::error(
                                 *span,
                                 format!(
-                                    "struct C `{n}` là kiểu opaque, chỉ dùng được sau `ptr[...]`"
+                                    "struct C `{n}` là kiểu opaque, chỉ dùng được sau `ptr[...]`{why}"
                                 ),
                             )
                             .help(format!("viết `ptr[{}]`", path.join("."))),
@@ -1860,6 +1921,15 @@ impl Globals {
                         Ty::Err
                     }
                     None => {
+                        let header = match self.lookup(mid, &path[0]) {
+                            Some(ItemRef::Module(m)) if path.len() == 2 => m,
+                            _ => mid,
+                        };
+                        let name = path.last().map_or("", String::as_str);
+                        if let Some(d) = self.unusable_c_name(header, name, *span) {
+                            diags.push(d);
+                            return Ty::Err;
+                        }
                         let mut cands: Vec<String> = self.visible_names(mid);
                         cands.extend(
                             [

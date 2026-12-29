@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: con trỏ `volatile`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.device_register().read())

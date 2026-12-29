@@ -328,6 +328,26 @@ Binding C ánh xạ kiểu theo bảng ngắn sau:
 | struct C | struct có `@c_type("TênC")` | Tạo bằng named argument |
 | `const char*` / `char*` | tham số `str`; kết quả trả pointer | |
 | con trỏ C | `ptr[T]` | Đọc ghi chỉ trong `unsafe:` |
+| `int m[3][4]` (tham số) | `ptr[i32]` | Con trỏ tới phần tử đầu, xếp theo hàng: `m[i][j]` là phần tử `i * 4 + j` |
+| `volatile int*` (tham số) | `ptr[i32]` | Chỉ để đưa cho C; kết quả và biến `volatile` không nhập |
+| biến `extern int counter;` | hàm `counter() -> ptr[i32]` | Con trỏ tới biến |
+| tên trùng từ khóa (`match`) | thêm `_` (`match_`) | |
+
+Biến toàn cục C đọc ghi qua con trỏ, trong `unsafe:`; mảng toàn cục cho con trỏ tới phần tử đầu:
+
+```dg
+import c "engine.h" as e
+
+@safe
+fn bump() -> int:
+    unsafe:
+        e.counter().write(e.counter().read() + 1)
+        return e.table().offset(2).read().to_int()
+```
+
+Khai báo C không dùng được từ Dungeon (`long double`, `__int128`, số phức, SIMD, `va_list`, `_Atomic`, macro hàm, field bitfield hoặc packed...) thì
+lỗi biên dịch tại chỗ dùng nói nguyên nhân và mẫu hàm bọc C. `dg build`, `check`, `verify` in một dòng ghi chú khi header của project có khai báo như vậy;
+`dg bindgen x.h` liệt kê tất cả kèm cách làm. Header C++ không nhập được: viết header C với `extern "C"` và cài đặt trong file `.cpp` của `[c-deps]`.
 
 ### ptr[T]
 
