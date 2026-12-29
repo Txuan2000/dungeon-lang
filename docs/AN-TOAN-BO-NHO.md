@@ -62,6 +62,7 @@ panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `
 | `Scope`/`JoinHandle` thoát khỏi scope | E0597 | R | chỉ dùng làm receiver của `.spawn`; không trả ra | `fail/32_scope_escape`, `fail/ms_join_handle_escapes_scope` |
 | Closure hoặc ô chia sẻ mang `JoinHandle` ra khỏi scope | E0597 | R | kiểm biến bắt của closure lưu lại và giá trị của `rc`/`arc` sau suy luận kiểu | `fail/ms_closure_captures_join_handle*`, `fail/rc_join_handle*` |
 | Sửa ô `Rc`/`Arc` khi đang `update` nó | (RefCell/Mutex) | P | panic `Rc đang được cập nhật` | `panic/rc_*_in_update`, `panic/arc_get_in_update` |
+| Dừng một task giữa chừng khi bắt panic | (catch_unwind) | C | khung task giữ mỗi giá trị ở đúng một chỗ; thread của `thread.scope` được chờ xong trước khi dọn | `run/c49_task_catch_panic`, `run/c50_http_catch_panics`, `run/c51_catch_panic_edges`, `fail/c49_catch_next_is_internal`, `crates/dg/tests/catch_panic.rs` |
 | Dùng giá trị qua `Weak` sau khi chủ cuối cùng bị hủy | (Weak) | C | chỉ có `upgrade`, trả `None` khi hết chủ mạnh | `run/98_weak*`, `fail/weak_*` |
 | Các thread giữ `Arc` này chờ `Arc` kia theo vòng | (Mutex, treo) | P | dò vòng chờ, panic `bế tắc` | `panic/arc_deadlock_*` |
 | Nhiều thread đọc chung + gửi bản sao qua channel | (Arc) | C | đọc chỉ đọc, gửi bản sao; refcount `str`/channel atomic | `run/ms_threads_shared_read`, `run/51_thread_scope`, `run/71_closure_thread` |
@@ -132,7 +133,7 @@ Mỗi lỗ đã được biến thành test `fail/` / `run/` / `panic/` tương 
 10. **[ĐÃ SỬA]** Panic trong thân `thread.scope` khi có nơi bắt nó (export Python, callback C): đường panic giải phóng biến của hàm rồi nhảy qua
    bước đợi thread, trong khi thread con còn đọc các biến đó (**use-after-free**, sập ở cả debug lẫn release). `Arc.update` bị bỏ dở cũng không nhả khóa.
    Nay scope và `Arc` đang mở nằm trong chồng khung dọn: thread chạy xong rồi biến mới bị giải phóng, khóa được nhả và ô bị đánh dấu bỏ dở
-   (dùng lại thì panic). Chương trình không có callback C hay export Python không bị ảnh hưởng: panic luôn kết thúc tiến trình.
+   (dùng lại thì panic). Chương trình không có callback C hay export Python không bị ảnh hưởng: panic luôn kết thúc tiến trình, trừ bên trong `task.catch_panic`.
    Test: `panic/callback_scope_joins_threads`, `panic/callback_scope_unwinds` (ASan), `panic/callback_arc_update_abandoned`, `python/leak`.
 11. **[ĐÃ SỬA]** View (`ref struct` có field `ref`) sống lâu hơn nguồn (**use-after-free**), tìm ra khi chuẩn bị cho phép hàm trả view. Tám đường:
    gán cho biến ở khối ngoài (trực tiếp hoặc trong tuple), trả từ hàm hay method khi view nằm trong `ref struct` khác, trả từ lambda, trả từ `async fn`,

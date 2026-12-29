@@ -90,6 +90,8 @@ const JS_EXTERNS: &[&str] = &[
     "dg_tls_close",
     "dg_tls_http2",
     "dg_task_park_key",
+    "dg_task_catch_next",
+    "dg_task_apart_next",
     "dg_loop_due",
     "dg_task_park",
     "dg_task_unpark",
@@ -147,6 +149,7 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
         boxed: HashSet::new(),
         loc: "\"\"".into(),
         in_async: false,
+        catches: dg_ir::caught::catches_panics(p),
     };
     let mut bodies = String::new();
     for (i, f) in p.funcs.iter().enumerate() {
@@ -180,7 +183,7 @@ pub fn emit_js(p: &Program) -> Result<String, String> {
         );
     }
     if async_main || !p.tests.is_empty() {
-        out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === PANIC || stack_crash(e)) {\n    process.exitCode ??= 101;\n    leave();\n    return;\n  }\n  throw e;\n});\nmain().then(leave, (e) => {\n  if (e !== PANIC && !stack_crash(e)) {\n    net_shutdown();\n    flush();\n    throw e;\n  }\n  leave();\n});\n");
+        out.push_str("process.on(\"unhandledRejection\", (e) => {\n  if (e === STOPPED) return;\n  if (e === PANIC || stack_crash(e)) {\n    process.exitCode ??= 101;\n    leave();\n    return;\n  }\n  throw e;\n});\nmain().then(leave, (e) => {\n  if (e !== PANIC && !stack_crash(e)) {\n    net_shutdown();\n    flush();\n    throw e;\n  }\n  leave();\n});\n");
     } else {
         out.push_str("try {\n  main();\n} catch (e) {\n  if (e !== PANIC && !stack_crash(e)) {\n    flush();\n    throw e;\n  }\n}\nflush();\n");
     }
@@ -281,6 +284,7 @@ struct Gen<'a> {
     /// the last argument of every op that can panic, so nothing is stored at run time.
     loc: String,
     in_async: bool,
+    catches: bool,
 }
 
 fn scan_boxed(stmts: &[Stmt], out: &mut HashSet<LocalId>) {
@@ -1320,6 +1324,7 @@ impl<'a> Gen<'a> {
             }
             GroupSpawn => format!("group_add({}, {})", v(self, 0), v(self, 1)),
             Sleep => format!("task_sleep({})", v(self, 0)),
+            Cancelled if self.catches => "task_stopped(task)".to_string(),
             Cancelled => "ABORT".to_string(),
             TaskSpawn | TaskWait | TaskYield | GroupNew | GroupWait | GroupEnd | RunLoop => {
                 self.fail(format!(

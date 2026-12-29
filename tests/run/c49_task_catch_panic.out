@@ -1,0 +1,10 @@
+ok n0!,n0-01
+ok n1!,n1-12
+err chỉ số ngoài phạm vi: 2 (độ dài 2) (tại c49_task_catch_panic.dg:5:19)
+err chỉ số ngoài phạm vi: 3 (độ dài 2) (tại c49_task_catch_panic.dg:5:19)
+err chỉ số ngoài phạm vi: 4 (độ dài 2) (tại c49_task_catch_panic.dg:5:19)
+err chỉ số ngoài phạm vi: 5 (độ dài 2) (tại c49_task_catch_panic.dg:5:19)
+ok inner ok x
+err chỉ số ngoài phạm vi: 1 (độ dài 1) (tại c49_task_catch_panic.dg:30:20)
+err chỉ số ngoài phạm vi: 2 (độ dài 1) (tại c49_task_catch_panic.dg:30:20)
+xong

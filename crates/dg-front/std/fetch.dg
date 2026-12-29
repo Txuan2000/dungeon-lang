@@ -816,10 +816,13 @@ fn client() -> Client:
 impl Client:
     ## `GET url`.
     fn get(self, url: str) -> task.Task[Result[http.Response, Error]]:
-        return run(request("GET", url), Some(self))
+        let r = request("GET", url)
+        task.apart_next_raw()
+        return run(r, Some(self))
 
     ## Như `fetch.send`, dùng lại kết nối khi có thể.
     fn send(self, r: Request) -> task.Task[Result[http.Response, Error]]:
+        task.apart_next_raw()
         return run(r, Some(self))
 
     ## Đóng mọi kết nối; request đang chạy và request gửi sau đó trả `Err`.
@@ -922,6 +925,7 @@ impl Link:
 
     ## @internal
     fn start_pushing(self) -> task.Task[()]:
+        task.apart_next_raw()
         return push_frames(self)
 
     ## Trao kết quả cho các request đang đợi; stream đã đóng mà không có kết quả thì request đó hỏng.
@@ -1074,6 +1078,7 @@ async fn connected(c: Client, spot: Spot, made: Result[ws.Wire, Error]) -> Resul
     let link = Link(io=io, conn=rc(h2.open_client(65536)), calls=rc([]), writing=rc(false), dead=rc(false))
     spot.links.update(fn(all: inout list[Link]): all.push(link))
     let reading = link
+    task.apart_next_raw()
     let running = pull_frames(reading, spot)
     return Ok(Path.Shared(link, false))
 

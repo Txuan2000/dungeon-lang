@@ -29,6 +29,9 @@
 - `net.tls_connect_crl(addr, server_name, ca_pem, crl_pem)` và `fetch.Request.crl_pem`: từ chối máy chủ có chứng chỉ bị thu hồi, theo danh sách (CRL) do chương trình đưa vào. Thiếu danh sách, hết hạn hay sai chữ ký cũng từ chối.
 - `fetch.Request.check_revoked`: tự tải danh sách thu hồi từ địa chỉ ghi trong chứng chỉ, kể cả danh sách chia nhỏ như của Let's Encrypt. Mặc định tắt. Kèm `TlsStream.sent_certificates()` và
   `crypto.certificate_revocation_urls(der)`.
+- `task.catch_panic(fn(): work())` trả `Result[T, str]`: panic bên trong chỉ dừng phần việc đó cùng các task nó gọi, giải phóng mọi giá trị của chúng, và chương trình chạy tiếp. Gồm cả panic trong
+  `task.blocking`. Chương trình có dùng chậm hơn khoảng 7–10% ở phần gọi task; không dùng thì như cũ.
+- `http.App.catch_panics()`: handler, middleware, hàm stream hay hàm WebSocket bị panic thì chỉ request đó hỏng (500), server chạy tiếp.
 - `dg publish --submit`: tải gói lên bản phát hành GitHub trong `--url` rồi mở pull request vào registry, qua `gh` của người dùng. Không có cờ này thì vẫn không gửi gì đi.
 - Hết bộ nhớ lúc gọi một `async fn` nay báo đúng dòng gọi; trước đây bản release in dòng của lần cấp phát trước đó.
 - `dg build --verify`, hoặc `[build] verify = true` trong `dg.toml`: chứng minh hợp đồng và `@no_panic` trước khi build. Phản ví dụ làm chương trình panic thật thì không build; điều chưa

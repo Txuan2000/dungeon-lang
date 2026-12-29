@@ -672,12 +672,14 @@ async fn prepare(opt: Options, controlling: bool) -> Result[Peer, str]:
             let peer = Peer(sdp="", core=rc(core), sockets=sockets, key=net.park_key_raw(), writer_key=net.park_key_raw(), frame_key=net.park_key_raw(), closed=rc(false))
             for i in range(sockets.len()):
                 let own = peer
+                task.apart_next_raw()
                 let running = listen(own, i)
             for i in range(places.len()):
                 if places[i].lined:
                     let own = peer
                     let at = places[i]
                     let ca = opt.turn[i].ca_pem
+                    task.apart_next_raw()
                     let running = line(own, i, at, ca, opt.gather_ms)
             while not glance(peer).gathered and not glance(peer).ended:
                 let woken = await net.park_raw(peer.key, time.now_ms() + NAP_MS)

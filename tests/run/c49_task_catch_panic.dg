@@ -1,0 +1,41 @@
+import std.task
+
+fn risky(xs: list[int], i: int, tag: owned str) -> str:
+    let note = f"{tag}-{i}"
+    return note + f"{xs[i]}"
+
+async fn deep(i: int, name: owned str) -> str:
+    var all = [name + "!"]
+    if i % 3 == 0:
+        await task.sleep_ms(1)
+    let r = risky([1, 2], i, name)
+    all.push(r)
+    return all.join(",")
+
+async fn slow(s: owned str) -> str:
+    await task.sleep_ms(50)
+    return s + "."
+
+async fn pair(i: int) -> str:
+    let xs = await task.group(fn(g: task.Group) -> list[task.Task[str]]:
+        return [g.spawn(deep(0, "a")), g.spawn(slow("c")), g.spawn(deep(i, "b"))]
+    )
+    return "x"
+
+async fn nested(i: int) -> str:
+    match await task.catch_panic(fn(): pair(i)):
+        Ok(s) => return "inner ok " + s
+        Err(e) =>
+            let xs = [e]
+            return xs[i - 2] + xs[i]
+
+async fn main():
+    for i in range(6):
+        match await task.catch_panic(fn(): deep(i, f"n{i}")):
+            Ok(s) => print("ok", s)
+            Err(e) => print("err", e)
+    for i in [0, 3, 2]:
+        match await task.catch_panic(fn(): nested(i)):
+            Ok(s) => print("ok", s)
+            Err(e) => print("err", e)
+    print("xong")

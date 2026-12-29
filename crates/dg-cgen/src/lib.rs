@@ -689,6 +689,9 @@ fn cleanup_funcs(p: &Program) -> HashSet<FuncId> {
         v
     };
     let mut work: Vec<FuncId> = p.exports.iter().map(|e| e.1).collect();
+    if dg_ir::caught::catches_panics(p) {
+        work.extend(0..p.funcs.len());
+    }
     for f in &p.funcs {
         work.extend(refs(f).into_iter().filter(|r| r.1).map(|r| r.0));
     }

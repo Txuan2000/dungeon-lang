@@ -1,0 +1,65 @@
+import std.task
+
+fn pick(xs: list[str], i: int) -> str:
+    return xs[i]
+
+async fn late(s: owned str) -> str:
+    await task.sleep_ms(20)
+    print("không được chạy tới", s)
+    return s
+
+async fn hand_out(slot: Rc[list[task.Task[str]]], s: owned str) -> str:
+    let given = late(s + "!")
+    slot.update(fn(all: inout list[task.Task[str]]): all.push(given))
+    await task.sleep_ms(1)
+    return pick([s], 1)
+
+async fn take(slot: Rc[list[task.Task[str]]]) -> str:
+    var first: list[task.Task[str]] = slot.replace([])
+    return await first.remove(0)
+
+async fn background(s: owned str):
+    await task.sleep_ms(1)
+    print(pick([s], 5))
+
+async fn starts_background(s: owned str) -> str:
+    let running = background(s)
+    await task.sleep_ms(20)
+    return "không được trả về"
+
+async fn on_thread(s: owned str) -> str:
+    let copy = s
+    let got = await task.blocking(fn(): pick([copy], copy.len()))
+    return got + s
+
+async fn locked(shared: Rc[list[str]]) -> str:
+    shared.update(fn(xs: inout list[str]): xs.push(pick(xs, 9)))
+    return "không được trả về"
+
+async fn read_shared(shared: Rc[list[str]]) -> str:
+    return f"{shared.get().len()}"
+
+async fn show(name: str, work: owned fn() -> task.Task[str]):
+    match await task.catch_panic(work):
+        Ok(s) => print(name, "ok", s)
+        Err(e) => print(name, "hỏng")
+
+async fn side_by_side(i: int):
+    await show("song song", fn(): starts_background(f"e{i}"))
+
+async fn main():
+    for round in range(3):
+        let slot: Rc[list[task.Task[str]]] = rc([])
+        await show("đưa task ra ngoài", fn(): hand_out(slot, f"a{round}"))
+        await show("đợi task đã dừng", fn(): take(slot))
+        await show("task nền", fn(): starts_background(f"b{round}"))
+        await show("thread nền", fn(): on_thread(f"c{round}"))
+        let shared = rc([f"d{round}"])
+        await show("đang sửa Rc", fn(): locked(shared))
+        await show("đọc lại Rc", fn(): read_shared(shared))
+    await show("bình thường", fn(): on_thread(""))
+    await task.group(fn(g):
+        for i in range(4):
+            g.spawn(side_by_side(i))
+    )
+    print("xong")

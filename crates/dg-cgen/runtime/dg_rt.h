@@ -213,6 +213,7 @@ static size_t dg_bt_overflow(char* b, size_t cap) {
 
 #ifdef DG_THREADS
 static void dg_task_cancel_on_panic(void);
+static void dg_task_catch(const char* L, const char* msg, int64_t len);
 #endif
 #if defined(DG_PYEXT) && defined(DG_BT)
 static size_t dg_utf8_whole(const char* s, size_t n) {
@@ -224,6 +225,21 @@ static size_t dg_utf8_whole(const char* s, size_t n) {
     return n - (i - 1) < need ? i - 1 : n;
 }
 #endif
+static DG_COLD void dg_panic_print(const char* L, const char* msg, int64_t len) {
+    fflush(stdout);
+    fputs("panic: ", stderr);
+    if (len > 0) fwrite(msg, 1, (size_t)len, stderr);
+    fputc('\n', stderr);
+    if (L && *L) { fputs("  t\xE1\xBA\xA1i ", stderr); fputs(L, stderr); fputc('\n', stderr); }
+#ifdef DG_BT
+    {
+        char bt[4096];
+        if (dg_bt_reraise) fputs(dg_cb_bt, stderr);
+        else { dg_bt_fmt(bt, sizeof bt, L, "  trong "); fputs(bt, stderr); }
+    }
+#endif
+    fflush(stderr);
+}
 static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_t len) {
 #ifndef DG_NO_CB_CATCH
     if (dg_cb_jmp) {
@@ -260,25 +276,16 @@ static _Noreturn DG_COLD void dg_panic_at(const char* L, const char* msg, int64_
         longjmp(*dg_py_jmp, 1);
     }
 #endif
+#ifdef DG_THREADS
+    dg_task_catch(L, msg, len);
+#endif
     static _Thread_local bool here;
     if (here) _Exit(101);
     here = true;
     static int panicking = 0;
     /* Only the first panicking thread reports and exits; others wait to be killed by exit(). */
     if (__atomic_exchange_n(&panicking, 1, __ATOMIC_ACQ_REL)) for (;;) {}
-    fflush(stdout);
-    fputs("panic: ", stderr);
-    if (len > 0) fwrite(msg, 1, (size_t)len, stderr);
-    fputc('\n', stderr);
-    if (L && *L) { fputs("  t\xE1\xBA\xA1i ", stderr); fputs(L, stderr); fputc('\n', stderr); }
-#ifdef DG_BT
-    {
-        char bt[4096];
-        if (dg_bt_reraise) fputs(dg_cb_bt, stderr);
-        else { dg_bt_fmt(bt, sizeof bt, L, "  trong "); fputs(bt, stderr); }
-    }
-#endif
-    fflush(stderr);
+    dg_panic_print(L, msg, len);
 #ifdef DG_THREADS
     dg_task_cancel_on_panic(); /* async: drop the frames of the group's other children before exiting */
 #endif
@@ -1561,6 +1568,7 @@ static void dg_fmt_jh(dg_sb* sb, dg_thread* const* v) { (void)v; dg_sb_lit(sb, "
 static void dg_task_wake(void* t);
 static void dg_wake(void* t);
 static void dg_group_done(void* g);
+static void dg_group_release(void* g);
 struct dg_inbox;
 static void dg_jobs_add(struct dg_inbox* in, int64_t jobs, int64_t threads);
 static _Thread_local bool dg_job_parks;
@@ -1594,8 +1602,14 @@ static dg_chan* dg_chan_new(size_t elsz, void (*drop)(void*)) {
     c->drop = drop;
     return c;
 }
+static bool dg_task_stopped(const void* t);
 static void dg_chan_send(dg_chan* c, const void* v) {
     dg_lock(&c->m);
+    if (c->task && dg_task_stopped(c->task)) {
+        c->task = NULL;
+        dg_unlock(&c->m);
+        return;
+    }
     if (c->len == c->cap) {
         int64_t nc = c->cap ? c->cap * 2 : 8;
         char* nb = (char*)dg_realloc_n(NULL, nc, c->elsz);
@@ -1655,6 +1669,7 @@ static bool dg_chan_try_recv(dg_chan* c, void* out) {
 }
 static void dg_chan_release(dg_chan* c) {
     if (DG_ATOMIC_ADD(&c->refs, -1) != 0) return;
+    if (c->group) dg_group_release(c->group);
     if (c->drop)
         for (int64_t i = 0; i < c->len; i++) c->drop(c->buf + (size_t)((c->head + i) % c->cap) * c->elsz);
     dg_free(c->buf);
@@ -1720,13 +1735,20 @@ typedef struct dg_task {
     struct dg_task *gprev, *gnext, *parent;
     struct dg_task *aprev, *anext;
     struct dg_group* groups;
+    struct dg_guard* guard;
     dg_chan* waiting;      /* future this task is suspended on */
 #ifdef DG_BT
     const char* bt_fn;
 #endif
     const char* at;
 } dg_task;
+typedef struct dg_guard {
+    int64_t refs;
+    struct dg_guard* outer;
+    dg_task* root;
+} dg_guard;
 typedef struct dg_group {
+    int64_t refs;
     int64_t pending;
     dg_task* waiter;
     dg_task* owner;
@@ -1739,7 +1761,7 @@ typedef struct dg_parked { int64_t key; dg_chan* c; struct dg_parked *prev, *nex
 typedef struct dg_exec {
     dg_task *cur, *suspended, *ready, *ready_last;
     dg_chan* main_rx;
-    bool on, main, closing;
+    bool on, main, closing, catch_next, apart_next;
     struct dg_inbox* in;
     int64_t id, end_key;
     uint32_t seat;
@@ -1778,6 +1800,7 @@ typedef struct dg_job {
     dg_chan* (*loop)(dg_clo*);
     struct dg_inbox* home;
     int64_t end_key;
+    bool caught;
     char* origin;
     struct dg_job* next;
 } dg_job;
@@ -1951,6 +1974,24 @@ static void dg_job_count(int64_t jobs, int64_t threads) {
     dg_jobs_add(in, jobs, threads);
 }
 static void dg_exec_serve(dg_job* j, uint32_t seat);
+#ifdef DG_NO_CB_CATCH
+static void dg_job_run(dg_job* j) { j->run(j->clo); }
+#else
+typedef struct dg_job_catch { jmp_buf back; dg_frame* frames; } dg_job_catch;
+static _Thread_local dg_job_catch* dg_job_catching;
+static void dg_job_run(dg_job* j) {
+    if (!j->caught) { j->run(j->clo); return; }
+    dg_job_catch here;
+    here.frames = dg_fr_top;
+    dg_job_catching = &here;
+    if (setjmp(here.back) == 0) j->run(j->clo);
+    dg_job_catching = NULL;
+#ifdef DG_BT
+    dg_bt_n = dg_bt_base = 0;
+#endif
+}
+#endif
+static dg_guard* dg_guard_live(dg_task* t);
 static void dg_job_loop(void) {
     dg_lock(&dg_rmx);
     uint32_t seat = ++dg_seat_last;
@@ -1970,7 +2011,7 @@ static void dg_job_loop(void) {
         dg_job_in = home;
         dg_thread_origin(j->origin);
         if (loop) dg_exec_serve(j, seat);
-        else j->run(j->clo);
+        else dg_job_run(j);
         dg_thread_origin(NULL);
         dg_job_in = NULL;
         dg_free(j->origin);
@@ -2012,7 +2053,7 @@ static bool dg_job_thread(void) {
 static void dg_job_put(dg_clo* c, void (*run)(dg_clo*), dg_chan* (*loop)(dg_clo*)) {
     dg_wk_init(dg_x.in);
     dg_job* j = (dg_job*)dg_alloc(sizeof *j);
-    *j = (dg_job){ c, run, loop, dg_x.in, loop ? dg_x.end_key : 0, NULL, NULL };
+    *j = (dg_job){ c, run, loop, dg_x.in, loop ? dg_x.end_key : 0, !loop && dg_guard_live(dg_x.cur), NULL, NULL };
 #ifdef DG_BT
     j->origin = dg_bt_snapshot(dg_bt_site_v);
 #endif
@@ -2213,6 +2254,11 @@ static void dg_remote_drain(void) {
 static void dg_group_done(void* p) {
     dg_group* g = (dg_group*)p;
     if (--g->pending == 0 && g->waiter) { dg_task_wake(g->waiter); g->waiter = NULL; }
+    dg_group_release(g);
+}
+static void dg_group_release(void* p) {
+    dg_group* g = (dg_group*)p;
+    if (--g->refs == 0) dg_free(g);
 }
 static bool dg_poll_c(dg_clo* c) { return ((bool (*)(void**))c->code)(c->env); }
 static void dg_group_unlink(dg_task* t) {
@@ -2222,7 +2268,114 @@ static void dg_group_unlink(dg_task* t) {
     t->grp = NULL;
 }
 static bool dg_task_cancelled(void) { dg_task* t = dg_x.cur; return t && t->cancelled; }
+static bool dg_task_stopped(const void* p) {
+    const dg_task* t = (const dg_task*)p;
+    return t->cancelled && !t->home->closing;
+}
+static bool dg_guard_covers(dg_guard* g, dg_task* t) {
+    for (dg_guard* at = t->guard; at; at = at->outer) if (at == g) return true;
+    return false;
+}
+static dg_guard* dg_guard_live(dg_task* t) {
+    dg_guard* g = t ? t->guard : NULL;
+    while (g && !g->root) g = g->outer;
+    return g;
+}
+static void dg_guard_release(dg_guard* g) {
+    while (g && --g->refs == 0) {
+        dg_guard* outer = g->outer;
+        dg_free(g);
+        g = outer;
+    }
+}
+static void dg_task_catch_next(void) {
+    dg_exec_only();
+    dg_x.catch_next = true;
+}
+static void dg_task_apart_next(void) { dg_x.apart_next = true; }
+static void dg_task_guard(dg_task* t, dg_task* parent) {
+    dg_guard* around = parent && !dg_x.apart_next ? parent->guard : NULL;
+    dg_x.apart_next = false;
+    if (around) around->refs++;
+    t->guard = around;
+    if (!dg_x.catch_next) return;
+    dg_x.catch_next = false;
+    dg_guard* g = (dg_guard*)dg_alloc(sizeof *g);
+    *g = (dg_guard){ 1, around, t };
+    t->guard = g;
+}
+static void dg_ready_remove(dg_exec* x, dg_task* t) {
+    dg_task* before = NULL;
+    for (dg_task* r = x->ready; r; before = r, r = r->next) {
+        if (r != t) continue;
+        if (before) before->next = t->next; else x->ready = t->next;
+        if (x->ready_last == t) x->ready_last = before;
+        return;
+    }
+}
+static void dg_remote_drain(void);
+static void dg_task_free(dg_task* t) {
+    dg_exec* x = t->home;
+    if (t->anext) t->anext->aprev = t->aprev;
+    if (t->aprev) t->aprev->anext = t->anext; else if (x->suspended == t) x->suspended = t->anext;
+    dg_group_unlink(t);
+    dg_drop_clo(&t->clo);
+    if (t->mark && !x->closing) {
+        dg_remote_drain();
+        if (t->queued) dg_ready_remove(x, t);
+    }
+    if (t->guard && t->guard->root == t) t->guard->root = NULL;
+    dg_guard_release(t->guard);
+    dg_free(t);
+}
+static bool dg_task_poll(dg_task* t);
+#ifdef DG_NO_CB_CATCH
+static bool dg_task_run(dg_task* t) { return dg_task_poll(t); }
+#else
+typedef struct dg_catch {
+    jmp_buf back;
+    struct dg_catch* outer;
+    dg_frame* frames;
+    dg_task *task, *before;
+#ifdef DG_BT
+    int64_t bt_n, bt_base;
+    void* bt_task;
+#endif
+} dg_catch;
+static _Thread_local dg_catch* dg_catch_top;
+static _Thread_local bool dg_catch_busy;
+static void dg_catch_clean(dg_task* last, dg_task* first);
 static bool dg_task_run(dg_task* t) { /* true: finished (t is freed) */
+    if (!t->guard || t->cancelled || (t->eager && t->guard->root != t)) return dg_task_poll(t);
+    dg_catch here;
+    here.outer = dg_catch_top;
+    here.frames = dg_fr_top;
+    here.task = t;
+    here.before = dg_x.cur;
+#ifdef DG_BT
+    here.bt_n = dg_bt_n;
+    here.bt_base = dg_bt_base;
+    here.bt_task = dg_bt_task;
+#endif
+    dg_catch_top = &here;
+    if (setjmp(here.back) == 0) {
+        bool finished = dg_task_poll(t);
+        dg_catch_top = here.outer;
+        return finished;
+    }
+    dg_catch_top = here.outer;
+#ifdef DG_BT
+    dg_bt_n = here.bt_n;
+    dg_bt_base = here.bt_base;
+    dg_bt_task = here.bt_task;
+#endif
+    dg_catch_clean(dg_x.cur, here.task);
+    dg_x.cur = here.before;
+    dg_catch_busy = false;
+    return true;
+}
+#endif
+static bool dg_task_poll(dg_task* t) {
     dg_exec* x = t->home;
     dg_task* prev = x->cur;
     x->cur = t;
@@ -2239,11 +2392,7 @@ static bool dg_task_run(dg_task* t) { /* true: finished (t is freed) */
 #endif
     x->cur = prev;
     if (!fin) { t->eager = false; return false; }
-    if (t->anext) t->anext->aprev = t->aprev;
-    if (t->aprev) t->aprev->anext = t->anext; else if (x->suspended == t) x->suspended = t->anext;
-    dg_group_unlink(t);
-    dg_drop_clo(&t->clo);
-    dg_free(t);
+    dg_task_free(t);
     return true;
 }
 /* Takes ownership of the poll closure and polls it once, right now (an async call runs eagerly
@@ -2257,6 +2406,7 @@ static void dg_task_spawn(dg_clo* c, bool (*poll)(dg_clo*)) {
     t->home = x;
     t->poll = poll;
     t->parent = x->cur;
+    dg_task_guard(t, x->cur);
     if (c->envn > 0) { /* `asynclower` puts the result Sender first: the future knows its task */
         dg_chan* tx = *(dg_chan**)c->env[0];
         if (tx) { tx->task = t; tx->exec = x->id; }
@@ -2338,6 +2488,7 @@ static void dg_task_wait(dg_chan* c, const char* at) {
 static dg_group* dg_group_new(void) {
     dg_group* g = (dg_group*)dg_alloc(sizeof *g);
     memset(g, 0, sizeof *g);
+    g->refs = 1;
     g->owner = dg_x.cur;
     if (g->owner) { g->up = g->owner->groups; g->owner->groups = g; }
     return g;
@@ -2347,6 +2498,7 @@ static dg_chan* dg_group_add(dg_group* g, dg_chan* c) {
     dg_lock(&c->m);
     if (c->len == 0) {
         c->group = g;
+        g->refs++;
         g->pending++;
         dg_task* t = (dg_task*)c->task;
         if (t && !t->grp) { /* join the group's children list */
@@ -2372,7 +2524,8 @@ static void dg_group_end(dg_group* g) {
         while (*pp && *pp != g) pp = &(*pp)->up;
         if (*pp) *pp = g->up;
     }
-    dg_free(g);
+    g->owner = g->waiter = NULL;
+    dg_group_release(g);
 }
 static bool dg_timer_less(const dg_timer* a, const dg_timer* b) { return a->at < b->at || (a->at == b->at && a->seq < b->seq); }
 static inline void dg_timer_put(dg_timer* ts, int64_t i, dg_timer t) {
@@ -2512,7 +2665,8 @@ static void dg_task_cancel(dg_task* c) {
         if (w->waiter == c) w->waiter = NULL;
         dg_task* sender = (dg_task*)w->task;
         dg_unlock(&w->m);
-        if (sender && !sender->mark) dg_task_cancel(sender);
+        bool ours = c->home->closing || !c->guard || (sender && dg_guard_covers(c->guard, sender));
+        if (sender && !sender->mark && ours) dg_task_cancel(sender);
     }
     c->cancelled = true;
     if (!dg_task_run(c)) dg_group_unlink(c); /* did not finish: stays allocated */
@@ -2525,6 +2679,79 @@ static void dg_tasks_cancel(void) {
         dg_task_cancel(t);
     }
 }
+#ifdef DG_NO_CB_CATCH
+static void dg_task_catch(const char* L, const char* msg, int64_t len) { (void)L; (void)msg; (void)len; }
+#else
+static void dg_children_cancel(dg_task* t) {
+    for (dg_group* g = t->groups; g; g = g->up)
+        for (;;) {
+            dg_task* d = g->children;
+            while (d && d->mark) d = d->gnext;
+            if (!d) break;
+            dg_task_cancel(d);
+        }
+}
+static void dg_task_abandon(dg_task* t) {
+    dg_children_cancel(t);
+    while (t->groups) dg_group_end(t->groups);
+    dg_chan* result = *(dg_chan**)t->clo->env[0];
+    if (result) {
+        dg_lock(&result->m);
+        if (result->task == t) result->task = NULL;
+        dg_unlock(&result->m);
+    }
+    dg_task_free(t);
+}
+static void dg_catch_clean(dg_task* last, dg_task* first) {
+    dg_guard* g = dg_guard_live(last);
+    g->refs++;
+    for (dg_task* t = last; ; t = t->parent) { t->mark = 1; if (t == first) break; }
+    for (dg_task *t = last, *up; ; t = up) {
+        bool done = t == first;
+        up = t->parent;
+        dg_task_abandon(t);
+        if (done) break;
+    }
+    if (g->root) dg_task_cancel(g->root);
+    for (;;) {
+        dg_task* t = dg_x.suspended;
+        while (t && (t->mark || !dg_guard_covers(g, t))) t = t->anext;
+        if (!t) break;
+        dg_task_cancel(t);
+    }
+    dg_guard_release(g);
+}
+static void dg_task_catch(const char* L, const char* msg, int64_t len) {
+    if (dg_job_catching) {
+        dg_job_catch* job = dg_job_catching;
+        dg_job_catching = NULL;
+        dg_panic_print(L, msg, len);
+#ifdef DG_BT
+        dg_bt_reraise = 0;
+#endif
+        dg_fr_unwind(job->frames);
+        longjmp(job->back, 1);
+    }
+    dg_guard* g = dg_catch_top && !dg_catch_busy ? dg_guard_live(dg_x.cur) : NULL;
+    if (!g) return;
+    dg_catch_busy = true;
+    dg_panic_print(L, msg, len);
+#ifdef DG_BT
+    dg_bt_reraise = 0;
+#endif
+    dg_sb text = { NULL, 0, 0 };
+    if (len > 0) dg_sb_lit(&text, msg, len);
+    if (L && *L) {
+        dg_sb_lit(&text, " (t\xE1\xBA\xA1i ", 8);
+        dg_sb_lit(&text, L, (int64_t)strlen(L));
+        dg_sb_lit(&text, ")", 1);
+    }
+    dg_str why = dg_sb_finish(&text);
+    dg_chan_send(*(dg_chan**)g->root->clo->env[0], &why);
+    dg_fr_unwind(dg_catch_top->frames);
+    longjmp(dg_catch_top->back, 1);
+}
+#endif
 static void dg_task_cancel_on_panic(void) {
     if (!dg_x.on) return;
     dg_task* x = dg_x.cur;

@@ -1738,6 +1738,28 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 ### Giới hạn
 - `const` của std không có định nghĩa để nhảy tới.
 
+## Bắt panic theo từng phần việc: `task.catch_panic` (30/12/2026)
+
+- **API:** `await task.catch_panic(work) -> Result[T, str]`; `App.catch_panics()` của `std.http` bọc riêng handler, middleware, hàm stream và hàm WebSocket của người dùng, không bọc mã của server.
+  Phải gọi tường minh: chương trình không gọi thì panic vẫn kết thúc tiến trình như trước. Panic luôn được in ra stderr. Lỗi dự tính trước vẫn trả `Result`.
+- **Phạm vi:** task gốc của phần việc giữ một `dg_guard`; task con thừa kế nó. Khi panic, `dg_task_catch` gửi thông điệp cho bên chờ, `dg_fr_unwind` dọn các khung hàm, `longjmp` về `dg_task_run`,
+  rồi `dg_catch_clean` hủy mọi task đang treo thuộc guard đó. Guard lồng nhau: guard trong cùng còn sống nhận panic.
+- **Task dùng chung:** task nền của thư viện mà nhiều phần việc dựa vào (ghi HTTP/2, đọc ghi WebSocket, `fetch.Client`, WebRTC) gọi `apart_next_raw()` nên không thuộc guard nào; nếu không, một handler
+  panic sẽ để cờ "đang ghi" bật mãi và treo cả kết nối.
+- **Ngoài `unsafe:` có gây UB được không? Không.**
+  - *Giải phóng hai lần:* khung task trước đây giữ cả giá trị cũ lẫn mới sau một lần move, vì task luôn chạy tới cuối. `dg_ir::caught::one_owner_at_a_time` xóa ô nguồn ngay khi move, và hàm khởi tạo
+    task xóa tham số sau khi giao cho khung. Chỉ làm khi chương trình có `catch_panic`.
+  - *Con trỏ treo:* thread của `thread.scope` mượn biến trên stack; khung `dg_scope_abandon` chờ chúng xong trước khi nhảy. Task bị dừng được gỡ khỏi hàng đợi chạy và hộp thư trước khi giải phóng.
+  - *Giá trị rỗng:* task bị hủy không gửi kết quả; bên ngoài đang chờ nó thì panic `kênh đã đóng`.
+  - *Dữ liệu sửa dở:* `Rc`/`Arc` đang `update` lúc panic giữ trạng thái "đang cập nhật", dùng lại thì panic.
+  - *Hàm nội bộ* `catch_next_raw` không gọi được từ mã người dùng (`fail/c49_catch_next_is_internal`).
+- **Không bắt được:** tràn ngăn xếp, hết bộ nhớ của khung task khi đang dọn, panic trên thread của `thread.scope`, `Pool` và `task.on_threads`, mọi panic trên `wasm32` (không có `setjmp`). Socket và file mà
+  phần việc bị dừng đang mở không tự đóng.
+- **JavaScript:** guard gắn vào đối tượng task; task thuộc guard đã dừng ném `STOPPED` ở lần `await` kế tiếp.
+- **Đo** (release, windows-x64): gọi một `async fn` xong ngay 244 → 250 ns khi không dùng, 266 ns khi chương trình có dùng; mỗi lần bọc thêm khoảng 0,7 µs.
+- **Kiểm:** `run/c49`, `c50`, `c51` trên C, Cranelift, LLVM và JS; `crates/dg/tests/catch_panic.rs` đếm cấp phát qua 2000 lần panic. Khi phát triển, cả `tests/run_all.sh` đã chạy với phép biến đổi này bật cho
+  mọi chương trình (1268 ca đạt).
+
 ## Module Python: panic không rò (06/12/2026)
 
 - Trên Windows, `longjmp` của CRT tháo từng khung bằng bảng unwind, mà hàm sinh qua Cranelift và LLVM không có bảng đó. x64 dùng cặp
@@ -2045,8 +2067,8 @@ Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks
 | nhân | i8, u8 (64 bit: quá nặng cho bộ giải) |
 | nới list (phần tử 1, 8, 24 byte), nới chuỗi | mọi kích thước |
 | mã hoá, giải mã UTF-8 | mọi ký tự |
-| chuỗi: nối, cắt, `[i]`, trim, split, lines, chars | chuỗi tới 3–16 byte tuỳ hàm |
-| `list[str]`: push, insert, remove, clone, extend; đọc `list[int]` theo chỉ số | tới 3–5 phần tử |
+| chuỗi: nối, cắt, `[i]`, trim, split, lines, chars | chuỗi bất kỳ: cắt và trim tới 7 byte, `[i]` và chars tới 8, lines tới 5, split tới 4 (dấu tách tới 2); hàm khác 3–16 byte |
+| `list[str]`: push, insert, remove, clone, extend; đọc `list[int]` theo chỉ số | tới 3–5 phần tử; đọc theo chỉ số tới 16 phần tử, mọi chỉ số |
 | `dict[int, str]`: put, take, has, nới bảng | 3 thao tác trên 3 khoá; nới từ 4 lên 5 phần tử; hàm băm là hàm bất kỳ có 256 giá trị |
 | `Rc`/`Weak` | 2 chủ sở hữu, 1 weak, một thread |
 | `Rc`/`Arc`/`Weak`: clone, drop, downgrade, upgrade, giá trị lồng nhau | 4 thao tác bất kỳ trên 2 chủ và 2 weak; chuỗi 2 tầng |
@@ -2055,6 +2077,7 @@ Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks
 | heap hẹn giờ: thêm, lấy ở giữa, chỉ số ngược `timer` của channel | bất biến giữ qua **một** thao tác trên heap đúng bất kỳ: thêm vào 4 phần tử (có nới mảng), lấy đầu trong 5, lấy phần tử thứ tư trong 6 |
 | bảng đợi (`park`/`unpark`/hết hạn) | 3 task cùng ô băm, 2 khoá, mọi cách xếp khoá; 2 hạn giờ theo mọi thứ tự |
 | task: chạy hết nhóm, huỷ khi panic, huỷ khi `main` xong | 4 task; panic ở chủ nhóm, ở con (chủ đang treo), ở con khi chưa treo lần nào, ở nhóm con, ở task được đợi thẳng |
+| danh sách thu hồi chứng chỉ (`dg_crl.h`): đọc một mục, so khớp, phần mở rộng, tên phân phối | một mục cỡ bất kỳ tới 2^40 byte; phần mở rộng 18 byte; hai tên 6 byte |
 | mạng: tách địa chỉ, `Stream` handle cũ, danh sách đợi và hạn giờ, khoảng gửi, ký tự UTF-8 bị cắt | địa chỉ tới 5 byte; mọi giá trị handle; 2 người đợi; bộ đệm tới 3 MiB; 6 byte |
 
 **Không** được chứng minh: kích thước lớn hơn giới hạn trên; mọi cách xen kẽ thread (CBMC từ chối kiểm con trỏ khi có thread, nên ngoài

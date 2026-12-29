@@ -52,7 +52,8 @@ pub fn optimize(p: &mut Program) {
 
 pub fn optimize_stats(p: &mut Program) -> Stats {
     let never: Vec<bool> = p.funcs.iter().map(|f| f.ret == Ty::Never).collect();
-    let panics_can_be_caught = !p.exports.is_empty() || makes_c_callbacks(p);
+    let panics_can_be_caught =
+        !p.exports.is_empty() || dg_ir::caught::catches_panics(p) || makes_c_callbacks(p);
     let mut st = Stats::default();
     let types = &p.types;
     for f in p.funcs.iter_mut().filter(|f| f.extern_c.is_none()) {

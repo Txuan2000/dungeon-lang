@@ -1,0 +1,74 @@
+import std.fetch
+import std.http
+import std.task
+import std.ws
+
+fn pick(xs: list[int], i: int) -> int:
+    return xs[i]
+
+async fn slow(i: int) -> http.Response:
+    let text = f"xin {i} "
+    await task.sleep_ms(1)
+    return http.text(200, text + f"{pick([1, 2], i)}")
+
+async fn squares(s: ws.Socket):
+    while true:
+        match await s.recv():
+            Some(ws.Message.Text(t)) =>
+                let sent = s.send(ws.Message.Text(f"{pick([7, 8], t.len())}"))
+            _ => return
+
+fn build() -> http.App:
+    var app = http.app()
+    app.get("/now/:i", fn(r): http.text(200, f"{pick([10, 20], r.param("i").len())}"))
+    app.on_async("GET", "/slow/:i", async fn(r): await slow(r.param("i").len()))
+    app.get("/stream", fn(r): http.stream(200, "text/plain", async fn(w):
+        let sent = await w.write("đầu")
+        await task.sleep_ms(1)
+        let more = await w.write(f"{pick([], 3)}")
+    ))
+    app.before(fn(r) -> http.Step:
+        if r.path == "/before":
+            print(pick([], 1))
+        return http.Step.Next
+    )
+    app.after(fn(r, res) -> http.Response:
+        if r.path == "/after":
+            print(pick([], 2))
+        return res
+    )
+    app.ws("/ws", ws.options(), fn(s, r): squares(s))
+    app.catch_panics()
+    return app
+
+async fn chat(s: ws.Socket):
+    for t in ["", "a", "ab", "a"]:
+        let sent = s.send(ws.Message.Text(t))
+        match await s.recv():
+            Some(ws.Message.Text(x)) => print("ws", x)
+            _ =>
+                print("ws đóng", s.is_open())
+                return
+
+async fn drive(server: http.Server):
+    let app = build()
+    let addr = server.listener.local_addr()
+    let running = server.run(app)
+    let client = fetch.client()
+    for path in ["/now/a", "/now/ab", "/slow/a", "/slow/abc", "/before", "/after", "/now/a", "/stream", "/now/a"]:
+        match await client.get(f"http://{addr}{path}"):
+            Ok(r) => print(path, r.status, r.text())
+            Err(e) => print(path, "hỏng giữa chừng")
+    match await fetch.websocket(fetch.request("GET", f"ws://{addr}/ws"), ws.options(), fn(s): chat(s)):
+        Ok(_) => print("xong ws")
+        Err(e) => print(e.text())
+    match await client.get(f"http://{addr}/now/a"):
+        Ok(r) => print(r.status, r.text())
+        Err(e) => print(e.text())
+    server.close()
+    print((await running).text())
+
+async fn main():
+    match http.bind("127.0.0.1:0", http.options()):
+        Ok(server) => await drive(server)
+        Err(e) => print(e.text())

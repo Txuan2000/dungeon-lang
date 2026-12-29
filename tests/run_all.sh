@@ -431,7 +431,7 @@ else
     while IFS= read -r file; do
         matches_filter "$file" || continue
         spawn t_wasm "$file"
-    done < <(grep -LE '^import (c |std\.(thread|net|http|ws|process))' examples/02_fizzbuzz.dg tests/run/*.dg)
+    done < <(grep -LE '^import (c |std\.(thread|net|http|ws|process))|task\.catch_panic\(' examples/02_fizzbuzz.dg tests/run/*.dg)
 fi
 
 for file in tests/stdin/*.dg; do
