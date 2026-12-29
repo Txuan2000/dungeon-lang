@@ -638,6 +638,10 @@ fn every_dropped_name_says_what_to_do_instead() {
 pub extern fn f_ld(x: c_longdouble) c_longdouble;
 pub extern fn f_wide() i128;
 pub extern fn f_va(f: [*c]const u8, ap: va_list) void;
+pub const struct___va_list_tag_1 = extern struct {
+    gp_offset: c_uint = 0,
+};
+pub extern fn f_va_linux(f: [*c]const u8, ap: [*c]struct___va_list_tag_1) void;
 pub extern fn f_cb(cb: ?*const fn ([*c]const u8, ...) callconv(.c) void) void;
 pub const v4 = @Vector(4, f32);
 pub extern fn f_v4(a: v4) v4;
@@ -657,6 +661,7 @@ pub const Count = c_int;
         ("f_ld", "`long double`", "(double)f_ld(x)"),
         ("f_wide", "`i128`", "(uint64_t)f_wide()"),
         ("f_va", "`va_list`", "`va_list` trong C"),
+        ("f_va_linux", "`va_list`", "`va_list` trong C"),
         ("f_cb", "callback có `...`", "vsnprintf"),
         ("f_v4", "vector SIMD", "f_v4_ptr"),
         ("f_cx", "`_Complex`", "creal(z)"),

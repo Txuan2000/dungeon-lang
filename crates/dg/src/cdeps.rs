@@ -1345,9 +1345,13 @@ pub fn binding(
     };
     let mut first = dg_cbind::generate(&zig_src, &baseline, &opts);
     let lines = first.layouts.concat();
-    let layouts = (!lines.is_empty()).then(|| {
-        toolchain::record_layouts(&zig, target, env, header, &key, &lines).unwrap_or_default()
-    });
+    let layouts = match lines.is_empty() {
+        true => None,
+        false => match toolchain::record_layouts(&zig, target, env, header, &key, &lines) {
+            Err(why) if crate::cpp::errors_in_source(&why).is_none() => return Err(why),
+            read => Some(read.unwrap_or_default()),
+        },
+    };
     let opts = dg_cbind::Opts {
         layouts: layouts.as_deref(),
         ..opts

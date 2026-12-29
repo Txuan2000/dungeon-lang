@@ -185,7 +185,7 @@ fn opened(clang: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-fn errors_in_source(clang: &str) -> Option<String> {
+pub(crate) fn errors_in_source(clang: &str) -> Option<String> {
     let errors: Vec<&str> = clang
         .lines()
         .filter(|l| !l.contains("error: failed to rename"))

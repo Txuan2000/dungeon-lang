@@ -1121,7 +1121,9 @@ pub fn translate_c(
     content_key: &str,
     extra: &str,
 ) -> Result<String, String> {
-    read_header(zig, target, env, header, content_key, extra, "translate-c")
+    unless_the_tool_failed(|| {
+        read_header(zig, target, env, header, content_key, extra, "translate-c")
+    })
 }
 
 pub fn record_layouts(
@@ -1132,7 +1134,19 @@ pub fn record_layouts(
     content_key: &str,
     extra: &str,
 ) -> Result<String, String> {
-    read_header(zig, target, env, Some(header), content_key, extra, "cc")
+    unless_the_tool_failed(|| read_header(zig, target, env, Some(header), content_key, extra, "cc"))
+}
+
+fn unless_the_tool_failed(
+    mut read: impl FnMut() -> Result<String, String>,
+) -> Result<String, String> {
+    for _ in 0..2 {
+        match read() {
+            Err(why) if crate::cpp::errors_in_source(&why).is_none() => {}
+            answer => return answer,
+        }
+    }
+    read()
 }
 
 fn read_header(
@@ -1174,17 +1188,18 @@ fn read_header(
     if let Ok(why) = fs::read_to_string(&rejected) {
         return Err(why);
     }
-    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    let own = dir.join(uniq());
+    fs::create_dir_all(&own).map_err(|e| format!("không tạo được {}: {e}", own.display()))?;
     let include = header.map_or(String::new(), |hd| format!("#include \"{hd}\"\n"));
     let wrapper = include + extra;
-    fs::write(dir.join("wrapper.h"), wrapper)
+    fs::write(own.join("wrapper.h"), wrapper)
         .map_err(|e| format!("không ghi được wrapper.h: {e}"))?;
     let marker = cache.join(format!("translate-c-{ZIG_VERSION}.ok"));
     if !marker.is_file() {
         eprintln!("đang chuẩn bị translate-c lần đầu (khoảng 1 phút)...");
     }
     let mut cmd = zig_command(zig)?;
-    cmd.current_dir(&dir)
+    cmd.current_dir(&own)
         .args([tool, "-lc", "-target", target.triple]);
     if tool == "cc" {
         let now = std::time::UNIX_EPOCH
@@ -1201,7 +1216,7 @@ fn read_header(
     }
     cmd.args(env.include_args());
     cmd.args(env.defines.iter().map(|d| format!("-D{d}")));
-    let raw = dir.join(format!("out.{}.tmp", uniq()));
+    let raw = own.join("out.tmp");
     let raw_file =
         fs::File::create(&raw).map_err(|e| format!("không ghi được {}: {e}", raw.display()))?;
     let run = cmd
@@ -1210,16 +1225,12 @@ fn read_header(
         .stdout(raw_file)
         .output();
     let text = fs::read_to_string(&raw);
-    let kept = tool == "translate-c"
-        && matches!(&run, Ok(o) if o.status.success())
-        && text.is_ok()
-        && fs::rename(&raw, &out_file).is_ok();
-    if !kept {
-        let _ = fs::remove_file(&raw);
+    if tool == "translate-c" && matches!(&run, Ok(o) if o.status.success()) && text.is_ok() {
+        let _ = fs::rename(&raw, &out_file);
     }
+    let _ = fs::remove_dir_all(&own);
     let out = run.map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
     if tool == "cc" {
-        let _ = fs::remove_file(dir.join("layouts.o"));
         let refused = String::from_utf8_lossy(&out.stderr);
         if out.status.success() || only_const_members_refused(&refused) {
             let layouts = text.map_err(|e| format!("không đọc được kết quả của clang: {e}"))?;
@@ -3152,6 +3163,58 @@ fn replace_exe(exe: &Path, bin: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_failure_is_tried_again_and_a_source_error_is_not() {
+        let answers = |all: &[Result<&str, &str>]| {
+            let mut left = all.to_vec();
+            let answer =
+                unless_the_tool_failed(|| left.remove(0).map(String::from).map_err(String::from));
+            (answer, left.len())
+        };
+        let tool = Err("error: failed to rename x: FileNotFound");
+        let source = Err("wrapper.h:2:1: error: unknown type name 'x'");
+        assert_eq!(answers(&[tool, Ok("a"), tool]), (Ok("a".into()), 1));
+        assert_eq!(answers(&[source, Ok("a")]).1, 1);
+        assert!(answers(&[tool, tool, tool]).0.is_err());
+    }
+
+    #[test]
+    fn another_process_reading_the_same_header_does_not_change_the_result() {
+        let zig = find_zig(true).unwrap();
+        let target = crate::host_target().unwrap();
+        let env = CEnv::new(Path::new("."), &[]);
+        let name = format!("dg_shared_{}", std::process::id());
+        let extra = format!("int {name}(void);\n");
+        let read = || translate_c(&zig, target, &env, None, &name, &extra).unwrap();
+        let alone = read();
+        assert!(alone.contains(&name), "{alone}");
+        let recent = |d: &Path| {
+            let age = d.metadata().and_then(|m| m.modified()).ok()?.elapsed();
+            Some(age.is_ok_and(|a| a.as_secs() < 120))
+        };
+        let dir = fs::read_dir(cache_root().unwrap().join("cbind"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|d| recent(d).unwrap_or(false))
+            .find(|d| fs::read_to_string(d.join("out.zig")).is_ok_and(|t| t.contains(&name)))
+            .unwrap();
+        fs::remove_file(dir.join("out.zig")).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let beside_another = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let _ = fs::write(dir.join("wrapper.h"), "");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+            done.store(true, Ordering::Relaxed);
+            text
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(beside_another.unwrap(), alone);
+    }
 
     #[test]
     fn a_missing_c_definition_is_explained() {

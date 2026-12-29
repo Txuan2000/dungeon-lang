@@ -883,7 +883,7 @@ impl Gen<'_> {
             return Cause::Vector;
         }
         let id = unq(t);
-        if id.ends_with("va_list") {
+        if is_va_list(id) {
             return Cause::VaList;
         }
         match id {
@@ -1082,7 +1082,7 @@ impl Gen<'_> {
             return Some(format!("array[{elem}, {n}]"));
         }
         let id = unq(t);
-        if !is_ident(id) || id.ends_with("va_list") {
+        if !is_ident(id) || is_va_list(id) {
             return None; // `volatile`, anything else; va_list is a pointer in disguise
         }
         if ZIG_PRIMS.contains(&id) {
@@ -1499,6 +1499,10 @@ fn body_fn_signature(rest: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join(", ");
     Some(format!("({params}) {head};"))
+}
+
+fn is_va_list(id: &str) -> bool {
+    id.ends_with("va_list") || id.starts_with("struct___va_list")
 }
 
 fn is_ident(s: &str) -> bool {
