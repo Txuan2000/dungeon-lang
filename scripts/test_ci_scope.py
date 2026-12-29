@@ -139,7 +139,7 @@ class Jobs(unittest.TestCase):
         out = ci_scope.outputs({"test-linux (dg)", "browsers (Safari)", "macos-x64 (run-all)"})
         self.assertEqual(out["linux"], ["dg"])
         self.assertEqual(out["windows"], [])
-        self.assertEqual(out["browsers"], [{"name": "Safari", "runner": "macos-latest"}])
+        self.assertEqual(out["browsers"], [{"name": "Safari", "runner": "macos-15-intel"}])
         self.assertEqual(out["native"], [{"name": "macos-x64", "runner": "macos-15-intel", "part": "run-all"}])
         self.assertNotIn("\n", json.dumps(out))
 
