@@ -91,7 +91,7 @@ const watch = async (pc, incoming, loud) => {
     probe.width = probe.height = 1
     const pen = probe.getContext("2d", { willReadFrequently: true })
     const seen = new Set()
-    let decoded = 0, energy = 0, heard = 0
+    let decoded = 0, energy = 0, heard = 0, arrived = "", made = ""
     while (seen.size < 3 || decoded < 40 || (loud && (energy <= 0 || heard < 50))) {
         await new Promise(done => setTimeout(done, 50))
         if (video.videoWidth === 320) {
@@ -102,11 +102,16 @@ const watch = async (pc, incoming, loud) => {
             })
         }
         for (const s of (await pc.getStats()).values()) {
+            if (s.type === "outbound-rtp" && s.kind === "video")
+                made = `đã nén ${s.framesEncoded} khung, ${s.keyFramesEncoded} khung khóa, gửi ${s.packetsSent} gói, bị xin khung khóa ${s.pliCount} lần`
             if (s.type !== "inbound-rtp") continue
-            if (s.kind === "video") decoded = s.framesDecoded
-            else { energy = s.totalAudioEnergy ?? 1; heard = s.packetsReceived }
+            if (s.kind === "video") {
+                decoded = s.framesDecoded
+                arrived = `nhận ${s.packetsReceived} gói, mất ${s.packetsLost}, đủ ${s.framesReceived} khung, bỏ ${s.framesDropped}, xin khung khóa ${s.pliCount} lần`
+            } else { energy = s.totalAudioEnergy ?? 1; heard = s.packetsReceived }
         }
         watch.last = `${seen.size} màu, ${decoded} khung hình, ${heard} gói tiếng, năng lượng ${energy.toFixed(3)}`
+        watch.more = `trình duyệt ${made}; ${arrived}`
     }
     video.remove()
     sound.pause()
@@ -122,7 +127,7 @@ const media = async (name, pc, connect) => {
     try {
         await connect(source.tracks)
         await within(arrived, "track")
-        return await within(watch(pc, incoming, source.loud), "xem hình").catch(error => { throw new Error(`${error.message}: ${watch.last}`) })
+        return await within(watch(pc, incoming, source.loud), "xem hình").catch(error => { throw new Error(`${error.message}: ${watch.last}; ${watch.more}`) })
     } finally {
         source.stop()
     }
