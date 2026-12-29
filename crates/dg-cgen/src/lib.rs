@@ -28,6 +28,7 @@ const RUNTIME: &str = include_str!("../runtime/dg_rt.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
 pub const SQLITE_GLUE: &str = include_str!("../runtime/dg_sqlite.c");
 pub const DTLS_GLUE: &str = include_str!("../runtime/dg_mbedtls_dtls.c");
+pub const TLS_READY: &str = include_str!("../runtime/dg_mbedtls_ready.c");
 pub const TLS_CONFIG: &str = include_str!("../runtime/dg_mbedtls_config.h");
 
 /// Returns one self-contained C translation unit (runtime included, `int main` included)

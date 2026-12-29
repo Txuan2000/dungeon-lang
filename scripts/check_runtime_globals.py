@@ -60,8 +60,14 @@ def self_test():
     return [line for line, names in cases.items() if declared(line) != names]
 
 
+def unready_glue(folder):
+    return [f.name for f in sorted(folder.glob("dg_mbedtls*.c"))
+            if f.name != "dg_mbedtls_ready.c" and "psa_crypto_init" in f.read_text(encoding="utf-8")]
+
+
 def main():
     wrong = self_test()
+    unready = unready_glue(RUNTIME.parent)
     new, gone = unexplained(RUNTIME.read_text(encoding="utf-8"))
     for line in wrong:
         print(f"FAIL self test: {line}")
@@ -70,7 +76,9 @@ def main():
               f"DG_EXEC_OWN hoặc _Thread_local, hoặc thêm vào SHARED kèm khóa bảo vệ nó")
     for name in sorted(gone):
         print(f"SHARED còn khai `{name}` nhưng runtime không còn biến này")
-    return 1 if wrong or new or gone else 0
+    for name in unready:
+        print(f"{name}: gọi `dgm_ready` thay cho `psa_crypto_init`, vì các bảng dùng chung của mbedTLS phải được lập đúng một lần trước")
+    return 1 if wrong or new or gone or unready else 0
 
 
 if __name__ == "__main__":

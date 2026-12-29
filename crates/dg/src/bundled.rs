@@ -14,6 +14,7 @@ const SQLITE_DEFINES: &[&str] = &[
 ];
 const GLUE: &str = "dg_mbedtls.c";
 const DTLS_GLUE: &str = "dg_mbedtls_dtls.c";
+const READY: &str = "dg_mbedtls_ready.c";
 const CONFIG: &str = "dg_mbedtls_config.h";
 
 fn calls(program: &dg_ir::Program, prefix: &str) -> bool {
@@ -115,13 +116,14 @@ fn mbedtls(program: &dg_ir::Program, target: &Target) -> Result<Vec<PathBuf>, St
         &[
             (GLUE, dg_cgen::TLS_GLUE),
             (DTLS_GLUE, dg_cgen::DTLS_GLUE),
+            (READY, dg_cgen::TLS_READY),
             (CONFIG, dg_cgen::TLS_CONFIG),
         ],
     )?;
     let glue_dir = glue.to_string_lossy().into_owned();
     let headers = library.join("include").to_string_lossy().into_owned();
     let id = format!("{id} {glue_id}");
-    let glue_sources = [(tls, GLUE), (dtls, DTLS_GLUE)]
+    let glue_sources = [(true, READY), (tls, GLUE), (dtls, DTLS_GLUE)]
         .into_iter()
         .filter(|(used, _)| *used)
         .map(|(_, name)| name.to_string())

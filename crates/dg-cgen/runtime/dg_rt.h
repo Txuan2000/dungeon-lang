@@ -2576,6 +2576,8 @@ static void dg_net_poll(int64_t wait_ms);
 static void dg_net_expire(dg_timer* t);
 #ifndef __wasm__
 static void dg_net_end(void);
+static void dg_tls_end(void);
+static DG_EXEC_OWN void (*dg_tls_leave)(void);
 #endif
 static void dg_net_ready(dg_chan** c) {
     if (!*c) return;
@@ -7074,7 +7076,7 @@ static int64_t dg_tls_cfg(int64_t id) {
     if (home != (dg_x.id & 0x7fffffff)) dg_panic_cstr("cấu hình TLS này thuộc một thread khác: gọi `net.tls_config` trên thread dùng nó");
     return at < dg_tls_ncfg ? at : -1;
 }
-static int64_t dg_tls_cfg_id(int64_t at) { return (dg_x.id & 0x7fffffff) << 32 | at; }
+static int64_t dg_tls_cfg_id(int64_t at) { dg_tls_leave = dg_tls_end; return (dg_x.id & 0x7fffffff) << 32 | at; }
 static dg_tls* dg_tls_find(int64_t handle) { return dg_net_os(handle) < 0 ? NULL : dg_tls_entry(handle); }
 static void dg_tls_add(dg_tls* t) {
     int64_t at = DG_SLOT(t->fd);
@@ -7088,6 +7090,7 @@ static void dg_tls_add(dg_tls* t) {
     }
     if (dg_tls_tab[at]) dg_tls_free(dg_tls_tab[at]);
     dg_tls_tab[at] = t;
+    dg_tls_leave = dg_tls_end;
 }
 static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, int64_t own, int64_t web, dg_str* msg) {
     if (own != -1 && (own = dg_tls_cfg(own)) < 0) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
@@ -7554,7 +7557,7 @@ static int64_t dg_tls_cfg(int64_t id) {
     if (home != (dg_x.id & 0x7fffffff)) dg_panic_cstr("cấu hình TLS này thuộc một thread khác: gọi `net.tls_config` trên thread dùng nó");
     return at < dg_tls_ncfg ? at : -1;
 }
-static int64_t dg_tls_cfg_id(int64_t at) { return (dg_x.id & 0x7fffffff) << 32 | at; }
+static int64_t dg_tls_cfg_id(int64_t at) { dg_tls_leave = dg_tls_end; return (dg_x.id & 0x7fffffff) << 32 | at; }
 static dg_tls* dg_tls_find(int64_t handle) { return dg_net_os(handle) < 0 ? NULL : dg_tls_entry(handle); }
 static void dg_tls_add(dg_tls* t) {
     int64_t at = DG_SLOT(t->fd);
@@ -7568,6 +7571,7 @@ static void dg_tls_add(dg_tls* t) {
     }
     if (dg_tls_tab[at]) dg_tls_free(dg_tls_tab[at]);
     dg_tls_tab[at] = t;
+    dg_tls_leave = dg_tls_end;
 }
 static const char* dg_tls_find_text(const char* p, const char* end, const char* what) {
     size_t n = strlen(what);
@@ -8021,14 +8025,25 @@ static int64_t dg_net_attach(int64_t handle, void* held, int64_t* out, dg_str* m
     *out = handle;
     return 0;
 }
+static void dg_tls_end(void) {
+    for (int64_t i = 0; i < dg_tls_captab; i++)
+        if (dg_tls_tab[i]) dg_tls_close(dg_tls_tab[i]->handle);
+    for (int64_t i = 0; i < dg_tls_ncfg; i++) dg_tls_cfg_drop(&dg_tls_cfgs[i]);
+    free(dg_tls_cfgs);
+    free(dg_tls_tab);
+    dg_tls_cfgs = NULL;
+    dg_tls_tab = NULL;
+    dg_tls_ncfg = dg_tls_captab = 0;
+    dg_tls_leave = NULL;
+}
 static void dg_net_end(void) {
+    if (dg_tls_leave) dg_tls_leave();
     for (int64_t i = 0; i < dg_capslots; i++) {
         uint64_t* own = dg_net_owner(DG_SLOT_FD(i), false);
         uint32_t gen = own ? (uint32_t)__atomic_load_n(own, __ATOMIC_ACQUIRE) : 0;
-        if ((gen & 1) && __atomic_load_n(own, __ATOMIC_ACQUIRE) == dg_net_mine(gen)) dg_tls_close((int64_t)gen << 32 | DG_SLOT_FD(i));
+        if ((gen & 1) && __atomic_load_n(own, __ATOMIC_ACQUIRE) == dg_net_mine(gen)) dg_net_close((int64_t)gen << 32 | DG_SLOT_FD(i));
     }
     for (int64_t i = 0; i < dg_dns_cap; i++) dg_net_resolve_free(i);
-    for (int64_t i = 0; i < dg_tls_ncfg; i++) dg_tls_cfg_drop(&dg_tls_cfgs[i]);
 #ifdef _WIN32
     for (int i = 0; i < 100 && dg_npolls > 0; i++) dg_net_poll(100);
     dg_npolls = 0;
@@ -8038,15 +8053,11 @@ static void dg_net_end(void) {
 #endif
     free(dg_slots);
     free(dg_dns_tab);
-    free(dg_tls_cfgs);
-    free(dg_tls_tab);
     free(dg_parts);
     dg_slots = NULL;
     dg_dns_tab = NULL;
-    dg_tls_cfgs = NULL;
-    dg_tls_tab = NULL;
     dg_parts = NULL;
-    dg_capslots = dg_dns_cap = dg_tls_ncfg = dg_tls_captab = dg_nparts = dg_capparts = dg_nwaiters = 0;
+    dg_capslots = dg_dns_cap = dg_nparts = dg_capparts = dg_nwaiters = 0;
 }
 static void dg_tls_peer(int64_t fd, void* out) {
     dg_tls* t = dg_tls_find(fd);

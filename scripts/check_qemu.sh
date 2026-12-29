@@ -31,11 +31,11 @@ for f in tests/run/*.dg; do
         echo "SKIPPED: $f (does not build for $target: $(head -c 120 "$work/build.log" | tr '\n' ' '))"
         skip=$((skip + 1)); continue
     fi
-    timeout 240 "$q" "$work/p" </dev/null 2>/dev/null | tr -d '\r' >"$work/out"
+    timeout 240 "$q" "$work/p" </dev/null 2>"$work/err" | tr -d '\r' >"$work/out"
     status=${PIPESTATUS[0]}
     if [ "$status" = 124 ]; then echo "FAIL $target $mode $f: still running after 240 s"; fail=$((fail + 1))
     elif cmp -s "$work/out" <(tr -d '\r' <"$exp"); then pass=$((pass + 1))
-    else echo "FAIL $target $mode $f: exit $status, first difference:"; diff "$work/out" <(tr -d '\r' <"$exp") | head -4 | cut -c1-200; fail=$((fail + 1)); fi
+    else echo "FAIL $target $mode $f: exit $status, first difference:"; diff "$work/out" <(tr -d '\r' <"$exp") | head -4 | cut -c1-200; tail -8 "$work/err"; fail=$((fail + 1)); fi
 done
 if ! (cd tests/ffi/04_cases && "$dg" build "${flags[@]}" --target "$target" -o "$work/ffi") >"$work/build.log" 2>&1; then
     echo "FAIL $target $mode tests/ffi/04_cases does not build: $(head -c 300 "$work/build.log")"; fail=$((fail + 1))

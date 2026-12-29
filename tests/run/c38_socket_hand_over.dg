@@ -65,10 +65,9 @@ async fn on_its_own(i: int) -> str:
     let (a, b) = await pair()
     let text = f"thread {i} đọc và ghi"
     let copy = text
-    let sent = a.write(copy)
+    ok(await a.write(copy))
     a.finish()
     let got = await read_to_end(b)
-    ok(await sent)
     let u = ok(net.udp_bind("127.0.0.1:0"))
     let v = ok(net.udp_bind("127.0.0.1:0"))
     ok(await u.send_to(v.local_addr(), [1, 2, i.to_u8()]))

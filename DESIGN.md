@@ -1478,7 +1478,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   - Thân kết thúc: `dg_net_end` đóng socket còn mở, bỏ cấu hình TLS, đợi kernel trả hết bộ nhớ của các lần đợi (Windows) rồi mới giải phóng bảng.
     `on_threads` chỉ trả kết quả sau khi mọi thread dọn xong (`dg_loop_end_key`), nên socket và cổng của chúng lúc đó chắc chắn đã đóng.
   - `TlsConfig` mang số của executor; dùng ở thread khác là panic, nên khóa riêng và danh sách thu hồi không bao giờ được hai thread cùng đọc ghi. mbedTLS có trạng thái chung (bộ sinh số ngẫu nhiên, kho khóa
-    PSA), nên bản kèm theo dịch với `MBEDTLS_THREADING_PTHREAD` trên Linux và macOS. Trên Windows chỉ DTLS dùng mbedTLS, và DTLS chỉ chạy ở `main`.
+    PSA), nên bản kèm theo dịch với `MBEDTLS_THREADING_PTHREAD` trên Linux và macOS;
+    các bảng nó lập ở lần gọi đầu mà không khóa (TSan bắt được ngày 29/12/2026) được lập đúng một lần trong `dgm_ready`, còn bảng AES là hằng. Trên Windows chỉ DTLS dùng mbedTLS, và DTLS chỉ chạy ở `main`.
   Không thêm `unsafe:`. Test: `tests/run/c37_*`, `c38_*`, `tests/panic/on_threads_{socket,child}`, `net_tls` (`threads`, `foreign`); TSan chạy cả TLS trong job `sanitize-tls`.
 
 ### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)

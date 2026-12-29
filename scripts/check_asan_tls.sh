@@ -15,7 +15,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 flags=(-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all)
 config=("-I$library/include" "-I$library/library" "-I$runtime" '-DMBEDTLS_USER_CONFIG_FILE="dg_mbedtls_config.h"' -DDGM_DTLS=1)
-sources=("$library"/library/*.c "$runtime/dg_mbedtls.c" "$runtime/dg_mbedtls_dtls.c")
+sources=("$library"/library/*.c "$runtime/dg_mbedtls.c" "$runtime/dg_mbedtls_dtls.c" "$runtime/dg_mbedtls_ready.c")
 compile_library() {
     local into="$1" source
     shift

@@ -20,7 +20,7 @@ static mbedtls_x509_crt dgm_roots;
 static int dgm_has_roots;
 static pthread_mutex_t dgm_roots_mx = PTHREAD_MUTEX_INITIALIZER;
 
-static int dgm_ready(void) { return psa_crypto_init() == PSA_SUCCESS; }
+int dgm_ready(void);
 
 static char* dgm_text(const char* p, size_t n) {
     char* s = n < INT_MAX ? (char*)malloc(n + 1) : NULL;
