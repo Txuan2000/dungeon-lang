@@ -1,0 +1,62 @@
+import std.net
+import std.os
+import std.task
+import std.time
+
+fn ok[T](r: owned Result[T, net.Error]) -> T:
+    match r:
+        Ok(v) => return v
+        Err(e) => panic(e.text())
+
+async fn keep(addr: str, until: int) -> int:
+    let s = ok(await net.connect(addr))
+    var n = 0
+    while time.now_ms() < until:
+        let _ = ok(await s.write("GET /plain HTTP/1.1\r\nHost: x\r\n\r\n"))
+        var got = ""
+        while not got.ends_with("hello"):
+            let part = ok(await s.read(4096))
+            assert(part != "", "server closed the connection")
+            got += part
+        n += 1
+    s.close()
+    return n
+
+async fn fresh(addr: str, until: int) -> int:
+    var n = 0
+    while time.now_ms() < until:
+        let s = ok(await net.connect(addr))
+        let _ = ok(await s.write("GET /plain HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+        var got = ""
+        while true:
+            let part = ok(await s.read(4096))
+            if part == "":
+                break
+            got += part
+        assert(got.ends_with("hello"), got)
+        s.close()
+        n += 1
+    return n
+
+fn number(i: int) -> int:
+    return os.args()[i].parse_int().unwrap_or(1)
+
+async fn main():
+    let addr = os.args()[0]
+    let mode = os.args()[1]
+    let conns = number(3)
+    let start = time.now_ms()
+    let until = start + number(4)
+    let all = await task.on_threads(number(2), async fn(i):
+        var jobs: list[task.Task[int]] = []
+        for _ in range(conns):
+            jobs.push(keep(addr, until) if mode == "keep" else fresh(addr, until))
+        var sum = 0
+        for j in jobs:
+            sum += await j
+        return sum
+    )
+    var total = 0
+    for x in all:
+        total += x
+    print(total * 1000 / (time.now_ms() - start))
