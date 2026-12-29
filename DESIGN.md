@@ -1460,11 +1460,12 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   - `body` và `T` phải `Send`; biến bắt chỉ đọc; số đếm của closure, `str` và kênh là nguyên tử. `task.Group` không bắt được; `task.Task` bắt trực tiếp là lỗi biên dịch.
   - Task lọt sang thread khác bằng đường vòng (closure giữ trong biến) thì `await` nó là panic: kênh kết quả mang số của executor đã tạo ra nó (`dg_future_mine`). Vì vậy nhóm, `task` và
     `waiter` của một kết quả `async` chỉ một thread đụng tới, và việc hủy không chạm task của thread khác.
-  - Đánh thức từ xa đi vào hộp thư của executor sở hữu task (`dg_inbox`, khóa `dg_rmx`). Hộp thư nằm trên stack của thread đó, và chỉ mất sau khi mọi task đã bị hủy (gỡ waiter dưới khóa kênh) và mọi
-    việc nền nó gọi đã xong (`dg_jobs_wait`), nên không ai còn giữ con trỏ tới nó.
+  - Đánh thức từ xa đi vào hộp thư của executor sở hữu task (`dg_inbox`, khóa `dg_rmx`). Hộp thư đếm tham chiếu: executor và mỗi việc nền nó gọi giữ một phần, nên việc của
+    `std.pool` còn ngủ sau khi thread kết thúc vẫn trỏ tới hộp thư còn sống (`tests/run/c36_*`). Task bị hủy thì gỡ waiter dưới khóa kênh, nên không ai đánh thức nó nữa.
+  - Với `--python`, bảng socket và khóa chờ là biến chung, nên vòng lặp của thread phụ không đọc và không dọn chúng.
   - Socket, TLS, tiến trình con, tín hiệu, bàn phím chỉ của `main` (`dg_main_only`), nơi khác là panic.
   - Panic ở một thread kết thúc cả chương trình với mã 101 và chỉ dọn task của thread đó.
-  Không thêm `unsafe:`. Test: `tests/run/c34_*`, `c35_*`, `tests/panic/on_threads_*`, `tests/fail/on_threads_*`; ASan và TSan chạy cùng các chương trình đó trong CI.
+  Không thêm `unsafe:`. Test: `tests/run/c34_*`, `c35_*`, `c36_*`, `tests/panic/on_threads_*`, `tests/fail/on_threads_*`; ASan và TSan chạy cùng các chương trình đó trong CI.
 
 ### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)
 

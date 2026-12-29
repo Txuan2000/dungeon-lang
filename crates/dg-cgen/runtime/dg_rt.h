@@ -1793,7 +1793,7 @@ static int64_t dg_exec_last = 1;
 #endif
 typedef struct dg_inbox {
     dg_task* woken;
-    int64_t jobs;
+    int64_t jobs, refs;
     bool up, stuck;
     int sent;
 #ifdef _WIN32
@@ -1802,7 +1802,7 @@ typedef struct dg_inbox {
     int pipe[2];
 #endif
 } dg_inbox;
-static dg_inbox dg_main_in;
+static dg_inbox dg_main_in = { .refs = 1 };
 static int64_t* dg_posted;
 static int64_t dg_nposted, dg_capposted, dg_sources;
 static void dg_wk_net_init(void);
@@ -1848,6 +1848,26 @@ static void dg_wk_init(dg_inbox* in) {
     dg_lock(&dg_rmx);
     in->up = true;
     dg_unlock(&dg_rmx);
+}
+static dg_inbox* dg_inbox_new(void) {
+    dg_inbox* in = (dg_inbox*)calloc(1, sizeof *in);
+    if (!in) dg_panic_oom();
+    in->refs = 1;
+    dg_wk_init(in);
+    return in;
+}
+static void dg_inbox_release(dg_inbox* in) {
+    dg_lock(&dg_rmx);
+    bool last = --in->refs == 0;
+    dg_unlock(&dg_rmx);
+    if (!last || in == &dg_main_in) return;
+#ifdef _WIN32
+    CloseHandle(in->event);
+#elif !defined(__wasm__)
+    close(in->pipe[0]);
+    close(in->pipe[1]);
+#endif
+    free(in);
 }
 static void dg_wk_drain(dg_inbox* in) {
 #if !defined(_WIN32) && !defined(__wasm__)
@@ -1955,6 +1975,9 @@ static void dg_job_loop(void) {
         if (loop) dg_execs--;
         else dg_jobs_busy--;
         dg_job_done(home);
+        dg_unlock(&dg_rmx);
+        dg_inbox_release(home);
+        dg_lock(&dg_rmx);
     }
 }
 #ifdef __wasm__
@@ -1990,6 +2013,7 @@ static void dg_job_put(dg_clo* c, void (*run)(dg_clo*), dg_chan* (*loop)(dg_clo*
     if (dg_job_tail) dg_job_tail->next = j; else dg_job_head = j;
     dg_job_tail = j;
     dg_x.in->jobs++;
+    dg_x.in->refs++;
     if (loop) dg_execs++;
     else dg_jobs_busy++;
     dg_jobs_queued++;
@@ -2451,6 +2475,7 @@ static void dg_int_deliver(void) {
     if (dg_int_key && __atomic_load_n(&dg_int_hit, __ATOMIC_ACQUIRE)) dg_task_unpark(dg_int_key);
 }
 static void dg_park_end(void) {
+    if (!dg_x.main) return;
     for (int i = 0; i < DG_PARK_BUCKETS; i++)
         while (dg_park_tab[i]) { dg_chan* c = dg_park_remove(dg_park_tab[i]); dg_drop_tx(&c); }
 }
@@ -2606,7 +2631,7 @@ static void dg_tasks_end(void) {
     dg_x.closing = true;
     dg_tasks_cancel();
 #if defined(DG_NET) && !defined(__wasm__)
-    for (int64_t i = 0; i < dg_capslots; i++) { dg_slot_wake(&dg_slots[i].r); dg_slot_wake(&dg_slots[i].w); }
+    for (int64_t i = 0; dg_x.main && i < dg_capslots; i++) { dg_slot_wake(&dg_slots[i].r); dg_slot_wake(&dg_slots[i].w); }
 #endif
     while (dg_x.ntimers > 0) { dg_timer t = dg_timer_take(&dg_x, 0); dg_drop_tx(&t.c); }
     dg_park_end();
@@ -2648,7 +2673,7 @@ static void dg_run_loop(dg_chan* rx) {
         dg_loc_p = NULL;
         if (dg_main_done(x)) { dg_loop_finish(); return; }
 #ifdef DG_NET
-        int64_t nw = dg_nwaiters;
+        int64_t nw = x->main ? dg_nwaiters : 0;
 #else
         int64_t nw = 0;
 #endif
@@ -2683,12 +2708,10 @@ static void dg_run_loop(dg_chan* rx) {
 }
 static void dg_exec_serve(dg_job* j) {
     dg_exec* x = &dg_x;
-    dg_inbox in;
-    memset(&in, 0, sizeof in);
-    dg_wk_init(&in);
+    dg_inbox* in = dg_inbox_new();
     memset(x, 0, sizeof *x);
     x->on = true;
-    x->in = &in;
+    x->in = in;
     x->id = __atomic_add_fetch(&dg_exec_last, 1, __ATOMIC_RELAXED);
     x->now = x->turned = -1;
     dg_chan* rx = j->loop(j->clo);
@@ -2696,14 +2719,9 @@ static void dg_exec_serve(dg_job* j) {
     dg_drop_rx(&rx);
     dg_fine_timer(-1);
     dg_lock(&dg_rmx);
-    if (in.stuck) dg_execs_stuck--;
+    if (in->stuck) { in->stuck = false; dg_execs_stuck--; }
     dg_unlock(&dg_rmx);
-#ifdef _WIN32
-    CloseHandle(in.event);
-#elif !defined(__wasm__)
-    close(in.pipe[0]);
-    close(in.pipe[1]);
-#endif
+    dg_inbox_release(in);
     free(x->timers);
     memset(x, 0, sizeof *x);
 }
