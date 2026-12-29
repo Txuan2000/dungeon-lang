@@ -18,7 +18,7 @@ pub mod split;
 
 pub use debug::DebugFormat;
 use debug::{DebugInfo, FuncDebug};
-use dg_cgen::{consumed_temps, CleanupFrame, Layouts, Wrap, WrapOp, FRAME_SIZE};
+use dg_cgen::{consumed_temps, CleanupFrame, Layouts, Registration, Wrap, WrapOp, FRAME_SIZE};
 use dg_ir::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -308,6 +308,20 @@ const CLO_CODE: u32 = 8;
 const CLO_ENV: u32 = 24;
 const CLO_ENVN: u32 = 32;
 
+struct LateFrame {
+    owned: Vec<LocalId>,
+    entry: String,
+    which: String,
+    panics: Vec<PanicCall>,
+}
+
+struct PanicCall {
+    label: String,
+    name: String,
+    args: Vec<(String, String)>,
+    at: Option<FuncDebug>,
+}
+
 struct Fx<'a, 'b> {
     cg: &'b mut Cg<'a>,
     f: &'a Func,
@@ -316,6 +330,7 @@ struct Fx<'a, 'b> {
     n: usize,
     slots: Vec<String>,
     frame: Option<String>,
+    late: Option<LateFrame>,
     temps: HashSet<LocalId>,
     ret_ptr: Option<String>,
     loops: Vec<(String, String)>,
@@ -470,6 +485,67 @@ impl Fx<'_, '_> {
     }
 
     fn enter_cleanup_frame(&mut self, slots: &[LocalId]) {
+        let addresses: Vec<String> = slots.iter().map(|&l| self.slots[l].clone()).collect();
+        let frame = self.link_frame(slots, &addresses);
+        self.frame = Some(frame);
+    }
+    fn link_frame_of_copies(&mut self, slots: &[LocalId]) {
+        let mut copies = vec![];
+        for &l in slots {
+            let ty = self.f.locals[l].ty.clone();
+            let copy = self.tmp_for(&ty);
+            let slot = self.slots[l].clone();
+            self.copy_ty(&copy, &slot, &ty);
+            copies.push(copy);
+        }
+        self.link_frame(slots, &copies);
+    }
+    fn link_frame_before_panic(&mut self, rv: &Rvalue) {
+        let panics = matches!(rv, Rvalue::Builtin(Builtin::Panic, ..));
+        if let Some(owned) = self
+            .late
+            .as_ref()
+            .filter(|_| panics)
+            .map(|l| l.owned.clone())
+        {
+            self.link_frame_of_copies(&owned);
+        }
+    }
+    fn finish_late_panics(&mut self) {
+        let Some(late) = self.late.take().filter(|l| !l.panics.is_empty()) else {
+            return;
+        };
+        self.start(&late.entry);
+        self.link_frame_of_copies(&late.owned);
+        let which = self.load_at("i32", &late.which, 0);
+        let cases: Vec<String> = late
+            .panics
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(n, p)| format!("i32 {n}, label %{}", p.label))
+            .collect();
+        let first = &late.panics[0].label;
+        self.op(format!(
+            "switch i32 {which}, label %{first} [ {} ]",
+            cases.join(" ")
+        ));
+        for p in late.panics {
+            self.start(&p.label);
+            self.at = p.at;
+            let args: Vec<(&str, String)> = p
+                .args
+                .iter()
+                .map(|(ty, at)| match at.starts_with("%a") {
+                    true => (ty.as_str(), self.load_at(ty, at, 0)),
+                    false => (ty.as_str(), at.clone()),
+                })
+                .collect();
+            self.call(&p.name, &args, None);
+            self.op("unreachable");
+        }
+    }
+    fn link_frame(&mut self, slots: &[LocalId], addresses: &[String]) -> String {
         let pairs = self.tmp(16 * slots.len() as u32 + 8, 8);
         for (n, &l) in slots.iter().enumerate() {
             let w = Wrap {
@@ -481,8 +557,8 @@ impl Fx<'_, '_> {
             self.cg.wraps.insert(name.clone(), w);
             self.cg.declare(&name, "void", &["ptr"]);
             self.store_at("ptr", &format!("@{name}"), &pairs, 16 * n as u32);
-            let slot = self.slots[l].clone();
-            self.store_at("ptr", &slot, &pairs, 16 * n as u32 + 8);
+            let slot = &addresses[n];
+            self.store_at("ptr", slot, &pairs, 16 * n as u32 + 8);
         }
         self.store_at("ptr", "null", &pairs, 16 * slots.len() as u32);
         let frame = self.tmp(FRAME_SIZE, 8);
@@ -491,7 +567,7 @@ impl Fx<'_, '_> {
             &[("ptr", frame.clone()), ("ptr", pairs)],
             None,
         );
-        self.frame = Some(frame);
+        frame
     }
     fn leave_cleanup_frame(&mut self) {
         if let Some(frame) = self.frame.clone() {
@@ -499,6 +575,7 @@ impl Fx<'_, '_> {
         }
     }
     fn rvalue_consuming_temps(&mut self, rv: &Rvalue) -> R<(Option<V>, Ty)> {
+        self.link_frame_before_panic(rv);
         let mut registered = vec![];
         for l in consumed_temps(rv, &self.temps) {
             let t = self.f.locals[l].ty.clone();
@@ -522,8 +599,34 @@ impl Fx<'_, '_> {
         self.start(&bad);
         let mut args = args.to_vec();
         args.push(("ptr", self.loc_ptr()));
-        self.call(name, &args, None);
-        self.op("unreachable");
+        if let Some((entry, which, n)) = self
+            .late
+            .as_ref()
+            .map(|l| (l.entry.clone(), l.which.clone(), l.panics.len()))
+        {
+            let mut kept = vec![];
+            for (ty, v) in args {
+                if v.starts_with('%') {
+                    let place = self.tmp(8, 8);
+                    self.store_at(ty, &v, &place, 0);
+                    kept.push((ty.to_string(), place));
+                } else {
+                    kept.push((ty.to_string(), v));
+                }
+            }
+            self.store_at("i32", &n.to_string(), &which, 0);
+            self.op(format!("br label %{entry}"));
+            let call = PanicCall {
+                label: self.label(),
+                name: name.into(),
+                args: kept,
+                at: self.at.clone(),
+            };
+            self.late.as_mut().expect("late frame").panics.push(call);
+        } else {
+            self.call(name, &args, None);
+            self.op("unreachable");
+        }
         self.start(&ok);
     }
 
@@ -916,6 +1019,56 @@ impl Fx<'_, '_> {
         Ok(out.map(|o| self.load(&ret, &o)))
     }
 
+    fn dict_lookup(&mut self, b: Builtin, args: &[Operand], ret: &Ty) -> R<(Option<V>, Ty)> {
+        let args = [self.operand(&args[0])?, self.operand(&args[1])?];
+        let int = Ty::Int(IntTy::I64);
+        let found = self.wrap_call(
+            WrapOp::Builtin(Builtin::DictFind),
+            &args,
+            int.clone(),
+            &[],
+            &[],
+        )?;
+        let (at, _) = Self::sc(found.as_ref().expect("dict position"));
+        let missing = self.val(format!("icmp slt i64 {at}, 0"));
+        let (bad, ok) = (self.label(), self.label());
+        self.op(format!("br i1 {missing}, label %{bad}, label %{ok}"));
+        self.start(&bad);
+        if let Some(owned) = self.late.as_ref().map(|l| l.owned.clone()) {
+            self.link_frame_of_copies(&owned);
+        }
+        self.wrap_call(WrapOp::Builtin(b), &args, ret.clone(), &[], &[])?;
+        self.op("unreachable");
+        self.start(&ok);
+        let value = match (b, ret) {
+            (Builtin::DictRef, Ty::Ref(value)) => (**value).clone(),
+            _ => ret.clone(),
+        };
+        let [dict, _] = args;
+        let slot = self.wrap_call(
+            WrapOp::Builtin(Builtin::DictSlot),
+            &[dict, (V::S(at, "i64"), int)],
+            Ty::Ref(Box::new(value.clone())),
+            &[],
+            &[],
+        )?;
+        if b == Builtin::DictRef {
+            return Ok((slot, ret.clone()));
+        }
+        let (address, _) = Self::sc(slot.as_ref().expect("dict slot"));
+        if self.cg.pod(&value) {
+            return Ok((Some(self.load(&value, &address)), value));
+        }
+        let copy = self.wrap_call(
+            WrapOp::Clone,
+            &[(V::M(address), value.clone())],
+            value.clone(),
+            &[],
+            &[],
+        )?;
+        Ok((copy, value))
+    }
+
     fn wrap_ops(&mut self, op: WrapOp, ops: &[&Operand], ret: Ty) -> R<Option<V>> {
         let mut args = vec![];
         for o in ops {
@@ -1086,6 +1239,11 @@ impl Fx<'_, '_> {
                     (Builtin::IntAbs, Ty::Int(_)) => Ok((Some(V::S(x, ty)), t)),
                     _ => Err(unsupported(format!("builtin {b:?} trên {t:?}"))),
                 }
+            }
+            Rvalue::Builtin(b @ (Builtin::DictRef | Builtin::DictAt), args, ret)
+                if self.late.is_some() =>
+            {
+                self.dict_lookup(*b, args, ret)
             }
             Rvalue::Builtin(b, args, ret) => {
                 let wop = match b {
@@ -1708,6 +1866,7 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
         n: 0,
         slots: vec![],
         frame: None,
+        late: None,
         temps: HashSet::new(),
         ret_ptr: agg.then(|| "%ret".to_string()),
         loops: vec![],
@@ -1745,11 +1904,32 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
         let slot = fx.slots[c].clone();
         fx.store_at("ptr", &v, &slot, 0);
     }
+    let mut enter_before = None;
     if let Some(cleanup) = fx.cg.cleanup.remove(&fid) {
-        fx.enter_cleanup_frame(&cleanup.slots);
         fx.temps = cleanup.temps;
+        match cleanup.registration {
+            Registration::BeforeStatement(n) => enter_before = Some((n, cleanup.slots)),
+            Registration::BeforeEachPanic => {
+                let late = LateFrame {
+                    owned: cleanup.slots,
+                    entry: fx.label(),
+                    which: fx.tmp(4, 4),
+                    panics: vec![],
+                };
+                fx.late = Some(late);
+            }
+        }
     }
-    fx.block(&f.body)?;
+    for (n, s) in f.body.iter().enumerate() {
+        if fx.term {
+            break;
+        }
+        if let Some((_, slots)) = enter_before.take_if(|(at, _)| *at == n) {
+            fx.enter_cleanup_frame(&slots);
+        }
+        fx.stmt(s)?;
+    }
+    fx.loc = None;
     if !fx.term {
         if f.ret == Ty::Unit {
             fx.leave_cleanup_frame();
@@ -1759,6 +1939,7 @@ fn compile_func(cg: &mut Cg, fid: FuncId) -> R<String> {
             fx.op("unreachable");
         }
     }
+    fx.finish_late_panics();
     Ok(format!("{header}{}{}}}\n\n", fx.allocas, fx.out))
 }
 

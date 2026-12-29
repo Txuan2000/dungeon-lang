@@ -47,7 +47,7 @@ async fn guarded[T](work: owned fn() -> task.Task[T], out: Rc[Option[T]]) -> str
 ##
 ## Panic vẫn được in ra stderr. Giá trị của phần việc bị dừng được giải phóng hết, nhưng socket nó đang mở thì không tự đóng. Dữ liệu dùng chung có thể đang
 ## sửa dở: `Rc` và `Arc` đang trong `update` lúc panic thì lần dùng sau cũng panic. Không bắt được: tràn ngăn xếp, và mọi panic trên `wasm32`.
-## Chương trình có gọi hàm này chạy chậm hơn, thường 5–10% ở mã dùng nhiều `str`, `list`, `dict`, vì mọi hàm phải ghi lại giá trị cần dọn.
+## Mỗi lần gọi tốn khoảng 0,7 µs. Hết bộ nhớ thật sự (hệ điều hành từ chối cấp phát) cũng bắt được, nhưng có thể để rò vài giá trị.
 async fn catch_panic[T](work: owned fn() -> task.Task[T]) -> Result[T, str]:
     let none: Option[T] = None
     let out = rc(none)

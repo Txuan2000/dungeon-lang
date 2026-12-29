@@ -186,3 +186,86 @@ fn place_type(p: &Place, types: &[TypeDef], locals: &[Local]) -> Option<Ty> {
         },
     }
 }
+
+pub fn runtime_function_never_panics(symbol: &str) -> bool {
+    symbol.starts_with("dg_math_")
+        || matches!(
+            symbol,
+            "dg_sx_find"
+                | "dg_str_case"
+                | "dg_str_parse_float"
+                | "dg_crypto_constant_time_eq"
+                | "dg_bin_text"
+                | "dg_bin_lossy"
+                | "dg_bin_set"
+                | "dg_io_write"
+                | "dg_io_eprint"
+                | "dg_io_flush"
+        )
+}
+
+pub fn never_panics(b: Builtin) -> bool {
+    use Builtin::*;
+    matches!(
+        b,
+        SetLoc
+            | Unreachable
+            | PrintStr
+            | StrLen
+            | StrLines
+            | StrSplit
+            | StrTrim
+            | StrParseInt
+            | StrContains
+            | StrStartsWith
+            | StrEndsWith
+            | StrChars
+            | ListLen
+            | ListPush
+            | ListPop
+            | ListExtend
+            | ListClear
+            | DictLen
+            | DictGet
+            | DictContains
+            | DictFind
+            | DictSlot
+            | DictInsert
+            | DictRemove
+            | DictKeys
+            | DictValues
+            | DictClear
+            | FloatSqrt
+            | FloatAbs
+            | CharIsDigit
+            | CharIsAlpha
+            | CharIsSpace
+            | PtrIsNull
+            | ArrayToStr
+    )
+}
+
+pub fn shared_part(
+    t: &Ty,
+    types: &[TypeDef],
+    seen: &mut std::collections::BTreeSet<TypeId>,
+) -> Option<&'static str> {
+    match t {
+        Ty::Rc(..) | Ty::Weak(_) => Some("`Rc`/`Arc`"),
+        Ty::Sender(_) | Ty::Receiver(_) => Some("kênh hoặc tác vụ"),
+        Ty::Scope | Ty::JoinHandle(_) => Some("luồng"),
+        Ty::Clo(..) => Some("hàm lưu được"),
+        Ty::List(t) | Ty::Ref(t) | Ty::Ptr(t) | Ty::Array(t, _) => shared_part(t, types, seen),
+        Ty::Dict(k, v) => shared_part(k, types, seen).or_else(|| shared_part(v, types, seen)),
+        Ty::Adt(id) if seen.insert(*id) => match &types[*id].kind {
+            TypeDefKind::Struct { fields, .. } => {
+                fields.iter().find_map(|(_, t)| shared_part(t, types, seen))
+            }
+            TypeDefKind::Enum { variants } => variants
+                .iter()
+                .flat_map(|(_, payload)| payload)
+                .find_map(|t| shared_part(t, types, seen)),
+        },
+        _ => None,
+    }
+}

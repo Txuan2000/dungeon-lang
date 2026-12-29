@@ -62,7 +62,7 @@ panic lúc chạy, **H** = hở (xem mục 4). Tên file tính từ thư mục `
 | `Scope`/`JoinHandle` thoát khỏi scope | E0597 | R | chỉ dùng làm receiver của `.spawn`; không trả ra | `fail/32_scope_escape`, `fail/ms_join_handle_escapes_scope` |
 | Closure hoặc ô chia sẻ mang `JoinHandle` ra khỏi scope | E0597 | R | kiểm biến bắt của closure lưu lại và giá trị của `rc`/`arc` sau suy luận kiểu | `fail/ms_closure_captures_join_handle*`, `fail/rc_join_handle*` |
 | Sửa ô `Rc`/`Arc` khi đang `update` nó | (RefCell/Mutex) | P | panic `Rc đang được cập nhật` | `panic/rc_*_in_update`, `panic/arc_get_in_update` |
-| Dừng một task giữa chừng khi bắt panic | (catch_unwind) | C | khung task giữ mỗi giá trị ở đúng một chỗ; thread của `thread.scope` được chờ xong trước khi dọn | `run/c49_task_catch_panic`, `run/c50_http_catch_panics`, `run/c51_catch_panic_edges`, `fail/c49_catch_next_is_internal`, `crates/dg/tests/catch_panic.rs` |
+| Dừng một task giữa chừng khi bắt panic | (catch_unwind) | C | khung task giữ mỗi giá trị ở đúng một chỗ; thread của `thread.scope` được chờ xong trước khi dọn | `run/c49_task_catch_panic`, `run/c50_http_catch_panics`, `run/c51_catch_panic_edges`, `run/c52_catch_panic_every_place`, `fail/c49_catch_next_is_internal`, `crates/dg/tests/catch_panic.rs` |
 | Dùng giá trị qua `Weak` sau khi chủ cuối cùng bị hủy | (Weak) | C | chỉ có `upgrade`, trả `None` khi hết chủ mạnh | `run/98_weak*`, `fail/weak_*` |
 | Các thread giữ `Arc` này chờ `Arc` kia theo vòng | (Mutex, treo) | P | dò vòng chờ, panic `bế tắc` | `panic/arc_deadlock_*` |
 | Nhiều thread đọc chung + gửi bản sao qua channel | (Arc) | C | đọc chỉ đọc, gửi bản sao; refcount `str`/channel atomic | `run/ms_threads_shared_read`, `run/51_thread_scope`, `run/71_closure_thread` |

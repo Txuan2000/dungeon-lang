@@ -1,0 +1,155 @@
+import std.task
+
+struct Row:
+    name: str
+    tags: list[str]
+    n: int
+
+enum Shape:
+    Empty
+    Named(str, int)
+
+fn add(a: int, b: int) -> int:
+    return a + b
+
+fn overflow(s: owned str, big: int) -> str:
+    let copy = s + "!"
+    let n = big + 1
+    return f"{copy}{n}"
+
+fn negative(s: str, big: int) -> str:
+    let copy = [s + "-"]
+    let n = 0 - big - 2
+    return f"{copy}{-n}"
+
+fn divide(s: str, zero: int) -> str:
+    let copy = {s: s + "/"}
+    return f"{copy.len() / zero}"
+
+fn narrow(s: str, big: int) -> str:
+    let copy = s + "u8"
+    let small = big.to_u8()
+    return f"{copy}{small}"
+
+fn past_end(xs: owned list[str], i: int) -> str:
+    let first = xs[0] + "?"
+    return first + xs[i]
+
+fn no_key(s: str) -> str:
+    var counts: dict[str, int] = {}
+    counts[s + "a"] = 1
+    let missing = s + "b"
+    counts[missing] += 1
+    return missing
+
+fn no_key_value(s: str) -> str:
+    let names = {s + "a": [s + "1"]}
+    let got = names[s + "c"]
+    return got[0]
+
+fn half_built(s: str, xs: list[int], i: int) -> Row:
+    return Row(name=s + "r", tags=[s + "t", f"{s}{xs[i]}"], n=xs[i + 1])
+
+fn half_built_list(s: str, xs: list[int], i: int) -> list[str]:
+    return [s + "1", s + "2", f"{xs[i]}"]
+
+fn half_built_dict(s: str, xs: list[int], i: int) -> dict[str, int]:
+    return {s + "1": 1, s + "2": xs[i]}
+
+fn stored(s: str, i: int) -> list[str]:
+    var xs = [s + "0"]
+    xs[i] = s + "new"
+    return xs
+
+fn in_loop(s: str, stop: int) -> str:
+    var all: list[str] = []
+    var last = ""
+    for i in range(10):
+        let piece = f"{s}{i}"
+        last = piece + "."
+        if i % 2 == 0:
+            continue
+        all.push(piece)
+        let left = 100 / (stop - i)
+        all.push(f"{left}")
+    return last
+
+fn in_match(s: str, zero: int) -> str:
+    let shape = Named(s + "m", zero)
+    match shape:
+        Empty => return "rỗng"
+        Named(name, n) => return name + f"{1 % n}"
+
+fn leaf_first(depth: int, s: str) -> Row:
+    if depth == 0:
+        return Row(name=s + "lá", tags=[], n=0)
+    let left = leaf_first(depth - 1, s)
+    let right = leaf_first(depth - 1, s)
+    return Row(name=left.name + right.name, tags=[left.name], n=add(1 / (depth - 1), 1))
+
+fn said(s: str) -> str:
+    let copy = s + "p"
+    panic(f"dừng ở {copy}")
+
+fn cut(s: str, i: int) -> str:
+    let copy = s + "é"
+    return copy.slice(0, i) + copy
+
+fn through(s: str, big: int) -> str:
+    let before = s + "trước"
+    let got = overflow(s + "q", big)
+    return before + got
+
+fn moved_then_fails(s: owned str, zero: int) -> str:
+    var kept: list[str] = []
+    kept.push(s)
+    let n = 5 / zero
+    return f"{n}"
+
+fn one(i: int, s: str) -> str:
+    let big = 9223372036854775807
+    if i == 0:
+        return overflow(s + "0", big)
+    if i == 1:
+        return negative(s, big)
+    if i == 2:
+        return divide(s, 0)
+    if i == 3:
+        return narrow(s, big)
+    if i == 4:
+        return past_end([s + "x"], 3)
+    if i == 5:
+        return no_key(s)
+    if i == 6:
+        return no_key_value(s)
+    if i == 7:
+        return half_built(s, [1], 0).name
+    if i == 8:
+        return half_built_list(s, [1], 1)[0]
+    if i == 9:
+        return f"{half_built_dict(s, [1], 1).len()}"
+    if i == 10:
+        return stored(s, 1)[0]
+    if i == 11:
+        return in_loop(s, 5)
+    if i == 12:
+        return in_match(s, 0)
+    if i == 13:
+        return leaf_first(3, s).name
+    if i == 14:
+        return said(s)
+    if i == 15:
+        return cut(s, 99)
+    if i == 16:
+        return through(s, big)
+    return moved_then_fails(s + "z", 0)
+
+async fn work(i: int) -> str:
+    let s = f"công việc {i} "
+    return one(i, s) + s
+
+async fn main():
+    for i in range(18):
+        match await task.catch_panic(fn(): work(i)):
+            Ok(s) => print(i, "không panic", s)
+            Err(e) => print(i, e.split(" (tại ")[0])

@@ -112,6 +112,7 @@ fn caught_panics_free_everything_the_stopped_work_owned() {
         "c49_task_catch_panic",
         "c50_http_catch_panics",
         "c51_catch_panic_edges",
+        "c52_catch_panic_every_place",
     ] {
         let expected = std::fs::read_to_string(programs.join(format!("{name}.out"))).unwrap();
         let expected = expected.replace("\r\n", "\n");

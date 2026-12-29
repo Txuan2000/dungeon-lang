@@ -15,7 +15,7 @@ mod last_use;
 mod no_panic;
 
 pub use contracts::expose;
-pub use facts::no_panic::never_panics;
+pub use dg_ir::caught::never_panics;
 pub use last_use::move_last_uses;
 pub use no_panic::{panics_in, MayPanic};
 

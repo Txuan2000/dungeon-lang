@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 mod clif;
+mod panics;
 mod rtsplit;
 pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp, FRAME_SIZE};
 
@@ -617,16 +618,37 @@ pub fn consumed_temps(rv: &Rvalue, temps: &HashSet<LocalId>) -> Vec<LocalId> {
 pub struct CleanupFrame {
     pub slots: Vec<LocalId>,
     pub temps: HashSet<LocalId>,
+    pub registration: Registration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Registration {
+    BeforeStatement(usize),
+    BeforeEachPanic,
 }
 
 pub fn cleanup_frames(p: &Program) -> HashMap<FuncId, CleanupFrame> {
     let mut g = Gen::new(p, false);
-    std::mem::take(&mut g.reg)
+    let entered_from_c = reached_from(p, entry_points_for_c(p));
+    let whole: Vec<_> = std::mem::take(&mut g.reg)
         .into_iter()
-        .filter_map(|id| {
-            let (slots, temps) = g.reg_slots(&p.funcs[id]);
-            (!slots.is_empty()).then_some((id, CleanupFrame { slots, temps }))
+        .map(|id| (id, g.reg_slots(&p.funcs[id])))
+        .collect();
+    let panics = panics::Panics::of(&g, p);
+    whole
+        .into_iter()
+        .map(|(id, (slots, temps))| {
+            let frame = match entered_from_c.contains(&id) {
+                true => CleanupFrame {
+                    slots,
+                    temps,
+                    registration: Registration::BeforeStatement(0),
+                },
+                false => panics.narrow(id, slots, temps),
+            };
+            (id, frame)
         })
+        .filter(|(_, frame)| !frame.slots.is_empty())
         .collect()
 }
 
@@ -669,38 +691,51 @@ fn place_root(p: &Place) -> LocalId {
     }
 }
 
-/// Functions that register their owned locals in the cleanup-frame stack: those reachable from a
-/// Python export or a C callback, i.e. the only code a panic can abort without ending the process.
-/// Other programs pay nothing (the registration keeps locals in memory, so it is not free).
-fn cleanup_funcs(p: &Program) -> HashSet<FuncId> {
-    let refs = |f: &Func| {
-        let mut v = vec![];
-        walk_stmts(&f.body, &mut |s| {
-            if let Stmt::Assign(_, rv) | Stmt::Eval(rv) = s {
-                if let Rvalue::Call(g, _)
-                | Rvalue::Closure(g, _)
-                | Rvalue::CloNew(g, _)
-                | Rvalue::CFnPtr(g) = rv
-                {
-                    v.push((*g, matches!(rv, Rvalue::CFnPtr(_))));
-                }
+fn functions_used_by(f: &Func) -> Vec<(FuncId, bool)> {
+    let mut v = vec![];
+    walk_stmts(&f.body, &mut |s| {
+        if let Stmt::Assign(_, rv) | Stmt::Eval(rv) = s {
+            if let Rvalue::Call(g, _)
+            | Rvalue::Closure(g, _)
+            | Rvalue::CloNew(g, _)
+            | Rvalue::CFnPtr(g) = rv
+            {
+                v.push((*g, matches!(rv, Rvalue::CFnPtr(_))));
             }
-        });
-        v
-    };
-    let mut work: Vec<FuncId> = p.exports.iter().map(|e| e.1).collect();
-    if dg_ir::caught::catches_panics(p) {
-        work.extend(0..p.funcs.len());
-    }
+        }
+    });
+    v
+}
+
+fn entry_points_for_c(p: &Program) -> Vec<FuncId> {
+    let mut out: Vec<FuncId> = p.exports.iter().map(|e| e.1).collect();
     for f in &p.funcs {
-        work.extend(refs(f).into_iter().filter(|r| r.1).map(|r| r.0));
+        out.extend(
+            functions_used_by(f)
+                .into_iter()
+                .filter(|r| r.1)
+                .map(|r| r.0),
+        );
     }
+    out
+}
+
+fn reached_from(p: &Program, mut work: Vec<FuncId>) -> HashSet<FuncId> {
     let mut seen = HashSet::new();
     while let Some(i) = work.pop() {
         if seen.insert(i) {
-            work.extend(refs(&p.funcs[i]).into_iter().map(|r| r.0));
+            work.extend(functions_used_by(&p.funcs[i]).into_iter().map(|r| r.0));
         }
     }
+    seen
+}
+
+fn cleanup_funcs(p: &Program) -> HashSet<FuncId> {
+    let mut work = entry_points_for_c(p);
+    if dg_ir::caught::catches_panics(p) {
+        work.extend(0..p.funcs.len());
+    }
+    let mut seen = reached_from(p, work);
     seen.retain(|&i| p.funcs[i].extern_c.is_none() && !p.funcs[i].c_abi);
     seen
 }
