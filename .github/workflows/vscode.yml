@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: cmp LICENSE ../../LICENSE
-      - run: node --test server.test.js
+      - run: node --test server.test.js ai.test.js
       - run: npm ci --ignore-scripts
       - run: npx --yes @vscode/vsce@4.1.1 package
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

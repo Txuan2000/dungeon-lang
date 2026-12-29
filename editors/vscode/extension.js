@@ -3,6 +3,7 @@
 const path = require("path");
 const vscode = require("vscode");
 const { serverCommand } = require("./server");
+const { setupAiTools } = require("./aiTools");
 const {
     CloseAction,
     ErrorAction,
@@ -137,6 +138,12 @@ function activate(context) {
             }
         })
     );
+
+    setupAiTools(vscode, context, {
+        serverCommand,
+        getServerPath,
+        languageServerState: () => (client ? { 1: "stopped", 2: "running", 3: "starting" }[client.state] : "not started")
+    });
 
     return startLanguageClient();
 }

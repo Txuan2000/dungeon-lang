@@ -2,10 +2,11 @@
     "name": "dungeon-language",
     "displayName": "Dungeon Language",
     "description": "Write Dungeon (.dg), a fast, memory-safe compiled language: live errors, completion, go to definition, rename, quick fixes and formatting.",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "main": "./extension.js",
     "activationEvents": [
-        "onLanguage:dungeon"
+        "onLanguage:dungeon",
+        "workspaceContains:dg.toml"
     ],
     "publisher": "dungeon2k",
     "icon": "icons/icon.png",
@@ -91,6 +92,12 @@
                     ],
                     "default": "off",
                     "description": "Mức độ ghi nhật ký giao tiếp giữa máy khách và máy chủ Dungeon."
+                },
+                "dungeon.aiTools.enabled": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "description": "Cho phép công cụ AI (Claude Code, Copilot, Cursor, máy khách MCP) kết nối và điều khiển trình soạn thảo này qua một pipe cục bộ. Mặc định tắt; chỉ có hiệu lực trong workspace tin cậy."
                 }
             }
         },
@@ -98,6 +105,24 @@
             {
                 "command": "dungeon.restartServer",
                 "title": "Dungeon: Restart Language Server"
+            },
+            {
+                "command": "dungeon.enableAiTools",
+                "title": "Dungeon: Enable AI Tools"
+            },
+            {
+                "command": "dungeon.disableAiTools",
+                "title": "Dungeon: Disable AI Tools"
+            },
+            {
+                "command": "dungeon.copyMcpConfiguration",
+                "title": "Dungeon: Copy MCP Configuration"
+            }
+        ],
+        "mcpServerDefinitionProviders": [
+            {
+                "id": "dungeon.mcp",
+                "label": "Dungeon"
             }
         ]
     }
