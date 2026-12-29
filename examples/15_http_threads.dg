@@ -1,0 +1,18 @@
+# Máy chủ HTTP dùng nhiều nhân: mỗi thread có App riêng, số đếm chung nằm trong Arc.
+# Chạy: dg run --release examples/15_http_threads.dg   rồi mở http://127.0.0.1:8080/ (Ctrl+C để dừng)
+import std.http
+
+fn build(seen: Arc[int]) -> http.App:
+    var app = http.app()
+    app.get("/", fn(r):
+        seen.update(fn(n: inout int):
+            n += 1
+        )
+        return http.text(200, f"Lượt xem: {seen.get()}")
+    )
+    return app
+
+async fn main():
+    let seen = arc(0)
+    let e = await http.serve_threads(4, "127.0.0.1:8080", fn(): build(seen))
+    print(e.text())

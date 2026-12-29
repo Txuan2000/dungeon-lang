@@ -1,0 +1,10 @@
+# expect-panic: `run_threads` không dùng `Options.tls`; gọi `app.tls(..)` trong `make`
+import std.http
+import std.net
+
+async fn main():
+    var opt = http.options()
+    opt.tls = Some(net.TlsConfig(id=0, client_ca=""))
+    match http.bind("127.0.0.1:0", opt):
+        Err(e) => print(e.text())
+        Ok(server) => print((await server.run_threads(2, fn(): http.app())).text())

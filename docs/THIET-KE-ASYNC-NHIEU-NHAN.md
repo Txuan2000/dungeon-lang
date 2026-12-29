@@ -1,6 +1,6 @@
 # Đề xuất: `async` trên nhiều nhân (F26)
 
-Trạng thái: **bước 1, 2 và 3 đã duyệt và làm xong** (29/12/2026): `task.on_threads` chạy song song, mỗi thread có socket riêng và chuyển được kết nối cho nhau. Bước 4 chờ duyệt.
+Trạng thái: **cả bốn bước đã duyệt và làm xong** (29/12/2026): `task.on_threads` chạy song song, mỗi thread có socket riêng và chuyển được kết nối cho nhau; `http.serve_threads` phục vụ HTTP trên nhiều nhân.
 
 ## Vì sao cần
 
@@ -99,8 +99,27 @@ Bước này tìm ra một lỗi S1 có sẵn: callback C chạy trên thread c�
 - Chương trình một thread so với bước 2 (24.000 lượt hỏi đáp, 25 lượt xen kẽ): phân vị 10% +0,2%, trung vị +0,6%, trong mức nhiễu.
 - 400 vòng, mỗi vòng 4 thread bỏ lại socket mở và lần đợi đang treo: số handle và bộ nhớ của tiến trình không tăng (Windows).
 
+## Kết quả bước 4
+
+- `http.serve_threads(n, addr, make)` đúng như đề xuất, thêm `Server.run_threads(n, make)` cho máy chủ có `Options` riêng hoặc tự gọi `close()`/`drain()`, và `App.tls` để mỗi thread có `TlsConfig` của nó.
+- Khác đề xuất: không chia lần lượt mà giao kết nối mới cho thread đang giữ ít kết nối nhất. Kết nối giữ mở và WebSocket sống lâu, chia lần lượt sẽ lệch dần khi có kết nối đóng.
+- `/plain`, 72 kết nối giữ mở từ 6 thread của máy khách, chạy cùng máy (Windows x64, 12 nhân, hai lượt đo):
+
+| Cách chạy | req/s | So với `run` |
+| --- | --- | --- |
+| `run` | 21.800–22.400 | 1 |
+| `run_threads(1)` | 21.800–22.100 | 1,0 |
+| `run_threads(2)` | 42.200–42.400 | 1,9 |
+| `run_threads(4)` | 83.200–83.600 | 3,8 |
+| `run_threads(8)` | 119.700 | 5,4 (máy khách chiếm các nhân còn lại) |
+
+- Mỗi request một kết nối mới: khoảng 8.000 kết nối/giây (`run`: 6.400), không tăng theo số thread; máy khách mạnh hơn đạt 10.000. Lúc đó thread `accept` mới dùng khoảng nửa nhân, nên giới hạn nằm ở
+  việc mở và đóng kết nối của Windows và máy khách, chưa phải ở thread `accept`.
+- 1.200 vòng mở, chia, bỏ dở bốn request đang treo rồi `drain`: số handle và bộ nhớ của tiến trình không tăng (Windows).
+- `main` kết thúc mà chưa gọi `close()` hay `drain()` thì chương trình đợi các thread mãi. `http.serve_threads` tự gọi `drain`.
+
 ## Chưa biết
 
 - Giá của việc đọc biến riêng theo thread trên macOS và Linux: chưa đo.
-- Tốc độ khi mỗi request mở một kết nối mới: một thread nhận kết nối có thể thành nút thắt. Chưa đo.
+- Trần của thread `accept` khi mỗi request mở một kết nối mới: chưa chạm tới (xem kết quả bước 4).
 - Chưa đo trên Linux và macOS.

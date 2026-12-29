@@ -645,6 +645,64 @@ async fn main():
     print(got[0] + got[1], got[2] + got[3] + got[4], got[5])
 "#;
 
+const SPREAD: &str = r#"
+import std.fetch
+import std.fs
+import std.http
+import std.net
+import std.task
+
+fn file(p: str) -> str:
+    match fs.read_text(p):
+        Ok(t) => return t
+        Err(_) => panic(p)
+
+fn ok[T](r: owned Result[T, net.Error]) -> T:
+    match r:
+        Ok(v) => return v
+        Err(e) => panic(e.text())
+
+fn site(made: Arc[int]) -> http.App:
+    made.update(fn(n: inout int):
+        n += 1
+    )
+    var app = http.app()
+    app.tls(ok(net.tls_config(file("cert.pem"), file("key.pem"))))
+    app.get("/", fn(r): http.text(200, "xin chào"))
+    return app
+
+async fn visit(url: str, ca: str) -> int:
+    var r = fetch.request("GET", url)
+    r.ca_pem = ca
+    match await fetch.send(r):
+        Ok(res) => return res.status
+        Err(e) => panic(e.text())
+
+async fn visits(server: http.Server) -> int:
+    let url = "https://localhost:" + server.local_addr().split(":")[1] + "/"
+    let ca = file("ca.pem")
+    var asked: list[task.Task[int]] = []
+    for _ in range(0, 9):
+        let (to, trust) = (url, ca)
+        asked.push(visit(to, trust))
+    var sum = 0
+    for a in asked:
+        sum += await a
+    await server.drain(2000)
+    return sum
+
+async fn main():
+    let made = arc(0)
+    let alone = ok(http.bind("127.0.0.1:0", http.options()))
+    let one = alone.run(site(made))
+    print("run", await visits(alone), (await one).text())
+    made.set(0)
+    let crowd = ok(http.bind("127.0.0.1:0", http.options()))
+    let many = crowd.run_threads(3, fn(): site(made))
+    print("run_threads", await visits(crowd), (await many).text())
+    assert(made.get() == 3 or made.get() == 1)
+"#;
+
 const FOREIGN: &str = r#"
 import std.fs
 import std.net
@@ -698,6 +756,7 @@ fn server_side_handshake_and_echo() {
         std::fs::write(dir.join("wss.dg"), WSS).unwrap();
         std::fs::write(dir.join("threads.dg"), THREADS).unwrap();
         std::fs::write(dir.join("foreign.dg"), FOREIGN).unwrap();
+        std::fs::write(dir.join("spread.dg"), SPREAD).unwrap();
         for (release, backend, js) in configs() {
             let exe = build(&dir, "srv", release, backend, js);
             let out = run(&dir, &exe, js);
@@ -723,6 +782,12 @@ fn server_side_handshake_and_echo() {
             let exe = build(&dir, "wss", release, backend, js);
             let out = run(&dir, &exe, js);
             assert_eq!(out, "wss 101 1004000\n", "{release} {backend:?} js={js}");
+            let exe = build(&dir, "spread", release, backend, js);
+            let out = run(&dir, &exe, js);
+            assert_eq!(
+                out, "run 1800 kết nối đã đóng\nrun_threads 1800 kết nối đã đóng\n",
+                "{release} {backend:?} js={js}"
+            );
             if js {
                 continue;
             }

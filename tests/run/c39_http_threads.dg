@@ -1,0 +1,73 @@
+import std.http
+import std.net
+import std.task
+
+fn ok[T](r: owned Result[T, net.Error]) -> T:
+    match r:
+        Ok(v) => return v
+        Err(e) => panic(e.text())
+
+fn build(seen: Arc[int]) -> http.App:
+    var app = http.app()
+    app.get("/cong/:n", fn(r):
+        seen.update(fn(all: inout int):
+            all += r.param("n").parse_int().unwrap_or(0)
+        )
+        return http.text(200, r.param("n"))
+    )
+    app.on_async("GET", "/cham", fn(r): slow(seen))
+    app.after(fn(r, res): res.with_header("X-Nguon", "make"))
+    return app
+
+async fn slow(seen: Arc[int]) -> http.Response:
+    seen.update(fn(all: inout int):
+        all += 1000
+    )
+    await task.sleep_ms(200)
+    return http.text(200, "trả lời đủ")
+
+async fn ask(addr: str, path: str) -> str:
+    let s = ok(await net.connect(addr))
+    ok(await s.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+    var got = ""
+    while true:
+        let part = ok(await s.read(4096))
+        if part == "":
+            break
+        got += part
+    s.close()
+    assert(got.starts_with("HTTP/1.1 200") and got.to_lower().contains("x-nguon: make"), got)
+    match got.find("\r\n\r\n"):
+        Some(at) => return got.slice(at + 4, got.len())
+        None => return got
+
+async fn main():
+    let seen = arc(0)
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            let running = server.run_threads(4, fn(): build(seen))
+            var asked: list[task.Task[str]] = []
+            for i in range(1, 41):
+                let to = addr
+                asked.push(ask(to, f"/cong/{i}"))
+            var total = 0
+            for a in asked:
+                total += (await a).parse_int().unwrap_or(0)
+            print("cả server:", total, seen.get())
+            let to = addr
+            let waiting = ask(to, "/cham")
+            while seen.get() < 1000:
+                await task.sleep_ms(1)
+            await server.drain(5000)
+            print("request đang chạy:", await waiting)
+            print((await running).text())
+            match await net.connect(addr):
+                Err(_) => print("không nhận khách mới")
+                Ok(s) => s.close()
+    match http.bind("127.0.0.1:0", http.options()):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            server.close()
+            print("đóng trước khi chạy:", (await server.run_threads(2, fn(): build(seen))).text())

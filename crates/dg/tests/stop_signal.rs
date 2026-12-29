@@ -22,6 +22,7 @@ void ask_stop(void) { kill(getpid(), SIGTERM); }
 "#;
 
 const MAIN: &str = r#"import c "ctl.h" as ctl
+import std.http
 import std.io
 import std.os
 import std.task
@@ -49,6 +50,9 @@ async fn main():
         )
         await os.stop_signal()
         print("dọn xong")
+    elif os.args()[0] == "web":
+        let asking = ask_later()
+        print((await http.serve_threads(3, "127.0.0.1:0", fn(): http.app())).text())
     else:
         let first = waiter("lần đầu")
         ask_stop()
@@ -114,6 +118,10 @@ fn first_signal_stops_gently_and_second_kills() {
         assert_eq!(lines.pop(), Some("dọn xong"), "{out}");
         lines.sort_unstable();
         assert_eq!(lines, ["hai", "một"]);
+        assert!(ok);
+
+        let (out, ok) = stoppable(&exe, &["web"]);
+        assert_eq!(out, "kết nối đã đóng\n");
         assert!(ok);
 
         let (out, ok) = stoppable(&exe, &["hai-lan"]);

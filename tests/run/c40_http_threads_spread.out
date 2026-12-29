@@ -1,0 +1,9 @@
+mỗi thread: [2, 2, 2] số App: 3
+chỗ trống về đúng thread: true
+WebSocket nhận 1001: true
+kết nối đã đóng
+0 đóng: true
+1 đóng: true
+2 đóng: true
+3 đóng: true
+5 đóng: true

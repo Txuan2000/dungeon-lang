@@ -1481,6 +1481,15 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
     PSA), nên bản kèm theo dịch với `MBEDTLS_THREADING_PTHREAD` trên Linux và macOS;
     các bảng nó lập ở lần gọi đầu mà không khóa (TSan bắt được ngày 29/12/2026) được lập đúng một lần trong `dgm_ready`, còn bảng AES là hằng. Trên Windows chỉ DTLS dùng mbedTLS, và DTLS chỉ chạy ở `main`.
   Không thêm `unsafe:`. Test: `tests/run/c37_*`, `c38_*`, `tests/panic/on_threads_{socket,child}`, `net_tls` (`threads`, `foreign`); TSan chạy cả TLS trong job `sanitize-tls`.
+- **`http.serve_threads(n, addr, make)`, `Server.run_threads(n, make)`** (29/12/2026, bước 4): thread gọi hàm giữ cổng và `accept`, rồi `detach` kết nối và gửi cho một trong `n` thread của `task.on_threads` qua `thread.channel`.
+  **Ngoài `unsafe:` có gây UB được không? Không**: phần này viết hoàn toàn bằng Dungeon an toàn trên `on_threads`, kênh, `Arc` và `detach`/`attach`, không thêm dòng C hay `unsafe:` nào.
+  - `App` chứa closure không `Send` nên không đi qua thread: mỗi thread gọi `make()` để có `App`, bảng kết nối (`Live`) và cấu hình TLS riêng. `make` bắt `Rc` là lỗi biên dịch. `Options.tls` cùng `run_threads` là panic ngay
+    lúc mở, không đợi tới kết nối đầu tiên.
+  - Kết nối mới tới thread đang giữ ít kết nối nhất (`Desk.held`, một `Arc[int]` mỗi thread; hòa thì lần lượt). Tổng các số đó là `max_connections` của cả server.
+  - Dừng: `close()` đóng cổng, vòng `accept` kết thúc rồi gửi `Close` cho mọi thread sau kết nối cuối cùng, nên không kết nối nào nằm lại trong kênh. `drain(ms)` gửi thêm hạn chót. Thread trả về khi hết request đang xử lý hoặc hết hạn;
+    kết nối còn lại của nó bị đóng.
+  - `main` kết thúc mà chưa `close()` thì chương trình đợi các thread mãi, như mọi `task.on_threads` chưa xong.
+  Test: `tests/run/c39_*`, `c40_*`, `tests/panic/http_threads_*`, `tests/fail/http_threads_rc`, `net_tls` (`spread`), `stop_signal` (`web`).
 
 ### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)
 
