@@ -127,7 +127,7 @@ xóa dòng đó và ghi vào phần "Đã làm được".
 
 | Giới hạn | Hiện trạng / cách né | Xử lý |
 | --- | --- | --- |
-| `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ in dòng đã cấp phát, trừ lần tạo khung của một `async fn` (bản debug vẫn có dòng gọi trong ngăn xếp) | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
+| `ir::Builtin::SetLoc` còn trong IR chỉ làm dấu vị trí lúc biên dịch (không sinh mã); vài panic sâu (extern C random/stdin, `recv`, `spawn`) vẫn đặt vị trí qua biến thread-local trước lời gọi; panic hết bộ nhớ in dòng đã cấp phát, kể cả lần tạo khung của một `async fn` (dòng gọi nó) | Gắn vị trí vào từng `Rvalue`/`Place` cần tái cấu trúc IR | 5 |
 | Backtrace: chỉ bản debug (module Python đưa cả backtrace vào thông điệp của exception) | Vòng 64 khung mỗi thread | 6 |
 
 **Giai đoạn 5 — nợ từ MVP (cắt theo quyết định 06/12/2026)**

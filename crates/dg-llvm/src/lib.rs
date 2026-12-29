@@ -462,6 +462,13 @@ impl Fx<'_, '_> {
         }
     }
 
+    fn task_site(&mut self, ret: &Ty) {
+        if matches!(ret, Ty::Receiver(_)) {
+            let at = self.loc_ptr();
+            self.call("dg_w_task_site", &[("ptr", at)], None);
+        }
+    }
+
     fn enter_cleanup_frame(&mut self, slots: &[LocalId]) {
         let pairs = self.tmp(16 * slots.len() as u32 + 8, 8);
         for (n, &l) in slots.iter().enumerate() {
@@ -1001,6 +1008,7 @@ impl Fx<'_, '_> {
                         }
                     });
                 }
+                self.task_site(&callee.ret);
                 let name = self.cg.fname(*fid);
                 let a: Vec<String> = av.iter().map(|(t, v)| format!("{t} {v}")).collect();
                 let a = a.join(", ");
@@ -1242,6 +1250,7 @@ impl Fx<'_, '_> {
                 } else {
                     self.tmp_for(&ret)
                 };
+                self.task_site(&ret);
                 self.op(format!(
                     "call void {code}(ptr {env}, ptr {out}, ptr {argv})"
                 ));

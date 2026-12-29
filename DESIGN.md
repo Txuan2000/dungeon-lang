@@ -1016,7 +1016,8 @@ lib_dirs = ["/usr/lib"]      # -L
   `random`/`io`, `Channel.recv`, `spawn`). Chỗ gọi chúng (và chỉ chúng) gán `dg_loc_p`/`curLoc` ngay trước lời gọi;
   `dg_panic_bytes`/`dg_panic_cstr` đọc biến đó. `hết bộ nhớ` (`dg_panic_oom`) cũng vậy: lệnh nào cấp phát thì ghi biến đó
   trước khi cấp phát; `push`, `insert`, `extend`, chèn dict và nối chuỗi chỉ ghi ở nhánh phải nới bộ nhớ, nên đường nóng
-  không đổi. Test: `crates/dg/tests/oom_location.rs` (build với `DG_ALLOC_BUDGET`).
+  không đổi. Khung của `async fn` do hàm khởi tạo cấp phát mà hàm đó không có vị trí riêng, nên nơi gọi (mọi lời gọi trả `Receiver`) ghi biến đó trước.
+  Test: `crates/dg/tests/oom_location.rs` (backend C, Cranelift và LLVM, build với `DG_ALLOC_BUDGET`).
 - In ra (C `dg_panic_at`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
   Cùng một runtime cho C, Cranelift, `--release` và JS nên byte-giống nhau.
   Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).

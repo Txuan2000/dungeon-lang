@@ -1932,6 +1932,14 @@ static PyObject* dg_pyout_$K(const $C* v) {
     }
 
     /// `DG_BT_SITE(loc) ` before a call into Dungeon code: the call site the callee records.
+    fn task_site(&self, ret: &Ty) -> String {
+        if matches!(ret, Ty::Receiver(_)) {
+            format!("dg_loc_p = {}, ", self.loc)
+        } else {
+            String::new()
+        }
+    }
+
     fn bt_site(&self) -> String {
         if self.bt {
             format!("DG_BT_SITE({}) ", self.loc)
@@ -2274,8 +2282,17 @@ static PyObject* dg_pyout_$K(const $C* v) {
 
     /// Returns a C expression; statements it needs (temp declarations) go to `pre`.
     fn rvalue(&mut self, f: &Func, rv: &Rvalue, pre: &mut String) -> String {
-        if self.allocates(f, rv) {
-            let _ = write!(pre, "dg_loc_p = {}; ", self.loc);
+        let builds_a_task = matches!(
+            rv,
+            Rvalue::CloNew(..) | Rvalue::Builtin(Builtin::ChannelNew | Builtin::TaskSpawn, ..)
+        );
+        if self.allocates(f, rv) && !(builds_a_task && self.loc == "NULL") {
+            let caller_line = if builds_a_task && self.loc == "L" {
+                "if (L) "
+            } else {
+                ""
+            };
+            let _ = write!(pre, "{caller_line}dg_loc_p = {}; ", self.loc);
         }
         self.rvalue_expr(f, rv, pre)
     }
@@ -2290,7 +2307,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
             }
             Rvalue::Builtin(b, _, ret) => match b {
                 RcNew | StrLines | StrSplit | StrChars | PtrToStr | TaskSpawn | JobStart
-                | GroupNew | GroupSpawn | Sleep => true,
+                | GroupNew | GroupSpawn | Sleep | ChannelNew => true,
                 JoinWait | DictGet | DictKeys | DictValues => {
                     self.clone_allocates(ret, &mut vec![])
                 }
@@ -2352,7 +2369,8 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let mut a = vec![format!("({c}){acc}env")];
                 a.extend(args.iter().map(|a| self.operand(f, a).0));
                 format!(
-                    "({}(({fp})({c}){acc}code)({}))",
+                    "({}{}(({fp})({c}){acc}code)({}))",
+                    self.task_site(&ret),
                     self.bt_site(),
                     a.join(", ")
                 )
@@ -2413,7 +2431,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                     String::new()
                 };
                 let at = if at.is_empty() && self.p.funcs[*fid].extern_c.is_none() {
-                    self.bt_site()
+                    self.task_site(&self.p.funcs[*fid].ret) + &self.bt_site()
                 } else {
                     at
                 };
