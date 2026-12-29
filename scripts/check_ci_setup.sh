@@ -89,6 +89,18 @@ if grep -rnE '<std>/[a-z0-9_]+\.dg:[0-9]+' crates/*/tests tests --include=*.rs -
 fi
 echo "no test pins a line number inside std"
 
+if grep -nE '\(tại .*\.dg:[0-9]+' "${EXPECTED_DIR:-tests/run}"/*.out; then
+    echo "FAIL the file name in a panic depends on how the program was built; print only the text before \" (tại \""
+    exit 1
+fi
+echo "no expected output holds the path of a test"
+
+if grep -nE 'cmp -s "\$CASE\.e" ' "${RUN_ALL:-tests/run_all.sh}"; then
+    echo "FAIL debug and release print different backtraces: compare their stderr with same_messages"
+    exit 1
+fi
+echo "messages of two builds are compared without their backtraces"
+
 runtime="${RUNTIME_H:-crates/dg-cgen/runtime/dg_rt.h}"
 if ! grep -A1 '^static void dg_task_cancel_on_panic(void) {' "$runtime" | tail -n 1 | grep -qE '^ *if \(!dg_x\.on\) return;'; then
     echo "FAIL a panic on a worker thread must leave before it reads the executor's variables: that read is a data race"

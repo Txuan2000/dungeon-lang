@@ -81,6 +81,7 @@ add std-docs     host  1 'cargo test -q -p dg --bin dg -- doc:: rust_dep:: build
 add samples      host  1 'cargo test -q -p dg --test milestones -- passes_its_own_tests'
 add ai-harness   host  1 'python3 docs/dungeon-ai-harness/eval/run_eval.py --self-test --dg "$DG_BIN"'
 add mac-link     host  1 'cargo test -q -p dg-opt --test corpus for_macos'
+add backtrace    host  1 'cargo test -q -p dg --test backtrace'
 add audit        host  1 'cargo audit'
 add fuzz         host  0 'DG_FUZZ_ITERS=200000 cargo test --release -p dg-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh "$DG_BIN"'
 add l-build      linux 0 'cargo build -p dg'

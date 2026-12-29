@@ -29,13 +29,17 @@ async fn nested(i: int) -> str:
             let xs = [e]
             return xs[i - 2] + xs[i]
 
+fn without_place(message: str) -> str:
+    let parts = message.split(" (tại ")
+    return f"{parts[0]} {parts.len()}"
+
 async fn main():
     for i in range(6):
         match await task.catch_panic(fn(): deep(i, f"n{i}")):
             Ok(s) => print("ok", s)
-            Err(e) => print("err", e)
+            Err(e) => print("err", without_place(e))
     for i in [0, 3, 2]:
         match await task.catch_panic(fn(): nested(i)):
             Ok(s) => print("ok", s)
-            Err(e) => print("err", e)
+            Err(e) => print("err", without_place(e))
     print("xong")

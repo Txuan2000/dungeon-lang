@@ -118,7 +118,7 @@ t_run() {
     [ "${DG_TEST_SPLIT:-${CI:+1}}" = 1 ] || return
     run_dg build "$file" --release --incremental=300 -o "$CASE-inc$exe" >"$CASE.ie" 2>&1
     if ! grep -q 'ghi chú' "$CASE.ie" && "$CASE-inc$exe" >"$CASE.io" 2>"$CASE.ie" \
-        && cmp -s "$CASE.o" "$CASE.io" && cmp -s "$CASE.e" "$CASE.ie"; then
+        && cmp -s "$CASE.o" "$CASE.io" && same_messages "$CASE.e" "$CASE.ie"; then
         pass "incremental==debug $file"
     else
         fail "incremental!=debug $file"

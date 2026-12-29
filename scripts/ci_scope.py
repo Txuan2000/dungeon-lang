@@ -74,7 +74,7 @@ STAGES = {
     "extension": "docs",
     "run-all": "run-all-linux", "terminal": "test-windows (run-all)", "drivers": "sanitize", "c-warnings": "sanitize",
     "parser": "test-windows (crates)", "std-docs": "test-linux (crates)", "samples": "test-windows (dg)",
-    "cross-build": "cross", "mac-link": "cross", "linker": "scratch",
+    "cross-build": "cross", "mac-link": "cross", "backtrace": "test-windows (dg)", "linker": "scratch",
 }
 CACHE_KEY = re.compile(r"(^|/)Cargo\.(lock|toml)$|^crates/dg/src/toolchain\.rs$|^\.github/actions/setup/")
 
