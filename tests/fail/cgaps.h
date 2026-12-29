@@ -30,6 +30,7 @@ Wide wide_make(void);
 typedef struct { int a; } Hidden __attribute__((aligned(64)));
 Hidden hidden_make(void);
 typedef int Count;
+#define SLOTS 4
 
 #define ADD(a, b) ((a) + (b))
 #define REPEAT do { } while (0)

@@ -94,7 +94,7 @@ Các cú pháp sau đã được cài đặt và thuộc về ngôn ngữ, dù c
 | Thành phần | Cú pháp | Ghi chú |
 | --- | --- | --- |
 | Hằng `const` | `const KEY: i32 = 262` | Chỉ là hằng gắn tên (binding), không phải khai báo của người dùng: xuất hiện trong binding C tự sinh. Mã Dungeon thường dùng `let` hoặc hàm trả về giá trị; viết `const` ngoài binding là lỗi |
-| Mảng độ dài cố định | `array[T, N]` | `N` là số nguyên literal > 0; kiểu Copy; `a[i]` kiểm biên, `a.len()`, `for x in a:` |
+| Mảng độ dài cố định | `array[T, N]` | `N` là số nguyên literal > 0; kiểu Copy; `a[i]` kiểm biên (chỉ số hằng ngoài phạm vi là lỗi biên dịch), `a.len()`, `for x in a:` |
 | Trả về tham chiếu | `fn first(xs: list[int]) -> ref int:` | Kết quả mượn từ tham số duy nhất kiểu reference; không cú pháp lifetime |
 | `ref struct` | `ref struct View:` + trường `item: ref T` | Chỉ sống trên stack (mục 4) |
 | Biên dịch có điều kiện | `when os == "linux" and arch == "x86_64":` | `os` và `arch` đánh giá lúc biên dịch; dùng ở top-level và trong thân hàm; `arch` nhận `x86_64`, `aarch64`, `riscv64`, `wasm32` |

@@ -1,0 +1,6 @@
+fn main():
+    var a: array[int, 3] = [1, 2, 3]
+    a[2] = a[0] + a[2]
+    print(a[0], a[2])
+    let m: array[array[int, 2], 3] = [[1, 2], [3, 4], [5, 6]]
+    print(m[2][1], m[0][0])

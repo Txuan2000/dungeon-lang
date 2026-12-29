@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: chỉ số 5 ngoài phạm vi của `array[int, 5]`
+fn main():
+    let a: array[int, 5] = [1, 2, 3, 4, 5]
+    print(a[5])

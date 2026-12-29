@@ -898,6 +898,33 @@ impl<'g> Cx<'g> {
             self.unify_at(i.span, &INT, &t);
         }
     }
+    fn index_in_array(&mut self, i: &Expr, element: &Ty, len: u32) {
+        let Some(at) = self.constant_int(i) else {
+            return;
+        };
+        if (0..i128::from(len)).contains(&at) {
+            return;
+        }
+        let array = self.name(&Ty::Array(Box::new(element.clone()), len));
+        self.err(
+            Diag::error(i.span, format!("chỉ số {at} ngoài phạm vi của `{array}`"))
+                .help(format!("chỉ số hợp lệ là 0 đến {}", len.saturating_sub(1))),
+        );
+    }
+    fn constant_int(&self, e: &Expr) -> Option<i128> {
+        let value = match self.t.res.get(&e.id) {
+            Some(Res::Const(c)) => &self.g.consts[*c].value,
+            _ => e,
+        };
+        match &value.kind {
+            ExprKind::Lit(Lit::Int(v)) => i128::try_from(*v).ok(),
+            ExprKind::Unary(UnOp::Neg, x) => match &x.kind {
+                ExprKind::Lit(Lit::Int(v)) => i128::try_from(*v).ok().map(|v| -v),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     fn expect(&mut self, e: &'g Expr, want: &Ty) -> Ty {
         let t = self.expr_want(e, want);
         self.unify_at(e.span, want, &t);
@@ -2550,8 +2577,9 @@ impl<'g> Cx<'g> {
                         self.index_arg(i);
                         *el
                     }
-                    Ty::Array(el, _) => {
+                    Ty::Array(el, n) => {
                         self.index_arg(i);
+                        self.index_in_array(i, &el, n);
                         *el
                     }
                     Ty::Dict(k, v) => {

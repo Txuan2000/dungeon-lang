@@ -6,6 +6,7 @@
 
 **Cần để ý khi nâng cấp:** struct C cần căn lề trên 16 byte nay chỉ dùng qua `ptr[...]`; trước đây giữ nó theo giá trị trong `list` có thể gây lỗi bộ nhớ.
 `==` trên struct C có field không nhập được nay là lỗi biên dịch; trước đây nó bỏ qua các field đó và có thể trả `true` sai.
+`array[T, N]` với chỉ số hằng ngoài phạm vi nay không biên dịch được, kể cả ở nhánh không bao giờ chạy tới.
 
 ### Thêm
 - `import c` nhập biến toàn cục (`extern int counter;`) thành hàm trả con trỏ: `unsafe:` rồi `lib.counter().read()`, `.write(v)`; mảng dùng `.offset(i)`.
@@ -15,6 +16,7 @@
 - `import c` một header C++ hướng dẫn cách bọc bằng `extern "C"`. Thiếu mã của hàm C lúc link thì nói tên hàm và chỗ cần thêm, thay vì báo lỗi nội bộ.
 - `dg test` chạy cả `@test` trong các module của project mà file được import; tên in ra và bộ lọc có kèm đường dẫn module. Test trong gói `[deps]` không chạy.
 - `dg run|build|check|test|verify file.dg` với file nằm trong `src/` của một project dùng `dg.toml` của project đó (`[c-deps]`, `[deps]`, `[host-deps]`).
+- Đọc hoặc ghi `array[T, N]` bằng chỉ số hằng ngoài phạm vi (`a[10]` khi `N` là 5, `a[-1]`, hằng của header C) là lỗi biên dịch; trước đây chương trình build được rồi panic khi chạy.
 
 ### Sửa
 - Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.

@@ -387,7 +387,7 @@ không cho phép bỏ `unsafe:`; nó chỉ che việc unsafe ở ranh giới wra
 Hoàn thiện FFI (cú pháp riêng của dg, đặc tả chưa quy định):
 
 - Mảng cố định `array[T, N]` (field mảng của struct C, hoặc biến): literal `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong
-  đợi là mảng, `a[i]` có kiểm biên, `a.len()`, `for x in a:`, `a.to_str()` cho `array[u8, N]`.
+  đợi là mảng, `a[i]` có kiểm biên (chỉ số hằng ngoài phạm vi là lỗi biên dịch), `a.len()`, `for x in a:`, `a.to_str()` cho `array[u8, N]`.
 - Union C (`@c_union` trong binding): tạo bằng đúng một field `Num(i=7)`, ghi field an toàn, đọc field
   trong `unsafe:`, hiển thị `Num(..)`.
 - Hàm C varargs (`@c_varargs`): thêm đối số số, bool, `ptr`, `str` sau tham số cố định.

@@ -1,0 +1,6 @@
+# expect-error-line: 5
+# hint: chỉ số 3 ngoài phạm vi của `array[int, 3]`
+fn main():
+    var a: array[int, 3] = [1, 2, 3]
+    a[3] = 4
+    print(a)

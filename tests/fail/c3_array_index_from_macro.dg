@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: chỉ số 4 ngoài phạm vi của `array[int, 4]`
+import c "cgaps.h" as g
+
+fn main():
+    let a: array[int, 4] = [1, 2, 3, 4]
+    print(a[g.SLOTS])

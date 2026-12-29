@@ -704,7 +704,7 @@ nằm trong `unsafe:` như giai đoạn 3.
 - Kiểu `array[T, N]` (N là số nguyên literal > 0) dùng được ở mọi chỗ kiểu (field, tham số, biến). Copy.
   T: số, bool, `ptr`, struct C, mảng. Literal: `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong đợi là `array[f32, 4]`
   (sai số phần tử → lỗi ``mảng `array[f32, 4]` cần đúng 4 phần tử, có 3``). `a[i]` đọc/ghi có kiểm biên
-  (panic "chỉ số ngoài phạm vi"), `a.len()` (hằng N), `for x in a:`, hiển thị `[1.0, 2.0]`, `==`/`!=` so từng
+  (panic "chỉ số ngoài phạm vi"; chỉ số là literal hoặc `const` mà ngoài phạm vi thì là lỗi biên dịch), `a.len()` (hằng N), `for x in a:`, hiển thị `[1.0, 2.0]`, `==`/`!=` so từng
   phần tử. `a.to_str()` chỉ cho `array[u8, N]` (đọc tới byte 0) — an toàn.
 - Struct `@c_union`: tạo bằng **đúng một** field có tên (`U(i=1)`; khác → lỗi
   ``union C `U` được tạo bằng đúng một field``); ghi field an toàn; **đọc** field phải trong `unsafe:`
