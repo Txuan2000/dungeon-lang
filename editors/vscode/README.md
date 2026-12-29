@@ -29,8 +29,8 @@ In `editors/vscode` of the repository:
 ```sh
 npm ci
 npx @vscode/vsce package
-code --install-extension lang-0.2.0.vsix
+code --install-extension dungeon-lang-0.2.1.vsix
 ```
 
-Remove an older copy first, or two language servers run side by side: `code --uninstall-extension` with
-`dungeon2k.dungeon-lang` or `local.dungeon-lang`.
+If you installed an older copy whose publisher was `local`, remove it first, or two language servers run side by side:
+`code --uninstall-extension local.dungeon-lang`.

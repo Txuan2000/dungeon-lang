@@ -1,8 +1,8 @@
 {
-    "name": "lang",
+    "name": "dungeon-lang",
     "displayName": "Dungeon Language",
     "description": "Write Dungeon (.dg), a fast, memory-safe compiled language: live errors, completion, go to definition, rename, quick fixes and formatting.",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "main": "./extension.js",
     "activationEvents": [
         "onLanguage:dungeon"
