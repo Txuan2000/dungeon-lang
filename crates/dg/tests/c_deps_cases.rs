@@ -349,7 +349,11 @@ fn a_function_without_c_code_names_the_function_and_the_fix() {
         "int value(void);\nint missing_part(void);\n",
         "import c \"lib.h\" as l\n\n@safe\nfn main():\n    unsafe:\n        print(l.missing_part())\n",
     );
-    for args in [&["build"][..], &["build", "--release"]] {
+    for args in [
+        &["build"][..],
+        &["build", "--release"],
+        &["build", "--backend", "c"],
+    ] {
         let o = dg(&dir, args);
         let err = text(&o.stderr);
         assert!(!o.status.success());

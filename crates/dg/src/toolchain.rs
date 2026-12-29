@@ -1421,6 +1421,11 @@ fn link_c(
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        if !out.status.success() {
+            if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
+                return Err(why);
+            }
+        }
         if !out.status.success() && !objects.is_empty() {
             return Err(format!(
                 "build/link với c-deps thất bại ({}); kiểm tra `libs` trong dg.toml.\n{}{}",
@@ -1430,9 +1435,6 @@ fn link_c(
             ));
         }
         if !out.status.success() {
-            if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
-                return Err(why);
-            }
             return Err(format!(
             "mã C sinh ra không biên dịch được bằng zig cc ({}).\n\
              Đây là lỗi nội bộ (bug) của dg, không phải lỗi trong code của bạn — hãy báo lại kèm file {}.\n{}{}",
