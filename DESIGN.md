@@ -568,16 +568,20 @@ let (tx, rx) = thread.channel[str]()
 
 ### dg test
 
-- `@test` trên `fn tên():` hoặc `async fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính; bản `async`
+- `@test` trên `fn tên():` hoặc `async fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính và các module của project mà nó import; bản `async`
   được bọc bằng cùng vòng sự kiện như `async fn main`.
 - Builtin dùng ở mọi nơi: `assert(cond)`, `assert(cond, msg: str)`, `assert_eq(a, b)` (cùng kiểu, so được
   bằng `==`). Panic: `assert thất bại`, `assert thất bại: <msg>`, `assert_eq thất bại: <a> != <b>`
   (a, b hiển thị như trong f-string ở cấp ngoài cùng).
+- Test trong module có tên kèm đường dẫn (`tests.libs.files.same`), bộ lọc so trên tên đó. Test trong gói `[deps]` được kiểm tra kiểu nhưng không
+  chạy (`Loaders::packages`).
 - `dg_front::compile_tests` → `Program.tests`; `main` không bắt buộc, không chạy. Backend: `main(argc,
   argv)` chạy `tests[atoi(argv[1])]` rồi exit 0.
 - `dg test [file.dg] [lọc]`: build debug một lần, chạy từng test thành một tiến trình riêng, tuần tự;
   in `test <tên> ... ok` / `test <tên> ... LỖI` (kèm stderr của nó thụt 4 dấu cách), cuối cùng
   `kết quả: N đạt, M lỗi` (M > 0 → exit 1). Có dg.toml → `src/main.dg`.
+- Mọi lệnh nhận `file.dg`: file nằm dưới `src/` của `dg.toml` gần nhất thì dùng manifest đó (gói, `[c-deps]`, `[host-deps]`), cùng quy tắc với LSP. File
+  ngoài `src/` (`examples/*.dg`) không đọc. Tên file ra, thư mục `build/`, nơi tìm module và đường dẫn trong panic không đổi.
 
 ### dg fmt (crate `dg-fmt`, `format(src) -> Result<String, String>`)
 

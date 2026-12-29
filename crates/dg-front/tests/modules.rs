@@ -3,6 +3,15 @@ use dg_ast::{Diag, SourceMap};
 use dg_front::{compile_with, Loaders, Mode, Output, TargetInfo};
 
 fn run(main: &str, files: &[(&str, &str)]) -> (SourceMap, Result<Output, Vec<Diag>>) {
+    run_as(main, files, &[], Mode::Normal)
+}
+
+fn run_as(
+    main: &str,
+    files: &[(&str, &str)],
+    packages: &[String],
+    mode: Mode,
+) -> (SourceMap, Result<Output, Vec<Diag>>) {
     let load = |n: &str| -> Result<(String, String), String> {
         files
             .iter()
@@ -20,8 +29,9 @@ fn run(main: &str, files: &[(&str, &str)]) -> (SourceMap, Result<Output, Vec<Dia
         c_headers: None,
         modules: Some(&load),
         python: None,
+        packages,
     };
-    let r = compile_with(&mut sm, f, &t, loaders, Mode::Normal);
+    let r = compile_with(&mut sm, f, &t, loaders, mode);
     (sm, r)
 }
 
@@ -108,4 +118,35 @@ fn without_loader_user_imports_are_unsupported() {
     };
     let ds = dg_front::compile(&mut sm, f, &t, None).err().unwrap();
     assert!(ds.iter().any(|d| d.msg.contains("ngoài thư viện chuẩn")));
+}
+
+#[test]
+fn tests_of_project_modules_run_and_those_of_packages_do_not() {
+    let one = "@test\nfn works():\n    assert(true)\n\nfn two() -> int:\n    return 2\n";
+    let files = [("libs.a", one), ("libs.b", one), ("pack", one)];
+    let main = "import libs.a\nimport libs.b\nimport pack\n\n@test\nfn works():\n    assert_eq(a.two() + b.two() + pack.two(), 6)\n\nfn main():\n    print(a.two())\n";
+    let packages = ["pack".to_string()];
+    let names = |mode| {
+        let (sm, r) = run_as(main, &files, &packages, mode);
+        let out = r.unwrap_or_else(|ds| {
+            panic!("{}", ds.iter().map(|d| d.render(&sm)).collect::<String>())
+        });
+        dg_ir::validate::validate(&out.program).unwrap();
+        let tests = out.program.tests.into_iter();
+        tests.map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(Mode::Tests),
+        ["works", "libs.a.works", "libs.b.works"]
+    );
+    assert!(names(Mode::Normal).is_empty());
+}
+
+#[test]
+fn a_test_with_the_wrong_shape_is_an_error_in_a_module_too() {
+    let e = errors(
+        "import util\n\nfn main():\n    print(1)\n",
+        &[("util", "@test\nfn works(a: int):\n    print(a)\n")],
+    );
+    assert!(e.contains("hàm `@test` phải có dạng"), "{e}");
 }

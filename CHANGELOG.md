@@ -13,6 +13,8 @@
   macro mà chỉ C tính được (`sizeof`, tràn số không dấu, dịch phải số âm).
 - Dùng một khai báo C không nhập được thì lỗi nói nguyên nhân và mẫu hàm bọc C. `dg build`, `check` và `verify` ghi chú khi header của project có khai báo như vậy; `dg bindgen x.h` liệt kê tất cả.
 - `import c` một header C++ hướng dẫn cách bọc bằng `extern "C"`. Thiếu mã của hàm C lúc link thì nói tên hàm và chỗ cần thêm, thay vì báo lỗi nội bộ.
+- `dg test` chạy cả `@test` trong các module của project mà file được import; tên in ra và bộ lọc có kèm đường dẫn module. Test trong gói `[deps]` không chạy.
+- `dg run|build|check|test|verify file.dg` với file nằm trong `src/` của một project dùng `dg.toml` của project đó (`[c-deps]`, `[deps]`, `[host-deps]`).
 
 ### Sửa
 - Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.

@@ -488,6 +488,7 @@ impl Index {
                 c_headers: Some(&headers),
                 modules: Some(&modules),
                 python: ctx.python,
+                packages: &[],
             };
             dg_front::analyze_with(&mut sm, id, &host_target_info(), loaders)
         }));

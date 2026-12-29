@@ -1,5 +1,5 @@
 use crate::{
-    cdeps, deps_setup, enter_project_root, front, host_target, inspect, load_input, lower_async,
+    cdeps, enter_project_root, front, host_target, input_deps, inspect, load_input, lower_async,
     main_dir, python, source, toolchain, try_clif, Asked,
 };
 use dg_verify::{Finding, Report, Status, Verdict};
@@ -56,7 +56,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         cdeps::check_host_deps(m, target.name, target.name)?;
     }
-    let (pkgs, mut env, _) = deps_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, mut env, _) = input_deps(&input)?;
     if let Some(m) = &input.manifest {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }

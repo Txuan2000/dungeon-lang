@@ -214,6 +214,7 @@ pub struct Loaders<'a> {
     pub c_headers: Option<CHeaders<'a>>,
     pub modules: Option<ModuleLoader<'a>>,
     pub python: Option<&'a str>,
+    pub packages: &'a [String],
 }
 
 /// Front end entry. `main_file` is already in `sm`; std modules (embedded with include_str!)
@@ -229,7 +230,8 @@ pub fn compile(
 }
 
 /// Test mode (`dg test`): like `compile`, but `main` is optional and not run; every
-/// `@test fn name():` of the main file is checked, lowered and listed in `Program.tests`.
+/// `@test fn name():` of the main file and of the project modules it imports (not of std or of
+/// `[deps]` packages) is checked, lowered and listed in `Program.tests`.
 /// No `@test` fn → error "không có hàm `@test` nào".
 pub fn compile_tests(
     sm: &mut SourceMap,
@@ -350,6 +352,7 @@ fn ch(c_headers: Option<CHeaders>) -> Loaders {
         c_headers,
         modules: None,
         python: None,
+        packages: &[],
     }
 }
 
@@ -594,10 +597,14 @@ fn run_pipeline(
             None
         }
     };
+    let runs_tests = |m: &resolve::ModuleInfo| {
+        let first = m.name.split('.').next().unwrap_or_default();
+        !m.user || !loaders.packages.iter().any(|p| p == first)
+    };
     let mut tests: Vec<resolve::FnId> = (0..g.fns.len())
-        .filter(|&f| g.fns[f].is_test && g.fns[f].module == resolve::MAIN)
+        .filter(|&f| g.fns[f].is_test && runs_tests(&g.modules[g.fns[f].module]))
         .collect();
-    tests.sort_by_key(|&f| g.fns[f].decl.span.lo);
+    tests.sort_by_key(|&f| (g.fns[f].module, g.fns[f].decl.span.lo));
     if test_mode && tests.is_empty() {
         diags.push(
             Diag::error(
@@ -763,7 +770,14 @@ fn run_pipeline(
     let tests: Vec<(String, usize)> = if test_mode {
         tests
             .iter()
-            .map(|&f| (g.fns[f].name.clone(), ids[&(f, vec![])]))
+            .map(|&f| {
+                let d = &g.fns[f];
+                let name = match d.module {
+                    resolve::MAIN => d.name.clone(),
+                    m => format!("{}.{}", g.modules[m].name, d.name),
+                };
+                (name, ids[&(f, vec![])])
+            })
             .collect()
     } else {
         vec![]

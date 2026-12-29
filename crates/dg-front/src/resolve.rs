@@ -2412,9 +2412,7 @@ impl Globals {
                         && f.ret.is_none()
                         && f.generics.is_empty()
                         && self_adt.is_none();
-                    if mid != MAIN {
-                        diags.push(Diag::error(a.span, "`@test` chỉ dùng trong file chính"));
-                    } else if !shape_ok {
+                    if !shape_ok {
                         diags.push(
                             Diag::error(
                                 f.span,

@@ -687,6 +687,7 @@ pub fn run(job: &Job) -> Result<(), String> {
         src: main_src,
         stem: "script".into(),
         base: dir.clone(),
+        root: dir.clone(),
         manifest: None,
     };
     let helper = Resolved {

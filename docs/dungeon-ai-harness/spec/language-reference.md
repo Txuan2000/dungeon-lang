@@ -474,7 +474,8 @@ và `dg run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`
 ### Kiểm thử
 
 Đánh dấu hàm không tham số, không trả giá trị bằng `@test`. Dùng `assert(cond)`,
-`assert(cond, msg)` và `assert_eq(a, b)`. Chạy `dg test [file] [lọc]`; mỗi test được chạy riêng,
+`assert(cond, msg)` và `assert_eq(a, b)`. Chạy `dg test [file] [lọc]`: gồm test của file
+đó và của các module trong project mà nó import (tên có dạng `libs.files.ten_test`), không gồm test của gói `[deps]`. Mỗi test được chạy riêng,
 in `test <tên> ... ok` hoặc `test <tên> ... LỖI` (stderr thụt vào 4 dấu cách), rồi tổng kết
 `kết quả: N đạt, M lỗi`.
 

@@ -252,11 +252,17 @@ struct Input {
     stem: String,
     /// Dir of the main file (single-file mode) or the project root.
     base: PathBuf,
+    root: PathBuf,
     manifest: Option<Manifest>,
 }
 
-fn project_around() -> bool {
-    std::env::current_dir().is_ok_and(|d| d.ancestors().any(|d| d.join("dg.toml").is_file()))
+fn nearest_project(file: &Path) -> Option<(PathBuf, bool)> {
+    let file = std::path::absolute(file).ok()?;
+    let root = file
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join("dg.toml").is_file())?;
+    Some((root.to_path_buf(), file.starts_with(root.join("src"))))
 }
 
 /// Project mode (no file argument): like cargo, use the nearest `dg.toml` at or above the cwd as
@@ -304,12 +310,23 @@ fn load_input(file: &Option<String>, target: &Target) -> Result<Input, String> {
             .and_then(|s| s.to_str())
             .unwrap_or("main")
             .to_string();
+        let base = Path::new(f).parent().unwrap_or(Path::new("")).to_path_buf();
+        let (root, manifest) = match nearest_project(Path::new(f)) {
+            Some((root, true)) => {
+                let toml = root.join("dg.toml");
+                let text = std::fs::read_to_string(&toml)
+                    .map_err(|e| format!("không đọc được {}: {e}", toml.display()))?;
+                (root, Some(cdeps::parse_manifest(&text, target.os)?))
+            }
+            _ => (base.clone(), None),
+        };
         return Ok(Input {
             name: f.clone(),
             src,
             stem,
-            base: Path::new(f).parent().unwrap_or(Path::new("")).to_path_buf(),
-            manifest: None,
+            base,
+            root,
+            manifest,
         });
     }
     let toml = std::fs::read_to_string("dg.toml").map_err(|_| {
@@ -325,6 +342,7 @@ fn load_input(file: &Option<String>, target: &Target) -> Result<Input, String> {
         src,
         stem: manifest.name.clone(),
         base: PathBuf::new(),
+        root: PathBuf::new(),
         manifest: Some(manifest),
     })
 }
@@ -337,13 +355,25 @@ fn cwd_manifest(target: &Target) -> Result<Option<Manifest>, String> {
     }
 }
 
+fn input_deps(input: &Input) -> Result<(Vec<pkg::Package>, CEnv, Vec<Resolved>), String> {
+    let (pkgs, mut env, deps) = deps_setup(&input.root, input.manifest.as_ref())?;
+    if input.root != input.base {
+        env.include.push(absolute_dir(&input.base)?);
+    }
+    Ok((pkgs, env, deps))
+}
+
+fn absolute_dir(dir: &Path) -> Result<PathBuf, String> {
+    std::path::absolute(dir.join("."))
+        .map_err(|e| format!("không xác định được {}: {e}", dir.display()))
+}
+
 fn deps_setup(
     base: &Path,
     manifest: Option<&Manifest>,
 ) -> Result<(Vec<pkg::Package>, CEnv, Vec<Resolved>), String> {
     // translate-c and the link run in a cache dir, so include dirs must be absolute.
-    let base = std::path::absolute(base.join("."))
-        .map_err(|e| format!("không xác định được {}: {e}", base.display()))?;
+    let base = absolute_dir(base)?;
     let (pkgs, mut deps) = match manifest {
         Some(m) => {
             let mut pkgs = pkg::resolve(m, &base, false)?;
@@ -435,8 +465,12 @@ fn front(
     let headers: dg_front::CHeaders = &|h: &str| {
         let binding = cdeps::binding(env, target, h, true).map_err(|why| {
             let alone = input.manifest.is_none() && why.contains(&format!("'{h}' not found"));
-            match alone.then(project_around) {
-                Some(true) => format!("{why}\nĐang chạy một file lẻ nên `dg.toml` không được đọc; chạy lệnh trong thư mục project mà không kèm tên file để dùng `[c-deps]`"),
+            match alone.then(|| nearest_project(Path::new(&input.name))) {
+                Some(Some((root, _))) => format!(
+                    "{why}\n`{}` nằm ngoài `src/` của project nên `[c-deps]` trong {} không được dùng; chuyển file vào `src/`",
+                    input.name,
+                    root.join("dg.toml").display()
+                ),
                 _ => why,
             }
         })?;
@@ -447,7 +481,14 @@ fn front(
     };
     let mod_dir = main_dir(input);
     let modules: dg_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, pkgs, n);
+    let root = absolute_dir(&input.root)?;
+    let packages: Vec<String> = pkgs
+        .iter()
+        .filter(|p| p.dir != root)
+        .map(|p| p.name.clone())
+        .collect();
     let loaders = dg_front::Loaders {
+        packages: &packages,
         c_headers: Some(headers),
         modules: Some(modules),
         python: env
@@ -831,7 +872,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             "tên module Python `{module}` không hợp lệ (chỉ chữ ASCII, số, `_`, không bắt đầu bằng số)"
         )));
     }
-    let (pkgs, mut env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, mut env, deps) = input_deps(&input)?;
     if let Some(m) = &input.manifest {
         if cmd == "check" {
             env.python = m.host_deps.python.as_ref().map(|_| String::new());
@@ -979,8 +1020,7 @@ fn count_allocs(alloc_check: bool, c: String) -> String {
 }
 
 fn source_root(input: &Input) -> Result<String, String> {
-    let root = std::path::absolute(input.base.join("."))
-        .map_err(|e| format!("không xác định được {}: {e}", input.base.display()))?;
+    let root = absolute_dir(&input.base)?;
     let root = root.to_string_lossy().replace('\\', "/");
     Ok(root.trim_end_matches(['/', '.']).to_string())
 }
@@ -1226,7 +1266,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         cdeps::check_host_deps(m, target.name, target.name)?;
     }
-    let (pkgs, mut env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, mut env, deps) = input_deps(&input)?;
     if let Some(m) = &input.manifest {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }
@@ -1404,7 +1444,7 @@ fn toolchain_cmd(args: &[String]) -> ExitCode {
             };
             let (_, env, deps) = deps_setup(&base, manifest.as_ref())?;
             let objects = toolchain::build_objects(&deps, target, o.release)?;
-            let input = Input { name: file, src: String::new(), stem, base, manifest: None };
+            let input = Input { name: file, src: String::new(), stem, root: base.clone(), base, manifest: None };
             let out = out_path(&o, &input, target);
             toolchain::compile_c(&src, &out, target, o.release, &env, &objects)?;
             println!("{}", out.display());

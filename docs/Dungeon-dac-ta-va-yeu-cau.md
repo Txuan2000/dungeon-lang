@@ -260,14 +260,14 @@ Toàn bộ công cụ nằm trong file `dg`. Thư viện chuẩn và runtime đ�
 | `dg targets` | Liệt kê các target được hỗ trợ |
 | `dg lsp` | Chạy language server cho VS Code và các editor khác |
 
-Quy ước chung của các lệnh: không có `file.dg` thì `dg` dùng project, tức `dg.toml` gần nhất tìm từ thư mục hiện tại đi lên (như cargo); mã nguồn là `src/main.dg`, đường dẫn trong thông báo panic tính từ thư mục gốc project nên build từ thư mục con vẫn cho file giống từng byte. Có `file.dg` thì chạy ở chế độ một file.
+Quy ước chung của các lệnh: không có `file.dg` thì `dg` dùng project, tức `dg.toml` gần nhất tìm từ thư mục hiện tại đi lên (như cargo); mã nguồn là `src/main.dg`, đường dẫn trong thông báo panic tính từ thư mục gốc project nên build từ thư mục con vẫn cho file giống từng byte. Có `file.dg` thì chạy file đó; file nằm trong `src/` của một project vẫn dùng `dg.toml` của project ấy.
 
 Các lệnh bổ sung đã có:
 
 | Lệnh | Chức năng |
 | --- | --- |
 | `dg check [file.dg] [--json]` | Chỉ kiểm tra lỗi, không cần Zig |
-| `dg test [file.dg] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
+| `dg test [file.dg] [lọc]` | Chạy các hàm `@test` của file và các module của project mà nó import, mỗi test một tiến trình |
 | `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh hợp đồng và `@no_panic` cho mọi đầu vào; exit 0 chỉ khi có hàm để kiểm và mọi hàm được chứng minh mà không cần giả định; không kiểm tính kết thúc và hết ngăn xếp; hàm còn dựa vào hàm được gọi chưa chứng minh thì báo riêng và exit 1 |
 | `dg emit-c [file.dg] [--release]` | In mã C sinh ra |
 | `dg build --release --incremental` | Chương trình lớn: dịch lại nhanh hơn, chạy có thể chậm hơn 0–30% |

@@ -32,7 +32,7 @@ Chạy: `bash tests/run_all.sh target/debug/dg tests/ffi`, `... c3_`, `cargo tes
 | Macro mà chỉ C tính được (`0u - 1u`, `sizeof`, dịch phải số âm, tràn không dấu): hỏi trình dịch C lấy đúng giá trị và kiểu | `09_c_gaps`, `dg-cbind::macro_values_that_only_c_can_compute_come_from_the_answers` |
 | Hàm C có tên trùng từ khóa Dungeon: thêm `_` | `09_c_gaps`, `dg-cbind::small_snapshot` |
 | Mỗi khai báo không dùng được: lỗi tại chỗ dùng nói nguyên nhân và cách làm | `tests/fail/c3_*` (28 ca), `dg-cbind::every_dropped_name_says_what_to_do_instead`, `lsp_c.rs` |
-| `build`, `check`, `verify` ghi chú khi header của project có khai báo như vậy; thiếu mã C lúc link; chạy một file lẻ trong project | `c_deps_cases::unusable_c_names_are_announced_by_build_check_and_verify`, `a_function_without_c_code_names_the_function_and_the_fix`, `a_lone_file_inside_a_project_says_why_its_header_is_missing` |
+| `build`, `check`, `verify` ghi chú khi header của project có khai báo như vậy; thiếu mã C lúc link; file nằm ngoài `src/` của project | `c_deps_cases::unusable_c_names_are_announced_by_build_check_and_verify`, `a_function_without_c_code_names_the_function_and_the_fix`, `a_file_outside_src_does_not_read_the_project` |
 
 **Không nhập từ header, có báo nguyên nhân và cách làm:**
 
