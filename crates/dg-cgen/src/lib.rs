@@ -50,6 +50,15 @@ pub fn emit_c_with_lines(program: &dg_ir::Program, source_root: &str, release: b
     one_line_marker_per_line(&emit_with(g, "", None))
 }
 
+fn line_before(loc: &str) -> String {
+    let mut parts: Vec<String> = loc.rsplitn(3, ':').map(str::to_string).collect();
+    if let Some(Ok(line)) = parts.get(1).map(|n| n.parse::<u32>()) {
+        parts[1] = line.saturating_sub(1).max(1).to_string();
+    }
+    parts.reverse();
+    parts.join(":")
+}
+
 fn one_line_marker_per_line(c: &str) -> String {
     let mut out = String::with_capacity(c.len() * 2);
     let mut written = 0;
@@ -1950,7 +1959,11 @@ static PyObject* dg_pyout_$K(const $C* v) {
             );
         }
         if let Some(loc) = f.body.iter().find_map(set_loc) {
-            o.push_str(&self.line_marker(loc).unwrap_or_default());
+            let marker = match f.name.contains(".lambda") {
+                true => self.line_marker(loc),
+                false => self.line_marker(&line_before(loc)),
+            };
+            o.push_str(&marker.unwrap_or_default());
         }
         o.push_str(&self.func_sig(id, f));
         o.push_str(" {\n");

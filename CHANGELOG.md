@@ -21,11 +21,14 @@
 - `dg test` chạy cả `@test` trong các module của project mà file được import; tên in ra và bộ lọc có kèm đường dẫn module. Test trong gói `[deps]` không chạy.
 - `dg run|build|check|test|verify file.dg` với file nằm trong `src/` của một project dùng `dg.toml` của project đó (`[c-deps]`, `[deps]`, `[host-deps]`).
 - Đọc hoặc ghi `array[T, N]` bằng chỉ số hằng ngoài phạm vi (`a[10]` khi `N` là 5, `a[-1]`, hằng của header C) là lỗi biên dịch; trước đây chương trình build được rồi panic khi chạy.
+- Extension VS Code 0.3.0: công cụ AI (Claude Code, Copilot, Cursor, máy khách MCP bất kỳ) điều khiển được trình soạn thảo qua hai công cụ `dungeon_api` và `dungeon_run`: tìm kiếm bằng LSP, sửa mã, chạy `dg`, cấu hình, debug.
+  Mặc định tắt; bật bằng lệnh **Dungeon: Enable AI Tools**.
 - `dg build --verify`, hoặc `[build] verify = true` trong `dg.toml`: chứng minh hợp đồng và `@no_panic` trước khi build. Phản ví dụ làm chương trình panic thật thì không build; điều chưa
   kết luận được thì cảnh báo và vẫn build.
 
 ### Sửa
 - Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.
+- `dg build -g`: breakpoint ở câu lệnh đầu của hàm dừng trước khi tham số có giá trị, nên Visual Studio và VS Code báo "optimized away". Nay thấy đúng giá trị tham số.
 
 ## [0.1.6] — 2026-12-29
 
