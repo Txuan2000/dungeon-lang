@@ -57,6 +57,9 @@ struct Request:
     max_redirects: int
     ## CA (PEM) dùng thay cho kho của hệ điều hành; `""` = kho của hệ điều hành.
     ca_pem: str
+    ## Danh sách thu hồi (CRL, PEM) để từ chối server có chứng chỉ bị thu hồi, như `net.tls_connect_crl`; `""` = không kiểm tra. Khi bị chuyển
+    ## hướng, server mới cũng phải có danh sách của nơi cấp chứng chỉ cho nó.
+    crl_pem: str
     ## Chứng chỉ (nạp bằng `net.tls_config`) trình cho server nào đòi; không bao giờ trình cho server khác khi bị chuyển hướng.
     identity: Option[net.TlsConfig]
 
@@ -73,7 +76,7 @@ struct Url:
 
 ## Request với giới hạn mặc định, không header, không body.
 fn request(method: str, url: str) -> Request:
-    return Request(method=method, url=url, headers=[], body=[], timeout_ms=30000, max_body=16777216, max_redirects=10, ca_pem="", identity=None)
+    return Request(method=method, url=url, headers=[], body=[], timeout_ms=30000, max_body=16777216, max_redirects=10, ca_pem="", crl_pem="", identity=None)
 
 ## `GET url`.
 fn get(url: str) -> task.Task[Result[http.Response, Error]]:
@@ -176,7 +179,7 @@ fn left(at: int) -> int:
     return math.max(at - time.now_ms(), 1)
 
 ## @internal
-async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], web: int, at: int) -> Result[ws.Wire, Error]:
+async fn open(u: Url, ca_pem: str, crl_pem: str, identity: Option[net.TlsConfig], web: int, at: int) -> Result[ws.Wire, Error]:
     if not u.tls:
         match await net.connect_timeout(u.addr, left(at)):
             Ok(s) => return Ok(ws.Wire.Tcp(s))
@@ -186,7 +189,7 @@ async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], web: int, at
     match identity:
         Some(cfg) => own = cfg.id
         None => pass
-    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, own, web, net.deadline(left(at))):
+    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, crl_pem, own, web, net.deadline(left(at))):
         Ok(s) => return Ok(ws.Wire.Tls(s))
         Err(e) => return Err(Net(e))
 
@@ -317,7 +320,7 @@ async fn converse(r: Request, u: Url, at: int) -> Result[http.Response, Error]:
     match write_request(r, u, "close"):
         Err(e) => return Err(e)
         Ok(bytes) =>
-            match await open(u, r.ca_pem, r.identity, 0, at):
+            match await open(u, r.ca_pem, r.crl_pem, r.identity, 0, at):
                 Err(e) => return Err(e)
                 Ok(io) =>
                     let sent = await io.write(bytes, left(at))
@@ -635,8 +638,9 @@ async fn start_stream(r: Request) -> Result[Stream, Error]:
         let u = parse_url(cur.url)?
         let bytes = write_request(cur, u, "close")?
         let ca = cur.ca_pem
+        let crl = cur.crl_pem
         let to = u
-        let io = (await open(to, ca, cur.identity, 0, at))?
+        let io = (await open(to, ca, crl, cur.identity, 0, at))?
         let sent = await io.write(bytes, left(at))
         let same = io
         match await read_head(same, at):
@@ -759,7 +763,7 @@ impl Client:
         match r.identity:
             Some(cfg) => own = cfg.id
             None => pass
-        let name = f"{u.tls} {u.addr} {own} {r.ca_pem}"
+        let name = f"{u.tls} {u.addr} {own} {r.ca_pem.len()} {r.ca_pem}{r.crl_pem}"
         var kept: list[Spot] = []
         for s in self.spots.get():
             if s.name == name:
@@ -970,7 +974,7 @@ async fn pick(c: Client, spot: Spot, u: Url, r: Request, max_age: int, at: int) 
                 spot.release()
                 continue
         spot.opening.set(true)
-        let made = await open(u, r.ca_pem, r.identity, 1, at)
+        let made = await open(u, r.ca_pem, r.crl_pem, r.identity, 1, at)
         spot.opening.set(false)
         let own = c
         let here = spot
@@ -1008,7 +1012,7 @@ async fn carry(c: Client, r: Request, u: Url, at: int) -> Result[http.Response, 
         let spot = c.spot(r, u)
         let place = spot
         let to = u
-        let asked = Request(method=r.method, url="", headers=[], body=[], timeout_ms=0, max_body=0, max_redirects=0, ca_pem=r.ca_pem, identity=r.identity)
+        let asked = Request(method=r.method, url="", headers=[], body=[], timeout_ms=0, max_body=0, max_redirects=0, ca_pem=r.ca_pem, crl_pem=r.crl_pem, identity=r.identity)
         match (await pick(own, spot, to, asked, max_age, at))?:
             Shared(link, reused) =>
                 match await call(link, frame_fields(r, u), r.body, r.max_body, r.method == "HEAD", at):
@@ -1143,7 +1147,8 @@ async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task
     let u = parse_url(asked.url)?
     let bytes = write_request(asked, u, "Upgrade")?
     let ca = asked.ca_pem
-    let io = (await open(u, ca, asked.identity, 0, at))?
+    let crl = asked.crl_pem
+    let io = (await open(u, ca, crl, asked.identity, 0, at))?
     match await start_shake(io, bytes, key, opt, at):
         Err(e) =>
             io.close()

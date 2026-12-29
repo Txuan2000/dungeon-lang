@@ -225,7 +225,10 @@ fn start_server_checking(
         PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
     )
     .unwrap();
-    let cfg = Arc::new(cfg);
+    listen(Arc::new(cfg))
+}
+
+fn listen(cfg: Arc<rustls::ServerConfig>) -> Server {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap().to_string();
     let app_bytes = Arc::new(AtomicUsize::new(0));
@@ -1303,6 +1306,133 @@ fn a_revoked_intermediate_takes_its_clients_with_it() {
     }
 }
 
+const CHECK_SERVER: &str = r#"
+import std.fetch
+
+fn list_of(name: str) -> str:
+    return "" if name == "" else must(fs.read_text(name + ".crl"))
+
+async fn visit(name: str) -> str:
+    match await net.tls_connect_crl(must(fs.read_text("addr.txt")), "localhost", must(fs.read_text("ca.pem")), list_of(name)):
+        Err(e) => return e.text()
+        Ok(s) => return await hello(s)
+    return "?"
+
+async fn fetched(name: str) -> bool:
+    var r = fetch.request("GET", "https://localhost:" + must(fs.read_text("addr.txt")).split(":")[1])
+    r.ca_pem = must(fs.read_text("ca.pem"))
+    r.crl_pem = list_of(name)
+    match await fetch.send(r):
+        Err(e) => return not e.text().starts_with("lỗi TLS: ")
+        Ok(_) => return true
+    return false
+
+async fn main():
+    for name in must(fs.read_text("lists.txt")).split(","):
+        let said = await visit(f"{name}")
+        let reached = await fetched(f"{name}")
+        print(f"{name}|{said}|{reached}")
+"#;
+
+fn start_server_with(
+    chain: &str,
+    key: &str,
+    version: &'static rustls::SupportedProtocolVersion,
+) -> Server {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[version])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            CertificateDer::pem_slice_iter(chain.as_bytes())
+                .map(|c| c.unwrap())
+                .collect(),
+            PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+        )
+        .unwrap();
+    listen(Arc::new(cfg))
+}
+
+#[test]
+fn a_revoked_server_is_not_trusted() {
+    if !zig_installed() {
+        return;
+    }
+    let (dir, root) = revocation_dir("revoked_server");
+    std::fs::write(
+        dir.join("check.dg"),
+        format!("{COMMON}{GREET}{CHECK_SERVER}"),
+    )
+    .unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    write_identity(&dir, "client", &root, ExtendedKeyUsagePurpose::ServerAuth);
+    let direct = (read("client.pem"), read("client_key.pem"));
+    let middle = sign_ca("dg chain middle", &root);
+    write_identity(&dir, "client", &middle, ExtendedKeyUsagePurpose::ServerAuth);
+    let chained = (
+        read("client.pem") + &middle.cert.pem(),
+        read("client_key.pem"),
+    );
+    let below = revocation_list(&middle, &["unused"], 2090);
+    for (list, above, below) in [
+        ("complete", "unused", below.clone()),
+        ("middle", "dg chain middle", below),
+        (
+            "leaf",
+            "unused",
+            revocation_list(&middle, &["client"], 2090),
+        ),
+    ] {
+        let text = revocation_list(&root, &[above], 2090) + &below;
+        std::fs::write(dir.join(format!("{list}.crl")), text).unwrap();
+    }
+    let unreadable = "lỗi TLS: không đọc được danh sách thu hồi (PEM, X509 CRL)";
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "check", release, backend, js);
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            for (identity, lists, accepted) in [
+                (
+                    &direct,
+                    "none,one,garbage,cut,expired,foreign,forged,",
+                    "none",
+                ),
+                (&chained, "complete,none,middle,leaf", "complete"),
+            ] {
+                let server = start_server_with(&identity.0, &identity.1, version);
+                std::fs::write(dir.join("addr.txt"), &server.addr).unwrap();
+                std::fs::write(dir.join("lists.txt"), lists).unwrap();
+                let what = format!("{release} {backend:?} js={js} {:?}", version.version);
+                let out = run(&dir, &exe, js);
+                assert_eq!(
+                    out.lines().count(),
+                    lists.split(',').count(),
+                    "{what}: {out}"
+                );
+                for line in out.lines() {
+                    let [name, said, reached] = line.split('|').collect::<Vec<_>>()[..] else {
+                        panic!("{what}: {line}");
+                    };
+                    assert_eq!(
+                        reached == "true",
+                        name == accepted || name.is_empty(),
+                        "{what}: {line}"
+                    );
+                    match name {
+                        "garbage" | "cut" | "" => assert_eq!(said, unreadable, "{what}: {line}"),
+                        _ if name == accepted => assert_eq!(said, "ECHO:chào", "{what}: {line}"),
+                        _ => assert!(said.starts_with("lỗi TLS: "), "{what}: {line}"),
+                    }
+                }
+                let expected =
+                    "chào\n".len() + out.matches("|true").count() * "GET / HTTP/1.1\r\n".len();
+                let received = server.app_bytes.load(Ordering::SeqCst);
+                assert_eq!(received, expected, "{what}: {out}");
+            }
+        }
+    }
+}
+
 const FRAME_SERVER: &str = r#"
 const fs = require("fs");
 const pem = { cert: fs.readFileSync("server.pem"), key: fs.readFileSync("server_key.pem") };
@@ -1388,6 +1518,10 @@ async fn main():
     print(show(await c.send(ask("GET", two + "/away", ca))))
     print(show(await c.send(ask("GET", two + "/after", ca))))
     print(show(await c.send(ask("GET", two + "/untrusted", ""))).starts_with("lỗi TLS"))
+    for port in ports:
+        var checked = ask("GET", "https://localhost:" + port + "/checked", ca)
+        checked.crl_pem = "rác"
+        print(show(await c.send(checked)).starts_with("lỗi TLS"))
     print(show(await fetch.send(ask("GET", "https://localhost:" + ports[1] + "/once", ca))).slice(0, 23))
     c.close()
 "#;
@@ -1436,7 +1570,11 @@ fn a_client_shares_one_http2_connection() {
         assert_eq!(lines[10], "kết nối đã đóng", "{what}");
         assert!(lines[11].starts_with("200 2.0 GET /away 0 "), "{what}");
         assert!(lines[12].starts_with("200 2.0 GET /after 0 "), "{what}");
-        assert_eq!(lines[13..], ["true", "200 1.1 GET /once 0 min"], "{what}");
+        assert_eq!(
+            lines[13..],
+            ["true", "true", "true", "200 1.1 GET /once 0 min"],
+            "{what}"
+        );
     }
 }
 

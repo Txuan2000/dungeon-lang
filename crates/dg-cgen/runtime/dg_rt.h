@@ -6721,8 +6721,7 @@ static int64_t dg_py_call(dg_str lib, dg_str code, void* request, void* reply, d
    `msg`), 1-5 as for TCP. The Dungeon side loops and awaits `dg_net_wait`. Windows: Schannel (SSPI), TLS 1.2+,
    the certificate is validated by this code (CertGetCertificateChain + CERT_CHAIN_POLICY_SSL with the host name)
    against the OS store, or only against the given PEM CA(s) through a chain engine with an exclusive root.
-   Client certificates are checked against the CRLs given to dg_tls_revoke. shortcut: server certificates are not checked for
-   revocation (a CRL/OCSP fetch would block the event loop) and CA-issuer (AIA) downloads are cache-only; upgrade with an async fetch. */
+   Certificates are checked against the CRLs given to dg_tls_start (servers) or dg_tls_revoke (clients); nothing is downloaded. */
 #ifdef DG_NET
 #if defined(__wasm__)
 static int64_t dg_tls_unsupported(dg_str* msg) {
@@ -6730,7 +6729,7 @@ static int64_t dg_tls_unsupported(dg_str* msg) {
     dg_set_owned_str(msg, dg_str_copy_n(t, (int64_t)strlen(t)));
     return 6;
 }
-static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, int64_t own, int64_t web, dg_str* msg) { (void)web; (void)own; (void)fd; (void)name; (void)ca; (void)use_ca; return dg_tls_unsupported(msg); }
+static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, dg_str crls, int64_t own, int64_t web, dg_str* msg) { (void)crls; (void)web; (void)own; (void)fd; (void)name; (void)ca; (void)use_ca; return dg_tls_unsupported(msg); }
 static int64_t dg_tls_config(dg_str cert, dg_str key, dg_str clients, int64_t* id, dg_str* msg) { (void)clients; (void)cert; (void)key; (void)id; return dg_tls_unsupported(msg); }
 static int64_t dg_tls_revoke(int64_t id, dg_str clients, dg_str crls, dg_str* msg) { (void)id; (void)clients; (void)crls; return dg_tls_unsupported(msg); }
 static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) { (void)fd; (void)id; (void)web; return dg_tls_unsupported(msg); }
@@ -6751,7 +6750,7 @@ static int64_t dg_tls_msg(dg_str* msg, const char* t) {
 }
 #if defined(DG_TLS_BUNDLED) || defined(__APPLE__) || (defined(__linux__) && !defined(__GLIBC__))
 #define DG_WEAK extern __attribute__((weak))
-DG_WEAK void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, void* own, int web, const char** why);
+DG_WEAK void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, const char* crls, size_t crls_len, void* own, int web, const char** why);
 DG_WEAK int dgm_http2(void* s);
 DG_WEAK void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char* clients, size_t clients_len, const char** why);
 DG_WEAK int dgm_revoke(void* config, const char* crls, size_t len);
@@ -6773,9 +6772,9 @@ static int64_t dg_tls_status(dg_tls* t, int rc, dg_str* msg) {
     dgm_error(t->ssl, b, sizeof b);
     return dg_tls_msg(msg, b);
 }
-static const char* dg_tls_client(dg_tls* t, const char* host, dg_str ca, int64_t use_ca, void* own, bool web) {
+static const char* dg_tls_client(dg_tls* t, const char* host, dg_str ca, int64_t use_ca, dg_str crls, void* own, bool web) {
     const char* why = NULL;
-    t->ssl = dgm_client((int)t->fd, host, use_ca ? ca.ptr : NULL, use_ca ? (size_t)ca.len : 0, own, web, &why);
+    t->ssl = dgm_client((int)t->fd, host, use_ca ? ca.ptr : NULL, use_ca ? (size_t)ca.len : 0, crls.ptr, (size_t)crls.len, own, web, &why);
     return t->ssl ? NULL : why;
 }
 static const char* dg_tls_server_ctx(dg_str cert, dg_str key, dg_str clients, void** ctx) {
@@ -6897,7 +6896,25 @@ static bool dg_tls_trust(void* ctx, dg_str ca, bool announce) {
     dg_tlsa.err_clear(); /* the loop ends on the "no start line" error at the end of the PEM text */
     return count > 0;
 }
-static const char* dg_tls_client(dg_tls* t, const char* nm, dg_str ca, int64_t use_ca, void* own, bool web) {
+static bool dg_tls_deny(void* ctx, dg_str crls) {
+    enum { NO_MORE_PEM = 108, CHECK_WHOLE_CHAIN = 0x4 | 0x8 };
+    void* store = dg_tlsa.ctx_store(ctx);
+    void* bio = dg_tlsa.bio_mem(crls.ptr, (int)crls.len);
+    int count = 0;
+    bool ok = bio != NULL;
+    void* x;
+    dg_tlsa.err_clear();
+    while (ok && (x = dg_tlsa.pem_crl(bio, NULL, NULL, NULL)) != NULL) {
+        ok = dg_tlsa.store_add_crl(store, x) == 1;
+        dg_tlsa.crl_free(x);
+        count++;
+    }
+    ok = ok && count > 0 && (dg_tlsa.err_get() & 0xFFF) == NO_MORE_PEM && dg_tlsa.store_flags(store, CHECK_WHOLE_CHAIN) == 1;
+    if (bio) dg_tlsa.bio_free(bio);
+    dg_tlsa.err_clear();
+    return ok;
+}
+static const char* dg_tls_client(dg_tls* t, const char* nm, dg_str ca, int64_t use_ca, dg_str crls, void* own, bool web) {
     dg_tlsa.err_clear();
     t->ctx = dg_tlsa.ctx_new(dg_tlsa.client_method());
     if (!t->ctx) { return "SSL_CTX_new thất bại"; }
@@ -6908,6 +6925,7 @@ static const char* dg_tls_client(dg_tls* t, const char* nm, dg_str ca, int64_t u
     } else if (dg_tlsa.ctx_default_paths(t->ctx) != 1) {
         return "không nạp được kho chứng chỉ gốc của hệ thống";
     }
+    if (crls.len > 0 && !dg_tls_deny(t->ctx, crls)) return "không đọc được danh sách thu hồi (PEM, X509 CRL)";
     if (own) {
         void* chain = NULL;
         dg_tlsa.ctx_ctrl(own, 82, 0, &chain); /* SSL_CTRL_GET_EXTRA_CHAIN_CERTS */
@@ -6956,24 +6974,6 @@ static const char* dg_tls_require(void* ctx, dg_str clients) {
     if (dg_tlsa.session_context(ctx, (const unsigned char*)"dg", 2) != 1) return "không tạo được phiên TLS";
     dg_tlsa.ctx_verify(ctx, 3, NULL); /* SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT */
     return NULL;
-}
-static bool dg_tls_deny(void* ctx, dg_str crls) {
-    enum { NO_MORE_PEM = 108, CHECK_WHOLE_CHAIN = 0x4 | 0x8 };
-    void* store = dg_tlsa.ctx_store(ctx);
-    void* bio = dg_tlsa.bio_mem(crls.ptr, (int)crls.len);
-    int count = 0;
-    bool ok = bio != NULL;
-    void* x;
-    dg_tlsa.err_clear();
-    while (ok && (x = dg_tlsa.pem_crl(bio, NULL, NULL, NULL)) != NULL) {
-        ok = dg_tlsa.store_add_crl(store, x) == 1;
-        dg_tlsa.crl_free(x);
-        count++;
-    }
-    ok = ok && count > 0 && (dg_tlsa.err_get() & 0xFFF) == NO_MORE_PEM && dg_tlsa.store_flags(store, CHECK_WHOLE_CHAIN) == 1;
-    if (bio) dg_tlsa.bio_free(bio);
-    dg_tlsa.err_clear();
-    return ok;
 }
 static const char* dg_tls_renew(void** slot, dg_str clients, dg_str crls) {
     void* old = *slot;
@@ -7092,12 +7092,13 @@ static void dg_tls_add(dg_tls* t) {
     dg_tls_tab[at] = t;
     dg_tls_leave = dg_tls_end;
 }
-static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, int64_t own, int64_t web, dg_str* msg) {
+static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, dg_str crls, int64_t own, int64_t web, dg_str* msg) {
     if (own != -1 && (own = dg_tls_cfg(own)) < 0) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     if (dg_tls_missing()) return dg_tls_msg(msg, dg_tls_missing());
     if (name.len == 0 || name.len > 253 || memchr(name.ptr, 0, (size_t)name.len)) return dg_tls_msg(msg, "tên máy chủ TLS không hợp lệ");
     if (use_ca && (ca.len <= 0 || ca.len > 0x7fffffff)) return dg_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)");
+    if (crls.len > 0x7fffffff) return dg_tls_msg(msg, "không đọc được danh sách thu hồi (PEM, X509 CRL)");
     char nm[254];
     memcpy(nm, name.ptr, (size_t)name.len);
     nm[name.len] = 0;
@@ -7107,7 +7108,7 @@ static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, 
     t->fd = dg_net_os(fd);
     t->handle = fd;
     t->hs = 1;
-    const char* why = dg_tls_client(t, nm, ca, use_ca, own < 0 ? NULL : dg_tls_cfgs[own], web != 0);
+    const char* why = dg_tls_client(t, nm, ca, use_ca, crls, own < 0 ? NULL : dg_tls_cfgs[own], web != 0);
     if (why) { dg_tls_free(t); return dg_tls_msg(msg, why); }
     dg_tls_add(t);
     return 0;
@@ -7256,6 +7257,7 @@ typedef struct {
     int64_t cfg;
     WCHAR* name;
     HCERTSTORE ca; /* NULL = the OS trust store */
+    HCERTSTORE crls;
     SecPkgContext_StreamSizes sz;
     unsigned char *in, *out, *pl; /* ciphertext received / ciphertext to send / plaintext not yet read */
     size_t in_len, in_cap, out_len, out_off, out_cap, pl_len, pl_off, pl_cap;
@@ -7453,9 +7455,11 @@ static int64_t dg_tls_verify(dg_tls* t, dg_str* msg) {
         goto done;
     }
     if (ps.dwError == 0) {
-        HCERTSTORE crls = t->server ? dg_tls_cfgs[t->cfg].crls : NULL;
+        HCERTSTORE crls = t->server ? dg_tls_cfgs[t->cfg].crls : t->crls;
         dg_cert_state state = crls ? dg_tls_chain_state(crls, chain) : DG_CERT_FINE;
-        rc = state == DG_CERT_FINE ? 0 : dg_tls_msg(msg, state == DG_CERT_REVOKED ? "chứng chỉ máy khách đã bị thu hồi" : "không có danh sách thu hồi còn hạn của nơi cấp chứng chỉ máy khách");
+        const char* gone = t->server ? "chứng chỉ máy khách đã bị thu hồi" : "chứng chỉ máy chủ đã bị thu hồi";
+        const char* unlisted = t->server ? "không có danh sách thu hồi còn hạn của nơi cấp chứng chỉ máy khách" : "không có danh sách thu hồi còn hạn của nơi cấp chứng chỉ máy chủ";
+        rc = state == DG_CERT_FINE ? 0 : dg_tls_msg(msg, state == DG_CERT_REVOKED ? gone : unlisted);
         goto done;
     }
     if (t->server) { rc = dg_tls_err(msg, "chứng chỉ máy khách không được chấp nhận (0x%08lX)", ps.dwError); goto done; }
@@ -7539,6 +7543,7 @@ static void dg_tls_free(dg_tls* t) {
     if (t->has_ctx) DeleteSecurityContext(&t->ctx);
     if (t->has_cred) FreeCredentialsHandle(&t->cred);
     if (t->ca && !t->server) CertCloseStore(t->ca, 0);
+    if (t->crls) CertCloseStore(t->crls, 0);
     free(t->name);
     free(t->in);
     free(t->out);
@@ -7809,7 +7814,7 @@ static int64_t dg_tls_accept(int64_t fd, int64_t id, int64_t web, dg_str* msg) {
     dg_tls_add(t);
     return 0;
 }
-static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, int64_t own, int64_t web, dg_str* msg) {
+static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, dg_str crls, int64_t own, int64_t web, dg_str* msg) {
     if (own != -1 && (own = dg_tls_cfg(own)) < 0) return dg_tls_msg(msg, "cấu hình TLS không hợp lệ");
     if (dg_net_os(fd) < 0 || dg_tls_find(fd)) return dg_tls_msg(msg, "kết nối này không hợp lệ hoặc đã dùng TLS");
     if (!dg_tls_load()) return dg_tls_msg(msg, "không nạp được secur32/crypt32 (Schannel)");
@@ -7830,6 +7835,7 @@ static int64_t dg_tls_start(int64_t fd, dg_str name, dg_str ca, int64_t use_ca, 
         t->ca = dg_tls_pem_store(ca.ptr, (size_t)ca.len, NULL);
         if (!t->ca) { dg_tls_free(t); return dg_tls_msg(msg, "không đọc được chứng chỉ CA (PEM)"); }
     }
+    if (crls.len > 0 && !(t->crls = dg_tls_crl_store(crls.ptr, (size_t)crls.len))) { dg_tls_free(t); return dg_tls_msg(msg, "không đọc được danh sách thu hồi (PEM, X509 CRL)"); }
     if (own >= 0) t->cred = dg_tls_cfgs[own].out;
     else {
         SECURITY_STATUS s = dg_tls_cred(false, NULL, NULL, &t->cred);

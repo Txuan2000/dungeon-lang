@@ -1409,7 +1409,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `fetch.Request.identity` trình chứng chỉ và bị bỏ khi chuyển hướng sang server khác, như mọi header đã đặt.
 - **Chỉ hàm tới được**: sau frontend, `dg_ir::prune` bỏ mọi hàm không tới được từ `main`, test hay hàm xuất, cho mọi backend. Nhờ vậy chương trình chỉ dùng TCP
   không kéo theo mbedTLS.
-- ALPN: `std.http` và `fetch.client()` dùng (`h2` rồi `http/1.1`). Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi chứng chỉ của máy chủ.
+- ALPN: `std.http` và `fetch.client()` dùng (`h2` rồi `http/1.1`). Chưa có: tái dùng phiên do ta quản lý.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
@@ -1539,7 +1539,16 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Vé phiên:** kết nối nối lại không kiểm chứng chỉ, nên mỗi lần `revoke` tạo ngữ cảnh TLS mới (OpenSSL, Node) để vé cũ mất hiệu lực; Schannel kiểm lại ở
   mọi kết nối; mbedTLS không phát vé.
 - **S1:** không `unsafe:` mới; danh sách chỉ được thay trên thread của executor.
-- **Giới hạn:** không ngắt kết nối đang mở; không kiểm tra thu hồi chứng chỉ của máy chủ khi `dg` là máy khách.
+- **Giới hạn:** không ngắt kết nối đang mở.
+
+### Thu hồi chứng chỉ máy chủ (30/12/2026)
+
+- `net.tls_connect_crl(addr, name, ca_pem, crl_pem)` và `fetch.Request.crl_pem` kiểm chứng chỉ của máy chủ theo cùng quy tắc và cùng code với phần máy khách ở
+  trên: đóng khi nghi ngờ, cả chuỗi, chưa gửi byte dữ liệu nào khi từ chối. Không đưa danh sách thì hành vi như trước.
+- **Không tự tải:** cùng lý do với phần máy khách. `crl_pem` rỗng ở `tls_connect_crl` là `Err`, không lặng lẽ thành kết nối không kiểm.
+- `fetch.Client` không dùng chung kết nối giữa request có danh sách khác nhau, nên kết nối mở khi chưa kiểm không được dùng lại cho request đòi kiểm.
+- **S1:** không `unsafe:` mới. Danh sách được đọc riêng cho từng kết nối và giải phóng cùng kết nối, nên không có con trỏ dùng chung.
+- **Giới hạn:** danh sách chỉ phủ một phần (Let's Encrypt chia danh sách và đánh dấu bắt buộc) bị từ chối trên Schannel và mbedTLS; OpenSSL và Node nhận.
 
 ### HTTP/2 phía máy chủ (25/12/2026)
 

@@ -1716,10 +1716,23 @@ function net_tls(fd, msg, make, ready, mutual) {
   NET.h.set(Number(fd), n);
   return 0n;
 }
-function x_dg_tls_start(fd, name, ca, use_ca, own, web, msg) {
+function crl_blocks(text) {
+  const mark = "-----BEGIN X509 CRL-----";
+  const found = text.match(/-----BEGIN X509 CRL-----[\s\S]*?-----END X509 CRL-----/g) || [];
+  if (found.length === 0 || found.length !== text.split(mark).length - 1) throw new Error();
+  return found;
+}
+function x_dg_tls_start(fd, name, ca, use_ca, crls, own, web, msg) {
   const opts = { servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
   if (web !== 0n) opts.ALPNProtocols = ["h2", "http/1.1"];
   if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  if (crls !== "") try {
+    opts.crl = crl_blocks(crls);
+    require("tls").createSecureContext({ crl: opts.crl });
+  } catch {
+    msg.o[msg.k] = "không đọc được danh sách thu hồi (PEM, X509 CRL)";
+    return 6n;
+  }
   if (own >= 0n) Object.assign(opts, NET.cfgs[Number(own)].pem);
   return net_tls(fd, msg, (socket) => require("tls").connect({ ...opts, socket }), "secureConnect");
 }
@@ -1743,10 +1756,8 @@ function x_dg_tls_config(cert, key, clients, id, msg) {
 function x_dg_tls_revoke(id, clients, crls, msg) {
   const own = NET.cfgs[Number(id)];
   if (!own) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
-  const crl = crls.match(/-----BEGIN X509 CRL-----[\s\S]*?-----END X509 CRL-----/g) || [];
   try {
-    if (crl.length === 0 || crl.length !== crls.split("-----BEGIN X509 CRL-----").length - 1) throw new Error();
-    own.secureContext = require("tls").createSecureContext({ ...own.pem, ca: clients, crl, minVersion: "TLSv1.2", sessionIdContext: "dg" });
+    own.secureContext = require("tls").createSecureContext({ ...own.pem, ca: clients, crl: crl_blocks(crls), minVersion: "TLSv1.2", sessionIdContext: "dg" });
     return 0n;
   } catch {
     msg.o[msg.k] = "không đọc được danh sách thu hồi (PEM, X509 CRL)";

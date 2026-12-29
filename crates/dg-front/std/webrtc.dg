@@ -512,7 +512,7 @@ async fn dial(at: Place, ca: str, ms: int) -> Result[ws.Wire, net.Error]:
             Ok(s) => return Ok(ws.Wire.Tcp(s))
     let host = at.host
     let pinned = 1 if ca != "" else 0
-    match await net.tls_connect_addr(name, host, ca, pinned, -1, 0, net.deadline(ms)):
+    match await net.tls_connect_addr(name, host, ca, pinned, "", -1, 0, net.deadline(ms)):
         Err(e) => return Err(e)
         Ok(s) => return Ok(ws.Wire.Tls(s))
 

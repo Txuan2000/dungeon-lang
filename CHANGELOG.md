@@ -26,6 +26,7 @@
 - Extension VS Code có mẫu cú pháp: gõ `fn`, `struct`, `match`, `for`, `test`... rồi Tab.
 - Extension VS Code 0.3.0: công cụ AI (Claude Code, Copilot, Cursor, máy khách MCP bất kỳ) điều khiển được trình soạn thảo qua hai công cụ `dungeon_api` và `dungeon_run`: tìm kiếm bằng LSP, sửa mã, chạy `dg`, cấu hình, debug.
   Mặc định tắt; bật bằng lệnh **Dungeon: Enable AI Tools**.
+- `net.tls_connect_crl(addr, server_name, ca_pem, crl_pem)` và `fetch.Request.crl_pem`: từ chối máy chủ có chứng chỉ bị thu hồi, theo danh sách (CRL) do chương trình đưa vào. Thiếu danh sách, hết hạn hay sai chữ ký cũng từ chối.
 - `dg build --verify`, hoặc `[build] verify = true` trong `dg.toml`: chứng minh hợp đồng và `@no_panic` trước khi build. Phản ví dụ làm chương trình panic thật thì không build; điều chưa
   kết luận được thì cảnh báo và vẫn build.
 
