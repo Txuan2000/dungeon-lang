@@ -9,6 +9,9 @@
 ## UDP: `net.udp_bind(addr)` rồi `u.send_to(addr, data)`, `u.recv_from(max)`.
 ## Dùng một socket sau `close` luôn trả `Err(Closed)`, kể cả khi hệ điều hành đã cấp lại số hiệu đó cho kết nối khác.
 ##
+## Trong `task.on_threads`, socket và `TlsConfig` thuộc thread đã tạo ra chúng; dùng ở thread khác là panic. Chuyển một kết nối sang thread khác:
+## `s.detach()`, gửi `Detached` qua `thread.channel`, rồi `d.attach()` ở thread nhận. Thân của một thread kết thúc thì socket nó chưa đóng bị đóng.
+##
 ## TLS phía máy chủ: `net.tls_config(cert_pem, key_pem)` rồi `s.tls_accept(cfg)` trên kết nối vừa nhận.
 ## TLS phía khách: `net.tls_connect(addr, server_name)` và `net.tls_connect_ca(addr, server_name, ca_pem)` mở kết
 ## nối TCP rồi bắt tay TLS 1.2+ (SNI = `server_name`); chứng chỉ máy chủ phải được tin cậy VÀ khớp tên `server_name`.
@@ -99,6 +102,12 @@ fn abort_raw(fd: int)
 
 @extern("dg_net_close")
 fn close_raw(fd: int)
+
+@extern("dg_net_detach")
+fn detach_raw(fd: int, out: inout int, held: inout list[u8], msg: inout str) -> int
+
+@extern("dg_net_attach")
+fn attach_raw(fd: int, held: inout list[u8], out: inout int, msg: inout str) -> int
 
 @extern("dg_tls_start")
 fn tls_start_raw(fd: int, name: str, ca: str, use_ca: int, identity: int, web: int, msg: inout str) -> int  # 0 ok, 6 TLS error
@@ -525,7 +534,7 @@ async fn tls_finish(fd: int, at: int) -> Result[TlsStream, Error]:
             return Err(TimedOut)
     return Err(Closed)
 
-## Chứng chỉ và khóa riêng của máy chủ TLS, hoặc của máy khách với `tls_connect_as`; dùng chung cho mọi kết nối, sống tới hết chương trình.
+## Chứng chỉ và khóa riêng của máy chủ TLS, hoặc của máy khách với `tls_connect_as`; dùng chung cho mọi kết nối của thread đã tạo ra nó, sống tới hết chương trình (trong `task.on_threads`: tới hết thân của thread).
 struct TlsConfig:
     id: int
     ## @internal
@@ -759,9 +768,38 @@ impl Stream:
     fn write_timeout(self, data: str, ms: int) -> task.Task[Result[int, Error]]:
         return write_fd(self.fd, data, deadline(ms))
 
+    ## Tách kết nối khỏi thread này để thread khác nhận bằng `attach`; dữ liệu đã tới mà chưa đọc vẫn còn. Từ đây dùng `s` là `Err(Closed)`, kể cả task
+    ## đang đợi nó. Gọi trước khi bắt tay TLS. Không ai `attach` thì kết nối mở tới hết chương trình; muốn bỏ thì `attach` rồi `close`.
+    fn detach(self) -> Result[Detached, Error]:
+        var fd = -1
+        var held: list[u8] = []
+        var msg = ""
+        let r = detach_raw(self.fd, fd, held, msg)
+        if r != 0:
+            return Err(to_error(r, msg))
+        return Ok(Detached(fd=fd, held=held))
+
     ## Đóng kết nối; bên kia đọc được `""` (EOF). Không dùng lại `s` sau đó.
     fn close(self):
         close_raw(self.fd)
+
+## Một kết nối không thuộc thread nào, đang trên đường sang thread khác (xem `Stream.detach`).
+struct Detached:
+    ## @internal
+    fd: int
+    ## @internal
+    held: list[u8]
+
+impl Detached:
+    ## Nhận kết nối về thread đang chạy. Chỉ lời gọi đầu tiên nhận được, những lời gọi sau trả `Err(Closed)`.
+    fn attach(self) -> Result[Stream, Error]:
+        var fd = -1
+        var held = self.held
+        var msg = ""
+        let r = attach_raw(self.fd, held, fd, msg)
+        if r != 0:
+            return Err(to_error(r, msg))
+        return Ok(Stream(fd=fd))
 
 impl TlsStream:
     ## Chứng chỉ của bên kia dạng DER, đã được kiểm khi bắt tay; rỗng khi họ không trình. Đọc tên bằng `crypto.certificate_names`.

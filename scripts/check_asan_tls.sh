@@ -15,14 +15,19 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 flags=(-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all)
 config=("-I$library/include" "-I$library/library" "-I$runtime" '-DMBEDTLS_USER_CONFIG_FILE="dg_mbedtls_config.h"' -DDGM_DTLS=1)
-objects=()
-for source in "$library"/library/*.c "$runtime/dg_mbedtls.c" "$runtime/dg_mbedtls_dtls.c"; do
-    object="$work/$(basename "$source").o"
-    objects+=("$object")
-    while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
-    gcc "${flags[@]}" "${config[@]}" -c "$source" -o "$object" &
-done
-wait
+sources=("$library"/library/*.c "$runtime/dg_mbedtls.c" "$runtime/dg_mbedtls_dtls.c" "$runtime/dg_mbedtls_ready.c")
+compile_library() {
+    local into="$1" source
+    shift
+    mkdir "$into"
+    for source in "${sources[@]}"; do
+        while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
+        "$@" "${config[@]}" -c "$source" -o "$into/$(basename "$source").o" &
+    done
+    wait
+}
+compile_library "$work/asan" gcc "${flags[@]}"
+objects=("$work"/asan/*.o)
 "$dg" emit-c "$repo_root/tests/ffi/06_dtls/src/main.dg" >"$work/dtls.c"
 gcc -std=c11 "${flags[@]}" "$work/dtls.c" "${objects[@]}" -o "$work/dtls" -lm -pthread -ldl
 ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/dtls" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/06_dtls/expected.out" "$work/out" \
@@ -39,7 +44,7 @@ gcc "${flags[@]}" -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_FTS5 -DSQLITE_DQS
 ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/sqlite_test" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/07_sqlite/expected.out" "$work/out" \
     || { echo "FAIL sqlite"; tail -60 "$work/out"; exit 1; }
 echo "ok sqlite"
-for path in server/srv server/web server/wss mutual/mutual; do
+for path in server/srv server/web server/wss server/threads mutual/mutual; do
     programs="$built/net_tls_$(dirname "$path")"
     program="$(basename "$path")"
     "$dg" emit-c "$programs/$program.dg" >"$work/$program.c"
@@ -55,3 +60,10 @@ for path in server/srv server/web server/wss mutual/mutual; do
         echo "ok $program $library_name"
     done
 done
+zig="$(ls "$HOME"/.dg/toolchain/zig-*/zig | head -1)"
+racy=("$zig" cc -g -O1 -fsanitize=thread)
+compile_library "$work/tsan" "${racy[@]}"
+"${racy[@]}" -std=c11 -fno-strict-aliasing -DDG_TLS_BUNDLED "$work/threads.c" "$work"/tsan/*.o -o "$work/threads-tsan" -lm -lpthread -ldl
+(cd "$built/net_tls_server" && timeout 300 "$work/threads-tsan") >"$work/out" 2>&1 && ! grep -q ThreadSanitizer "$work/out" \
+    || { echo "FAIL threads tsan"; head -80 "$work/out"; exit 1; }
+echo "ok threads mbedtls tsan"

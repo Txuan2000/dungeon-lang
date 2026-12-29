@@ -1,7 +1,9 @@
-# expect-panic: chỉ dùng được trên thread của `main`
+# expect-panic: socket này thuộc một thread khác
 # native-only: trên JS các thân chạy trên cùng một thread
 import std.net
 import std.task
 
 async fn main():
-    print(await task.on_threads(1, async fn(i): net.listen("127.0.0.1:0").is_ok()))
+    match net.listen("127.0.0.1:0"):
+        Err(e) => print(e.text())
+        Ok(l) => print(await task.on_threads(1, async fn(i): l.local_addr()))

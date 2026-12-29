@@ -532,6 +532,148 @@ async fn main():
                             c.close()
 "#;
 
+const THREADS: &str = r#"
+import std.fetch
+import std.fs
+import std.http
+import std.net
+import std.task
+import std.thread
+
+fn file(p: str) -> str:
+    match fs.read_text(p):
+        Ok(t) =>
+            return t
+        Err(_) =>
+            panic(p)
+
+fn ok[T](r: owned Result[T, net.Error]) -> T:
+    match r:
+        Ok(v) =>
+            return v
+        Err(e) =>
+            panic(e.text())
+
+async fn answer(d: net.Detached, cfg: net.TlsConfig) -> int:
+    let raw = ok(d.attach())
+    let s = ok(await raw.tls_accept(cfg))
+    assert(raw.detach().is_err())
+    var total = 0
+    while true:
+        let part = ok(await s.read(1000))
+        if part == "":
+            break
+        total += part.len()
+        let n = ok(await s.write(part))
+    s.close()
+    return total
+
+async fn serve(rx: thread.Receiver[Option[net.Detached]]) -> int:
+    let cfg = ok(net.tls_config(file("cert.pem"), file("key.pem")))
+    var running: list[task.Task[int]] = []
+    while true:
+        match await rx.recv():
+            Some(d) =>
+                let own = cfg
+                running.push(answer(d, own))
+            None =>
+                break
+    var total = 0
+    for r in running:
+        total += await r
+    return total
+
+async fn call(addr: str, ca: str) -> int:
+    let s = ok(await net.tls_connect_ca(addr, "localhost", ca))
+    let sent = ok(await s.write("xin chào ".repeat(500)))
+    var got = 0
+    while got < sent:
+        got += ok(await s.read(4000)).len()
+    s.close()
+    return got
+
+fn site() -> http.App:
+    var app = http.app()
+    app.get("/", fn(r): http.text(200, "trang của " + r.path))
+    return app
+
+async fn web(ca: str) -> int:
+    var opt = http.options()
+    opt.tls = Some(ok(net.tls_config(file("cert.pem"), file("key.pem"))))
+    let server = ok(http.bind("127.0.0.1:0", opt))
+    let url = "https://localhost:" + server.local_addr().split(":")[1] + "/"
+    let door = server
+    let running = server.run(site())
+    var sum = 0
+    for _ in range(0, 5):
+        var r = fetch.request("GET", url)
+        r.ca_pem = ca
+        match await fetch.send(r):
+            Ok(res) =>
+                sum += res.status
+            Err(e) =>
+                panic(e.text())
+    await door.drain(1000)
+    return sum
+
+async fn accept_all(l: net.Listener, to: list[thread.Sender[Option[net.Detached]]], n: int):
+    for i in range(0, n):
+        to[i % to.len()].send(Some(ok(ok(await l.accept()).detach())))
+    for tx in to:
+        tx.send(None)
+
+async fn main():
+    let l = ok(net.listen("127.0.0.1:0"))
+    let addr = l.local_addr()
+    let ca = file("ca.pem")
+    let (tx0, rx0) = thread.channel[Option[net.Detached]]()
+    let (tx1, rx1) = thread.channel[Option[net.Detached]]()
+    let accepting = accept_all(l, [tx0, tx1], 15)
+    let got = await task.on_threads(6, async fn(i):
+        if i == 0:
+            return await serve(rx0)
+        if i == 1:
+            return await serve(rx1)
+        if i == 5:
+            return await web(ca)
+        var sum = 0
+        for _ in range(0, 5):
+            sum += await call(addr, ca)
+        return sum
+    )
+    await accepting
+    print(got[0] + got[1], got[2] + got[3] + got[4], got[5])
+"#;
+
+const FOREIGN: &str = r#"
+import std.fs
+import std.net
+import std.task
+
+fn file(p: str) -> str:
+    match fs.read_text(p):
+        Ok(t) => return t
+        Err(_) => return ""
+
+async fn main():
+    match net.tls_config(file("cert.pem"), file("key.pem")):
+        Err(e) => print(e.text())
+        Ok(cfg) =>
+            print(await task.on_threads(1, async fn(i): await use(cfg)))
+
+async fn use(cfg: net.TlsConfig) -> str:
+    match net.listen("127.0.0.1:0"):
+        Err(e) => return e.text()
+        Ok(l) =>
+            let calling = net.connect(l.local_addr())
+            match await l.accept():
+                Err(e) => return e.text()
+                Ok(s) =>
+                    match await s.tls_accept(cfg):
+                        Err(e) => return e.text()
+                        Ok(_) => return "không tới đây"
+"#;
+
 #[test]
 fn server_side_handshake_and_echo() {
     if !zig_installed() {
@@ -554,6 +696,8 @@ fn server_side_handshake_and_echo() {
         std::fs::write(dir.join("srv.dg"), format!("{COMMON}{SERVER}")).unwrap();
         std::fs::write(dir.join("web.dg"), HTTPS).unwrap();
         std::fs::write(dir.join("wss.dg"), WSS).unwrap();
+        std::fs::write(dir.join("threads.dg"), THREADS).unwrap();
+        std::fs::write(dir.join("foreign.dg"), FOREIGN).unwrap();
         for (release, backend, js) in configs() {
             let exe = build(&dir, "srv", release, backend, js);
             let out = run(&dir, &exe, js);
@@ -579,6 +723,20 @@ fn server_side_handshake_and_echo() {
             let exe = build(&dir, "wss", release, backend, js);
             let out = run(&dir, &exe, js);
             assert_eq!(out, "wss 101 1004000\n", "{release} {backend:?} js={js}");
+            if js {
+                continue;
+            }
+            let exe = build(&dir, "threads", release, backend, js);
+            let out = run(&dir, &exe, js);
+            assert_eq!(out, "75000 75000 1000\n", "{release} {backend:?}");
+            let exe = build(&dir, "foreign", release, backend, js);
+            let out = Command::new(&exe).current_dir(&dir).output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(101), "{release} {backend:?}: {err}");
+            assert!(
+                err.contains("cấu hình TLS này thuộc một thread khác"),
+                "{release} {backend:?}: {err}"
+            );
         }
     }
 }

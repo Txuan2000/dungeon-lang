@@ -1,0 +1,7 @@
+# expect-panic: chỉ dùng được trên thread của `main`
+# native-only: trên JS các thân chạy trên cùng một thread
+import std.process
+import std.task
+
+async fn main():
+    print(await task.on_threads(1, async fn(i): process.start("khong-co-lenh-nay", [], process.launch()).is_ok()))

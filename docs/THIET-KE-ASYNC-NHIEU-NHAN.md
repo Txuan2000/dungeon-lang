@@ -1,6 +1,6 @@
 # Đề xuất: `async` trên nhiều nhân (F26)
 
-Trạng thái: **bước 1 và 2 đã duyệt và làm xong** (29/12/2026): `task.on_threads` chạy song song, socket vẫn chỉ của `main`. Bước 3 và 4 chờ duyệt.
+Trạng thái: **bước 1, 2 và 3 đã duyệt và làm xong** (29/12/2026): `task.on_threads` chạy song song, mỗi thread có socket riêng và chuyển được kết nối cho nhau. Bước 4 chờ duyệt.
 
 ## Vì sao cần
 
@@ -43,7 +43,7 @@ async fn http.serve_threads(n: int, addr: str, make: fn() -> App + Send) -> net.
 
 ## Ngoài `unsafe:` có thể gây UB không?
 
-**Không, với điều kiện giữ đủ năm điểm sau.** Mỗi điểm là một việc phải làm và phải có test. Điểm 1, 3, 4, 5 đã xong ở bước 1 và 2; điểm 2 thuộc bước 3, tới đó mọi handle chỉ dùng được trên thread của `main`.
+**Không, với điều kiện giữ đủ năm điểm sau.** Mỗi điểm là một việc phải làm và phải có test. Cả năm điểm đã xong ở bước 1, 2 và 3.
 
 1. Trạng thái executor (hàng đợi, timer, task đang treo, bảng socket, epoll/kqueue/IOCP) chuyển thành của riêng từng thread. Hiện chúng là biến toàn cục
    không khóa, an toàn nhờ `dg_exec_only` cho panic khi gọi từ thread khác.
@@ -89,7 +89,15 @@ Bước này tìm ra một lỗi S1 có sẵn: callback C chạy trên thread c�
 - Chương trình một thread so với bước 1 (Windows x64, chu kỳ CPU, 45 lượt xen kẽ, phân vị 10%): `await` -0,8%, gửi rồi nhận qua kênh +0,4%, `task.sleep_ms(0)` +1,1%, `task.group` hai task +1,6%,
   `task.blocking` -1,8%. Hai bản giống hệt nhau lệch tới 0,8%, nên không bài nào vượt mức 2%.
 - Tìm ra một lỗi S1 có sẵn: `task.Task[Rc[..]]` và `array[ptr[..], N]` lọt qua kiểm tra `Send`. Đã sửa trong 0.1.5.
-- Số đo HTTP 4 thread phải đợi bước 3 và 4, vì socket chưa ra khỏi thread của `main`.
+
+## Kết quả bước 3
+
+- `s.detach()` trả `net.Detached` (`Send`), thread nhận gọi `d.attach()`. TCP, UDP, TLS, phân giải tên, `std.http` và `std.fetch` chạy trong mọi thread của `task.on_threads`.
+- Khác đề xuất: DTLS (nên cả `std.webrtc`) và tiến trình con không mở được ở thread phụ, chỉ ở `main`. `TlsConfig` không dùng chung giữa các thread: mỗi thread gọi `net.tls_config`.
+- Hỏi đáp HTTP ngắn qua socket thô, 16 kết nối mỗi thread, máy khách chạy cùng tiến trình trên số thread bằng máy chủ (Windows x64, 12 nhân, một lượt đo): 1 thread 33.000–36.000, 2 thread 62.000,
+  4 thread 115.000 req/s (3,2–3,5 lần).
+- Chương trình một thread so với bước 2 (24.000 lượt hỏi đáp, 25 lượt xen kẽ): phân vị 10% +0,2%, trung vị +0,6%, trong mức nhiễu.
+- 400 vòng, mỗi vòng 4 thread bỏ lại socket mở và lần đợi đang treo: số handle và bộ nhớ của tiến trình không tăng (Windows).
 
 ## Chưa biết
 

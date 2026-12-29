@@ -42,11 +42,7 @@ int mbedtls_hardware_poll(void* data, unsigned char* out, size_t len, size_t* go
 }
 #endif
 
-static int dgd_ready(void) {
-    static int state;
-    if (!state) state = psa_crypto_init() == PSA_SUCCESS ? 1 : -1;
-    return state > 0;
-}
+int dgm_ready(void);
 
 static int dgd_send(void* ctx, const unsigned char* p, size_t n) {
     dgd_conn* c = (dgd_conn*)ctx;
@@ -141,7 +137,7 @@ void dgd_free(void* s) {
 }
 
 void* dgd_new(void) {
-    if (!dgd_ready()) return NULL;
+    if (!dgm_ready()) return NULL;
     dgd_conn* c = (dgd_conn*)calloc(1, sizeof *c);
     if (!c) return NULL;
     mbedtls_ssl_init(&c->ssl);

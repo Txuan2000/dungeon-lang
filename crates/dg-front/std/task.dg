@@ -21,17 +21,35 @@ when os == "none":
         return f()
 
 when os != "none" and os != "wasi":
-    ## Chạy `body(0)` tới `body(n - 1)` song song, mỗi cái trên một thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`. `n` từ 1 đến 64; `body` chỉ bắt được giá trị `Send`. Task không đổi thread; các thread trao đổi qua `thread.channel`. Socket, tiến trình con, tín hiệu và bàn phím vẫn chỉ dùng được trên thread của `main`. Panic ở một thread kết thúc chương trình.
+    ## @internal
+    @extern("dg_task_park_key")
+    fn park_key_raw() -> int
+
+    ## @internal
+    @extern("dg_task_park")
+    fn park_raw(key: int, at: int) -> task.Task[int]
+
+    ## @internal
+    @extern("dg_loop_end_key")
+    fn end_key_raw(key: int)
+
+    ## Chạy `body(0)` tới `body(n - 1)` song song, mỗi cái trên một thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`. `n` từ 1 đến 64; `body` chỉ bắt được giá trị `Send`. Task không đổi thread; các thread trao đổi qua `thread.channel`. Mỗi thread mở được socket của riêng nó; chuyển kết nối sang thread khác bằng `net.Stream.detach`. Tiến trình con, DTLS, tín hiệu và bàn phím chỉ dùng được trên thread của `main`. Panic ở một thread kết thúc chương trình.
     async fn on_threads[T](n: int, body: owned fn(int) -> task.Task[T] + Send) -> list[T]:
         check_threads(n)
         let (tx, rx) = thread.channel[(int, T)]()
         count_jobs(0, n)
+        var ending: list[task.Task[int]] = []
         for i in range(n):
+            let key = park_key_raw()
+            ending.push(park_raw(key, 9223372036854775807))
+            end_key_raw(key)
             start_loop(async fn(): tx.send((i, await body(i))))
         var got: dict[int, T] = {}
         for _ in range(n):
             let (i, value) = await rx.recv()
             got[i] = value
+        for e in ending:
+            let ended = await e
         count_jobs(0, 0 - n)
         var out: list[T] = []
         for i in range(n):

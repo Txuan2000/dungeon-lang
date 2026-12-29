@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,12 +18,9 @@ typedef struct { mbedtls_ssl_context ssl; mbedtls_ssl_config conf; mbedtls_x509_
 
 static mbedtls_x509_crt dgm_roots;
 static int dgm_has_roots;
+static pthread_mutex_t dgm_roots_mx = PTHREAD_MUTEX_INITIALIZER;
 
-static int dgm_ready(void) {
-    static int state;
-    if (!state) state = psa_crypto_init() == PSA_SUCCESS ? 1 : -1;
-    return state > 0;
-}
+int dgm_ready(void);
 
 static char* dgm_text(const char* p, size_t n) {
     char* s = n < INT_MAX ? (char*)malloc(n + 1) : NULL;
@@ -38,7 +36,7 @@ static int dgm_parse(mbedtls_x509_crt* into, const char* pem, size_t n) {
     return rc >= 0 && into->raw.p != NULL ? rc + 1 : 0;
 }
 
-static int dgm_load_roots(void) {
+static int dgm_find_roots(void) {
     if (dgm_has_roots) return 1;
     const char* chosen = getenv("SSL_CERT_FILE");
     const char* const known[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
@@ -67,6 +65,13 @@ static int dgm_load_roots(void) {
     }
     mbedtls_x509_crt_free(&dgm_roots);
     return 0;
+}
+
+static int dgm_load_roots(void) {
+    pthread_mutex_lock(&dgm_roots_mx);
+    int found = dgm_find_roots();
+    pthread_mutex_unlock(&dgm_roots_mx);
+    return found;
 }
 
 static int dgm_send(void* ctx, const unsigned char* p, size_t n) {
@@ -146,6 +151,16 @@ void* dgm_client(int fd, const char* host, const char* ca, size_t ca_len, void* 
     }
     dgm_free(c);
     return NULL;
+}
+
+void dgm_config_free(void* config) {
+    dgm_identity* s = (dgm_identity*)config;
+    mbedtls_ssl_config_free(&s->web);
+    mbedtls_x509_crt_free(&s->cert);
+    mbedtls_x509_crt_free(&s->clients);
+    mbedtls_x509_crl_free(&s->crls);
+    mbedtls_pk_free(&s->key);
+    free(s);
 }
 
 void* dgm_config(const char* cert, size_t cert_len, const char* key, size_t key_len, const char* clients, size_t clients_len, const char** why) {

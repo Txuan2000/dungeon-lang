@@ -1,0 +1,86 @@
+import std.net
+import std.task
+
+fn ok[T](r: owned Result[T, net.Error]) -> T:
+    match r:
+        Ok(v) =>
+            return v
+        Err(e) =>
+            panic(e.text())
+
+fn why[T](r: Result[T, net.Error]) -> str:
+    match r:
+        Ok(_) =>
+            return "ok"
+        Err(e) =>
+            return e.text()
+
+async fn pair() -> (net.Stream, net.Stream):
+    let l = ok(net.listen("127.0.0.1:0"))
+    let a = ok(await net.connect(l.local_addr()))
+    let b = ok(await l.accept())
+    l.close()
+    return (a, b)
+
+async fn read_to_end(s: net.Stream) -> str:
+    var all = ""
+    while true:
+        match await s.read(3):
+            Ok(part) =>
+                if part == "":
+                    return all
+                all += part
+            Err(e) =>
+                return all + "/" + e.text()
+    return all
+
+async fn hand_over():
+    let (a, b) = await pair()
+    print(why(await b.read_timeout(10, 20)))
+    let waiting = b.read(10)
+    let d = ok(b.detach())
+    print(why(await waiting), "|", why(await b.write("x")), "|", why(b.detach()))
+    let c = ok(d.attach())
+    print(why(d.attach()))
+    ok(await a.write_bytes([104, 195]))
+    print(ok(await c.read(10)))
+    print(why(await c.read_timeout(10, 20)))
+    let e = ok(ok(c.detach()).attach())
+    ok(await a.write_bytes([169, 33]))
+    print(ok(await e.read(10)))
+    ok(await a.write_bytes([195]))
+    print(why(await e.read_timeout(10, 20)))
+    let f = ok(ok(e.detach()).attach())
+    ok(await a.write_bytes([169]))
+    print(ok(await f.read_bytes(10)))
+    a.finish()
+    f.finish()
+    let (f2, a2) = (f, a)
+    print("[" + await read_to_end(f2) + "]", "[" + await read_to_end(a2) + "]")
+    f.close()
+    print(why(f.detach()))
+    a.close()
+
+async fn on_its_own(i: int) -> str:
+    let (a, b) = await pair()
+    let text = f"thread {i} đọc và ghi"
+    let copy = text
+    ok(await a.write(copy))
+    a.finish()
+    let got = await read_to_end(b)
+    let u = ok(net.udp_bind("127.0.0.1:0"))
+    let v = ok(net.udp_bind("127.0.0.1:0"))
+    ok(await u.send_to(v.local_addr(), [1, 2, i.to_u8()]))
+    let packet = ok(await v.recv_from(10))
+    assert_eq(packet.sender, u.local_addr())
+    let found = ok(await net.resolve("localhost:80", 10000))
+    assert(found.len() > 0)
+    return f"{got == text} {packet.data[2]}"
+
+async fn main():
+    await hand_over()
+    print(await task.on_threads(3, on_its_own))
+    print(await task.on_threads(1, async fn(i):
+        await hand_over()
+        return i
+    ))
