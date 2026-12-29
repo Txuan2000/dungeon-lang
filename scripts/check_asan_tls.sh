@@ -44,7 +44,7 @@ gcc "${flags[@]}" -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_FTS5 -DSQLITE_DQS
 ASAN_OPTIONS=detect_leaks=1 timeout 200 "$work/sqlite_test" >"$work/out" 2>&1 && diff "$repo_root/tests/ffi/07_sqlite/expected.out" "$work/out" \
     || { echo "FAIL sqlite"; tail -60 "$work/out"; exit 1; }
 echo "ok sqlite"
-for path in server/srv server/web server/wss server/threads mutual/mutual; do
+for path in server/srv server/web server/wss server/threads server/spread mutual/mutual; do
     programs="$built/net_tls_$(dirname "$path")"
     program="$(basename "$path")"
     "$dg" emit-c "$programs/$program.dg" >"$work/$program.c"
@@ -63,7 +63,9 @@ done
 zig="$(ls "$HOME"/.dg/toolchain/zig-*/zig | head -1)"
 racy=("$zig" cc -g -O1 -fsanitize=thread)
 compile_library "$work/tsan" "${racy[@]}"
-"${racy[@]}" -std=c11 -fno-strict-aliasing -DDG_TLS_BUNDLED "$work/threads.c" "$work"/tsan/*.o -o "$work/threads-tsan" -lm -lpthread -ldl
-(cd "$built/net_tls_server" && timeout 300 "$work/threads-tsan") >"$work/out" 2>&1 && ! grep -q ThreadSanitizer "$work/out" \
-    || { echo "FAIL threads tsan"; head -80 "$work/out"; exit 1; }
-echo "ok threads mbedtls tsan"
+for program in threads spread; do
+    "${racy[@]}" -std=c11 -fno-strict-aliasing -DDG_TLS_BUNDLED "$work/$program.c" "$work"/tsan/*.o -o "$work/$program-tsan" -lm -lpthread -ldl
+    (cd "$built/net_tls_server" && timeout 300 "$work/$program-tsan") >"$work/out" 2>&1 && ! grep -q ThreadSanitizer "$work/out" \
+        || { echo "FAIL $program tsan"; head -80 "$work/out"; exit 1; }
+    echo "ok $program mbedtls tsan"
+done

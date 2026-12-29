@@ -10,6 +10,9 @@
 - Socket trong `task.on_threads`: TCP, UDP, TLS, phân giải tên, `std.http` (`Server.run`) và `std.fetch` chạy được trên mỗi thread. Socket và `TlsConfig` thuộc thread tạo ra chúng; dùng ở
   thread khác là panic. Thân của một thread kết thúc thì socket nó chưa đóng bị đóng, trước khi `on_threads` trả kết quả.
 - `net.Stream.detach()` và `net.Detached.attach()`: chuyển một kết nối sang thread khác, ví dụ một thread `accept` rồi chia kết nối cho các thread còn lại qua `thread.channel`.
+- `http.serve_threads(n, addr, make)` và `Server.run_threads(n, make)`: máy chủ HTTP/1.1, HTTP/2 và WebSocket trên `n` thread. Mỗi thread gọi `make()` để dựng `App` riêng; dữ liệu chung đặt trong `Arc[T]`. Kết nối mới tới thread
+  đang giữ ít kết nối nhất; `max_connections` tính cho cả server; `close()` và `drain(ms)` dừng mọi thread. Trên JS một `App` phục vụ tất cả.
+- `App.tls(config)`: phục vụ HTTPS bằng cấu hình đặt trong `App`, thay cho `Options.tls`; cần cho `run_threads`, nơi mỗi thread phải có `TlsConfig` riêng.
 
 ### Sửa
 - Chuỗi gọi khi panic có số dòng cả ở khung của lambda `async fn` và của hàm dùng như giá trị (`xs.map(pick)`).

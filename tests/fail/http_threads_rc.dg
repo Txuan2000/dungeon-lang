@@ -1,0 +1,15 @@
+# expect-error-line: 15
+# hint: không thỏa `Send`
+import std.http
+
+fn build(seen: Rc[int]) -> http.App:
+    var app = http.app()
+    app.get("/", fn(r):
+        seen.set(seen.get() + 1)
+        return http.text(200, "")
+    )
+    return app
+
+async fn main():
+    let seen = rc(0)
+    print((await http.serve_threads(2, "127.0.0.1:0", fn(): build(seen))).text())

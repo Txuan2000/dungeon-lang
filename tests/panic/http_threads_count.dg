@@ -1,0 +1,5 @@
+# expect-panic: cần từ 1 đến 64 thread, nhận 65
+import std.http
+
+async fn main():
+    print((await http.serve_threads(65, "127.0.0.1:0", fn(): http.app())).text())

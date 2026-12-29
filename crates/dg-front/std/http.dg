@@ -10,6 +10,7 @@
 ##
 ## Mỗi kết nối là một task trên cùng một thread. Handler chạy lâu (tính toán, gọi C, đọc file lớn) giữ mọi kết nối khác lại.
 ## Dữ liệu dùng chung giữa các request đặt trong `Rc[T]` mà handler bắt. Handler panic thì cả tiến trình dừng.
+## Cần nhiều nhân thì dùng `http.serve_threads(n, addr, make)`: mỗi thread có `App` riêng do `make()` dựng, dữ liệu chung giữa các thread đặt trong `Arc[T]`.
 ## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Nén: `app.after(http.gzip)`. Máy khách tự chọn HTTP/2 (qua TLS, hoặc gửi thẳng khi không có TLS); handler viết như nhau.
 
 import std.bin
@@ -21,6 +22,7 @@ import std.json as j
 import std.net
 import std.os
 import std.task
+import std.thread
 import std.time
 import std.ws
 
@@ -159,6 +161,8 @@ struct App:
     routes: list[Route]
     befores: list[fn(Request) -> Step]
     afters: list[fn(Request, Response) -> Response]
+    ## @internal
+    secure: Option[net.TlsConfig]
 
 ## Giới hạn và TLS của server; lấy mặc định bằng `http.options()` rồi sửa field.
 struct Options:
@@ -176,7 +180,7 @@ struct Options:
     body_ms: int
     ## Thời gian để gửi hết một response (mặc định 30 giây).
     write_ms: int
-    ## `Some(net.tls_config(..))` để phục vụ HTTPS.
+    ## `Some(net.tls_config(..))` để phục vụ HTTPS. Với `Server.run_threads` thì dùng `App.tls`.
     tls: Option[net.TlsConfig]
 
 ## Server đã mở cổng, chưa nhận kết nối.
@@ -192,6 +196,7 @@ struct Live:
     closing: Rc[bool]
     sockets: Rc[dict[int, ws.Socket]]
     next: Rc[int]
+    desks: Rc[list[Desk]]
 
 ## @internal
 struct Head:
@@ -209,7 +214,7 @@ struct Chunks:
 
 ## App rỗng.
 fn app() -> App:
-    return App(routes=[], befores=[], afters=[])
+    return App(routes=[], befores=[], afters=[], secure=None)
 
 ## Giới hạn mặc định, không TLS.
 fn options() -> Options:
@@ -263,6 +268,17 @@ impl App:
     ## Middleware chạy sau handler, theo thứ tự ngược lại lúc thêm; nhận cả response lỗi 404/405.
     fn after(inout self, run: owned fn(Request, Response) -> Response):
         self.afters.push(run)
+
+    ## Phục vụ HTTPS bằng `config`, thay cho `Options.tls`. Với `serve_threads` và `Server.run_threads`, gọi `net.tls_config` rồi hàm này trong `make`, để mỗi thread có cấu hình riêng; `TlsConfig.revoke` cũng phải gọi trên từng thread.
+    fn tls(inout self, config: net.TlsConfig):
+        self.secure = Some(config)
+
+    ## @internal
+    fn limits(self, opt: Options) -> Options:
+        var out = opt
+        if self.secure.is_some():
+            out.tls = self.secure
+        return out
 
     ## Chạy middleware và handler cho `r` mà không qua mạng; dùng trong test.
     fn handle(self, r: Request) -> task.Task[Response]:
@@ -1380,12 +1396,169 @@ async fn accept_loop(l: net.Listener, opt: Options, live: Live, app: App) -> net
                     _ => await task.sleep_ms(100)
     return net.Error.Closed
 
+## @internal
+fn new_live() -> Live:
+    let none: dict[int, ws.Socket] = {}
+    return Live(open=rc(0), idle=rc(0), closing=rc(false), sockets=rc(none), next=rc(0), desks=rc([]))
+
+## @internal
+fn shut(live: Live):
+    live.closing.set(true)
+    for s in live.sockets.get().values():
+        s.close(1001, "")
+
+when os != "none" and os != "wasi":
+    ## @internal
+    enum Order:
+        Take(net.Detached)
+        Close
+        Leave(int)
+        Done
+
+    ## @internal
+    struct Desk:
+        held: Arc[int]
+        orders: thread.Sender[Order]
+
+    ## @internal
+    fn dismiss(d: Desk, ms: int):
+        d.orders.send(Leave(ms))
+
+    ## @internal
+    fn count(held: Arc[int], by: int):
+        held.update(fn(n: inout int):
+            n += by
+        )
+
+    ## @internal
+    fn count_held(desks: list[Desk]) -> int:
+        var total = 0
+        for d in desks:
+            total += d.held.get()
+        return total
+
+    ## @internal
+    fn pick_desk(desks: list[Desk], first: int) -> int:
+        var best = first
+        var least = desks[first].held.get()
+        for k in range(1, desks.len()):
+            let at = (first + k) % desks.len()
+            let held = desks[at].held.get()
+            if held < least:
+                least = held
+                best = at
+        return best
+
+    ## @internal
+    fn hand_to(d: Desk, s: net.Stream):
+        match s.detach():
+            Ok(moving) =>
+                count(d.held, 1)
+                d.orders.send(Take(moving))
+            Err(_) => s.close()
+
+    ## @internal
+    async fn hand_out(l: net.Listener, limit: int, live: Live, desks: list[Desk]) -> net.Error:
+        var at = 0
+        var ending = false
+        while not ending:
+            while count_held(desks) >= limit and not live.closing.get():
+                await task.sleep_ms(10)
+            match await l.accept():
+                Ok(s) =>
+                    if live.closing.get():
+                        s.close()
+                    else:
+                        at = pick_desk(desks, at)
+                        hand_to(desks[at], s)
+                        at = (at + 1) % desks.len()
+                Err(e) =>
+                    match e:
+                        net.Error.Closed => ending = true
+                        _ => await task.sleep_ms(100)
+        for d in desks:
+            d.orders.send(Close)
+        return net.Error.Closed
+
+    ## @internal
+    async fn carry(app: App, opt: Options, moving: net.Detached, live: Live, held: Arc[int]):
+        match moving.attach():
+            Ok(s) =>
+                live.open.set(live.open.get() + 1)
+                await connection(app, opt, s, live)
+            Err(_) => pass
+        count(held, -1)
+
+    ## @internal
+    async fn hear(orders: thread.Receiver[Order], until: Rc[int]):
+        while true:
+            match await orders.recv():
+                Leave(ms) => until.set(time.now_ms() + ms)
+                Done => return
+                _ => pass
+
+    ## @internal
+    async fn work_desk(d: Desk, orders: thread.Receiver[Order], opt: Options, app: App):
+        let live = new_live()
+        let until = rc(9223372036854775807)
+        while not live.closing.get():
+            match await orders.recv():
+                Take(moving) =>
+                    let own_app = app
+                    let own_opt = opt
+                    let own_live = live
+                    let running = carry(own_app, own_opt, moving, own_live, d.held)
+                Close => shut(live)
+                Leave(ms) =>
+                    until.set(time.now_ms() + ms)
+                    shut(live)
+                Done => pass
+        let same = until
+        let hearing = hear(orders, same)
+        while live.open.get() > live.idle.get() and time.now_ms() < until.get():
+            await task.sleep_ms(10)
+        d.orders.send(Done)
+        await hearing
+
+    ## @internal
+    async fn share_out(s: Server, n: int, make: owned fn() -> App + Send) -> net.Error:
+        var desks: list[Desk] = []
+        var orders: list[thread.Receiver[Order]] = []
+        for _ in range(n):
+            let (tx, rx) = thread.channel[Order]()
+            desks.push(Desk(held=arc(0), orders=tx))
+            orders.push(rx)
+        s.live.desks.update(fn(all: inout list[Desk]): all.extend(desks))
+        s.live.open.set(s.live.open.get() + n)
+        let opt = s.opt
+        let same = desks
+        let ended = hand_out(s.listener, opt.max_connections, s.live, same)
+        let left = await task.on_threads(n, async fn(i):
+            let app = make()
+            await work_desk(desks[i], orders[i], app.limits(opt), app)
+        )
+        s.live.open.set(s.live.open.get() - n)
+        return await ended
+
+when os == "none" or os == "wasi":
+    ## @internal
+    struct Desk:
+        held: int
+
+    ## @internal
+    fn dismiss(d: Desk, ms: int):
+        pass
+
+    ## @internal
+    fn share_out(s: Server, n: int, make: owned fn() -> App + Send) -> task.Task[net.Error]:
+        task.check_threads(n)
+        return s.run(make())
+
 ## Mở cổng tại `addr` (`"127.0.0.1:0"` = hệ điều hành chọn cổng) nhưng chưa nhận kết nối.
 fn bind(addr: str, opt: Options) -> Result[Server, net.Error]:
     match net.listen(addr):
         Ok(l) =>
-            let none: dict[int, ws.Socket] = {}
-            return Ok(Server(listener=l, opt=opt, live=Live(open=rc(0), idle=rc(0), closing=rc(false), sockets=rc(none), next=rc(0))))
+            return Ok(Server(listener=l, opt=opt, live=new_live()))
         Err(e) => return Err(e)
 
 impl Server:
@@ -1395,19 +1568,26 @@ impl Server:
 
     ## Nhận và trả lời kết nối tới khi `close()`; chỉ trả về khi không nhận được kết nối nữa.
     fn run(self, app: App) -> task.Task[net.Error]:
-        return accept_loop(self.listener, self.opt, self.live, app)
+        return accept_loop(self.listener, app.limits(self.opt), self.live, app)
+
+    ## Như `run`, chia các kết nối cho `n` thread (1 tới 64), kết nối mới tới thread đang giữ ít kết nối nhất. Mỗi thread gọi `make()` một lần để dựng `App` của riêng nó, nên `make` chỉ bắt được giá trị `Send`; dữ liệu chung đặt trong `Arc[T]` hoặc gửi qua `thread.channel`. Giới hạn trong `Options` tính cho cả server; HTTPS thì gọi `App.tls` trong `make`. Tiến trình con chỉ chạy được trên thread của `main`, nên handler không dùng được.
+    ## Trả về sau `close()` và khi các request đang xử lý đã trả lời xong; gọi `close()` hoặc `drain()` trước khi `main` kết thúc, nếu không chương trình đợi mãi. Đích không có thread (JavaScript, WASI): một `App` phục vụ tất cả.
+    fn run_threads(self, n: int, make: owned fn() -> App + Send) -> task.Task[net.Error]:
+        if self.opt.tls.is_some():
+            panic("http: `run_threads` không dùng `Options.tls`; gọi `app.tls(..)` trong `make`")
+        return share_out(self, n, make)
 
     ## Ngừng nhận kết nối mới; request đang xử lý chạy tiếp và kết nối của nó đóng sau khi trả lời; mọi WebSocket nhận mã đóng 1001.
     fn close(self):
         if not self.live.closing.get():
-            self.live.closing.set(true)
             self.listener.close()
-            for s in self.live.sockets.get().values():
-                s.close(1001, "")
+            shut(self.live)
 
     ## Tắt êm: `close()` rồi đợi các request đang xử lý trả lời xong, tối đa `ms` mili giây. Kết nối đang rảnh không được đợi.
     fn drain(self, ms: int) -> task.Task[()]:
         self.close()
+        for d in self.live.desks.get():
+            dismiss(d, ms)
         return settle(self.live, ms)
 
 ## @internal
@@ -1422,6 +1602,20 @@ async fn serve(addr: str, app: App) -> net.Error:
         Err(e) => return e
         Ok(s) =>
             let running = s.run(app)
+            await os.stop_signal()
+            await s.drain(10000)
+            return await running
+
+## Như `serve`, trên `n` thread (1 tới 64), mỗi thread phục vụ `App` do `make()` dựng cho riêng nó; xem `Server.run_threads`. Gọi từ thread của `main`.
+##
+##     async fn main():
+##         let seen = arc(0)
+##         let e = await http.serve_threads(4, "127.0.0.1:8080", fn(): build(seen))
+async fn serve_threads(n: int, addr: str, make: owned fn() -> App + Send) -> net.Error:
+    match bind(addr, options()):
+        Err(e) => return e
+        Ok(s) =>
+            let running = s.run_threads(n, make)
             await os.stop_signal()
             await s.drain(10000)
             return await running

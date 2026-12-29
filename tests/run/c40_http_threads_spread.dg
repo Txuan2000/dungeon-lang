@@ -1,0 +1,114 @@
+import std.http
+import std.net
+import std.task
+import std.thread
+import std.ws
+
+fn ok[T](r: owned Result[T, net.Error]) -> T:
+    match r:
+        Ok(v) => return v
+        Err(e) => panic(e.text())
+
+fn add(count: Arc[int]) -> int:
+    let before = rc(0)
+    count.update(fn(n: inout int):
+        before.set(n)
+        n += 1
+    )
+    return before.get()
+
+fn build(made: Arc[int], inside: Arc[int]) -> http.App:
+    let name = add(made)
+    let hits = rc(0)
+    var app = http.app()
+    app.get("/ten", fn(r):
+        hits.set(hits.get() + 1)
+        return http.text(200, f"{name} {hits.get()}")
+    )
+    app.on_async("GET", "/treo", fn(r): hang(inside))
+    app.ws("/ws", ws.options(), fn(s, r): echo(s, inside))
+    return app
+
+async fn hang(inside: Arc[int]) -> http.Response:
+    let before = add(inside)
+    while true:
+        await task.sleep_ms(1)
+    return http.text(200, "không bao giờ trả")
+
+async fn echo(s: ws.Socket, inside: Arc[int]):
+    let before = add(inside)
+    while true:
+        match await s.recv():
+            Some(_) => pass
+            None => return
+
+async fn chat(s: net.Stream) -> bool:
+    let shake = "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    ok(await s.write(shake))
+    let head = ok(await s.read(4096))
+    var frame: list[u8] = []
+    while frame.len() < 4:
+        let part = ok(await s.read_bytes(4))
+        if part.is_empty():
+            break
+        frame.extend(part)
+    s.close()
+    return head.starts_with("HTTP/1.1 101") and frame == [136, 2, 3, 233]
+
+async fn ask(s: net.Stream, path: str) -> str:
+    ok(await s.write(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"))
+    var got = ""
+    while true:
+        let part = ok(await s.read(4096))
+        if part == "":
+            return got
+        got += part
+        match got.find("\r\n\r\n"):
+            Some(at) => return got.slice(at + 4, got.len())
+            None => pass
+    return got
+
+async fn main():
+    let made = arc(0)
+    let inside = arc(0)
+    var opt = http.options()
+    opt.max_connections = 6
+    match http.bind("127.0.0.1:0", opt):
+        Err(e) => print(e.text())
+        Ok(server) =>
+            let addr = server.local_addr()
+            let running = server.run_threads(3, fn(): build(made, inside))
+            var open: list[net.Stream] = []
+            var share = [0, 0, 0]
+            var owners: list[int] = []
+            for i in range(6):
+                let to = addr
+                let s = ok(await net.connect(to))
+                let mine = s
+                let body = await ask(mine, "/ten")
+                let who = body.split(" ")[0].parse_int().unwrap_or(-1)
+                share[who] += 1
+                owners.push(who)
+                open.push(s)
+            print("mỗi thread:", share, "số App:", made.get())
+            let late = addr
+            let extra = ok(await net.connect(late))
+            let waiting = extra
+            let answer = ask(waiting, "/ten")
+            open[4].close()
+            print("chỗ trống về đúng thread:", (await answer).split(" ")[0] == f"{owners[4]}")
+            extra.close()
+            let last = addr
+            let talking = chat(ok(await net.connect(last)))
+            let stuck = open[0]
+            let hanging = stuck.write("GET /treo HTTP/1.1\r\nHost: x\r\n\r\n")
+            ok(await hanging)
+            while inside.get() < 2:
+                await task.sleep_ms(1)
+            server.close()
+            print("WebSocket nhận 1001:", await talking)
+            await server.drain(100)
+            print((await running).text())
+            for i in [0, 1, 2, 3, 5]:
+                let s = open[i]
+                print(i, "đóng:", ok(await s.read(10)) == "")

@@ -21,7 +21,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dg lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dg update`), S13 (`dg audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
 | 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dg add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dg-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP" |
 | 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29: `std.http`, `std.pool`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói); HTTP/2 phía máy chủ và `fetch.client()` (25/12/2026) | — |
-| 8 — Server game | ✅ Xong trừ một phần F26 (`task.on_threads` đã chạy `async` và socket trên nhiều nhân; còn thiếu `http.serve_threads`, xem `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`): F27 (`std.http`, `std.ws`), F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; mẫu `examples/game_server` (1000 bot, 60 giây; windows-x64: nhịp trễ p99 5 ms, 4 MB bộ nhớ riêng; Linux x64/arm64 trên CI: p99 1 ms, 25–29 MB, không rớt kết nối); kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
+| 8 — Server game | ✅ Xong: F26 (`task.on_threads`, `http.serve_threads`, xem `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`), F27 (`std.http`, `std.ws`), F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; mẫu `examples/game_server` (1000 bot, 60 giây; windows-x64: nhịp trễ p99 5 ms, 4 MB bộ nhớ riêng; Linux x64/arm64 trên CI: p99 1 ms, 25–29 MB, không rớt kết nối); kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
 
 ## Đã làm được
 
@@ -105,7 +105,8 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.
 - **29/12/2026 (bản 0.1.5):** bốn lỗi bảo mật: `task.Task[Rc[..]]` và `array[ptr[..], N]` lọt qua kiểm tra `Send`, callback trên thread của thư viện C chạm vòng lặp `async`,
   `./.dg-cache` của repo lạ, `dg self-update` nhận nhầm phiên bản.
-- **29/12/2026 (`async` trên nhiều nhân, bước 3):** mỗi thread của `task.on_threads` có socket, TLS và phân giải tên riêng; `net.Stream.detach`/`attach` chuyển kết nối giữa các thread. Bước 4 (`http.serve_threads`) chờ duyệt.
+- **29/12/2026 (`async` trên nhiều nhân, bước 4):** `http.serve_threads` và `Server.run_threads`: máy chủ `std.http` trên nhiều nhân, mỗi thread một `App`. `/plain`, 72 kết nối giữ mở, Windows x64: 1 thread 22.000, 4 thread 83.000, 8 thread 120.000 req/s.
+- **29/12/2026 (`async` trên nhiều nhân, bước 3):** mỗi thread của `task.on_threads` có socket, TLS và phân giải tên riêng; `net.Stream.detach`/`attach` chuyển kết nối giữa các thread.
 - **29/12/2026 (`async` trên nhiều nhân, bước 1 và 2):** mỗi thread một executor (PR #63), rồi `task.on_threads(n, body)`. Lúc đó socket và `std.http` còn ở thread của `main`:
   `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`.
 
