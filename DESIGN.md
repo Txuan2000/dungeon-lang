@@ -542,6 +542,8 @@ let (tx, rx) = thread.channel[str]()
   `tx.send(v)` (v là `owned`: biến cục bộ nguyên vẹn bị move), `rx.recv() -> T` (chặn đến khi có giá
   trị), `rx.try_recv() -> Option[T]`. Sender/Receiver chia sẻ được (clone = cùng channel).
 - Tên kiểu dùng được trong chú thích: `thread.Scope`, `thread.JoinHandle[T]`, `thread.Sender[T]`, `thread.Receiver[T]`.
+- **S5 xét cả kiểu bên trong `task.Task[T]` và `array[T, N]`** (từ 0.1.5): thả một `Task` chưa `await` là thả luôn kết quả trong kênh, nên `Task[Rc[..]]` ở thread khác sẽ sửa
+  bộ đếm không khóa. Tới 0.1.4 hai kiểu này lọt (vi phạm S1). Test `fail/task_of_rc_not_send`, `fail/array_of_ptr_not_send`.
 - **S5:** `Send`/`Sync` là tính chất ngầm (người dùng không viết `impl`): một kiểu thỏa cả hai trừ khi
   chứa `ptr[T]`, `ref struct`, `thread.Scope`, `thread.JoinHandle`, hoặc kiểu `fn`. Kiểm tra: mọi biến
   mà lambda của `spawn` bắt, kiểu kết quả của nó, và `T` của `channel[T]`. Lỗi

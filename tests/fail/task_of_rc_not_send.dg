@@ -1,0 +1,14 @@
+# expect-error-line: 14
+# hint: không thỏa `Send`
+import std.task
+
+async fn make(r: Rc[int]) -> Rc[int]:
+    return r
+
+fn drop(t: task.Task[Rc[int]]) -> int:
+    return 1
+
+async fn main():
+    let r = rc(5)
+    let t = make(r)
+    print(await task.blocking(fn(): drop(t)))

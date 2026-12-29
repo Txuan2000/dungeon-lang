@@ -1,0 +1,8 @@
+# expect-error-line: 7
+# hint: không thỏa `Send`
+import std.thread
+
+fn main():
+    let p: array[ptr[int], 1] = [null_ptr()]
+    let n = thread.scope(fn(s): s.spawn(fn() -> int: p.len()).join())
+    print(n)
