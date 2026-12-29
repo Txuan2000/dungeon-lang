@@ -15,7 +15,7 @@ NATIVE = {
     "linux-arm64": "ubuntu-24.04-arm",
     "windows-arm64": "windows-11-arm",
 }
-BROWSERS = {"Chrome, Firefox, TURN, IPv6": "ubuntu-latest", "Safari": "macos-15-intel"}
+BROWSERS = {"Chrome, Firefox, TURN, IPv6": "ubuntu-latest", "Safari": "macos-latest"}
 SINGLE = ["docs", "lint", "audit", "run-all-linux", "python", "cross", "scratch", "repro-linux", "repro-windows",
           "backends", "fuzz", "proofs", "sanitize", "sanitize-tls"]
 ALL = frozenset(
