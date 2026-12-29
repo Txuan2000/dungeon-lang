@@ -2912,7 +2912,31 @@ impl<'g> Cx<'g> {
         }
     }
 
+    fn names_in_scope(&self) -> Vec<PendingMember> {
+        let mut out: Vec<PendingMember> = vec![];
+        for (name, v) in self.scopes.iter().rev().flat_map(|s| s.iter().rev()) {
+            if !out.iter().any(|m| m.label == *name) {
+                out.push(PendingMember {
+                    label: name.clone(),
+                    kind: "variable",
+                    text: PendingHoverKind::Variable(*v),
+                });
+            }
+        }
+        out.extend(self.module_members(self.module));
+        for (name, (item, _)) in &self.g.modules[self.module].scope {
+            if matches!(item, ItemRef::Module(_)) {
+                out.push(Self::pending_text(name, "module", format!("import {name}")));
+            }
+        }
+        out
+    }
+
     fn unknown_name(&mut self, span: Span, n: &str, what: &str) {
+        if n == UNFINISHED_NAME {
+            let items = self.names_in_scope();
+            self.record_members(span, items);
+        }
         if let Some(d) = self.g.unusable_c_name(self.module, n, span) {
             self.err(d);
             return;
@@ -6641,7 +6665,9 @@ fn display_ty(g: &Globals, ty: &Ty, generic_names: &[String]) -> String {
 }
 
 /// Builtin functions (closed table in DESIGN.md), callable when not shadowed.
-const BUILTIN_FNS: [&str; 9] = [
+pub const UNFINISHED_NAME: &str = "__dg__";
+
+pub const BUILTIN_FNS: [&str; 9] = [
     "print",
     "panic",
     "range",

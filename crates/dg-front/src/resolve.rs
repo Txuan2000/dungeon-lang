@@ -24,6 +24,8 @@ pub enum ItemRef {
     Poisoned,
 }
 
+pub const FN_ATTRIBUTES: [&str; 5] = ["safe", "test", "unchecked", "no_panic", "export_python"];
+
 pub struct ModuleInfo {
     pub name: String,
     pub scope: HashMap<String, (ItemRef, Span)>,
@@ -2476,7 +2478,7 @@ impl Globals {
                 }
                 n => diags.push(
                     Diag::error(a.span, format!("không có thuộc tính `@{n}`"))
-                        .help("có: @safe, @test, @unchecked, @no_panic, @export_python"),
+                        .help(format!("có: @{}", FN_ATTRIBUTES.join(", @"))),
                 ),
             }
         }

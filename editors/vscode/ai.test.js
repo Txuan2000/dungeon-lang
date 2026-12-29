@@ -5,7 +5,7 @@ const fs = require("fs");
 const net = require("net");
 const os = require("os");
 const path = require("path");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const test = require("node:test");
 const { createApi, setTomlKey } = require("./api");
 const { createBridge, registryDirectory, MAX_CONNECTIONS, MAX_LINE } = require("./bridge");
@@ -169,9 +169,9 @@ function fakeVscode(root, overrides = {}) {
 function scratch(t) {
     const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "dungeon-ai-test-")));
     t.cleanups = [];
-    t.after(() => {
-        t.cleanups.reverse().forEach((cleanup) => cleanup());
-        fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    t.after(async () => {
+        for (const cleanup of t.cleanups.reverse()) { await cleanup(); }
+        await fs.promises.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     });
     const root = path.join(base, "project");
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
@@ -424,7 +424,8 @@ function client(t, setup, entryHome) {
             (waiting.get(message.id) || (() => {}))(message);
         }
     });
-    t.cleanups.push(() => child.kill());
+    const gone = new Promise((resolve) => child.once("exit", resolve));
+    t.cleanups.push(() => { child.kill(); return gone; });
     return {
         child,
         send: (message) => child.stdin.write(JSON.stringify(message) + "\n"),
@@ -563,4 +564,33 @@ test("a client connects with the exported helper and calls a method", async (t) 
     t.after(() => connection.close());
     assert.deepStrictEqual((await connection.request("lsp.outline", { file: "src/main.dg" })).map((item) => item.name), ["main.dg"]);
     await assert.rejects(connection.request("workspace.read", { file: "../x" }), /outside/);
+});
+
+test("every snippet with its default text is valid Dungeon", (t) => {
+    const { root } = scratch(t);
+    const snippets = require("./snippets/dungeon.json");
+    const topLevel = /^(fn |struct|enum|trait|impl|@test|import)/;
+    const around = {
+        Import: (body) => `${body}\n\nfn main():\n    print(1)\n`,
+        "Import C": () => "fn main():\n    print(1)\n",
+        Impl: (body) => `struct Type:\n    x: int\n\n${body}\n\nfn main():\n    print(1)\n`,
+        "Impl trait": (body) => `struct Type:\n    x: int\n\ntrait Trait:\n    fn method(self) -> int\n\n${body}\n\nfn main():\n    print(1)\n`,
+        "Main function": (body) => `${body}\n`,
+        Test: (body) => `${body.replace("left, right", "1, 1")}\n\nfn main():\n    print(1)\n`,
+        Lambda: (body) => `fn main():\n    let f = ${body}\n    print(f(1))\n`
+    };
+    const names = "    let value = Some(1)\n    let items = [1]\n    var condition = false\n";
+    for (const [name, snippet] of Object.entries(snippets)) {
+        const filled = snippet.body.join("\n")
+            .replace(/\$\{\d+:([^}]*)\}/g, "$1")
+            .replace(/^(\s*)\$0$/gm, name.startsWith("Function") || name.startsWith("Impl") ? "$1return 1" : "$1print(1)")
+            .replace(/\$0/g, "");
+        const inBody = `fn main():\n${names}    ${filled.split("\n").join("\n    ")}\n`;
+        const program = around[name] ? around[name](filled) : topLevel.test(filled) ? `${filled}\n\nfn main():\n    print(1)\n` : inBody;
+        const file = path.join(root, "src", "snippet.dg");
+        fs.writeFileSync(file, program.replace("print(1)\n\nfn main", "\nfn main"));
+        const { command, options } = serverCommand("dg", process.platform, process.env.PATH || "");
+        const result = spawnSync(command, ["check", options && options.shell ? `"${file}"` : file], { ...options, encoding: "utf8" });
+        assert.strictEqual(result.status, 0, `${name}:\n${program}\n${result.stderr}`);
+    }
 });

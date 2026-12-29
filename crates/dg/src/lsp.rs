@@ -3,11 +3,11 @@
 use dg_ast::{Diag, FileId, Item, ItemKind, Severity, SourceMap, Span, TypeExpr};
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::{
-    CompletionItem, CompletionItemKind, CompletionOptions, CompletionParams, CompletionResponse,
-    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DocumentSymbol,
-    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse,
-    Hover, HoverContents, HoverParams, Location, MarkupContent, MarkupKind, Position, Range,
-    ServerCapabilities, SymbolKind, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
+    DiagnosticRelatedInformation, DiagnosticSeverity, DocumentSymbol, DocumentSymbolParams,
+    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents,
+    HoverParams, Location, MarkupContent, MarkupKind, Position, Range, ServerCapabilities,
+    SymbolKind, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 use std::collections::HashMap;
 use std::error::Error;
@@ -15,6 +15,7 @@ use std::ops::Range as ByteRange;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 mod actions;
+mod complete;
 mod nav;
 
 type ServerResult<T> = Result<T, Box<dyn Error>>;
@@ -76,7 +77,7 @@ fn server_capabilities() -> ServerCapabilities {
         document_symbol_provider: Some(lsp_types::OneOf::Left(true)),
         definition_provider: Some(lsp_types::OneOf::Left(true)),
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".to_string()]),
+            trigger_characters: Some(vec![".".to_string(), "@".to_string()]),
             ..CompletionOptions::default()
         }),
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
@@ -252,7 +253,7 @@ fn handle_request(
                 .map(|src| {
                     let uri = &params.text_document_position.text_document.uri;
                     let position = params.text_document_position.position;
-                    completions(&session.ctx(uri), src, uri, position)
+                    complete::completions(&session.ctx(uri), src, uri, position)
                 })
                 .unwrap_or_default();
             serde_json::to_value(CompletionResponse::Array(items))?
@@ -888,63 +889,6 @@ fn is_word_char(ch: char) -> bool {
     ch == '_' || ch.is_alphanumeric()
 }
 
-/// `recv.` / `recv.pa`: fields and methods of the receiver's type, or the members of a module /
-/// enum. The checker needs a complete expression, so a placeholder name is inserted after the
-/// dot; it reports the candidates at the `recv.name` expression. `None`: not after a dot, or the
-/// document does not analyse (the caller falls back to the generic list).
-fn member_completions(
-    ctx: &nav::Ctx,
-    src: &str,
-    uri: &Uri,
-    offset: usize,
-) -> Option<Vec<CompletionItem>> {
-    let before = &src[..offset];
-    let start = before
-        .char_indices()
-        .rev()
-        .take_while(|(_, ch)| is_word_char(*ch))
-        .last()
-        .map_or(offset, |(i, _)| i);
-    if !src[..start].ends_with('.') {
-        return None;
-    }
-    let end = offset
-        + src[offset..]
-            .find(|ch| !is_word_char(ch))
-            .unwrap_or(src.len() - offset);
-    let mut patched = src.to_string();
-    let at = if start == end {
-        patched.insert_str(offset, "__dg__");
-        offset + "__dg__".len()
-    } else {
-        end
-    };
-    let analysis = analyze(ctx, uri, &patched)?;
-    let set = analysis
-        .members
-        .iter()
-        .find(|m| m.span.file == 0 && m.span.hi as usize == at)?;
-    Some(
-        set.items
-            .iter()
-            .map(|m| {
-                let kind = match m.kind {
-                    "field" => CompletionItemKind::FIELD,
-                    "method" => CompletionItemKind::METHOD,
-                    "function" => CompletionItemKind::FUNCTION,
-                    "struct" => CompletionItemKind::STRUCT,
-                    "enum" => CompletionItemKind::ENUM,
-                    "variant" => CompletionItemKind::ENUM_MEMBER,
-                    "const" => CompletionItemKind::CONSTANT,
-                    "trait" => CompletionItemKind::INTERFACE,
-                    _ => CompletionItemKind::TEXT,
-                };
-                completion(&m.label, kind, Some(&m.detail))
-            })
-            .collect(),
-    )
-}
-
 fn send_error(
     connection: &Connection,
     id: lsp_server::RequestId,
@@ -953,162 +897,6 @@ fn send_error(
     let response = Response::new_err(id, lsp_server::ErrorCode::RequestFailed as i32, message);
     connection.sender.send(Message::Response(response))?;
     Ok(())
-}
-
-fn completions(ctx: &nav::Ctx, src: &str, uri: &Uri, position: Position) -> Vec<CompletionItem> {
-    let offset = position_to_offset(src, position);
-    if let Some(items) = member_completions(ctx, src, uri, offset) {
-        return items;
-    }
-    if offset > 0 && src[..offset].ends_with('.') {
-        return method_completions();
-    }
-
-    let mut items = Vec::new();
-    for keyword in [
-        "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while",
-        "break", "continue", "if", "elif", "else", "match", "when", "import", "as", "unsafe",
-        "inout", "owned", "ref", "async", "await", "and", "or", "not", "true", "false",
-    ] {
-        items.push(completion(keyword, CompletionItemKind::KEYWORD, None));
-    }
-    for function in ["print", "panic", "range"] {
-        items.push(completion(
-            function,
-            CompletionItemKind::FUNCTION,
-            Some("builtin function"),
-        ));
-    }
-    for ty in [
-        "int", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "float", "f32", "bool",
-        "char", "str", "list", "Option", "Result",
-    ] {
-        items.push(completion(
-            ty,
-            CompletionItemKind::CLASS,
-            Some("builtin type"),
-        ));
-    }
-    for variant in ["Some", "None", "Ok", "Err"] {
-        items.push(completion(
-            variant,
-            CompletionItemKind::ENUM_MEMBER,
-            Some("builtin variant"),
-        ));
-    }
-    if let Some(module) = parse_document(src) {
-        collect_completion_items(&module.items, &mut items);
-    }
-    items
-}
-
-fn collect_completion_items(items: &[Item], out: &mut Vec<CompletionItem>) {
-    for item in items {
-        match &item.kind {
-            ItemKind::When { items, .. } => collect_completion_items(items, out),
-            ItemKind::Const { name, .. } => out.push(completion(
-                name,
-                CompletionItemKind::CONSTANT,
-                Some("const"),
-            )),
-            ItemKind::Fn(function) => out.push(completion(
-                &function.name,
-                CompletionItemKind::FUNCTION,
-                Some("function"),
-            )),
-            ItemKind::Struct(structure) => out.push(completion(
-                &structure.name,
-                CompletionItemKind::STRUCT,
-                Some("struct"),
-            )),
-            ItemKind::Enum(enumeration) => {
-                out.push(completion(
-                    &enumeration.name,
-                    CompletionItemKind::ENUM,
-                    Some("enum"),
-                ));
-                for variant in &enumeration.variants {
-                    out.push(completion(
-                        &variant.name,
-                        CompletionItemKind::ENUM_MEMBER,
-                        Some("enum variant"),
-                    ));
-                }
-            }
-            ItemKind::Trait(trait_decl) => out.push(completion(
-                &trait_decl.name,
-                CompletionItemKind::INTERFACE,
-                Some("trait"),
-            )),
-            ItemKind::Impl(_) | ItemKind::Import(_) => {}
-        }
-    }
-}
-
-fn completion(label: &str, kind: CompletionItemKind, detail: Option<&str>) -> CompletionItem {
-    CompletionItem {
-        label: label.to_string(),
-        kind: Some(kind),
-        detail: detail.map(str::to_string),
-        ..CompletionItem::default()
-    }
-}
-
-fn method_completions() -> Vec<CompletionItem> {
-    let mut methods = Vec::new();
-    for method in [
-        "len",
-        "at",
-        "slice",
-        "lines",
-        "split",
-        "trim",
-        "parse_int",
-        "contains",
-        "starts_with",
-        "ends_with",
-        "chars",
-    ] {
-        methods.push(("str", method));
-    }
-    for method in [
-        "len", "is_empty", "at", "push", "pop", "remove", "insert", "clear",
-    ] {
-        methods.push(("list", method));
-    }
-    for method in [
-        "to_int",
-        "to_i8",
-        "to_i16",
-        "to_i32",
-        "to_i64",
-        "to_u8",
-        "to_u16",
-        "to_u32",
-        "to_u64",
-        "to_float",
-        "to_f32",
-        "to_char",
-        "wrapping_add",
-        "wrapping_sub",
-        "wrapping_mul",
-        "abs",
-        "sqrt",
-    ] {
-        methods.push(("number", method));
-    }
-    for method in ["is_digit", "is_alpha", "is_space", "to_int"] {
-        methods.push(("char", method));
-    }
-    methods
-        .into_iter()
-        .map(|(receiver, method)| CompletionItem {
-            label: method.to_string(),
-            kind: Some(CompletionItemKind::METHOD),
-            detail: Some(receiver.to_string()),
-            ..CompletionItem::default()
-        })
-        .collect()
 }
 
 #[cfg(test)]

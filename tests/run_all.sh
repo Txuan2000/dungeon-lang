@@ -83,18 +83,24 @@ spawn() {
     running=$((running + 1))
 }
 
+fell_back() { grep -Fq 'ghi chú: backend clif chưa hỗ trợ' "$1"; }
+
 t_run() {
     local file="$1" with_release="$2" status
     tr -d '\r' <"${file%.dg}.out" >"$CASE.expected" # a CRLF checkout of the .out file must not fail the test
-    run_dg build "$file" -o "$CASE-dbg$exe" >"$CASE.e" 2>&1 && "$CASE-dbg$exe" >"$CASE.o" 2>"$CASE.e"
+    run_dg build "$file" -o "$CASE-dbg$exe" >"$CASE.be" 2>&1 && "$CASE-dbg$exe" >"$CASE.o" 2>"$CASE.e"
     status=$?
+    if fell_back "$CASE.be"; then
+        fail "$file (bản debug lùi về backend C)"
+        return
+    fi
     tr -d '\r' <"$CASE.o" >"$CASE.actual"
     if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$CASE.expected"; then
         pass "$file"
     else
         fail "$file (exit $status)"
         diff -u "$CASE.expected" "$CASE.actual" | head -n 20
-        tr -d '\r' <"$CASE.e" | sed -n '1,20p'
+        cat "$CASE.be" "$CASE.e" 2>/dev/null | tr -d '\r' | sed -n '1,20p'
     fi
     [ "$with_release" = 1 ] || return
     run_dg build "$file" --release -o "$CASE-rel$exe" >"$CASE.re" 2>&1 && "$CASE-rel$exe" >"$CASE.ro" 2>"$CASE.re"
@@ -145,7 +151,9 @@ t_panic() {
     run_dg run "$file" >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.e" >"$CASE.err"
-    if [ "$status" -ne 101 ] || ! grep -Fq "$expected" "$CASE.err"; then
+    if fell_back "$CASE.err"; then
+        fail "$file (bản debug lùi về backend C)"
+    elif [ "$status" -ne 101 ] || ! grep -Fq "$expected" "$CASE.err"; then
         fail "$file (exit $status)"
         cat "$CASE.err"
     elif grep -E '^  (trong|gọi từ|tạo từ|đợi bởi) ' "$CASE.err" | grep -qvE '\([^()]+:[0-9]+\)$'; then

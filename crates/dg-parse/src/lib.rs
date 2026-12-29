@@ -5,6 +5,8 @@ use dg_ast::{Diag, FileId, Module, NodeId, Severity};
 mod lexer;
 mod parser;
 
+pub use lexer::KEYWORDS;
+
 /// Parse one file. `next_id` is the first free NodeId; on return it is advanced past every
 /// id used, so several files can be parsed into one id space.
 /// Errors (sorted by position) are returned if any diagnostic is an error.

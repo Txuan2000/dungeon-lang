@@ -4,7 +4,9 @@ Language support for [Dungeon](https://github.com/Txuan2000/dungeon-lang), a fas
 indentation syntax and ownership without lifetimes.
 
 - Syntax highlighting and indentation for `.dg` files (`.dng` files open too).
-- Errors while you type, hover, inlay hints and completion.
+- Errors while you type, hover and inlay hints.
+- Completion of names in scope, members, modules, attributes and keywords, also in unfinished code.
+- Snippets: type `fn`, `struct`, `match`, `for`, `test`... and press Tab.
 - Go to definition, find references and rename across files, including definitions in `std`.
 - Formatting with the rules of `dg fmt`, on save by default.
 - Quick fixes: number conversions (`.to_i32()` ...), `@safe` / `unsafe:`, and a missing `import std.x`.

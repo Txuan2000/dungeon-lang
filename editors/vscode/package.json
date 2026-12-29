@@ -60,6 +60,12 @@
                 }
             }
         ],
+        "snippets": [
+            {
+                "language": "dungeon",
+                "path": "./snippets/dungeon.json"
+            }
+        ],
         "grammars": [
             {
                 "language": "dungeon",

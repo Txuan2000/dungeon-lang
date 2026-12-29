@@ -312,15 +312,97 @@ fn member_completion_struct_str_list_module() {
     lsp.finish();
 }
 
+const TYPING: &str = "import std.math
+import util
+
+struct Point:
+    x: int
+
+fn half(n: int) -> int:
+    requires n > 0
+    return n / 2
+
+fn main():
+    let total = 3
+    let p = Point(x=1)
+    for item in [1, 2]:
+        let inner = item
+    |
+";
+
+fn labels(lsp: &mut Lsp, marked: &str) -> Vec<String> {
+    let items = lsp.complete("main.dg", marked);
+    items.into_iter().map(|(label, _)| label).collect()
+}
+
 #[test]
-fn completion_falls_back_when_document_does_not_parse() {
+fn completion_offers_names_in_scope_even_in_an_unfinished_line() {
+    let mut lsp = Lsp::start("typing", &[("main.dg", ""), ("util.dg", UTIL)]);
+    lsp.open("main.dg", "");
+    let unfinished = [
+        "|",
+        "to|",
+        "let q = |",
+        "let q = total + |",
+        "print(|",
+        "print(f\"{|}\")",
+        "if |",
+        "for i in |",
+        "let q = [1, half(|",
+        "|\n    let broken = \n    ((",
+    ];
+    for line in unfinished {
+        let found = labels(&mut lsp, &TYPING.replace('|', line));
+        for name in [
+            "total", "p", "half", "Point", "math", "util", "print", "match",
+        ] {
+            assert!(found.iter().any(|l| l == name), "`{line}`: no {name}");
+        }
+        for name in ["item", "inner", "n", "__dg__"] {
+            assert!(!found.iter().any(|l| l == name), "`{line}`: {name}");
+        }
+    }
+    let items = lsp.complete("main.dg", &TYPING.replace('|', "let q = |"));
+    assert_eq!(detail(&items, "total"), "let total: int");
+    let found = labels(&mut lsp, &TYPING.replace('|', "").replace("= item", "= |"));
+    assert!(found.contains(&"item".to_string()));
+    let found = labels(&mut lsp, &TYPING.replace('|', "").replace("n > 0", "|"));
+    assert!(found.contains(&"n".to_string()));
+    lsp.finish();
+}
+
+#[test]
+fn completion_offers_attributes_modules_and_contract_words() {
+    let mut lsp = Lsp::start("context", &[("main.dg", ""), ("util.dg", UTIL)]);
+    lsp.open("main.dg", "");
+    let main = "fn main():\n    print(1)\n";
+    let found = labels(&mut lsp, &format!("@no|\n{main}"));
+    assert_eq!(
+        found,
+        ["safe", "test", "unchecked", "no_panic", "export_python"]
+    );
+    let found = labels(&mut lsp, &format!("import std.|\n{main}"));
+    assert!(found.contains(&"json".to_string()) && !found.contains(&"prelude".to_string()));
+    let found = labels(&mut lsp, &format!("import |\n{main}"));
+    assert!(found.contains(&"util".to_string()) && found.contains(&"std".to_string()));
+    assert!(!found.contains(&"main".to_string()));
+    let found = labels(&mut lsp, "fn f(n: int) -> int:\n    re|\n    return n\n");
+    assert!(found.contains(&"requires".to_string()));
+    lsp.finish();
+}
+
+#[test]
+fn members_are_exact_when_the_document_does_not_parse() {
     let mut lsp = Lsp::start("fallback", &[("main.dg", "fn main():\n    print(1)\n")]);
     lsp.open("main.dg", "fn main():\n    print(1)\n");
-    let items = lsp.complete(
-        "main.dg",
-        "fn main():\n    let s = \"x\"\n    s.|\n    ((\n",
-    );
-    assert!(items.iter().any(|(l, _)| l == "len"), "{items:?}");
+    let mut found = |line: &str| {
+        let text = format!("fn main():\n    let s = \"x\"\n    {line}\n    ((\n");
+        labels(&mut lsp, &text)
+    };
+    assert!(found("s.|").contains(&"trim".to_string()));
+    assert!(!found("s.|").contains(&"push".to_string()));
+    assert!(found("print(s.|").contains(&"trim".to_string()));
+    assert!(found("let t = s.trim().|").contains(&"trim".to_string()));
     lsp.finish();
 }
 

@@ -34,6 +34,14 @@ for copy in README.md:npm/dg/README.md LICENSE:editors/vscode/LICENSE; do
 done
 echo "the published copies match and the extension tests have dg"
 
+without_headers=$(grep -lE 'for (f|file) in .*tests/panic/\*\.dg; do' scripts/check_*.sh | xargs grep -LE '"-I\$\(dirname "\$(f|file)"\)"' || true)
+if [ -n "$without_headers" ]; then
+    echo "FAIL these compile tests/panic without the folder of its C headers (-I):"
+    echo "$without_headers"
+    exit 1
+fi
+echo "scripts that compile the panic tests find their C headers"
+
 timed='a56_net_concurrent|a58_net_bytes|a58_net_full_duplex|a58_net_timeout|a60_http_server|a62_ws_server|b88_tasks_left_at_exit|c13_tasks_outlive_main'
 guessing=$(grep -lE 'import std\.(net|http|ws|fetch)' tests/run/*.dg | grep -vE "/($timed)\.dg$" |
     xargs grep -nE 'sleep_ms\(([2-9]|[0-9]{2,})\)' || true)

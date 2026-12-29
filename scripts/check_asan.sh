@@ -18,7 +18,7 @@ for f in tests/run/*.dg; do
     inp=/dev/null; [ -f "${f%.dg}.in" ] && inp="${f%.dg}.in"
     "$dg" emit-c "$f" >"$work/g.c" 2>/dev/null || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
     { printf '#define DG_ALLOC_CHECK 1\n'; cat "$work/g.c"; } >"$work/m.c"
-    gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
+    gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "-I$(dirname "$f")" "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
         || { echo "FAIL compile $f"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
     ASAN_OPTIONS=detect_leaks=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" <"$inp"
     rc=$?
@@ -34,7 +34,7 @@ done
 for f in tests/panic/*.dg; do
     [ -z "$filter" ] || [[ "$f" == *"$filter"* ]] || continue
     "$dg" emit-c "$f" >"$work/m.c" 2>/dev/null || { echo "FAIL emit $f"; fail=$((fail + 1)); continue; }
-    gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
+    gcc -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -g "-I$(dirname "$f")" "$work/m.c" -o "$work/p" -lm -pthread 2>"$work/cl" \
         || { echo "FAIL compile $f"; head -3 "$work/cl"; fail=$((fail + 1)); continue; }
     ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 timeout 120 "$work/p" >"$work/o" 2>"$work/e" </dev/null
     rc=$?

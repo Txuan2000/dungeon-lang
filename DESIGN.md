@@ -1691,9 +1691,9 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   struct/enum/const của module, `Enum.` → variant + hàm không `self`. `detail` là chữ ký.
 
 ### Tính năng
-- **Completion sau `.`**: chèn tên giữ chỗ `__dg__` ngay sau dấu chấm (nếu chưa gõ chữ nào) để biểu thức hợp lệ,
-  phân tích, lấy `MemberSet` có `span.hi` đúng chỗ. Tài liệu không phân tích được (lỗi cú pháp chỗ khác) → quay về
-  danh sách method tĩnh cũ.
+- **Completion** (`lsp/complete.rs`): từ dưới con trỏ được thay bằng tên giữ chỗ `__dg__` (`dg_front::UNFINISHED_NAME`). Checker gặp tên đó thì ghi mọi tên trong phạm vi
+  (biến, tham số, khai báo, module) vào `Analysis.members`; sau dấu chấm thì ghi thành viên của giá trị như cũ. File không đọc được thì dòng đang gõ rút gọn còn `recv.__dg__`,
+  từng dòng lỗi khác thay bằng `pass` rồi dòng trống cho tới khi đọc được (tối đa 40 lần). Không biết kiểu của giá trị thì không gợi ý gì sau dấu chấm.
 - **Project**: mọi `.dg` dưới thư mục module (`src/` của `dg.toml` gần nhất, nếu không thì thư mục của file;
   bỏ `.`-folder, `target`, `node_modules`, tối đa 1000 file) mỗi file được phân tích như file chính; tài liệu đang
   mở (chưa lưu) đè lên đĩa. Kết quả phân tích từng file được giữ giữa các request và chỉ dùng lại khi chính file đó, mọi module

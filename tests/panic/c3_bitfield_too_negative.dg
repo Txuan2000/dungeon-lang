@@ -4,7 +4,7 @@ import c "cbits.h" as c
 @safe
 fn main():
     unsafe:
-        var b = c.Bits_zero()
+        let b = c.the_bits()
         c.Bits_set_delta(b, -8)
         print(c.Bits_get_delta(b))
         c.Bits_set_delta(b, -9)

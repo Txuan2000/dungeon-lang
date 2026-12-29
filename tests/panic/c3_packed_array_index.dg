@@ -4,7 +4,7 @@ import c "cbits.h" as c
 @safe
 fn main():
     unsafe:
-        var p = c.Packet_zero()
+        let p = c.the_packet()
         c.Packet_set_ports(p, 2, 5)
         print(c.Packet_get_ports(p, 2))
         c.Packet_set_ports(p, 3, 5)

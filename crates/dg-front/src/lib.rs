@@ -11,6 +11,9 @@ mod lower;
 mod resolve;
 mod types;
 
+pub use check::{BUILTIN_FNS, UNFINISHED_NAME};
+pub use resolve::FN_ATTRIBUTES;
+
 /// Compile-time target info used by `when os == "linux":` and std layering.
 #[derive(Clone, Debug)]
 pub struct TargetInfo {
@@ -120,55 +123,61 @@ const REGEX_SRC: &str = include_str!("../std/regex.dg");
 const UNICODE_SRC: &str = include_str!("../std/unicode.dg");
 const BIN_SRC: &str = include_str!("../std/bin.dg");
 
+const STD: &[(&str, &str)] = &[
+    ("fs", FS_SRC),
+    ("thread", THREAD_SRC),
+    ("task", TASK_SRC),
+    ("random", RANDOM_SRC),
+    ("io", IO_SRC),
+    ("os", OS_SRC),
+    ("path", PATH_SRC),
+    ("time", TIME_SRC),
+    ("width", WIDTH_SRC),
+    ("keys", KEYS_SRC),
+    ("editor", EDITOR_SRC),
+    ("dtls", DTLS_SRC),
+    ("yaml", YAML_SRC),
+    ("qr", QR_SRC),
+    ("diff", DIFF_SRC),
+    ("sqlite", SQLITE_SRC),
+    ("sdp", SDP_SRC),
+    ("ice", ICE_SRC),
+    ("turn", TURN_SRC),
+    ("sctp", SCTP_SRC),
+    ("srtp", SRTP_SRC),
+    ("rtp", RTP_SRC),
+    ("webrtc", WEBRTC_SRC),
+    ("globs", GLOBS_SRC),
+    ("ignore", IGNORE_SRC),
+    ("grep", GREP_SRC),
+    ("term", TERM_SRC),
+    ("process", PROCESS_SRC),
+    ("crypto", CRYPTO_SRC),
+    ("gzip", GZIP_SRC),
+    ("pool", POOL_SRC),
+    ("json", JSON_SRC),
+    ("math", MATH_SRC),
+    ("net", NET_SRC),
+    ("http", HTTP_SRC),
+    ("html", HTML_SRC),
+    ("ws", WS_SRC),
+    ("h2", H2_SRC),
+    ("fetch", FETCH_SRC),
+    ("base64", BASE64_SRC),
+    ("toml", TOML_SRC),
+    ("python", PYTHON_SRC),
+    ("regex", REGEX_SRC),
+    ("unicode", UNICODE_SRC),
+    ("bin", BIN_SRC),
+];
+
 fn std_src(name: &str) -> Option<&'static str> {
-    match name {
-        "fs" => Some(FS_SRC),
-        "thread" => Some(THREAD_SRC),
-        "task" => Some(TASK_SRC),
-        "random" => Some(RANDOM_SRC),
-        "io" => Some(IO_SRC),
-        "os" => Some(OS_SRC),
-        "path" => Some(PATH_SRC),
-        "time" => Some(TIME_SRC),
-        "width" => Some(WIDTH_SRC),
-        "keys" => Some(KEYS_SRC),
-        "editor" => Some(EDITOR_SRC),
-        "dtls" => Some(DTLS_SRC),
-        "yaml" => Some(YAML_SRC),
-        "qr" => Some(QR_SRC),
-        "diff" => Some(DIFF_SRC),
-        "sqlite" => Some(SQLITE_SRC),
-        "sdp" => Some(SDP_SRC),
-        "ice" => Some(ICE_SRC),
-        "turn" => Some(TURN_SRC),
-        "sctp" => Some(SCTP_SRC),
-        "srtp" => Some(SRTP_SRC),
-        "rtp" => Some(RTP_SRC),
-        "webrtc" => Some(WEBRTC_SRC),
-        "globs" => Some(GLOBS_SRC),
-        "ignore" => Some(IGNORE_SRC),
-        "grep" => Some(GREP_SRC),
-        "term" => Some(TERM_SRC),
-        "process" => Some(PROCESS_SRC),
-        "crypto" => Some(CRYPTO_SRC),
-        "gzip" => Some(GZIP_SRC),
-        "pool" => Some(POOL_SRC),
-        "json" => Some(JSON_SRC),
-        "math" => Some(MATH_SRC),
-        "net" => Some(NET_SRC),
-        "http" => Some(HTTP_SRC),
-        "html" => Some(HTML_SRC),
-        "ws" => Some(WS_SRC),
-        "h2" => Some(H2_SRC),
-        "fetch" => Some(FETCH_SRC),
-        "base64" => Some(BASE64_SRC),
-        "toml" => Some(TOML_SRC),
-        "python" => Some(PYTHON_SRC),
-        "regex" => Some(REGEX_SRC),
-        "unicode" => Some(UNICODE_SRC),
-        "bin" => Some(BIN_SRC),
-        _ => None,
-    }
+    let found = STD.iter().find(|(module, _)| *module == name);
+    found.map(|(_, src)| *src)
+}
+
+pub fn std_modules() -> impl Iterator<Item = &'static str> {
+    STD.iter().map(|(module, _)| *module)
 }
 
 fn finish(mut diags: Vec<Diag>) -> Vec<Diag> {
