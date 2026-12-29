@@ -1,0 +1,6 @@
+[package]
+name = "cpp_edges"
+
+[c-deps.edges]
+path = "cpp"
+include = ["."]

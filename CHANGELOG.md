@@ -9,6 +9,10 @@
 `array[T, N]` với chỉ số hằng ngoài phạm vi nay không biên dịch được, kể cả ở nhánh không bao giờ chạy tới.
 
 ### Thêm
+- `dg doctor` kiểm tra môi trường không cần mạng (phiên bản, thư mục `~/.dg`, dung lượng trống, zig, bitwuzla, git/gh/node/python/gdb/lldb, `dg.toml`, `dg.lock`); chỉ exit 1 khi có vấn đề thật. `dg toolchain list|install|verify|remove` liệt kê, tải, kiểm toàn vẹn (zig: cả thư mục theo `tree_sha256` ghim sẵn) và gỡ từng thành phần, `remove --unused` dọn bản cũ và file tạm. `dg install` tải trước zig, gói và C dep của project để build offline. `dg update` không có `dg.toml` nhắc `dg self-update`.
+- `import cpp "x.hpp" as x` đọc thẳng header C++ (qua `zig c++`), không cần viết hàm bọc tay: hàm, lớp (`ptr[Lop]`, `Lop_new`, `Lop_delete`, `Con_as_Cha`), struct thuần, `enum`, `std::string`, `std::vector` của số và `std::unique_ptr`.
+  Mọi hàm sinh ra chỉ gọi được trong `unsafe:`; ngoại lệ C++ được bắt trong lớp bọc và thành `Err`. Chỉ hàm chương trình dùng mới được biên dịch; kết quả cache ở `~/.dg/cache/cpp`, lần đầu đọc một header chậm hơn.
+  Chưa hỗ trợ: template, toán tử, `std::map`, `std::function`, biến C++, `--target js`; tham số mặc định phải truyền đủ. `dg bindgen x.hpp` liệt kê phần bị bỏ qua. Mới chạy thử trên windows-x64 (`tests/ffi/13_import_cpp`).
 - `import c` nhập biến toàn cục (`extern int counter;`) thành hàm trả con trỏ: `unsafe:` rồi `lib.counter().read()`, `.write(v)`; mảng dùng `.offset(i)`.
 - `import c` nhập tham số mảng nhiều chiều (`int m[3][4]` → `ptr[i32]`), tham số `volatile T*`, struct packed và struct có bitfield (giữ, truyền, trả cả struct), hàm trùng từ khóa (`match` → `match_`), và
   macro mà chỉ C tính được (`sizeof`, tràn số không dấu, dịch phải số âm).
@@ -38,6 +42,7 @@
   kết luận được thì cảnh báo và vẫn build.
 
 ### Sửa
+- Mã C của `dg emit-c` kiểm chỉ số từ trái sang phải với mọi trình dịch C. Trước đây, khi hai chỉ số trong cùng một lệnh đều sai, gcc báo chỉ số bên phải còn clang báo bên trái.
 - Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.
 - `dg build -g`: breakpoint ở câu lệnh đầu của hàm dừng trước khi tham số có giá trị, nên Visual Studio và VS Code báo "optimized away". Nay thấy đúng giá trị tham số.
 - Extension VS Code trên Windows khởi động được `dg` cài bằng npm (`dg.cmd`); trước đây chỉ tìm thấy `dg.exe`. Extension có icon riêng cho Marketplace và cho file `.dg`.

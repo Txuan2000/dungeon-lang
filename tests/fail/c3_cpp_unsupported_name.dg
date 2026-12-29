@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: `words` của header C++ "cppfail.hpp" không dùng được từ Dungeon
+import cpp "cppfail.hpp" as f
+
+fn main():
+    unsafe:
+        let p = f.words(1)

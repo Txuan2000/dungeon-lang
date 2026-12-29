@@ -439,6 +439,7 @@ impl<'a> Parser<'a> {
         let lo = self.bump().lo;
         let kind = match (self.tok(), self.nth(1)) {
             (Tok::Ident(k), Tok::Str(_)) if k == "c" => ImportKind::C,
+            (Tok::Ident(k), Tok::Str(_)) if k == "cpp" => ImportKind::Cpp,
             (Tok::Ident(k), Tok::Str(_)) if k == "rust" => ImportKind::Rust,
             (Tok::Ident(k), Tok::Str(_)) if k == "py" => ImportKind::Py,
             _ => ImportKind::Module,

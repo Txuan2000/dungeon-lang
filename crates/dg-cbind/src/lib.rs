@@ -8,6 +8,7 @@
 
 mod access;
 mod cause;
+pub mod cpp;
 mod num;
 mod probe;
 

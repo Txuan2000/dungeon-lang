@@ -573,6 +573,7 @@ test("every snippet with its default text is valid Dungeon", (t) => {
     const around = {
         Import: (body) => `${body}\n\nfn main():\n    print(1)\n`,
         "Import C": () => "fn main():\n    print(1)\n",
+        "Import C++": () => "fn main():\n    print(1)\n",
         Impl: (body) => `struct Type:\n    x: int\n\n${body}\n\nfn main():\n    print(1)\n`,
         "Impl trait": (body) => `struct Type:\n    x: int\n\ntrait Trait:\n    fn method(self) -> int\n\n${body}\n\nfn main():\n    print(1)\n`,
         "Main function": (body) => `${body}\n`,

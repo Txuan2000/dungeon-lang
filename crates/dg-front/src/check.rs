@@ -2867,13 +2867,16 @@ impl<'g> Cx<'g> {
                             }
                             let mut d = Diag::error(
                                 e.span,
-                                format!("module `{}` không có `{n}`", g.modules[m].name),
+                                format!("{} không có `{n}`", module_shown(&g.modules[m])),
                             );
                             if let Some(s) =
                                 suggest(n, g.modules[m].scope.keys().map(|s| s.as_str()))
                             {
-                                d = d
-                                    .help(format!("có phải ý bạn là `{}.{s}`?", g.modules[m].name));
+                                let typed = match &base.kind {
+                                    ExprKind::Name(alias) => alias,
+                                    _ => &g.modules[m].name,
+                                };
+                                d = d.help(format!("có phải ý bạn là `{typed}.{s}`?"));
                             }
                             self.err(d);
                             Some(P::Error)
@@ -4728,6 +4731,17 @@ impl<'g> Cx<'g> {
             self.need_unsafe(
                 e.span,
                 format!("gọi hàm C `{}` phải nằm trong khối `unsafe:`", fd.name),
+                "bọc lời gọi trong `unsafe:` bên trong một hàm `@safe`".into(),
+            );
+        } else if fd.is_unsafe
+            && self.g.modules[fd.module]
+                .c_header
+                .as_deref()
+                .is_some_and(|h| h.ends_with(crate::CPP_BINDING))
+        {
+            self.need_unsafe(
+                e.span,
+                format!("gọi hàm C++ `{}` phải nằm trong khối `unsafe:`", fd.name),
                 "bọc lời gọi trong `unsafe:` bên trong một hàm `@safe`".into(),
             );
         } else if fd.is_unsafe {
@@ -7129,6 +7143,13 @@ pub fn check_export(g: &Globals, f: FnId, diags: &mut Vec<Diag>) {
                 g.ty_name(&fd.ret)
             ),
         );
+    }
+}
+
+fn module_shown(m: &ModuleInfo) -> String {
+    match &m.c_header {
+        Some(h) => crate::header_shown(h),
+        None => format!("module `{}`", m.name),
     }
 }
 

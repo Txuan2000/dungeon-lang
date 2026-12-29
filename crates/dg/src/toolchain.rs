@@ -15,7 +15,7 @@ use std::time::Duration;
 
 /// Unique per call, not just per process: parallel builds (threads of one process, e.g. `cargo test`)
 /// must never share a temp file or directory.
-fn uniq() -> String {
+pub fn uniq() -> String {
     static N: AtomicUsize = AtomicUsize::new(0);
     format!(
         "{}-{}",
@@ -1179,7 +1179,7 @@ fn only_const_members_refused(clang: &str) -> bool {
     errors.peek().is_some() && errors.all(|l| l.contains("const-qualified"))
 }
 
-fn zig_command(zig: &Path) -> Result<Command, String> {
+pub fn zig_command(zig: &Path) -> Result<Command, String> {
     let cache = cache_root()?.join("zig");
     let tmp = cache.join("tmp");
     fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
@@ -1569,7 +1569,7 @@ fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) -> Result<(), 
     Ok(())
 }
 
-fn is_whole_object(path: &Path) -> bool {
+pub fn is_whole_object(path: &Path) -> bool {
     let mut start = [0; 16];
     fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut start))
@@ -2499,7 +2499,7 @@ fn own_link_pe(
 
 /// S16 flags, debug and release alike. With musl, `-fPIE -pie` gives a static-pie (ET_DYN, no
 /// PT_INTERP). macOS is PIE by default; wasm has no such features.
-fn hardening(target: &Target, link: bool) -> &'static [&'static str] {
+pub fn hardening(target: &Target, link: bool) -> &'static [&'static str] {
     match (target.os, link) {
         ("linux", true) => &[
             "-fPIE",

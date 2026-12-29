@@ -291,7 +291,7 @@ Mọi giao tiếp với ngôn ngữ khác đi qua C ABI. FFI C là nền tảng 
 | --- | --- | --- |
 | C | Dễ | Đọc header `.h` để tự sinh binding, gọi qua C ABI |
 | Rust | Vừa | Rust không có ABI ổn định; dùng hàm `extern "C"` + header do `cbindgen` sinh ra |
-| C++ | Khó | Wrapper `extern "C"`, hoặc chỉ hỗ trợ một tập con |
+| C++ | Khó | `import cpp "x.hpp" as x` đọc header bằng clang và sinh lớp bọc `extern "C"` cho một tập con (số, `bool`, `enum`, `std::string`, `std::vector` của số, struct thuần, lớp qua `ptr[..]`; ngoại lệ thành `Err`); phần còn lại (template, toán tử, `std::map`...) viết wrapper `extern "C"` tay |
 | Python gọi Dungeon | Vừa | Xuất module `.so`/`.pyd` theo C API của Python (giống PyO3) |
 | Dungeon gọi Python | Vừa | Nạp `libpython` lúc chạy; cần khai báo `[host-deps]` |
 

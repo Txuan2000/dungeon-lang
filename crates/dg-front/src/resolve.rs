@@ -295,6 +295,12 @@ fn rust_header(i: &Import) -> String {
     format!("{}.h", i.path.first().map_or("", |s| s.as_str()))
 }
 
+pub const CPP_BINDING: &str = ".dg.h";
+
+fn cpp_header(i: &Import) -> String {
+    format!("{}{CPP_BINDING}", i.path.first().map_or("", |s| s.as_str()))
+}
+
 pub fn c_imports(m: &Module, t: &TargetInfo) -> Vec<(String, Span)> {
     let mut flat = vec![];
     flatten(&m.items, t, &mut flat, &mut vec![]); // `when` errors are reported by `collect`
@@ -304,6 +310,7 @@ pub fn c_imports(m: &Module, t: &TargetInfo) -> Vec<(String, Span)> {
                 Some((i.path.first().cloned().unwrap_or_default(), i.span))
             }
             ItemKind::Import(i) if i.kind == ImportKind::Rust => Some((rust_header(i), i.span)),
+            ItemKind::Import(i) if i.kind == ImportKind::Cpp => Some((cpp_header(i), i.span)),
             _ => None,
         })
         .collect()
@@ -1086,12 +1093,13 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
             // a user module that failed to load was reported where it is loaded (lib.rs)
             poison(g, &local);
         }
-        ImportKind::C | ImportKind::Rust => {
+        ImportKind::C | ImportKind::Cpp | ImportKind::Rust => {
             let (header, alias) = match imp.kind {
                 ImportKind::Rust => {
                     let own = stem(&rust_header(imp)).replace('-', "_");
                     (rust_header(imp), imp.alias.clone().or(Some(own)))
                 }
+                ImportKind::Cpp => (cpp_header(imp), imp.alias.clone()),
                 _ => (
                     imp.path.first().cloned().unwrap_or_default(),
                     imp.alias.clone(),
@@ -1227,11 +1235,11 @@ impl Globals {
     fn unusable_in(&self, header: ModId, name: &str, span: Span) -> Option<Diag> {
         let m = &self.modules[header];
         let (why, fix) = m.c_skipped.get(name)?;
-        let header = m.c_header.as_deref().unwrap_or(&m.name);
+        let header = crate::header_shown(m.c_header.as_deref().unwrap_or(&m.name));
         Some(
             Diag::error(
                 span,
-                format!("`{name}` của header C \"{header}\" không dùng được từ Dungeon: {why}"),
+                format!("`{name}` của {header} không dùng được từ Dungeon: {why}"),
             )
             .help(fix),
         )

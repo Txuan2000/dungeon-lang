@@ -6,6 +6,7 @@ mod add;
 mod bundled;
 mod cache;
 mod cdeps;
+mod cpp;
 mod doc;
 mod inspect;
 mod lsp;
@@ -968,6 +969,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         eprintln!("ghi chú: backend clif chưa hỗ trợ (chỉ dành cho build debug), dùng backend C");
     }
     let mut objects = toolchain::build_objects(&deps, target, o.release)?;
+    cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, o.release)?;
     objects.extend(bundled::objects(&fe.program, target)?);
     if o.python {
         let built = if o.c_only {
@@ -1301,6 +1303,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
         .join(target.name)
         .join(format!("{}-test{ext}", input.stem));
     let mut objects = toolchain::build_objects(&deps, target, false)?;
+    cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, false)?;
     objects.extend(bundled::objects(&fe.program, target)?);
     // Debug build: the Cranelift backend unless it cannot take the program.
     if c_only || !try_clif(&fe.program, target, &env, &objects, &out, false)? {
@@ -1494,7 +1497,11 @@ fn bindgen_cmd(args: &[String]) -> Result<(), String> {
     };
     let manifest = cwd_manifest(target)?;
     let (_, env, _) = deps_setup(Path::new(""), manifest.as_ref())?;
-    let b = cdeps::binding(&env, target, &header, true)?;
+    let asked = match cdeps::is_cpp_header(&header) {
+        true => format!("{header}{}", cdeps::CPP_BINDING),
+        false => header,
+    };
+    let b = cdeps::binding(&env, target, &asked, true)?;
     print!("{}", b.dg_src);
     // Hundreds of compiler/system names: one summary line per such reason.
     let folded = [dg_cbind::R_BASELINE, dg_cbind::R_NOT_PROJECT];
@@ -1518,10 +1525,8 @@ fn bindgen_cmd(args: &[String]) -> Result<(), String> {
         }
     }
     if b.skipped.iter().any(|s| s.noted) {
-        println!(
-            "# mọi hàm bọc{}",
-            dg_cbind::WRAPPER_PLACE.replace("; đặt hàm bọc", ": đặt")
-        );
+        let place = dg_cbind::WRAPPER_PLACE.replace("; đặt hàm bọc", ": đặt");
+        println!("# mọi hàm bọc{}", cdeps::for_language(&place, &asked));
     }
     for r in folded {
         let n = b.skipped.iter().filter(|s| s.why == r).count();

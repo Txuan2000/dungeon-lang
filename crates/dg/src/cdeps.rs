@@ -1197,6 +1197,8 @@ pub struct CEnv {
     pub python: Option<String>,
 }
 
+pub use dg_front::CPP_BINDING;
+
 pub fn is_cpp(source: &str) -> bool {
     [".cpp", ".cc", ".cxx"].iter().any(|e| source.ends_with(e))
 }
@@ -1274,6 +1276,22 @@ impl CEnv {
     }
 }
 
+pub fn is_c_name(header: &str) -> bool {
+    safe_rel(header)
+        && header
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+}
+
+pub fn c_type_bits(target: &Target) -> (u32, u32) {
+    let long = if matches!(target.os, "windows" | "wasi") {
+        32
+    } else {
+        64
+    };
+    (long, if target.arch == "wasm32" { 32 } else { 64 })
+}
+
 /// `import c "<header>"`: translate-c the header and the empty baseline, then dg-cbind.
 /// `download`: allowed to install zig (false in the LSP).
 pub fn binding(
@@ -1282,11 +1300,10 @@ pub fn binding(
     header: &str,
     download: bool,
 ) -> Result<dg_cbind::Binding, String> {
-    if !safe_rel(header)
-        || !header
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
-    {
+    if let Some(header) = header.strip_suffix(CPP_BINDING) {
+        return crate::cpp::binding(env, target, header, download);
+    }
+    if !is_c_name(header) {
         return Err(format!("tên header C không hợp lệ: `{header}`"));
     }
     let zig = toolchain::find_zig(download)?;
@@ -1316,14 +1333,11 @@ pub fn binding(
         |t| dg_cbind::fill_brace_macros(&zig_src, &t),
     );
     let baseline = toolchain::translate_c(&zig, target, env, None, "", "")?;
+    let (c_long_bits, ptr_bits) = c_type_bits(target);
     let opts = dg_cbind::Opts {
         header,
-        c_long_bits: if matches!(target.os, "windows" | "wasi") {
-            32
-        } else {
-            64
-        },
-        ptr_bits: if target.arch == "wasm32" { 32 } else { 64 },
+        c_long_bits,
+        ptr_bits,
         only: only.as_ref(),
         static_fns: statics.as_ref(),
         answers: None,
@@ -1361,6 +1375,14 @@ pub fn for_front_end(b: dg_cbind::Binding) -> dg_front::CBinding {
 }
 
 pub fn unusable_names_note(env: &CEnv, header: &str, b: &dg_cbind::Binding) -> Option<String> {
+    let (header, language) = match header.strip_suffix(CPP_BINDING) {
+        Some(header) => (header, "C++"),
+        None => (header, "C"),
+    };
+    let asked = match language == "C++" && !is_cpp_header(header) {
+        true => format!("{header}{CPP_BINDING}"),
+        false => header.to_string(),
+    };
     let of_the_system = !env.include.iter().any(|i| i.join(header).is_file());
     let names: Vec<&str> = b
         .skipped
@@ -1374,7 +1396,7 @@ pub fn unusable_names_note(env: &CEnv, header: &str, b: &dg_cbind::Binding) -> O
     let shown = names[..names.len().min(5)].join(", ");
     let more = if names.len() > 5 { ", ..." } else { "" };
     Some(format!(
-        "ghi chú: \"{header}\" có {} khai báo C không dùng được hoặc chỉ dùng được một phần ({shown}{more}); nguyên nhân và cách làm: `dg bindgen {header}`",
+        "ghi chú: \"{header}\" có {} khai báo {language} không dùng được hoặc chỉ dùng được một phần ({shown}{more}); nguyên nhân và cách làm: `dg bindgen {asked}`",
         names.len()
     ))
 }
@@ -1415,10 +1437,23 @@ fn ask(
     None
 }
 
-fn explain_cpp(header: &str, why: String) -> String {
-    let cpp_file = [".hpp", ".hh", ".hxx", ".h++"]
+pub fn for_language(place: &str, header: &str) -> String {
+    match header.ends_with(CPP_BINDING) {
+        true => place
+            .replace("`.c`", "`.cpp`")
+            .replace("`import c`", "`import cpp`"),
+        false => place.to_string(),
+    }
+}
+
+pub fn is_cpp_header(header: &str) -> bool {
+    [".hpp", ".hh", ".hxx", ".h++"]
         .iter()
-        .any(|e| header.ends_with(e));
+        .any(|e| header.ends_with(e))
+}
+
+fn explain_cpp(header: &str, why: String) -> String {
+    let cpp_file = is_cpp_header(header);
     let cpp_code = [
         "namespace",
         "class",
@@ -1437,11 +1472,7 @@ fn explain_cpp(header: &str, why: String) -> String {
         return why;
     }
     format!(
-        "`{header}` là header C++, `import c` chỉ đọc được header C (lớp, template, ngoại lệ và nạp chồng hàm của C++ không có cách gọi ổn định từ ngôn ngữ khác).\n\
-         Cách dùng thư viện C++: viết một header C khai báo các hàm bọc, ví dụ\n\
-         \x20   #ifdef __cplusplus\n    extern \"C\" {{\n    #endif\n    typedef struct Obj Obj;\n    Obj *obj_new(void);\n    int obj_size(const Obj *o);\n    void obj_free(Obj *o);\n    #ifdef __cplusplus\n    }}\n    #endif\n\
-         rồi cài đặt chúng trong một file `.cpp` thuộc `sources` của `[c-deps]` (bắt mọi ngoại lệ trong hàm bọc) và `import c` header C đó.\n\
-         Lỗi gốc: {why}"
+        "`{header}` là header C++: dùng `import cpp \"{header}\" as ten` thay cho `import c`.\nLỗi gốc: {why}"
     )
 }
 

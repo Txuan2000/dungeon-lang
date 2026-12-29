@@ -1,0 +1,48 @@
+import cpp "edges.hpp" as e
+import cpp "a_b.hpp" as one
+import cpp "a/b.hpp" as two
+
+@safe
+fn run() -> Result[(), str]:
+    unsafe:
+        print(e.through_macro()?, one.from_a_b()?, two.from_a_slash_b()?)
+        let c = e.Counted_new()?
+        print(e.Counted_get(c)?, e.Counted_left())
+        e.Counted_delete(c)
+        print(e.Counted_left())
+        let cell = e.Cell_new()?
+        print(e.Cell_which(cell)?, e.Cell_which_const(cell)?)
+        print(e.Cell_at(cell, 0)?.read(), e.Cell_at_const(cell, 0)?)
+        e.Cell_delete(cell)
+        let t = e.Twice_new()?
+        print(e.Twice_own(t)?, e.Base_base(e.Middle_as_Base(e.Twice_as_Middle(t)))?)
+        e.Twice_delete(t)
+        print(e.Maker_make()?, e.Maker_make_2()?)
+        print(e.c_d_f(1)?, e.c_d_f_2(1)?)
+        print(e.result_of(9)?.code, e.panic_(8)?, e.length("dài")?)
+        let limits = e.Limits_new()?
+        print(e.Limits_restrict_(limits, 5)?)
+        e.Limits_delete(limits)
+        print(e.High, e.Far, e.Minus, e.Least, e.Bottom)
+        print(e.color_index(e.Blue)?, e.color_index(3)?)
+        let outer = e.Outer_new()?
+        print(e.Outer_open(outer, e.Outer_Open(a=4))?)
+        e.Outer_delete(outer)
+        print(e.moved_i32(1)?, e.moved_str("ab")?)
+        let packed = e.Packed_new()?
+        print(e.packed_sum(packed).is_ok())
+        e.Packed_delete(packed)
+        let holder = e.Holder_new()?
+        print(e.Holder_read_tag(holder)?, e.range_(1)?, e.firsts(3)?)
+        e.Holder_delete(holder)
+    return Ok(())
+
+@safe
+fn main():
+    match run():
+        Ok(_) => print("xong")
+        Err(why) => print(f"lỗi: {why}")
+    unsafe:
+        match e.color_index(77):
+            Ok(n) => print(n)
+            Err(why) => print(why)

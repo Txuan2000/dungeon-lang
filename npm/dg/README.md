@@ -52,6 +52,17 @@ Binary nằm tại `target/release/dg` (hoặc `target/release/dg.exe` trên Win
 
 Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.17.1/` và kiểm tra SHA-256 trước khi giải nén. Bộ nhớ cache nằm dưới `~/.dg/cache/`: cache Zig tại `~/.dg/cache/zig/`, cache build tại `~/.dg/cache/build/`. File marker `.dg-sha256` đánh dấu một bản Zig đã được xác thực.
 
+## Cái gì cần tải
+
+`dg` là một file chạy độc lập. Các lệnh `dg check`, `dg fmt`, `dg doc`, `dg symbols`, `dg lsp` không tải gì và chạy được ngay sau khi cài `dg`. Thành phần lớn chỉ được tải khi lệnh cần tới (SHA-256 được kiểm trước khi dùng), vào `~/.dg/toolchain/`:
+
+| Thành phần | Tải về / trên đĩa | Lệnh cần nó |
+| --- | --- | --- |
+| zig `0.17.1` | khoảng 55-100 MB / khoảng 380 MB | `dg build`, `dg run`, `dg test`, `import c`/`import cpp` |
+| bitwuzla `0.11.1` | vài MB / khoảng 18 MB | `dg verify`, `dg build --verify` |
+
+`dg doctor` cho biết thiếu gì, `dg toolchain list` cho biết đã cài gì, `dg install` tải trước mọi thứ project cần để build offline.
+
 ## Các lệnh CLI
 
 | Lệnh / cờ | Mục đích | Trạng thái |
@@ -67,7 +78,12 @@ Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.1
 | `dg new <tên>` | Tạo project với `dg.toml` và `src/main.dg` | Có |
 | `dg targets` | Liệt kê 11 target cross-compile | Có |
 | `dg --version` / `dg version` | In phiên bản `dg` và Zig ghim | Có |
-| `dg toolchain install` | Cài/chạy xác thực Zig ghim | Có, lệnh nội bộ |
+| `dg install` | Tải sẵn mọi thứ project cần (zig, gói, C dep; bitwuzla nếu `[build] verify = true`) để các lần build sau chạy offline | Có |
+| `dg doctor` | Kiểm tra môi trường, báo thiếu thành phần nào và cách lấy; không tải gì | Có |
+| `dg toolchain list` | Liệt kê zig, bitwuzla: phiên bản, trạng thái, dung lượng, bản cũ và file tạm | Có |
+| `dg toolchain install [zig\|bitwuzla\|all]` | Tải trước từng thành phần (mặc định zig, in đường dẫn) | Có |
+| `dg toolchain verify [zig\|bitwuzla]` | Kiểm tra toàn vẹn (zig: file chạy và cả thư mục; exit 1 nếu hỏng). `dg toolchain verify <file>` vẫn kiểm chữ ký phát hành | Có |
+| `dg toolchain remove <zig\|bitwuzla> \| --unused` | Gỡ một thành phần, hoặc dọn bản cũ và file tạm; không bao giờ xóa thư mục dg không tạo | Có |
 | `dg toolchain cc <file.c> [--release] [--target X] [-o out]` | Biên dịch file C bằng Zig ghim | Có, lệnh nội bộ |
 | `dg fmt [--check] [file\|thư mục...]` | Định dạng mã nguồn chuẩn | Có |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dg` (mặc định vào `dg-doc/`) | Có |
@@ -95,7 +111,7 @@ Số đo và kết quả kiểm gần nhất nằm ở [TIEN-DO.md](TIEN-DO.md).
 | --- | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, biểu thức `a if cond else b`, `while`, `for`, `pass`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng lồng, chuỗi `"""` và chuỗi thô `r"..."`, panic khi tràn số / vượt biên / khóa vắng | — | Xuống dòng trong `{...}` của f-string; `const` trong mã Dungeon |
 | 2 — Hệ kiểu | Suy luận kiểu cục bộ, generic (đơn hình hóa) + tham số kiểu tường minh `f[int]()`, `trait`/`impl` + method mặc định + tham số kiểu, `Option`/`Result`/`?`, `inout`/`owned`, `Rc[T]`/`Arc[T]`/`Weak[..]` (`tests/run/98_*`), `ref struct`, `-> ref T`, `@unchecked`, `when`, closure thoát, `@no_panic`, hợp đồng `requires`/`ensures`/`invariant` | `dg verify`: không mô tả `async fn`, con trỏ C, nội dung `dict` và `str`; chưa chạy trên macOS x64 và Windows ARM64 | Lifetime tường minh (cố ý không có) |
-| 3 — FFI C | `import c "x.h"`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dg.lock`, nguồn C++ qua lớp bọc `extern "C"`, `ptr[T]` + `p.cast[U]()`, `cfn(..)`, callback C, varargs, union, `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dg bindgen` | `examples/raylib_game`: CI chạy thật trên Linux (màn hình ảo); chưa chạy trên máy Mac thật | Gọi thẳng API C++ (class, template) |
+| 3 — FFI C | `import c "x.h"`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dg.lock`, nguồn C++ qua lớp bọc `extern "C"`, `import cpp "x.hpp" as x` (đọc thẳng header C++, ngoại lệ thành `Err`; chỉ chạy thử trên windows-x64), `ptr[T]` + `p.cast[U]()`, `cfn(..)`, callback C, varargs, union, `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dg bindgen` | `examples/raylib_game`: CI chạy thật trên Linux (màn hình ảo); chưa chạy trên máy Mac thật | `import cpp`: template, toán tử, `std::map`/`std::function`, biến C++, `--target js` (viết hàm bọc `extern "C"` tay) |
 | 4 — Toolchain một binary | Đủ CLI, debug dùng Cranelift + linker ELF/PE tự viết, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile, `dg` tĩnh chạy trong `FROM scratch` (linux-x64/arm64) | — | Gói npm cho macOS và ARM64 |
 | 5 — Trải nghiệm lập trình | `@export_python`, `std.random`/`crypto`/`json`/`process`/`net` (TCP, UDP, TLS hai phía; IOCP, epoll, kqueue), `std.regex`, `std.sqlite`, `async`/`await`, `task.catch_panic`, `dg lsp` (gợi ý, tham chiếu, đổi tên, format, code action, inlay hint) + extension VS Code, gói `[deps]` + `dg add`/`update`/`audit`/`publish` | Registry duyệt gói bằng tay | — |
 | 6 — Mở rộng | Release qua LLVM IR cho Windows, Linux, macOS; linker tự viết cho Windows và Linux x64/ARM64; `dg-opt`; `--target js` trên Node; `import rust` (`tests/rust_deps.rs`) và `import py` (`tests/python_call.rs`) | `import py` chỉ trao đổi dữ liệu và cần Python trên máy; `wasm32` release đi qua C | JavaScript chạy trong trình duyệt; linker riêng cho macOS (quyết định không làm) |

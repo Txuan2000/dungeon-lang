@@ -12,7 +12,7 @@ mod resolve;
 mod types;
 
 pub use check::{BUILTIN_FNS, UNFINISHED_NAME};
-pub use resolve::FN_ATTRIBUTES;
+pub use resolve::{CPP_BINDING, FN_ATTRIBUTES};
 
 /// Compile-time target info used by `when os == "linux":` and std layering.
 #[derive(Clone, Debug)]
@@ -356,6 +356,13 @@ fn get(name: str) -> Result[python.Value, python.Error]:
     )
 }
 
+pub(crate) fn header_shown(h: &str) -> String {
+    match h.strip_suffix(resolve::CPP_BINDING) {
+        Some(h) => format!("header C++ \"{h}\""),
+        None => format!("header C \"{h}\""),
+    }
+}
+
 fn ch(c_headers: Option<CHeaders>) -> Loaders {
     Loaders {
         c_headers,
@@ -534,6 +541,17 @@ fn run_pipeline(
         if c_header_list.contains(&h) {
             continue;
         }
+        if target.os == "none" {
+            diags.push(
+                Diag::error(
+                    span,
+                    format!("{} không dùng được trên target js: thư viện C/C++ chỉ có ở chương trình native", header_shown(&h)),
+                )
+                .help("build cho target native (bỏ `--target js`), hoặc đặt import trong `when os != \"none\":` rồi dùng mã Dungeon thuần cho js"),
+            );
+            c_header_list.push(h);
+            continue;
+        }
         let src = match c_headers {
             Some(cb) => cb(&h),
             None => Err("không có công cụ đọc header C trong ngữ cảnh này".into()),
@@ -541,13 +559,17 @@ fn run_pipeline(
         match src {
             Ok(binding) => {
                 c_skipped.insert(h.clone(), binding.skipped);
-                let f = sm.add(format!("<c>/{h}.dg"), binding.source);
+                let shown = match h.strip_suffix(resolve::CPP_BINDING) {
+                    Some(cpp) => format!("<c++>/{cpp}.dg"),
+                    None => format!("<c>/{h}.dg"),
+                };
+                let f = sm.add(shown, binding.source);
                 if let Some(m) = parse(sm, f, &mut diags) {
                     mods.push((h.clone(), m, resolve::ModKind::C));
                 }
             }
             Err(msg) => diags.push(
-                Diag::error(span, format!("không nạp được header C \"{h}\": {msg}"))
+                Diag::error(span, format!("không nạp được {}: {msg}", header_shown(&h)))
                     .help("kiểm tra tên header và thư mục include (`include` của `[c-deps]` trong dg.toml)"),
             ),
         }

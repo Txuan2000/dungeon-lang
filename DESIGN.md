@@ -400,6 +400,27 @@ sources = ["mylib.c"]
   được trong `unsafe:`. Ngoại lệ C++ không được đi qua ranh giới C: khai báo hàm bọc `noexcept` và bắt ngoại lệ bên trong; sót ngoại lệ thì `noexcept` làm
   chương trình dừng ngay thay vì đi xuyên qua khung hàm Dungeon. Đích wasm32: libc++ của zig không có ngoại lệ, nên file dùng `throw`/`try` bị từ chối lúc biên dịch. `dg` không tự kiểm việc này. Struct bọc `ptr[..]` chép được như mọi giá trị, nên bản chép sau khi
   giải phóng là con trỏ treo: hàm `@safe` bọc nó chịu trách nhiệm.
+- **Nguồn C++ đọc thẳng** (`import cpp "x.hpp" as x`, `crates/dg-cbind/src/cpp.rs`, `crates/dg/src/cpp.rs`): không cần viết hàm bọc tay cho các kiểu được hỗ trợ.
+  Đường đi: `zig c++ -Xclang -ast-dump=json` đọc header (`zig c++ -E -H` cho biết clang thật sự mở những header nào; header hệ thống trong số đó, như `<string>`, được nạp trước bằng một PCH) → bộ sinh (`dg-cbind`) → ba thứ: header C (`x.hpp.dg.h`),
+  `wrapper.cpp` và mã Dungeon. Mỗi hàm C++ có một hàm `extern "C"` trong `wrapper.cpp`, bọc trong `try`/`catch`; ngoại lệ `std::exception` thành `Err(what())`, ngoại lệ khác thành
+  `Err("ngoại lệ C++ không rõ kiểu")`. Hàm khai báo `noexcept` và `T_delete` không có `Result`: nếu vẫn có ngoại lệ thì in `panic: ...` và thoát mã 101. Đích wasm32 biên dịch với
+  `-fno-exceptions`, không có `try`. Chỉ hàm mà chương trình dùng mới được biên dịch (mỗi hàm bọc nằm trong `#if` theo `-D<ký hiệu>_used`, đối tượng được cache theo tập hàm và debug/release).
+  Header được đọc một lần rồi cache ở `~/.dg/cache/cpp/<khóa>` (khóa gồm phiên bản `dg` và zig, đích, tên header, cờ include và `defines`; cache chỉ được dùng khi mọi header mà clang đã mở còn nguyên nội dung và không có header mới nào chen vào đường tìm; header lỗi cũng được nhớ);
+  lần đầu đọc một header chậm hơn các lần sau. Sau khi sinh, `wrapper.cpp` được biên dịch thử cả bộ (`-DDGCPP_ALL`); hàm nào clang từ chối thì bị bỏ khỏi binding kèm lý do, struct nào lệch layout (`#pragma pack`, `alignas`) thì thành lớp qua con trỏ,
+  rồi sinh lại. Mã của hàm vẫn do `sources` của `[c-deps]` cung cấp; `libc++` tự được thêm vào link. Kiểu, tên và giới hạn: `docs/dungeon-ai-harness/spec/language-reference.md` mục "Import C++".
+  Ngoài `unsafe:` có thể gây UB không? **Không.** Mọi hàm sinh ra có thân `unsafe:` mà không có `@safe`, nên trình biên dịch chỉ cho gọi trong `unsafe:`; kiểu trả về
+  `ptr[T]` cũng chỉ dereference được trong `unsafe:`. Wrapper tự chặn các lỗi mà nó thấy được: con trỏ null cho tham số tham chiếu (`Err`), chuỗi C++ trả về có byte 0 (`Err`), `str` truyền vào có byte 0 (panic, vì C++ sẽ cắt cụt nó), struct bị lệch layout (`static_assert`
+  lúc biên dịch), giá trị `enum` ngoài phạm vi kiểu cho phép (`Err`), ngoại lệ không đi qua ranh giới C. Phần người viết `@safe` còn phải bảo đảm, `dg` không kiểm được:
+  - **Đời sống của đối tượng**: `T_new_*` và hàm trả lớp theo giá trị hay `std::unique_ptr` cấp phát bằng `new`; ai gọi `T_delete` đúng một lần là việc của chương trình.
+    Con trỏ do hàm trả về (tham chiếu, con trỏ tới thành phần) chỉ sống chừng nào đối tượng chứa nó còn sống.
+  - **Không dùng sau khi `delete`**, không `delete` hai lần, không dùng đối tượng sau khi đã đưa cho hàm nhận `std::unique_ptr` (hàm đó nhận quyền sở hữu).
+  - **Thread**: trạng thái lỗi và vùng đệm kết quả của wrapper là `thread_local` (trừ wasm, chỉ có một thread), nhưng đối tượng C++ dùng chung giữa các thread thì thread-safe hay không là do thư viện C++.
+  - **Tham chiếu do thư viện giữ lại**: chuỗi, `std::vector` và `std::string_view` truyền vào chỉ là bản tạm trong lời gọi; nếu thư viện cất tham chiếu hay `string_view` tới đối số rồi dùng sau lời gọi thì nó treo.
+    Con trỏ lớp truyền vào mà thư viện cất lại cũng vậy khi đối tượng bị `delete`.
+  - Field `enum` trong struct thuần phải mang giá trị hợp lệ của `enum` đó; wrapper chỉ kiểm `enum` là tham số trực tiếp.
+  - Con trỏ phải đúng kiểu: chỉ có hàm nâng kiểu lên lớp cha (`Con_as_Cha`), không có hàm hạ kiểu.
+  - Lỗi trong chính mã C++ (tràn bộ đệm, UB của thư viện) nằm ngoài tầm của `dg`; wrapper chỉ biên dịch với các cờ hardening chung.
+  Test: `tests/fail/c3_cpp_call_outside_unsafe`, `tests/fail/c3_cpp_unsupported_name`, `tests/ffi/13_import_cpp`, `tests/ffi/14_import_cpp_edges`, `crates/dg-cbind/tests/cpp.rs`.
 - Chế độ một file (`dg run x.dg` không có dg.toml): không có c-dep, include = thư mục của file.
 - `dg bindgen <header> [--target X]` (lệnh ẩn, gỡ lỗi): in mã binding và danh sách bị bỏ qua.
 - Callback `CHeaders` trong `main.rs`/`lsp.rs`: translate-c (cache theo hash header + cờ + target) → dg-cbind.

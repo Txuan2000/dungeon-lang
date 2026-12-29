@@ -153,6 +153,13 @@
             "import c \"${1:header.h}\"$0"
         ]
     },
+    "Import C++": {
+        "prefix": "importcpp",
+        "description": "Import a C++ header",
+        "body": [
+            "import cpp \"${1:header.hpp}\" as ${2:name}$0"
+        ]
+    },
     "Lambda": {
         "prefix": "lambda",
         "description": "Lambda",

@@ -940,3 +940,21 @@ fn cfn_types() {
         Some(TypeExpr::Named { .. })
     ));
 }
+
+#[test]
+fn import_cpp_header_and_cpp_as_identifier() {
+    let m = ok("import cpp \"x.hpp\" as x\n");
+    let ItemKind::Import(i) = &m.items[0].kind else {
+        panic!()
+    };
+    assert_eq!(
+        (i.kind.clone(), i.path.clone(), i.alias.clone()),
+        (
+            ImportKind::Cpp,
+            vec!["x.hpp".to_string()],
+            Some("x".to_string())
+        )
+    );
+    let m = ok("fn f() -> int:\n    let cpp = 1\n    return cpp\n");
+    assert!(matches!(m.items[0].kind, ItemKind::Fn(_)));
+}

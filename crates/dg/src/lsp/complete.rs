@@ -178,7 +178,7 @@ fn importable(ctx: &Ctx, src: &str, uri: &Uri, path: &str) -> Vec<CompletionItem
     }
     let mut items: Vec<_> = names.iter().map(|n| module(n)).collect();
     if path.is_empty() {
-        items.extend(["std", "c", "rust"].map(module));
+        items.extend(["std", "c", "cpp", "rust"].map(module));
         items.extend(ctx.pkgs.iter().map(|p| module(&p.name)));
     }
     items

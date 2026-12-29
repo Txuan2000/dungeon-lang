@@ -385,6 +385,7 @@ fn completion_offers_attributes_modules_and_contract_words() {
     assert!(found.contains(&"json".to_string()) && !found.contains(&"prelude".to_string()));
     let found = labels(&mut lsp, &format!("import |\n{main}"));
     assert!(found.contains(&"util".to_string()) && found.contains(&"std".to_string()));
+    assert!(found.contains(&"c".to_string()) && found.contains(&"cpp".to_string()));
     assert!(!found.contains(&"main".to_string()));
     let found = labels(&mut lsp, "fn f(n: int) -> int:\n    re|\n    return n\n");
     assert!(found.contains(&"requires".to_string()));

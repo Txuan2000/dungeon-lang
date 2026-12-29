@@ -707,7 +707,7 @@ pub fn run(job: &Job) -> Result<(), String> {
         build_dir: dir.clone(),
     };
     let deps = [helper];
-    let env = CEnv::new(&dir, &deps);
+    let mut env = CEnv::new(&dir, &deps);
     let (fe, _) = front(
         &input,
         target,
@@ -724,7 +724,8 @@ pub fn run(job: &Job) -> Result<(), String> {
             )
         })
     })?;
-    let objects = toolchain::build_objects(&deps, target, false)?;
+    let mut objects = toolchain::build_objects(&deps, target, false)?;
+    crate::cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, false)?;
     let ext = if target.os == "windows" { ".exe" } else { "" };
     let exe = dir.join(format!("script{ext}"));
     toolchain::compile_c(
