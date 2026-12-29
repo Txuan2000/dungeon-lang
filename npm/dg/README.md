@@ -71,7 +71,8 @@ Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.1
 | `dg toolchain cc <file.c> [--release] [--target X] [-o out]` | Biên dịch file C bằng Zig ghim | Có, lệnh nội bộ |
 | `dg fmt [--check] [file\|thư mục...]` | Định dạng mã nguồn chuẩn | Có |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dg` (mặc định vào `dg-doc/`) | Có |
-| `dg test [file.dg] [lọc]` | Chạy các hàm `@test` | Có |
+| `dg test [file.dg] [lọc]` | Chạy các hàm `@test` của file và các module của project mà nó import | Có |
+| `dg build --verify` | Chứng minh hợp đồng rồi mới build: có phản ví dụ làm panic thật thì không build, điều chưa kết luận được thì cảnh báo. Bật cho cả project: `[build] verify = true` trong `dg.toml` | Có |
 | `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh `requires`, `ensures`, `invariant`, `@no_panic` cho mọi đầu vào bằng bộ giải SMT; điều kiện sai thì in phản ví dụ và chạy thử. Exit 0 chỉ khi mọi hàm được chứng minh mà không cần giả định. `--timeout` là thời gian tối đa cho mỗi câu hỏi tới bộ giải (mặc định 10000 ms); hết giờ thì điều kiện đó là "chưa kết luận được", hãy tăng lên, ví dụ `dg verify --timeout 60000` | Có |
 | `dg add <gói\|raylib\|sqlite>` | Thêm C dep có sẵn, gói `@chủ/tên` từ registry, hoặc gói từ `--path DIR` / `--git URL --tag TAG` | Có |
 | `dg update [@chủ/tên]` | Giải lại phiên bản registry và cập nhật `dg.lock` | Có |
