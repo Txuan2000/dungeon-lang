@@ -82,12 +82,6 @@ add samples      host  1 'cargo test -q -p dg --test milestones -- passes_its_ow
 add ai-harness   host  1 'python3 docs/dungeon-ai-harness/eval/run_eval.py --self-test --dg "$DG_BIN"'
 add mac-link     host  1 'cargo test -q -p dg-opt --test corpus for_macos'
 add audit        host  1 'cargo audit'
-runtime_changed() { ! git diff --quiet origin/main -- crates/dg-cgen/runtime tests/proofs scripts/check_proofs.sh 2>/dev/null; }
-proofs_here=0
-if runtime_changed && bash scripts/check_proofs.sh dg --available; then
-    proofs_here=1
-    add proofs   host  1 'PROOF_JOBS=3 bash scripts/check_proofs.sh "$DG_BIN"'
-fi
 add fuzz         host  0 'DG_FUZZ_ITERS=200000 cargo test --release -p dg-fmt --test fuzz && FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh "$DG_BIN"'
 add l-build      linux 0 'cargo build -p dg'
 add l-cargo-test linux 0 'cargo test --workspace --no-fail-fast -- --nocapture'
@@ -105,10 +99,10 @@ inherent=(
     "linux-riscv64 chạy dưới QEMU; cửa sổ raylib trên macOS: máy Mac của GitHub không có GPU, CI chỉ kiểm build và vẽ vào ảnh"
     "Linux (test, QEMU, ASan, TSan): CI GitHub kiểm; chạy tại máy bằng \`--linux\`"
     "CI trên GitHub: chạy riêng trên runner, xem kết quả bằng \`gh run list\`"
+    "chứng minh runtime C bằng CBMC: job CI \`proofs\`; chạy tại máy bằng \`bash scripts/check_proofs.sh target/debug/dg\`"
     "tải qua mạng thật (GitHub, sqlite.org) và TLS của lần tải: chỉ kiểm bằng tay"
 )
 
-[ "$proofs_here" = 1 ] || inherent+=("chứng minh runtime C bằng CBMC: job CI \`proofs\`; tại máy chỉ chạy khi nhánh có sửa runtime C và có CBMC")
 [ "$full" = 1 ] || inherent+=("cargo test, cửa sổ raylib, fuzz: CI GitHub kiểm; chạy tại máy bằng \`--full\`")
 
 if [ "$list" = 1 ]; then
