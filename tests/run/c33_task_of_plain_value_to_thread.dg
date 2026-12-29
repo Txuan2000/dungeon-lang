@@ -1,0 +1,13 @@
+import std.task
+
+async fn make(s: str) -> str:
+    await task.sleep_ms(1)
+    return s + "!"
+
+fn drop(t: task.Task[str], a: array[int, 2]) -> int:
+    return a[1]
+
+async fn main():
+    let t = make("x")
+    let a: array[int, 2] = [1, 2]
+    print(await task.blocking(fn(): drop(t, a)))
