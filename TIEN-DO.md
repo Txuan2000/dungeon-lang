@@ -103,6 +103,10 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **28/12/2026 (đối chiếu tài liệu với mã, PR #53):** mọi tài liệu được so với mã của bản 0.1.4. Nặng nhất là bộ AI Harness: `dg.toml` mẫu bị compiler từ chối,
   `grammar.ebnf` thiếu phép bit, `%=`, `pass`, biểu thức `if`, hợp đồng, và `dg_lint.py` báo lỗi trên dict nhiều dòng, chuỗi ba nháy, kiểu trả về là tuple.
   `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.
+- **29/12/2026 (bản 0.1.5):** bốn lỗi bảo mật: `task.Task[Rc[..]]` và `array[ptr[..], N]` lọt qua kiểm tra `Send`, callback trên thread của thư viện C chạm vòng lặp `async`,
+  `./.dg-cache` của repo lạ, `dg self-update` nhận nhầm phiên bản.
+- **29/12/2026 (`async` trên nhiều nhân, bước 1 và 2):** mỗi thread một executor (PR #63), rồi `task.on_threads(n, body)`. Socket và `std.http` còn ở thread của `main` (bước 3, 4 chờ duyệt):
+  `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`.
 
 ## Giới hạn đã biết — xử lý ở giai đoạn sau
 
@@ -215,6 +219,8 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
+**Đã publish `0.1.5` lên npm (29/12/2026)**, commit `0f7b37b`, tag `v0.1.5`: CI xanh 43/43 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá bốn lỗi bảo mật. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
+
 **Đã publish `0.1.4` lên npm (28/12/2026)**, commit `7548817`, tag `v0.1.4`: CI xanh 38/38 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá hai lỗi bảo mật SEC-01, SEC-02 của đợt audit. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.3, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
 
 **Đã publish `0.1.3` lên npm (27/12/2026)**, commit `c97ff9b`, tag `v0.1.3`: CI 35 job đạt, 0 lỗi; `macos-arm64 (dg)` và `macos-arm64 (run-all)` chưa chạy với commit này vì GitHub thiếu máy. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.2, cài từ npm trên Windows chạy đúng. npm mất khoảng 10 phút sau khi đăng mới cho tải hai gói nền tảng.
