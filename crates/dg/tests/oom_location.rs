@@ -66,7 +66,9 @@ async fn main():
     await grow(os.args()[0])
 ";
 
-fn programs() -> Vec<(&'static str, Vec<(&'static str, Vec<u8>)>)> {
+type Files = Vec<(&'static str, Vec<u8>)>;
+
+fn programs() -> Vec<(&'static str, Files)> {
     let mut sm = dg_ast::SourceMap::default();
     let id = sm.add("oom.dg", SRC);
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);

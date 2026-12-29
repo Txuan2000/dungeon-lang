@@ -17,6 +17,7 @@ mod release;
 mod rust_dep;
 mod script;
 mod source;
+mod submit;
 #[allow(unsafe_code)]
 mod toolchain;
 mod verify;
@@ -160,7 +161,7 @@ cách dùng:
   dg emit-c [file.dg] [--release] [--target X]    in mã C sinh ra
   dg update [@chủ/tên] [--index URL]               giải lại phiên bản registry (mới nhất thỏa mãn), ghi dg.lock
   dg audit [--offline] [--index URL]               tra advisories của gói trong dg.lock (exit 1 nếu có)
-  dg publish @chủ/tên --url URL                    kiểm và đóng gói để đăng lên registry (không tải gì lên)
+  dg publish @chủ/tên --url URL [--submit]         kiểm và đóng gói; --submit: tải lên GitHub release và mở pull request vào registry
   dg new <tên>                                     tạo project mới
   dg lsp                                           chạy language server qua stdio
   dg targets                                       liệt kê target

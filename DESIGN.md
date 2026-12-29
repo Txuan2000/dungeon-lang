@@ -1176,6 +1176,8 @@ project. Không thêm chữ ký Ed25519 riêng: người dùng vẫn phải lấ
 - **`dg publish @chủ/tên --url URL`** (`crates/dg/src/publish.rs`): kiểm dg.toml như một gói phụ thuộc, từ chối phiên bản đã có trong
   index, ghi `build/publish/<tên>-<bản>.tar.gz` và file index đã thêm mục mới. Không tải gì lên. Chỉ đóng gói dg.toml, `src/`, script build,
   thư mục C cục bộ, README/LICENSE/CHANGELOG, nên `.env` hay khóa để nhầm trong project không lọt ra; cùng nội dung cho cùng từng byte.
+  Thêm `--submit` (`crates/dg/src/submit.rs`) thì tải tarball lên bản phát hành GitHub trong `--url` (bản đó phải có sẵn, `dg` không tạo tag), fork registry và mở PR chỉ sửa file index.
+  Mọi lời gọi đi qua `gh` của người dùng, nên `dg` không giữ hay đọc token. Chạy lại thì đi tiếp từ chỗ dừng; file đã tải mà khác nội dung thì dừng, không ghi đè.
 - File index luôn tải mới khi phải chọn phiên bản (cố ý không cache: build thường dùng dg.lock và không đụng mạng).
 - **Kiểm PR đăng gói** (repo `dungeon-registry`, `scripts/check.py`, workflow `Check package`): `@chủ` là tài khoản mở PR hoặc tổ chức có người đó là thành viên công
   khai; phiên bản đã đăng chỉ đổi được `yanked`; tarball đúng sha256, tên, phiên bản, `deps` và không có đường dẫn thoát ra ngoài. Mã kiểm lấy từ `main`, token chỉ đọc.
