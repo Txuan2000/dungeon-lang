@@ -1,7 +1,7 @@
 {
     "name": "dungeon-lang",
-    "displayName": "Dungeon",
-    "description": "Dungeon language support: highlighting, diagnostics, completion, rename and formatting for .dg files.",
+    "displayName": "Dungeon Language",
+    "description": "Write Dungeon (.dg), a fast, memory-safe compiled language: live errors, completion, go to definition, rename, quick fixes and formatting.",
     "version": "0.2.0",
     "main": "./extension.js",
     "activationEvents": [

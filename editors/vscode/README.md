@@ -1,7 +1,7 @@
-# Dungeon for Visual Studio Code
+# Dungeon Language for Visual Studio Code
 
-Language support for [Dungeon](https://github.com/Txuan2000/dungeon-lang), a compiled language with indentation
-syntax and ownership without lifetimes.
+Language support for [Dungeon](https://github.com/Txuan2000/dungeon-lang), a fast, memory-safe compiled language with
+indentation syntax and ownership without lifetimes.
 
 - Syntax highlighting and indentation for `.dg` files (`.dng` files open too).
 - Errors while you type, hover, inlay hints and completion.
