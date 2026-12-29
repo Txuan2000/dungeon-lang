@@ -172,7 +172,8 @@ class Files(unittest.TestCase):
                                    "npm/dg/README.md", "examples/web_todo/README.md"), {"docs"})
 
     def test_workflows_outside_ci_run_no_test_job(self):
-        for file in ("bench/http/run.sh", "scripts/check_npm_install.sh", ".github/workflows/http-bench.yml", ".github/workflows/npm-install.yml"):
+        for file in ("bench/http/run.sh", "scripts/check_npm_install.sh", ".github/workflows/http-bench.yml", ".github/workflows/npm-install.yml",
+                     ".github/workflows/vscode.yml"):
             self.assertEqual(self.jobs(file), ci_scope.CHECKED, file)
 
     def test_every_source_file_is_linted(self):
