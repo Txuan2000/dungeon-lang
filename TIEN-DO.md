@@ -21,7 +21,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 | 5 — Trải nghiệm | ✅ **MVP xong (07/12/2026)**: F10 (`@export_python`), F11 (`dg lsp`: gợi ý member, tham chiếu, đổi tên, định nghĩa xuyên module/std), F16 (`async`/`await`, `std.task`, `std.net` TCP), S12 (gói `path`/`git`/registry, MVS, `dg update`), S13 (`dg audit`), N7, S15, S17 | Nợ đã cắt khỏi MVP: xem bảng "Giai đoạn 5 — nợ từ MVP" |
 | 6 — Mở rộng | ✅ **MVP xong (07/12/2026, windows-x64)**: release mặc định qua LLVM IR (không qua C), debug link bằng linker PE/COFF tự viết (không zig), gộp tra dict + bỏ kiểm biên trong vòng `range`, LSP format/code action, `dg add` gói Dungeon; F12 (Windows/macOS/wasm32 nhờ zig), `--target js` (F17, S18), `dg-opt` (F18) | Nợ: xem bảng "Giai đoạn 6 — nợ từ MVP" |
 | 7 — Backend web | ✅ **MVP xong (24/12/2026)**: F29: `std.http`, `std.pool`, `examples/web_todo` (REST CRUD + SQLite + trang tĩnh, có test và hướng dẫn đóng gói); HTTP/2 phía máy chủ và `fetch.client()` (25/12/2026) | — |
-| 8 — Server game | ✅ Xong trừ F26 (executor đa luồng, dời có lý do trong kế hoạch): F27 (`std.http`, `std.ws`), F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; mẫu `examples/game_server` (1000 bot, 60 giây; windows-x64: nhịp trễ p99 5 ms, 4 MB bộ nhớ riêng; Linux x64/arm64 trên CI: p99 1 ms, 25–29 MB, không rớt kết nối); kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
+| 8 — Server game | ✅ Xong trừ một phần F26 (`task.on_threads` đã chạy `async` trên nhiều nhân; socket còn ở thread của `main`, xem `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`): F27 (`std.http`, `std.ws`), F28 (`os.stop_signal`, `Server.drain`) và `task.blocking`; mẫu `examples/game_server` (1000 bot, 60 giây; windows-x64: nhịp trễ p99 5 ms, 4 MB bộ nhớ riêng; Linux x64/arm64 trên CI: p99 1 ms, 25–29 MB, không rớt kết nối); kế hoạch `docs/KE-HOACH-GIAI-DOAN-8.md` (F25–F28, N9, S21). Đã có sẵn: TCP không chặn (1000 kết nối/thread), TLS client Windows, `std.json`, `task.sleep_ms` | Nợ mạng giai đoạn 5–6 (UDP, epoll, TLS POSIX/server, timeout, DNS) đã trả 24/12/2026 |
 
 ## Đã làm được
 
@@ -103,6 +103,10 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
 - **28/12/2026 (đối chiếu tài liệu với mã, PR #53):** mọi tài liệu được so với mã của bản 0.1.4. Nặng nhất là bộ AI Harness: `dg.toml` mẫu bị compiler từ chối,
   `grammar.ebnf` thiếu phép bit, `%=`, `pass`, biểu thức `if`, hợp đồng, và `dg_lint.py` báo lỗi trên dict nhiều dòng, chuỗi ba nháy, kiểu trả về là tuple.
   `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.
+- **29/12/2026 (bản 0.1.5):** bốn lỗi bảo mật: `task.Task[Rc[..]]` và `array[ptr[..], N]` lọt qua kiểm tra `Send`, callback trên thread của thư viện C chạm vòng lặp `async`,
+  `./.dg-cache` của repo lạ, `dg self-update` nhận nhầm phiên bản.
+- **29/12/2026 (`async` trên nhiều nhân, bước 1 và 2):** mỗi thread một executor (PR #63), rồi `task.on_threads(n, body)`. Socket và `std.http` còn ở thread của `main` (bước 3, 4 chờ duyệt):
+  `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`.
 
 ## Giới hạn đã biết — xử lý ở giai đoạn sau
 
@@ -215,6 +219,8 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
+**Đã publish `0.1.5` lên npm (29/12/2026)**, commit `0f7b37b`, tag `v0.1.5`: CI xanh 43/43 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá bốn lỗi bảo mật. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
+
 **Đã publish `0.1.4` lên npm (28/12/2026)**, commit `7548817`, tag `v0.1.4`: CI xanh 38/38 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá hai lỗi bảo mật SEC-01, SEC-02 của đợt audit. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.3, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
 
 **Đã publish `0.1.3` lên npm (27/12/2026)**, commit `c97ff9b`, tag `v0.1.3`: CI 35 job đạt, 0 lỗi; `macos-arm64 (dg)` và `macos-arm64 (run-all)` chưa chạy với commit này vì GitHub thiếu máy. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.2, cài từ npm trên Windows chạy đúng. npm mất khoảng 10 phút sau khi đăng mới cho tải hai gói nền tảng.

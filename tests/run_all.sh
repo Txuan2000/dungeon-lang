@@ -285,6 +285,21 @@ t_js() {
     fi
 }
 
+t_js_panic() {
+    local file="$1" want
+    want="$(sed -n 's/^# expect-panic: *//p' "$file" | head -n 1 | tr -d '\r')"
+    run_dg run --target js "$file" >"$CASE.o" 2>"$CASE.e"
+    local status=$?
+    if grep -q "không chạy được trên đích JavaScript" "$CASE.e"; then
+        echo "SKIP js $file (FFI)"
+    elif [ "$status" -eq 101 ] && grep -qF -- "$want" "$CASE.e"; then
+        pass "js $file"
+    else
+        fail "js $file (exit $status, cần panic: $want)"
+        head -n 20 "$CASE.e"
+    fi
+}
+
 t_wasm() {
     local file="$1"
     tr -d '\r' <"${file%.dg}.out" >"$CASE.expected"
@@ -360,6 +375,9 @@ if command -v node >/dev/null; then
     while IFS= read -r file; do
         matches_filter "$file" && spawn t_js "$file"
     done < <(grep -LE '^import (c |std\.thread)' examples/02_fizzbuzz.dg tests/run/*.dg)
+    while IFS= read -r file; do
+        matches_filter "$file" && spawn t_js_panic "$file"
+    done < <(grep -LE '^import (c |std\.thread)|^# native-only: ' tests/panic/*.dg)
 else
     spawn echo "SKIP --target js (node not found)"
 fi

@@ -4,6 +4,13 @@
 
 ## [Chưa phát hành]
 
+### Thêm
+- `task.on_threads(n, body)`: chạy `body(0)` tới `body(n - 1)` song song trên `n` thread, mỗi thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`.
+  `body` và kết quả phải là `Send`, các thread trao đổi qua `thread.channel`. Socket, tiến trình con, tín hiệu dừng và bàn phím vẫn chỉ dùng được trên thread của `main`. Trên JS và wasm các `body(i)` chạy xen kẽ trên một thread, kết quả như nhau.
+
+### Sửa
+- Chuỗi gọi khi panic có số dòng cả ở khung của lambda `async fn` và của hàm dùng như giá trị (`xs.map(pick)`).
+
 ## [0.1.5] — 2026-12-29
 
 Bản vá bảo mật: bốn lỗi dưới đây có trong bản 0.1.4 và các bản trước đó. Nên nâng cấp; chương trình có callback chạy trên thread của thư viện C phải được build lại.

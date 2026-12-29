@@ -44,7 +44,7 @@ static void any_timer_heap(int64_t count) {
 }
 
 void proof_timer_add_u8(void) {
-    dg_x.on = true;
+    dg_exec_main();
     any_timer_heap(4);
     dg_timer t = { any_i64(), 0, &timed[4], -1, NULL };
     dg_timer_add(&dg_x, t);
@@ -113,7 +113,7 @@ static void park_three_unpark(const int64_t* key, int64_t first) {
 }
 
 void proof_park_unpark_any_order_u257(void) {
-    dg_x.on = true;
+    dg_exec_main();
     dg_park_last = 1 + DG_PARK_BUCKETS;
     for (int order = 0; order < 8; order++) {
         int64_t key[3];
@@ -147,7 +147,7 @@ static void park_two_with_deadlines(int64_t at, int64_t other, bool unpark_first
 }
 
 void proof_park_with_deadline_u65(void) {
-    dg_x.on = true;
+    dg_exec_main();
     dg_park_last = 1 + DG_PARK_BUCKETS;
     for (int way = 0; way < 4; way++) park_two_with_deadlines(way & 1 ? 5 : 9, 7, way & 2);
     free(dg_x.timers);
@@ -178,7 +178,7 @@ static void drop_frame(dg_clo* c) {
 }
 
 static dg_chan* start(int id) {
-    dg_x.on = true;
+    dg_exec_main();
     frame* f = (frame*)dg_alloc(sizeof *f);
     memset(f, 0, sizeof *f);
     f->clo.drop = drop_frame;

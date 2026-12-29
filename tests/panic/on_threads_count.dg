@@ -1,0 +1,8 @@
+# expect-panic: cần từ 1 đến 64 thread, nhận 65
+import std.task
+
+async fn one(i: int) -> int:
+    return i
+
+async fn main():
+    print(await task.on_threads(65, one))

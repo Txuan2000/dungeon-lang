@@ -1175,8 +1175,16 @@ impl<'a> Cx<'a> {
                 _ => Err(format!("{what}: expects one `Clo([], bool)`")),
             },
             JobStart => match got {
-                [Ty::Clo(ps, r)] if ps.is_empty() && **r == Ty::Unit => want_ret(Ty::Unit),
-                _ => Err(format!("{what}: expects one `Clo([], ())`")),
+                [Ty::Clo(ps, r)]
+                    if ps.is_empty()
+                        && (**r == Ty::Unit
+                            || **r == Ty::Receiver(Box::new(Ty::Int(IntTy::U8)))) =>
+                {
+                    want_ret(Ty::Unit)
+                }
+                _ => Err(format!(
+                    "{what}: expects one `Clo([], ())` or `Clo([], Receiver[u8])`"
+                )),
             },
             JobCount => {
                 self.expect_args(&what, got, &[INT, INT])?;

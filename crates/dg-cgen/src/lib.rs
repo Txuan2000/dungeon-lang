@@ -244,6 +244,10 @@ pub fn emit_helper_unit_python(program: &dg_ir::Program, wraps: &[Wrap], module:
     emit(program, module, Some(wraps), true)
 }
 
+fn starts_loop(job: &Ty) -> bool {
+    matches!(job, Ty::Clo(_, r) if matches!(**r, Ty::Receiver(_)))
+}
+
 pub struct HelperUnits {
     pub helper: String,
     pub separate_runtime: Option<String>,
@@ -921,7 +925,7 @@ impl<'a> Gen<'a> {
                 call_args.push(format!("{}a{k}", if byref { "&" } else { "" }));
             }
             let call = format!("{}({})", self.func_cname(*fid), call_args.join(", "));
-            body.push_str("#ifdef DG_THREADS\n    dg_x.on = true;\n#endif\n    jmp_buf jb;\n    jmp_buf* prev = dg_py_jmp;\n    dg_frame* pb = dg_py_base;\n    DG_BT_SAVE();\n    if (setjmp(jb)) { dg_py_jmp = prev; dg_py_base = pb; DG_BT_RESTORE(); PyErr_SetString(PyExc_RuntimeError, dg_py_msg); goto fail; }\n    dg_py_jmp = &jb;\n    dg_py_base = dg_fr_top;\n");
+            body.push_str("#ifdef DG_THREADS\n    dg_exec_main();\n#endif\n    jmp_buf jb;\n    jmp_buf* prev = dg_py_jmp;\n    dg_frame* pb = dg_py_base;\n    DG_BT_SAVE();\n    if (setjmp(jb)) { dg_py_jmp = prev; dg_py_base = pb; DG_BT_RESTORE(); PyErr_SetString(PyExc_RuntimeError, dg_py_msg); goto fail; }\n    dg_py_jmp = &jb;\n    dg_py_base = dg_fr_top;\n");
             match &f.ret {
                 Ty::Unit => {
                     let _ = writeln!(
@@ -2935,11 +2939,14 @@ static PyObject* dg_pyout_$K(const $C* v) {
             GroupSpawn => format!("dg_group_add((dg_group*){}, {})", v(self, 0), v(self, 1)),
             Sleep => format!("dg_task_sleep({})", v(self, 0)),
             TaskSpawn => format!("dg_task_spawn({}, dg_poll_c)", v(self, 0)),
-            JobStart => format!(
-                "({}dg_job_start({}, dg_run_job_c))",
-                self.bt_site(),
-                v(self, 0)
-            ),
+            JobStart => {
+                let (start, run) = if starts_loop(&self.operand_val(f, &args[0]).1) {
+                    ("dg_loop_start", "dg_run_loop_c")
+                } else {
+                    ("dg_job_start", "dg_run_job_c")
+                };
+                format!("({}{start}({}, {run}))", self.bt_site(), v(self, 0))
+            }
             JobCount => format!("dg_job_count({}, {})", v(self, 0), v(self, 1)),
             TaskWait => format!("dg_task_wait({}, {})", v(self, 0), self.loc),
             TaskYield => "dg_task_wake(dg_x.cur)".to_string(),

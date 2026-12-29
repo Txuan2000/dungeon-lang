@@ -495,6 +495,7 @@ void dg_w_sb_finish(dg_str* out, dg_sb* sb) { *out = dg_sb_finish(sb); }\n\
 static void dg_runx(dg_thread* t) { void* argv[1]; ((void (*)(void**, void*, void**))t->f.code)(t->f.env, t->res, argv); }\n\
 static bool dg_poll_x(dg_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }; ((void (*)(void**, void*, void**))c->code)(c->env, &r, argv); return r != 0; }
 static void dg_run_job_x(dg_clo* c) { unsigned char r = 0; void* argv[1] = { 0 }; ((void (*)(void**, void*, void**))c->code)(c->env, &r, argv); }
+static dg_chan* dg_run_loop_x(dg_clo* c) { dg_chan* r = NULL; void* argv[1] = { 0 }; ((void (*)(void**, void*, void**))c->code)(c->env, &r, argv); return r; }
 \n#endif\n",
         );
         let mut by_name: BTreeMap<String, &Wrap> = BTreeMap::new();
@@ -684,6 +685,9 @@ static void dg_cdrop_{fid}(dg_clo* c) {{ struct dg_cenv_{fid}* e = (struct dg_ce
                 format!("dg_scope s; dg_scope_begin(&s); dg_scope* sp = &s; void* argv[1] = {{ &sp }}; {decl}((void (*)(void**, void*, void**))l0_a{acc}code)(l0_a{acc}env, {retp}, argv); dg_scope_end(&s); {store}")
             }
             WrapOp::TaskSpawn => "dg_loc_p = L; dg_task_spawn(l0_a, dg_poll_x);".to_string(),
+            WrapOp::JobStart if starts_loop(&w.args[0]) => {
+                "dg_loc_p = L; dg_loop_start(l0_a, dg_run_loop_x);".to_string()
+            }
             WrapOp::JobStart => "dg_loc_p = L; dg_job_start(l0_a, dg_run_job_x);".to_string(),
             WrapOp::ScopeSpawn => {
                 let Ty::JoinHandle(r) = &w.ret else {

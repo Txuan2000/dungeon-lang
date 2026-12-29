@@ -1,0 +1,10 @@
+# expect-error-line: 9
+# hint: phải được `await` ngay
+import std.task
+
+async fn one(i: int) -> int:
+    return i
+
+async fn main():
+    let t = task.on_threads(2, one)
+    print(await t)

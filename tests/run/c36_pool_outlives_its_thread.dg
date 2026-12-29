@@ -1,0 +1,27 @@
+import std.pool
+import std.task
+import std.thread
+
+async fn drop_later(jobs: thread.Sender[Option[pool.Job[int]]]) -> int:
+    await task.sleep_ms(60)
+    return 0
+
+async fn second() -> list[int]:
+    return await task.on_threads(1, async fn(i):
+        await task.sleep_ms(150)
+        return 2
+    )
+
+async fn main():
+    let (out_tx, out_rx) = thread.channel[thread.Sender[Option[pool.Job[int]]]]()
+    let first = await task.on_threads(1, async fn(i):
+        let p = pool.open(2, fn(): 7, fn(c): ())
+        await task.sleep_ms(30)
+        out_tx.send(p.jobs)
+        return 1
+    )
+    print(first)
+    let jobs = await out_rx.recv()
+    let running = second()
+    print(await drop_later(jobs))
+    print(await running)
