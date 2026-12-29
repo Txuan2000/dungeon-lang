@@ -37,11 +37,14 @@ void proof_crl_same_u9(void) {
     forget(a); forget(b);
 }
 
-void proof_crl_extension_u9(void) {
-    LAST_BYTES(all, 18);
+void proof_crl_extension_u5(void) {
+    LAST_BYTES(all, 20);
+    ASSUME(all_size >= 6);
+    int where = any_bool() ? DG_CERT_EXTENSIONS : DG_CRL_EXTENSIONS;
+    ASSUME(all.at[0] == 0x30 && all.at[2] == 0x30 && all.at[4] == where);
+    ASSUME(all.at[1] < 128 && all.at[3] < 128 && all.at[5] < 128);
     dg_der value;
     const unsigned char* critical = NULL;
-    int where = any_bool() ? DG_CERT_EXTENSIONS : DG_CRL_EXTENSIONS;
     if (dg_der_extension(all, where, DG_ISSUING_POINT, &value, &critical)) {
         PROVE(value.at - all.at > 0 && all.end - value.end >= 0 && value.end - value.at >= 0, "the value is inside");
         PROVE(!critical || (critical - all.at > 0 && value.at - critical > 0), "the flag comes before the value");

@@ -34,4 +34,4 @@ proof_net_hand_over_u4	s/next = \(gen \+ 2\) & DG_GEN_LAST;/next = gen;/
 proof_net_waiters_u65	s/^    \*list = gone->net_next;$//
 proof_crl_item_stays_inside_u5	s/if \(size > \(unsigned long long\)\(in->end - p\)\) return -1;/if (size > (unsigned long long)(in->end - p) + 1) return -1;/
 proof_crl_same_u9	s/^    if \(a\.end - a\.at != b\.end - b\.at\) return 0;$//
-proof_crl_extension_u9	s/if \(part\.end - part\.at != 3 \|\| /if (/
+proof_crl_extension_u5	s/if \(part\.end - part\.at != 3 \|\| /if (/

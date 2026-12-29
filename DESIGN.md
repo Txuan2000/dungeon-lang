@@ -1756,10 +1756,18 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 - **Không bắt được:** tràn ngăn xếp, hết bộ nhớ của khung task khi đang dọn, panic trên thread của `thread.scope`, `Pool` và `task.on_threads`, mọi panic trên `wasm32` (không có `setjmp`). Socket và file mà
   phần việc bị dừng đang mở không tự đóng.
 - **JavaScript:** guard gắn vào đối tượng task; task thuộc guard đã dừng ném `STOPPED` ở lần `await` kế tiếp.
-- **Đo** (release, windows-x64): gọi một `async fn` xong ngay 244 → 250 ns khi không dùng, 266 ns khi chương trình có dùng; mỗi lần bọc thêm khoảng 0,7 µs.
-  Mọi hàm giữ giá trị heap đăng ký một khung dọn: đếm từ bằng `dict` 351 → 377 ms, dựng và duyệt cây 234 → 255 ms, `fib(40)` 383 → 383 ms, sàng 425 → 430 ms; hàm rất nhỏ giữ `str` thêm khoảng 4 ns
-  mỗi lần gọi và không còn được rút gọn. Có thể giảm bằng cách bỏ khung cho hàm mà `never_panics` chứng minh được.
-- **Kiểm:** `run/c49`, `c50`, `c51` trên C, Cranelift, LLVM và JS; `crates/dg/tests/catch_panic.rs` đếm cấp phát qua 2000 lần panic. Khi phát triển, cả `tests/run_all.sh` đã chạy với phép biến đổi này bật cho
+- **Ghi sổ dọn dẹp chỉ ở nơi cần** (`crates/dg-cgen/src/panics.rs`, 30/12/2026). Với mỗi hàm, compiler tính biến nào có thể đang giữ giá trị heap ở mỗi điểm có thể panic, và chỉ ghi sổ các biến đó:
+  - Không có biến nào thì hàm không ghi sổ.
+  - Hàm chỉ panic tại chỗ (tràn số, chia cho 0, chỉ số, ép kiểu, `panic`, `d[khóa]`): bản release qua LLVM ghi sổ trong nhánh lỗi, trên bản sao của biến, nên đường chạy thường không tốn gì.
+  - Hàm có gọi hàm khác có thể panic: ghi sổ ngay trước lệnh cấp ngoài cùng đầu tiên cần tới nó.
+  - Cranelift dùng chung danh sách biến đã rút gọn nhưng ghi sổ ở đầu hàm; backend C ghi mọi biến ở đầu hàm.
+  - Hàm được C hoặc Python gọi vào giữ cách cũ: mọi biến, ở đầu hàm.
+  - Bỏ sót một biến thì chỉ rò, không giải phóng hai lần. Hủy giá trị có kênh, luồng, closure hay `Rc` được coi là có thể panic.
+- **Hết bộ nhớ thật sự** (hệ điều hành từ chối cấp phát) vẫn bắt được, nhưng biến của các hàm không ghi sổ lúc đó bị rò. Yêu cầu quá lớn như `s.repeat(n)` là lời gọi có thể panic nên không rò.
+- **Đo** (release, windows-x64, chương trình không dùng → có dùng `catch_panic`): đếm từ bằng `dict` 356 → 356 ms, dựng và duyệt cây 234 → 233 ms, `fib(40)` 385 → 385 ms, sàng 428 → 426 ms,
+  hàm rất nhỏ giữ `str` 0 → 0 ms cho 200 triệu lần gọi. Gọi `async fn` xong ngay 249 → 252 ns, có nhường 703 → 732 ns; mỗi lần bọc thêm khoảng 0,7 µs.
+  Trước khi rút gọn: `dict` 377 ms, cây 255 ms, hàm nhỏ 830 ms.
+- **Kiểm:** `run/c49`, `c50`, `c51`, `c52` (18 loại panic khi hàm đang giữ giá trị heap) trên C, Cranelift, LLVM và JS; `crates/dg/tests/catch_panic.rs` đếm cấp phát qua 2000 lần panic. Khi phát triển, cả `tests/run_all.sh` đã chạy với phép biến đổi này bật cho
   mọi chương trình (1268 ca đạt).
 
 ## Module Python: panic không rò (06/12/2026)
@@ -2079,7 +2087,7 @@ Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks
 | heap hẹn giờ: thêm, lấy ở giữa, chỉ số ngược `timer` của channel | bất biến giữ qua **một** thao tác trên heap đúng bất kỳ: thêm vào 4 phần tử (có nới mảng), lấy đầu trong 5, lấy phần tử thứ tư trong 6 |
 | bảng đợi (`park`/`unpark`/hết hạn) | 3 task cùng ô băm, 2 khoá, mọi cách xếp khoá; 2 hạn giờ theo mọi thứ tự |
 | task: chạy hết nhóm, huỷ khi panic, huỷ khi `main` xong | 4 task; panic ở chủ nhóm, ở con (chủ đang treo), ở con khi chưa treo lần nào, ở nhóm con, ở task được đợi thẳng |
-| danh sách thu hồi chứng chỉ (`dg_crl.h`): đọc một mục, so khớp, phần mở rộng, tên phân phối | một mục cỡ bất kỳ tới 2^40 byte; phần mở rộng 18 byte; hai tên 6 byte |
+| danh sách thu hồi chứng chỉ (`dg_crl.h`): đọc một mục, so khớp, phần mở rộng, tên phân phối | một mục cỡ bất kỳ tới 2^40 byte; phần mở rộng 20 byte (kể cả cờ `critical`), là trường đầu tiên và độ dài phần đầu ở dạng ngắn; hai tên 6 byte |
 | mạng: tách địa chỉ, `Stream` handle cũ, danh sách đợi và hạn giờ, khoảng gửi, ký tự UTF-8 bị cắt | địa chỉ tới 5 byte; mọi giá trị handle; 2 người đợi; bộ đệm tới 3 MiB; 6 byte |
 
 **Không** được chứng minh: kích thước lớn hơn giới hạn trên; mọi cách xen kẽ thread (CBMC từ chối kiểm con trỏ khi có thread, nên ngoài
