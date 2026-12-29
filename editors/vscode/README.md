@@ -1,45 +1,36 @@
 # Dungeon for Visual Studio Code
 
-This extension provides `.dg` language recognition, indentation rules, syntax
-highlighting, and language-server support for Dungeon.
+Language support for [Dungeon](https://github.com/Txuan2000/dungeon-lang), a compiled language with indentation
+syntax and ownership without lifetimes.
 
-## Language server
+- Syntax highlighting and indentation for `.dg` files (`.dng` files open too).
+- Errors while you type, hover, inlay hints and completion.
+- Go to definition, find references and rename across files, including definitions in `std`.
+- Formatting with the rules of `dg fmt`, on save by default.
+- Quick fixes: number conversions (`.to_i32()` ...), `@safe` / `unsafe:`, and a missing `import std.x`.
 
-The extension requires the `dg` language server binary. Build it from the
-repository with:
+## Install the compiler
+
+The extension runs `dg`, the Dungeon compiler. Install it on Windows x64 or Linux x64 with:
 
 ```sh
-cargo build --release -p dg
+npm install -g @dungeon2k/dng
 ```
 
-Put the resulting binary on your `PATH`, or set the VS Code setting
-`dungeon.serverPath` to its path. Relative paths containing a slash are resolved
-from the first workspace folder.
+On another platform, build it from the repository with `cargo build --release -p dg`.
 
-The language server provides diagnostics while typing, outline/document symbols,
-hover, inlay hints, completion, and go to definition, find references and rename
-across files (definitions in `std` open too).
+If `dg` is not on your `PATH`, set `dungeon.serverPath` to its location. A relative path containing a slash starts
+from the first workspace folder. After installing or updating `dg`, run **Dungeon: Restart Language Server**.
 
-## Install locally
+## Build the extension yourself
 
-Run `npm install` in this folder first: the extension needs `vscode-languageclient`.
-Then copy or symlink the folder into your VS Code extensions directory:
-
-- Windows: `%USERPROFILE%\.vscode\extensions\dungeon-lang`
-- macOS/Linux: `~/.vscode/extensions/dungeon-lang`
-
-Alternatively, install a packaged extension from this directory:
+In `editors/vscode` of the repository:
 
 ```sh
-npm install --global @vscode/vsce
-vsce package
+npm ci
+npx @vscode/vsce package
 code --install-extension dungeon-lang-0.2.0.vsix
 ```
 
-`vsce` may still warn that the LICENSE file is missing.
-
-Reload VS Code after installing.
-
-The server also formats the whole document (`dg fmt` rules; format on save is on by default for
-`.dg`) and offers quick fixes: numeric conversion (`.to_i32()` ...), `@safe` / `unsafe:` and a
-missing `import std.x`.
+If you installed an older copy whose publisher was `local`, remove it first:
+`code --uninstall-extension local.dungeon-lang`.

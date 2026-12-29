@@ -1,20 +1,41 @@
 {
     "name": "dungeon-lang",
     "displayName": "Dungeon",
-    "description": "Language support for Dungeon (.dg) files.",
+    "description": "Dungeon language support: highlighting, diagnostics, completion, rename and formatting for .dg files.",
     "version": "0.2.0",
     "main": "./extension.js",
     "activationEvents": [
         "onLanguage:dungeon"
     ],
-    "publisher": "local",
+    "publisher": "dungeon2k",
+    "icon": "icons/icon.png",
+    "galleryBanner": {
+        "color": "#140f3d",
+        "theme": "dark"
+    },
+    "pricing": "Free",
     "license": "MIT",
-    "repository": "https://github.com/example/dungeon-lang",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Txuan2000/dungeon-lang.git",
+        "directory": "editors/vscode"
+    },
+    "homepage": "https://github.com/Txuan2000/dungeon-lang#readme",
+    "bugs": {
+        "url": "https://github.com/Txuan2000/dungeon-lang/issues"
+    },
+    "keywords": [
+        "dungeon",
+        "dg",
+        "compiler",
+        "language server"
+    ],
     "engines": {
         "vscode": "^1.80.0"
     },
     "categories": [
-        "Programming Languages"
+        "Programming Languages",
+        "Formatters"
     ],
     "dependencies": {
         "vscode-languageclient": "^9.0.1"
@@ -31,7 +52,11 @@
                     ".dg",
                     ".dng"
                 ],
-                "configuration": "./language-configuration.json"
+                "configuration": "./language-configuration.json",
+                "icon": {
+                    "light": "./icons/file-light.svg",
+                    "dark": "./icons/file-dark.svg"
+                }
             }
         ],
         "grammars": [

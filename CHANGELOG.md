@@ -4,6 +4,9 @@
 
 ## [Chưa phát hành]
 
+### Sửa
+- Extension VS Code trên Windows khởi động được `dg` cài bằng npm (`dg.cmd`); trước đây chỉ tìm thấy `dg.exe`. Extension có icon riêng cho Marketplace và cho file `.dg`.
+
 ## [0.1.6] — 2026-12-29
 
 `async` và máy chủ HTTP chạy được trên nhiều nhân. Chương trình cũ không đổi hành vi: mặc định vẫn là một thread.

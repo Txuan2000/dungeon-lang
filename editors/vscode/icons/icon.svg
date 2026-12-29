@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1b4b8f"/><stop offset="1" stop-color="#140f3d"/></linearGradient>
+    <radialGradient id="teal" cx=".22" cy=".14" r=".75"><stop stop-color="#5ee0d0" stop-opacity=".85"/><stop offset="1" stop-color="#5ee0d0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="violet" cx=".9" cy=".95" r=".7"><stop stop-color="#7a5cff" stop-opacity=".75"/><stop offset="1" stop-color="#7a5cff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity=".5"/></linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="letter" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#cfe6ff"/></linearGradient>
+    <radialGradient id="torch" cx=".5" cy=".85" r=".9"><stop stop-color="#ffd27a"/><stop offset="1" stop-color="#ff8a3d"/></radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#070a26" flood-opacity=".55"/></filter>
+    <clipPath id="tile"><rect x="8" y="8" width="240" height="240" rx="60"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="256" height="256" fill="url(#night)"/>
+    <rect width="256" height="256" fill="url(#teal)"/>
+    <rect width="256" height="256" fill="url(#violet)"/>
+    <path d="M8 8h240v78c-70 34-160 34-240 6z" fill="url(#gloss)"/>
+  </g>
+  <rect x="10" y="10" width="236" height="236" rx="58" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  <path d="M94 204v-42a22 22 0 0 1 44 0v42z" fill="url(#torch)"/>
+  <path fill-rule="evenodd" filter="url(#soft)" fill="url(#letter)" d="M154 58a14 14 0 0 1 28 0v136a18 18 0 0 1-18 18H82a18 18 0 0 1-18-18v-40a52 52 0 0 1 90-35.300zM94 184h44a4 4 0 0 0 4-4v-24a26 26 0 0 0-52 0v24a4 4 0 0 0 4 4z"/>
+</svg>
