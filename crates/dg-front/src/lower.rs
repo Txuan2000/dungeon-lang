@@ -490,6 +490,8 @@ fn lower_async_lambda(
         };
         args.push(lx.consume(Val::Place(place), ty));
     }
+    lx.cur = Some(body.span);
+    lx.mark_loc();
     let task = lx.new_local("task", ret.clone());
     lx.emit(S::Assign(local(task), Rvalue::Call(fid, args)));
     lx.emit(S::Return(Some(cp(local(task)))));
@@ -520,6 +522,7 @@ fn lower_fn_value(
     ps: &[Ty],
     ret: &Ty,
     name: String,
+    used_at: dg_ast::Span,
 ) -> ir::Func {
     let g = pb.g;
     let ret_ir = pb.ir_ty(ret);
@@ -550,6 +553,10 @@ fn lower_fn_value(
             Pass::ByVal => cp(place),
             Pass::Owned => lx.consume(Val::Place(place), ty),
         });
+    }
+    if matches!(named, Named::Fn(..)) {
+        lx.cur = Some(used_at);
+        lx.mark_loc();
     }
     let call = match named {
         Named::Fn(_, fid) => Rvalue::Call(fid, args),
@@ -1891,7 +1898,7 @@ impl<'a, 'g> Lx<'a, 'g> {
                     let name = format!("{}.lambda{}", self.name, self.nlambda);
                     self.nlambda += 1;
                     let fid = self.pb.funcs.len() + self.pb.lambdas.len();
-                    let func = lower_fn_value(self.pb, self.t, named, ps, ret, name);
+                    let func = lower_fn_value(self.pb, self.t, named, ps, ret, name, e.span);
                     self.pb.lambdas.push(Some(func));
                     if matches!(ty, Ty::Clo(..)) {
                         return self.assign_temp(&ty, Rvalue::CloNew(fid, vec![]));

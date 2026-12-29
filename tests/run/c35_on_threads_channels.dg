@@ -1,0 +1,50 @@
+import std.pool
+import std.task
+import std.thread
+
+async fn part(tx: thread.Sender[int], i: int) -> int:
+    for k in range(0, 200):
+        tx.send(k)
+        if k % 50 == 0:
+            await task.sleep_ms(1)
+    return i
+
+async fn all(tx: thread.Sender[int]) -> list[int]:
+    return await task.on_threads(16, async fn(i): await part(tx, i))
+
+async fn pooled(i: int) -> int:
+    let p = pool.open(3, fn(): i, fn(c): ())
+    var s = 0
+    for k in range(0, 20):
+        s += await p.run(fn(c): c * k)
+    let late = p.run(fn(c): c)
+    return s
+
+async fn main():
+    let (a_tx, a_rx) = thread.channel[int]()
+    let (b_tx, b_rx) = thread.channel[int]()
+    let out = await task.on_threads(2, async fn(i):
+        var last = 0
+        for k in range(0, 2000):
+            if i == 0:
+                b_tx.send(k)
+                last = await a_rx.recv()
+            else:
+                last = await b_rx.recv()
+                a_tx.send(last * 2)
+        return last
+    )
+    print(out)
+
+    var total = 0
+    for _ in range(0, 10):
+        let (tx, rx) = thread.channel[int]()
+        let done = all(tx)
+        for _ in range(0, 3200):
+            total += await rx.recv()
+        assert_eq((await done).len(), 16)
+    print(total)
+
+    for _ in range(0, 20):
+        assert_eq(await task.on_threads(4, pooled), [0, 190, 380, 570])
+    print("xong")

@@ -1,0 +1,12 @@
+# expect-error-line: 9
+# hint: `task.Group` chỉ dùng để gọi `.spawn`
+import std.task
+
+async fn one(i: int) -> int:
+    return i
+
+async fn over(g: task.Group) -> list[int]:
+    return await task.on_threads(2, async fn(i): await g.spawn(one(i)))
+
+async fn main():
+    print(1)

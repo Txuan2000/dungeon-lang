@@ -5,18 +5,17 @@ from pathlib import Path
 
 RUNTIME = Path(__file__).resolve().parent.parent / "crates/dg-cgen/runtime/dg_rt.h"
 OWNED = re.compile(r"\b(_Thread_local|__thread|DG_EXEC_OWN)\b")
-GUARDED_BY_EXEC = "chỉ hàm đã qua dg_exec_only đọc và ghi"
+GUARDED_BY_MAIN = "chỉ hàm đã qua dg_main_only đọc và ghi"
 SHARED = {
-    "atomic": "dg_live_allocs dg_hash_k0 dg_hash_k1 dg_hash_ready dg_wk_sent dg_stop_hit dg_stop_on dg_int_on dg_int_hit "
+    "atomic": "dg_live_allocs dg_hash_k0 dg_hash_k1 dg_hash_ready dg_exec_last dg_stop_hit dg_stop_on dg_int_on dg_int_hit "
               "dg_groups dg_group_die panicking once seq dg_term",
-    "dg_rmx": "dg_rmx dg_job_cv dg_job_end dg_rhead dg_job_head dg_job_tail dg_jobs dg_jobs_queued dg_job_threads "
-              "dg_job_idle dg_job_limit dg_wk_up dg_posted dg_nposted dg_capposted dg_sources",
+    "dg_rmx": "dg_rmx dg_job_cv dg_job_end dg_main_in dg_job_head dg_job_tail dg_jobs_busy dg_jobs_queued dg_job_threads "
+              "dg_job_idle dg_job_limit dg_execs dg_execs_stuck dg_posted dg_nposted dg_capposted dg_sources",
     "mutex riêng": "dg_rc_waits_m dg_rc_waits dg_sqlite_m dg_sqlite_slots dg_sqlite_n dg_dns_mx dg_dns_head dg_dns_tail "
                    "dg_dns_threads dg_py_mx dg_pya dg_py_entry tried loaded",
-    "ghi một lần trước khi thread khác đọc": "dg_wk_event dg_wk dg_iocp dg_net_up dg_afd_ioctl dg_group_old dg_group_once "
+    "ghi một lần trước khi thread khác đọc": "dg_iocp dg_net_up dg_afd_ioctl dg_group_old dg_group_once "
                                              "dg_group_quiet dg_exit_hook ksp",
-    GUARDED_BY_EXEC: "dg_stop_ws dg_nstop dg_capstop dg_int_key dg_tlsa dg_tls_loaded dg_tls_cfgs dg_tls_ncfg on state "
-                     "begin end hooked",
+    GUARDED_BY_MAIN: "dg_stop_ws dg_nstop dg_capstop dg_int_key dg_tlsa dg_tls_loaded dg_tls_cfgs dg_tls_ncfg on hooked",
     "chỉ bản kiểm thử": "dg_alloc_left",
 }
 

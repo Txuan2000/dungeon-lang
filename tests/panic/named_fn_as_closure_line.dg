@@ -1,0 +1,7 @@
+# expect-panic: chỉ số ngoài phạm vi: 3 (độ dài 1)
+fn pick(i: int) -> int:
+    let xs = [1]
+    return xs[i]
+
+fn main():
+    print([3].map(pick))

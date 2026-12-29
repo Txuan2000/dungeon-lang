@@ -376,7 +376,7 @@ sources = ["mylib.c"]
   song song (`std::thread::scope`). Link: `main.c` + mọi object + `-l<libs>`, kèm `-I` các include để
   `#include "raylib.h"` trong main.c tìm thấy.
 - **WebAssembly (`wasm32-wasi`)**: executor async chạy trên một thread duy nhất. Khóa và biến điều kiện của runtime là hàm rỗng, `task.blocking` chạy việc ngay tại
-  chỗ (các task khác đợi), `os.stop_signal()` không bao giờ báo; chỉ còn đợi tín hiệu dừng thì báo "bế tắc". `std.net`/`std.http` trả lỗi, `std.thread` bị từ chối lúc
+  chỗ (các task khác đợi), `task.on_threads` chạy các thân xen kẽ, `os.stop_signal()` không bao giờ báo; chỉ còn đợi tín hiệu dừng thì báo "bế tắc". `std.net`/`std.http` trả lỗi, `std.thread` bị từ chối lúc
   biên dịch. CI chạy `tests/run` trên wasm bằng `node` (`DG_TEST_WASM=1 bash tests/run_all.sh`, `tests/wasi.js`).
 - **Nguồn C++** (`.cpp`, `.cc`, `.cxx` trong `sources`): biên dịch bằng `zig c++`, tự link libc++ của zig, luôn dùng đường link của zig. Dungeon chỉ thấy
   header C, nên người dùng viết lớp bọc `extern "C"` (mẫu: `tests/ffi/05_cpp`). Ngoài `unsafe:` có thể gây UB không? Không: mọi hàm bọc vẫn là hàm C nên chỉ gọi
@@ -441,7 +441,7 @@ Gỡ hai giới hạn của phần trên. Các quy tắc "chỉ được gọi h
   dựa vào cùng điểm kiểm (bắt biến của lambda thoát), một chỗ chặn được cả trả về, lưu field/list/Option, lồng nhau, qua `await`.
 - **Tên hàm và variant làm giá trị:** `xs.map(double)`, `let f = double`, `r.map_err(Bad)`. Nghĩa đúng bằng lambda `fn(x): double(x)`: front-end sinh một
   hàm bọc, đối số `owned` được copy. **An toàn (S1):** không dùng được hàm `inout`, `-> ref`, hàm C, hàm chỉ gọi được trong `unsafe:`, hàm nội bộ của std;
-  `async fn` không thành `+ Send` (executor chỉ chạy trên thread của `main`).
+  `async fn` không thành `+ Send`, trừ khi là đối số của `task.on_threads`.
 - **Gọi:** `f(x)`, `xs[i](x)`, `make()(x)`, `s.cb(x)` (field kiểu `fn`). Gọi không tiêu thụ closure.
 - **So sánh `==`/in `print(f)` / f-string** giá trị `fn` (kể cả trong `list`/tuple/Option) → lỗi.
   (Struct/enum/tuple chứa `fn` cũng bị chặn: xem "Đợt xử lý giới hạn L2b".)
@@ -1429,14 +1429,14 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   chia sẻ của đầu nhận, nên `await rx.recv()` lặp lại được). Kênh đóng hết Sender mà không có giá trị: panic `kênh đã đóng`;
   hai task cùng đợi một kênh: panic. Mẫu dùng: task async tạo `thread.channel`, `await rx.recv()` (treo), rồi chạy
   `thread.scope(fn(s): s.spawn(fn(): tx.send(tính_toán())))`; thread gửi kết quả, task được đánh thức khi executor chạy lại.
-- **Quy tắc**: mọi trạng thái executor (hàng đợi sẵn sàng, timer, nhóm, `dg_x.cur`, waiter socket) thuộc thread chạy `main`.
+- **Quy tắc**: mọi trạng thái executor (hàng đợi sẵn sàng, timer, nhóm, `dg_x.cur`) thuộc thread chạy executor đó (`main`, hoặc thread của `task.on_threads`); waiter socket chỉ có ở `main`.
   Thread của `std.thread` chỉ đụng được một đường: `dg_chan_send`/`dg_drop_tx` lên kênh có task đang đợi. Từ thread, việc
   đánh thức đi qua danh sách đánh thức từ xa (mutex, `dg_wake`), executor chuyển vào hàng đợi ở đầu `dg_run_ready`; gửi từ
   chính thread executor giữ đường nhanh (không khóa). `dg_task_wait` đăng ký waiter dưới khóa của kênh; `dg_task_cancel`
   gỡ waiter dưới khóa.
 - **Đánh thức vòng lặp từ bên ngoài**: khi có việc nền hoặc `os.stop_signal()`, `dg_wk_init` tạo đường đánh thức (Windows: gói tin IOCP nếu có
   socket, không thì một event; POSIX: self-pipe nằm trong epoll/kqueue). `dg_wake` ghi danh sách và báo hiệu dưới cùng khóa `dg_rmx`, nên không mất
-  lần đánh thức nào. "Bế tắc" chỉ được kết luận khi không còn việc nền, không ai đợi tín hiệu dừng và danh sách đánh thức từ xa rỗng.
+  lần đánh thức nào. "Bế tắc" chỉ được kết luận khi không còn việc nền, không ai đợi tín hiệu dừng, danh sách đánh thức từ xa rỗng, và mọi executor khác cũng đang kẹt.
 - **Thứ tự khóa**: khóa kênh rồi tới `dg_rmx`. `dg_wake` chạy khi còn giữ khóa kênh: `dg_task_cancel` gỡ waiter dưới chính khóa đó, nên thread
   không bao giờ xếp hàng một task đã bị giải phóng.
 - **Bị từ chối (biên dịch)**: gọi `async fn` hoặc `task.sleep_ms` trong lambda không phải thân `async fn` / lambda của
@@ -1446,15 +1446,25 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Bị chặn (chạy)**: `async fn` hay timer bị khởi động từ thread bằng đường vòng (hàm thường `return f(..)` được gọi trong
   thread) là panic `không gọi được async fn / task.sleep_ms từ trong thread` (`dg_exec_only`); panic trong thread không chạm
   `dg_x.cur`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định).
-- **Socket thuộc thread của `main`**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread khác là panic (`dg_exec_only`). Trước
+- **Socket thuộc thread của `main`**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread khác là panic (`dg_main_only`). Trước
   0.1.1, hai thread cùng `close()` tranh chấp bảng nội bộ không khóa từ mã an toàn (vi phạm S1).
 - **Chốt nhận đúng thread của executor** (`dg_x.on`, bật khi runtime khởi tạo), không phải "không phải thread do Dungeon tạo". Tới 0.1.4, callback C chạy trên
   thread của thư viện C lọt qua chốt: `net.listen` trong đó ghi bảng socket không khóa từ mã an toàn (vi phạm S1). Nay là panic
   (`a_callback_on_a_thread_of_c_stays_off_the_event_loop`); `net.local_ips()` không đụng bảng nên vẫn gọi được.
 - **Trạng thái executor thuộc riêng thread** (29/12/2026, bước 1 của `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`): `dg_exec dg_x` (task đang chạy, hàng đợi, timer) và các
-  bảng `DG_EXEC_OWN` (socket, TLS, DTLS, tiến trình con, khóa chờ) là thread-local; mỗi task nhớ executor của nó (`home`). Vẫn chỉ `main` có executor. Với
+  bảng `DG_EXEC_OWN` (socket, TLS, DTLS, tiến trình con, khóa chờ) là thread-local; mỗi task nhớ executor của nó (`home`). Với
   `--python` các bảng dùng chung cho mọi thread Python vì GIL đã tuần tự hóa. Biến toàn cục ghi được còn lại phải khai lý do trong
   `scripts/check_runtime_globals.py`. **Ngoài `unsafe:` có gây UB được không? Không**: không thread nào khác đọc được trạng thái này, và chốt vẫn còn.
+- **`task.on_threads(n, body)`** (29/12/2026, bước 2): mỗi `body(i)` chạy trên một thread của nhóm việc nền, trên executor dựng riêng cho nó (`dg_exec_serve`). Task không đổi thread.
+  **Ngoài `unsafe:` có gây UB được không? Không**, vì:
+  - `body` và `T` phải `Send`; biến bắt chỉ đọc; số đếm của closure, `str` và kênh là nguyên tử. `task.Group` không bắt được; `task.Task` bắt trực tiếp là lỗi biên dịch.
+  - Task lọt sang thread khác bằng đường vòng (closure giữ trong biến) thì `await` nó là panic: kênh kết quả mang số của executor đã tạo ra nó (`dg_future_mine`). Vì vậy nhóm, `task` và
+    `waiter` của một kết quả `async` chỉ một thread đụng tới, và việc hủy không chạm task của thread khác.
+  - Đánh thức từ xa đi vào hộp thư của executor sở hữu task (`dg_inbox`, khóa `dg_rmx`). Hộp thư nằm trên stack của thread đó, và chỉ mất sau khi mọi task đã bị hủy (gỡ waiter dưới khóa kênh) và mọi
+    việc nền nó gọi đã xong (`dg_jobs_wait`), nên không ai còn giữ con trỏ tới nó.
+  - Socket, TLS, tiến trình con, tín hiệu, bàn phím chỉ của `main` (`dg_main_only`), nơi khác là panic.
+  - Panic ở một thread kết thúc cả chương trình với mã 101 và chỉ dọn task của thread đó.
+  Không thêm `unsafe:`. Test: `tests/run/c34_*`, `c35_*`, `tests/panic/on_threads_*`, `tests/fail/on_threads_*`; ASan và TSan chạy cùng các chương trình đó trong CI.
 
 ### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)
 

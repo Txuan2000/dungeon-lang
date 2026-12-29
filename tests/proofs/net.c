@@ -30,7 +30,7 @@ ssize_t send(int fd, const void* data, size_t n, int flags) {
 }
 
 void proof_net_address_u7(void) {
-    dg_x.on = true;
+    dg_exec_main();
     dg_str addr = any_str_of(5), msg = { NULL, 0, NULL };
     int64_t colon = -1;
     bool has_nul = false;
@@ -57,7 +57,7 @@ void proof_net_address_u7(void) {
 }
 
 void proof_net_send_range_u3(void) {
-    dg_x.on = true;
+    dg_exec_main();
     int64_t len = any_i64(), off = any_i64(), sent = -1;
     ASSUME(len >= 0 && len <= 3 << 20);
     char* data = (char*)dg_alloc((size_t)len);
@@ -72,7 +72,7 @@ void proof_net_send_range_u3(void) {
 }
 
 void proof_net_deadline(void) {
-    dg_x.on = true;
+    dg_exec_main();
     int64_t now = any_i64(), ms = any_i64();
     ASSUME(now >= 0);
     int64_t at = dg_deadline(now, ms);
@@ -81,7 +81,7 @@ void proof_net_deadline(void) {
 }
 
 void proof_net_split_text_u7(void) {
-    dg_x.on = true;
+    dg_exec_main();
     char bytes[6];
     int64_t n = any_i64();
     ASSUME(n >= 0 && n <= 6);
@@ -91,7 +91,7 @@ void proof_net_split_text_u7(void) {
 }
 
 void proof_net_kept_bytes_u5(void) {
-    dg_x.on = true;
+    dg_exec_main();
     for (int n = 1; n <= 3; n++) {
         char bytes[4], kept[4];
         dg_part_put(7, bytes, n);
@@ -104,7 +104,7 @@ void proof_net_kept_bytes_u5(void) {
 }
 
 void proof_net_stale_handle_u4(void) {
-    dg_x.on = true;
+    dg_exec_main();
     dg_capslots = 2;
     dg_slots = (dg_slot*)calloc(2, sizeof(dg_slot));
     dg_slots[1].gen = any_u32();
@@ -157,7 +157,7 @@ static void wait_and_wake(int64_t first, int64_t second, bool writing) {
 }
 
 void proof_net_waiters_u65(void) {
-    dg_x.on = true;
+    dg_exec_main();
     dg_capslots = 1;
     dg_slots = (dg_slot*)calloc(1, sizeof(dg_slot));
     wait_and_wake(INT64_MAX, INT64_MAX, false);

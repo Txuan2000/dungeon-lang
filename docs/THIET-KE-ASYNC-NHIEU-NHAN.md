@@ -1,6 +1,6 @@
 # Đề xuất: `async` trên nhiều nhân (F26)
 
-Trạng thái: **bước 1 đã duyệt và làm xong** (29/12/2026); các bước sau chờ duyệt. Chưa có gì chạy song song: chốt panic còn nguyên.
+Trạng thái: **bước 1 và 2 đã duyệt và làm xong** (29/12/2026): `task.on_threads` chạy song song, socket vẫn chỉ của `main`. Bước 3 và 4 chờ duyệt.
 
 ## Vì sao cần
 
@@ -43,7 +43,7 @@ async fn http.serve_threads(n: int, addr: str, make: fn() -> App + Send) -> net.
 
 ## Ngoài `unsafe:` có thể gây UB không?
 
-**Không, với điều kiện giữ đủ năm điểm sau.** Mỗi điểm là một việc phải làm và phải có test, chưa phải điều đang đúng.
+**Không, với điều kiện giữ đủ năm điểm sau.** Mỗi điểm là một việc phải làm và phải có test. Điểm 1, 3, 4, 5 đã xong ở bước 1 và 2; điểm 2 thuộc bước 3, tới đó mọi handle chỉ dùng được trên thread của `main`.
 
 1. Trạng thái executor (hàng đợi, timer, task đang treo, bảng socket, epoll/kqueue/IOCP) chuyển thành của riêng từng thread. Hiện chúng là biến toàn cục
    không khóa, an toàn nhờ `dg_exec_only` cho panic khi gọi từ thread khác.
@@ -81,6 +81,13 @@ So với `main`, Windows x64, đếm chu kỳ CPU của tiến trình ghim một
 | Chỉ gọi `task.sleep_ms(0)` liên tục | +2 đến +3% (khoảng 23 chu kỳ mỗi lần), vượt mức 2% ở riêng bài này |
 
 Bước này tìm ra một lỗi S1 có sẵn: callback C chạy trên thread của thư viện C lọt qua chốt. Đã sửa, xem `DESIGN.md`.
+
+## Kết quả bước 2
+
+- `task.on_threads` đúng như đề xuất. Bắt thẳng `task.Task` là lỗi biên dịch; lọt qua closure giữ trong biến thì `await` nó là panic.
+- 4 thread, mỗi thread 300 triệu vòng nhân-cộng: 929 ms, một thread làm một phần tư việc đó mất 850 ms (Windows x64, một lượt đo).
+- Tìm ra một lỗi S1 có sẵn: `task.Task[Rc[..]]` và `array[ptr[..], N]` lọt qua kiểm tra `Send`. Đã sửa trong 0.1.5.
+- Số đo HTTP 4 thread phải đợi bước 3 và 4, vì socket chưa ra khỏi thread của `main`.
 
 ## Chưa biết
 

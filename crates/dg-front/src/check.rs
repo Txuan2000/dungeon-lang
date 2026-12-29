@@ -287,6 +287,7 @@ pub struct Cx<'g> {
     or_vars: Vec<(String, VarId)>,
     /// the next lambda checked is the body of `task.group` (see `LamCx::async_ok`)
     next_lambda_async: bool,
+    loop_bodies: HashSet<NodeId>,
     next_lambda_inout: bool,
     rcs: Vec<(Ty, Span)>,
     null_cfns: Vec<(Ty, Span)>,
@@ -309,6 +310,7 @@ pub struct Cx<'g> {
     ret_direct: Option<NodeId>,
     /// types that must be `Send` to enter a task group (`g.spawn(f(args))`)
     task_sends: Vec<(Ty, Span)>,
+    loop_captures: Vec<(Ty, Span)>,
     /// argument types computed early to choose between overloaded trait methods
     pre: HashMap<NodeId, Ty>,
     contract: Option<(ContractKind, VarId)>,
@@ -387,6 +389,7 @@ fn check_fn_in(
         stored_captures: vec![],
         or_vars: vec![],
         next_lambda_async: false,
+        loop_bodies: HashSet::new(),
         next_lambda_inout: false,
         rcs: vec![],
         null_cfns: vec![],
@@ -401,6 +404,7 @@ fn check_fn_in(
         await_direct: None,
         ret_direct: None,
         task_sends: vec![],
+        loop_captures: vec![],
         pre: HashMap::new(),
         contract: None,
     };
@@ -2977,7 +2981,7 @@ impl<'g> Cx<'g> {
             Some("hàm này trả về `ref struct` có field `ref`")
         } else if fd.params.iter().any(|p| p.mode == ParamMode::Inout) {
             Some("hàm này có tham số `inout`")
-        } else if send && fd.decl.is_async {
+        } else if send && fd.decl.is_async && !self.loop_bodies.contains(&e.id) {
             Some("`async fn` không chạy trên thread khác được")
         } else {
             None
@@ -3378,6 +3382,15 @@ impl<'g> Cx<'g> {
             match name {
                 "group" => return self.task_group(e, targ, args, callee.span),
                 "sleep_ms" => return self.task_sleep(e, targ, args, callee.span),
+                "on_threads" => {
+                    self.loop_bodies.extend(args.iter().map(|a| a.value.id));
+                    if self.await_direct != Some(e.id) {
+                        self.err(
+                            Diag::error(e.span, "`task.on_threads` phải được `await` ngay tại chỗ gọi")
+                                .help("viết `await task.on_threads(n, body)`; muốn làm việc khác trong lúc đợi thì đặt lời gọi này trong một `async fn` rồi `g.spawn` hàm đó"),
+                        );
+                    }
+                }
                 _ => {} // reported as a missing module member below
             }
         }
@@ -3394,6 +3407,13 @@ impl<'g> Cx<'g> {
                     "start_job" if self.g.runs_jobs(self.module) => {
                         let job = Ty::Clo(vec![], Box::new(Ty::Unit), true);
                         self.expect(&args[0].value, &job);
+                        self.t.res.insert(e.id, Res::Call(CallRes::JobStart));
+                        return Ty::Unit;
+                    }
+                    "start_loop" if self.g.is_task(self.module) => {
+                        let unit = Ty::Task(Box::new(Ty::Unit));
+                        self.loop_bodies.insert(args[0].value.id);
+                        self.expect(&args[0].value, &Ty::Clo(vec![], Box::new(unit), true));
                         self.t.res.insert(e.id, Res::Call(CallRes::JobStart));
                         return Ty::Unit;
                     }
@@ -3780,7 +3800,8 @@ impl<'g> Cx<'g> {
         let saved = self.state();
         let async_ok = std::mem::take(&mut self.next_lambda_async);
         let saved_direct = self.ret_direct.take();
-        let returns_task = !send && matches!(self.inf.shallow(&ret), Ty::Task(_));
+        let returns_task = (!send || self.loop_bodies.contains(&e.id))
+            && matches!(self.inf.shallow(&ret), Ty::Task(_));
         self.lambdas.push(LamCx {
             watermark,
             params: pvars.clone(),
@@ -3824,6 +3845,13 @@ impl<'g> Cx<'g> {
         self.loops = saved_loops;
         self.t.ret = saved_ret;
         self.set_state(saved);
+        if self.loop_bodies.contains(&e.id) {
+            let caps = lc
+                .captures
+                .iter()
+                .map(|&(v, span)| (self.t.vars[v].ty.clone(), span));
+            self.loop_captures.extend(caps);
+        }
         self.t.lambdas.insert(
             e.id,
             LambdaInfo {
@@ -3842,7 +3870,7 @@ impl<'g> Cx<'g> {
     }
 
     fn async_lambda_result(&mut self, e: &Expr, ret: &Ty, params: &[VarId], send: bool) -> Ty {
-        if send {
+        if send && !self.loop_bodies.contains(&e.id) {
             self.err(async_off_thread(e.span));
         }
         for &v in params {
@@ -6046,6 +6074,18 @@ impl<'g> Cx<'g> {
                 ));
             }
         }
+        for (t, span) in std::mem::take(&mut self.loop_captures) {
+            let t = self.inf.zonk(&t);
+            if holds_task(g, &t, &mut vec![]) {
+                let m = format!(
+                    "thân của `task.on_threads` không bắt được `{}`: task chỉ `await` được trên thread đã gọi nó",
+                    self.name(&t)
+                );
+                self.err(Diag::error(span, m).help(
+                    "`await` task trước rồi bắt kết quả, hoặc gọi `async fn` ngay trong thân",
+                ));
+            }
+        }
         for (t, span) in std::mem::take(&mut self.task_sends) {
             let t = self.inf.zonk(&t);
             if !t.is_err() && not_send(g, &t, false, &mut vec![]) {
@@ -6578,6 +6618,31 @@ fn holds_group(t: &Ty) -> bool {
         Ty::Group => true,
         Ty::List(e) | Ty::Array(e, _) | Ty::Rc(e, _) | Ty::Weak(e) => holds_group(e),
         Ty::Tuple(ts) => ts.iter().any(holds_group),
+        _ => false,
+    }
+}
+
+fn holds_task(g: &Globals, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+    match t {
+        Ty::Task(_) => true,
+        Ty::List(e)
+        | Ty::Array(e, _)
+        | Ty::Sender(e)
+        | Ty::Receiver(e)
+        | Ty::Rc(e, _)
+        | Ty::Weak(e) => holds_task(g, e, seen),
+        Ty::Dict(k, v) => holds_task(g, k, seen) || holds_task(g, v, seen),
+        Ty::Tuple(ts) => ts.iter().any(|t| holds_task(g, t, seen)),
+        Ty::Adt(a, args) => {
+            if seen.contains(t) {
+                return false;
+            }
+            seen.push(t.clone());
+            g.members(*a, args)
+                .iter()
+                .flatten()
+                .any(|m| holds_task(g, m, seen))
+        }
         _ => false,
     }
 }

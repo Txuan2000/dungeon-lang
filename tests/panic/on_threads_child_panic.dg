@@ -1,0 +1,10 @@
+# expect-panic: chỉ số ngoài phạm vi: 3 (độ dài 3)
+import std.task
+
+async fn bad(i: int) -> int:
+    let xs = [1, 2, 3]
+    await task.sleep_ms(5)
+    return xs[i]
+
+async fn main():
+    print(await task.on_threads(4, bad))

@@ -1,0 +1,7 @@
+# expect-error-line: 7
+# hint: không thỏa `Send`
+import std.task
+
+async fn main():
+    let r = rc(1)
+    print(await task.on_threads(2, async fn(i): r.get()))

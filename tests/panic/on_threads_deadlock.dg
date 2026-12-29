@@ -1,0 +1,14 @@
+# expect-panic: bế tắc
+import std.task
+import std.thread
+
+async fn part(rx: thread.Receiver[int], i: int) -> int:
+    if i > 0:
+        await task.sleep_ms(i % 2)
+        return await task.blocking(fn(): i)
+    return await rx.recv()
+
+async fn main():
+    let (tx, rx) = thread.channel[int]()
+    print(await task.on_threads(4, async fn(i): await part(rx, i)))
+    tx.send(1)

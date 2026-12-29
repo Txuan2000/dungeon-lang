@@ -1,6 +1,7 @@
 ## async/await có cấu trúc: `task.group`, `task.sleep_ms` và các kiểu `task.Task[T]`, `task.Group`
 ## do trình biên dịch biết sẵn (xem DESIGN.md, mục "async/await (5.5)").
 
+import std.task
 import std.thread
 
 ## @internal
@@ -18,3 +19,40 @@ when os == "none":
     ## Đích JavaScript không có thread: `f` chạy ngay tại chỗ, các task khác phải đợi.
     async fn blocking[T](f: owned fn() -> T + Send) -> T:
         return f()
+
+when os != "none" and os != "wasi":
+    ## Chạy `body(0)` tới `body(n - 1)` song song, mỗi cái trên một thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`. `n` từ 1 đến 64; `body` chỉ bắt được giá trị `Send`. Task không đổi thread; các thread trao đổi qua `thread.channel`. Socket, tiến trình con, tín hiệu và bàn phím vẫn chỉ dùng được trên thread của `main`. Panic ở một thread kết thúc chương trình.
+    async fn on_threads[T](n: int, body: owned fn(int) -> task.Task[T] + Send) -> list[T]:
+        check_threads(n)
+        let (tx, rx) = thread.channel[(int, T)]()
+        count_jobs(0, n)
+        for i in range(n):
+            start_loop(async fn(): tx.send((i, await body(i))))
+        var got: dict[int, T] = {}
+        for _ in range(n):
+            let (i, value) = await rx.recv()
+            got[i] = value
+        count_jobs(0, 0 - n)
+        var out: list[T] = []
+        for i in range(n):
+            match got.remove(i):
+                Some(value) => out.push(value)
+                None => pass
+        return out
+
+when os == "none" or os == "wasi":
+    ## Đích này không có thread: các `body(i)` chạy xen kẽ trên một thread, kết quả như nhau.
+    async fn on_threads[T](n: int, body: owned fn(int) -> task.Task[T] + Send) -> list[T]:
+        check_threads(n)
+        var started: list[task.Task[T]] = []
+        for i in range(n):
+            started.push(body(i))
+        var out: list[T] = []
+        for t in started:
+            out.push(await t)
+        return out
+
+## @internal
+fn check_threads(n: int):
+    if n < 1 or n > 64:
+        panic(f"task.on_threads: cần từ 1 đến 64 thread, nhận {n}")

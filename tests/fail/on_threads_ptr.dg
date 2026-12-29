@@ -1,0 +1,12 @@
+# expect-error-line: 9
+# hint: không thỏa `Send`
+import std.task
+
+async fn read(p: ptr[i32]) -> int:
+    return 1
+
+async fn use(p: ptr[i32]) -> list[int]:
+    return await task.on_threads(2, async fn(i): await read(p))
+
+async fn main():
+    print(1)

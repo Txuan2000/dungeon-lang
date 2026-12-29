@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: không thỏa `Send`
+import std.task
+
+async fn cell(i: int) -> Rc[int]:
+    return rc(i)
+
+async fn main():
+    print((await task.on_threads(2, cell)).len())

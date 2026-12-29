@@ -1,0 +1,11 @@
+# expect-panic: task này thuộc một thread khác
+import std.task
+
+async fn slow() -> int:
+    await task.sleep_ms(20)
+    return 7
+
+async fn main():
+    let t = slow()
+    let body = async fn(i: int): await t
+    print(await task.on_threads(2, body))

@@ -1,0 +1,61 @@
+import std.task
+
+struct Big:
+    names: list[str]
+    by: dict[str, list[int]]
+
+async fn work(n: int) -> int:
+    var sum = 0
+    for i in range(0, 200):
+        await task.sleep_ms(0)
+        sum += i * n
+    return sum
+
+async fn child(i: int, k: int) -> str:
+    await task.sleep_ms(k % 3)
+    let n = await task.blocking(fn(): i * 100 + k)
+    return f"{n}"
+
+async fn never_awaited(keep: list[str]):
+    await task.sleep_ms(1)
+    await task.sleep_ms(100000)
+    print(keep)
+
+async fn part(i: int) -> list[str]:
+    let gone = never_awaited(["không được in"])
+    let ts = await task.group(fn(g): [g.spawn(child(i, 0)), g.spawn(child(i, 1)), g.spawn(child(i, 2))])
+    var out: list[str] = []
+    for t in ts:
+        out.push(await t)
+    return out
+
+async fn inner(i: int) -> int:
+    var s = 0
+    for v in await task.on_threads(3, work):
+        s += v + i
+    return s
+
+async fn main():
+    let k = 3
+    print(await task.on_threads(4, async fn(i): await work(i + k)))
+    print(await task.on_threads(4, work))
+    print(await task.on_threads(2, fn(i): work(i)))
+    print(await task.on_threads(3, inner))
+    for _ in range(0, 20):
+        assert_eq((await task.on_threads(8, part))[7], ["700", "701", "702"])
+    print(await task.on_threads(3, part))
+    let b = Big(names=["a", "b" + "c"], by={"k": [1, 2, 3]})
+    let s = "dài " + "hơn mười sáu byte để nằm trên heap"
+    for _ in range(0, 20):
+        let r = await task.on_threads(8, async fn(i):
+            var mine = b
+            mine.names.push(s + f"{i}")
+            await task.sleep_ms(0)
+            var t = 0
+            for _ in range(0, 200):
+                let c = mine
+                t += c.names.len() + b.names.len() + b.by["k"].len()
+            return (t, mine.names[2])
+        )
+        assert_eq(r[5], (1600, s + "5"))
+    print("xong")

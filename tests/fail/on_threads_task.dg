@@ -1,0 +1,10 @@
+# expect-error-line: 10
+# hint: không bắt được `list[task.Task[int]]`
+import std.task
+
+async fn one() -> int:
+    return 1
+
+async fn main():
+    let ts = [one()]
+    print(await task.on_threads(2, async fn(i): await ts[0]))
