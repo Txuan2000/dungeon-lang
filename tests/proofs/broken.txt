@@ -1,4 +1,4 @@
-proof_list_index_u5	s/if \(i < 0 \|\| i >= n\) dg_panic_index/if (i < 0 || i > n) dg_panic_index/
+proof_list_index_u17	s/if \(i < 0 \|\| i >= n\) dg_panic_index/if (i < 0 || i > n) dg_panic_index/
 proof_list_remove_u10	s/\(l->len - i - 1\) \* sizeof\(dg_str\)/(l->len - i) * sizeof(dg_str)/
 proof_list_push_u4	s/if \(l->len == l->cap\) (\{ dg_loc_p = L; l->data = \(dg_str\*\)dg_grow)/if (l->len > l->cap) \1/
 proof_list_clone_u4	s/r\.data\[i\] = dg_clone_str\(&\(v->data\[i\]\)\)/r.data[i] = v->data[i]/
@@ -7,7 +7,7 @@ proof_dict_grows_u10	s/if \(d->len \* 2 <= d->icap\)/if (d->len <= d->icap)/
 proof_rc_weak_never_dangles_u3	s/if \(c->atomic\) DG_ATOMIC_ADD\(&c->weaks, 1\); else c->weaks\+\+;/;/
 proof_rc_last_owner_frees_u3	s/if \(c\) c->refs\+\+; return c;/return c;/
 proof_concat_shared_u4	s/__atomic_load_n\(a\.rc, __ATOMIC_ACQUIRE\) == 1/1/
-proof_slice_u6	s/if \(!dg_is_boundary\(s, b\)\) dg_panic_boundary\(b, L\);//
+proof_slice_u8	s/if \(!dg_is_boundary\(s, b\)\) dg_panic_boundary\(b, L\);//
 proof_builder_any_size	s/if \(extra > \(INT64_MAX >> 1\) - sb->len\) dg_panic_oom\(\);//
 proof_encode_decode	s/if \(c < 0x800\) \{/if (c < 0x801) {/
 proof_div_i64	s/if \(S && a == \(T\)\(MIN\) && b == \(T\)-1\) dg_panic_overflow\(L\);//
@@ -20,7 +20,7 @@ proof_timer_add_u8	s/^    t\.c->timer = i \+ 1;/    t.c->timer = i;/
 proof_timer_take_that_moves_up_u8	s/^    while \(i > 0 && dg_timer_less.*$//
 proof_park_unpark_any_order_u257	s/if \(p->key != key\) continue;//
 proof_park_with_deadline_u65	s/if \(c->timer\) \{ dg_timer t = dg_timer_take\(&dg_x, c->timer - 1\); dg_drop_tx\(&t\.c\); \}//
-proof_cancel_child_panics_owner_suspended_u257	s/^        dg_group_unlink\(y\);$//
+proof_cancel_child_panics_owner_suspended_u257	s/^        g->refs\+\+;$//
 proof_cancel_awaited_task_panics_u257	s/^    dg_tasks_cancel\(\);$//
 proof_tasks_group_second_child_first_u257	s/if \(t->gnext\) t->gnext->gprev = t->gprev;//
 proof_tasks_end_cancels_awaited_task_u257	s/if \(w->waiter == c\) w->waiter = NULL;//
@@ -32,3 +32,6 @@ proof_net_kept_bytes_u5	s/dg_parts\[i\] = dg_parts\[--dg_nparts\];//
 proof_net_stale_handle_u4	s/gen = \(was \+ 1 \+ \(was & 1\)\) & DG_GEN_LAST;/gen = 1;/
 proof_net_hand_over_u4	s/next = \(gen \+ 2\) & DG_GEN_LAST;/next = gen;/
 proof_net_waiters_u65	s/^    \*list = gone->net_next;$//
+proof_crl_item_stays_inside_u5	s/if \(size > \(unsigned long long\)\(in->end - p\)\) return -1;/if (size > (unsigned long long)(in->end - p) + 1) return -1;/
+proof_crl_same_u9	s/^    if \(a\.end - a\.at != b\.end - b\.at\) return 0;$//
+proof_crl_extension_u9	s/if \(part\.end - part\.at != 3 \|\| /if (/
