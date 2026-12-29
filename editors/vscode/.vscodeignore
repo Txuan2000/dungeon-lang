@@ -1,5 +1,4 @@
 *.vsix
 .vscode-test/**
-icons/icon.svg
 sample.dg
 *.test.js
