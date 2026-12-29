@@ -2,6 +2,8 @@
 
 const path = require("path");
 const vscode = require("vscode");
+const { serverCommand } = require("./server");
+const { setupAiTools } = require("./aiTools");
 const {
     CloseAction,
     ErrorAction,
@@ -71,8 +73,15 @@ async function startLanguageClient() {
     }
 
     const serverPath = getServerPath();
+    let server;
+    try {
+        server = serverCommand(serverPath, process.platform, process.env.PATH || "");
+    } catch (error) {
+        showStartError(serverPath, error);
+        return;
+    }
     const serverOptions = {
-        command: serverPath,
+        ...server,
         args: ["lsp"],
         transport: TransportKind.stdio
     };
@@ -129,6 +138,12 @@ function activate(context) {
             }
         })
     );
+
+    setupAiTools(vscode, context, {
+        serverCommand,
+        getServerPath,
+        languageServerState: () => (client ? { 1: "stopped", 2: "running", 3: "starting" }[client.state] : "not started")
+    });
 
     return startLanguageClient();
 }

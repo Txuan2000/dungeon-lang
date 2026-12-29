@@ -29,6 +29,7 @@
 ### Sửa
 - Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.
 - `dg build -g`: breakpoint ở câu lệnh đầu của hàm dừng trước khi tham số có giá trị, nên Visual Studio và VS Code báo "optimized away". Nay thấy đúng giá trị tham số.
+- Extension VS Code trên Windows khởi động được `dg` cài bằng npm (`dg.cmd`); trước đây chỉ tìm thấy `dg.exe`. Extension có icon riêng cho Marketplace và cho file `.dg`.
 
 ## [0.1.6] — 2026-12-29
 

@@ -105,7 +105,7 @@ Kế hoạch giai đoạn 5 (chia bước, ưu tiên vận hành được): [doc
   `run_eval.py --self-test` nay đòi linter không báo lỗi nào trên thư viện chuẩn và `tests/run`.
 - **29/12/2026 (bản 0.1.5):** bốn lỗi bảo mật: `task.Task[Rc[..]]` và `array[ptr[..], N]` lọt qua kiểm tra `Send`, callback trên thread của thư viện C chạm vòng lặp `async`,
   `./.dg-cache` của repo lạ, `dg self-update` nhận nhầm phiên bản.
-- **29/12/2026 (`async` trên nhiều nhân, bước 4):** `http.serve_threads` và `Server.run_threads`: máy chủ `std.http` trên nhiều nhân, mỗi thread một `App`. `/plain`, 72 kết nối giữ mở, Windows x64: 1 thread 22.000, 4 thread 83.000, 8 thread 120.000 req/s.
+- **29/12/2026 (`async` trên nhiều nhân, bước 4):** `http.serve_threads` và `Server.run_threads`: máy chủ `std.http` trên nhiều nhân, mỗi thread một `App`. `/plain`, 72 kết nối giữ mở, Windows x64: 1 thread 22.000, 4 thread 83.000, 8 thread 120.000 req/s. Máy GitHub 4 nhân, Linux x64: 1 thread 84.000–103.000, 2 thread 174.000–203.000 req/s.
 - **29/12/2026 (`async` trên nhiều nhân, bước 3):** mỗi thread của `task.on_threads` có socket, TLS và phân giải tên riêng; `net.Stream.detach`/`attach` chuyển kết nối giữa các thread.
 - **29/12/2026 (`async` trên nhiều nhân, bước 1 và 2):** mỗi thread một executor (PR #63), rồi `task.on_threads(n, body)`. Lúc đó socket và `std.http` còn ở thread của `main`:
   `docs/THIET-KE-ASYNC-NHIEU-NHAN.md`.
@@ -224,7 +224,7 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
-**Đã publish `0.1.6` lên npm (29/12/2026)**, commit `5c9283b`, tag `v0.1.6`: CI xanh 42/42 job trên Windows, Linux và macOS cho đúng commit đó. `async` và máy chủ HTTP trên nhiều nhân. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, `dg self-update` từ 0.1.4 và cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
+**Đã publish `0.1.6` lên npm (29/12/2026)**, commit `5c9283b`, tag `v0.1.6`: CI xanh 42/42 job trên Windows, Linux và macOS cho đúng commit đó. `async` và máy chủ HTTP trên nhiều nhân. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, `dg self-update` từ 0.1.4 và cài từ npm chạy đúng trên Windows và Linux (debug + release); từ nay workflow `npm install` kiểm việc này sau mỗi bản phát hành.
 
 **Đã publish `0.1.5` lên npm (29/12/2026)**, commit `0f7b37b`, tag `v0.1.5`: CI xanh 43/43 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá bốn lỗi bảo mật. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
 

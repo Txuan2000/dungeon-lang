@@ -113,6 +113,15 @@ Bước này tìm ra một lỗi S1 có sẵn: callback C chạy trên thread c�
 | `run_threads(4)` | 83.200–83.600 | 3,8 |
 | `run_threads(8)` | 119.700 | 5,4 (máy khách chiếm các nhân còn lại) |
 
+- Cùng phép đo trên máy của GitHub (`bench/http/run.sh`, workflow `HTTP bench`), nghìn req/s, máy khách chung nhân với máy chủ. Khoảng là hai lượt chạy; máy của GitHub nhiễu, nên chỉ so các dòng trong cùng một cột:
+
+| Thread | Linux x64 (4 nhân) | Linux arm64 (4 nhân) | macOS arm64 (3 nhân, một lượt) | Windows x64 (4 nhân) |
+| --- | --- | --- | --- | --- |
+| 1 | 84–103 | 67–68 | 56 | 27–42 |
+| 2 | 174–203 | 150–158 | 75 | 39–61 |
+| 4 | 179–219 | 159–164 | 79 | 49–76 |
+
+  Mức 4 thread hết nhân cho máy khách nên không nói lên giới hạn của máy chủ. Mỗi request một kết nối mới: Linux x64 31–49, Linux arm64 27–36, macOS 12–19, Windows 4–7 nghìn mỗi giây, cũng không tăng theo số thread.
 - Mỗi request một kết nối mới: khoảng 8.000 kết nối/giây (`run`: 6.400), không tăng theo số thread; máy khách mạnh hơn đạt 10.000. Lúc đó thread `accept` mới dùng khoảng nửa nhân, nên giới hạn nằm ở
   việc mở và đóng kết nối của Windows và máy khách, chưa phải ở thread `accept`.
 - 1.200 vòng mở, chia, bỏ dở bốn request đang treo rồi `drain`: số handle và bộ nhớ của tiến trình không tăng (Windows).
@@ -122,4 +131,4 @@ Bước này tìm ra một lỗi S1 có sẵn: callback C chạy trên thread c�
 
 - Giá của việc đọc biến riêng theo thread trên macOS và Linux: chưa đo.
 - Trần của thread `accept` khi mỗi request mở một kết nối mới: chưa chạm tới (xem kết quả bước 4).
-- Chưa đo trên Linux và macOS.
+- Chưa đo trên máy Linux và macOS nhiều hơn 4 nhân.

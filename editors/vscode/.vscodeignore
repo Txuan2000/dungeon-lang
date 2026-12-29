@@ -1,2 +1,4 @@
 *.vsix
 .vscode-test/**
+sample.dg
+*.test.js
