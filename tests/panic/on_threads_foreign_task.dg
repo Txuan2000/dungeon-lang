@@ -1,4 +1,5 @@
 # expect-panic: task này thuộc một thread khác
+# native-only: trên JS các thân chạy trên cùng một thread
 import std.task
 
 async fn slow() -> int:
