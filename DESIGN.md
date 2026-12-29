@@ -303,6 +303,11 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
   - **Ngoài `unsafe:` có gây UB không? Không**: chúng là hàm C (`c_abi`) nên chỉ gọi được trong `unsafe:`. Trong `unsafe:` vẫn kiểm biên chỉ số và kiểm giá trị vừa bitfield
     (thử trên một bản tạm trước khi ghi), sai thì panic ở cả debug lẫn release. Con trỏ sai vẫn là trách nhiệm của khối `unsafe:`.
 - Tham số `T*` của hàm C (`inout T`) nhận cả `ptr[T]`, để đưa lại cho C con trỏ mà C đã trả về. Chỉ áp dụng cho hàm C, tức là chỉ trong `unsafe:`.
+- `str` có byte 0 truyền cho `const char*`: C dừng ở byte 0 nên chỉ thấy phần trước nó (đường dẫn `"a.txt\0.png"` thành `"a.txt"`), vì vậy lời gọi panic trước khi sao chuỗi.
+  Ngoại lệ: sau chuỗi (hoặc sau các chuỗi liền nhau) là tham số `size_t`, như `strncmp(a, b, n)`; khi đó C nhận độ dài và thấy đủ. Độ dài kiểu `int` không được miễn vì
+  không phân biệt được với cờ (`open(path, flags)`): truyền `ptr[u8]`, kiểu mà `const char*` cũng nhận.
+  - **Ngoài `unsafe:` có gây UB không? Không**: phép kiểm chỉ đọc `len` byte của `str`; `ptr[u8]` chỉ đưa được vào hàm C, mà hàm C chỉ gọi được trong `unsafe:`.
+    Test: `tests/panic/c3_text_with_nul.dg`, `tests/run/c3_binary_text.dg`, `tests/fail/c3_byte_pointer_type.dg`.
 - Struct/union không tên làm kiểu của một field có tên → struct tên `<Struct>_<field>`, `@c_type("__typeof__(((Event*)0)->data)")`; đọc field của union vẫn phải trong `unsafe:`.
 - Bỏ qua (ghi vào `skipped` kèm nguyên nhân và cách làm, `cause.rs`): tên bắt đầu bằng `_`, tên có trong baseline, tên trùng nhau, hàm có kiểu không ánh xạ được,
   hàm `inline` không `static`, macro hàm. Struct có field không ánh xạ được → giữ field ánh xạ được + `@c_partial`, ghi `Struct.field` vào `skipped`; field tên trùng

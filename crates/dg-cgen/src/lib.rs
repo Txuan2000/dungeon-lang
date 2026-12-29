@@ -2669,8 +2669,23 @@ static PyObject* dg_pyout_$K(const $C* v) {
         }
         let mut a = Vec::new();
         let mut frees = String::new();
-        for op in args {
-            let (e, t) = self.operand(f, op);
+        let args: Vec<_> = args.iter().map(|op| self.operand(f, op)).collect();
+        for (i, (e, t)) in args.iter().enumerate() {
+            let after = args[i..].iter().find(|(_, t)| !matches!(t, Ty::Str));
+            let unless_a_length_follows = match after {
+                Some((_, Ty::Int(IntTy::U64))) => "if (sizeof(size_t) != 8) ",
+                Some((_, Ty::Int(IntTy::U32))) => "if (sizeof(size_t) != 4) ",
+                _ => "",
+            };
+            if matches!(t, Ty::Str) {
+                let _ = write!(
+                    pre,
+                    "{unless_a_length_follows}dg_c_sees_all({e}, {}); ",
+                    self.loc
+                );
+            }
+        }
+        for (e, t) in args {
             a.push(match t {
                 Ty::Str => {
                     let tmp = self.fresh();

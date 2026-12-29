@@ -1228,7 +1228,9 @@ static inline void* dg_nonnull(void* p, const char* L) {
     if (!p) dg_panic_cstr_at(L, "con trỏ null");
     return p;
 }
-/* Temporary NUL-terminated copy of a str for a C `const char*` param; freed after the call. */
+static void dg_c_sees_all(dg_str s, const char* L) {
+    if (s.len > 0 && memchr(s.ptr, 0, (size_t)s.len)) dg_panic_cstr_at(L, "chuỗi truyền cho C có byte 0: C chỉ thấy phần trước nó; dữ liệu nhị phân thì truyền `ptr[u8]` kèm độ dài");
+}
 static char* dg_cstr(dg_str s) {
     char* p = (char*)dg_alloc((size_t)s.len + 1);
     if (s.len > 0) memcpy(p, s.ptr, (size_t)s.len);

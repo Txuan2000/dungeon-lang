@@ -214,6 +214,7 @@ impl Func {
         self.c_abi
             && match param {
                 Ty::Ref(wanted) => wanted == given,
+                Ty::Str => **given == Ty::Int(IntTy::U8),
                 Ty::Adt(_) => reads && *param == **given,
                 _ => false,
             }

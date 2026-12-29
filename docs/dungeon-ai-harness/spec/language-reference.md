@@ -326,7 +326,7 @@ Binding C ánh xạ kiểu theo bảng ngắn sau:
 | `float` / `double` | `f32` / `float` | Ép biến bằng `x.to_f32()` khi tham số yêu cầu |
 | `bool` | `bool` | |
 | struct C | struct có `@c_type("TênC")` | Tạo bằng named argument |
-| `const char*` / `char*` | tham số `str`; kết quả trả pointer | |
+| `const char*` / `char*` | tham số `str` hoặc `ptr[u8]`; kết quả trả pointer | `str` có byte 0 thì panic, trừ khi theo sau là `size_t` |
 | con trỏ C | `ptr[T]` | Đọc ghi chỉ trong `unsafe:` |
 | `int m[3][4]` (tham số) | `ptr[i32]` | Con trỏ tới phần tử đầu, xếp theo hàng: `m[i][j]` là phần tử `i * 4 + j` |
 | `volatile int*` (tham số) | `ptr[i32]` | Chỉ để đưa cho C; kết quả `volatile` không nhập |

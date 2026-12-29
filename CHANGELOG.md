@@ -7,6 +7,7 @@
 **Cần để ý khi nâng cấp:** struct C cần căn lề trên 16 byte nay chỉ dùng qua `ptr[...]`; trước đây giữ nó theo giá trị trong `list` có thể gây lỗi bộ nhớ.
 `==` trên struct C có field không nhập được nay là lỗi biên dịch; trước đây nó bỏ qua các field đó và có thể trả `true` sai.
 `array[T, N]` với chỉ số hằng ngoài phạm vi nay không biên dịch được, kể cả ở nhánh không bao giờ chạy tới.
+`str` có byte 0 truyền cho `const char*` của C nay panic; trước đây C âm thầm chỉ nhận phần trước byte 0. Có tham số `size_t` theo sau (`strncmp(a, b, n)`) thì vẫn truyền được; độ dài kiểu `int` thì truyền `ptr[u8]`.
 
 ### Thêm
 - `dg doctor` kiểm tra môi trường không cần mạng (phiên bản, thư mục `~/.dg`, dung lượng trống, zig, bitwuzla, git/gh/node/python/gdb/lldb, `dg.toml`, `dg.lock`); chỉ exit 1 khi có vấn đề thật. `dg toolchain list|install|verify|remove` liệt kê, tải, kiểm toàn vẹn (zig: cả thư mục theo `tree_sha256` ghim sẵn) và gỡ từng thành phần, `remove --unused` dọn bản cũ và file tạm. `dg install` tải trước zig, gói và C dep của project để build offline. `dg update` không có `dg.toml` nhắc `dg self-update`.
@@ -19,7 +20,7 @@
 - `import c` sinh hàm đọc ghi cho bitfield, field packed, thành viên của struct ẩn danh và biến `volatile`: `lib.Bits_get_a(b)`, `lib.Bits_set_a(b, 3)`, `lib.interrupts_get()`. Giá trị không vừa bitfield
   và chỉ số ngoài mảng thì panic. `lib.Bits_zero()` tạo struct toàn số 0.
 - `import c` đặt tên cho struct/union không tên: field `data` của `Event` có kiểu `Event_data`, nên viết được `e.data.key`.
-- Tham số `T*` của hàm C nhận cả `ptr[T]`, nên con trỏ C trả về truyền lại được cho C.
+- Tham số `T*` của hàm C nhận cả `ptr[T]`, nên con trỏ C trả về truyền lại được cho C. `const char*` nhận cả `ptr[u8]`, để đưa dữ liệu nhị phân cho C.
 - Dùng một khai báo C không nhập được thì lỗi nói nguyên nhân và mẫu hàm bọc C. `dg build`, `check` và `verify` ghi chú khi header của project có khai báo như vậy; `dg bindgen x.h` liệt kê tất cả.
 - `import c` một header C++ hướng dẫn cách bọc bằng `extern "C"`. Thiếu mã của hàm C lúc link thì nói tên hàm và chỗ cần thêm, thay vì báo lỗi nội bộ.
 - `dg test` chạy cả `@test` trong các module của project mà file được import; tên in ra và bộ lọc có kèm đường dẫn module. Test trong gói `[deps]` không chạy.
