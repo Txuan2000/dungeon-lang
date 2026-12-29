@@ -14,6 +14,10 @@ for target in linux-x64 linux-arm64-gnu macos-arm64; do
     "$dg" build --backend c --target "$target" tests/run/c12_busy_loop_timers.dg -o "$out/program" >/dev/null
     echo "ok C backend $target"
 done
+for project in 13_import_cpp 14_import_cpp_edges; do
+    "$dg" build --target linux-arm64 "tests/ffi/$project/src/main.dg" -o "$out/program" >/dev/null
+    echo "ok C++ headers linux-arm64 $project"
+done
 "$dg" build --release --python --target windows-arm64 tests/python/leak.dg -o "$out/module" >/dev/null
 if grep -qa 'longjmp' "$out/module"; then
     echo "FAIL windows-arm64: a panic would unwind through LLVM frames, which have no unwind tables"

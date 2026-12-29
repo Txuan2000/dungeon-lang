@@ -104,7 +104,7 @@ struct Limits {
 
 enum Flags { None = 0, High = 0x80000000u };
 enum Huge { Far = 1LL << 40 };
-enum Below : char { Minus = -1, Least = -128 };
+enum Below : char { Minus = static_cast<char>(-1), Least = static_cast<char>(-128) };
 enum Floor : int64_t { Bottom = INT64_MIN };
 enum Color { Red, Green, Blue };
 inline int color_index(Color c) {
