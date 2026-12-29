@@ -146,8 +146,8 @@ cargo +nightly fuzz run parse_indent -- -max_total_time=60
 
 Chạy `npm install` trong `editors/vscode/` trước, vì extension cần thư viện `vscode-languageclient`. Sau đó symlink/copy thư mục này vào thư mục extension của VS Code:
 
-- Windows: `%USERPROFILE%\.vscode\extensions\dungeon2k.dungeon-lang`
-- macOS/Linux: `~/.vscode/extensions/dungeon2k.dungeon-lang`
+- Windows: `%USERPROFILE%\.vscode\extensions\dungeon2k.dungeon-language`
+- macOS/Linux: `~/.vscode/extensions/dungeon2k.dungeon-language`
 
 Hoặc đóng gói cục bộ:
 
@@ -156,7 +156,7 @@ npm install --global @vscode/vsce
 cd editors/vscode
 npm install
 vsce package
-code --install-extension dungeon-lang-0.2.1.vsix
+code --install-extension dungeon-language-0.2.1.vsix
 ```
 
 Sau đó reload VS Code.

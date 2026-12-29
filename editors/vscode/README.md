@@ -29,7 +29,7 @@ In `editors/vscode` of the repository:
 ```sh
 npm ci
 npx @vscode/vsce package
-code --install-extension dungeon-lang-0.2.1.vsix
+code --install-extension dungeon-language-0.2.1.vsix
 ```
 
 If you installed an older copy whose publisher was `local`, remove it first, or two language servers run side by side:

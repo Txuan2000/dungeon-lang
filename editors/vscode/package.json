@@ -1,5 +1,5 @@
 {
-    "name": "dungeon-lang",
+    "name": "dungeon-language",
     "displayName": "Dungeon Language",
     "description": "Write Dungeon (.dg), a fast, memory-safe compiled language: live errors, completion, go to definition, rename, quick fixes and formatting.",
     "version": "0.2.1",
