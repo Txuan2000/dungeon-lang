@@ -18,7 +18,7 @@ Tham chiếu thư viện chuẩn: chạy `dg doc` rồi mở `dg-doc/index.md`.
 
 ## Cài đặt
 
-Cài bản dựng sẵn (Windows x64, Linux x64; bản `0.1.5` trên npm):
+Cài bản dựng sẵn (Windows x64, Linux x64; bản `0.1.6` trên npm):
 
 - npm: `npm install -g @dungeon2k/dng` (gói `@dungeon2k/dng` kéo theo gói binary đúng nền tảng).
 - Bộ cài một lệnh, không cần Node: `sh scripts/install.sh` (Linux) hoặc `powershell -File scripts\install.ps1`

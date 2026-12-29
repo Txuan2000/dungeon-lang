@@ -4,6 +4,12 @@
 
 ## [Chưa phát hành]
 
+## [0.1.6] — 2026-12-29
+
+`async` và máy chủ HTTP chạy được trên nhiều nhân. Chương trình cũ không đổi hành vi: mặc định vẫn là một thread.
+
+**Cần để ý khi nâng cấp:** `http.App` có thêm một field nội bộ; mã tự dựng `App(..)` thay vì gọi `http.app()` phải đổi sang `http.app()`.
+
 ### Thêm
 - `task.on_threads(n, body)`: chạy `body(0)` tới `body(n - 1)` song song trên `n` thread, mỗi thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`.
   `body` và kết quả phải là `Send`, các thread trao đổi qua `thread.channel`. Tiến trình con, DTLS (`std.webrtc`), tín hiệu dừng và bàn phím chỉ dùng được trên thread của `main`. Trên JS và wasm các `body(i)` chạy xen kẽ trên một thread, kết quả như nhau.
