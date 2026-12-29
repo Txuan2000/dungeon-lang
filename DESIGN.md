@@ -1306,8 +1306,8 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   tính một mốc tuyệt đối (`dg_net_deadline`) rồi truyền vào `dg_net_wait(fd, ev, at)`. Kênh đợi mang chỉ số của nó trong heap timer
   (`dg_chan.timer`), nên socket sẵn sàng trước hạn thì timer bị gỡ ngay O(log n): server nhiều kết nối không tích timer chết. Hết hạn thì
   waiter bị gỡ (poll của socket vẫn treo, lần đợi sau dùng lại) và future trả 1 -> `Err(TimedOut)`; socket vẫn mở.
-- **Phân giải tên ở nền**: địa chỉ số xử lý tại chỗ; tên máy chạy `getaddrinfo` trong một thread tách rời, báo về bằng gói IOCP
-  (Windows) hoặc đóng đầu ghi của pipe (POSIX), nên thread đó không chạm trạng thái executor. Bản ghi tra cứu đếm tham chiếu
+- **Phân giải tên ở nền**: địa chỉ số xử lý tại chỗ; tên máy chạy `getaddrinfo` trong một thread tách rời, báo về bằng khóa chờ
+  gửi vào hộp thư có mutex của executor đã hỏi (`dg_key_post`), nên thread đó không chạm trạng thái executor. Bản ghi tra cứu đếm tham chiếu
   nguyên tử (thread + vòng lặp), hết hạn thì vòng lặp bỏ phần của mình. `connect` thử lần lượt mọi địa chỉ. Tối đa 64 thread tra
   cùng lúc (`DG_DNS_THREADS`), tên thứ 65 xếp hàng. `listen`/`udp_bind` vẫn phân giải đồng bộ.
 - **Byte thô**: `read_bytes`/`write_bytes` trên `list[u8]`. `read` (chữ) giữ lại tối đa 3 byte của ký tự dở tới lượt đọc sau, kể cả khi
@@ -1446,7 +1446,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Bị chặn (chạy)**: `async fn` hay timer bị khởi động từ thread bằng đường vòng (hàm thường `return f(..)` được gọi trong
   thread) là panic `không gọi được async fn / task.sleep_ms từ trong thread` (`dg_exec_only`); panic trong thread không chạm
   `dg_x.cur`. Hạn chế còn lại: thứ tự đánh thức giữa nhiều thread gửi đồng thời theo thứ tự đến (không xác định).
-- **Socket thuộc thread của `main`**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread khác là panic (`dg_main_only`). Trước
+- **Socket chỉ dùng được trên thread có executor**: mở/đóng socket (`listen`, `udp_bind`, `close`, `tls_config`) từ thread của `std.thread` là panic (`dg_exec_only`). Trước
   0.1.1, hai thread cùng `close()` tranh chấp bảng nội bộ không khóa từ mã an toàn (vi phạm S1).
 - **Chốt nhận đúng thread của executor** (`dg_x.on`, bật khi runtime khởi tạo), không phải "không phải thread do Dungeon tạo". Tới 0.1.4, callback C chạy trên
   thread của thư viện C lọt qua chốt: `net.listen` trong đó ghi bảng socket không khóa từ mã an toàn (vi phạm S1). Nay là panic
@@ -1462,10 +1462,23 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
     `waiter` của một kết quả `async` chỉ một thread đụng tới, và việc hủy không chạm task của thread khác.
   - Đánh thức từ xa đi vào hộp thư của executor sở hữu task (`dg_inbox`, khóa `dg_rmx`). Hộp thư đếm tham chiếu: executor và mỗi việc nền nó gọi giữ một phần, nên việc của
     `std.pool` còn ngủ sau khi thread kết thúc vẫn trỏ tới hộp thư còn sống (`tests/run/c36_*`). Task bị hủy thì gỡ waiter dưới khóa kênh, nên không ai đánh thức nó nữa.
-  - Với `--python`, bảng socket và khóa chờ là biến chung, nên vòng lặp của thread phụ không đọc và không dọn chúng.
-  - Socket, TLS, tiến trình con, tín hiệu, bàn phím chỉ của `main` (`dg_main_only`), nơi khác là panic.
+  - Với `--python`, bảng socket và khóa chờ là biến chung, nên `dg_loop_start` panic ở đó.
+  - Tiến trình con, DTLS, tín hiệu, bàn phím chỉ của `main` (`dg_main_only`), nơi khác là panic.
   - Panic ở một thread kết thúc cả chương trình với mã 101 và chỉ dọn task của thread đó.
   Không thêm `unsafe:`. Test: `tests/run/c34_*`, `c35_*`, `c36_*`, `tests/panic/on_threads_*`, `tests/fail/on_threads_*`; ASan và TSan chạy cùng các chương trình đó trong CI.
+- **Socket có chủ, chuyển được sang thread khác** (29/12/2026, bước 3): mỗi executor có epoll/kqueue/IOCP, bảng đợi, bảng TLS và cấu hình TLS riêng. `s.detach()` tách kết nối, thread nhận gọi `d.attach()`.
+  **Ngoài `unsafe:` có gây UB được không? Không**, vì:
+  - Handle là số hiệu hệ điều hành cộng số đời. `dg_net_owners` (nguyên tử, một mục cho mỗi số hiệu trong cả tiến trình) ghi đời đang mở và executor sở hữu. Handle chỉ dùng được khi khớp cả hai;
+    đúng đời mà khác chủ là panic, sai đời là `Closed`. Vì số đời là chung, handle cũ của thread này không bao giờ trỏ nhầm sang kết nối của thread khác dù hệ điều hành cấp lại số hiệu.
+  - `detach` đổi đời và bỏ chủ, nên handle cũ hết hiệu lực ngay và task đang đợi nó nhận `Closed`. `attach` nhận chủ bằng một phép so-sánh-và-đổi, nên chỉ một thread thắng. Các byte của một ký tự UTF-8
+    chưa đủ đi theo trong `Detached`. Kết nối đã bắt tay TLS không tách được. Chứng minh: `proof_net_hand_over_u4`, `proof_net_stale_handle_u4`.
+  - Windows gắn socket với một IOCP suốt đời nó, nên `detach` hủy lần đợi đang treo, rút gói báo hủy ra khỏi hàng đợi rồi mới gỡ bằng `FileReplaceCompletionInformation` (từ Windows 8.1). Không gỡ được thì `detach` trả
+    `Err` và kết nối vẫn dùng được ở thread cũ.
+  - Phân giải tên chạy ở thread nền và chỉ giữ hộp thư (`dg_inbox`, đếm tham chiếu) của executor đã hỏi, không giữ khung của task. Trả lời đến sau khi thread kết thúc thì bị bỏ.
+  - Thân kết thúc: `dg_net_end` đóng socket còn mở, bỏ cấu hình TLS, đợi kernel trả hết bộ nhớ của các lần đợi (Windows) rồi mới giải phóng bảng.
+  - `TlsConfig` mang số của executor; dùng ở thread khác là panic, nên khóa riêng và danh sách thu hồi không bao giờ được hai thread cùng đọc ghi. mbedTLS có trạng thái chung (bộ sinh số ngẫu nhiên, kho khóa
+    PSA), nên bản kèm theo dịch với `MBEDTLS_THREADING_PTHREAD` trên Linux và macOS. Trên Windows chỉ DTLS dùng mbedTLS, và DTLS chỉ chạy ở `main`.
+  Không thêm `unsafe:`. Test: `tests/run/c37_*`, `c38_*`, `tests/panic/on_threads_{socket,child}`, `net_tls` (`threads`, `foreign`); TSan chạy cả TLS trong job `sanitize-tls`.
 
 ### `std.fetch`, `std.toml`, `std.regex`, SHA-256, cây thư mục (25/12/2026)
 

@@ -29,5 +29,6 @@ proof_net_address_u7	s/\(char\*\)malloc\(\(size_t\)addr\.len \+ 1\)/(char*)mallo
 proof_net_send_range_u3	s/if \(off < 0 \|\| off > len\) \{/if (off < 0) {/
 proof_net_split_text_u7	s/return need > j \? n - j : n;/return n - j;/
 proof_net_kept_bytes_u5	s/dg_parts\[i\] = dg_parts\[--dg_nparts\];//
-proof_net_stale_handle_u4	s/\.gen \+ 1\) & 0x7ffffffe;/.gen) \& 0x7ffffffe;/
+proof_net_stale_handle_u4	s/gen = \(was \+ 1 \+ \(was & 1\)\) & DG_GEN_LAST;/gen = 1;/
+proof_net_hand_over_u4	s/next = \(gen \+ 2\) & DG_GEN_LAST;/next = gen;/
 proof_net_waiters_u65	s/^    \*list = gone->net_next;$//

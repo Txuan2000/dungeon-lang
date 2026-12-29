@@ -21,7 +21,7 @@ when os == "none":
         return f()
 
 when os != "none" and os != "wasi":
-    ## Chạy `body(0)` tới `body(n - 1)` song song, mỗi cái trên một thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`. `n` từ 1 đến 64; `body` chỉ bắt được giá trị `Send`. Task không đổi thread; các thread trao đổi qua `thread.channel`. Socket, tiến trình con, tín hiệu và bàn phím vẫn chỉ dùng được trên thread của `main`. Panic ở một thread kết thúc chương trình.
+    ## Chạy `body(0)` tới `body(n - 1)` song song, mỗi cái trên một thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`. `n` từ 1 đến 64; `body` chỉ bắt được giá trị `Send`. Task không đổi thread; các thread trao đổi qua `thread.channel`. Mỗi thread mở được socket của riêng nó; chuyển kết nối sang thread khác bằng `net.Stream.detach`. Tiến trình con, DTLS, tín hiệu và bàn phím chỉ dùng được trên thread của `main`. Panic ở một thread kết thúc chương trình.
     async fn on_threads[T](n: int, body: owned fn(int) -> task.Task[T] + Send) -> list[T]:
         check_threads(n)
         let (tx, rx) = thread.channel[(int, T)]()

@@ -250,7 +250,7 @@ async fn main():
 - Không được bỏ kết quả `task.Task`: gán vào biến, `await`, hoặc đăng ký vào nhóm.
 - `await task.group(fn(g): ...)` đợi mọi task đã `g.spawn(...)`; một task panic thì cả nhóm bị huỷ. `g.spawn` chỉ có ở `g` của nhóm.
 - `await task.blocking(fn(): ...)` chạy việc nặng (tính toán, SQLite, hàm C) trên thread khác. `time.sleep_ms` chặn mọi task; trong `async fn` dùng `await task.sleep_ms(ms)`.
-- `await task.on_threads(4, async fn(i): await work(i))` chạy `i` từ 0 tới 3 song song, mỗi cái trên một thread có vòng lặp `async` riêng, trả `list` theo thứ tự `i`. Thân hàm và kết quả phải `Send`; không dùng socket ở đó.
+- `await task.on_threads(4, async fn(i): await work(i))` chạy `i` từ 0 tới 3 song song, mỗi cái trên một thread có vòng lặp `async` riêng, trả `list` theo thứ tự `i`. Thân hàm và kết quả phải `Send`. Socket và `TlsConfig` chỉ dùng được ở thread tạo ra chúng (nơi khác là panic); chuyển kết nối bằng `s.detach()`, gửi qua `thread.channel`, rồi `d.attach()` ở thread nhận. Tiến trình con, DTLS, `http.serve` chỉ chạy ở `main`.
 - Chỉ `async fn` mới `await` và gọi `async fn` khác được; điểm vào là `async fn main()`. Tham số không được là `inout`.
 
 ## 12. Import và FFI

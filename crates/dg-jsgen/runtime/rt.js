@@ -1332,7 +1332,7 @@ function task_group(body) {
 // Same contract as the C runtime (dg_net_* in dg_rt.h): every operation either completes now or
 // returns 10 ("not ready") and the Dungeon loop awaits `x_dg_net_wait`, a Promise resolved on the next
 // state change of the socket. Node sockets are event driven, so each one buffers its received bytes here.
-const NET = { next: 1, h: new Map(), names: new Map(), cfgs: [] };
+const NET = { next: 1, h: new Map(), loose: new Map(), names: new Map(), cfgs: [] };
 function net_code(e) {
   const c = e && e.code;
   if (c === "ECONNREFUSED") return 1n;
@@ -1595,6 +1595,28 @@ function net_end(o) {
 function x_dg_net_abort(fd) {
   const o = NET.h.get(Number(fd));
   if (o && !o.closed) o.sock.destroy();
+}
+function net_move(from, to, fd) {
+  const o = from.get(Number(fd));
+  if (!o || o.kind !== "s" || o.closed) return null;
+  from.delete(Number(fd));
+  const id = NET.next++;
+  to.set(id, o);
+  net_poke(o);
+  return BigInt(id);
+}
+function x_dg_net_detach(fd, out, held, msg) {
+  if (NET.h.get(Number(fd))?.tls) { msg.o[msg.k] = "kết nối này đang dùng TLS: gọi `detach` trước khi bắt tay TLS"; return 5n; }
+  const id = net_move(NET.h, NET.loose, fd);
+  if (id === null) return 3n;
+  out.o[out.k] = id;
+  return 0n;
+}
+function x_dg_net_attach(fd, held, out, msg) {
+  const id = net_move(NET.loose, NET.h, fd);
+  if (id === null) return 3n;
+  out.o[out.k] = id;
+  return 0n;
 }
 function x_dg_net_finish(fd) {
   const o = NET.h.get(Number(fd));

@@ -1,5 +1,7 @@
 #define PANIC_IS_FINE 0
 #define DG_ALLOC_CHECK 1
+#define DG_OWNER_PAGE 2
+#define DG_SLOT_LAST 3
 #include "proof.h"
 #include "locks.h"
 
@@ -49,7 +51,7 @@ void proof_net_address_u7(void) {
         PROVE(host == colon - 2 * brackets && port == addr.len - colon - 1, "host and port are whole and end with NUL");
         for (int64_t i = 0; i < port; i++) PROVE(d->port[i] == addr.ptr[colon + 1 + i], "the port is copied");
         for (int64_t i = 0; i < host; i++) PROVE(d->host[i] == addr.ptr[brackets + i], "the host is copied without brackets");
-        PROVE(d->refs == 1 && d->rfd == -1 && d->wfd == -1, "nothing is open yet");
+        PROVE(d->refs == 1 && d->key == 0 && !d->home, "nothing is asked yet");
         dg_dns_release(d);
     }
     dg_drop_str(&msg);
@@ -103,12 +105,19 @@ void proof_net_kept_bytes_u5(void) {
     free(dg_parts);
 }
 
-void proof_net_stale_handle_u4(void) {
-    dg_exec_main();
+int fcntl(int fd, int what, ...) { (void)fd; (void)what; return 0; }
+
+static void two_sockets(void) {
     dg_capslots = 2;
     dg_slots = (dg_slot*)calloc(2, sizeof(dg_slot));
-    dg_slots[1].gen = any_u32();
-    ASSUME(dg_slots[1].gen <= 0x7ffffffe && !(dg_slots[1].gen & 1));
+    uint32_t gen = any_u32();
+    ASSUME(gen <= 0x7ffffffe && !(gen & 1));
+    *dg_net_owner(1, true) = gen;
+}
+
+void proof_net_stale_handle_u4(void) {
+    dg_exec_main();
+    two_sockets();
     int64_t old = dg_net_handle(1), other = dg_net_handle(0);
     PROVE(old >= 0 && dg_net_os(old) == 1 && dg_net_os(other) == 0, "an open handle names its socket");
     dg_net_close(old);
@@ -120,12 +129,33 @@ void proof_net_stale_handle_u4(void) {
     int64_t fd = dg_net_os(any);
     PROVE(fd == -1 || any == next && fd == 1 || any == other && fd == 0, "no other number is a handle");
     free(dg_slots);
+    free(dg_net_owners[0]);
+}
+
+void proof_net_hand_over_u4(void) {
+    dg_exec_main();
+    dg_main_in.up = true;
+    two_sockets();
+    dg_u8s held = { NULL, 0, 0 };
+    dg_str msg = { NULL, 0, NULL };
+    int64_t first = dg_net_handle(1), loose = -1, second = -1, again = -1;
+    PROVE(dg_net_detach(first, &loose, &held, &msg) == 0, "an open socket can leave its thread");
+    PROVE(dg_net_os(first) == -1 && dg_net_os(loose) == -1, "on its way it belongs to nobody");
+    PROVE(dg_net_detach(first, &again, &held, &msg) == 3, "it leaves once");
+    dg_x.seat = 2;
+    PROVE(dg_net_attach(first, &held, &again, &msg) == 3, "the old handle does not bring it back");
+    PROVE(dg_net_attach(loose, &held, &second, &msg) == 0 && dg_net_os(second) == 1, "the next thread owns it");
+    PROVE(dg_net_attach(loose, &held, &again, &msg) == 3, "only one thread gets it");
+    PROVE(dg_net_os(first) == -1 && dg_net_os(loose) == -1 && closed == 0, "older handles name nothing");
+    free(held.data);
+    free(dg_slots);
+    free(dg_net_owners[0]);
 }
 
 static dg_chan* wait_on(dg_chan** list, int64_t at) {
     dg_chan* c = dg_chan_new(sizeof(int64_t), NULL);
     dg_slot_add(list, c);
-    return dg_net_limit(c, 0, NULL, at);
+    return dg_net_limit(c, 0, at);
 }
 
 static void check_wait(dg_chan** rx, int64_t want) {

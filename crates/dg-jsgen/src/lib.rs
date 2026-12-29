@@ -61,6 +61,8 @@ const JS_EXTERNS: &[&str] = &[
     "dg_net_close",
     "dg_net_finish",
     "dg_net_abort",
+    "dg_net_detach",
+    "dg_net_attach",
     "dg_net_wait",
     "dg_net_deadline",
     "dg_net_read_bytes",
