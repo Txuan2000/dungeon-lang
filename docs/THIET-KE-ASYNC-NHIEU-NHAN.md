@@ -86,6 +86,8 @@ Bước này tìm ra một lỗi S1 có sẵn: callback C chạy trên thread c�
 
 - `task.on_threads` đúng như đề xuất. Bắt thẳng `task.Task` là lỗi biên dịch; lọt qua closure giữ trong biến thì `await` nó là panic.
 - 4 thread, mỗi thread 300 triệu vòng nhân-cộng: 929 ms, một thread làm một phần tư việc đó mất 850 ms (Windows x64, một lượt đo).
+- Chương trình một thread so với bước 1 (Windows x64, chu kỳ CPU, 45 lượt xen kẽ, phân vị 10%): `await` -0,8%, gửi rồi nhận qua kênh +0,4%, `task.sleep_ms(0)` +1,1%, `task.group` hai task +1,6%,
+  `task.blocking` -1,8%. Hai bản giống hệt nhau lệch tới 0,8%, nên không bài nào vượt mức 2%.
 - Tìm ra một lỗi S1 có sẵn: `task.Task[Rc[..]]` và `array[ptr[..], N]` lọt qua kiểm tra `Send`. Đã sửa trong 0.1.5.
 - Số đo HTTP 4 thread phải đợi bước 3 và 4, vì socket chưa ra khỏi thread của `main`.
 
