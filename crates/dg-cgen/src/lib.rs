@@ -691,6 +691,17 @@ fn place_root(p: &Place) -> LocalId {
     }
 }
 
+fn has_bounds_check(p: &Place) -> bool {
+    match p {
+        Place::Local(_) => false,
+        Place::Index(..) => true,
+        Place::IndexU(i, ix) => {
+            has_bounds_check(i) || matches!(&**ix, Operand::Copy(p) if has_bounds_check(p))
+        }
+        Place::Deref(i) | Place::Field(i, _) | Place::VariantField(i, ..) => has_bounds_check(i),
+    }
+}
+
 fn functions_used_by(f: &Func) -> Vec<(FuncId, bool)> {
     let mut v = vec![];
     walk_stmts(&f.body, &mut |s| {
@@ -2080,14 +2091,21 @@ static PyObject* dg_pyout_$K(const $C* v) {
         match s {
             Stmt::Assign(place, rv) => {
                 let dst = self.place(f, place);
+                let first = self.checks_in_order(f, rv);
                 let mv = self.consume(f, rv);
                 let mut pre = String::new();
                 let e = self.rvalue(f, rv, &mut pre);
                 self.sub.clear();
-                if pre.is_empty() && mv.is_empty() {
+                if has_bounds_check(place) {
+                    let v = self.fresh();
+                    let _ = writeln!(
+                        o,
+                        "{pad}{{ {first}{mv}{pre}__typeof__({dst}) {v} = {e}; {dst} = {v}; }}"
+                    );
+                } else if first.is_empty() && pre.is_empty() && mv.is_empty() {
                     let _ = writeln!(o, "{pad}{dst} = {e};");
                 } else {
-                    let _ = writeln!(o, "{pad}{{ {mv}{pre}{dst} = {e}; }}");
+                    let _ = writeln!(o, "{pad}{{ {first}{mv}{pre}{dst} = {e}; }}");
                 }
             }
             Stmt::Eval(Rvalue::Builtin(Builtin::SetLoc, ..)) => {
@@ -2096,14 +2114,15 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 self.loc = c_lit(s);
             }
             Stmt::Eval(rv) => {
+                let first = self.checks_in_order(f, rv);
                 let mv = self.consume(f, rv);
                 let mut pre = String::new();
                 let e = self.rvalue(f, rv, &mut pre);
                 self.sub.clear();
-                if pre.is_empty() && mv.is_empty() {
+                if first.is_empty() && pre.is_empty() && mv.is_empty() {
                     let _ = writeln!(o, "{pad}(void)({e});");
                 } else {
-                    let _ = writeln!(o, "{pad}{{ {mv}{pre}(void)({e}); }}");
+                    let _ = writeln!(o, "{pad}{{ {first}{mv}{pre}(void)({e}); }}");
                 }
             }
             Stmt::Drop(place) => {
@@ -2178,6 +2197,23 @@ static PyObject* dg_pyout_$K(const $C* v) {
 
     /// Declarations moving every consumed temp `rv` reads whole into a fresh copy (and zeroing the
     /// temp), so a callee that owns the value is the only frame that drops it.
+    fn checks_in_order(&mut self, f: &Func, rv: &Rvalue) -> String {
+        let checked: Vec<&Place> = rv_ops(rv)
+            .into_iter()
+            .filter_map(|op| match op {
+                Operand::Copy(p) if has_bounds_check(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        if checked.len() < 2 {
+            return String::new();
+        }
+        checked
+            .into_iter()
+            .map(|p| format!("(void)&{}; ", self.place(f, p)))
+            .collect()
+    }
+
     fn consume(&mut self, f: &Func, rv: &Rvalue) -> String {
         let mut mv = String::new();
         if !self.cur_reg {
