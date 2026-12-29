@@ -207,6 +207,39 @@ fn certificate_names(der: list[u8]) -> list[str]:
                             None => pass
     return names
 
+## Địa chỉ các danh sách thu hồi (CRL) mà nơi cấp ghi trong một chứng chỉ X.509 dạng DER; chỉ lấy địa chỉ `http://`. Chứng chỉ hỏng hoặc không ghi
+## thì trả list rỗng.
+fn certificate_revocation_urls(der: list[u8]) -> list[str]:
+    var urls: list[str] = []
+    let outer = der_items(der, 0, der.len())
+    if outer.len() != 1:
+        return urls
+    let signed = der_items(der, outer[0].1, outer[0].2)
+    if signed.len() != 3:
+        return urls
+    for field in der_items(der, signed[0].1, signed[0].2):
+        if field.0 != 0xA3:
+            continue
+        for all in der_items(der, field.1, field.2):
+            for extension in der_items(der, all.1, all.2):
+                let parts = der_items(der, extension.1, extension.2)
+                if parts.len() < 2 or not der_is(der, parts[0], [0x55, 0x1D, 0x1F]):
+                    continue
+                let value = parts[parts.len() - 1]
+                for points in der_items(der, value.1, value.2):
+                    for point in der_items(der, points.1, points.2):
+                        for place in der_items(der, point.1, point.2):
+                            for full in der_items(der, place.1, place.2):
+                                if place.0 != 0xA0 or full.0 != 0xA0:
+                                    continue
+                                for name in der_items(der, full.1, full.2):
+                                    match bin.to_text(der, name.1, name.2):
+                                        Some(text) =>
+                                            if name.0 == 0x86 and text.starts_with("http://"):
+                                                urls.push(text)
+                                        None => pass
+    return urls
+
 ## Chữ thập lục phân thường, ví dụ `[255, 1]` thành `"ff01"`.
 fn hex(data: list[u8]) -> str:
     var out = ""

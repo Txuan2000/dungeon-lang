@@ -12,6 +12,8 @@
 #include "mbedtls/x509_crl.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
+#include "mbedtls/pem.h"
+#include "dg_crl.h"
 
 typedef struct { mbedtls_ssl_config conf, web; mbedtls_x509_crt cert, clients; mbedtls_x509_crl crls; mbedtls_pk_context key; } dgm_identity;
 typedef struct { mbedtls_ssl_context ssl; mbedtls_ssl_config conf; mbedtls_x509_crt ca; mbedtls_x509_crl crls; int fd, failed; } dgm_conn;
@@ -136,18 +138,45 @@ int dgm_http2(void* s) {
     return name && strcmp(name, "h2") == 0;
 }
 
+static int dgm_list(mbedtls_x509_crl* into, unsigned char* der, size_t n) {
+    dg_der value;
+    const unsigned char* critical = NULL;
+    dg_der_extension((dg_der){ der, der + n }, DG_CRL_EXTENSIONS, DG_ISSUING_POINT, &value, &critical);
+    size_t at = critical ? (size_t)(critical - der) : 0;
+    unsigned char was = der[at];
+    if (critical) der[at] = 0;
+    if (mbedtls_x509_crl_parse_der(into, der, n) != 0) return 0;
+    while (into->next) into = into->next;
+    into->raw.p[at] = was;
+    return 1;
+}
+
 static int dgm_lists(mbedtls_x509_crl* into, const char* pem, size_t n) {
     char* s = dgm_text(pem, n);
     if (!s) return 0;
-    int rc = mbedtls_x509_crl_parse(into, (const unsigned char*)s, n + 1);
+    size_t at = 0, used = 0, len = 0;
+    int ok = 1, count = 0;
+    while (ok && at < n) {
+        mbedtls_pem_context one;
+        mbedtls_pem_init(&one);
+        ok = mbedtls_pem_read_buffer(&one, "-----BEGIN X509 CRL-----", "-----END X509 CRL-----", (const unsigned char*)s + at, NULL, 0, &used) == 0;
+        if (ok) {
+            unsigned char* der = (unsigned char*)mbedtls_pem_get_buffer(&one, &len);
+            ok = len > 0 && dgm_list(into, der, len);
+        }
+        mbedtls_pem_free(&one);
+        at += used;
+        count++;
+    }
     free(s);
-    return rc == 0 && into->raw.p != NULL;
+    return ok && count > 0;
 }
 
 static int dgm_needs_list(void* crls, mbedtls_x509_crt* crt, int depth, uint32_t* flags) {
     if (depth > 0 && crt->issuer_raw.len == crt->subject_raw.len && memcmp(crt->issuer_raw.p, crt->subject_raw.p, crt->issuer_raw.len) == 0) return 0;
     for (const mbedtls_x509_crl* crl = (const mbedtls_x509_crl*)crls; crl; crl = crl->next) {
-        if (crl->version != 0 && crl->issuer_raw.len == crt->issuer_raw.len && memcmp(crl->issuer_raw.p, crt->issuer_raw.p, crt->issuer_raw.len) == 0) return 0;
+        if (crl->version != 0 && crl->issuer_raw.len == crt->issuer_raw.len && memcmp(crl->issuer_raw.p, crt->issuer_raw.p, crt->issuer_raw.len) == 0 &&
+            dg_crl_covers(crt->raw.p, crt->raw.len, crl->raw.p, crl->raw.len)) return 0;
     }
     *flags |= MBEDTLS_X509_BADCRL_NOT_TRUSTED;
     return 0;
@@ -269,6 +298,13 @@ int dgm_write(void* s, const void* p, int n) {
 
 size_t dgm_peer(void* s, const unsigned char** der) {
     const mbedtls_x509_crt* cert = mbedtls_ssl_get_peer_cert(&((dgm_conn*)s)->ssl);
+    *der = cert ? cert->raw.p : NULL;
+    return cert ? cert->raw.len : 0;
+}
+
+size_t dgm_sent(void* s, size_t which, const unsigned char** der) {
+    const mbedtls_x509_crt* cert = mbedtls_ssl_get_peer_cert(&((dgm_conn*)s)->ssl);
+    while (cert && which-- > 0) cert = cert->next;
     *der = cert ? cert->raw.p : NULL;
     return cert ? cert->raw.len : 0;
 }

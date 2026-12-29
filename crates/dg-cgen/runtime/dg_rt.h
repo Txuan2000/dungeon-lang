@@ -6741,6 +6741,7 @@ static int64_t dg_tls_write(int64_t fd, dg_str d, int64_t off, int64_t* n, dg_st
 static int64_t dg_tls_flush(int64_t fd, dg_str* msg) { (void)fd; return dg_tls_unsupported(msg); }
 static void dg_tls_close(int64_t fd) { dg_net_close(fd); }
 static void dg_tls_peer(int64_t fd, void* out) { (void)fd; dg_u8s_set(out, NULL, 0); }
+static void dg_tls_sent(int64_t fd, int64_t which, void* out) { (void)fd; (void)which; dg_u8s_set(out, NULL, 0); }
 static int64_t dg_tls_http2(int64_t fd) { (void)fd; return 0; }
 #elif !defined(_WIN32)
 typedef struct { int64_t fd, handle; void *ctx, *ssl; int hs, eof, server; unsigned char* pl; size_t pl_len, pl_off, pl_cap; } dg_tls;
@@ -6763,6 +6764,7 @@ DG_WEAK void dgm_close_notify(void* s);
 DG_WEAK void dgm_error(void* s, char* b, size_t cap);
 DG_WEAK void dgm_free(void* s);
 DG_WEAK size_t dgm_peer(void* s, const unsigned char** der);
+DG_WEAK size_t dgm_sent(void* s, size_t which, const unsigned char** der);
 static const char* dg_tls_missing(void) { return dgm_client ? NULL : "chương trình được link mà không có mbedTLS"; }
 static void dg_tls_drop(dg_tls* t) { if (t->ssl) dgm_free(t->ssl); }
 static void dg_tls_cfg_drop(void** ctx) { dgm_config_free(*ctx); }
@@ -6792,6 +6794,11 @@ static int dg_tls_recv_some(dg_tls* t, void* p, int n) { return dgm_read(t->ssl,
 static int dg_tls_send_some(dg_tls* t, const void* p, int n) { return dgm_write(t->ssl, p, n); }
 static void dg_tls_bye(dg_tls* t) { dgm_close_notify(t->ssl); }
 static bool dg_tls_chose_http2(dg_tls* t) { return dgm_http2(t->ssl) != 0; }
+static void dg_tls_sent_der(dg_tls* t, int64_t which, void* out) {
+    const unsigned char* der = NULL;
+    size_t n = dgm_sent(t->ssl, (size_t)which, &der);
+    dg_u8s_set(out, (const char*)der, (int64_t)n);
+}
 static void dg_tls_peer_der(dg_tls* t, void* out) {
     const unsigned char* der = NULL;
     size_t n = dgm_peer(t->ssl, &der);
@@ -6811,7 +6818,7 @@ typedef struct {
     int (*store_add)(void*, void*); int (*store_add_crl)(void*, void*); int (*store_flags)(void*, unsigned long); void* (*pem_crl)(void*, void*, void*, void*); void (*crl_free)(void*); void (*x509_free)(void*); const char* (*verify_str)(long);
     void* (*server_method)(void); int (*use_cert)(void*, void*); int (*use_key)(void*, void*); int (*check_key)(const void*); int (*accept)(void*); void* (*own_cert)(const void*); void* (*own_key)(const void*);
     int (*add_client_ca)(void*, void*); int (*session_context)(void*, const unsigned char*, unsigned int); void (*ctx_verify)(void*, int, void*);
-    void* (*peer)(const void*); int (*x509_der)(const void*, unsigned char**);
+    void* (*peer)(const void*); void* (*sent)(const void*); int (*sk_num)(const void*); void* (*sk_value)(const void*, int); int (*x509_der)(const void*, unsigned char**);
     void* (*pem_key)(void*, void*, int (*)(char*, int, int, void*), void*); void (*key_free)(void*);
     int (*offer)(void*, const unsigned char*, unsigned int); void (*chosen)(const void*, const unsigned char**, unsigned int*);
     void (*ctx_alpn)(void*, int (*)(void*, const unsigned char**, unsigned char*, const unsigned char*, unsigned int, void*), void*); int (*set_data)(void*, int, void*); void* (*get_data)(const void*, int);
@@ -6841,7 +6848,7 @@ static bool dg_tls_resolve(void) {
     DG_SYM(s, add_client_ca, "SSL_CTX_add_client_CA"); DG_SYM(s, session_context, "SSL_CTX_set_session_id_context"); DG_SYM(s, ctx_verify, "SSL_CTX_set_verify");
     if (!(*(void**)&a->peer = dlsym(s, "SSL_get1_peer_certificate"))) DG_SYM(s, peer, "SSL_get_peer_certificate");
     DG_SYM(s, ctx_alpn, "SSL_CTX_set_alpn_select_cb"); DG_SYM(s, offer, "SSL_set_alpn_protos"); DG_SYM(s, chosen, "SSL_get0_alpn_selected"); DG_SYM(s, set_data, "SSL_set_ex_data"); DG_SYM(s, get_data, "SSL_get_ex_data");
-    DG_SYM(c, x509_der, "i2d_X509");
+    DG_SYM(c, x509_der, "i2d_X509"); DG_SYM(s, sent, "SSL_get_peer_cert_chain"); DG_SYM(c, sk_num, "OPENSSL_sk_num"); DG_SYM(c, sk_value, "OPENSSL_sk_value");
     DG_SYM(c, pem_key, "PEM_read_bio_PrivateKey"); DG_SYM(c, key_free, "EVP_PKEY_free");
     DG_SYM(c, err_get, "ERR_get_error"); DG_SYM(c, err_str, "ERR_error_string_n"); DG_SYM(c, err_clear, "ERR_clear_error");
     DG_SYM(c, bio_mem, "BIO_new_mem_buf"); DG_SYM(c, bio_free, "BIO_free"); DG_SYM(c, pem_x509, "PEM_read_bio_X509");
@@ -7044,15 +7051,22 @@ static bool dg_tls_chose_http2(dg_tls* t) {
     dg_tlsa.chosen(t->ssl, &name, &n);
     return n == 2 && memcmp(name, "h2", 2) == 0;
 }
-static void dg_tls_peer_der(dg_tls* t, void* out) {
-    void* x = dg_tlsa.peer(t->ssl);
+static void dg_tls_der_of(const void* x, void* out) {
     int n = x ? dg_tlsa.x509_der(x, NULL) : 0;
     unsigned char* der = n > 0 ? (unsigned char*)malloc((size_t)n) : NULL;
     unsigned char* end = der;
     if (n > 0 && !der) dg_panic_oom();
     if (der) dg_u8s_set(out, (const char*)der, dg_tlsa.x509_der(x, &end));
     free(der);
+}
+static void dg_tls_peer_der(dg_tls* t, void* out) {
+    void* x = dg_tlsa.peer(t->ssl);
+    dg_tls_der_of(x, out);
     if (x) dg_tlsa.x509_free(x);
+}
+static void dg_tls_sent_der(dg_tls* t, int64_t which, void* out) {
+    void* all = dg_tlsa.sent(t->ssl);
+    if (all && which < dg_tlsa.sk_num(all)) dg_tls_der_of(dg_tlsa.sk_value(all, (int)which), out);
 }
 #endif
 static DG_EXEC_OWN dg_tls** dg_tls_tab;
@@ -7393,7 +7407,7 @@ static dg_cert_state dg_tls_state(HCERTSTORE crls, PCCERT_CONTEXT cert, PCCERT_C
     PCCRL_CONTEXT crl = NULL;
     while ((crl = CertFindCRLInStore(crls, X509_ASN_ENCODING, CRL_FIND_ISSUED_BY_SIGNATURE_FLAG, CRL_FIND_ISSUED_BY, issuer, crl)) != NULL) {
         PCRL_ENTRY entry = NULL;
-        if (CertVerifyCRLTimeValidity(NULL, crl->pCrlInfo) != 0) continue;
+        if (CertVerifyCRLTimeValidity(NULL, crl->pCrlInfo) != 0 || !dg_crl_covers(cert->pbCertEncoded, cert->cbCertEncoded, crl->pbCrlEncoded, crl->cbCrlEncoded)) continue;
         if (!CertFindCertificateInCRL(cert, crl, 0, NULL, &entry)) continue;
         found = DG_CERT_FINE;
         if (entry) { CertFreeCRLContext(crl); return DG_CERT_REVOKED; }
@@ -7616,6 +7630,16 @@ static void dg_tls_peer_der(dg_tls* t, void* out) {
     dg_u8s_set(out, (const char*)cert->pbCertEncoded, (int64_t)cert->cbCertEncoded);
     CertFreeCertificateContext(cert);
 }
+static void dg_tls_sent_der(dg_tls* t, int64_t which, void* out) {
+    PCCERT_CONTEXT cert = NULL, one = NULL;
+    if (QueryContextAttributesW(&t->ctx, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &cert) != SEC_E_OK || !cert) return;
+    while ((one = CertEnumCertificatesInStore(cert->hCertStore, one)) != NULL && which > 0) which--;
+    if (one) {
+        dg_u8s_set(out, (const char*)one->pbCertEncoded, (int64_t)one->cbCertEncoded);
+        CertFreeCertificateContext(one);
+    }
+    CertFreeCertificateContext(cert);
+}
 /* PEM text -> in-memory store with every CERTIFICATE block; NULL when there is none or one is malformed */
 static HCERTSTORE dg_tls_pem_store(const char* p, size_t n, PCCERT_CONTEXT* first) {
     HCERTSTORE st = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
@@ -7648,7 +7672,7 @@ static HCERTSTORE dg_tls_crl_store(const char* p, size_t n) {
     while (!bad && (der = dg_tls_pem_next(&p, end, "X509 CRL", &len, &bad)) != NULL) {
         PCCRL_CONTEXT crl = NULL;
         bad = !CertAddEncodedCRLToStore(st, X509_ASN_ENCODING, der, len, CERT_STORE_ADD_ALWAYS, &crl);
-        for (DWORD i = 0; !bad && i < crl->pCrlInfo->cExtension; i++) bad = crl->pCrlInfo->rgExtension[i].fCritical;
+        for (DWORD i = 0; !bad && i < crl->pCrlInfo->cExtension; i++) bad = crl->pCrlInfo->rgExtension[i].fCritical && strcmp(crl->pCrlInfo->rgExtension[i].pszObjId, "2.5.29.28") != 0;
         if (crl) CertFreeCRLContext(crl);
         free(der);
         count++;
@@ -8069,6 +8093,11 @@ static void dg_tls_peer(int64_t fd, void* out) {
     dg_tls* t = dg_tls_find(fd);
     dg_u8s_set(out, NULL, 0);
     if (t && !t->hs) dg_tls_peer_der(t, out);
+}
+static void dg_tls_sent(int64_t fd, int64_t which, void* out) {
+    dg_tls* t = dg_tls_find(fd);
+    dg_u8s_set(out, NULL, 0);
+    if (t && !t->hs && !t->server && which >= 0) dg_tls_sent_der(t, which, out);
 }
 static int64_t dg_tls_http2(int64_t fd) {
     dg_tls* t = dg_tls_find(fd);

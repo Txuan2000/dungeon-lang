@@ -24,7 +24,11 @@ mod clif;
 mod rtsplit;
 pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp, FRAME_SIZE};
 
-const RUNTIME: &str = include_str!("../runtime/dg_rt.h");
+const RUNTIME: &str = concat!(
+    include_str!("../runtime/dg_crl.h"),
+    include_str!("../runtime/dg_rt.h")
+);
+pub const CRL_RULES: &str = include_str!("../runtime/dg_crl.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
 pub const SQLITE_GLUE: &str = include_str!("../runtime/dg_sqlite.c");
 pub const DTLS_GLUE: &str = include_str!("../runtime/dg_mbedtls_dtls.c");

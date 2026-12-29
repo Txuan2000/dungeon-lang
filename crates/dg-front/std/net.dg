@@ -17,7 +17,7 @@
 ## nối TCP rồi bắt tay TLS 1.2+ (SNI = `server_name`); chứng chỉ máy chủ phải được tin cậy VÀ khớp tên `server_name`.
 ## `tls_connect` tin kho chứng chỉ của hệ điều hành; `tls_connect_ca` chỉ tin các CA trong chuỗi PEM `ca_pem`.
 ## Không có chế độ bỏ qua kiểm tra chứng chỉ. Windows dùng Schannel, Linux glibc dùng OpenSSL của máy, JS dùng `tls`
-## của Node; bản Linux tĩnh và macOS mang theo mbedTLS và cần file CA của máy (hoặc biến môi trường `SSL_CERT_FILE`). Kiểm tra thu hồi cần danh sách do chương trình đưa vào: `tls_connect_crl` cho chứng chỉ của máy chủ, `TlsConfig.revoke` cho chứng chỉ của máy khách.
+## của Node; bản Linux tĩnh và macOS mang theo mbedTLS và cần file CA của máy (hoặc biến môi trường `SSL_CERT_FILE`). Kiểm tra thu hồi cần danh sách do chương trình đưa vào: `tls_connect_crl` cho chứng chỉ của máy chủ (`fetch.Request.check_revoked` thì tự tải), `TlsConfig.revoke` cho chứng chỉ của máy khách.
 
 import std.task
 
@@ -124,6 +124,10 @@ fn tls_accept_raw(fd: int, config: int, web: int, msg: inout str) -> int
 @extern("dg_tls_peer")
 fn tls_peer_raw(fd: int, out: inout list[u8])
 
+@extern("dg_tls_sent")
+fn tls_sent_raw(fd: int, which: int, out: inout list[u8])
+
+## @internal
 @extern("dg_tls_read_bytes")
 fn tls_read_bytes_raw(fd: int, max: int, out: inout list[u8], msg: inout str) -> int
 
@@ -619,7 +623,7 @@ fn tls_connect_ca(addr: str, server_name: str, ca_pem: str) -> task.Task[Result[
 ## `ca_pem` rỗng thì tin kho của hệ điều hành.
 ##
 ## Mỗi nơi cấp trong chuỗi chứng chỉ của máy chủ phải có danh sách do chính nó ký và còn hạn; thiếu thì cũng trả `Err(Tls(..))` và chưa gửi byte
-## dữ liệu nào. Danh sách chỉ phủ một phần (có phần mở rộng bắt buộc, như của Let's Encrypt) bị từ chối trên Windows, macOS và bản Linux tĩnh.
+## dữ liệu nào. Danh sách chia nhỏ (như của Let's Encrypt) chỉ có giá trị với chứng chỉ trỏ tới đúng phần đó.
 fn tls_connect_crl(addr: str, server_name: str, ca_pem: str, crl_pem: str) -> task.Task[Result[TlsStream, Error]]:
     if crl_pem == "":
         return no_lists()
@@ -821,6 +825,17 @@ impl TlsStream:
         var der: list[u8] = []
         tls_peer_raw(self.fd, der)
         return der
+
+    ## Phía khách: chuỗi chứng chỉ DER máy chủ đã gửi, chứng chỉ của nó đứng đầu. Chuỗi đã được kiểm, nhưng máy chủ có thể gửi kèm chứng chỉ thừa.
+    fn sent_certificates(self) -> list[list[u8]]:
+        var all: list[list[u8]] = []
+        while all.len() < 16:
+            var der: list[u8] = []
+            tls_sent_raw(self.fd, all.len(), der)
+            if der.is_empty():
+                break
+            all.push(der)
+        return all
 
     ## Đọc tối đa `max` byte thô đã giải mã; list rỗng = bên kia đã đóng (EOF).
     fn read_bytes(self, max: int) -> task.Task[Result[list[u8], Error]]:

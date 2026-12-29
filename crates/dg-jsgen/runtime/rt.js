@@ -1795,6 +1795,12 @@ function x_dg_tls_peer(fd, out) {
   const o = NET.h.get(Number(fd));
   out.o[out.k] = Array.from((o && o.tls && o.sock.getPeerCertificate().raw) || []);
 }
+function x_dg_tls_sent(fd, which, out) {
+  const o = NET.h.get(Number(fd));
+  let cert = o && o.tls ? o.sock.getPeerCertificate(true) : null;
+  for (let i = 0n; cert && i < which; i++) cert = cert.issuerCertificate === cert ? null : cert.issuerCertificate;
+  out.o[out.k] = Array.from((cert && cert.raw) || []);
+}
 function x_dg_tls_http2(fd) {
   const o = NET.h.get(Number(fd));
   return o && o.tls && o.sock.alpnProtocol === "h2" ? 1n : 0n;

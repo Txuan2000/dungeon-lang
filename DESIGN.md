@@ -1548,7 +1548,13 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Không tự tải:** cùng lý do với phần máy khách. `crl_pem` rỗng ở `tls_connect_crl` là `Err`, không lặng lẽ thành kết nối không kiểm.
 - `fetch.Client` không dùng chung kết nối giữa request có danh sách khác nhau, nên kết nối mở khi chưa kiểm không được dùng lại cho request đòi kiểm.
 - **S1:** không `unsafe:` mới. Danh sách được đọc riêng cho từng kết nối và giải phóng cùng kết nối, nên không có con trỏ dùng chung.
-- **Giới hạn:** danh sách chỉ phủ một phần (Let's Encrypt chia danh sách và đánh dấu bắt buộc) bị từ chối trên Schannel và mbedTLS; OpenSSL và Node nhận.
+- **Tự tải:** `fetch.Request.check_revoked` (mặc định tắt) bắt tay một lần để lấy chuỗi đã kiểm, tải mọi danh sách mà các chứng chỉ trong chuỗi trỏ tới, rồi mới
+  kết nối lại với danh sách đó. Không byte ứng dụng nào đi trước khi kiểm xong; tải hỏng thì trả lỗi. Tải bằng `http://` như nơi cấp quy định: chữ ký trên danh sách
+  bảo đảm nội dung. `fetch.Client` giữ danh sách một giờ. Việc quyết định vẫn thuộc thư viện TLS, code Dungeon chỉ đọc địa chỉ.
+- **Danh sách chia nhỏ** (Let's Encrypt): OpenSSL và Node tự hiểu. Schannel (phần tự tra) và mbedTLS dùng `dg_crl_covers` trong `dg_crl.h`: phần `IssuingDistributionPoint` phải
+  trùng một địa chỉ trong chứng chỉ và đúng loại (người dùng hoặc CA); danh sách gián tiếp, chỉ một số lý do, hoặc lạ thì coi như không có. mbedTLS không nhận phần mở rộng
+  bắt buộc, nên cờ bắt buộc được hạ lúc phân tích rồi trả lại trước khi kiểm chữ ký. Test: `broken_lists_are_never_read_past_their_end` (dữ liệu hỏng đặt sát trang cấm đọc).
+- **Giới hạn:** server sau bộ cân bằng tải trả chứng chỉ khác nhau giữa hai lần bắt tay thì request bị từ chối; gửi lại là được.
 
 ### HTTP/2 phía máy chủ (25/12/2026)
 
