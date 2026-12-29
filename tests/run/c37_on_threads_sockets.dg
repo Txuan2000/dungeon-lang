@@ -65,6 +65,12 @@ async fn forgets(addr: str) -> net.Stream:
     ok(await s.write_bytes([104, 105]))
     return s
 
+async fn leaves_both_open() -> net.Stream:
+    let l = ok(net.listen("127.0.0.1:0"))
+    let calling = net.connect(l.local_addr())
+    let other_end = ok(await l.accept())
+    return ok(await calling)
+
 async fn main():
     let l = ok(net.listen("127.0.0.1:0"))
     let addr = l.local_addr()
@@ -94,3 +100,9 @@ async fn main():
     print(ok(await left.read(10)), "[" + ok(await left.read(10)) + "]")
     left.close()
     door.close()
+    var closed = 0
+    for _ in range(0, 100):
+        for s in await task.on_threads(3, async fn(i): await leaves_both_open()):
+            if not (await s.read(1)).is_ok():
+                closed += 1
+    print(closed)

@@ -1741,7 +1741,7 @@ typedef struct dg_exec {
     dg_chan* main_rx;
     bool on, main, closing;
     struct dg_inbox* in;
-    int64_t id;
+    int64_t id, end_key;
     uint32_t seat;
     dg_timer* timers;
     int64_t ntimers, captimers, timer_seq;
@@ -1777,6 +1777,7 @@ typedef struct dg_job {
     void (*run)(dg_clo*);
     dg_chan* (*loop)(dg_clo*);
     struct dg_inbox* home;
+    int64_t end_key;
     char* origin;
     struct dg_job* next;
 } dg_job;
@@ -1974,6 +1975,7 @@ static void dg_job_loop(void) {
         dg_job_in = NULL;
         dg_free(j->origin);
         dg_drop_clo(&j->clo);
+        if (j->end_key) dg_key_post(home, j->end_key, 0);
         dg_free(j);
         dg_lock(&dg_rmx);
         home->jobs--;
@@ -2010,7 +2012,7 @@ static bool dg_job_thread(void) {
 static void dg_job_put(dg_clo* c, void (*run)(dg_clo*), dg_chan* (*loop)(dg_clo*)) {
     dg_wk_init(dg_x.in);
     dg_job* j = (dg_job*)dg_alloc(sizeof *j);
-    *j = (dg_job){ c, run, loop, dg_x.in, NULL, NULL };
+    *j = (dg_job){ c, run, loop, dg_x.in, loop ? dg_x.end_key : 0, NULL, NULL };
 #ifdef DG_BT
     j->origin = dg_bt_snapshot(dg_bt_site_v);
 #endif
@@ -2041,6 +2043,7 @@ static void dg_job_start(dg_clo* c, void (*run)(dg_clo*)) {
     dg_job_put(c, run, NULL);
 #endif
 }
+static void dg_loop_end_key(int64_t key) { dg_x.end_key = key; }
 static void dg_loop_start(dg_clo* c, dg_chan* (*loop)(dg_clo*)) {
     dg_exec_only();
 #ifdef DG_PYEXT

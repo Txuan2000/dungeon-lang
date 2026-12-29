@@ -8,7 +8,7 @@
 - `task.on_threads(n, body)`: chạy `body(0)` tới `body(n - 1)` song song trên `n` thread, mỗi thread có vòng lặp `async` riêng, rồi trả các kết quả theo thứ tự: `let sums = await task.on_threads(4, async fn(i): await work(i))`.
   `body` và kết quả phải là `Send`, các thread trao đổi qua `thread.channel`. Tiến trình con, DTLS (`std.webrtc`), tín hiệu dừng và bàn phím chỉ dùng được trên thread của `main`. Trên JS và wasm các `body(i)` chạy xen kẽ trên một thread, kết quả như nhau.
 - Socket trong `task.on_threads`: TCP, UDP, TLS, phân giải tên, `std.http` (`Server.run`) và `std.fetch` chạy được trên mỗi thread. Socket và `TlsConfig` thuộc thread tạo ra chúng; dùng ở
-  thread khác là panic. Thân của một thread kết thúc thì socket nó chưa đóng bị đóng.
+  thread khác là panic. Thân của một thread kết thúc thì socket nó chưa đóng bị đóng, trước khi `on_threads` trả kết quả.
 - `net.Stream.detach()` và `net.Detached.attach()`: chuyển một kết nối sang thread khác, ví dụ một thread `accept` rồi chia kết nối cho các thread còn lại qua `thread.channel`.
 
 ### Sửa
