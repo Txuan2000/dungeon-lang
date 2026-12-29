@@ -4,6 +4,10 @@
 
 ## [Chưa phát hành]
 
+## [0.1.5] — 2026-12-29
+
+Bản vá bảo mật: ba lỗi dưới đây có trong bản 0.1.4 và các bản trước đó. Nên nâng cấp; chương trình có callback chạy trên thread của thư viện C phải được build lại.
+
 ### Bảo mật
 - Callback mà thư viện C gọi trên thread của nó không còn chạm được vào vòng lặp `async`: `net.listen`, `net.udp_bind`, `net.tls_config` ở đó nay panic; trước đây chúng ghi vào bảng nội bộ không khóa (có thể hỏng bộ nhớ).
 - `dg` không còn dùng `./.dg-cache` khi thư mục người dùng không ghi được: một repo lạ có thể kèm sẵn thư mục đó và khiến `dg` chạy chương trình bên trong. Cache khi ấy nằm trong thư mục tạm, chỉ người dùng hiện tại vào được. Container không có cả hai phải đặt `HOME`.
