@@ -1,6 +1,6 @@
 use crate::{
     cdeps, enter_project_root, front, host_target, input_deps, inspect, load_input, lower_async,
-    main_dir, python, source, toolchain, try_clif, Asked,
+    main_dir, pkg, python, source, toolchain, try_clif, Asked, Input, Target,
 };
 use dg_verify::{Finding, Report, Status, Verdict};
 use serde_json::{json, Map, Value as Json};
@@ -30,6 +30,17 @@ impl Checked {
     fn proven(&self) -> bool {
         self.report.status() == Status::Proven
     }
+
+    fn real_failures(&self) -> usize {
+        let panicked = |r: &&Replayed| matches!(r, Replayed::Panicked(_));
+        self.replayed.iter().filter(panicked).count()
+    }
+}
+
+struct Proof {
+    program: dg_ir::Program,
+    checked: Vec<Checked>,
+    skipped: Vec<(String, String)>,
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
@@ -60,16 +71,73 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }
-    let mode = dg_front::Mode::Verify;
     let asked = Asked {
         c_notes: true,
         ..Asked::default()
     };
-    let (fe, _) = front(&input, target, &env, &pkgs, mode, asked)?;
+    let p = prove(&input, target, &env, &pkgs, asked, timeout_ms)?;
+    match as_json {
+        true => println!("{:#}", to_json(&p.program, &p.checked, &p.skipped)),
+        false => print!("{}", to_text(&p.program, &p.checked, &p.skipped)),
+    }
+    Ok(ExitCode::from(u8::from(!all_proven(
+        &p.checked, &p.skipped,
+    ))))
+}
+
+pub fn before_build(
+    input: &Input,
+    target: &Target,
+    env: &cdeps::CEnv,
+    pkgs: &[pkg::Package],
+) -> Result<(), Option<String>> {
+    if !toolchain::has_solver() {
+        eprintln!("cảnh báo: chưa có bộ giải cho máy này nên `--verify` không chứng minh được gì; vẫn build, các phép kiểm lúc chạy vẫn còn");
+        return Ok(());
+    }
+    let asked = Asked {
+        warned: true,
+        ..Asked::default()
+    };
+    let p = prove(input, target, env, pkgs, asked, DEFAULT_TIMEOUT_MS)?;
+    let all = p.checked.len() + p.skipped.len();
+    if all_proven(&p.checked, &p.skipped) {
+        eprintln!("kiểm chứng: {all}/{all} hàm được chứng minh");
+        return Ok(());
+    }
+    eprint!("{}", to_text(&p.program, &p.checked, &p.skipped));
+    let real: usize = p.checked.iter().map(Checked::real_failures).sum();
+    if real > 0 {
+        return Err(Some(format!(
+            "không build: {real} điều kiện có phản ví dụ làm chương trình panic thật (xem ở trên); sửa thân hàm hoặc hợp đồng"
+        )));
+    }
+    if all > 0 {
+        let open = all - p.checked.iter().filter(|c| c.proven()).count();
+        eprintln!("cảnh báo: {open}/{all} hàm chưa chứng minh được, không có phản ví dụ nào được xác nhận nên vẫn build; các phép kiểm lúc chạy vẫn còn. Thử thêm bằng `dg verify --timeout 60000`");
+    }
+    Ok(())
+}
+
+fn runs_here(target: &Target) -> Result<&Target, String> {
+    let host = host_target()?;
+    let same = host.os == target.os && host.arch == target.arch;
+    Ok(if same { target } else { host })
+}
+
+fn prove(
+    input: &Input,
+    target: &Target,
+    env: &cdeps::CEnv,
+    pkgs: &[pkg::Package],
+    asked: Asked,
+    timeout_ms: u64,
+) -> Result<Proof, Option<String>> {
+    let (fe, _) = front(input, target, env, pkgs, dg_front::Mode::Verify, asked)?;
     let to_verify = fe
         .to_verify
         .ok_or_else(|| Some("lỗi nội bộ: thiếu chương trình để kiểm chứng".to_string()))?;
-    let program = &to_verify.program;
+    let program = to_verify.program;
     let functions: Vec<usize> = to_verify.functions.iter().map(|(f, _)| *f).collect();
     let reports = match functions.is_empty() {
         true => vec![],
@@ -84,7 +152,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
                 );
             }
             let solve = |s: &str| toolchain::solve(&solver, s, timeout_ms, share.memory_mb);
-            dg_verify::verify(program, &functions, &solve, share.at_once)?
+            dg_verify::verify(&program, &functions, &solve, share.at_once)?
         }
     };
     let mut checked: Vec<Checked> = reports
@@ -97,24 +165,24 @@ pub fn run(args: &[String]) -> Result<ExitCode, Option<String>> {
             report,
         })
         .collect();
+    let target = runs_here(target)?;
     let out = Path::new("build").join(target.name).join(format!(
         "{}-verify{}",
         input.stem,
         if target.os == "windows" { ".exe" } else { "" }
     ));
-    replay(program, &mut checked, &out, |p, out| {
-        if !try_clif(p, target, &env, &[], out, false)? {
+    replay(&program, &mut checked, &out, |p, out| {
+        if !try_clif(p, target, env, &[], out, false)? {
             let c = dg_cgen::emit_c_debug(p);
-            toolchain::compile_c(&c, out, target, false, &env, &[])?;
+            toolchain::compile_c(&c, out, target, false, env, &[])?;
         }
         Ok(())
     })?;
-    let skipped = &to_verify.never_instantiated;
-    match as_json {
-        true => println!("{:#}", to_json(program, &checked, skipped)),
-        false => print!("{}", to_text(program, &checked, skipped)),
-    }
-    Ok(ExitCode::from(u8::from(!all_proven(&checked, skipped))))
+    Ok(Proof {
+        program,
+        checked,
+        skipped: to_verify.never_instantiated,
+    })
 }
 
 fn all_proven(checked: &[Checked], skipped: &[(String, String)]) -> bool {

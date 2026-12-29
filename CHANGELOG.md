@@ -17,6 +17,8 @@
 - `dg test` chạy cả `@test` trong các module của project mà file được import; tên in ra và bộ lọc có kèm đường dẫn module. Test trong gói `[deps]` không chạy.
 - `dg run|build|check|test|verify file.dg` với file nằm trong `src/` của một project dùng `dg.toml` của project đó (`[c-deps]`, `[deps]`, `[host-deps]`).
 - Đọc hoặc ghi `array[T, N]` bằng chỉ số hằng ngoài phạm vi (`a[10]` khi `N` là 5, `a[-1]`, hằng của header C) là lỗi biên dịch; trước đây chương trình build được rồi panic khi chạy.
+- `dg build --verify`, hoặc `[build] verify = true` trong `dg.toml`: chứng minh hợp đồng và `@no_panic` trước khi build. Phản ví dụ làm chương trình panic thật thì không build; điều chưa
+  kết luận được thì cảnh báo và vẫn build.
 
 ### Sửa
 - Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.

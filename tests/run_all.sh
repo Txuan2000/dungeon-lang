@@ -347,6 +347,39 @@ done < <(grep -l '^import c ' tests/run/*.dg)
 for project in tests/ffi/*/; do
     [ -d "$project" ] && matches_filter "$project" && spawn t_ffi_modes "$project"
 done
+t_build_verify() {
+    local file="$1" wanted_status="$2" wanted="$3" mode="$4" dir="$CASE-bv" args=(--verify)
+    mkdir -p "$dir/src"
+    cp "$file" "$dir/src/main.dg"
+    grep -q '^fn main' "$file" || printf '\nfn main():\n    print(1)\n' >>"$dir/src/main.dg"
+    printf '[package]\nname = "bv"\n' >"$dir/dg.toml"
+    [ "$mode" = manifest ] && { args=(); printf '\n[build]\nverify = true\n' >>"$dir/dg.toml"; }
+    [ "$mode" = cross ] && args+=(--target js)
+    (cd "$dir" && run_dg build "${args[@]}") >"$CASE.o" 2>"$CASE.e"
+    local status=$? built=0
+    if grep -q "chưa có bộ giải cho máy" "$CASE.e"; then
+        echo "SKIP build --verify $file (no solver for this machine)"
+        return
+    fi
+    grep -q "đã build:" "$CASE.e" && built=1
+    if [ "$status" -eq "$wanted_status" ] && [ "$built" -ne "$status" ] && grep -qF -- "$wanted" "$CASE.e"; then
+        pass "build --verify ($mode) $file"
+    else
+        fail "build --verify ($mode) $file (exit $status, cần $wanted_status và: $wanted)"
+        head -n 30 "$CASE.e"
+    fi
+}
+while IFS='|' read -r file status wanted mode; do
+    matches_filter "$file" && spawn t_build_verify "$file" "$status" "$wanted" "$mode"
+done <<'CASES'
+tests/verify/module_proven.dg|0|hàm được chứng minh|flag
+tests/verify/module_proven.dg|0|hàm được chứng minh|cross
+tests/verify/conditional.dg|0|không có phản ví dụ nào được xác nhận nên vẫn build|flag
+tests/verify/contracts_refuted.dg|1|không build:|flag
+tests/verify/contracts_refuted.dg|1|không build:|manifest
+tests/verify/contracts_refuted.dg|1|không build:|cross
+examples/01_hello.dg|0|nên chưa có gì được chứng minh|manifest
+CASES
 for file in tests/panic/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_panic "$file"
 done

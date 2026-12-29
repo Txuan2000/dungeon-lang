@@ -144,6 +144,7 @@ cách dùng:
   dg run [file.dg] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
   dg run --target js [file.dg]                    sinh JavaScript rồi chạy bằng node
   dg build [file.dg] [--release] [--target X] [-o out] [--deny-unsafe]
+  dg build --verify [file.dg] ...                 chứng minh hợp đồng trước (như `dg verify`), có phản ví dụ thật thì không build
   dg build --release --incremental [file.dg] ...  chương trình lớn: sửa xong dịch lại vài giây, chạy có thể chậm hơn 0-30%
   dg build -g [file.dg] ...                       bản có thông tin gỡ lỗi (gdb, lldb, Visual Studio)
   dg build --python [file.dg] ...                 module CPython (.pyd/.so) từ các hàm @export_python
@@ -177,6 +178,7 @@ struct Opts {
     target: Option<String>,
     out: Option<String>,
     deny_unsafe: bool,
+    verify: bool,
     python: bool,
     debugger: bool,
     json: bool,
@@ -202,6 +204,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         target: None,
         out: None,
         deny_unsafe: false,
+        verify: false,
         python: false,
         debugger: false,
         json: false,
@@ -221,6 +224,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--release" => o.release = true,
             "--incremental" => o.incremental = Some(dg_llvm::split::LINES_PER_PART),
             "--deny-unsafe" => o.deny_unsafe = true,
+            "--verify" => o.verify = true,
             "--python" => o.python = true,
             "-g" => o.debugger = true,
             "--json" => o.json = true,
@@ -440,6 +444,7 @@ struct Asked {
     c_notes: bool,
     debugger: bool,
     json: bool,
+    warned: bool,
 }
 
 /// Front end (+ IR validation). Prints diagnostics; Err(None) means errors were already reported.
@@ -515,7 +520,7 @@ fn front(
     });
     match res {
         Ok(mut out) => {
-            if !asked.json {
+            if !asked.json && !asked.warned {
                 for w in &out.warnings {
                     eprint!("{}", w.render(&sm));
                 }
@@ -822,6 +827,11 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if o.json && cmd != "check" {
         return Err(Some(format!("`--json` không dùng được với `dg {cmd}`")));
     }
+    if o.verify && cmd != "build" {
+        return Err(Some(format!(
+            "`--verify` chỉ dùng với `dg build`, không dùng với `dg {cmd}`; chạy riêng phần chứng minh bằng `dg verify`"
+        )));
+    }
     if o.python && !matches!(cmd, "build" | "check" | "emit-c") {
         return Err(Some(format!("`--python` không dùng được với `dg {cmd}`")));
     }
@@ -890,10 +900,15 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         c_notes: cmd != "run",
         debugger: o.debugger,
         json: o.json,
+        warned: false,
     };
     let (mut fe, unsafe_counts) = front(&input, target, &env, &pkgs, mode, asked)?;
     if cmd == "check" {
         return Ok(ExitCode::SUCCESS);
+    }
+    let wanted = o.verify || input.manifest.as_ref().is_some_and(|m| m.verify);
+    if cmd == "build" && wanted {
+        verify::before_build(&input, target, &env, &pkgs)?;
     }
     if js {
         let code = dg_jsgen::emit_js(&fe.program)?;

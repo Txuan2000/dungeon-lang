@@ -25,6 +25,8 @@ pub struct Manifest {
     pub os: String,
     /// `[build] script = "gen.dg"`: project-level script, permissions in `[permissions.build]`.
     pub build_script: Option<String>,
+    /// `[build] verify = true`: `dg build` runs the proofs of `dg verify` first.
+    pub verify: bool,
     /// `[permissions.<c-dep name | build>]` (S11): what that dep's script may do.
     pub permissions: BTreeMap<String, Perms>,
     pub host_deps: HostDeps,
@@ -235,6 +237,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         (None, BTreeMap::new(), HostDeps::default());
     let mut limits = BTreeMap::new();
     let mut runs = BTreeMap::new();
+    let mut verify = false;
     for (k, v) in &t {
         match k.as_str() {
             "package" => {
@@ -272,7 +275,12 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
                 for (k, v) in table(v, "[build]")? {
                     match k.as_str() {
                         "script" => build_script = Some(script_path(v, "build.script")?),
-                        _ => return Err(unknown(k, "[build]", "script")),
+                        "verify" => {
+                            verify = v
+                                .as_bool()
+                                .ok_or("dg.toml: `build.verify` phải là true hoặc false")?
+                        }
+                        _ => return Err(unknown(k, "[build]", "script, verify")),
                     }
                 }
             }
@@ -323,6 +331,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             c_deps,
             os: os.to_string(),
             build_script,
+            verify,
             permissions,
             host_deps,
             limits,
@@ -364,6 +373,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         c_deps,
         os: os.to_string(),
         build_script,
+        verify,
         permissions,
         host_deps,
         limits,
@@ -2059,6 +2069,17 @@ mod script_tests {
         assert!(e.err().unwrap().contains("[permissions.zzz]"));
         let e = parse_manifest(&BASE.replace("gen.dg", "../gen.dg"), "linux");
         assert!(e.err().unwrap().contains("script"));
+    }
+
+    #[test]
+    fn build_verify_is_a_bool_and_off_by_default() {
+        let read =
+            |build: &str| parse_manifest(&format!("[package]\nname = \"a\"\n\n{build}"), "linux");
+        assert!(!read("").unwrap().verify);
+        assert!(!read("[build]\nverify = false\n").unwrap().verify);
+        assert!(read("[build]\nverify = true\n").unwrap().verify);
+        let why = read("[build]\nverify = \"yes\"\n").err().unwrap();
+        assert!(why.contains("true hoặc false"), "{why}");
     }
 
     #[test]

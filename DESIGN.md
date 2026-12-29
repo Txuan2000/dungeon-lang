@@ -2153,6 +2153,10 @@ Không thêm `unsafe`, không đổi runtime C.
   ngược qua cả chuỗi gọi. Hàm gọi đệ quy lẫn nhau được chứng minh cùng nhau (đúng theo độ sâu lời gọi); một hàm trong vòng hỏng thì cả vòng mất `proven`.
 - **Không bảo đảm:** hàm có kết thúc hay không, hết bộ nhớ, hết ngăn xếp. Báo cáo luôn in câu này (`not_checked` trong JSON), và đánh dấu riêng từng hàm có đệ quy (`recursive`). Hàm chỉ `conditional` thì chưa được chứng minh là không panic; báo cáo liệt kê tên từng hàm được giả định.
 - **Chưa kiểm được:** `async fn`, con trỏ C, nội dung `dict`, nội dung `str`, list lồng list (phần bên trong), hàm generic chưa có nơi gọi. Báo cáo nói rõ từng hàm.
+- **`dg build --verify`** (hoặc `[build] verify = true` trong dg.toml) chạy đúng phép chứng minh này trên mã của đích đang build, trước khi sinh mã. Chỉ dừng build khi phản ví dụ
+  đã được chạy thử và **panic thật**; hết giờ, chưa hỗ trợ, còn giả định, phản ví dụ không xác nhận được, hay máy chưa có bộ giải thì cảnh báo và vẫn build, vì mọi phép kiểm lúc chạy
+  vẫn còn (không bỏ phép nào kể cả khi đã chứng minh). Không bật mặc định: một câu hỏi có thể tốn 10 giây và 2 GB, và kết quả hết giờ phụ thuộc máy. Build chéo thì chạy thử phản ví dụ
+  bằng bản cho máy đang dùng. `dg run`, `dg test` không đọc khóa này; khóa trong gói `[deps]` bị bỏ qua.
 - **`requires` mâu thuẫn** làm mọi thứ thành đúng; `dg verify` hỏi thêm một câu cho mỗi hàm và báo khi không đầu vào nào chạy tới cuối hàm.
 - **Kiểm chứng:** `scripts/fuzz_verify.py` so với Python: mọi phép tính và mọi cặp chuyển kiểu số ở giá trị biên, thao tác ngẫu nhiên trên list và struct, hàm ngẫu nhiên có vòng lặp, và hàm ngẫu nhiên gọi
   hàm khác (có hoặc không có hợp đồng, có vòng lặp, thân lớn): bản được chứng minh thì chạy với mọi cặp `i8`. Cài lỗi cố ý vào bộ mã hóa thì bộ này phát hiện. CI chạy nó ở mỗi PR.

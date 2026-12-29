@@ -469,7 +469,8 @@ Các bảng con theo hệ điều hành bổ sung hoặc cộng cấu hình cho 
 
 `dg add raylib` và `dg add sqlite` thêm cấu hình C dependency có sẵn; `dg add @chủ/tên[@phiên-bản]`,
 `dg add <tên> --path <thư mục>` và `dg add <tên> --git <url> --tag <tag>` thêm gói Dungeon. `dg build --deny-unsafe`
-và `dg run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`.
+và `dg run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`. `dg build --verify` (hoặc `[build] verify = true` trong
+`dg.toml`) chứng minh hợp đồng trước khi build: phản ví dụ làm panic thật thì dừng, điều chưa kết luận được thì cảnh báo.
 
 ### Kiểm thử
 

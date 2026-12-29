@@ -119,6 +119,10 @@ const SOLVER_DISTS: &[SolverDist] = &[
     },
 ];
 
+pub fn has_solver() -> bool {
+    SOLVER_DISTS.iter().any(|d| d.host == host_key())
+}
+
 pub fn ensure_solver() -> Result<PathBuf, String> {
     let dist = SOLVER_DISTS
         .iter()
