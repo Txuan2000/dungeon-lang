@@ -1,0 +1,15 @@
+import std.http
+import std.os
+
+fn build() -> http.App:
+    var app = http.app()
+    app.get("/plain", fn(r): http.text(200, "hello"))
+    return app
+
+async fn main():
+    let threads = os.args()[0].parse_int().unwrap_or(1)
+    var opt = http.options()
+    opt.max_connections = 4096
+    match http.bind(os.args()[1], opt):
+        Err(e) => panic(e.text())
+        Ok(s) => print((await s.run_threads(threads, build)).text())
