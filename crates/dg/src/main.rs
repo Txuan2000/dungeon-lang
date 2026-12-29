@@ -17,6 +17,7 @@ mod registry;
 mod release;
 mod rust_dep;
 mod script;
+mod setup;
 mod source;
 mod submit;
 #[allow(unsafe_code)]
@@ -168,7 +169,13 @@ cách dùng:
   dg targets                                       liệt kê target
   dg self-update [--check]                         cập nhật dg (kiểm tra checksum + chữ ký số)
   dg bindgen <header.h> [--target X]               in binding Dungeon sinh từ header C
-  dg toolchain install | keygen | sign | verify | cc   quản lý zig, khóa ký phát hành, biên dịch file C
+  dg install                                       cài mọi thứ project cần (zig, gói, C dep) để các lần build sau chạy offline
+  dg doctor                                        kiểm tra môi trường, báo thiếu thành phần nào (không tải gì)
+  dg toolchain list                                zig, bitwuzla đã cài: phiên bản, dung lượng, trạng thái
+  dg toolchain install [zig|bitwuzla|all]          tải trước từng thành phần (mặc định: zig)
+  dg toolchain verify [zig|bitwuzla]               kiểm tra toàn vẹn thành phần đã cài (exit 1 nếu hỏng)
+  dg toolchain remove <zig|bitwuzla> | --unused   gỡ một thành phần, hoặc dọn bản cũ và file tạm
+  dg toolchain keygen | sign | verify <file> | cc  khóa ký phát hành, kiểm chữ ký, biên dịch file C
   dg --version
 
 Không có file.dg: dùng dg.toml gần nhất từ thư mục hiện tại đi lên (src/main.dg).";
@@ -713,6 +720,8 @@ fn run_command() -> ExitCode {
             _ => fail("cách dùng: dg add <tên>"),
         },
         "update" => registry_cmd(rest, false).unwrap_or_else(fail),
+        "install" => setup::install_project(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
+        "doctor" => setup::doctor(rest),
         "audit" => registry_cmd(rest, true).unwrap_or_else(fail),
         "publish" => publish::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
         "self-update" => match rest {
@@ -753,7 +762,12 @@ fn registry_cmd(args: &[String], audit: bool) -> Result<ExitCode, String> {
         }
     }
     let text = std::fs::read_to_string("dg.toml").map_err(|_| {
-        "không thấy dg.toml trong thư mục hiện tại (tạo project bằng `dg new`)".to_string()
+        let more = if audit {
+            ""
+        } else {
+            "; `dg update` chỉ cập nhật gói của project, muốn cập nhật chính dg dùng `dg self-update`"
+        };
+        format!("không thấy dg.toml trong thư mục hiện tại (tạo project bằng `dg new`){more}")
     })?;
     let mut m = cdeps::parse_manifest(&text, host_target()?.os)?;
     if index.is_some() {
@@ -1444,8 +1458,17 @@ fn add_cmd(name: &str) -> Result<(), String> {
 }
 
 fn toolchain_cmd(args: &[String]) -> ExitCode {
+    let rest = args.get(1..).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("verify") if rest.iter().all(|a| setup::is_component(a)) => {
+            return setup::verify(rest).unwrap_or_else(fail);
+        }
+        Some("remove") => return setup::remove(rest).unwrap_or_else(fail),
+        _ => {}
+    }
     let res = match args.first().map(|s| s.as_str()) {
-        Some("install") => toolchain::ensure_zig().map(|p| println!("{}", p.display())),
+        Some("install") => setup::install_components(rest),
+        Some("list") => setup::list(rest),
         Some("cc") => (|| {
             let o = parse_opts(&args[1..])?;
             let file = o.file.clone().ok_or("thiếu file .c")?;
@@ -1481,7 +1504,7 @@ fn toolchain_cmd(args: &[String]) -> ExitCode {
             [file] => release::verify_file(Path::new(file)).map(|_| println!("chữ ký hợp lệ")),
             _ => Err("cách dùng: dg toolchain verify <file>".into()),
         },
-        _ => Err("cách dùng: dg toolchain install | keygen | sign | verify | dg toolchain cc <file.c> [--release] [--target X] [-o out]".into()),
+        _ => Err("cách dùng: dg toolchain list | install | verify | remove | keygen | sign | cc <file.c> [--release] [--target X] [-o out]".into()),
     };
     res.map_or_else(fail, |_| ExitCode::SUCCESS)
 }

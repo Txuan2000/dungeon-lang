@@ -27,11 +27,12 @@ pub fn uniq() -> String {
 pub const ZIG_VERSION: &str = "0.17.1";
 const DG_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-struct ZigDist {
+pub(crate) struct ZigDist {
     host: &'static str,
     url: &'static str,
     sha256: &'static str,
-    exe_sha256: &'static str,
+    pub(crate) exe_sha256: &'static str,
+    pub(crate) tree_sha256: &'static str,
     size: u64,
 }
 
@@ -42,6 +43,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
         sha256: "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
         exe_sha256: "8d6f248cdb0fc2ecd5e17c5282ef3f8a4b614beac12e6d27d12462cde59fe56b",
+        tree_sha256: "e3d21bdfcf5cf4b640e35d2d8c26e81139fba696852f0d3e640d22c1eb4d0565",
         size: 100343666,
     },
     ZigDist {
@@ -49,6 +51,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-windows-0.17.1.zip",
         sha256: "4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15",
         exe_sha256: "656322ca411d3003dce9225e20b934c83bb56b4746a567860a8f18e7c0f5adc3",
+        tree_sha256: "f185345a54c50e049f4e3cbaddb50ef56cda33a54fcb2080bf8bc04249e5b217",
         size: 96063469,
     },
     ZigDist {
@@ -56,6 +59,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
         sha256: "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
         exe_sha256: "58959f01285c05a74276f09327b551d42ed6006bf325a78dc661a024e314987b",
+        tree_sha256: "558d8c969f2aa08dd4d8b89cf0cc4392dc4e61b657783a0980b6d7fee5498d95",
         size: 57411036,
     },
     ZigDist {
@@ -63,6 +67,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
         sha256: "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
         exe_sha256: "e7eef14c4b674845fa65bbd6ad0dbf82037f6cb4364db7973ed23579a5fc26c0",
+        tree_sha256: "9b7c57f3af7c241662ccf257fa79733b4f31e1a96e6f4bdac140bc77498271c6",
         size: 52977364,
     },
     ZigDist {
@@ -70,6 +75,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz",
         sha256: "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
         exe_sha256: "f1790ce0249d3cf539e695fbda027bde282464e701429ff3ea8a5253dece3cf0",
+        tree_sha256: "8d56daf87ad14157fae3b8f6d293f5a3fd12c92219a4901f7bbb3a49b84df852",
         size: 59496824,
     },
     ZigDist {
@@ -77,6 +83,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
         sha256: "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
         exe_sha256: "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+        tree_sha256: "ccb0ba7d52bb806d8a92ac258169d5a8cf74086d9754bfed9ee854df5a0361f9",
         size: 54001240,
     },
 ];
@@ -85,11 +92,11 @@ pub const SOLVER_VERSION: &str = "0.11.1";
 pub const SOLVER_MEMORY_MB: u64 = 2048;
 const LEAST_SOLVER_MEMORY_MB: u64 = 256;
 
-struct SolverDist {
+pub(crate) struct SolverDist {
     host: &'static str,
     asset: &'static str,
-    sha256: &'static str,
-    exe_sha256: &'static str,
+    pub(crate) sha256: &'static str,
+    pub(crate) exe_sha256: &'static str,
 }
 
 const SOLVER_DISTS: &[SolverDist] = &[
@@ -123,6 +130,21 @@ pub fn has_solver() -> bool {
     SOLVER_DISTS.iter().any(|d| d.host == host_key())
 }
 
+pub(crate) fn solver_root() -> Result<PathBuf, String> {
+    Ok(toolchain_root()?.join("bitwuzla"))
+}
+
+pub(crate) fn solver_exe(dir: &Path) -> PathBuf {
+    dir.join("bin").join(match cfg!(windows) {
+        true => "bitwuzla.exe",
+        false => "bitwuzla",
+    })
+}
+
+pub(crate) fn solver_dist() -> Option<&'static SolverDist> {
+    SOLVER_DISTS.iter().find(|d| d.host == host_key())
+}
+
 pub fn ensure_solver() -> Result<PathBuf, String> {
     let dist = SOLVER_DISTS
         .iter()
@@ -132,12 +154,9 @@ pub fn ensure_solver() -> Result<PathBuf, String> {
         "https://github.com/bitwuzla/bitwuzla/releases/download/{SOLVER_VERSION}/Bitwuzla-{}-static.zip",
         dist.asset
     );
-    let root = dg_home()?.join("toolchain").join("bitwuzla");
+    let root = solver_root()?;
     let (dir, _) = fetch_archive(&root, &url, Some(dist.sha256), true, None)?;
-    let exe = dir.join("bin").join(match cfg!(windows) {
-        true => "bitwuzla.exe",
-        false => "bitwuzla",
-    });
+    let exe = solver_exe(&dir);
     let actual = file_sha256(&exe)?;
     if actual != dist.exe_sha256 {
         return Err(format!(
@@ -337,8 +356,50 @@ fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
     })
 }
 
-const MARKER: &str = ".dg-sha256";
-const ZIG_CHECKED: &str = ".dg-exe-ok";
+pub(crate) const MARKER: &str = ".dg-sha256";
+pub(crate) const ZIG_CHECKED: &str = ".dg-exe-ok";
+
+pub(crate) fn search_path() -> std::ffi::OsString {
+    std::env::var_os("PATH").unwrap_or_default()
+}
+
+pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = Command::new("cmd")
+            .raw_arg(format!("/c dir /-c \"{}\"", dir.display()))
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let line = text
+            .lines()
+            .rev()
+            .find(|l| l.chars().any(|c| c.is_ascii_digit()))?;
+        line.split(|c: char| !c.is_ascii_digit())
+            .rfind(|s| !s.is_empty())?
+            .parse()
+            .ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let out = Command::new("df").args(["-Pk"]).arg(dir).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let kb: u64 = text
+            .lines()
+            .nth(1)?
+            .split_whitespace()
+            .nth(3)?
+            .parse()
+            .ok()?;
+        kb.checked_mul(1024)
+    }
+}
+
+pub(crate) fn user_dg_dir() -> Option<PathBuf> {
+    #[allow(deprecated)]
+    std::env::home_dir().map(|h| h.join(".dg"))
+}
 
 pub(crate) fn dg_home() -> Result<PathBuf, String> {
     static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
@@ -399,7 +460,7 @@ fn private_dir(temp: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn host_key() -> String {
+pub(crate) fn host_key() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
 
@@ -407,11 +468,15 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn zig_exe(dir: &Path) -> PathBuf {
+pub(crate) fn zig_exe(dir: &Path) -> PathBuf {
     dir.join(if cfg!(windows) { "zig.exe" } else { "zig" })
 }
 
-fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
+pub(crate) fn toolchain_root() -> Result<PathBuf, String> {
+    Ok(dg_home()?.join("toolchain"))
+}
+
+pub(crate) fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
     let dist = ZIG_DISTS
         .iter()
         .find(|d| d.host == host_key())
@@ -422,12 +487,12 @@ fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
     Ok((dist, dir))
 }
 
-fn zig_installed(dist: &ZigDist, d: &Path) -> bool {
+pub(crate) fn zig_installed(dist: &ZigDist, d: &Path) -> bool {
     fs::read_to_string(d.join(MARKER)).is_ok_and(|m| m.trim() == dist.sha256)
         && zig_exe(d).is_file()
 }
 
-fn file_sha256(p: &Path) -> Result<String, String> {
+pub(crate) fn file_sha256(p: &Path) -> Result<String, String> {
     let io = |e: std::io::Error| format!("không đọc được {}: {e}", p.display());
     let mut f = fs::File::open(p).map_err(io)?;
     let mut h = Sha256::new();
@@ -448,7 +513,7 @@ fn zig_checked_stamp(want: &str, exe: &Path) -> Option<String> {
     Some(format!("{want} {} {}", m.len(), t.ok()?.as_nanos()))
 }
 
-fn check_zig_exe(want: &str, dir: &Path) -> Result<(), String> {
+pub(crate) fn check_zig_exe(want: &str, dir: &Path) -> Result<(), String> {
     let exe = zig_exe(dir);
     let stamp_file = dir.join(ZIG_CHECKED);
     let stamp = zig_checked_stamp(want, &exe);
@@ -1030,12 +1095,16 @@ fn compile_obj(
         .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
     if !out.status.success() {
         let _ = fs::remove_file(&tmp);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let why = match stderr.contains("exceptions disabled") {
+            true => "\ncách sửa: target wasm32 biên dịch C++ không có ngoại lệ, nên mã dùng `throw`/`try`/`catch` không dịch được; bỏ ngoại lệ khỏi thư viện (trả mã lỗi) hoặc build cho target native",
+            false => "",
+        };
         return Err(format!(
-            "c-dep `{}`: biên dịch `{src}` thất bại ({}):\n{}{}",
+            "c-dep `{}`: biên dịch `{src}` thất bại ({}):\n{}{stderr}{why}",
             r.dep.name,
             target.triple,
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
         ));
     }
     fs::rename(&tmp, obj).map_err(|e| format!("không ghi được {}: {e}", obj.display()))
