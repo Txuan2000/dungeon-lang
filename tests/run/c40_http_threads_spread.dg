@@ -31,7 +31,8 @@ fn build(made: Arc[int], inside: Arc[int]) -> http.App:
 
 async fn hang(inside: Arc[int]) -> http.Response:
     let before = add(inside)
-    await task.sleep_ms(3600000)
+    while true:
+        await task.sleep_ms(1)
     return http.text(200, "không bao giờ trả")
 
 async fn echo(s: ws.Socket, inside: Arc[int]):
@@ -94,7 +95,6 @@ async fn main():
             let extra = ok(await net.connect(late))
             let waiting = extra
             let answer = ask(waiting, "/ten")
-            await task.sleep_ms(60)
             open[4].close()
             print("chỗ trống về đúng thread:", (await answer).split(" ")[0] == f"{owners[4]}")
             extra.close()

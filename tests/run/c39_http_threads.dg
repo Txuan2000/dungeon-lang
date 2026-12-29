@@ -7,7 +7,7 @@ fn ok[T](r: owned Result[T, net.Error]) -> T:
         Ok(v) => return v
         Err(e) => panic(e.text())
 
-fn build(seen: Arc[int]) -> http.App:
+fn build(seen: Arc[int], finish: Arc[bool]) -> http.App:
     var app = http.app()
     app.get("/cong/:n", fn(r):
         seen.update(fn(all: inout int):
@@ -15,15 +15,16 @@ fn build(seen: Arc[int]) -> http.App:
         )
         return http.text(200, r.param("n"))
     )
-    app.on_async("GET", "/cham", fn(r): slow(seen))
+    app.on_async("GET", "/cham", fn(r): slow(seen, finish))
     app.after(fn(r, res): res.with_header("X-Nguon", "make"))
     return app
 
-async fn slow(seen: Arc[int]) -> http.Response:
+async fn slow(seen: Arc[int], finish: Arc[bool]) -> http.Response:
     seen.update(fn(all: inout int):
         all += 1000
     )
-    await task.sleep_ms(200)
+    while not finish.get():
+        await task.sleep_ms(1)
     return http.text(200, "trả lời đủ")
 
 async fn ask(addr: str, path: str) -> str:
@@ -43,11 +44,12 @@ async fn ask(addr: str, path: str) -> str:
 
 async fn main():
     let seen = arc(0)
+    let finish = arc(false)
     match http.bind("127.0.0.1:0", http.options()):
         Err(e) => print(e.text())
         Ok(server) =>
             let addr = server.local_addr()
-            let running = server.run_threads(4, fn(): build(seen))
+            let running = server.run_threads(4, fn(): build(seen, finish))
             var asked: list[task.Task[str]] = []
             for i in range(1, 41):
                 let to = addr
@@ -60,7 +62,9 @@ async fn main():
             let waiting = ask(to, "/cham")
             while seen.get() < 1000:
                 await task.sleep_ms(1)
-            await server.drain(5000)
+            let drained = server.drain(60000)
+            finish.set(true)
+            await drained
             print("request đang chạy:", await waiting)
             print((await running).text())
             match await net.connect(addr):
@@ -70,4 +74,4 @@ async fn main():
         Err(e) => print(e.text())
         Ok(server) =>
             server.close()
-            print("đóng trước khi chạy:", (await server.run_threads(2, fn(): build(seen))).text())
+            print("đóng trước khi chạy:", (await server.run_threads(2, fn(): build(seen, finish))).text())
