@@ -192,8 +192,12 @@ struct Saved:
     pem: str
     until: int
 
+## Thời gian giữ một danh sách thu hồi đã tải (1 giờ).
+## @internal
 const LIST_MS: int = 3600000
 
+## Cỡ tối đa của một danh sách thu hồi (64 MiB).
+## @internal
 const MAX_LIST: int = 67108864
 
 ## @internal

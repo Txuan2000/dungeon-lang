@@ -84,7 +84,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             entry: &entry_text,
         };
         println!("đang tải lên {url} và mở pull request vào registry...");
-        println!("{}", submit::submit(&package, &release, &submit::gh)?);
+        println!("{}", submit::submit(&package, &release, &toolchain::gh)?);
         return Ok(());
     }
     println!("chưa đăng gì lên mạng. Chạy lại với `--submit` để tự làm hai bước sau, hoặc tự làm:");

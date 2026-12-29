@@ -1,7 +1,6 @@
 use base64::Engine;
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 const REGISTRY: &str = "Txuan2000/dungeon-registry";
@@ -21,18 +20,6 @@ pub struct Release {
 }
 
 type Github<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
-
-pub fn gh(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("gh").args(args).output().map_err(|e| {
-        format!("`--submit` cần GitHub CLI (`gh`): {e}\n  = cài tại https://cli.github.com rồi chạy `gh auth login`")
-    })?;
-    if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        let answer = String::from_utf8_lossy(&out.stdout);
-        return Err(format!("gh: {} {}", why.trim(), answer.trim()));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
 
 pub fn release_of(url: &str, tarball_name: &str) -> Result<Release, String> {
     let parts: Vec<&str> = url.split('/').collect();

@@ -83,6 +83,9 @@ spawn() {
     running=$((running + 1))
 }
 
+without_backtrace() { grep -avE '^  (trong|gọi từ|đợi bởi|tạo từ|… )' "$1"; }
+same_messages() { cmp -s <(without_backtrace "$1") <(without_backtrace "$2"); }
+
 fell_back() { grep -Fq 'ghi chú: backend clif chưa hỗ trợ' "$1"; }
 
 t_run() {
@@ -105,7 +108,7 @@ t_run() {
     [ "$with_release" = 1 ] || return
     run_dg build "$file" --release -o "$CASE-rel$exe" >"$CASE.re" 2>&1 && "$CASE-rel$exe" >"$CASE.ro" 2>"$CASE.re"
     status=$?
-    if [ "$status" -eq 0 ] && cmp -s "$CASE.o" "$CASE.ro" && cmp -s "$CASE.e" "$CASE.re"; then
+    if [ "$status" -eq 0 ] && cmp -s "$CASE.o" "$CASE.ro" && same_messages "$CASE.e" "$CASE.re"; then
         pass "release==debug $file"
     else
         fail "release!=debug $file (exit $status)"

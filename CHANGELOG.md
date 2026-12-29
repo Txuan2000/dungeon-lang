@@ -30,7 +30,7 @@
 - `fetch.Request.check_revoked`: tự tải danh sách thu hồi từ địa chỉ ghi trong chứng chỉ, kể cả danh sách chia nhỏ như của Let's Encrypt. Mặc định tắt. Kèm `TlsStream.sent_certificates()` và
   `crypto.certificate_revocation_urls(der)`.
 - `task.catch_panic(fn(): work())` trả `Result[T, str]`: panic bên trong chỉ dừng phần việc đó cùng các task nó gọi, giải phóng mọi giá trị của chúng, và chương trình chạy tiếp. Gồm cả panic trong
-  `task.blocking`. Chương trình có dùng chậm hơn khoảng 7–10% ở phần gọi task; không dùng thì như cũ.
+  `task.blocking`. Có dùng thì mọi hàm giữ `str`, `list`, `dict`... chậm hơn: thường 5–10%, nhiều nhất khoảng 4 ns mỗi lần gọi; mã tính số không đổi. Không dùng thì như cũ.
 - `http.App.catch_panics()`: handler, middleware, hàm stream hay hàm WebSocket bị panic thì chỉ request đó hỏng (500), server chạy tiếp.
 - `dg publish --submit`: tải gói lên bản phát hành GitHub trong `--url` rồi mở pull request vào registry, qua `gh` của người dùng. Không có cờ này thì vẫn không gửi gì đi.
 - Hết bộ nhớ lúc gọi một `async fn` nay báo đúng dòng gọi; trước đây bản release in dòng của lần cấp phát trước đó.

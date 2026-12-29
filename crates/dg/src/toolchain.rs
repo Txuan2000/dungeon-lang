@@ -2930,6 +2930,18 @@ fn leave_ctrl_c_to_child() {
     }
 }
 
+pub fn gh(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("gh").args(args).output().map_err(|e| {
+        format!("`--submit` cần GitHub CLI (`gh`): {e}\n  = cài tại https://cli.github.com rồi chạy `gh auth login`")
+    })?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let answer = String::from_utf8_lossy(&out.stdout);
+        return Err(format!("gh: {} {}", why.trim(), answer.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// `dg run --target js`: runs the emitted file with `node` (stdio and env inherited, like `run_exe`).
 pub fn run_node(js: &Path, args: &[String]) -> Result<i32, String> {
     leave_ctrl_c_to_child();

@@ -1757,6 +1757,8 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   phần việc bị dừng đang mở không tự đóng.
 - **JavaScript:** guard gắn vào đối tượng task; task thuộc guard đã dừng ném `STOPPED` ở lần `await` kế tiếp.
 - **Đo** (release, windows-x64): gọi một `async fn` xong ngay 244 → 250 ns khi không dùng, 266 ns khi chương trình có dùng; mỗi lần bọc thêm khoảng 0,7 µs.
+  Mọi hàm giữ giá trị heap đăng ký một khung dọn: đếm từ bằng `dict` 351 → 377 ms, dựng và duyệt cây 234 → 255 ms, `fib(40)` 383 → 383 ms, sàng 425 → 430 ms; hàm rất nhỏ giữ `str` thêm khoảng 4 ns
+  mỗi lần gọi và không còn được rút gọn. Có thể giảm bằng cách bỏ khung cho hàm mà `never_panics` chứng minh được.
 - **Kiểm:** `run/c49`, `c50`, `c51` trên C, Cranelift, LLVM và JS; `crates/dg/tests/catch_panic.rs` đếm cấp phát qua 2000 lần panic. Khi phát triển, cả `tests/run_all.sh` đã chạy với phép biến đổi này bật cho
   mọi chương trình (1268 ca đạt).
 
