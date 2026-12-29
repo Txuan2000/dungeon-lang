@@ -1,0 +1,10 @@
+# expect-panic: chỉ số ngoài phạm vi
+import c "cbits.h" as c
+
+@safe
+fn main():
+    unsafe:
+        var p = c.Packet_zero()
+        c.Packet_set_ports(p, 2, 5)
+        print(c.Packet_get_ports(p, 2))
+        c.Packet_set_ports(p, 3, 5)

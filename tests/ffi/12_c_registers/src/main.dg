@@ -1,0 +1,19 @@
+import c "board.h" as b
+
+@safe
+fn main():
+    unsafe:
+        b.interrupts_set(b.interrupts_get() * 2)
+        print(b.interrupts_get())
+        let c = b.control()
+        b.Control_set_enable(c, 1)
+        print(b.Control_get_enable(c), b.Control_get_speed(c))
+        let f = b.frame()
+        b.Frame_set_length(f, 4000000000)
+        b.Frame_set_ports(f, 1, 65535)
+        print(b.Frame_get_length(f), b.Frame_get_ports(f, 0), b.Frame_get_ports(f, 1), b.Frame_get_ports(f, 2))
+        let p = b.point()
+        b.point_move(p, 41)
+        var local = p.read()
+        b.point_move(local, 1)
+        print(p.read(), local)

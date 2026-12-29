@@ -48,6 +48,7 @@ struct Ints:
 struct Mixed:
     count: i32
     data: array[f32, 4]
+    u: Mixed_u
     cb: cfn(i32)
     pts: ptr[Vec2]
     name: ptr[u8]
@@ -92,6 +93,12 @@ struct FILE
 struct Sys:
     fd: i32
     size: Size
+
+@c_type("__typeof__(((Mixed*)0)->u)")
+@c_union
+struct Mixed_u:
+    i: i32
+    f: f32
 
 @extern("init")
 fn init(width: i32, height: i32, title: str)

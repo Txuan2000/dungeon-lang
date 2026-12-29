@@ -1506,6 +1506,10 @@ fn bindgen_cmd(args: &[String]) -> Result<(), String> {
             println!("# {} là {}", s.name, s.why);
             continue;
         }
+        if s.through_functions {
+            println!("# {}: {}; {}", s.name, s.why, s.fix);
+            continue;
+        }
         println!("# bỏ qua: {} — {}", s.name, s.why);
         if s.noted {
             let fix = s.fix.replace(dg_cbind::WRAPPER_PLACE, "");

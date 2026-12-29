@@ -1052,7 +1052,33 @@ pub fn translate_c(
     content_key: &str,
     extra: &str,
 ) -> Result<String, String> {
+    read_header(zig, target, env, header, content_key, extra, "translate-c")
+}
+
+pub fn record_layouts(
+    zig: &Path,
+    target: &Target,
+    env: &CEnv,
+    header: &str,
+    content_key: &str,
+    extra: &str,
+) -> Result<String, String> {
+    read_header(zig, target, env, Some(header), content_key, extra, "cc")
+}
+
+fn read_header(
+    zig: &Path,
+    target: &Target,
+    env: &CEnv,
+    header: Option<&str>,
+    content_key: &str,
+    extra: &str,
+    tool: &str,
+) -> Result<String, String> {
     let mut h = Sha256::new();
+    if tool != "translate-c" {
+        h.update(tool);
+    }
     h.update(extra);
     h.update(format!(
         "{ZIG_VERSION}\0{}\0{}\0",
@@ -1090,7 +1116,20 @@ pub fn translate_c(
     }
     let mut cmd = zig_command(zig)?;
     cmd.current_dir(&dir)
-        .args(["translate-c", "-lc", "-target", target.triple]);
+        .args([tool, "-lc", "-target", target.triple]);
+    if tool == "cc" {
+        let now = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos();
+        let past_the_zig_cache = format!("-DDG_READ={now}");
+        cmd.args(["-w", "-c", "-xc", "-o", "layouts.o", &past_the_zig_cache])
+            .args([
+                "-Xclang",
+                "-fdump-record-layouts-complete",
+                "-ferror-limit=0",
+            ]);
+    }
     cmd.args(env.include_args());
     cmd.args(env.defines.iter().map(|d| format!("-D{d}")));
     let raw = dir.join(format!("out.{}.tmp", uniq()));
@@ -1102,13 +1141,24 @@ pub fn translate_c(
         .stdout(raw_file)
         .output();
     let text = fs::read_to_string(&raw);
-    let kept = matches!(&run, Ok(o) if o.status.success())
+    let kept = tool == "translate-c"
+        && matches!(&run, Ok(o) if o.status.success())
         && text.is_ok()
         && fs::rename(&raw, &out_file).is_ok();
     if !kept {
         let _ = fs::remove_file(&raw);
     }
     let out = run.map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+    if tool == "cc" {
+        let _ = fs::remove_file(dir.join("layouts.o"));
+        let refused = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() || only_const_members_refused(&refused) {
+            let layouts = text.map_err(|e| format!("không đọc được kết quả của clang: {e}"))?;
+            let answer = format!("{layouts}{refused}");
+            write_atomic(&out_file, answer.as_bytes())?;
+            return Ok(answer);
+        }
+    }
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         if !extra.is_empty() && why.contains("wrapper.h:") {
@@ -1122,6 +1172,11 @@ pub fn translate_c(
     }
     let _ = fs::write(&marker, "");
     text.map_err(|e| format!("không đọc được kết quả của translate-c: {e}"))
+}
+
+fn only_const_members_refused(clang: &str) -> bool {
+    let mut errors = clang.lines().filter(|l| l.contains("error: ")).peekable();
+    errors.peek().is_some() && errors.all(|l| l.contains("const-qualified"))
 }
 
 fn zig_command(zig: &Path) -> Result<Command, String> {

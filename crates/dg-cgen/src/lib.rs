@@ -1469,7 +1469,12 @@ static PyObject* dg_pyout_$K(const $C* v) {
                     if !*is_tuple {
                         fmt.push_str(&lit(&format!("{name}=")));
                     }
-                    fmt.push_str(&self.fmt_stmt(t, &lv, "sb"));
+                    if c_struct && matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool) {
+                        let shown = self.fmt_stmt(t, "x", "sb");
+                        fmt.push_str(&format!("{{ {} x = {lv}; {shown} }} ", self.cty(t)));
+                    } else {
+                        fmt.push_str(&self.fmt_stmt(t, &lv, "sb"));
+                    }
                 }
                 if *is_tuple && fields.len() == 1 {
                     fmt.push_str(&lit(","));
@@ -2550,6 +2555,9 @@ static PyObject* dg_pyout_$K(const $C* v) {
     /// types (`char*`, `const T*`) convert without warnings.
     fn c_call(&mut self, f: &Func, fid: FuncId, args: &[Operand], pre: &mut String) -> String {
         let callee = &self.p.funcs[fid];
+        if let Some((verb, place)) = callee.c_access() {
+            return self.c_access(f, callee, (verb, place), args, pre);
+        }
         let mut a = Vec::new();
         let mut frees = String::new();
         for op in args {
@@ -2583,6 +2591,71 @@ static PyObject* dg_pyout_$K(const $C* v) {
         let rc = self.cty(&callee.ret);
         let _ = write!(pre, "{rc} {r} = {call}; {frees}dg_cabi_out(); ");
         r
+    }
+
+    fn c_access(
+        &mut self,
+        f: &Func,
+        callee: &Func,
+        (verb, place): (&str, &str),
+        args: &[Operand],
+        pre: &mut String,
+    ) -> String {
+        let ret = self.cty(&callee.ret);
+        if verb == "zero" {
+            return self.zero(&callee.ret);
+        }
+        let mut ops: Vec<(String, Ty)> = args.iter().map(|a| self.operand(f, a)).collect();
+        let value = (verb != "get").then(|| ops.pop()).flatten();
+        let loc = self.loc.clone();
+        let mut owner = String::new();
+        let mut lv = match place.strip_prefix('.') {
+            Some(path) => {
+                let (e, t) = ops.remove(0);
+                match &t {
+                    Ty::Ptr(inner) | Ty::Ref(inner) => {
+                        owner = self.cty(inner);
+                        format!("(({owner}*)({e}))->{path}")
+                    }
+                    _ => format!("({e}).{path}"),
+                }
+            }
+            None => place.to_string(),
+        };
+        for (i, _) in &ops {
+            let len = format!("(int64_t)(sizeof({lv}) / sizeof({lv}[0]))");
+            let _ = write!(
+                pre,
+                "if ((uint64_t)({i}) >= (uint64_t){len}) dg_panic_index({i}, {len}, {loc}); "
+            );
+            lv = format!("{lv}[{i}]");
+        }
+        let Some((value, ty)) = value else {
+            let r = self.fresh();
+            let cast = if matches!(callee.ret, Ty::Ptr(_) | Ty::CFn(..)) {
+                format!("({ret})")
+            } else {
+                String::new()
+            };
+            let _ = write!(pre, "{ret} {r} = {cast}{lv}; ");
+            return r;
+        };
+        if verb == "bits" {
+            let (t, c) = (self.fresh(), self.cty(&ty));
+            let path = &place[1..];
+            let msg = c_lit(&format!("giá trị không vừa bitfield `{path}`"));
+            let _ = write!(
+                pre,
+                "{{ {owner} {t} = {{0}}; {t}.{path} = {value}; if (({c}){t}.{path} != {value}) dg_panic_cstr_at({loc}, {msg}); }} "
+            );
+        }
+        let cast = if matches!(ty, Ty::Ptr(_)) {
+            "(void*)"
+        } else {
+            ""
+        };
+        let _ = write!(pre, "{lv} = {cast}({value}); ");
+        "0".into()
     }
 
     fn variant(&mut self, id: TypeId, v: u32, payload: &[String]) -> String {

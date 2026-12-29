@@ -15,12 +15,29 @@ pub fn volatile(name: &str, dims: usize) -> String {
 }
 
 fn is_volatile(key: &str, element: &str) -> String {
-    format!("enum {{ dg_ask_volatile_{key} = _Generic(&({element}), volatile __typeof__({element})*: 1, default: 0) }};\n")
+    let constant = constant(&format!("volatile_{key}"), element, 0);
+    format!("enum {{ dg_ask_volatile_{key} = _Generic(&({element}), volatile __typeof__({element})*: 1, default: 0) }}; {constant}")
 }
 
 pub fn volatile_field(key: &str, c_type: &str, field: &str, ty: &str) -> String {
     let dims = "[0]".repeat(ty.matches("array[").count());
     is_volatile(key, &format!("(({c_type}*)0)->{field}{dims}"))
+}
+
+pub fn member(key: &str, c_type: &str, path: &str, dims: usize) -> String {
+    let place = format!("(({c_type}*)0)->{path}");
+    let constant = constant(key, &place, dims);
+    let spelled_out_by_zig = format!("((struct {{ {c_type} v; int b : 1; }}*)0)->v.{path}");
+    format!("typedef __typeof__({spelled_out_by_zig}) dg_ask_type_{key}; {constant}")
+}
+
+pub fn constant(key: &str, place: &str, dims: usize) -> String {
+    let element = format!("{place}{}", "[0]".repeat(dims));
+    format!("enum {{ dg_ask_const_{key} = _Generic((__typeof__({element})*)0, const __typeof__({element})*: 1, default: 0) }};\n")
+}
+
+pub fn asks_about_a_member(question: &str) -> bool {
+    question.starts_with("typedef __typeof__(")
 }
 
 pub fn alignment(c_type: &str) -> String {
@@ -52,35 +69,52 @@ pub fn asks_about_volatile(question: &str) -> bool {
 }
 
 fn key(c_type: &str) -> String {
-    c_type.replace(' ', "_")
+    c_type.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
 }
 
-pub struct Answers(HashMap<String, u64>);
+pub struct Answers {
+    numbers: HashMap<String, u64>,
+    types: HashMap<String, String>,
+}
 
 impl Answers {
     pub fn new(zig: &str) -> Answers {
-        let found = statements(zig).into_iter().filter_map(|s| {
-            let d = parse_decl(&s)?;
-            let name = d.name.strip_prefix("dg_ask_")?.to_string();
-            match d.kind {
-                Kind::Const { rhs, .. } => Some((name, rhs.parse().ok()?)),
-                _ => None,
+        let (mut numbers, mut types) = (HashMap::new(), HashMap::new());
+        for d in statements(zig).iter().filter_map(|s| parse_decl(s)) {
+            let (Some(name), Kind::Const { rhs, .. }) = (d.name.strip_prefix("dg_ask_"), d.kind)
+            else {
+                continue;
+            };
+            if let Some(member) = name.strip_prefix("type_") {
+                types.insert(member.to_string(), rhs);
+            } else if let Ok(n) = rhs.parse() {
+                numbers.insert(name.to_string(), n);
             }
-        });
-        Answers(found.collect())
+        }
+        Answers { numbers, types }
+    }
+
+    pub fn member_type(&self, key: &str) -> Option<&str> {
+        self.types.get(key).map(String::as_str)
+    }
+
+    pub fn is_const(&self, key: &str) -> Option<bool> {
+        self.numbers.get(&format!("const_{key}")).map(|v| *v == 1)
     }
 
     pub fn is_volatile(&self, name: &str) -> Option<bool> {
-        self.0.get(&format!("volatile_{name}")).map(|v| *v == 1)
+        self.numbers
+            .get(&format!("volatile_{name}"))
+            .map(|v| *v == 1)
     }
 
     pub fn alignment(&self, c_type: &str) -> Option<u32> {
-        let v = self.0.get(&format!("align_{}", key(c_type)))?;
+        let v = self.numbers.get(&format!("align_{}", key(c_type)))?;
         u32::try_from(*v).ok()
     }
 
     pub fn macro_value(&self, name: &str, long_bits: u32) -> Option<(String, String)> {
-        let part = |p: &str| self.0.get(&format!("{p}_{name}")).copied();
+        let part = |p: &str| self.numbers.get(&format!("{p}_{name}")).copied();
         let kind = usize::try_from(part("kind")?).ok()?.checked_sub(1)?;
         let bits = part("low")? | part("mid")? << 31 | part("high")? << 62;
         let ty = match C_TYPES.get(kind)?.1 {

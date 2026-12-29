@@ -6,13 +6,15 @@
 //! general Zig parser: top-level declarations start at column 0 and end when brackets balance.
 #![forbid(unsafe_code)]
 
+mod access;
 mod cause;
 mod num;
 mod probe;
 
+use access::{Access, Owner};
 use cause::{dungeon_name, Cause};
 pub use cause::{Skipped, WRAPPER_PLACE};
-pub use probe::{asks_about_a_macro, asks_about_volatile};
+pub use probe::{asks_about_a_macro, asks_about_a_member, asks_about_volatile};
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,6 +35,8 @@ pub struct Opts<'a> {
     pub static_fns: Option<&'a std::collections::HashSet<String>>,
     /// translate-c output of the header followed by `Binding::questions`; `None` before they were asked.
     pub answers: Option<&'a str>,
+    /// Record layouts clang prints for the header followed by `Binding::layouts`; `None` before they were asked.
+    pub layouts: Option<&'a str>,
 }
 
 pub struct Binding {
@@ -42,6 +46,8 @@ pub struct Binding {
     pub skipped: Vec<Skipped>,
     /// C lines whose translation settles what the Zig source alone does not say: pass it back as `Opts::answers`.
     pub questions: Vec<String>,
+    /// C lines that make clang print the members the Zig source hides: pass its output back as `Opts::layouts`.
+    pub layouts: Vec<String>,
 }
 
 /// Dungeon keywords (language reference §2) plus `const`, `self`, `pass`.
@@ -87,6 +93,7 @@ struct Decl {
     rest: String,
 }
 
+#[derive(Default)]
 struct CStruct {
     name: String,
     c_type: String,
@@ -97,6 +104,14 @@ struct CStruct {
     partial: bool,
     dropped: Vec<(String, Cause)>,
     limit: Option<Cause>,
+    is_own: bool,
+    is_demoted: bool,
+}
+
+struct Unnamed {
+    zig: String,
+    is_union: bool,
+    body: Option<String>,
 }
 
 const MAX_ALIGN: u32 = 16;
@@ -129,6 +144,8 @@ pub fn generate(zig_src: &str, baseline_zig_src: &str, opts: &Opts) -> Binding {
         warnings: warnings(zig_src),
         answers: opts.answers.map(probe::Answers::new),
         questions: Vec::new(),
+        layouts: Vec::new(),
+        records: opts.layouts.map(access::records).unwrap_or_default(),
         skipped: Vec::new(),
         used: HashSet::new(),
         structs: Vec::new(),
@@ -144,6 +161,8 @@ struct Gen<'a> {
     warnings: HashMap<String, String>,
     answers: Option<probe::Answers>,
     questions: Vec<String>,
+    layouts: Vec<String>,
+    records: HashMap<String, access::Record>,
     skipped: Vec<Skipped>,
     /// Names of emitted items (one namespace for structs, fns and consts).
     used: HashSet<String>,
@@ -170,6 +189,7 @@ impl Gen<'_> {
         }
 
         let mut candidates = Vec::new();
+        let mut unnamed = Vec::new();
         for d in decls {
             let Kind::Const {
                 public,
@@ -179,14 +199,20 @@ impl Gen<'_> {
             else {
                 continue;
             };
-            let is_union = rhs.starts_with("extern union");
+            let is_union = rhs.starts_with("extern union")
+                || (rhs.starts_with("opaque") && d.name.starts_with("union_"));
             if is_union || rhs.starts_with("extern struct") || rhs.starts_with("opaque") {
-                if !public {
-                    continue; // anonymous helper types (`const struct_unnamed_1`): no C name
-                }
                 let body = rhs
                     .starts_with("extern ")
                     .then(|| inside_braces(rhs).to_string());
+                if !public {
+                    unnamed.push(Unnamed {
+                        zig: d.name.clone(),
+                        is_union,
+                        body,
+                    });
+                    continue;
+                }
                 let (kw, prefix) = if is_union {
                     ("union", "union_")
                 } else {
@@ -205,7 +231,7 @@ impl Gen<'_> {
                     None => (d.name.clone(), d.name.clone()),
                 };
                 candidates.push((d.name.clone(), name, c_type, is_union, body));
-            } else if *public {
+            } else if *public || d.name.starts_with("enum_unnamed_") {
                 self.aliases.insert(d.name.clone(), rhs.clone());
             }
         }
@@ -236,18 +262,16 @@ impl Gen<'_> {
                 self.skip(&name, &Cause::Duplicate);
                 continue;
             }
-            let (body, limit) = self.shape(&zig, &c_type, body);
-            self.by_zig.insert(zig, self.structs.len());
-            self.structs.push(CStruct {
-                name,
-                c_type,
-                is_union,
-                body,
-                fields: Vec::new(),
-                partial: false,
-                dropped: Vec::new(),
-                limit,
-            });
+            let (body, limit) = self.shape(&zig, &name, &c_type, body);
+            let is_own = self.opts.only.is_some() && !self.excluded(&name);
+            self.add_struct(&zig, name, c_type, is_union, (body, limit), is_own);
+        }
+        for i in 0..self.structs.len() {
+            let s = &self.structs[i];
+            if let Some(body) = s.body.clone() {
+                let (owner, place) = (s.name.clone(), format!("(({}*)0)->", s.c_type));
+                self.name_inner_types(&owner, &place, &body, &unnamed, s.is_own);
+            }
         }
 
         for i in 0..self.structs.len() {
@@ -377,6 +401,10 @@ impl Gen<'_> {
             }
         }
 
+        for i in 0..self.structs.len() {
+            fns.extend(self.accessors(i));
+        }
+
         // Keep a type that is in `only` or referenced (transitively) by a kept item.
         let mut refs = HashSet::new();
         for t in fns.iter().chain(&consts) {
@@ -404,10 +432,8 @@ impl Gen<'_> {
             if let Some(limit) = &s.limit {
                 self.skip(&s.name, limit);
             }
-            if s.body.is_some() {
-                self.volatile_fields(&s);
-            }
-            for (field, cause) in s.dropped.iter().filter(|_| s.body.is_some()) {
+            let is_known = self.records.contains_key(&s.name);
+            for (field, cause) in s.dropped.iter().filter(|_| s.body.is_some() || is_known) {
                 self.skip(&format!("{}.{field}", s.name), cause);
             }
             self.structs.push(s);
@@ -419,7 +445,7 @@ impl Gen<'_> {
         );
         for s in &self.structs {
             out.push_str(&format!("\n@c_type(\"{}\")\n", s.c_type));
-            if s.is_union {
+            if s.is_union && !s.fields.is_empty() {
                 out.push_str("@c_union\n");
             }
             if s.partial && s.body.is_some() {
@@ -446,6 +472,7 @@ impl Gen<'_> {
             dg_src: out,
             skipped: std::mem::take(&mut self.skipped),
             questions: std::mem::take(&mut self.questions),
+            layouts: std::mem::take(&mut self.layouts),
         }
     }
 
@@ -464,14 +491,113 @@ impl Gen<'_> {
         }
     }
 
-    fn volatile_fields(&mut self, s: &CStruct) {
-        if !self.opts.only.is_some_and(|o| o.contains("volatile")) {
+    fn add_struct(
+        &mut self,
+        zig: &str,
+        name: String,
+        c_type: String,
+        is_union: bool,
+        (body, limit): (Option<String>, Option<Cause>),
+        is_own: bool,
+    ) {
+        self.by_zig.insert(zig.to_string(), self.structs.len());
+        self.structs.push(CStruct {
+            name,
+            c_type,
+            is_union,
+            body,
+            fields: Vec::new(),
+            partial: false,
+            dropped: Vec::new(),
+            limit,
+            is_own,
+            is_demoted: self.warnings.contains_key(zig),
+        });
+    }
+
+    fn name_inner_types(
+        &mut self,
+        owner: &str,
+        place: &str,
+        body: &str,
+        unnamed: &[Unnamed],
+        is_own: bool,
+    ) {
+        for (field, ty) in fields_of(body) {
+            let (inner, element) = array_base(ty);
+            let Some(record) = unnamed.iter().find(|u| u.zig == inner) else {
+                continue;
+            };
+            let inner_body = record.body.as_deref().unwrap_or("");
+            if field.starts_with("unnamed_") {
+                self.name_inner_types(owner, place, inner_body, unnamed, is_own);
+                continue;
+            }
+            if self.by_zig.contains_key(inner) {
+                continue;
+            }
+            let mut name = format!("{owner}_{field}");
+            while !self.used.insert(name.clone()) {
+                name.push('_');
+            }
+            let place = format!("{place}{field}{element}");
+            let c_type = format!("__typeof__({place})");
+            let shape = self.shape(inner, &name, &c_type, record.body.clone());
+            self.add_struct(inner, name.clone(), c_type, record.is_union, shape, is_own);
+            self.name_inner_types(&name, &format!("{place}."), inner_body, unnamed, is_own);
+        }
+    }
+
+    fn accessors(&mut self, i: usize) -> Vec<String> {
+        let mut s = std::mem::take(&mut self.structs[i]);
+        let mut out = Vec::new();
+        if s.is_own {
+            self.volatile_fields(&s, &mut out);
+            let has_const = self.opts.only.is_some_and(|o| o.contains("const"));
+            let is_hidden = !s.dropped.is_empty() || s.is_demoted;
+            if self.opts.layouts.is_none() {
+                if is_hidden || (has_const && s.body.is_some()) {
+                    self.layouts.push(access::layout_of(&s.name, &s.c_type));
+                }
+            } else if let Some(record) = self.records.remove(&s.name) {
+                let by_pointer = record.align > MAX_ALIGN || s.limit == Some(Cause::ConstMember);
+                if is_hidden || by_pointer {
+                    self.hidden_members(&mut s, &record.members, &mut out);
+                }
+                self.records.insert(s.name.clone(), record);
+            }
+        }
+        self.structs[i] = s;
+        out
+    }
+
+    fn volatile_fields(&mut self, s: &CStruct, out: &mut Vec<String>) {
+        if s.body.is_none() || !self.opts.only.is_some_and(|o| o.contains("volatile")) {
             return;
         }
         for (field, ty) in &s.fields {
             let key = format!("{}__{field}", s.name);
             match self.answers.as_ref().and_then(|a| a.is_volatile(&key)) {
-                Some(true) => self.skip(&format!("{}.{field}", s.name), &Cause::VolatileField),
+                Some(true) => {
+                    let (element, dims) = access::array_element(ty);
+                    let access = Access {
+                        place: &format!(".{field}"),
+                        name: field.clone(),
+                        owner: Some(Owner {
+                            name: &s.name,
+                            by_value: true,
+                        }),
+                        ty: element.to_string(),
+                        dims,
+                        is_bits: false,
+                        writable: !self.is_const(&format!("volatile_{key}")),
+                    };
+                    let usage = self.add_access(&access, out);
+                    self.skip(
+                        &format!("{}.{field}", s.name),
+                        &Cause::VolatileField(usage.ok()),
+                    );
+                }
                 Some(false) => {}
                 None => self
                     .questions
@@ -480,17 +606,122 @@ impl Gen<'_> {
         }
     }
 
+    fn hidden_members(
+        &mut self,
+        s: &mut CStruct,
+        members: &[access::Member],
+        out: &mut Vec<String>,
+    ) {
+        let before = out.len();
+        for m in members {
+            let first = m.path.split('.').next().unwrap_or(&m.path);
+            let key = format!("{}__{}", s.name, m.path.replace('.', "__"));
+            if self.answers.is_none() {
+                self.questions
+                    .push(probe::member(&key, &s.c_type, &m.path, m.dims));
+                continue;
+            }
+            if s.fields.iter().any(|(f, _)| f == first) {
+                continue;
+            }
+            let old = s.dropped.iter().position(|(f, _)| *f == m.path);
+            let old = old.map(|k| s.dropped.remove(k).1);
+            let ty = match m.is_open_array {
+                true => Err(Cause::FlexibleArray),
+                false => self.member_type(&key),
+            };
+            let found = ty.and_then(|(ty, dims)| {
+                let access = Access {
+                    place: &format!(".{}", m.path),
+                    name: m.path.replace('.', "_"),
+                    owner: Some(Owner {
+                        name: &s.name,
+                        by_value: s.body.is_some(),
+                    }),
+                    ty,
+                    dims,
+                    is_bits: m.is_bits,
+                    writable: !self.is_const(&key),
+                };
+                self.add_access(&access, out)
+            });
+            let cause = match found {
+                Ok(usage) if m.is_bits => Cause::BitField(usage),
+                Ok(usage) => {
+                    let why = match old {
+                        Some(cause) => cause.why(),
+                        None if m.in_unnamed => Cause::AnonymousField.why(),
+                        None => "field của struct này chỉ đọc ghi được qua hàm".to_string(),
+                    };
+                    Cause::ThroughFunctions(why, usage)
+                }
+                Err(cause) => old.unwrap_or(cause),
+            };
+            if first != m.path && !s.dropped.iter().any(|(f, _)| f == first) {
+                s.dropped.push((first.to_string(), cause.clone()));
+            }
+            s.dropped.push((m.path.clone(), cause));
+        }
+        if !members.is_empty() {
+            s.dropped.retain(|(f, _)| !f.starts_with("unnamed_"));
+        }
+        if out.len() > before {
+            if s.body.is_some() && s.partial {
+                let zero = format!("{}_zero", s.name);
+                if self.used.insert(zero.clone()) {
+                    out.push(format!("@extern(\"zero:\")\nfn {zero}() -> {}\n", s.name));
+                }
+            }
+            if s.body.is_some() && matches!(s.limit, Some(Cause::BitFields | Cause::NoFields)) {
+                s.limit = Some(Cause::FieldsThroughFunctions);
+            }
+        }
+    }
+
+    fn is_const(&self, key: &str) -> bool {
+        self.answers.as_ref().and_then(|a| a.is_const(key)) == Some(true)
+    }
+
+    fn member_type(&self, key: &str) -> Result<(String, usize), Cause> {
+        let ty = self.answers.as_ref().and_then(|a| a.member_type(key));
+        let ty = ty.ok_or_else(|| Cause::Untranslated(String::new()))?;
+        let (element, dims) = self.element(ty);
+        match self.map_ty(element, Ctx::Field, 0) {
+            Some(mapped) => Ok((mapped, dims)),
+            None if element.contains("_unnamed_") => Err(Cause::AnonymousField),
+            None => Err(self.cause(element, 0)),
+        }
+    }
+
+    fn add_access(&mut self, access: &Access, out: &mut Vec<String>) -> Result<String, Cause> {
+        let names: Vec<String> = [Some(access.getter()), access.setter()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if let Some(taken) = names.iter().find(|n| self.used.contains(*n)) {
+            return Err(Cause::NameTaken(taken.clone()));
+        }
+        self.used.extend(names);
+        out.push(access.functions());
+        Ok(access.usage())
+    }
+
     fn shape(
         &self,
         zig: &str,
+        name: &str,
         c_type: &str,
         body: Option<String>,
     ) -> (Option<String>, Option<Cause>) {
+        let dump = self.opts.layouts.unwrap_or("");
+        if access::refuses_assignment(dump, name) {
+            return (None, Some(Cause::ConstMember));
+        }
         let bit_fields = body.is_none()
             && self
                 .warnings
                 .get(zig)
-                .is_some_and(|w| w.contains("bitfield"));
+                .is_some_and(|w| w.contains("bitfield") || w.contains("has opaque field"));
         match self.answers.as_ref().and_then(|a| a.alignment(c_type)) {
             Some(n) if n > MAX_ALIGN => (None, Some(Cause::OverAligned)),
             Some(_) if bit_fields => (Some(String::new()), Some(Cause::BitFields)),
@@ -528,7 +759,25 @@ impl Gen<'_> {
                 "@extern(\"&{name}\")\nfn {}() -> {mapped}\n",
                 dungeon_name(name)
             )),
-            Some(true) => Err(Cause::VolatileGlobal),
+            Some(true) if open_array.is_some() => Err(Cause::VolatileGlobal(None)),
+            Some(true) => {
+                let element_ty = self
+                    .map_ty(element, Ctx::Field, 0)
+                    .ok_or_else(|| self.cause(element, 0))?;
+                let access = Access {
+                    place: name,
+                    name: name.to_string(),
+                    owner: None,
+                    ty: element_ty,
+                    dims,
+                    is_bits: false,
+                    writable: !self.is_const(&format!("volatile_{name}")),
+                };
+                let mut out = Vec::new();
+                let usage = self.add_access(&access, &mut out)?;
+                self.skip(name, &Cause::VolatileGlobal(Some(usage)));
+                Ok(out.concat())
+            }
             None => {
                 self.questions.push(probe::volatile(name, dims));
                 Err(Cause::UncheckedGlobal)
@@ -1097,6 +1346,16 @@ fn unanswered(answers: &Option<probe::Answers>, c_type: &str) -> bool {
     answers
         .as_ref()
         .is_some_and(|a| a.alignment(c_type).is_none())
+}
+
+fn array_base(ty: &str) -> (&str, String) {
+    let mut ty = ty.split(" align(").next().unwrap_or(ty).trim();
+    let mut steps = String::new();
+    while let Some((_, rest)) = ty.strip_prefix('[').and_then(|t| t.split_once(']')) {
+        ty = rest.trim();
+        steps.push_str("[0]");
+    }
+    (ty, steps)
 }
 
 fn param_type(p: &str) -> &str {

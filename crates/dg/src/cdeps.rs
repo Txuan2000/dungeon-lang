@@ -1327,8 +1327,20 @@ pub fn binding(
         only: only.as_ref(),
         static_fns: statics.as_ref(),
         answers: None,
+        layouts: None,
     };
-    let first = dg_cbind::generate(&zig_src, &baseline, &opts);
+    let mut first = dg_cbind::generate(&zig_src, &baseline, &opts);
+    let lines = first.layouts.concat();
+    let layouts = (!lines.is_empty()).then(|| {
+        toolchain::record_layouts(&zig, target, env, header, &key, &lines).unwrap_or_default()
+    });
+    let opts = dg_cbind::Opts {
+        layouts: layouts.as_deref(),
+        ..opts
+    };
+    if layouts.is_some() {
+        first = dg_cbind::generate(&zig_src, &baseline, &opts);
+    }
     if first.questions.is_empty() {
         return Ok(first);
     }
@@ -1387,7 +1399,11 @@ fn ask(
             line += 1;
             !why.contains(&format!("wrapper.h:{line}:"))
         });
-        for optional in [dg_cbind::asks_about_a_macro, dg_cbind::asks_about_volatile] {
+        for optional in [
+            dg_cbind::asks_about_a_member,
+            dg_cbind::asks_about_a_macro,
+            dg_cbind::asks_about_volatile,
+        ] {
             if lines.len() == before {
                 lines.retain(|l| !optional(l));
             }

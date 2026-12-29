@@ -12,6 +12,10 @@
 - `import c` nhập biến toàn cục (`extern int counter;`) thành hàm trả con trỏ: `unsafe:` rồi `lib.counter().read()`, `.write(v)`; mảng dùng `.offset(i)`.
 - `import c` nhập tham số mảng nhiều chiều (`int m[3][4]` → `ptr[i32]`), tham số `volatile T*`, struct packed và struct có bitfield (giữ, truyền, trả cả struct), hàm trùng từ khóa (`match` → `match_`), và
   macro mà chỉ C tính được (`sizeof`, tràn số không dấu, dịch phải số âm).
+- `import c` sinh hàm đọc ghi cho bitfield, field packed, thành viên của struct ẩn danh và biến `volatile`: `lib.Bits_get_a(b)`, `lib.Bits_set_a(b, 3)`, `lib.interrupts_get()`. Giá trị không vừa bitfield
+  và chỉ số ngoài mảng thì panic. `lib.Bits_zero()` tạo struct toàn số 0.
+- `import c` đặt tên cho struct/union không tên: field `data` của `Event` có kiểu `Event_data`, nên viết được `e.data.key`.
+- Tham số `T*` của hàm C nhận cả `ptr[T]`, nên con trỏ C trả về truyền lại được cho C.
 - Dùng một khai báo C không nhập được thì lỗi nói nguyên nhân và mẫu hàm bọc C. `dg build`, `check` và `verify` ghi chú khi header của project có khai báo như vậy; `dg bindgen x.h` liệt kê tất cả.
 - `import c` một header C++ hướng dẫn cách bọc bằng `extern "C"`. Thiếu mã của hàm C lúc link thì nói tên hàm và chỗ cần thêm, thay vì báo lỗi nội bộ.
 - `dg test` chạy cả `@test` trong các module của project mà file được import; tên in ra và bộ lọc có kèm đường dẫn module. Test trong gói `[deps]` không chạy.

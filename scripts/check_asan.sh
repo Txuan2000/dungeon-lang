@@ -43,7 +43,7 @@ for f in tests/panic/*.dg; do
     fi
     n=$((n + 1))
 done
-for d in tests/ffi/0[1-5]_* tests/ffi/09_* tests/ffi/10_*; do
+for d in tests/ffi/0[1-5]_* tests/ffi/09_* tests/ffi/1[0-2]_*; do
     [ -z "$filter" ] || [[ "$d" == *"$filter"* ]] || continue
     (cd "$d" && "$dg" emit-c) >"$work/g.c" 2>"$work/e" || { echo "FAIL emit $d"; tail -3 "$work/e"; fail=$((fail + 1)); continue; }
     { printf '#define DG_ALLOC_CHECK 1\n'; cat "$work/g.c"; } >"$work/m.c"

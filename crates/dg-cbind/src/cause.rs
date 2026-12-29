@@ -5,6 +5,7 @@ pub struct Skipped {
     pub why: String,
     pub fix: String,
     pub noted: bool,
+    pub through_functions: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,10 +19,14 @@ pub enum Cause {
     Macro(String),
     Untranslated(String),
     StaticVar,
-    VolatileGlobal,
+    VolatileGlobal(Option<String>),
     UncheckedGlobal,
     Volatile,
-    VolatileField,
+    VolatileField(Option<String>),
+    BitField(String),
+    ThroughFunctions(String, String),
+    FieldsThroughFunctions,
+    NameTaken(String),
     Atomic,
     LongDouble,
     WideNumber(String),
@@ -39,6 +44,7 @@ pub enum Cause {
     ByValue(String),
     BitFields,
     OverAligned,
+    ConstMember,
     NoFields,
     Typedef(String),
     Unknown(String),
@@ -63,10 +69,15 @@ impl Cause {
             Macro(why) => format!("hằng/macro không dịch được{}", detail(why)),
             Untranslated(why) => format!("zig translate-c không dịch được khai báo này{}", detail(why)),
             StaticVar => "biến `static` trong header: mỗi file C có một bản riêng, Dungeon sẽ đọc nhầm bản".into(),
-            VolatileGlobal => "biến toàn cục `volatile`: Dungeon không có thao tác đọc ghi volatile".into(),
+            VolatileGlobal(None) => "biến toàn cục `volatile` là mảng không ghi độ dài: không kiểm biên được".into(),
+            VolatileGlobal(Some(_)) => "biến toàn cục `volatile` chỉ đọc ghi qua hàm, để C giữ đúng nghĩa volatile".into(),
             UncheckedGlobal => "biến toàn cục: không xác định được nó có `volatile` hay không".into(),
             Volatile => "con trỏ `volatile`: đọc ghi qua `ptr` của Dungeon không phải là volatile".into(),
-            VolatileField => "field `volatile`: đọc ghi từ Dungeon không phải là volatile".into(),
+            VolatileField(_) => "field `volatile`: đọc ghi thẳng field từ Dungeon không phải là volatile".into(),
+            BitField(_) => "bitfield không có địa chỉ nên chỉ đọc ghi qua hàm".into(),
+            ThroughFunctions(why, _) => why.clone(),
+            FieldsThroughFunctions => "struct có bitfield hoặc `packed`: Dungeon giữ, truyền và trả cả struct, còn từng field đọc ghi qua hàm".into(),
+            NameTaken(n) => format!("hàm đọc ghi `dg` định sinh trùng tên `{n}` đã có trong header"),
             Atomic => "kiểu `_Atomic`: đọc ghi qua `ptr` của Dungeon không nguyên tử, sẽ thành data race".into(),
             LongDouble => "`long double` rộng 64, 80 hoặc 128 bit tùy nền tảng, `float` của Dungeon luôn 64 bit nên sẽ mất chính xác".into(),
             WideNumber(t) => format!("số `{t}`: Dungeon không có kiểu số cùng độ rộng"),
@@ -82,8 +93,9 @@ impl Cause {
             AnonymousField => "struct/union không tên lồng bên trong".into(),
             Aligned(n) => format!("field căn lề {n} byte, khác căn lề tự nhiên của kiểu (`packed` hoặc `_Alignas`)"),
             ByValue(t) => format!("struct C `{t}` chỉ dùng được qua con trỏ `ptr[{t}]`, không truyền theo giá trị được"),
-            BitFields => "struct có bitfield: bit không có địa chỉ và cách xếp tùy trình biên dịch C, nên Dungeon chỉ giữ, truyền và trả cả struct, không đọc field được".into(),
+            BitFields => "struct có bitfield: bit không có địa chỉ và cách xếp tùy trình biên dịch C, nên Dungeon chỉ giữ, truyền và trả cả struct".into(),
             OverAligned => "struct cần căn lề trên 16 byte, bộ nhớ của Dungeon chỉ bảo đảm 16, nên chỉ dùng được qua `ptr[...]`".into(),
+            ConstMember => "struct có field `const` nên C không cho gán cả struct, và Dungeon chỉ dùng được nó qua `ptr[...]`".into(),
             NoFields => "struct không có field ánh xạ được (`packed`, rỗng, hoặc mọi field đều không hỗ trợ), nên Dungeon chỉ giữ, truyền và trả cả struct".into(),
             Typedef(t) => format!("typedef của C; trong Dungeon viết `{t}`"),
             Unknown(t) => format!("kiểu không ánh xạ được: `{t}`"),
@@ -98,7 +110,13 @@ impl Cause {
         let (code, more) = match self {
             NotProject => return format!("`{name}` đến từ một header khác được include; import thẳng header đó, ví dụ `import c \"stdio.h\"`"),
             Typedef(t) => return format!("viết `{t}` thay cho `{name}`"),
-            VolatileField => return format!("cần đọc ghi `{member}` đúng nghĩa volatile thì {}", wrapper(&format!("int {owner}_{member}(const {owner} *s) {{ return s->{member}; }}"), "")),
+            BitField(usage) | ThroughFunctions(_, usage) | VolatileGlobal(Some(usage)) | VolatileField(Some(usage)) => {
+                return format!("trong `unsafe:`: {usage}")
+            }
+            FieldsThroughFunctions => {
+                return format!("trong `unsafe:`: đọc bằng `{name}_get_<field>(s)`, ghi bằng `{name}_set_<field>(s, v)`; `dg bindgen` liệt kê các hàm này")
+            }
+            VolatileField(None) => return format!("cần đọc ghi `{member}` đúng nghĩa volatile thì {}", wrapper(&format!("int {owner}_{member}(const {owner} *s) {{ return s->{member}; }}"), "")),
             Underscore | Duplicate => (format!("int ten_moi(int x) {{ return {name}(x); }}"), ""),
             Baseline => (format!("int gia_tri(void) {{ return {name}; }}"), ""),
             Inline => (format!("int {name}_goi(int x) {{ return {name}(x); }}"), ", hoặc đổi khai báo thành `static inline`"),
@@ -110,7 +128,7 @@ impl Cause {
             }
             Macro(_) => (format!("int {name}_gia_tri(void) {{ return {name}; }}"), " (đổi `int` thành kiểu cần dùng; macro là câu lệnh thì gọi nó trong thân hàm bọc)"),
             Untranslated(_) | Unknown(_) => (format!("int {member}_goi(int x) {{ ... }}"), &*format!(" gọi `{member}` rồi đổi kết quả sang số, con trỏ hoặc struct thường")),
-            StaticVar | VolatileGlobal | UncheckedGlobal => (format!("int {name}_doc(void) {{ return {name}; }}"), ""),
+            StaticVar | VolatileGlobal(None) | UncheckedGlobal => (format!("int {name}_doc(void) {{ return {name}; }}"), ""),
             Volatile if is_field => (format!("int {owner}_{member}(const {owner} *s) {{ return *s->{member}; }}"), ""),
             Volatile => (format!("int {name}_doc(void) {{ return *{name}(); }}"), ""),
             Atomic => ("static atomic_int bien; int bien_doc(void) { return atomic_load(&bien); }".into(), &*format!(", để C giữ biến atomic và gọi `{member}`")),
@@ -125,9 +143,9 @@ impl Cause {
             FnPointerGlobal => (format!("void {name}_dat(void (*f)(int)) {{ {name} = f; }}"), ""),
             FlexibleArray => (format!("int *{owner}_{member}({owner} *s) {{ return s->{member}; }}"), ""),
             AnonymousField => (format!("int {owner}_doc(const {owner} *s) {{ return s->ten_field; }}"), ""),
-            ArrayPointerField | KeywordField | Aligned(_) => (format!("int {owner}_{member}(const {owner} *s) {{ return s->{member}; }}"), ""),
+            ArrayPointerField | KeywordField | Aligned(_) | NameTaken(_) => (format!("int {owner}_{member}(const {owner} *s) {{ return s->{member}; }}"), ""),
             ByValue(t) => (format!("{t} *{t}_moi(void)"), ", cấp phát và giải phóng struct trong C, truyền con trỏ qua lại"),
-            OverAligned => (format!("{name} *{name}_moi(void)"), ", cấp phát, đọc và giải phóng struct trong C, truyền con trỏ qua lại"),
+            OverAligned | ConstMember => (format!("{name} *{name}_moi(void)"), ", cấp phát, đọc và giải phóng struct trong C, truyền con trỏ qua lại"),
             BitFields | NoFields => (format!("int {name}_doc(const {name} *s) {{ return (int)s->ten_field; }}"), ""),
         };
         wrapper(&code, more)
@@ -135,11 +153,17 @@ impl Cause {
 
     pub fn skipped(&self, name: &str) -> Skipped {
         use Cause::*;
+        let through_functions = matches!(
+            self,
+            VolatileGlobal(Some(_)) | BitField(_) | ThroughFunctions(..) | FieldsThroughFunctions
+        );
         Skipped {
             name: name.to_string(),
             why: self.why(),
             fix: self.fix(name),
-            noted: !matches!(self, Underscore | Baseline | NotProject | Typedef(_)),
+            noted: !through_functions
+                && !matches!(self, Underscore | Baseline | NotProject | Typedef(_)),
+            through_functions,
         }
     }
 }

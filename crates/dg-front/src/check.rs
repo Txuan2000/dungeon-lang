@@ -4653,11 +4653,17 @@ impl<'g> Cx<'g> {
                     // a C callback parameter `fn(..)` also takes a ready `cfn(..)` value of the same signature
                     let want = match (&pt, self.inf.shallow(&t)) {
                         (Ty::Fn(ps, r), Ty::CFn(..)) => Ty::CFn(ps.clone(), r.clone()),
+                        (_, given) if fd.takes_pointer_for(p, &given) => given,
                         _ => pt.clone(),
                     };
+                    let mode = if want == pt {
+                        p.mode
+                    } else {
+                        ParamMode::Borrow
+                    };
                     self.unify_at(a.value.span, &want, &t);
-                    self.arg_mode(&a.value, p.mode, &t);
-                    excl.push((&a.value, p.mode, t));
+                    self.arg_mode(&a.value, mode, &t);
+                    excl.push((&a.value, mode, t));
                 }
                 None if varargs => {
                     let t = self.expr(&a.value);
@@ -5347,6 +5353,7 @@ impl<'g> Cx<'g> {
     fn struct_ctor(&mut self, e: &'g Expr, a: AdtId, args: &'g [Arg], callee_span: Span) -> Ty {
         let ad = &self.g.adts[a];
         if ad.c_partial || ad.opaque {
+            let zero = format!("{}_zero", ad.name);
             let dropped = self.g.dropped_c_fields(a);
             let why = match self.g.c_limit(a) {
                 Some((why, _)) => why.clone(),
@@ -5362,7 +5369,10 @@ impl<'g> Cx<'g> {
                     format!("struct C `{}` không tạo được từ Dungeon", ad.display),
                 )
                 .note(ad.span, why)
-                .help("lấy giá trị từ hàm C trả về nó"),
+                .help(match self.g.modules[ad.module].scope.contains_key(&zero) {
+                    true => format!("bắt đầu từ `{zero}()` rồi ghi từng field qua hàm, hoặc lấy giá trị từ hàm C trả về nó"),
+                    false => "lấy giá trị từ hàm C trả về nó".to_string(),
+                }),
             );
             for a2 in args {
                 self.expr(&a2.value);

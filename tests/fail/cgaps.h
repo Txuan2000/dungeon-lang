@@ -20,6 +20,10 @@ void add_one(atomic_int *p);
 inline int plain_inline(int a) { return a; }
 
 typedef struct Bits { unsigned a : 3; } Bits;
+typedef struct Point { int x; } Point;
+typedef struct Locked { const int id; int uses; } Locked;
+Locked locked_make(void);
+Locked *locked_shared(void);
 Bits bits_make(void);
 typedef struct Reading { int id; long double value; } Reading;
 Reading reading_make(void);

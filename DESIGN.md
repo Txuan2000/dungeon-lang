@@ -286,7 +286,7 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
   `zeroInit(CLITERAL(Color), .{ a, b, c, d })` / `.{ .r = .. }` → struct literal có tên field.
   Số âm giữ dấu. Hằng không rõ kiểu (`@as` thiếu) → `i32`/`float` theo dạng literal.
 - Con trỏ tới mảng ở tham số và kết quả (`[*c][4]c_int`, từ `int m[3][4]`) → con trỏ tới phần tử (`ptr[i32]`): cùng địa chỉ, các phần tử liền nhau.
-  Tham số `volatile T*` → `ptr[T]`, vì chỉ đưa con trỏ cho C; `volatile` ở kết quả, biến, và kiểu `_Atomic` thì không nhập.
+  Tham số `volatile T*` → `ptr[T]`, vì chỉ đưa con trỏ cho C; `volatile` ở kết quả và kiểu `_Atomic` thì không nhập.
 - Biến toàn cục `extern T x;` → `@extern("&x") fn x() -> ptr[T]`; backend C sinh `&x`. **Ngoài `unsafe:` có gây UB không? Không**: gọi `x()` là gọi hàm C nên
   phải trong `unsafe:`, đọc ghi qua `ptr` cũng vậy, và `ptr` không phải `Send`.
 - Tên trùng từ khóa → thêm `_` (`match` → `match_`), như tên tham số.
@@ -294,7 +294,16 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
   `cdeps::binding` dịch header lần nữa kèm các `enum { dg_ask_... = ... }` rồi sinh lại binding. Mọi struct có thân đều bị hỏi căn lề, vì
   `typedef struct {..} T __attribute__((aligned(64)))` không để lại dấu vết gì. Không có câu trả lời thì chọn phía an toàn: biến không nhập, struct chỉ dùng sau `ptr`.
 - Struct cần căn lề trên 16 byte là opaque: `list`, `Arc`, closure cấp phát bằng `malloc`, chỉ bảo đảm 16, nên giữ nó theo giá trị là UB. Struct packed và struct
-  có bitfield giữ được theo giá trị nhưng không có field: mượn `inout` một field lệch căn lề là UB.
+  có bitfield giữ được theo giá trị nhưng không có field: mượn `inout` một field lệch căn lề là UB. Struct có field `const` cũng chỉ dùng sau `ptr`, vì C không cho gán nó.
+- **Hàm đọc ghi tự sinh** (`access.rs`) cho thứ không thành field được: bitfield, field packed hoặc `_Alignas`, thành viên của struct/union ẩn danh, field trùng từ khóa, field của
+  struct chỉ dùng sau `ptr`, biến và field `volatile`. Binding khai báo `@extern("get:.a") fn Bits_get_a(s: Bits) -> u32`, `@extern("bits:.a") fn Bits_set_a(s: inout Bits, value: u32)`,
+  `@extern("set:.a")` cho field thường, `@extern("get:x")`/`@extern("set:x")` cho biến, `@extern("zero:") fn Bits_zero() -> Bits`; backend C sinh thẳng `s->a`, `s->a = v`
+  (`c_access` trong dg-cgen), nên trình biên dịch C lo dịch bit, căn lề và nghĩa volatile. Field mảng nhận thêm chỉ số. Tên hàm trùng tên trong header thì không sinh và báo lý do.
+  - Field của struct mà zig giấu (`opaque {}`) lấy từ `clang -fdump-record-layouts-complete` (`Binding::layouts` → `Opts::layouts`), kiểu và `const` thì hỏi như trên.
+  - **Ngoài `unsafe:` có gây UB không? Không**: chúng là hàm C (`c_abi`) nên chỉ gọi được trong `unsafe:`. Trong `unsafe:` vẫn kiểm biên chỉ số và kiểm giá trị vừa bitfield
+    (thử trên một bản tạm trước khi ghi), sai thì panic ở cả debug lẫn release. Con trỏ sai vẫn là trách nhiệm của khối `unsafe:`.
+- Tham số `T*` của hàm C (`inout T`) nhận cả `ptr[T]`, để đưa lại cho C con trỏ mà C đã trả về. Chỉ áp dụng cho hàm C, tức là chỉ trong `unsafe:`.
+- Struct/union không tên làm kiểu của một field có tên → struct tên `<Struct>_<field>`, `@c_type("__typeof__(((Event*)0)->data)")`; đọc field của union vẫn phải trong `unsafe:`.
 - Bỏ qua (ghi vào `skipped` kèm nguyên nhân và cách làm, `cause.rs`): tên bắt đầu bằng `_`, tên có trong baseline, tên trùng nhau, hàm có kiểu không ánh xạ được,
   hàm `inline` không `static`, macro hàm. Struct có field không ánh xạ được → giữ field ánh xạ được + `@c_partial`, ghi `Struct.field` vào `skipped`; field tên trùng
   từ khóa cũng vậy. Khai báo lồng trong struct (`pub const X = __root.X;`) bỏ qua. `dg-front` nhận `CBinding { source, skipped }` nên lỗi tại chỗ dùng nói được
@@ -641,7 +650,7 @@ nằm trong `unsafe:` như giai đoạn 3.
       i: i32
       f: f32
   ```
-  Union lồng không tên (`union_unnamed_N`) dùng làm field → field đó vẫn bị bỏ (struct thành `@c_partial`).
+  Union lồng không tên làm kiểu của field `u` trong `Mixed` → `@c_union struct Mixed_u`.
 - **Varargs**: hàm có `...` → giữ tham số cố định, thêm `@c_varargs`:
   ```dg
   @extern("TextFormat")

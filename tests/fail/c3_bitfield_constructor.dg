@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: bắt đầu từ `Bits_zero()` rồi ghi từng field qua hàm
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let b = g.Bits(a=1)

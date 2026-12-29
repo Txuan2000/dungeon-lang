@@ -1,0 +1,10 @@
+# expect-panic: giá trị không vừa bitfield `level`
+import c "cbits.h" as c
+
+@safe
+fn main():
+    unsafe:
+        var b = c.Bits_zero()
+        c.Bits_set_level(b, 7)
+        print(c.Bits_get_level(b))
+        c.Bits_set_level(b, 8)

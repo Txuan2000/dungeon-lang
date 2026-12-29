@@ -1,5 +1,5 @@
 # expect-error-line: 8
-# hint: không đọc được field `a` của struct C `Bits`
+# hint: đọc bằng `Bits_get_a(s)`, ghi bằng `Bits_set_a(s, v)`
 import c "cgaps.h" as g
 
 @safe
