@@ -1,20 +1,13 @@
 //! Links tiny freestanding objects built with the pinned zig (skipped when it is not installed)
 //! and, when WSL is usable on a Windows host (or natively on Linux), runs the result.
 
-use dg_link::{link_static, Input};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[path = "../../dg/tests/common/tools.rs"]
+mod tools;
 
-fn zig() -> Option<PathBuf> {
-    #[allow(deprecated)]
-    let home = std::env::home_dir()?;
-    let exe = if cfg!(windows) { "zig.exe" } else { "zig" };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join(exe))
-        .find(|p| p.exists())
-}
+use dg_link::{link_static, Input};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use tools::zig;
 
 fn cc(zig: &Path, dir: &Path, name: &str, src: &str) -> Vec<u8> {
     let c = dir.join(format!("{name}.c"));
@@ -98,6 +91,7 @@ fn run(exe: &[u8], dir: &Path) -> Option<i32> {
                     .is_ok_and(|o| o.status.success())
         })
     {
+        eprintln!("SKIPPED: running the program needs WSL");
         return None;
     }
     let mut c;
@@ -170,7 +164,7 @@ fn inputs(z: &Path, dir: &Path) -> Vec<Input> {
 #[test]
 fn links_and_runs() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("link-test");
     std::fs::create_dir_all(&dir).unwrap();
@@ -178,16 +172,15 @@ fn links_and_runs() {
     let exe = link_static(&ins, "_start").unwrap();
     assert_eq!(&exe[..4], b"\x7fELF");
     assert_eq!(exe, link_static(&ins, "_start").unwrap(), "deterministic");
-    match run(&exe, &dir) {
-        Some(c) => assert_eq!(c, 32),
-        None => eprintln!("skip run: no WSL / not runnable"),
+    if let Some(c) = run(&exe, &dir) {
+        assert_eq!(c, 32);
     }
 }
 
 #[test]
 fn reports_errors() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("link-test-err");
     std::fs::create_dir_all(&dir).unwrap();

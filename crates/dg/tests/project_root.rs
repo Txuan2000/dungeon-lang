@@ -1,29 +1,12 @@
 //! `dg build/run/check` without a file find the nearest `dg.toml` upward (like cargo): the same
 //! project built from the root or from a subdirectory gives byte-identical output, and an explicit
 //! `.dg` file keeps the single-file behaviour. Native backends are skipped without zig.
+#[path = "common/tools.rs"]
+mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
-
-fn node_installed() -> bool {
-    Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
+use tools::{node_installed, zig_installed};
 
 fn dg(cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_dg"))
@@ -105,7 +88,6 @@ fn subdirectory_uses_nearest_dg_toml() {
 #[test]
 fn explicit_file_stays_single_file() {
     if !node_installed() {
-        eprintln!("SKIPPED: node not installed");
         return;
     }
     let root = project();

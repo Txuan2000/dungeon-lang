@@ -4,25 +4,15 @@
 //! cache pre-seeded under a private HOME (the download path has unit tests in src/pkg.rs).
 
 mod common;
+#[path = "common/tools.rs"]
+mod tools;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
+use tools::zig_installed;
 
 /// Fresh dir `<temp>/pkg_<name>_<pid>`, unsealed and removed when dropped.
 fn sandbox(name: &str) -> common::TmpDir {

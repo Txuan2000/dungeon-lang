@@ -3,9 +3,14 @@
 //! wake-ups reach the executor through the remote wake list (no executor state is touched from a thread),
 //! so every value must arrive, the totals must be right and the run must finish quickly. Cranelift debug,
 //! C debug and C release builds.
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
+use tools::zig_installed;
 
 const SRC: &str = "import std.task
 import std.thread
@@ -42,19 +47,6 @@ async fn main():
         total += await c0 + await c1 + await c2 + await c3
     print(total)
 ";
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
 
 fn build(dir: &Path, release: bool, backend: &str) -> PathBuf {
     let exe = dir.join(format!(

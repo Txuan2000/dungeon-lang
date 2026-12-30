@@ -1,20 +1,12 @@
 //! End-to-end (needs zig, skipped otherwise): `ref struct` view fields, `split_half`, and the
 //! out-of-range panic for a `u64` index above `i64::MAX`.
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
+use tools::zig_installed;
 
 fn run(name: &str, src: &str) -> (String, String, Option<i32>) {
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lim_{name}"));

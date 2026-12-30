@@ -1,5 +1,9 @@
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::Path;
 use std::process::Command;
+use tools::{gdb_installed, zig_installed};
 
 const SRC: &str = "fn area(width: int, height: int) -> int:
     let total = width * height
@@ -8,14 +12,6 @@ const SRC: &str = "fn area(width: int, height: int) -> int:
 fn main():
     print(area(3, 4))
 ";
-
-fn zig_installed() -> bool {
-    std::env::home_dir().is_some_and(|h| std::fs::read_dir(h.join(".dg").join("toolchain")).is_ok())
-}
-
-fn gdb_installed() -> bool {
-    Command::new("gdb").arg("--version").output().is_ok()
-}
 
 fn contains(file: &Path, text: &str) -> bool {
     let bytes = std::fs::read(file).unwrap();
@@ -110,6 +106,10 @@ fn llvm_tool(name: &str) -> Option<Command> {
     .into_iter()
     .find(|path| Command::new(path).arg("--version").output().is_ok())
     .map(Command::new)
+    .or_else(|| {
+        tools::skipped_without(name);
+        None
+    })
 }
 
 #[test]
@@ -207,7 +207,6 @@ fn an_optimized_macos_program_keeps_lines_names_and_types() {
 #[test]
 fn an_optimized_linux_program_keeps_lines_names_and_types() {
     if !zig_installed() || !gdb_installed() {
-        eprintln!("SKIPPED: needs zig + gdb");
         return;
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugger_dwarf");

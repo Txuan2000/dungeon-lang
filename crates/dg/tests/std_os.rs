@@ -1,31 +1,14 @@
 //! std.os / std.io / std.fs end to end through `dg run` on the C, Cranelift and JS backends:
 //! program arguments (UTF-8, quoting), exit codes, piped stdin, and fs operations on non-ASCII
 //! paths in a temp dir. The native backends are skipped without zig, JS without node.
+#[path = "common/tools.rs"]
+mod tools;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
-
-fn node_installed() -> bool {
-    Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
+use tools::{node_installed, zig_installed};
 
 /// `c`, `clif` or `js` that can run here.
 fn backends() -> Vec<&'static str> {

@@ -1,16 +1,9 @@
-use std::path::{Path, PathBuf};
-use std::process::Command;
+#[path = "common/tools.rs"]
+mod tools;
 
-fn zig() -> Option<PathBuf> {
-    #[allow(deprecated)]
-    let home = std::env::home_dir()?;
-    let tools = std::fs::read_dir(home.join(".dg").join("toolchain")).ok()?;
-    tools
-        .flatten()
-        .flat_map(|d| ["zig.exe", "zig"].map(|n| d.path().join(n)))
-        .filter(|p| p.is_file())
-        .max()
-}
+use std::path::Path;
+use std::process::Command;
+use tools::zig;
 
 const SRC: &str = "import std.os
 import std.task

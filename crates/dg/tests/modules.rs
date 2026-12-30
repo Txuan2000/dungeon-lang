@@ -1,20 +1,12 @@
 //! User modules (`import util` -> `util.dg`): a two-module single-file program, a project
 //! (`src/`), import cycles and missing files. Running needs zig (skipped when not installed).
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
+use tools::zig_installed;
 
 /// Fresh dir with the given (relative path, content) files.
 fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {

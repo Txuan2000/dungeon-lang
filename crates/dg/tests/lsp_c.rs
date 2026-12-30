@@ -1,22 +1,12 @@
 //! `dg lsp` over stdio with `import c`: no error diagnostics, hover on a C function and on a
 //! local. Skipped when the zig toolchain is not installed (the LSP never downloads it).
+#[path = "common/tools.rs"]
+mod tools;
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
+use tools::zig_installed;
 
 fn send(w: &mut impl Write, v: Value) {
     let s = v.to_string();
@@ -43,7 +33,6 @@ fn read(r: &mut impl BufRead) -> Value {
 #[test]
 fn import_c_diagnostics_and_hover() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = std::env::temp_dir().join(format!("dg_lsp_c_{}", std::process::id()));

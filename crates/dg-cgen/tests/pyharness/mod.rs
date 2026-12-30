@@ -7,12 +7,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn python() -> Option<&'static str> {
-    ["python", "python3"].into_iter().find(|p| {
+    let found = ["python", "python3"].into_iter().find(|p| {
         Command::new(p)
             .args(["-c", "pass"])
             .output()
             .is_ok_and(|o| o.status.success())
-    })
+    });
+    if found.is_none() {
+        eprintln!("SKIPPED: python is not installed");
+    }
+    found
 }
 
 fn zig() -> Option<PathBuf> {
@@ -34,6 +38,7 @@ fn zig() -> Option<PathBuf> {
 pub fn build_module(dir: &Path, name: &str, c_src: &str) -> Option<bool> {
     let zig = zig();
     if zig.is_none() && cfg!(windows) {
+        eprintln!("SKIPPED: zig is not installed");
         return None;
     }
     std::fs::create_dir_all(dir).unwrap();

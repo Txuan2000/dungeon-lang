@@ -2,24 +2,14 @@
 //! emitted to C before and after optimization, and both executables must behave identically.
 //! Skipped (with a note) when the pinned zig is missing. Files that need a C-header callback
 //! (`import c`) fail to compile without one and are skipped and listed.
+#[path = "../../dg/tests/common/tools.rs"]
+mod tools;
+
 use dg_front::TargetInfo;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-
-fn zig() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let mut dirs: Vec<_> = std::fs::read_dir(PathBuf::from(home).join(".dg/toolchain"))
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    dirs.sort();
-    dirs.iter()
-        .rev()
-        .flat_map(|d| ["zig.exe", "zig"].map(|e| d.join(e)))
-        .find(|p| p.is_file())
-}
+use tools::zig;
 
 #[derive(PartialEq, Debug)]
 struct Out {

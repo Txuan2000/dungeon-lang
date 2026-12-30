@@ -1,9 +1,12 @@
 //! Inline overflow checks of the Cranelift backend: every integer type, `+ - * neg`, at the edge.
 //! The values just inside the range must compute (no false positive); one step outside must end
 //! in exit 101 with the exact message of the C backend's helpers. Skipped without zig.
+#[path = "common/tools.rs"]
+mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tools::zig_installed;
 
 const TYPES: [(&str, &str, bool); 8] = [
     ("i8", "127", true),
@@ -15,19 +18,6 @@ const TYPES: [(&str, &str, bool); 8] = [
     ("u32", "4294967295", false),
     ("u64", "18446744073709551615", false),
 ];
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
 
 fn run(dir: &Path, name: &str, src: &str, backend: &str) -> (String, String, Option<i32>) {
     let file: PathBuf = dir.join(format!("{name}.dg"));
@@ -47,7 +37,6 @@ fn run(dir: &Path, name: &str, src: &str, backend: &str) -> (String, String, Opt
 #[test]
 fn inline_overflow_checks_match_c() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("clif-checks");

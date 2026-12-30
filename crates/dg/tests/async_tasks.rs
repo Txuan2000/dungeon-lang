@@ -1,9 +1,14 @@
 //! End-to-end (needs zig, skipped otherwise): 10 000 tasks sleeping at the same time run on one
 //! thread in bounded memory and about one sleep's time (no thread per task, no busy waiting), on
 //! the Cranelift debug build, the C debug build and the release build.
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
+use tools::zig_installed;
 
 const SRC: &str = "import std.task
 
@@ -23,19 +28,6 @@ async fn main():
         sum += await h
     print(sum)
 ";
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
 
 /// Peak resident memory of a finished child, in bytes (None: not measurable on this system).
 #[cfg(windows)]

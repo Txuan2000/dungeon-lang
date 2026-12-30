@@ -3,28 +3,13 @@
 //! The C runtime built with `DG_ALLOC_CHECK` reports the live allocations right after the
 //! cancellation; the same program with empty (allocation-free) values in the siblings must report the
 //! same number, i.e. nothing the cancelled tasks owned is still alive.
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn zig() -> Option<PathBuf> {
-    #[allow(deprecated)]
-    let home = std::env::home_dir()?;
-    let mut dirs: Vec<_> = std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("zig-"))
-        })
-        .collect();
-    dirs.sort();
-    let d = dirs.pop()?;
-    ["zig.exe", "zig"]
-        .iter()
-        .map(|e| d.join(e))
-        .find(|p| p.is_file())
-}
+use tools::{zig, zig_installed};
 
 /// `{N}` is the size of the values the siblings own (0: no allocation at all).
 const SRC: &str = "import std.task
@@ -197,7 +182,7 @@ fn live_after_cancel(dir: &Path, name: &str, src: &str) -> i64 {
 
 #[test]
 fn cancelled_children_free_what_they_own() {
-    if zig().is_none() {
+    if !zig_installed() {
         return;
     }
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("async_cancel");

@@ -1,17 +1,9 @@
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn has_zig() -> bool {
-    #[allow(deprecated)]
-    let home = std::env::home_dir().unwrap_or_default();
-    std::fs::read_dir(home.join(".dg").join("toolchain")).is_ok_and(|tools| {
-        tools.flatten().any(|d| {
-            ["zig.exe", "zig"]
-                .iter()
-                .any(|n| d.path().join(n).is_file())
-        })
-    })
-}
+use tools::zig_installed;
 
 const BACKENDS: [&[&str]; 3] = [&["--backend", "c"], &["--backend", "clif"], &["--release"]];
 
@@ -98,8 +90,7 @@ fn run_counting_memory(dir: &Path, name: &str, src: &Path, expected: &str) {
 
 #[test]
 fn caught_panics_free_everything_the_stopped_work_owned() {
-    if !has_zig() {
-        eprintln!("skipped: no zig");
+    if !zig_installed() {
         return;
     }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("catch_panic");
