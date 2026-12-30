@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: `==` không dùng được cho kiểu `Reading`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.reading_make() == g.reading_make())

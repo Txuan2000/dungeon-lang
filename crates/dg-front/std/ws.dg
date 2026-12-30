@@ -487,6 +487,7 @@ async fn finish(s: Socket):
 impl Socket:
     ## Thông điệp kế tiếp, hoặc `None` khi kết nối đã đóng. Ping, pong và ghép mảnh do server tự lo. Mỗi lúc chỉ một task được đợi `recv` trên một socket.
     fn recv(self) -> task.Task[Option[Message]]:
+        task.apart_next_raw()
         return receive(self, -1)
 
     ## Xếp `m` vào hàng đợi gửi và trả về ngay, nên gửi cho cả phòng không phải đợi ai. `false`: kết nối đã đóng, hoặc khách đọc quá chậm nên vừa bị ngắt.
@@ -546,6 +547,7 @@ impl Socket:
 
     ## @internal
     fn start_flush(self) -> task.Task[()]:
+        task.apart_next_raw()
         return flush(self)
 
     ## @internal

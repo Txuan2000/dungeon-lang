@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: đọc bằng `interrupts_get()`, ghi bằng `interrupts_set(v)`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.interrupts().read())

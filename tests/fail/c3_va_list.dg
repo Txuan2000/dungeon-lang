@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: hàm C có `...` thì gọi thẳng từ Dungeon được
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        g.log_args("x", null_ptr())

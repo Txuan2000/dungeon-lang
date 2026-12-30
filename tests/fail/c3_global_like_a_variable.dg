@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: đọc bằng `g.counter().read()`, ghi bằng `g.counter().write(v)`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.counter)

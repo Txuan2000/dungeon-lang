@@ -1,0 +1,11 @@
+# expect-error-line: 6
+# hint: thao tác `read` trên con trỏ phải nằm trong khối `unsafe:`
+import c "cgaps.h" as g
+
+fn read_it(p: ptr[i32]) -> i32:
+    return p.read()
+
+@safe
+fn main():
+    unsafe:
+        print(read_it(g.counter()))

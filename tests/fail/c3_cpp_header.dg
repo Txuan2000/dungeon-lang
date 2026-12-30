@@ -1,0 +1,6 @@
+# expect-error-line: 3
+# hint: là header C++: dùng `import cpp "cpp_class.h" as ten` thay cho `import c`
+import c "cpp_class.h" as w
+
+fn main():
+    print(1)

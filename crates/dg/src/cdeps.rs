@@ -25,6 +25,8 @@ pub struct Manifest {
     pub os: String,
     /// `[build] script = "gen.dg"`: project-level script, permissions in `[permissions.build]`.
     pub build_script: Option<String>,
+    /// `[build] verify = true`: `dg build` runs the proofs of `dg verify` first.
+    pub verify: bool,
     /// `[permissions.<c-dep name | build>]` (S11): what that dep's script may do.
     pub permissions: BTreeMap<String, Perms>,
     pub host_deps: HostDeps,
@@ -235,6 +237,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         (None, BTreeMap::new(), HostDeps::default());
     let mut limits = BTreeMap::new();
     let mut runs = BTreeMap::new();
+    let mut verify = false;
     for (k, v) in &t {
         match k.as_str() {
             "package" => {
@@ -272,7 +275,12 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
                 for (k, v) in table(v, "[build]")? {
                     match k.as_str() {
                         "script" => build_script = Some(script_path(v, "build.script")?),
-                        _ => return Err(unknown(k, "[build]", "script")),
+                        "verify" => {
+                            verify = v
+                                .as_bool()
+                                .ok_or("dg.toml: `build.verify` phải là true hoặc false")?
+                        }
+                        _ => return Err(unknown(k, "[build]", "script, verify")),
                     }
                 }
             }
@@ -323,6 +331,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             c_deps,
             os: os.to_string(),
             build_script,
+            verify,
             permissions,
             host_deps,
             limits,
@@ -364,6 +373,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         c_deps,
         os: os.to_string(),
         build_script,
+        verify,
         permissions,
         host_deps,
         limits,
@@ -1187,6 +1197,8 @@ pub struct CEnv {
     pub python: Option<String>,
 }
 
+pub use dg_front::CPP_BINDING;
+
 pub fn is_cpp(source: &str) -> bool {
     [".cpp", ".cc", ".cxx"].iter().any(|e| source.ends_with(e))
 }
@@ -1264,6 +1276,22 @@ impl CEnv {
     }
 }
 
+pub fn is_c_name(header: &str) -> bool {
+    safe_rel(header)
+        && header
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+}
+
+pub fn c_type_bits(target: &Target) -> (u32, u32) {
+    let long = if matches!(target.os, "windows" | "wasi") {
+        32
+    } else {
+        64
+    };
+    (long, if target.arch == "wasm32" { 32 } else { 64 })
+}
+
 /// `import c "<header>"`: translate-c the header and the empty baseline, then dg-cbind.
 /// `download`: allowed to install zig (false in the LSP).
 pub fn binding(
@@ -1272,11 +1300,10 @@ pub fn binding(
     header: &str,
     download: bool,
 ) -> Result<dg_cbind::Binding, String> {
-    if !safe_rel(header)
-        || !header
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
-    {
+    if let Some(header) = header.strip_suffix(CPP_BINDING) {
+        return crate::cpp::binding(env, target, header, download);
+    }
+    if !is_c_name(header) {
         return Err(format!("tên header C không hợp lệ: `{header}`"));
     }
     let zig = toolchain::find_zig(download)?;
@@ -1293,47 +1320,184 @@ pub fn binding(
         }
         None => (None, None, String::new()),
     };
-    let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key, "")?;
-    let mut macros = dg_cbind::brace_macros(&zig_src, only.as_ref());
-    let mut typed = None;
-    while typed.is_none() && !macros.is_empty() {
-        let extra: String = macros
+    let zig_src = toolchain::translate_c(&zig, target, env, Some(header), &key, "")
+        .map_err(|why| explain_cpp(header, why))?;
+    let typed = ask(&zig, target, env, header, &key, {
+        dg_cbind::brace_macros(&zig_src, only.as_ref())
             .iter()
             .map(|m| dg_cbind::typed_declaration(m))
-            .collect();
-        match toolchain::translate_c(&zig, target, env, Some(header), &key, &extra) {
-            Ok(text) => typed = Some(text),
-            Err(why) => {
-                let before = macros.len();
-                let mut line = 1;
-                macros.retain(|_| {
-                    line += 1;
-                    !why.contains(&format!("wrapper.h:{line}:"))
-                });
-                if macros.len() == before {
-                    break;
-                }
-            }
-        }
-    }
+            .collect()
+    });
     let zig_src = typed.map_or_else(
         || zig_src.clone(),
         |t| dg_cbind::fill_brace_macros(&zig_src, &t),
     );
     let baseline = toolchain::translate_c(&zig, target, env, None, "", "")?;
+    let (c_long_bits, ptr_bits) = c_type_bits(target);
     let opts = dg_cbind::Opts {
         header,
-        c_long_bits: if matches!(target.os, "windows" | "wasi") {
-            32
-        } else {
-            64
-        },
-        ptr_bits: if target.arch == "wasm32" { 32 } else { 64 },
+        c_long_bits,
+        ptr_bits,
         only: only.as_ref(),
         static_fns: statics.as_ref(),
+        answers: None,
+        layouts: None,
+    };
+    let mut first = dg_cbind::generate(&zig_src, &baseline, &opts);
+    let lines = first.layouts.concat();
+    let layouts = match lines.is_empty() {
+        true => None,
+        false => match toolchain::record_layouts(&zig, target, env, header, &key, &lines) {
+            Err(why) if crate::cpp::errors_in_source(&why).is_none() => return Err(why),
+            read => Some(read.unwrap_or_default()),
+        },
+    };
+    let opts = dg_cbind::Opts {
+        layouts: layouts.as_deref(),
+        ..opts
+    };
+    if layouts.is_some() {
+        first = dg_cbind::generate(&zig_src, &baseline, &opts);
+    }
+    if first.questions.is_empty() {
+        return Ok(first);
+    }
+    let answers = ask(&zig, target, env, header, &key, first.questions).unwrap_or_default();
+    let opts = dg_cbind::Opts {
+        answers: Some(&answers),
+        ..opts
     };
     Ok(dg_cbind::generate(&zig_src, &baseline, &opts))
 }
+
+pub fn for_front_end(b: dg_cbind::Binding) -> dg_front::CBinding {
+    let reasons = b.skipped.into_iter().map(|s| (s.name, (s.why, s.fix)));
+    dg_front::CBinding {
+        source: b.dg_src,
+        skipped: reasons.rev().collect(),
+    }
+}
+
+pub fn unusable_names_note(env: &CEnv, header: &str, b: &dg_cbind::Binding) -> Option<String> {
+    let (header, language) = match header.strip_suffix(CPP_BINDING) {
+        Some(header) => (header, "C++"),
+        None => (header, "C"),
+    };
+    let asked = match language == "C++" && !is_cpp_header(header) {
+        true => format!("{header}{CPP_BINDING}"),
+        false => header.to_string(),
+    };
+    let of_the_system = !env.include.iter().any(|i| i.join(header).is_file());
+    let names: Vec<&str> = b
+        .skipped
+        .iter()
+        .filter(|s| s.noted)
+        .map(|s| s.name.as_str())
+        .collect();
+    if names.is_empty() || of_the_system {
+        return None;
+    }
+    let shown = names[..names.len().min(5)].join(", ");
+    let more = if names.len() > 5 { ", ..." } else { "" };
+    Some(format!(
+        "ghi chú: \"{header}\" có {} khai báo {language} không dùng được hoặc chỉ dùng được một phần ({shown}{more}); nguyên nhân và cách làm: `dg bindgen {asked}`",
+        names.len()
+    ))
+}
+
+fn ask(
+    zig: &Path,
+    target: &Target,
+    env: &CEnv,
+    header: &str,
+    key: &str,
+    mut lines: Vec<String>,
+) -> Option<String> {
+    while !lines.is_empty() {
+        let why = match toolchain::translate_c(zig, target, env, Some(header), key, &lines.concat())
+        {
+            Ok(text) => return Some(text),
+            Err(why) => why,
+        };
+        let before = lines.len();
+        let mut line = 1;
+        lines.retain(|_| {
+            line += 1;
+            !why.contains(&format!("wrapper.h:{line}:"))
+        });
+        for optional in [
+            dg_cbind::asks_about_a_member,
+            dg_cbind::asks_about_a_macro,
+            dg_cbind::asks_about_volatile,
+        ] {
+            if lines.len() == before {
+                lines.retain(|l| !optional(l));
+            }
+        }
+        if lines.len() == before {
+            break;
+        }
+    }
+    None
+}
+
+pub fn for_language(place: &str, header: &str) -> String {
+    match header.ends_with(CPP_BINDING) {
+        true => place
+            .replace("`.c`", "`.cpp`")
+            .replace("`import c`", "`import cpp`"),
+        false => place.to_string(),
+    }
+}
+
+pub fn is_cpp_header(header: &str) -> bool {
+    [".hpp", ".hh", ".hxx", ".h++"]
+        .iter()
+        .any(|e| header.ends_with(e))
+}
+
+fn explain_cpp(header: &str, why: String) -> String {
+    let cpp_file = is_cpp_header(header);
+    let cpp_code = [
+        "namespace",
+        "class",
+        "template",
+        "using",
+        "constexpr",
+        "typename",
+    ]
+    .iter()
+    .any(|w| why.contains(&format!("unknown type name '{w}'")))
+        || CPP_HEADERS.iter().any(|h| {
+            why.contains(&format!("'{h}' not found"))
+                || why.contains(&format!("'{h}' file not found"))
+        });
+    if !cpp_file && !cpp_code {
+        return why;
+    }
+    format!(
+        "`{header}` là header C++: dùng `import cpp \"{header}\" as ten` thay cho `import c`.\nLỗi gốc: {why}"
+    )
+}
+
+const CPP_HEADERS: [&str; 16] = [
+    "string",
+    "vector",
+    "memory",
+    "map",
+    "iostream",
+    "functional",
+    "utility",
+    "algorithm",
+    "cstdint",
+    "cstddef",
+    "optional",
+    "array",
+    "type_traits",
+    "unordered_map",
+    "string_view",
+    "cstring",
+];
 
 /// `header` and every `#include "..."` it pulls in (recursively) that resolves next to the
 /// including file or in `include` dirs. Returns (identifiers in those files, hash of contents).
@@ -1358,7 +1522,14 @@ pub fn project_headers(
             let Some(rest) = line.trim_start().strip_prefix('#') else {
                 continue;
             };
-            let Some(rest) = rest.trim_start().strip_prefix("include") else {
+            let rest = rest.trim_start();
+            if let Some(name) = rest.strip_prefix("define").and_then(|r| {
+                r.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .find(|w| !w.is_empty())
+            }) {
+                idents.insert(dg_cbind::defined_macro(name));
+            }
+            let Some(rest) = rest.strip_prefix("include") else {
                 continue;
             };
             let Some(name) = rest
@@ -1949,6 +2120,17 @@ mod script_tests {
         assert!(e.err().unwrap().contains("[permissions.zzz]"));
         let e = parse_manifest(&BASE.replace("gen.dg", "../gen.dg"), "linux");
         assert!(e.err().unwrap().contains("script"));
+    }
+
+    #[test]
+    fn build_verify_is_a_bool_and_off_by_default() {
+        let read =
+            |build: &str| parse_manifest(&format!("[package]\nname = \"a\"\n\n{build}"), "linux");
+        assert!(!read("").unwrap().verify);
+        assert!(!read("[build]\nverify = false\n").unwrap().verify);
+        assert!(read("[build]\nverify = true\n").unwrap().verify);
+        let why = read("[build]\nverify = \"yes\"\n").err().unwrap();
+        assert!(why.contains("true hoặc false"), "{why}");
     }
 
     #[test]

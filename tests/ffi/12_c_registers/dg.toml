@@ -1,0 +1,8 @@
+[package]
+name = "ffi_registers"
+version = "0.1.0"
+
+[c-deps.board]
+path = "csrc"
+include = ["."]
+sources = ["board.c"]

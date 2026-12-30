@@ -44,7 +44,7 @@ Danh mục đầy đủ nằm trong [đặc tả §14.1, S1–S21](docs/Dungeon-
 - **S18 (web):** `--target js` không dùng `eval`; `std.html` tự escape dữ liệu khi dựng HTML.
 - **S19 (quy trình):** CI fuzz lexer, parser và thư viện chuẩn, chạy ASan, UBSan, LSan và TSan trên Linux, và chứng minh một phần runtime C trong giới hạn bằng CBMC; tại máy Windows có `check_sanitize.sh` (UBSan).
 - **S21 (mạng):** server HTTP mặc định giới hạn kích thước header, body, số kết nối và thời gian nhàn rỗi (`http.options()`).
-- **Giới hạn đã biết:** kết nối TLS ra ngoài không kiểm tra chứng chỉ của máy chủ đã bị thu hồi hay chưa.
+- **Giới hạn đã biết:** kết nối TLS ra ngoài chỉ kiểm tra chứng chỉ bị thu hồi khi chương trình yêu cầu (`fetch.Request.check_revoked`, `crl_pem`, `net.tls_connect_crl`).
 - **S20 (kênh báo cáo riêng tư):** quy trình đã có trong file này, email liên hệ riêng tư đã điền (`dungliemtuc@gmail.com`).
 
 **Tóm tắt:** Phiên bản được hỗ trợ là `0.1.x`; báo cáo qua email riêng tư `dungliemtuc@gmail.com`, xác nhận trong 7 ngày và hướng tới bản vá trong 90 ngày.

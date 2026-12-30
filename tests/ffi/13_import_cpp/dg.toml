@@ -1,0 +1,8 @@
+[package]
+name = "ffi_import_cpp"
+version = "0.1.0"
+
+[c-deps.shapes]
+path = "cpp"
+include = ["."]
+sources = ["shapes.cpp"]

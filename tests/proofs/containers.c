@@ -54,11 +54,11 @@ void proof_list_extend_u4(void) {
     drop_checked(&l, before + more);
 }
 
-void proof_list_index_u5(void) {
+void proof_list_index_u17(void) {
     int64_t len = any_i64(), at = any_i64();
-    ASSUME(len >= 0 && len <= 4);
-    int64_t* items = (int64_t*)dg_alloc(4 * sizeof(int64_t));
-    dg_l0 l = { items, len, 4 };
+    ASSUME(len >= 0 && len <= 16);
+    int64_t* items = (int64_t*)dg_alloc(16 * sizeof(int64_t));
+    dg_l0 l = { items, len, 16 };
     int64_t v = dg_f3_get(&l, at);
     PROVE(at >= 0 && at < len && v == items[at], "in range or panics");
     dg_drop_l0(&l);
@@ -98,6 +98,17 @@ void proof_dict_reuse_after_take_u10(void) {
     dg_hash_ready = 2;
     dg_d0 d = { 0 };
     bool has[3] = { false, false, false };
+    put_key(&d, has);
+    take_key(&d, has);
+    put_key(&d, has);
+    check_dict(&d, has);
+}
+
+void proof_dict_put_after_shift_u10(void) {
+    dg_hash_ready = 2;
+    dg_d0 d = { 0 };
+    bool has[3] = { false, false, false };
+    put_key(&d, has);
     put_key(&d, has);
     take_key(&d, has);
     put_key(&d, has);

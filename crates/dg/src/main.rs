@@ -6,6 +6,7 @@ mod add;
 mod bundled;
 mod cache;
 mod cdeps;
+mod cpp;
 mod doc;
 mod inspect;
 mod lsp;
@@ -16,7 +17,9 @@ mod registry;
 mod release;
 mod rust_dep;
 mod script;
+mod setup;
 mod source;
+mod submit;
 #[allow(unsafe_code)]
 mod toolchain;
 mod verify;
@@ -144,6 +147,7 @@ cách dùng:
   dg run [file.dg] [--deny-unsafe] [-- tham số...]   biên dịch debug và chạy
   dg run --target js [file.dg]                    sinh JavaScript rồi chạy bằng node
   dg build [file.dg] [--release] [--target X] [-o out] [--deny-unsafe]
+  dg build --verify [file.dg] ...                 chứng minh hợp đồng trước (như `dg verify`), có phản ví dụ thật thì không build
   dg build --release --incremental [file.dg] ...  chương trình lớn: sửa xong dịch lại vài giây, chạy có thể chậm hơn 0-30%
   dg build -g [file.dg] ...                       bản có thông tin gỡ lỗi (gdb, lldb, Visual Studio)
   dg build --python [file.dg] ...                 module CPython (.pyd/.so) từ các hàm @export_python
@@ -159,13 +163,19 @@ cách dùng:
   dg emit-c [file.dg] [--release] [--target X]    in mã C sinh ra
   dg update [@chủ/tên] [--index URL]               giải lại phiên bản registry (mới nhất thỏa mãn), ghi dg.lock
   dg audit [--offline] [--index URL]               tra advisories của gói trong dg.lock (exit 1 nếu có)
-  dg publish @chủ/tên --url URL                    kiểm và đóng gói để đăng lên registry (không tải gì lên)
+  dg publish @chủ/tên --url URL [--submit]         kiểm và đóng gói; --submit: tải lên GitHub release và mở pull request vào registry
   dg new <tên>                                     tạo project mới
   dg lsp                                           chạy language server qua stdio
   dg targets                                       liệt kê target
   dg self-update [--check]                         cập nhật dg (kiểm tra checksum + chữ ký số)
   dg bindgen <header.h> [--target X]               in binding Dungeon sinh từ header C
-  dg toolchain install | keygen | sign | verify | cc   quản lý zig, khóa ký phát hành, biên dịch file C
+  dg install                                       cài mọi thứ project cần (zig, gói, C dep) để các lần build sau chạy offline
+  dg doctor                                        kiểm tra môi trường, báo thiếu thành phần nào (không tải gì)
+  dg toolchain list                                zig, bitwuzla đã cài: phiên bản, dung lượng, trạng thái
+  dg toolchain install [zig|bitwuzla|all]          tải trước từng thành phần (mặc định: zig)
+  dg toolchain verify [zig|bitwuzla]               kiểm tra toàn vẹn thành phần đã cài (exit 1 nếu hỏng)
+  dg toolchain remove <zig|bitwuzla> | --unused   gỡ một thành phần, hoặc dọn bản cũ và file tạm
+  dg toolchain keygen | sign | verify <file> | cc  khóa ký phát hành, kiểm chữ ký, biên dịch file C
   dg --version
 
 Không có file.dg: dùng dg.toml gần nhất từ thư mục hiện tại đi lên (src/main.dg).";
@@ -177,6 +187,7 @@ struct Opts {
     target: Option<String>,
     out: Option<String>,
     deny_unsafe: bool,
+    verify: bool,
     python: bool,
     debugger: bool,
     json: bool,
@@ -202,6 +213,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         target: None,
         out: None,
         deny_unsafe: false,
+        verify: false,
         python: false,
         debugger: false,
         json: false,
@@ -221,6 +233,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--release" => o.release = true,
             "--incremental" => o.incremental = Some(dg_llvm::split::LINES_PER_PART),
             "--deny-unsafe" => o.deny_unsafe = true,
+            "--verify" => o.verify = true,
             "--python" => o.python = true,
             "-g" => o.debugger = true,
             "--json" => o.json = true,
@@ -252,7 +265,17 @@ struct Input {
     stem: String,
     /// Dir of the main file (single-file mode) or the project root.
     base: PathBuf,
+    root: PathBuf,
     manifest: Option<Manifest>,
+}
+
+fn nearest_project(file: &Path) -> Option<(PathBuf, bool)> {
+    let file = std::path::absolute(file).ok()?;
+    let root = file
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join("dg.toml").is_file())?;
+    Some((root.to_path_buf(), file.starts_with(root.join("src"))))
 }
 
 /// Project mode (no file argument): like cargo, use the nearest `dg.toml` at or above the cwd as
@@ -300,12 +323,23 @@ fn load_input(file: &Option<String>, target: &Target) -> Result<Input, String> {
             .and_then(|s| s.to_str())
             .unwrap_or("main")
             .to_string();
+        let base = Path::new(f).parent().unwrap_or(Path::new("")).to_path_buf();
+        let (root, manifest) = match nearest_project(Path::new(f)) {
+            Some((root, true)) => {
+                let toml = root.join("dg.toml");
+                let text = std::fs::read_to_string(&toml)
+                    .map_err(|e| format!("không đọc được {}: {e}", toml.display()))?;
+                (root, Some(cdeps::parse_manifest(&text, target.os)?))
+            }
+            _ => (base.clone(), None),
+        };
         return Ok(Input {
             name: f.clone(),
             src,
             stem,
-            base: Path::new(f).parent().unwrap_or(Path::new("")).to_path_buf(),
-            manifest: None,
+            base,
+            root,
+            manifest,
         });
     }
     let toml = std::fs::read_to_string("dg.toml").map_err(|_| {
@@ -321,6 +355,7 @@ fn load_input(file: &Option<String>, target: &Target) -> Result<Input, String> {
         src,
         stem: manifest.name.clone(),
         base: PathBuf::new(),
+        root: PathBuf::new(),
         manifest: Some(manifest),
     })
 }
@@ -333,13 +368,25 @@ fn cwd_manifest(target: &Target) -> Result<Option<Manifest>, String> {
     }
 }
 
+fn input_deps(input: &Input) -> Result<(Vec<pkg::Package>, CEnv, Vec<Resolved>), String> {
+    let (pkgs, mut env, deps) = deps_setup(&input.root, input.manifest.as_ref())?;
+    if input.root != input.base {
+        env.include.push(absolute_dir(&input.base)?);
+    }
+    Ok((pkgs, env, deps))
+}
+
+fn absolute_dir(dir: &Path) -> Result<PathBuf, String> {
+    std::path::absolute(dir.join("."))
+        .map_err(|e| format!("không xác định được {}: {e}", dir.display()))
+}
+
 fn deps_setup(
     base: &Path,
     manifest: Option<&Manifest>,
 ) -> Result<(Vec<pkg::Package>, CEnv, Vec<Resolved>), String> {
     // translate-c and the link run in a cache dir, so include dirs must be absolute.
-    let base = std::path::absolute(base.join("."))
-        .map_err(|e| format!("không xác định được {}: {e}", base.display()))?;
+    let base = absolute_dir(base)?;
     let (pkgs, mut deps) = match manifest {
         Some(m) => {
             let mut pkgs = pkg::resolve(m, &base, false)?;
@@ -403,8 +450,10 @@ type UnsafeCounts = Vec<(String, usize)>;
 #[derive(Clone, Copy, Default)]
 struct Asked {
     deny_unsafe: bool,
+    c_notes: bool,
     debugger: bool,
     json: bool,
+    warned: bool,
 }
 
 /// Front end (+ IR validation). Prints diagnostics; Err(None) means errors were already reported.
@@ -427,11 +476,33 @@ fn front(
         os: target.os.to_string(),
         arch: target.arch.to_string(),
     };
-    let headers: dg_front::CHeaders =
-        &|h: &str| cdeps::binding(env, target, h, true).map(|b| b.dg_src);
+    let headers: dg_front::CHeaders = &|h: &str| {
+        let binding = cdeps::binding(env, target, h, true).map_err(|why| {
+            let alone = input.manifest.is_none() && why.contains(&format!("'{h}' not found"));
+            match alone.then(|| nearest_project(Path::new(&input.name))) {
+                Some(Some((root, _))) => format!(
+                    "{why}\n`{}` nằm ngoài `src/` của project nên `[c-deps]` trong {} không được dùng; chuyển file vào `src/`",
+                    input.name,
+                    root.join("dg.toml").display()
+                ),
+                _ => why,
+            }
+        })?;
+        if let Some(note) = cdeps::unusable_names_note(env, h, &binding).filter(|_| asked.c_notes) {
+            eprintln!("{note}");
+        }
+        Ok(cdeps::for_front_end(binding))
+    };
     let mod_dir = main_dir(input);
     let modules: dg_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, pkgs, n);
+    let root = absolute_dir(&input.root)?;
+    let packages: Vec<String> = pkgs
+        .iter()
+        .filter(|p| p.dir != root)
+        .map(|p| p.name.clone())
+        .collect();
     let loaders = dg_front::Loaders {
+        packages: &packages,
         c_headers: Some(headers),
         modules: Some(modules),
         python: env
@@ -458,7 +529,7 @@ fn front(
     });
     match res {
         Ok(mut out) => {
-            if !asked.json {
+            if !asked.json && !asked.warned {
                 for w in &out.warnings {
                     eprint!("{}", w.render(&sm));
                 }
@@ -649,6 +720,8 @@ fn run_command() -> ExitCode {
             _ => fail("cách dùng: dg add <tên>"),
         },
         "update" => registry_cmd(rest, false).unwrap_or_else(fail),
+        "install" => setup::install_project(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
+        "doctor" => setup::doctor(rest),
         "audit" => registry_cmd(rest, true).unwrap_or_else(fail),
         "publish" => publish::run(rest).map_or_else(fail, |_| ExitCode::SUCCESS),
         "self-update" => match rest {
@@ -689,7 +762,12 @@ fn registry_cmd(args: &[String], audit: bool) -> Result<ExitCode, String> {
         }
     }
     let text = std::fs::read_to_string("dg.toml").map_err(|_| {
-        "không thấy dg.toml trong thư mục hiện tại (tạo project bằng `dg new`)".to_string()
+        let more = if audit {
+            ""
+        } else {
+            "; `dg update` chỉ cập nhật gói của project, muốn cập nhật chính dg dùng `dg self-update`"
+        };
+        format!("không thấy dg.toml trong thư mục hiện tại (tạo project bằng `dg new`){more}")
     })?;
     let mut m = cdeps::parse_manifest(&text, host_target()?.os)?;
     if index.is_some() {
@@ -765,6 +843,11 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if o.json && cmd != "check" {
         return Err(Some(format!("`--json` không dùng được với `dg {cmd}`")));
     }
+    if o.verify && cmd != "build" {
+        return Err(Some(format!(
+            "`--verify` chỉ dùng với `dg build`, không dùng với `dg {cmd}`; chạy riêng phần chứng minh bằng `dg verify`"
+        )));
+    }
     if o.python && !matches!(cmd, "build" | "check" | "emit-c") {
         return Err(Some(format!("`--python` không dùng được với `dg {cmd}`")));
     }
@@ -815,7 +898,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
             "tên module Python `{module}` không hợp lệ (chỉ chữ ASCII, số, `_`, không bắt đầu bằng số)"
         )));
     }
-    let (pkgs, mut env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, mut env, deps) = input_deps(&input)?;
     if let Some(m) = &input.manifest {
         if cmd == "check" {
             env.python = m.host_deps.python.as_ref().map(|_| String::new());
@@ -830,12 +913,18 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     };
     let asked = Asked {
         deny_unsafe: o.deny_unsafe,
+        c_notes: cmd != "run",
         debugger: o.debugger,
         json: o.json,
+        warned: false,
     };
     let (mut fe, unsafe_counts) = front(&input, target, &env, &pkgs, mode, asked)?;
     if cmd == "check" {
         return Ok(ExitCode::SUCCESS);
+    }
+    let wanted = o.verify || input.manifest.as_ref().is_some_and(|m| m.verify);
+    if cmd == "build" && wanted {
+        verify::before_build(&input, target, &env, &pkgs)?;
     }
     if js {
         let code = dg_jsgen::emit_js(&fe.program)?;
@@ -894,6 +983,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
         eprintln!("ghi chú: backend clif chưa hỗ trợ (chỉ dành cho build debug), dùng backend C");
     }
     let mut objects = toolchain::build_objects(&deps, target, o.release)?;
+    cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, o.release)?;
     objects.extend(bundled::objects(&fe.program, target)?);
     if o.python {
         let built = if o.c_only {
@@ -962,8 +1052,7 @@ fn count_allocs(alloc_check: bool, c: String) -> String {
 }
 
 fn source_root(input: &Input) -> Result<String, String> {
-    let root = std::path::absolute(input.base.join("."))
-        .map_err(|e| format!("không xác định được {}: {e}", input.base.display()))?;
+    let root = absolute_dir(&input.base)?;
     let root = root.to_string_lossy().replace('\\', "/");
     Ok(root.trim_end_matches(['/', '.']).to_string())
 }
@@ -1209,7 +1298,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         cdeps::check_host_deps(m, target.name, target.name)?;
     }
-    let (pkgs, mut env, deps) = deps_setup(&input.base, input.manifest.as_ref())?;
+    let (pkgs, mut env, deps) = input_deps(&input)?;
     if let Some(m) = &input.manifest {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }
@@ -1228,6 +1317,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
         .join(target.name)
         .join(format!("{}-test{ext}", input.stem));
     let mut objects = toolchain::build_objects(&deps, target, false)?;
+    cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, false)?;
     objects.extend(bundled::objects(&fe.program, target)?);
     // Debug build: the Cranelift backend unless it cannot take the program.
     if c_only || !try_clif(&fe.program, target, &env, &objects, &out, false)? {
@@ -1368,8 +1458,17 @@ fn add_cmd(name: &str) -> Result<(), String> {
 }
 
 fn toolchain_cmd(args: &[String]) -> ExitCode {
+    let rest = args.get(1..).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("verify") if rest.iter().all(|a| setup::is_component(a)) => {
+            return setup::verify(rest).unwrap_or_else(fail);
+        }
+        Some("remove") => return setup::remove(rest).unwrap_or_else(fail),
+        _ => {}
+    }
     let res = match args.first().map(|s| s.as_str()) {
-        Some("install") => toolchain::ensure_zig().map(|p| println!("{}", p.display())),
+        Some("install") => setup::install_components(rest),
+        Some("list") => setup::list(rest),
         Some("cc") => (|| {
             let o = parse_opts(&args[1..])?;
             let file = o.file.clone().ok_or("thiếu file .c")?;
@@ -1387,7 +1486,7 @@ fn toolchain_cmd(args: &[String]) -> ExitCode {
             };
             let (_, env, deps) = deps_setup(&base, manifest.as_ref())?;
             let objects = toolchain::build_objects(&deps, target, o.release)?;
-            let input = Input { name: file, src: String::new(), stem, base, manifest: None };
+            let input = Input { name: file, src: String::new(), stem, root: base.clone(), base, manifest: None };
             let out = out_path(&o, &input, target);
             toolchain::compile_c(&src, &out, target, o.release, &env, &objects)?;
             println!("{}", out.display());
@@ -1405,7 +1504,7 @@ fn toolchain_cmd(args: &[String]) -> ExitCode {
             [file] => release::verify_file(Path::new(file)).map(|_| println!("chữ ký hợp lệ")),
             _ => Err("cách dùng: dg toolchain verify <file>".into()),
         },
-        _ => Err("cách dùng: dg toolchain install | keygen | sign | verify | dg toolchain cc <file.c> [--release] [--target X] [-o out]".into()),
+        _ => Err("cách dùng: dg toolchain list | install | verify | remove | keygen | sign | cc <file.c> [--release] [--target X] [-o out]".into()),
     };
     res.map_or_else(fail, |_| ExitCode::SUCCESS)
 }
@@ -1421,19 +1520,39 @@ fn bindgen_cmd(args: &[String]) -> Result<(), String> {
     };
     let manifest = cwd_manifest(target)?;
     let (_, env, _) = deps_setup(Path::new(""), manifest.as_ref())?;
-    let b = cdeps::binding(&env, target, &header, true)?;
+    let asked = match cdeps::is_cpp_header(&header) {
+        true => format!("{header}{}", cdeps::CPP_BINDING),
+        false => header,
+    };
+    let b = cdeps::binding(&env, target, &asked, true)?;
     print!("{}", b.dg_src);
     // Hundreds of compiler/system names: one summary line per such reason.
     let folded = [dg_cbind::R_BASELINE, dg_cbind::R_NOT_PROJECT];
-    for (name, why) in b
+    for s in b
         .skipped
         .iter()
-        .filter(|(_, why)| !folded.contains(&why.as_str()))
+        .filter(|s| !folded.contains(&s.why.as_str()))
     {
-        println!("# bỏ qua: {name} — {why}");
+        if s.fix.starts_with("viết `") {
+            println!("# {} là {}", s.name, s.why);
+            continue;
+        }
+        if s.through_functions {
+            println!("# {}: {}; {}", s.name, s.why, s.fix);
+            continue;
+        }
+        println!("# bỏ qua: {} — {}", s.name, s.why);
+        if s.noted {
+            let fix = s.fix.replace(dg_cbind::WRAPPER_PLACE, "");
+            println!("#   cách làm: {fix}");
+        }
+    }
+    if b.skipped.iter().any(|s| s.noted) {
+        let place = dg_cbind::WRAPPER_PLACE.replace("; đặt hàm bọc", ": đặt");
+        println!("# mọi hàm bọc{}", cdeps::for_language(&place, &asked));
     }
     for r in folded {
-        let n = b.skipped.iter().filter(|(_, why)| why == r).count();
+        let n = b.skipped.iter().filter(|s| s.why == r).count();
         if n > 0 {
             println!("# bỏ qua: {n} tên — {r}");
         }

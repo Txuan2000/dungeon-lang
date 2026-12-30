@@ -201,6 +201,29 @@ pub struct Func {
     pub read_only: Vec<LocalId>,
 }
 
+impl Func {
+    pub fn c_access(&self) -> Option<(&str, &str)> {
+        self.extern_c.as_deref().and_then(c_access)
+    }
+
+    pub fn takes_pointer_for(&self, param: &Ty, given: &Ty) -> bool {
+        let Ty::Ptr(given) = given else {
+            return false;
+        };
+        let reads = self.c_access().is_some_and(|(verb, _)| verb == "get");
+        self.c_abi
+            && match param {
+                Ty::Ref(wanted) => wanted == given,
+                Ty::Adt(_) => reads && *param == **given,
+                _ => false,
+            }
+    }
+}
+
+pub fn c_access(symbol: &str) -> Option<(&str, &str)> {
+    symbol.split_once(':')
+}
+
 #[derive(Clone, Debug)]
 pub enum Place {
     Local(LocalId),
@@ -528,6 +551,7 @@ pub enum Clause {
 }
 
 pub mod asynclower;
+pub mod caught;
 pub mod contract;
 pub mod prune;
 pub mod validate;

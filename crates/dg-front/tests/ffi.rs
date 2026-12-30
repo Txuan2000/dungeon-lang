@@ -67,7 +67,7 @@ fn target() -> TargetInfo {
 /// Compile with the fake callback; also returns the headers the callback was asked for.
 fn run(src: &str) -> (SourceMap, Result<Output, Vec<Diag>>, Vec<String>) {
     let asked = RefCell::new(vec![]);
-    let cb = |h: &str| -> Result<String, String> {
+    let cb = |h: &str| -> Result<dg_front::CBinding, String> {
         asked.borrow_mut().push(h.to_string());
         match h {
             "raylib.h" => Ok(BINDING.into()),
@@ -390,7 +390,7 @@ fn header_callback_errors() {
 #[test]
 fn hover_on_c_function() {
     let src = format!("{PRELUDE}fn main():\n    unsafe:\n        InitWindow(1, 2, \"x\")\n");
-    let cb = |_: &str| -> Result<String, String> { Ok(BINDING.into()) };
+    let cb = |_: &str| -> Result<dg_front::CBinding, String> { Ok(BINDING.into()) };
     let mut sm = SourceMap::default();
     let f = sm.add("h.dg", src.clone());
     let a = analyze(&mut sm, f, &target(), Some(&cb));

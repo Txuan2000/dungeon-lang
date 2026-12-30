@@ -20,7 +20,7 @@ pub fn comparable(
         Ty::Dict(k, v) => !ordered && each(k) && each(v),
         Ty::Adt(a, args) => {
             let ad = &g.adts[*a];
-            if ordered || ad.is_ref || ad.opaque || ad.c_union {
+            if ordered || ad.is_ref || ad.opaque || ad.c_union || ad.c_partial {
                 return false;
             }
             if seen.contains(t) {

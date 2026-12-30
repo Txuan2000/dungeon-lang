@@ -37,5 +37,4 @@ Bảng dưới là các lỗi hay gặp nhất. Linter (`tools/dg_lint.py`) bắ
 | `const N = 5` | `fn n() -> int:` trả về giá trị | |
 | `json.Str(s)` (variant của module khác) | `json.Value.Str(s)`; trong `match` viết trần `Str(s)` | |
 | `fn(inout T)` làm kiểu tham số | trả về giá trị mới, hoặc viết hàm riêng | |
-| `@test` trong module được import | đặt `@test` ở file chính | |
 | tự bịa hàm stdlib | `# TODO(dg-spec): ...` và hỏi người dùng | |

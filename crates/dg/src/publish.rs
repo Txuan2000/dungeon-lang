@@ -1,20 +1,22 @@
 use crate::cdeps::{self, Manifest, PkgSource, Source};
-use crate::{registry, toolchain};
+use crate::{registry, submit, toolchain};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
 const USAGE: &str =
-    "cách dùng: dg publish @chủ/tên --url https://.../tên-1.2.0.tar.gz [--index URL]";
+    "cách dùng: dg publish @chủ/tên --url https://.../tên-1.2.0.tar.gz [--submit | --index URL]";
 const EXTRA: [&str; 3] = ["readme", "license", "changelog"];
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let (mut full, mut url, mut index) = (None, None, None);
+    let mut sends = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--url" => url = it.next().cloned(),
+            "--submit" => sends = true,
             "--index" => index = it.next().cloned(),
             n if n.starts_with('@') && full.is_none() => full = Some(n.to_string()),
             _ => return Err(USAGE.into()),
@@ -26,8 +28,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let os = crate::host_target()?.os;
     let mut m = cdeps::parse_package_manifest(&text, os)
         .map_err(|e| format!("{e}\n(gói khác sẽ đọc dg.toml này như một gói phụ thuộc)"))?;
-    m.registry_index = index;
+    m.registry_index = index.or(m.registry_index);
     let (version, deps) = check(&m, &full, &url)?;
+    let top = format!("{}-{version}", m.name);
+    let release = match sends {
+        true if m.registry_index.is_some() => {
+            return Err(
+                "`--submit` chỉ gửi tới registry mặc định, không dùng cùng index khác".into(),
+            )
+        }
+        true => Some(submit::release_of(&url, &format!("{top}.tar.gz"))?),
+        false => None,
+    };
     let known = registry::Index::new(&m, false)?.published(&full)?;
     let mut list = known.unwrap_or_else(|| json!({ "versions": [] }));
     let versions = list["versions"]
@@ -39,7 +51,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ));
     }
 
-    let top = format!("{}-{version}", m.name);
     let files = package_files(&m, Path::new("."))?;
     let tgz = pack(Path::new("."), &top, &files)?;
     let sha = toolchain::hex(&Sha256::digest(&tgz));
@@ -56,14 +67,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let tarball = out.join(format!("{top}.tar.gz"));
     write(&tarball, &tgz)?;
     let shown = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
-    write(&entry, format!("{shown}\n").as_bytes())?;
+    let entry_text = format!("{shown}\n").into_bytes();
+    write(&entry, &entry_text)?;
     println!("{} file trong gói:", files.len());
     for f in &files {
         println!("  {f}");
     }
     println!("{} ({} byte, sha256 {sha})", tarball.display(), tgz.len());
     println!("{}", entry.display());
-    println!("chưa đăng gì lên mạng. Tiếp theo:");
+    if let Some(release) = release {
+        let package = submit::Package {
+            full: &full,
+            version: &version,
+            sha256: &sha,
+            tarball: &tarball,
+            entry: &entry_text,
+        };
+        println!("đang tải lên {url} và mở pull request vào registry...");
+        println!("{}", submit::submit(&package, &release, &toolchain::gh)?);
+        return Ok(());
+    }
+    println!("chưa đăng gì lên mạng. Chạy lại với `--submit` để tự làm hai bước sau, hoặc tự làm:");
     println!("  1. tải file .tar.gz lên đúng địa chỉ {url}");
     println!(
         "  2. mở pull request thêm file index vào repo registry, cùng đường dẫn index/{}.json",

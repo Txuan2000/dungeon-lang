@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: gọi hàm C `Bits_set_a` phải nằm trong khối `unsafe:`
+import c "cgaps.h" as g
+
+fn write_it(b: inout g.Bits):
+    g.Bits_set_a(b, 1)
+
+fn main():
+    print(1)

@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: viết `i32` thay cho `Count`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let c: g.Count = 1

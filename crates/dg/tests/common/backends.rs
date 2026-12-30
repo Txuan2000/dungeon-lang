@@ -97,13 +97,40 @@ fn first_difference(a: &[u8], b: &[u8]) -> String {
     }
 }
 
+fn without_thread_timing(err: &str) -> Vec<String> {
+    let frame = |l: &str| l.starts_with("  gọi từ ") || l.starts_with("  đợi bởi ");
+    err.lines()
+        .filter(|l| !(frame(l) && l.contains(".lambda")))
+        .map(|l| match l.strip_prefix("  đợi bởi ") {
+            Some(waiting) => format!("  gọi từ {waiting}"),
+            None => l.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_thread_that_ends_before_the_await_is_not_a_difference() {
+    let at_once = "panic: x\n  trong pick (a.dg:4)\n  gọi từ on_thread (a.dg:32)\n  gọi từ main.lambda3 (a.dg:56)\n  gọi từ main (a.dg:56)\n";
+    let later = "panic: x\n  trong pick (a.dg:4)\n  đợi bởi on_thread (a.dg:32)\n  đợi bởi main (a.dg:56)\n";
+    assert_eq!(without_thread_timing(at_once), without_thread_timing(later));
+    for wrong in [
+        later.replace(":32", ":33"),
+        later.replace("  trong pick (a.dg:4)\n", ""),
+    ] {
+        assert_ne!(
+            without_thread_timing(&wrong),
+            without_thread_timing(at_once)
+        );
+    }
+}
+
 pub fn assert_same_output(reference: &[&str], tested: &[&str]) {
     prepare_translate_c(reference);
     let runs = run_all_twice(reference, tested);
     assert!(!runs.is_empty(), "no programs in tests/run and tests/panic");
     let diff: Vec<String> = runs
         .iter()
-        .filter(|(_, a, b)| a.out != b.out || a.err != b.err || a.code != b.code)
+        .filter(|(_, a, b)| a.out != b.out || without_thread_timing(&a.err) != without_thread_timing(&b.err) || a.code != b.code)
         .map(|(f, a, b)| {
             format!(
                 "{}: exit {:?} vs {:?}\n{}\n--- {reference:?} stderr\n{}\n--- {tested:?} stderr\n{}",

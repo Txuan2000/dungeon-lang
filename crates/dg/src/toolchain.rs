@@ -15,7 +15,7 @@ use std::time::Duration;
 
 /// Unique per call, not just per process: parallel builds (threads of one process, e.g. `cargo test`)
 /// must never share a temp file or directory.
-fn uniq() -> String {
+pub fn uniq() -> String {
     static N: AtomicUsize = AtomicUsize::new(0);
     format!(
         "{}-{}",
@@ -27,11 +27,12 @@ fn uniq() -> String {
 pub const ZIG_VERSION: &str = "0.17.1";
 const DG_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-struct ZigDist {
+pub(crate) struct ZigDist {
     host: &'static str,
     url: &'static str,
     sha256: &'static str,
-    exe_sha256: &'static str,
+    pub(crate) exe_sha256: &'static str,
+    pub(crate) tree_sha256: &'static str,
     size: u64,
 }
 
@@ -42,6 +43,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
         sha256: "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
         exe_sha256: "8d6f248cdb0fc2ecd5e17c5282ef3f8a4b614beac12e6d27d12462cde59fe56b",
+        tree_sha256: "e3d21bdfcf5cf4b640e35d2d8c26e81139fba696852f0d3e640d22c1eb4d0565",
         size: 100343666,
     },
     ZigDist {
@@ -49,6 +51,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-windows-0.17.1.zip",
         sha256: "4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15",
         exe_sha256: "656322ca411d3003dce9225e20b934c83bb56b4746a567860a8f18e7c0f5adc3",
+        tree_sha256: "f185345a54c50e049f4e3cbaddb50ef56cda33a54fcb2080bf8bc04249e5b217",
         size: 96063469,
     },
     ZigDist {
@@ -56,6 +59,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
         sha256: "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
         exe_sha256: "58959f01285c05a74276f09327b551d42ed6006bf325a78dc661a024e314987b",
+        tree_sha256: "558d8c969f2aa08dd4d8b89cf0cc4392dc4e61b657783a0980b6d7fee5498d95",
         size: 57411036,
     },
     ZigDist {
@@ -63,6 +67,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
         sha256: "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
         exe_sha256: "e7eef14c4b674845fa65bbd6ad0dbf82037f6cb4364db7973ed23579a5fc26c0",
+        tree_sha256: "9b7c57f3af7c241662ccf257fa79733b4f31e1a96e6f4bdac140bc77498271c6",
         size: 52977364,
     },
     ZigDist {
@@ -70,6 +75,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz",
         sha256: "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
         exe_sha256: "f1790ce0249d3cf539e695fbda027bde282464e701429ff3ea8a5253dece3cf0",
+        tree_sha256: "8d56daf87ad14157fae3b8f6d293f5a3fd12c92219a4901f7bbb3a49b84df852",
         size: 59496824,
     },
     ZigDist {
@@ -77,6 +83,7 @@ const ZIG_DISTS: &[ZigDist] = &[
         url: "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
         sha256: "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
         exe_sha256: "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+        tree_sha256: "ccb0ba7d52bb806d8a92ac258169d5a8cf74086d9754bfed9ee854df5a0361f9",
         size: 54001240,
     },
 ];
@@ -85,11 +92,11 @@ pub const SOLVER_VERSION: &str = "0.11.1";
 pub const SOLVER_MEMORY_MB: u64 = 2048;
 const LEAST_SOLVER_MEMORY_MB: u64 = 256;
 
-struct SolverDist {
+pub(crate) struct SolverDist {
     host: &'static str,
     asset: &'static str,
-    sha256: &'static str,
-    exe_sha256: &'static str,
+    pub(crate) sha256: &'static str,
+    pub(crate) exe_sha256: &'static str,
 }
 
 const SOLVER_DISTS: &[SolverDist] = &[
@@ -119,6 +126,25 @@ const SOLVER_DISTS: &[SolverDist] = &[
     },
 ];
 
+pub fn has_solver() -> bool {
+    SOLVER_DISTS.iter().any(|d| d.host == host_key())
+}
+
+pub(crate) fn solver_root() -> Result<PathBuf, String> {
+    Ok(toolchain_root()?.join("bitwuzla"))
+}
+
+pub(crate) fn solver_exe(dir: &Path) -> PathBuf {
+    dir.join("bin").join(match cfg!(windows) {
+        true => "bitwuzla.exe",
+        false => "bitwuzla",
+    })
+}
+
+pub(crate) fn solver_dist() -> Option<&'static SolverDist> {
+    SOLVER_DISTS.iter().find(|d| d.host == host_key())
+}
+
 pub fn ensure_solver() -> Result<PathBuf, String> {
     let dist = SOLVER_DISTS
         .iter()
@@ -128,12 +154,9 @@ pub fn ensure_solver() -> Result<PathBuf, String> {
         "https://github.com/bitwuzla/bitwuzla/releases/download/{SOLVER_VERSION}/Bitwuzla-{}-static.zip",
         dist.asset
     );
-    let root = dg_home()?.join("toolchain").join("bitwuzla");
+    let root = solver_root()?;
     let (dir, _) = fetch_archive(&root, &url, Some(dist.sha256), true, None)?;
-    let exe = dir.join("bin").join(match cfg!(windows) {
-        true => "bitwuzla.exe",
-        false => "bitwuzla",
-    });
+    let exe = solver_exe(&dir);
     let actual = file_sha256(&exe)?;
     if actual != dist.exe_sha256 {
         return Err(format!(
@@ -333,8 +356,50 @@ fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
     })
 }
 
-const MARKER: &str = ".dg-sha256";
-const ZIG_CHECKED: &str = ".dg-exe-ok";
+pub(crate) const MARKER: &str = ".dg-sha256";
+pub(crate) const ZIG_CHECKED: &str = ".dg-exe-ok";
+
+pub(crate) fn search_path() -> std::ffi::OsString {
+    std::env::var_os("PATH").unwrap_or_default()
+}
+
+pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = Command::new("cmd")
+            .raw_arg(format!("/c dir /-c \"{}\"", dir.display()))
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let line = text
+            .lines()
+            .rev()
+            .find(|l| l.chars().any(|c| c.is_ascii_digit()))?;
+        line.split(|c: char| !c.is_ascii_digit())
+            .rfind(|s| !s.is_empty())?
+            .parse()
+            .ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let out = Command::new("df").args(["-Pk"]).arg(dir).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let kb: u64 = text
+            .lines()
+            .nth(1)?
+            .split_whitespace()
+            .nth(3)?
+            .parse()
+            .ok()?;
+        kb.checked_mul(1024)
+    }
+}
+
+pub(crate) fn user_dg_dir() -> Option<PathBuf> {
+    #[allow(deprecated)]
+    std::env::home_dir().map(|h| h.join(".dg"))
+}
 
 pub(crate) fn dg_home() -> Result<PathBuf, String> {
     static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
@@ -395,7 +460,7 @@ fn private_dir(temp: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn host_key() -> String {
+pub(crate) fn host_key() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
 
@@ -403,11 +468,15 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn zig_exe(dir: &Path) -> PathBuf {
+pub(crate) fn zig_exe(dir: &Path) -> PathBuf {
     dir.join(if cfg!(windows) { "zig.exe" } else { "zig" })
 }
 
-fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
+pub(crate) fn toolchain_root() -> Result<PathBuf, String> {
+    Ok(dg_home()?.join("toolchain"))
+}
+
+pub(crate) fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
     let dist = ZIG_DISTS
         .iter()
         .find(|d| d.host == host_key())
@@ -418,12 +487,12 @@ fn zig_dist() -> Result<(&'static ZigDist, PathBuf), String> {
     Ok((dist, dir))
 }
 
-fn zig_installed(dist: &ZigDist, d: &Path) -> bool {
+pub(crate) fn zig_installed(dist: &ZigDist, d: &Path) -> bool {
     fs::read_to_string(d.join(MARKER)).is_ok_and(|m| m.trim() == dist.sha256)
         && zig_exe(d).is_file()
 }
 
-fn file_sha256(p: &Path) -> Result<String, String> {
+pub(crate) fn file_sha256(p: &Path) -> Result<String, String> {
     let io = |e: std::io::Error| format!("không đọc được {}: {e}", p.display());
     let mut f = fs::File::open(p).map_err(io)?;
     let mut h = Sha256::new();
@@ -444,7 +513,7 @@ fn zig_checked_stamp(want: &str, exe: &Path) -> Option<String> {
     Some(format!("{want} {} {}", m.len(), t.ok()?.as_nanos()))
 }
 
-fn check_zig_exe(want: &str, dir: &Path) -> Result<(), String> {
+pub(crate) fn check_zig_exe(want: &str, dir: &Path) -> Result<(), String> {
     let exe = zig_exe(dir);
     let stamp_file = dir.join(ZIG_CHECKED);
     let stamp = zig_checked_stamp(want, &exe);
@@ -1026,12 +1095,16 @@ fn compile_obj(
         .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
     if !out.status.success() {
         let _ = fs::remove_file(&tmp);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let why = match stderr.contains("exceptions disabled") {
+            true => "\ncách sửa: target wasm32 biên dịch C++ không có ngoại lệ, nên mã dùng `throw`/`try`/`catch` không dịch được; bỏ ngoại lệ khỏi thư viện (trả mã lỗi) hoặc build cho target native",
+            false => "",
+        };
         return Err(format!(
-            "c-dep `{}`: biên dịch `{src}` thất bại ({}):\n{}{}",
+            "c-dep `{}`: biên dịch `{src}` thất bại ({}):\n{}{stderr}{why}",
             r.dep.name,
             target.triple,
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
         ));
     }
     fs::rename(&tmp, obj).map_err(|e| format!("không ghi được {}: {e}", obj.display()))
@@ -1048,7 +1121,47 @@ pub fn translate_c(
     content_key: &str,
     extra: &str,
 ) -> Result<String, String> {
+    unless_the_tool_failed(|| {
+        read_header(zig, target, env, header, content_key, extra, "translate-c")
+    })
+}
+
+pub fn record_layouts(
+    zig: &Path,
+    target: &Target,
+    env: &CEnv,
+    header: &str,
+    content_key: &str,
+    extra: &str,
+) -> Result<String, String> {
+    unless_the_tool_failed(|| read_header(zig, target, env, Some(header), content_key, extra, "cc"))
+}
+
+fn unless_the_tool_failed(
+    mut read: impl FnMut() -> Result<String, String>,
+) -> Result<String, String> {
+    for _ in 0..2 {
+        match read() {
+            Err(why) if crate::cpp::errors_in_source(&why).is_none() => {}
+            answer => return answer,
+        }
+    }
+    read()
+}
+
+fn read_header(
+    zig: &Path,
+    target: &Target,
+    env: &CEnv,
+    header: Option<&str>,
+    content_key: &str,
+    extra: &str,
+    tool: &str,
+) -> Result<String, String> {
     let mut h = Sha256::new();
+    if tool != "translate-c" {
+        h.update(tool);
+    }
     h.update(extra);
     h.update(format!(
         "{ZIG_VERSION}\0{}\0{}\0",
@@ -1075,21 +1188,35 @@ pub fn translate_c(
     if let Ok(why) = fs::read_to_string(&rejected) {
         return Err(why);
     }
-    fs::create_dir_all(&dir).map_err(|e| format!("không tạo được {}: {e}", dir.display()))?;
+    let own = dir.join(uniq());
+    fs::create_dir_all(&own).map_err(|e| format!("không tạo được {}: {e}", own.display()))?;
     let include = header.map_or(String::new(), |hd| format!("#include \"{hd}\"\n"));
     let wrapper = include + extra;
-    fs::write(dir.join("wrapper.h"), wrapper)
+    fs::write(own.join("wrapper.h"), wrapper)
         .map_err(|e| format!("không ghi được wrapper.h: {e}"))?;
     let marker = cache.join(format!("translate-c-{ZIG_VERSION}.ok"));
     if !marker.is_file() {
         eprintln!("đang chuẩn bị translate-c lần đầu (khoảng 1 phút)...");
     }
     let mut cmd = zig_command(zig)?;
-    cmd.current_dir(&dir)
-        .args(["translate-c", "-lc", "-target", target.triple]);
+    cmd.current_dir(&own)
+        .args([tool, "-lc", "-target", target.triple]);
+    if tool == "cc" {
+        let now = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos();
+        let past_the_zig_cache = format!("-DDG_READ={now}");
+        cmd.args(["-w", "-c", "-xc", "-o", "layouts.o", &past_the_zig_cache])
+            .args([
+                "-Xclang",
+                "-fdump-record-layouts-complete",
+                "-ferror-limit=0",
+            ]);
+    }
     cmd.args(env.include_args());
     cmd.args(env.defines.iter().map(|d| format!("-D{d}")));
-    let raw = dir.join(format!("out.{}.tmp", uniq()));
+    let raw = own.join("out.tmp");
     let raw_file =
         fs::File::create(&raw).map_err(|e| format!("không ghi được {}: {e}", raw.display()))?;
     let run = cmd
@@ -1098,13 +1225,20 @@ pub fn translate_c(
         .stdout(raw_file)
         .output();
     let text = fs::read_to_string(&raw);
-    let kept = matches!(&run, Ok(o) if o.status.success())
-        && text.is_ok()
-        && fs::rename(&raw, &out_file).is_ok();
-    if !kept {
-        let _ = fs::remove_file(&raw);
+    if tool == "translate-c" && matches!(&run, Ok(o) if o.status.success()) && text.is_ok() {
+        let _ = fs::rename(&raw, &out_file);
     }
+    let _ = fs::remove_dir_all(&own);
     let out = run.map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+    if tool == "cc" {
+        let refused = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() || only_const_members_refused(&refused) {
+            let layouts = text.map_err(|e| format!("không đọc được kết quả của clang: {e}"))?;
+            let answer = format!("{layouts}{refused}");
+            write_atomic(&out_file, answer.as_bytes())?;
+            return Ok(answer);
+        }
+    }
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         if !extra.is_empty() && why.contains("wrapper.h:") {
@@ -1120,7 +1254,12 @@ pub fn translate_c(
     text.map_err(|e| format!("không đọc được kết quả của translate-c: {e}"))
 }
 
-fn zig_command(zig: &Path) -> Result<Command, String> {
+fn only_const_members_refused(clang: &str) -> bool {
+    let mut errors = clang.lines().filter(|l| l.contains("error: ")).peekable();
+    errors.peek().is_some() && errors.all(|l| l.contains("const-qualified"))
+}
+
+pub fn zig_command(zig: &Path) -> Result<Command, String> {
     let cache = cache_root()?.join("zig");
     let tmp = cache.join("tmp");
     fs::create_dir_all(&tmp).map_err(|e| format!("không tạo được {}: {e}", tmp.display()))?;
@@ -1362,6 +1501,11 @@ fn link_c(
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
+        if !out.status.success() {
+            if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
+                return Err(why);
+            }
+        }
         if !out.status.success() && !objects.is_empty() {
             return Err(format!(
                 "build/link với c-deps thất bại ({}); kiểm tra `libs` trong dg.toml.\n{}{}",
@@ -1505,7 +1649,7 @@ fn hash_c_headers(h: &mut Sha256, env: &CEnv, headers: &[String]) -> Result<(), 
     Ok(())
 }
 
-fn is_whole_object(path: &Path) -> bool {
+pub fn is_whole_object(path: &Path) -> bool {
     let mut start = [0; 16];
     fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut start))
@@ -1536,6 +1680,9 @@ pub fn link_clif(
             .map_err(|e| format!("không chạy được zig ({}): {e}", zig.display()))?;
         if out.status.success() {
             return Ok(());
+        }
+        if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
+            return Err(why);
         }
         Err(format!(
             "{what} thất bại ({}); đây là lỗi nội bộ của backend clif.
@@ -1671,6 +1818,34 @@ pub fn link_clif(
     Ok(())
 }
 
+fn missing_c_code(linker_output: &str) -> Option<String> {
+    let mut names: Vec<&str> = vec![];
+    for line in linker_output.lines() {
+        let Some((_, name)) = line.split_once("undefined symbol: ") else {
+            continue;
+        };
+        let name = name.split_whitespace().next()?;
+        let mach_o = line.starts_with("error: undefined symbol: _");
+        let name = if mach_o { &name[1..] } else { name };
+        if name.starts_with("dg_") {
+            return None;
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    Some(format!(
+        "không tìm thấy mã của {}: header C có khai báo nhưng không có file nguồn hay thư viện nào chứa nó.\n\
+         \x20  = cách sửa: thêm file `.c` hoặc `.cpp` định nghĩa nó vào `sources` của `[c-deps]`, hoặc tên thư viện vào `libs`; hàm viết bằng C++ phải nằm trong `extern \"C\"`\n{}",
+        list.join(", "),
+        linker_output.trim_end()
+    ))
+}
+
 fn run_for_llvm(mut cmd: Command, what: &str, triple: &str) -> Result<(), String> {
     let out = cmd
         .stdin(Stdio::null())
@@ -1678,6 +1853,9 @@ fn run_for_llvm(mut cmd: Command, what: &str, triple: &str) -> Result<(), String
         .map_err(|e| format!("không chạy được zig: {e}"))?;
     if out.status.success() {
         return Ok(());
+    }
+    if let Some(why) = missing_c_code(&String::from_utf8_lossy(&out.stderr)) {
+        return Err(why);
     }
     Err(format!(
         "{what} thất bại ({triple}); đây là lỗi nội bộ của backend llvm.\n{}{}",
@@ -2401,7 +2579,7 @@ fn own_link_pe(
 
 /// S16 flags, debug and release alike. With musl, `-fPIE -pie` gives a static-pie (ET_DYN, no
 /// PT_INTERP). macOS is PIE by default; wasm has no such features.
-fn hardening(target: &Target, link: bool) -> &'static [&'static str] {
+pub fn hardening(target: &Target, link: bool) -> &'static [&'static str] {
     match (target.os, link) {
         ("linux", true) => &[
             "-fPIE",
@@ -2832,6 +3010,18 @@ fn leave_ctrl_c_to_child() {
     }
 }
 
+pub fn gh(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("gh").args(args).output().map_err(|e| {
+        format!("`--submit` cần GitHub CLI (`gh`): {e}\n  = cài tại https://cli.github.com rồi chạy `gh auth login`")
+    })?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let answer = String::from_utf8_lossy(&out.stdout);
+        return Err(format!("gh: {} {}", why.trim(), answer.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// `dg run --target js`: runs the emitted file with `node` (stdio and env inherited, like `run_exe`).
 pub fn run_node(js: &Path, args: &[String]) -> Result<i32, String> {
     leave_ctrl_c_to_child();
@@ -2973,6 +3163,74 @@ fn replace_exe(exe: &Path, bin: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_failure_is_tried_again_and_a_source_error_is_not() {
+        let answers = |all: &[Result<&str, &str>]| {
+            let mut left = all.to_vec();
+            let answer =
+                unless_the_tool_failed(|| left.remove(0).map(String::from).map_err(String::from));
+            (answer, left.len())
+        };
+        let tool = Err("error: failed to rename x: FileNotFound");
+        let source = Err("wrapper.h:2:1: error: unknown type name 'x'");
+        assert_eq!(answers(&[tool, Ok("a"), tool]), (Ok("a".into()), 1));
+        assert_eq!(answers(&[source, Ok("a")]).1, 1);
+        assert!(answers(&[tool, tool, tool]).0.is_err());
+    }
+
+    #[test]
+    fn another_process_reading_the_same_header_does_not_change_the_result() {
+        let zig = find_zig(true).unwrap();
+        let target = crate::host_target().unwrap();
+        let env = CEnv::new(Path::new("."), &[]);
+        let name = format!("dg_shared_{}", std::process::id());
+        let extra = format!("int {name}(void);\n");
+        let read = || translate_c(&zig, target, &env, None, &name, &extra).unwrap();
+        let alone = read();
+        assert!(alone.contains(&name), "{alone}");
+        let recent = |d: &Path| {
+            let age = d.metadata().and_then(|m| m.modified()).ok()?.elapsed();
+            Some(age.is_ok_and(|a| a.as_secs() < 120))
+        };
+        let dir = fs::read_dir(cache_root().unwrap().join("cbind"))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|d| recent(d).unwrap_or(false))
+            .find(|d| fs::read_to_string(d.join("out.zig")).is_ok_and(|t| t.contains(&name)))
+            .unwrap();
+        fs::remove_file(dir.join("out.zig")).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let beside_another = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let _ = fs::write(dir.join("wrapper.h"), "");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+            done.store(true, Ordering::Relaxed);
+            text
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(beside_another.unwrap(), alone);
+    }
+
+    #[test]
+    fn a_missing_c_definition_is_explained() {
+        let lld = "lld-link: error: undefined symbol: sum2\n>>> referenced by a.o\n\nld.lld: error: undefined symbol: counter\nld.lld: error: undefined symbol: sum2\n";
+        let why = missing_c_code(lld).unwrap();
+        assert!(
+            why.starts_with("không tìm thấy mã của `sum2`, `counter`:"),
+            "{why}"
+        );
+        assert!(why.contains("`sources`") && why.contains("`libs`"), "{why}");
+        assert!(missing_c_code("error: undefined symbol: dg_alloc\n").is_none());
+        assert!(missing_c_code("error: undefined symbol: _dg_alloc\n").is_none());
+        let mach_o = missing_c_code("error: undefined symbol: _sum2\n").unwrap();
+        assert!(mach_o.contains("`sum2`"), "{mach_o}");
+        assert!(missing_c_code("error: something else\n").is_none());
+    }
 
     #[test]
     fn the_cache_is_never_a_folder_that_came_with_the_source() {

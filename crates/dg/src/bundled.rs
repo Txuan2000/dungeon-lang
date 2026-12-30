@@ -16,6 +16,7 @@ const GLUE: &str = "dg_mbedtls.c";
 const DTLS_GLUE: &str = "dg_mbedtls_dtls.c";
 const READY: &str = "dg_mbedtls_ready.c";
 const CONFIG: &str = "dg_mbedtls_config.h";
+const CRL_RULES: &str = "dg_crl.h";
 
 fn calls(program: &dg_ir::Program, prefix: &str) -> bool {
     program
@@ -118,6 +119,7 @@ fn mbedtls(program: &dg_ir::Program, target: &Target) -> Result<Vec<PathBuf>, St
             (DTLS_GLUE, dg_cgen::DTLS_GLUE),
             (READY, dg_cgen::TLS_READY),
             (CONFIG, dg_cgen::TLS_CONFIG),
+            (CRL_RULES, dg_cgen::CRL_RULES),
         ],
     )?;
     let glue_dir = glue.to_string_lossy().into_owned();

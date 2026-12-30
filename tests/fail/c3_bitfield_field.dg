@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: đọc bằng `Bits_get_a(s)`, ghi bằng `Bits_set_a(s, v)`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.bits_make().a)

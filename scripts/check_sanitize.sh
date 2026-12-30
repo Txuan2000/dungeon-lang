@@ -44,7 +44,7 @@ build() {
     rm -f "$work/prog"*
     # shellcheck disable=SC2086
     if ! "$zig" cc ${target:+-target "$target"} -std=c11 -fno-strict-aliasing -g -O0 \
-        -fsanitize=undefined -fno-sanitize-trap=undefined "$work/main.c" -o "$work/prog$exe" $libs > "$work/log" 2>&1; then
+        -fsanitize=undefined -fno-sanitize-trap=undefined "-I$(dirname "$file")" "$work/main.c" -o "$work/prog$exe" $libs > "$work/log" 2>&1; then
         tail -n 10 "$work/log"; return 1
     fi
     return 0

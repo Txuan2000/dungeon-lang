@@ -1,0 +1,6 @@
+# expect-error-line: 6
+# hint: gọi hàm C `interrupts_get` phải nằm trong khối `unsafe:`
+import c "cgaps.h" as g
+
+fn main():
+    print(g.interrupts_get())

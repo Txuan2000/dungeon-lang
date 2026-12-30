@@ -24,6 +24,7 @@ function wout(s) {
 // `curLoc` is set just before the few extern runtime calls whose deep panics take no `L` (random, stdin).
 let curLoc = "";
 const PANIC = { panic: true };
+const STOPPED = { stopped: true };
 // Set by a panic / `os.exit`: async tasks still suspended (siblings in the group of the panicking child)
 // check it after every `await` (`Cancelled`) and return, so they run no further code.
 let ABORT = false;
@@ -37,21 +38,53 @@ function bt_in(name) {
   btSite = "";
 }
 let btTask = null;
+let running = null, catchNext = false, apartNext = false;
+function x_dg_task_catch_next() { catchNext = true; }
+function x_dg_task_apart_next() { apartNext = true; }
+function guard_live(T) {
+  let g = T ? T.guard : null;
+  while (g && (g.over || g.stopped)) g = g.outer;
+  return g;
+}
+function task_stopped(T) {
+  for (let g = T.guard; g; g = g.outer) if (g.stopped) throw STOPPED;
+  return ABORT;
+}
 function bt_task(name, run) {
-  const T = { name, at: "", by: null }, n = BT_N;
+  const T = { name, at: "", by: null, guard: running && !apartNext ? running.guard : null }, n = BT_N, before = running;
+  const caught = catchNext;
+  catchNext = apartNext = false;
+  if (caught) T.guard = { outer: T.guard, over: false, stopped: false, stop: null };
   bt_in(name);
-  const p = run(T);
+  running = T;
+  let p = caught ? run_caught(T, run) : run(T);
+  running = before;
   BT_N = n;
   p.T = T;
   return p;
 }
+function run_caught(T, run) {
+  const g = T.guard;
+  const stopped = new Promise((res) => { g.stop = res; });
+  const p = run(T);
+  p.then(() => { g.over = true; }, () => {});
+  return Promise.race([stopped, p]);
+}
+function closed_task(T, p, loc) {
+  return p.then(undefined, (e) => {
+    if (e !== STOPPED) throw e;
+    task_stopped(T);
+    bt_back(T);
+    panic("kênh đã đóng: mọi Sender đã bị hủy", loc);
+  });
+}
 function bt_wait(T, p, loc) {
   T.at = loc;
   if (p && p.T) p.T.by = T;
-  return p;
+  return p && p.T && p.T.guard ? closed_task(T, p, loc) : p;
 }
 function bt_back(T, v) {
-  btTask = T;
+  btTask = running = T;
   BT_N = 0;
   btSite = "";
   bt_in(T.name);
@@ -82,6 +115,12 @@ function bt_text(L) {
 function panic(msg, L = curLoc) {
   flush();
   process.stderr.write("panic: " + msg + "\n" + (L ? "  tại " + L + "\n" : "") + bt_text(L));
+  const g = guard_live(running);
+  if (g) {
+    g.stopped = true;
+    g.stop(msg + (L ? " (tại " + L + ")" : ""));
+    throw STOPPED;
+  }
   process.exitCode = 101;
   ABORT = true;
   throw PANIC;
@@ -1716,10 +1755,23 @@ function net_tls(fd, msg, make, ready, mutual) {
   NET.h.set(Number(fd), n);
   return 0n;
 }
-function x_dg_tls_start(fd, name, ca, use_ca, own, web, msg) {
+function crl_blocks(text) {
+  const mark = "-----BEGIN X509 CRL-----";
+  const found = text.match(/-----BEGIN X509 CRL-----[\s\S]*?-----END X509 CRL-----/g) || [];
+  if (found.length === 0 || found.length !== text.split(mark).length - 1) throw new Error();
+  return found;
+}
+function x_dg_tls_start(fd, name, ca, use_ca, crls, own, web, msg) {
   const opts = { servername: name, minVersion: "TLSv1.2", rejectUnauthorized: true };
   if (web !== 0n) opts.ALPNProtocols = ["h2", "http/1.1"];
   if (use_ca !== 0n) opts.ca = ca; // shortcut: an unparsable PEM is reported by Node's handshake error
+  if (crls !== "") try {
+    opts.crl = crl_blocks(crls);
+    require("tls").createSecureContext({ crl: opts.crl });
+  } catch {
+    msg.o[msg.k] = "không đọc được danh sách thu hồi (PEM, X509 CRL)";
+    return 6n;
+  }
   if (own >= 0n) Object.assign(opts, NET.cfgs[Number(own)].pem);
   return net_tls(fd, msg, (socket) => require("tls").connect({ ...opts, socket }), "secureConnect");
 }
@@ -1743,10 +1795,8 @@ function x_dg_tls_config(cert, key, clients, id, msg) {
 function x_dg_tls_revoke(id, clients, crls, msg) {
   const own = NET.cfgs[Number(id)];
   if (!own) { msg.o[msg.k] = "cấu hình TLS không hợp lệ"; return 6n; }
-  const crl = crls.match(/-----BEGIN X509 CRL-----[\s\S]*?-----END X509 CRL-----/g) || [];
   try {
-    if (crl.length === 0 || crl.length !== crls.split("-----BEGIN X509 CRL-----").length - 1) throw new Error();
-    own.secureContext = require("tls").createSecureContext({ ...own.pem, ca: clients, crl, minVersion: "TLSv1.2", sessionIdContext: "dg" });
+    own.secureContext = require("tls").createSecureContext({ ...own.pem, ca: clients, crl: crl_blocks(crls), minVersion: "TLSv1.2", sessionIdContext: "dg" });
     return 0n;
   } catch {
     msg.o[msg.k] = "không đọc được danh sách thu hồi (PEM, X509 CRL)";
@@ -1783,6 +1833,12 @@ function x_dg_tls_flush(fd, msg) {
 function x_dg_tls_peer(fd, out) {
   const o = NET.h.get(Number(fd));
   out.o[out.k] = Array.from((o && o.tls && o.sock.getPeerCertificate().raw) || []);
+}
+function x_dg_tls_sent(fd, which, out) {
+  const o = NET.h.get(Number(fd));
+  let cert = o && o.tls ? o.sock.getPeerCertificate(true) : null;
+  for (let i = 0n; cert && i < which; i++) cert = cert.issuerCertificate === cert ? null : cert.issuerCertificate;
+  out.o[out.k] = Array.from((cert && cert.raw) || []);
 }
 function x_dg_tls_http2(fd) {
   const o = NET.h.get(Number(fd));

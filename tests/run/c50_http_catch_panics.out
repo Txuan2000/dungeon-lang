@@ -1,0 +1,15 @@
+/now/a 200 Some("20")
+/now/ab 500 Some("500 Internal Server Error\n")
+/slow/a 200 Some("xin 1 2")
+/slow/abc 500 Some("500 Internal Server Error\n")
+/before 500 Some("500 Internal Server Error\n")
+/after 500 Some("500 Internal Server Error\n")
+/now/a 200 Some("20")
+/stream hỏng giữa chừng
+/now/a 200 Some("20")
+ws 7
+ws 8
+ws đóng false
+xong ws
+200 Some("20")
+kết nối đã đóng

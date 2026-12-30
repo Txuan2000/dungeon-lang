@@ -285,12 +285,29 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
 - Hằng: `pub const X: c_int = 65;` (giá trị enum), `pub const X = @as(T, lit);`, chuỗi, và
   `zeroInit(CLITERAL(Color), .{ a, b, c, d })` / `.{ .r = .. }` → struct literal có tên field.
   Số âm giữ dấu. Hằng không rõ kiểu (`@as` thiếu) → `i32`/`float` theo dạng literal.
-- Bỏ qua (ghi vào `skipped` kèm lý do): tên bắt đầu bằng `_`, tên trùng từ khóa Dungeon (bảng từ khóa
-  đặc tả + `const`, `self`, `pass`), tên có trong baseline, tên trùng nhau, hàm varargs (`...`), hàm có
-  kiểu không ánh xạ được (con trỏ hàm, mảng, union, `c_longdouble`), hàm `inline`/có thân (`pub fn`),
-  macro hàm, `@import`/`@cImport` lạ. Struct có field không ánh xạ được → giữ field ánh xạ được +
-  `@c_partial`; field tên trùng từ khóa cũng bị bỏ (→ `@c_partial`). Khai báo lồng trong struct
-  (`pub const X = __root.X;`) bỏ qua. Tên tham số trùng từ khóa → thêm `_` vào cuối.
+- Con trỏ tới mảng ở tham số và kết quả (`[*c][4]c_int`, từ `int m[3][4]`) → con trỏ tới phần tử (`ptr[i32]`): cùng địa chỉ, các phần tử liền nhau.
+  Tham số `volatile T*` → `ptr[T]`, vì chỉ đưa con trỏ cho C; `volatile` ở kết quả và kiểu `_Atomic` thì không nhập.
+- Biến toàn cục `extern T x;` → `@extern("&x") fn x() -> ptr[T]`; backend C sinh `&x`. **Ngoài `unsafe:` có gây UB không? Không**: gọi `x()` là gọi hàm C nên
+  phải trong `unsafe:`, đọc ghi qua `ptr` cũng vậy, và `ptr` không phải `Send`.
+- Tên trùng từ khóa → thêm `_` (`match` → `match_`), như tên tham số.
+- **Hỏi lại trình dịch C** (`Binding::questions` → `Opts::answers`): zig làm mất `volatile` của biến và field, không cho biết căn lề, và không tính được một số macro.
+  `cdeps::binding` dịch header lần nữa kèm các `enum { dg_ask_... = ... }` rồi sinh lại binding. Mọi struct có thân đều bị hỏi căn lề, vì
+  `typedef struct {..} T __attribute__((aligned(64)))` không để lại dấu vết gì. Không có câu trả lời thì chọn phía an toàn: biến không nhập, struct chỉ dùng sau `ptr`.
+- Struct cần căn lề trên 16 byte là opaque: `list`, `Arc`, closure cấp phát bằng `malloc`, chỉ bảo đảm 16, nên giữ nó theo giá trị là UB. Struct packed và struct
+  có bitfield giữ được theo giá trị nhưng không có field: mượn `inout` một field lệch căn lề là UB. Struct có field `const` cũng chỉ dùng sau `ptr`, vì C không cho gán nó.
+- **Hàm đọc ghi tự sinh** (`access.rs`) cho thứ không thành field được: bitfield, field packed hoặc `_Alignas`, thành viên của struct/union ẩn danh, field trùng từ khóa, field của
+  struct chỉ dùng sau `ptr`, biến và field `volatile`. Binding khai báo `@extern("get:.a") fn Bits_get_a(s: Bits) -> u32`, `@extern("bits:.a") fn Bits_set_a(s: inout Bits, value: u32)`,
+  `@extern("set:.a")` cho field thường, `@extern("get:x")`/`@extern("set:x")` cho biến, `@extern("zero:") fn Bits_zero() -> Bits`; backend C sinh thẳng `s->a`, `s->a = v`
+  (`c_access` trong dg-cgen), nên trình biên dịch C lo dịch bit, căn lề và nghĩa volatile. Field mảng nhận thêm chỉ số. Tên hàm trùng tên trong header thì không sinh và báo lý do.
+  - Field của struct mà zig giấu (`opaque {}`) lấy từ `clang -fdump-record-layouts-complete` (`Binding::layouts` → `Opts::layouts`), kiểu và `const` thì hỏi như trên.
+  - **Ngoài `unsafe:` có gây UB không? Không**: chúng là hàm C (`c_abi`) nên chỉ gọi được trong `unsafe:`. Trong `unsafe:` vẫn kiểm biên chỉ số và kiểm giá trị vừa bitfield
+    (thử trên một bản tạm trước khi ghi), sai thì panic ở cả debug lẫn release. Con trỏ sai vẫn là trách nhiệm của khối `unsafe:`.
+- Tham số `T*` của hàm C (`inout T`) nhận cả `ptr[T]`, để đưa lại cho C con trỏ mà C đã trả về. Chỉ áp dụng cho hàm C, tức là chỉ trong `unsafe:`.
+- Struct/union không tên làm kiểu của một field có tên → struct tên `<Struct>_<field>`, `@c_type("__typeof__(((Event*)0)->data)")`; đọc field của union vẫn phải trong `unsafe:`.
+- Bỏ qua (ghi vào `skipped` kèm nguyên nhân và cách làm, `cause.rs`): tên bắt đầu bằng `_`, tên có trong baseline, tên trùng nhau, hàm có kiểu không ánh xạ được,
+  hàm `inline` không `static`, macro hàm. Struct có field không ánh xạ được → giữ field ánh xạ được + `@c_partial`, ghi `Struct.field` vào `skipped`; field tên trùng
+  từ khóa cũng vậy. Khai báo lồng trong struct (`pub const X = __root.X;`) bỏ qua. `dg-front` nhận `CBinding { source, skipped }` nên lỗi tại chỗ dùng nói được
+  nguyên nhân; `dg build|check|verify` in một dòng ghi chú cho header của project.
 - Thứ tự output: struct (theo thứ tự xuất hiện), rồi hàm, rồi const. Kết quả tất định (cùng đầu vào
   → cùng byte).
 
@@ -383,6 +400,27 @@ sources = ["mylib.c"]
   được trong `unsafe:`. Ngoại lệ C++ không được đi qua ranh giới C: khai báo hàm bọc `noexcept` và bắt ngoại lệ bên trong; sót ngoại lệ thì `noexcept` làm
   chương trình dừng ngay thay vì đi xuyên qua khung hàm Dungeon. Đích wasm32: libc++ của zig không có ngoại lệ, nên file dùng `throw`/`try` bị từ chối lúc biên dịch. `dg` không tự kiểm việc này. Struct bọc `ptr[..]` chép được như mọi giá trị, nên bản chép sau khi
   giải phóng là con trỏ treo: hàm `@safe` bọc nó chịu trách nhiệm.
+- **Nguồn C++ đọc thẳng** (`import cpp "x.hpp" as x`, `crates/dg-cbind/src/cpp.rs`, `crates/dg/src/cpp.rs`): không cần viết hàm bọc tay cho các kiểu được hỗ trợ.
+  Đường đi: `zig c++ -Xclang -ast-dump=json` đọc header (`zig c++ -E -H` cho biết clang thật sự mở những header nào; header hệ thống trong số đó, như `<string>`, được nạp trước bằng một PCH) → bộ sinh (`dg-cbind`) → ba thứ: header C (`x.hpp.dg.h`),
+  `wrapper.cpp` và mã Dungeon. Mỗi hàm C++ có một hàm `extern "C"` trong `wrapper.cpp`, bọc trong `try`/`catch`; ngoại lệ `std::exception` thành `Err(what())`, ngoại lệ khác thành
+  `Err("ngoại lệ C++ không rõ kiểu")`. Hàm khai báo `noexcept` và `T_delete` không có `Result`: nếu vẫn có ngoại lệ thì in `panic: ...` và thoát mã 101. Đích wasm32 biên dịch với
+  `-fno-exceptions`, không có `try`. Chỉ hàm mà chương trình dùng mới được biên dịch (mỗi hàm bọc nằm trong `#if` theo `-D<ký hiệu>_used`, đối tượng được cache theo tập hàm và debug/release).
+  Header được đọc một lần rồi cache ở `~/.dg/cache/cpp/<khóa>` (khóa gồm phiên bản `dg` và zig, đích, tên header, cờ include và `defines`; cache chỉ được dùng khi mọi header mà clang đã mở còn nguyên nội dung và không có header mới nào chen vào đường tìm; header lỗi cũng được nhớ);
+  lần đầu đọc một header chậm hơn các lần sau. Sau khi sinh, `wrapper.cpp` được biên dịch thử cả bộ (`-DDGCPP_ALL`); hàm nào clang từ chối thì bị bỏ khỏi binding kèm lý do, struct nào lệch layout (`#pragma pack`, `alignas`) thì thành lớp qua con trỏ,
+  rồi sinh lại. Mã của hàm vẫn do `sources` của `[c-deps]` cung cấp; `libc++` tự được thêm vào link. Kiểu, tên và giới hạn: `docs/dungeon-ai-harness/spec/language-reference.md` mục "Import C++".
+  Ngoài `unsafe:` có thể gây UB không? **Không.** Mọi hàm sinh ra có thân `unsafe:` mà không có `@safe`, nên trình biên dịch chỉ cho gọi trong `unsafe:`; kiểu trả về
+  `ptr[T]` cũng chỉ dereference được trong `unsafe:`. Wrapper tự chặn các lỗi mà nó thấy được: con trỏ null cho tham số tham chiếu (`Err`), chuỗi C++ trả về có byte 0 (`Err`), `str` truyền vào có byte 0 (panic, vì C++ sẽ cắt cụt nó), struct bị lệch layout (`static_assert`
+  lúc biên dịch), giá trị `enum` ngoài phạm vi kiểu cho phép (`Err`), ngoại lệ không đi qua ranh giới C. Phần người viết `@safe` còn phải bảo đảm, `dg` không kiểm được:
+  - **Đời sống của đối tượng**: `T_new_*` và hàm trả lớp theo giá trị hay `std::unique_ptr` cấp phát bằng `new`; ai gọi `T_delete` đúng một lần là việc của chương trình.
+    Con trỏ do hàm trả về (tham chiếu, con trỏ tới thành phần) chỉ sống chừng nào đối tượng chứa nó còn sống.
+  - **Không dùng sau khi `delete`**, không `delete` hai lần, không dùng đối tượng sau khi đã đưa cho hàm nhận `std::unique_ptr` (hàm đó nhận quyền sở hữu).
+  - **Thread**: trạng thái lỗi và vùng đệm kết quả của wrapper là `thread_local` (trừ wasm, chỉ có một thread), nhưng đối tượng C++ dùng chung giữa các thread thì thread-safe hay không là do thư viện C++.
+  - **Tham chiếu do thư viện giữ lại**: chuỗi, `std::vector` và `std::string_view` truyền vào chỉ là bản tạm trong lời gọi; nếu thư viện cất tham chiếu hay `string_view` tới đối số rồi dùng sau lời gọi thì nó treo.
+    Con trỏ lớp truyền vào mà thư viện cất lại cũng vậy khi đối tượng bị `delete`.
+  - Field `enum` trong struct thuần phải mang giá trị hợp lệ của `enum` đó; wrapper chỉ kiểm `enum` là tham số trực tiếp.
+  - Con trỏ phải đúng kiểu: chỉ có hàm nâng kiểu lên lớp cha (`Con_as_Cha`), không có hàm hạ kiểu.
+  - Lỗi trong chính mã C++ (tràn bộ đệm, UB của thư viện) nằm ngoài tầm của `dg`; wrapper chỉ biên dịch với các cờ hardening chung.
+  Test: `tests/fail/c3_cpp_call_outside_unsafe`, `tests/fail/c3_cpp_unsupported_name`, `tests/ffi/13_import_cpp`, `tests/ffi/14_import_cpp_edges`, `crates/dg-cbind/tests/cpp.rs`.
 - Chế độ một file (`dg run x.dg` không có dg.toml): không có c-dep, include = thư mục của file.
 - `dg bindgen <header> [--target X]` (lệnh ẩn, gỡ lỗi): in mã binding và danh sách bị bỏ qua.
 - Callback `CHeaders` trong `main.rs`/`lsp.rs`: translate-c (cache theo hash header + cờ + target) → dg-cbind.
@@ -560,16 +598,20 @@ let (tx, rx) = thread.channel[str]()
 
 ### dg test
 
-- `@test` trên `fn tên():` hoặc `async fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính; bản `async`
+- `@test` trên `fn tên():` hoặc `async fn tên():` (không tham số, không giá trị trả về, không generic) trong file chính và các module của project mà nó import; bản `async`
   được bọc bằng cùng vòng sự kiện như `async fn main`.
 - Builtin dùng ở mọi nơi: `assert(cond)`, `assert(cond, msg: str)`, `assert_eq(a, b)` (cùng kiểu, so được
   bằng `==`). Panic: `assert thất bại`, `assert thất bại: <msg>`, `assert_eq thất bại: <a> != <b>`
   (a, b hiển thị như trong f-string ở cấp ngoài cùng).
+- Test trong module có tên kèm đường dẫn (`tests.libs.files.same`), bộ lọc so trên tên đó. Test trong gói `[deps]` được kiểm tra kiểu nhưng không
+  chạy (`Loaders::packages`).
 - `dg_front::compile_tests` → `Program.tests`; `main` không bắt buộc, không chạy. Backend: `main(argc,
   argv)` chạy `tests[atoi(argv[1])]` rồi exit 0.
 - `dg test [file.dg] [lọc]`: build debug một lần, chạy từng test thành một tiến trình riêng, tuần tự;
   in `test <tên> ... ok` / `test <tên> ... LỖI` (kèm stderr của nó thụt 4 dấu cách), cuối cùng
   `kết quả: N đạt, M lỗi` (M > 0 → exit 1). Có dg.toml → `src/main.dg`.
+- Mọi lệnh nhận `file.dg`: file nằm dưới `src/` của `dg.toml` gần nhất thì dùng manifest đó (gói, `[c-deps]`, `[host-deps]`), cùng quy tắc với LSP. File
+  ngoài `src/` (`examples/*.dg`) không đọc. Tên file ra, thư mục `build/`, nơi tìm module và đường dẫn trong panic không đổi.
 
 ### dg fmt (crate `dg-fmt`, `format(src) -> Result<String, String>`)
 
@@ -629,7 +671,7 @@ nằm trong `unsafe:` như giai đoạn 3.
       i: i32
       f: f32
   ```
-  Union lồng không tên (`union_unnamed_N`) dùng làm field → field đó vẫn bị bỏ (struct thành `@c_partial`).
+  Union lồng không tên làm kiểu của field `u` trong `Mixed` → `@c_union struct Mixed_u`.
 - **Varargs**: hàm có `...` → giữ tham số cố định, thêm `@c_varargs`:
   ```dg
   @extern("TextFormat")
@@ -692,7 +734,7 @@ nằm trong `unsafe:` như giai đoạn 3.
 - Kiểu `array[T, N]` (N là số nguyên literal > 0) dùng được ở mọi chỗ kiểu (field, tham số, biến). Copy.
   T: số, bool, `ptr`, struct C, mảng. Literal: `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong đợi là `array[f32, 4]`
   (sai số phần tử → lỗi ``mảng `array[f32, 4]` cần đúng 4 phần tử, có 3``). `a[i]` đọc/ghi có kiểm biên
-  (panic "chỉ số ngoài phạm vi"), `a.len()` (hằng N), `for x in a:`, hiển thị `[1.0, 2.0]`, `==`/`!=` so từng
+  (panic "chỉ số ngoài phạm vi"; chỉ số là literal hoặc `const` mà ngoài phạm vi thì là lỗi biên dịch), `a.len()` (hằng N), `for x in a:`, hiển thị `[1.0, 2.0]`, `==`/`!=` so từng
   phần tử. `a.to_str()` chỉ cho `array[u8, N]` (đọc tới byte 0) — an toàn.
 - Struct `@c_union`: tạo bằng **đúng một** field có tên (`U(i=1)`; khác → lỗi
   ``union C `U` được tạo bằng đúng một field``); ghi field an toàn; **đọc** field phải trong `unsafe:`
@@ -995,7 +1037,8 @@ lib_dirs = ["/usr/lib"]      # -L
   `random`/`io`, `Channel.recv`, `spawn`). Chỗ gọi chúng (và chỉ chúng) gán `dg_loc_p`/`curLoc` ngay trước lời gọi;
   `dg_panic_bytes`/`dg_panic_cstr` đọc biến đó. `hết bộ nhớ` (`dg_panic_oom`) cũng vậy: lệnh nào cấp phát thì ghi biến đó
   trước khi cấp phát; `push`, `insert`, `extend`, chèn dict và nối chuỗi chỉ ghi ở nhánh phải nới bộ nhớ, nên đường nóng
-  không đổi. Test: `crates/dg/tests/oom_location.rs` (build với `DG_ALLOC_BUDGET`).
+  không đổi. Khung của `async fn` do hàm khởi tạo cấp phát mà hàm đó không có vị trí riêng, nên nơi gọi (mọi lời gọi trả `Receiver`) ghi biến đó trước.
+  Test: `crates/dg/tests/oom_location.rs` (backend C, Cranelift và LLVM, build với `DG_ALLOC_BUDGET`).
 - In ra (C `dg_panic_at`, JS `panic`): dòng 1 giữ nguyên `panic: <msg>`, dòng 2 mới `  tại <file>:<line>:<col>`.
   Cùng một runtime cho C, Cranelift, `--release` và JS nên byte-giống nhau.
   Cột = đầu biểu thức/câu lệnh gây panic (chỉ số/trường đọc ngầm trong `return xs[i]` báo đầu câu lệnh).
@@ -1154,6 +1197,8 @@ project. Không thêm chữ ký Ed25519 riêng: người dùng vẫn phải lấ
 - **`dg publish @chủ/tên --url URL`** (`crates/dg/src/publish.rs`): kiểm dg.toml như một gói phụ thuộc, từ chối phiên bản đã có trong
   index, ghi `build/publish/<tên>-<bản>.tar.gz` và file index đã thêm mục mới. Không tải gì lên. Chỉ đóng gói dg.toml, `src/`, script build,
   thư mục C cục bộ, README/LICENSE/CHANGELOG, nên `.env` hay khóa để nhầm trong project không lọt ra; cùng nội dung cho cùng từng byte.
+  Thêm `--submit` (`crates/dg/src/submit.rs`) thì tải tarball lên bản phát hành GitHub trong `--url` (bản đó phải có sẵn, `dg` không tạo tag), fork registry và mở PR chỉ sửa file index.
+  Mọi lời gọi đi qua `gh` của người dùng, nên `dg` không giữ hay đọc token. Chạy lại thì đi tiếp từ chỗ dừng; file đã tải mà khác nội dung thì dừng, không ghi đè.
 - File index luôn tải mới khi phải chọn phiên bản (cố ý không cache: build thường dùng dg.lock và không đụng mạng).
 - **Kiểm PR đăng gói** (repo `dungeon-registry`, `scripts/check.py`, workflow `Check package`): `@chủ` là tài khoản mở PR hoặc tổ chức có người đó là thành viên công
   khai; phiên bản đã đăng chỉ đổi được `yanked`; tarball đúng sha256, tên, phiên bản, `deps` và không có đường dẫn thoát ra ngoài. Mã kiểm lấy từ `main`, token chỉ đọc.
@@ -1388,7 +1433,7 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
   `fetch.Request.identity` trình chứng chỉ và bị bỏ khi chuyển hướng sang server khác, như mọi header đã đặt.
 - **Chỉ hàm tới được**: sau frontend, `dg_ir::prune` bỏ mọi hàm không tới được từ `main`, test hay hàm xuất, cho mọi backend. Nhờ vậy chương trình chỉ dùng TCP
   không kéo theo mbedTLS.
-- ALPN: `std.http` và `fetch.client()` dùng (`h2` rồi `http/1.1`). Chưa có: tái dùng phiên do ta quản lý, kiểm tra thu hồi chứng chỉ của máy chủ.
+- ALPN: `std.http` và `fetch.client()` dùng (`h2` rồi `http/1.1`). Chưa có: tái dùng phiên do ta quản lý.
 - Tests: `crates/dg/tests/net_tls.rs` (máy chủ rustls + rcgen sinh CA và chứng chỉ `localhost` lúc chạy; dev-dependency của crate
   `dg`, không vào binary): vòng đi về > 64 KB tiếng Việt (Cranelift debug, LLVM release, `--backend c`, JS), sai tên (`example.invalid`,
   không byte nào tới máy chủ), CA lạ, 6 client đồng thời; test trực tiếp tới `example.com` chỉ chạy khi `DG_TEST_LIVE_TLS=1`.
@@ -1518,7 +1563,22 @@ Bản tối thiểu của F16: ngôn ngữ lõi + executor một thread có time
 - **Vé phiên:** kết nối nối lại không kiểm chứng chỉ, nên mỗi lần `revoke` tạo ngữ cảnh TLS mới (OpenSSL, Node) để vé cũ mất hiệu lực; Schannel kiểm lại ở
   mọi kết nối; mbedTLS không phát vé.
 - **S1:** không `unsafe:` mới; danh sách chỉ được thay trên thread của executor.
-- **Giới hạn:** không ngắt kết nối đang mở; không kiểm tra thu hồi chứng chỉ của máy chủ khi `dg` là máy khách.
+- **Giới hạn:** không ngắt kết nối đang mở.
+
+### Thu hồi chứng chỉ máy chủ (30/12/2026)
+
+- `net.tls_connect_crl(addr, name, ca_pem, crl_pem)` và `fetch.Request.crl_pem` kiểm chứng chỉ của máy chủ theo cùng quy tắc và cùng code với phần máy khách ở
+  trên: đóng khi nghi ngờ, cả chuỗi, chưa gửi byte dữ liệu nào khi từ chối. Không đưa danh sách thì hành vi như trước.
+- **Không tự tải:** cùng lý do với phần máy khách. `crl_pem` rỗng ở `tls_connect_crl` là `Err`, không lặng lẽ thành kết nối không kiểm.
+- `fetch.Client` không dùng chung kết nối giữa request có danh sách khác nhau, nên kết nối mở khi chưa kiểm không được dùng lại cho request đòi kiểm.
+- **S1:** không `unsafe:` mới. Danh sách được đọc riêng cho từng kết nối và giải phóng cùng kết nối, nên không có con trỏ dùng chung.
+- **Tự tải:** `fetch.Request.check_revoked` (mặc định tắt) bắt tay một lần để lấy chuỗi đã kiểm, tải mọi danh sách mà các chứng chỉ trong chuỗi trỏ tới, rồi mới
+  kết nối lại với danh sách đó. Không byte ứng dụng nào đi trước khi kiểm xong; tải hỏng thì trả lỗi. Tải bằng `http://` như nơi cấp quy định: chữ ký trên danh sách
+  bảo đảm nội dung. `fetch.Client` giữ danh sách một giờ. Việc quyết định vẫn thuộc thư viện TLS, code Dungeon chỉ đọc địa chỉ.
+- **Danh sách chia nhỏ** (Let's Encrypt): OpenSSL và Node tự hiểu. Schannel (phần tự tra) và mbedTLS dùng `dg_crl_covers` trong `dg_crl.h`: phần `IssuingDistributionPoint` phải
+  trùng một địa chỉ trong chứng chỉ và đúng loại (người dùng hoặc CA); danh sách gián tiếp, chỉ một số lý do, hoặc lạ thì coi như không có. mbedTLS không nhận phần mở rộng
+  bắt buộc, nên cờ bắt buộc được hạ lúc phân tích rồi trả lại trước khi kiểm chữ ký. Test: `broken_lists_are_never_read_past_their_end` (dữ liệu hỏng đặt sát trang cấm đọc).
+- **Giới hạn:** server sau bộ cân bằng tải trả chứng chỉ khác nhau giữa hai lần bắt tay thì request bị từ chối; gửi lại là được.
 
 ### HTTP/2 phía máy chủ (25/12/2026)
 
@@ -1670,9 +1730,9 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
   struct/enum/const của module, `Enum.` → variant + hàm không `self`. `detail` là chữ ký.
 
 ### Tính năng
-- **Completion sau `.`**: chèn tên giữ chỗ `__dg__` ngay sau dấu chấm (nếu chưa gõ chữ nào) để biểu thức hợp lệ,
-  phân tích, lấy `MemberSet` có `span.hi` đúng chỗ. Tài liệu không phân tích được (lỗi cú pháp chỗ khác) → quay về
-  danh sách method tĩnh cũ.
+- **Completion** (`lsp/complete.rs`): từ dưới con trỏ được thay bằng tên giữ chỗ `__dg__` (`dg_front::UNFINISHED_NAME`). Checker gặp tên đó thì ghi mọi tên trong phạm vi
+  (biến, tham số, khai báo, module) vào `Analysis.members`; sau dấu chấm thì ghi thành viên của giá trị như cũ. File không đọc được thì dòng đang gõ rút gọn còn `recv.__dg__`,
+  từng dòng lỗi khác thay bằng `pass` rồi dòng trống cho tới khi đọc được (tối đa 40 lần). Không biết kiểu của giá trị thì không gợi ý gì sau dấu chấm.
 - **Project**: mọi `.dg` dưới thư mục module (`src/` của `dg.toml` gần nhất, nếu không thì thư mục của file;
   bỏ `.`-folder, `target`, `node_modules`, tối đa 1000 file) mỗi file được phân tích như file chính; tài liệu đang
   mở (chưa lưu) đè lên đĩa. Kết quả phân tích từng file được giữ giữa các request và chỉ dùng lại khi chính file đó, mọi module
@@ -1698,6 +1758,38 @@ không chạy build script / script của c-dep (S15); `import c` chỉ dùng ca
 
 ### Giới hạn
 - `const` của std không có định nghĩa để nhảy tới.
+
+## Bắt panic theo từng phần việc: `task.catch_panic` (30/12/2026)
+
+- **API:** `await task.catch_panic(work) -> Result[T, str]`; `App.catch_panics()` của `std.http` bọc riêng handler, middleware, hàm stream và hàm WebSocket của người dùng, không bọc mã của server.
+  Phải gọi tường minh: chương trình không gọi thì panic vẫn kết thúc tiến trình như trước. Panic luôn được in ra stderr. Lỗi dự tính trước vẫn trả `Result`.
+- **Phạm vi:** task gốc của phần việc giữ một `dg_guard`; task con thừa kế nó. Khi panic, `dg_task_catch` gửi thông điệp cho bên chờ, `dg_fr_unwind` dọn các khung hàm, `longjmp` về `dg_task_run`,
+  rồi `dg_catch_clean` hủy mọi task đang treo thuộc guard đó. Guard lồng nhau: guard trong cùng còn sống nhận panic.
+- **Task dùng chung:** task nền của thư viện mà nhiều phần việc dựa vào (ghi HTTP/2, đọc ghi WebSocket, `fetch.Client`, WebRTC) gọi `apart_next_raw()` nên không thuộc guard nào; nếu không, một handler
+  panic sẽ để cờ "đang ghi" bật mãi và treo cả kết nối.
+- **Ngoài `unsafe:` có gây UB được không? Không.**
+  - *Giải phóng hai lần:* khung task trước đây giữ cả giá trị cũ lẫn mới sau một lần move, vì task luôn chạy tới cuối. `dg_ir::caught::one_owner_at_a_time` xóa ô nguồn ngay khi move, và hàm khởi tạo
+    task xóa tham số sau khi giao cho khung. Chỉ làm khi chương trình có `catch_panic`.
+  - *Con trỏ treo:* thread của `thread.scope` mượn biến trên stack; khung `dg_scope_abandon` chờ chúng xong trước khi nhảy. Task bị dừng được gỡ khỏi hàng đợi chạy và hộp thư trước khi giải phóng.
+  - *Giá trị rỗng:* task bị hủy không gửi kết quả; bên ngoài đang chờ nó thì panic `kênh đã đóng`.
+  - *Dữ liệu sửa dở:* `Rc`/`Arc` đang `update` lúc panic giữ trạng thái "đang cập nhật", dùng lại thì panic.
+  - *Hàm nội bộ* `catch_next_raw` không gọi được từ mã người dùng (`fail/c49_catch_next_is_internal`).
+- **Không bắt được:** tràn ngăn xếp, hết bộ nhớ của khung task khi đang dọn, panic trên thread của `thread.scope`, `Pool` và `task.on_threads`, mọi panic trên `wasm32` (không có `setjmp`). Socket và file mà
+  phần việc bị dừng đang mở không tự đóng.
+- **JavaScript:** guard gắn vào đối tượng task; task thuộc guard đã dừng ném `STOPPED` ở lần `await` kế tiếp.
+- **Ghi sổ dọn dẹp chỉ ở nơi cần** (`crates/dg-cgen/src/panics.rs`, 30/12/2026). Với mỗi hàm, compiler tính biến nào có thể đang giữ giá trị heap ở mỗi điểm có thể panic, và chỉ ghi sổ các biến đó:
+  - Không có biến nào thì hàm không ghi sổ.
+  - Hàm chỉ panic tại chỗ (tràn số, chia cho 0, chỉ số, ép kiểu, `panic`, `d[khóa]`): bản release qua LLVM ghi sổ trong nhánh lỗi, trên bản sao của biến, nên đường chạy thường không tốn gì.
+  - Hàm có gọi hàm khác có thể panic: ghi sổ ngay trước lệnh cấp ngoài cùng đầu tiên cần tới nó.
+  - Cranelift dùng chung danh sách biến đã rút gọn nhưng ghi sổ ở đầu hàm; backend C ghi mọi biến ở đầu hàm.
+  - Hàm được C hoặc Python gọi vào giữ cách cũ: mọi biến, ở đầu hàm.
+  - Bỏ sót một biến thì chỉ rò, không giải phóng hai lần. Hủy giá trị có kênh, luồng, closure hay `Rc` được coi là có thể panic.
+- **Hết bộ nhớ thật sự** (hệ điều hành từ chối cấp phát) vẫn bắt được, nhưng biến của các hàm không ghi sổ lúc đó bị rò. Yêu cầu quá lớn như `s.repeat(n)` là lời gọi có thể panic nên không rò.
+- **Đo** (release, windows-x64, chương trình không dùng → có dùng `catch_panic`): đếm từ bằng `dict` 356 → 356 ms, dựng và duyệt cây 234 → 233 ms, `fib(40)` 385 → 385 ms, sàng 428 → 426 ms,
+  hàm rất nhỏ giữ `str` 0 → 0 ms cho 200 triệu lần gọi. Gọi `async fn` xong ngay 249 → 252 ns, có nhường 703 → 732 ns; mỗi lần bọc thêm khoảng 0,7 µs.
+  Trước khi rút gọn: `dict` 377 ms, cây 255 ms, hàm nhỏ 830 ms.
+- **Kiểm:** `run/c49`, `c50`, `c51`, `c52` (18 loại panic khi hàm đang giữ giá trị heap) trên C, Cranelift, LLVM và JS; `crates/dg/tests/catch_panic.rs` đếm cấp phát qua 2000 lần panic. Khi phát triển, cả `tests/run_all.sh` đã chạy với phép biến đổi này bật cho
+  mọi chương trình (1268 ca đạt).
 
 ## Module Python: panic không rò (06/12/2026)
 
@@ -2006,8 +2098,8 @@ Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks
 | nhân | i8, u8 (64 bit: quá nặng cho bộ giải) |
 | nới list (phần tử 1, 8, 24 byte), nới chuỗi | mọi kích thước |
 | mã hoá, giải mã UTF-8 | mọi ký tự |
-| chuỗi: nối, cắt, `[i]`, trim, split, lines, chars | chuỗi tới 3–16 byte tuỳ hàm |
-| `list[str]`: push, insert, remove, clone, extend; đọc `list[int]` theo chỉ số | tới 3–5 phần tử |
+| chuỗi: nối, cắt, `[i]`, trim, split, lines, chars | chuỗi bất kỳ: cắt và trim tới 7 byte, `[i]` và chars tới 8, lines tới 5, split tới 4 (dấu tách tới 2); hàm khác 3–16 byte |
+| `list[str]`: push, insert, remove, clone, extend; đọc `list[int]` theo chỉ số | tới 3–5 phần tử; đọc theo chỉ số tới 16 phần tử, mọi chỉ số |
 | `dict[int, str]`: put, take, has, nới bảng | 3 thao tác trên 3 khoá; nới từ 4 lên 5 phần tử; hàm băm là hàm bất kỳ có 256 giá trị |
 | `Rc`/`Weak` | 2 chủ sở hữu, 1 weak, một thread |
 | `Rc`/`Arc`/`Weak`: clone, drop, downgrade, upgrade, giá trị lồng nhau | 4 thao tác bất kỳ trên 2 chủ và 2 weak; chuỗi 2 tầng |
@@ -2016,6 +2108,7 @@ Panic được coi là đường dừng hợp lệ, trừ ở `shared.c`, `tasks
 | heap hẹn giờ: thêm, lấy ở giữa, chỉ số ngược `timer` của channel | bất biến giữ qua **một** thao tác trên heap đúng bất kỳ: thêm vào 4 phần tử (có nới mảng), lấy đầu trong 5, lấy phần tử thứ tư trong 6 |
 | bảng đợi (`park`/`unpark`/hết hạn) | 3 task cùng ô băm, 2 khoá, mọi cách xếp khoá; 2 hạn giờ theo mọi thứ tự |
 | task: chạy hết nhóm, huỷ khi panic, huỷ khi `main` xong | 4 task; panic ở chủ nhóm, ở con (chủ đang treo), ở con khi chưa treo lần nào, ở nhóm con, ở task được đợi thẳng |
+| danh sách thu hồi chứng chỉ (`dg_crl.h`): đọc một mục, so khớp, phần mở rộng, tên phân phối | một mục cỡ bất kỳ tới 2^40 byte; phần mở rộng 20 byte (kể cả cờ `critical`), là trường đầu tiên và độ dài phần đầu ở dạng ngắn; hai tên 6 byte |
 | mạng: tách địa chỉ, `Stream` handle cũ, danh sách đợi và hạn giờ, khoảng gửi, ký tự UTF-8 bị cắt | địa chỉ tới 5 byte; mọi giá trị handle; 2 người đợi; bộ đệm tới 3 MiB; 6 byte |
 
 **Không** được chứng minh: kích thước lớn hơn giới hạn trên; mọi cách xen kẽ thread (CBMC từ chối kiểm con trỏ khi có thread, nên ngoài
@@ -2141,6 +2234,10 @@ Không thêm `unsafe`, không đổi runtime C.
   ngược qua cả chuỗi gọi. Hàm gọi đệ quy lẫn nhau được chứng minh cùng nhau (đúng theo độ sâu lời gọi); một hàm trong vòng hỏng thì cả vòng mất `proven`.
 - **Không bảo đảm:** hàm có kết thúc hay không, hết bộ nhớ, hết ngăn xếp. Báo cáo luôn in câu này (`not_checked` trong JSON), và đánh dấu riêng từng hàm có đệ quy (`recursive`). Hàm chỉ `conditional` thì chưa được chứng minh là không panic; báo cáo liệt kê tên từng hàm được giả định.
 - **Chưa kiểm được:** `async fn`, con trỏ C, nội dung `dict`, nội dung `str`, list lồng list (phần bên trong), hàm generic chưa có nơi gọi. Báo cáo nói rõ từng hàm.
+- **`dg build --verify`** (hoặc `[build] verify = true` trong dg.toml) chạy đúng phép chứng minh này trên mã của đích đang build, trước khi sinh mã. Chỉ dừng build khi phản ví dụ
+  đã được chạy thử và **panic thật**; hết giờ, chưa hỗ trợ, còn giả định, phản ví dụ không xác nhận được, hay máy chưa có bộ giải thì cảnh báo và vẫn build, vì mọi phép kiểm lúc chạy
+  vẫn còn (không bỏ phép nào kể cả khi đã chứng minh). Không bật mặc định: một câu hỏi có thể tốn 10 giây và 2 GB, và kết quả hết giờ phụ thuộc máy. Build chéo thì chạy thử phản ví dụ
+  bằng bản cho máy đang dùng. `dg run`, `dg test` không đọc khóa này; khóa trong gói `[deps]` bị bỏ qua.
 - **`requires` mâu thuẫn** làm mọi thứ thành đúng; `dg verify` hỏi thêm một câu cho mỗi hàm và báo khi không đầu vào nào chạy tới cuối hàm.
 - **Kiểm chứng:** `scripts/fuzz_verify.py` so với Python: mọi phép tính và mọi cặp chuyển kiểu số ở giá trị biên, thao tác ngẫu nhiên trên list và struct, hàm ngẫu nhiên có vòng lặp, và hàm ngẫu nhiên gọi
   hàm khác (có hoặc không có hợp đồng, có vòng lặp, thân lớn): bản được chứng minh thì chạy với mọi cặp `i8`. Cài lỗi cố ý vào bộ mã hóa thì bộ này phát hiện. CI chạy nó ở mỗi PR.

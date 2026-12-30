@@ -1,0 +1,61 @@
+import c "gaps.h" as g
+
+@safe
+fn globals():
+    unsafe:
+        let c = g.counter()
+        print(c.read())
+        c.write(c.read() + 10)
+        print(g.counter_seen_by_c())
+        print(g.limit().read())
+        print(g.table().offset(3).read())
+        print(g.grid().offset(5).read())
+        print(g.open_table().offset(1).read())
+        print(g.title().read().to_str())
+        print(g.names().offset(2).read().to_str())
+        g.per_thread().write(41)
+        print(g.per_thread().read())
+        let o = g.origin().read()
+        print(o.x, o.y)
+        g.origin().write(g.Point(x=8, y=9))
+        print(g.origin().read().y)
+
+@safe
+fn arrays():
+    unsafe:
+        var m: list[i32] = [1, 2, 3, 4, 5, 6]
+        print(g.sum_grid(m.as_ptr()))
+        g.scale_grid(m.as_ptr(), 2)
+        print(m)
+        print(g.grid_row(1).offset(1).read())
+        var words: list[u8] = [65, 0, 0, 0, 0, 0, 0, 0, 66, 0, 0, 0, 0, 0, 0, 0]
+        print(g.first_letters(words.as_ptr(), 2))
+
+@safe
+fn volatile_pointers():
+    unsafe:
+        var flag: list[i32] = [0]
+        g.set_flag(flag.as_ptr(), 6)
+        print(g.get_flag(flag.as_ptr()))
+
+@safe
+fn keyword_name():
+    unsafe:
+        print(g.match_(41))
+
+fn computed_by_c():
+    print(g.WRAPPED)
+    print(g.HASH)
+    print(g.SHIFTED)
+    print(g.POINT_SIZE)
+    print(g.COUNT)
+    print(g.ALL_BITS)
+    print(g.LOWEST)
+    print(g.JOINED)
+
+fn main():
+    globals()
+    arrays()
+    volatile_pointers()
+    keyword_name()
+    computed_by_c()

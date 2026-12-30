@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: `double Reading_value(const Reading *s) { return (double)s->value; }`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.reading_make().value)

@@ -452,6 +452,9 @@ version = "0.1.6"
 [[package]]
 name = "dg-cbind"
 version = "0.1.6"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "dg-cgen"

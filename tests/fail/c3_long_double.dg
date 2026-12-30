@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: `double precise_d(double x) { return (double)precise(x); }`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        print(g.precise(1.0))

@@ -1,0 +1,98 @@
+import c "device.h" as d
+
+@safe
+fn bit_fields():
+    unsafe:
+        var f = d.flags_make(-7)
+        print(d.Flags_get_ready(f), d.Flags_get_delta(f), d.Flags_get_on(f), d.Flags_get_mode(f))
+        print(d.Flags_get_revision(f), d.Flags_get_serial(f))
+        d.Flags_set_ready(f, 0)
+        d.Flags_set_delta(f, 15)
+        d.Flags_set_delta(f, -16)
+        d.Flags_set_on(f, false)
+        d.Flags_set_mode(f, 1)
+        d.Flags_set_serial(f, 1099511627775)
+        print(d.Flags_get_ready(f), d.Flags_get_delta(f), d.Flags_get_on(f), d.Flags_get_mode(f))
+        print(d.Flags_get_revision(f), d.Flags_get_serial(f))
+        d.Flags_set_plain(f, 100)
+        d.Flags_set_at(f, d.Point(x=7, y=8))
+        d.Flags_set_ratios(f, 2, 9.5)
+        print(d.Flags_get_plain(f), d.Flags_get_at(f), d.Flags_get_ratios(f, 0), d.Flags_get_ratios(f, 2))
+        print(d.Flags_get_label(f).to_str(), d.flags_total(f))
+        let shared = d.flags_shared()
+        d.Flags_set_delta(shared, 9)
+        print(d.Flags_get_delta(shared), d.Flags_get_revision(d.flags_shared()))
+        let empty = d.Flags_zero()
+        print(d.Flags_get_ready(empty), d.Flags_get_label(empty).is_null())
+
+@safe
+fn packed_fields():
+    unsafe:
+        var p = d.Packet_zero()
+        d.Packet_set_kind(p, 2)
+        d.Packet_set_length(p, 4000000000)
+        d.packet_grow(p, 5)
+        for i in range(0, 3):
+            d.Packet_set_ports(p, i, (i * 1000 + 1).to_u16())
+            d.Packet_set_cells(p, 1, i, -3)
+        d.Packet_set_weight(p, 2.25)
+        d.Packet_set_at(p, d.Point(x=1, y=2))
+        print(d.Packet_get_kind(p), d.Packet_get_length(p), d.Packet_get_ports(p, 2), d.Packet_get_weight(p))
+        print(d.Packet_get_at(p), d.Packet_get_cells(p, 1, 2), d.Packet_get_cells(p, 0, 2), d.Packet_get_fixed(p))
+        let shared = d.packet_shared()
+        d.packet_grow(shared, 11)
+        d.Packet_set_kind(shared, 9)
+        print(d.Packet_get_length(shared), d.Packet_get_fixed(shared), d.packet_sum(shared))
+
+@safe
+fn unnamed_types():
+    unsafe:
+        var r = d.Register_zero()
+        d.Register_set_enable(r, 1)
+        d.Register_set_speed(r, 127)
+        print(d.register_raw(r), d.Register_get_raw(r))
+        d.Register_set_half_high(r, 3)
+        print(d.register_raw(r), d.Register_get_half_low(r))
+        let h = d.holder_make()
+        print(d.Register_get_half_high(d.Holder_get_reg(h)), d.Flags_get_delta(d.Holder_get_flags(h)), d.Holder_get_after(h))
+        var e = d.event_key(65)
+        print(e.kind, e.data.key, e.slots[1].deep, e.slots[1].inner.id)
+        print(d.Event_get_code(e), d.Event_get_low(e), d.Event_get_high(e), d.Event_get_match(e))
+        e.data = d.Event_data(mouse=d.Event_data_mouse(x=-1, y=4))
+        e.slots[0].inner.id = 8
+        d.Event_set_high(e, 1)
+        print(e.data.mouse, d.event_slot(e, 0), d.Event_get_code(e))
+
+@safe
+fn volatile_values():
+    unsafe:
+        d.interrupts_set(d.interrupts_get() + 1)
+        d.tick()
+        print(d.interrupts_get(), d.status_get())
+        d.matrix_set(1, 2, 60)
+        print(d.matrix_get(0, 0), d.matrix_get(1, 2))
+        d.cursor_set(d.Point(x=30, y=40))
+        print(d.cursor_get())
+        let t = d.timer_shared()
+        d.Timer_set_ticks(t, d.Timer_get_ticks(t) + 5)
+        d.Timer_set_history(t, 3, 44)
+        d.tick()
+        print(d.Timer_get_ticks(t), d.Timer_get_history(t, 3), t.read().id)
+
+@safe
+fn behind_a_pointer():
+    unsafe:
+        let w = d.wide_shared()
+        d.Wide_set_second(w, 21)
+        print(d.Wide_get_first(w), d.Wide_get_second(w))
+        let c = d.chip_shared()
+        d.Chip_set_level(c, 15)
+        d.Chip_set_uses(c, d.Chip_get_uses(c) + 1)
+        print(d.Chip_get_id(c), d.Chip_get_level(c), d.Chip_get_pins(c, 1), d.Chip_get_uses(c))
+
+fn main():
+    bit_fields()
+    packed_fields()
+    unnamed_types()
+    volatile_values()
+    behind_a_pointer()

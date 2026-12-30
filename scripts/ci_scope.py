@@ -67,13 +67,14 @@ RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^scripts/check_asan_tls\.sh$", CHECKED | {"sanitize-tls"}),
     (r"^bench/http/|^scripts/check_npm_install\.sh$|^\.github/workflows/(http-bench|npm-install|vscode|fuzz-long|release-build)\.yml$", CHECKED),
     (r"^bench/", CHECKED | {"test-windows (dg)"}),
-    (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build)\.sh$|^scripts/check_runtime_globals\.py$", CHECKED),
+    (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build|check_extension)\.sh$|^scripts/check_runtime_globals\.py$", CHECKED),
 ]]
 STAGES = {
     "fmt": "lint", "clippy": "lint", "host-access": "lint", "runtime-vars": "lint", "audit": "audit", "ai-harness": "docs",
-    "run-all": "run-all-linux", "terminal": "test-windows (run-all)", "drivers": "sanitize", "c-warnings": "sanitize",
-    "parser": "test-windows (crates)", "std-docs": "test-linux (crates)", "samples": "test-windows (dg)",
-    "cross-build": "cross", "mac-link": "cross", "linker": "scratch",
+    "extension": "docs",
+    "run-all": "run-all-linux", "terminal": "test-windows (run-all)", "drivers": "sanitize", "c-warnings": "sanitize", "c-code": "sanitize",
+    "parser": "test-windows (crates)", "std-docs": "test-linux (crates)", "samples": "test-windows (dg)", "toolchain": "test-windows (dg)",
+    "cross-build": "cross", "mac-link": "cross", "backtrace": "test-windows (dg)", "linker": "scratch",
 }
 CACHE_KEY = re.compile(r"(^|/)Cargo\.(lock|toml)$|^crates/dg/src/toolchain\.rs$|^\.github/actions/setup/")
 

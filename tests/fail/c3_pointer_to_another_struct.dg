@@ -1,0 +1,9 @@
+# expect-error-line: 9
+# hint: kiểu không khớp: cần `Bits`, nhận `ptr[Point]`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let p = null_ptr[g.Point]()
+        g.Bits_set_a(p, 1)

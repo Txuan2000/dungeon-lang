@@ -1,0 +1,5 @@
+# expect-error-line: 5
+# hint: chỉ số hợp lệ là 0 đến 2
+fn main():
+    let a: array[int, 3] = [1, 2, 3]
+    print(a[-1])

@@ -169,7 +169,7 @@ class Files(unittest.TestCase):
 
     def test_documents_run_only_the_document_job(self):
         self.assertEqual(self.jobs("README.md", "docs/audit/X.md", "docs/dungeon-ai-harness/spec/grammar.ebnf",
-                                   "npm/dg/README.md", "examples/web_todo/README.md"), {"docs"})
+                                   "npm/dg/README.md", "examples/web_todo/README.md", "docs/roadmap/plan.md"), {"docs"})
 
     def test_workflows_outside_ci_run_no_test_job(self):
         for file in ("bench/http/run.sh", "scripts/check_npm_install.sh", ".github/workflows/http-bench.yml", ".github/workflows/npm-install.yml",
@@ -202,6 +202,8 @@ class Files(unittest.TestCase):
             "crates/dg-llvm/src/lib.rs": both | {"backends", "cross", "repro-linux", "scratch", "macos-x64 (compilers)"},
             "crates/dg-jsgen/src/lib.rs": {"backends", "macos-x64 (run-all)"},
             "crates/dg-cbind/src/lib.rs": both | {"sanitize", "test-windows (compilers)"},
+            "crates/dg-cbind/src/cpp/emit.rs": {"run-all-linux", "test-windows (run-all)", "test-linux (crates)"},
+            "tests/ffi/13_import_cpp/cpp/shapes.hpp": {"run-all-linux", "test-windows (run-all)"},
             "crates/dg-verify/src/lib.rs": {"proofs", "macos-x64 (crates)", "run-all-linux"},
             "tests/run/01_arithmetic.dg": {"sanitize", "windows-arm64 (run-all)", "test-linux (compilers)"},
             "tests/browser/src/page.html": {"browsers (Safari)"},

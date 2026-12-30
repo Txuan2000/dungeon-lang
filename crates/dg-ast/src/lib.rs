@@ -225,8 +225,9 @@ pub struct Item {
 pub enum ImportKind {
     Module, // import std.fs            -> path ["std","fs"], name used: alias or last segment
     C,      // import c "raylib.h"      -> path [header]
-    Rust,   // import rust "mycrate"
-    Py,     // import py "numpy" as np
+    Cpp,
+    Rust, // import rust "mycrate"
+    Py,   // import py "numpy" as np
 }
 
 #[derive(Clone, Debug)]

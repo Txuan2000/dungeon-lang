@@ -1,0 +1,8 @@
+[package]
+name = "ffi_accessors"
+version = "0.1.0"
+
+[c-deps.device]
+path = "csrc"
+include = ["."]
+sources = ["device.c"]

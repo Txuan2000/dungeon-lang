@@ -9,7 +9,7 @@
 ##         print(e.text())
 ##
 ## Mỗi kết nối là một task trên cùng một thread. Handler chạy lâu (tính toán, gọi C, đọc file lớn) giữ mọi kết nối khác lại.
-## Dữ liệu dùng chung giữa các request đặt trong `Rc[T]` mà handler bắt. Handler panic thì cả tiến trình dừng.
+## Dữ liệu dùng chung giữa các request đặt trong `Rc[T]` mà handler bắt. Handler panic thì cả tiến trình dừng, trừ khi gọi `app.catch_panics()`: lúc đó chỉ request ấy hỏng (500).
 ## Cần nhiều nhân thì dùng `http.serve_threads(n, addr, make)`: mỗi thread có `App` riêng do `make()` dựng, dữ liệu chung giữa các thread đặt trong `Arc[T]`.
 ## Giới hạn mặc định nằm trong `http.options()`. WebSocket: `app.ws(..)`, xem `std.ws`. Nén: `app.after(http.gzip)`. Máy khách tự chọn HTTP/2 (qua TLS, hoặc gửi thẳng khi không có TLS); handler viết như nhau.
 
@@ -110,11 +110,13 @@ async fn deliver(w: Writer, data: list[u8], ends: bool) -> bool:
         Stream(s, id) => return await deliver_frames(s, id, data, ends)
 
 ## @internal
-async fn send_stream(w: Writer, run: owned fn(Writer) -> task.Task[()]) -> bool:
+async fn send_stream(w: Writer, run: owned fn(Writer) -> task.Task[()], guard: Option[Guard]) -> bool:
     let mine = w
-    await run(mine)
-    while w.busy.get():
-        await task.sleep_ms(1)
+    if await hold(guard, fn(): run(mine)):
+        while w.busy.get():
+            await task.sleep_ms(1)
+    else:
+        w.open.set(false)
     let ok = w.open.replace(false)
     match w.to:
         Stream(s, id) =>
@@ -163,6 +165,15 @@ struct App:
     afters: list[fn(Request, Response) -> Response]
     ## @internal
     secure: Option[net.TlsConfig]
+    ## @internal
+    guard: Option[Guard]
+
+## @internal
+struct Guard:
+    enter: fn(list[fn(Request) -> Step], Request) -> task.Task[(Request, Option[Response])]
+    leave: fn(list[fn(Request, Response) -> Response], Request, Response) -> task.Task[Response]
+    handler: fn(fn() -> task.Task[Response]) -> task.Task[Response]
+    long: fn(fn() -> task.Task[()]) -> task.Task[bool]
 
 ## Giới hạn và TLS của server; lấy mặc định bằng `http.options()` rồi sửa field.
 struct Options:
@@ -214,7 +225,7 @@ struct Chunks:
 
 ## App rỗng.
 fn app() -> App:
-    return App(routes=[], befores=[], afters=[], secure=None)
+    return App(routes=[], befores=[], afters=[], secure=None, guard=None)
 
 ## Giới hạn mặc định, không TLS.
 fn options() -> Options:
@@ -284,25 +295,28 @@ impl App:
     fn handle(self, r: Request) -> task.Task[Response]:
         return run_app(self, r)
 
-    ## @internal
-    fn enter(self, r: Request) -> (Request, Option[Response]):
-        var req = r
-        for hook in self.befores:
-            match hook(req):
-                Next => continue
-                With(q) => req = q
-                Reply(x) => return (req, Some(x))
-        return (req, None)
+    ## Panic trong handler, middleware, hàm stream hay hàm WebSocket chỉ hỏng request đó: khách nhận 500 (đã gửi dở thì kết nối bị đóng) và server chạy tiếp.
+    ## Panic vẫn được in ra stderr. Giới hạn ghi ở `task.catch_panic`. Không gọi hàm này thì panic dừng cả chương trình.
+    fn catch_panics(inout self):
+        self.guard = Some(Guard(
+            enter=fn(hooks, r): enter_held(hooks, r),
+            leave=fn(hooks, r, res): leave_held(hooks, r, res),
+            handler=fn(run): answer_held(run),
+            long=fn(run): run_held(run)))
 
     ## @internal
-    fn leave(self, r: Request, res: Response) -> Response:
-        var out = res
-        var i = self.afters.len()
-        while i > 0:
-            i -= 1
-            let hook = self.afters[i]
-            out = hook(r, out)
-        return out
+    fn holds(self) -> bool:
+        return self.guard.is_some() and not (self.befores.is_empty() and self.afters.is_empty())
+
+    ## @internal
+    fn enter(self, r: Request) -> task.Task[(Request, Option[Response])]:
+        let held = self.guard.expect("guard").enter
+        return held(self.befores, r)
+
+    ## @internal
+    fn leave(self, r: Request, res: Response) -> task.Task[Response]:
+        let held = self.guard.expect("guard").leave
+        return held(self.afters, r, res)
 
     ## @internal
     fn socket_route(self, r: Request) -> Option[(ws.Options, list[(str, str)], fn(ws.Socket, Request) -> task.Task[()])]:
@@ -328,8 +342,18 @@ impl App:
             var q = r
             q.params = params
             match x.run:
-                Plain(f) => return ready(f(q))
-                Later(f) => return f(q)
+                Plain(f) =>
+                    match self.guard:
+                        None => return ready(f(q))
+                        Some(g) =>
+                            let hold = g.handler
+                            return hold(fn(): ready(f(q)))
+                Later(f) =>
+                    match self.guard:
+                        None => return f(q)
+                        Some(g) =>
+                            let hold = g.handler
+                            return hold(fn(): f(q))
                 Files(dir, age) => return ready(send_file(dir, r.segments.slice(x.parts.len() - 1, r.segments.len()), r, age))
                 Upgrade(_, _) => return ready(status_page(426).with_header("Upgrade", "websocket"))
         if allowed.is_empty():
@@ -373,10 +397,74 @@ fn has_token(headers: list[(str, str)], name: str, token: str) -> bool:
 
 ## @internal
 async fn run_app(app: App, r: Request) -> Response:
-    let (req, early) = app.enter(r)
+    let (req, early) = await app.enter(r) if app.holds() else run_befores(app.befores, r)
+    var res = empty(500)
     match early:
-        Some(x) => return app.leave(req, x)
-        None => return app.leave(req, await app.start(req))
+        Some(x) => res = x
+        None => res = await app.start(req)
+    return await app.leave(req, res) if app.holds() else run_afters(app.afters, req, res)
+
+## @internal
+fn run_befores(hooks: list[fn(Request) -> Step], r: Request) -> (Request, Option[Response]):
+    var req = r
+    for hook in hooks:
+        match hook(req):
+            Next => continue
+            With(q) => req = q
+            Reply(x) => return (req, Some(x))
+    return (req, None)
+
+## @internal
+fn run_afters(hooks: list[fn(Request, Response) -> Response], r: Request, res: Response) -> Response:
+    var out = res
+    var i = hooks.len()
+    while i > 0:
+        i -= 1
+        let hook = hooks[i]
+        out = hook(r, out)
+    return out
+
+## @internal
+async fn hold(guard: Option[Guard], run: owned fn() -> task.Task[()]) -> bool:
+    match guard:
+        None =>
+            await run()
+            return true
+        Some(g) =>
+            let held = g.long
+            return await held(run)
+
+## @internal
+async fn enter_now(hooks: list[fn(Request) -> Step], r: Request) -> (Request, Option[Response]):
+    return run_befores(hooks, r)
+
+## @internal
+async fn leave_now(hooks: list[fn(Request, Response) -> Response], r: Request, res: Response) -> Response:
+    return run_afters(hooks, r, res)
+
+## @internal
+async fn enter_held(hooks: list[fn(Request) -> Step], r: Request) -> (Request, Option[Response]):
+    match await task.catch_panic(fn(): enter_now(hooks, r)):
+        Ok(x) => return x
+        Err(_) => return (r, Some(status_page(500)))
+
+## @internal
+async fn leave_held(hooks: list[fn(Request, Response) -> Response], r: Request, res: Response) -> Response:
+    match await task.catch_panic(fn(): leave_now(hooks, r, res)):
+        Ok(x) => return x
+        Err(_) => return status_page(500)
+
+## @internal
+async fn answer_held(run: owned fn() -> task.Task[Response]) -> Response:
+    match await task.catch_panic(run):
+        Ok(x) => return x
+        Err(_) => return status_page(500)
+
+## @internal
+async fn run_held(run: owned fn() -> task.Task[()]) -> bool:
+    match await task.catch_panic(run):
+        Ok(_) => return true
+        Err(_) => return false
 
 ## Dựng request để đưa vào `App.handle`; `target` gồm cả query. Panic khi `target` sai cú pháp.
 fn request(method: str, target: str, headers: list[(str, str)], body: str) -> Request:
@@ -1044,6 +1132,7 @@ impl Session:
 
     ## @internal
     fn start_flush(self) -> task.Task[()]:
+        task.apart_next_raw()
         return flush_frames(self)
 
     ## Ghi nhận kết nối đang rảnh hay bận, để tắt êm chỉ đợi kết nối bận.
@@ -1126,7 +1215,7 @@ async fn answer(app: App, s: Session, id: int, fields: list[(str, str)], body: o
             None => pass
             Some(run) =>
                 let same = s
-                let sent = await send_stream(Writer(to=Sink.Stream(same, id), ms=s.ms, chunked=false, open=rc(true), busy=rc(false)), run)
+                let sent = await send_stream(Writer(to=Sink.Stream(same, id), ms=s.ms, chunked=false, open=rc(true), busy=rc(false)), run, app.guard)
     s.conn.update(fn(c: inout h2.Conn): h2.done(c, id))
     s.tell()
     s.kick()
@@ -1306,7 +1395,7 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                 await refuse(io, 400, opt.write_ms)
                 return
             Some(first) =>
-                let (req, early) = app.enter(first)
+                let (req, early) = await app.enter(first) if app.holds() else run_befores(app.befores, first)
                 var res = empty(500)
                 match early:
                     Some(x) => res = x
@@ -1317,7 +1406,7 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                                 asked.params = params
                                 res = upgrade(req, head.minor, opt_ws)
                                 if res.status == 101:
-                                    res = sound(app.leave(req, res), 101)
+                                    res = sound(await app.leave(req, res) if app.holds() else run_afters(app.afters, req, res), 101)
                                     match await io.write(render(res, false, res.status == 101, 1), opt.write_ms):
                                         Ok(_) => pass
                                         Err(_) => return
@@ -1327,11 +1416,11 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                                     let compressed = field(res, "sec-websocket-extensions") != ""
                                     let rest = buf
                                     buf = []
-                                    await converse(live, ws.attach(io, opt_ws, rest, false, protocol, compressed), asked, run)
+                                    await converse(live, ws.attach(io, opt_ws, rest, false, protocol, compressed), asked, run, app.guard)
                                     return
                             None => res = await app.start(req)
                 keep = keep and not live.closing.get()
-                let out = sound(app.leave(req, res), 200)
+                let out = sound(await app.leave(req, res) if app.holds() else run_afters(app.afters, req, res), 200)
                 match await io.write(render(out, head.method == "HEAD", keep, head.minor), opt.write_ms):
                     Ok(_) => bad = 0
                     Err(_) => return
@@ -1340,7 +1429,7 @@ async fn talk(app: App, opt: Options, live: Live, io: ws.Wire):
                     Some(run) =>
                         if head.method != "HEAD" and out.status != 204 and out.status != 304:
                             let w = Writer(to=Sink.Wire(io), ms=opt.write_ms, chunked=head.minor > 0, open=rc(true), busy=rc(false))
-                            if not await send_stream(w, run):
+                            if not await send_stream(w, run, app.guard):
                                 return
         if not keep:
             return
@@ -1355,13 +1444,14 @@ async fn wire(s: net.Stream, opt: Options) -> Option[ws.Wire]:
                 Err(_) => return None
 
 ## @internal
-async fn converse(live: Live, s: ws.Socket, r: Request, run: owned fn(ws.Socket, Request) -> task.Task[()]):
+async fn converse(live: Live, s: ws.Socket, r: Request, run: owned fn(ws.Socket, Request) -> task.Task[()], guard: Option[Guard]):
     let id = live.next.get()
     live.next.set(id + 1)
     live.sockets.update(fn(all: inout dict[int, ws.Socket]): all.insert(id, s))
     if live.closing.get():
         s.close(1001, "")
-    await run(s, r)
+    if not await hold(guard, fn(): run(s, r)):
+        s.close(1011, "")
     let ending = s
     await ws.finish(ending)
     live.sockets.update(fn(all: inout dict[int, ws.Socket]): all.remove(id))

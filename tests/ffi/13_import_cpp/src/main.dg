@@ -1,0 +1,90 @@
+import cpp "shapes.hpp" as geo
+
+struct Square:
+    raw: ptr[geo.Square]
+
+@safe
+fn square(side: float, name: str) -> Result[Square, str]:
+    unsafe:
+        return Ok(Square(raw=geo.Square_new_float_str(side, name)?))
+
+@safe
+fn describe(s: Square) -> Result[str, str]:
+    unsafe:
+        let shape = geo.Square_as_Shape(s.raw)
+        let sides = geo.Square_sides(s.raw)?
+        return Ok(f"{geo.Shape_name(shape)}: diện tích {geo.Square_area(s.raw)?}, {sides.len()} cạnh, qua lớp cha {geo.Shape_area(shape)?}")
+
+@safe
+fn close(s: Square):
+    unsafe:
+        geo.Square_delete(s.raw)
+
+@safe
+fn alive() -> i32:
+    unsafe:
+        return geo.Shape_alive()
+
+@safe
+fn classes() -> Result[(), str]:
+    let s = square(3.0, "ô")?
+    print(describe(s)?)
+    unsafe:
+        geo.Square_grow_float(s.raw, 1.0)?
+        geo.Square_grow_i32_float(s.raw, 2, 0.5)?
+        geo.Shape_rename(geo.Square_as_Shape(s.raw), "ô lớn")?
+        print(describe(s)?)
+        let twice = Square(raw=geo.Square_doubled(s.raw)?)
+        print(describe(twice)?)
+        print(geo.total_area(geo.Square_as_Shape(s.raw), geo.Square_as_Shape(twice.raw))?)
+        close(twice)
+    print(f"còn sống {alive()}")
+    close(s)
+    print(f"còn sống {alive()}")
+    return Ok(())
+
+@safe
+fn values() -> Result[(), str]:
+    unsafe:
+        let m = geo.middle(geo.Point(x=2, y=1.0), geo.Point(x=6, y=4.0))
+        print(m.x, m.y)
+        var p = m
+        geo.shift(p, 10)?
+        print(p.x, m.x)
+        let s = geo.join(m, p, geo.GREEN)?
+        print(s.to.x, s.color, geo.BLUE)
+        print(geo.geo_parse("123")?, geo.other_parse(21)?, geo.plain(1, 2)?)
+        print(geo.squares(5)?, geo.squares(0)?)
+        print(geo.sum([1.5, 2.5])?, geo.sum([])?)
+        print(geo.repeat("ab", 3)?)
+        print(geo.next(geo.Kind_Round)? == geo.Kind_Flat, geo.next(geo.Kind_Flat)? == geo.Kind_Spiky)
+        print(geo.same("x", "x")?, geo.same("x", "y")?, geo.first(200)?)
+        let token = geo.make_token(9)?
+        print(geo.Token_number(token)?, geo.spend(token)?)
+    return Ok(())
+
+fn why[T](r: Result[T, str]) -> str:
+    match r:
+        Ok(_) => "không lỗi"
+        Err(e) => e
+
+@safe
+fn errors():
+    print(why(square(-1.0, "âm")))
+    print(f"còn sống {alive()}")
+    unsafe:
+        print(why(geo.geo_parse("không phải số")) != "không lỗi")
+        print(why(geo.odd_throw()))
+        print(why(geo.with_zero()))
+        let nothing: ptr[geo.Shape] = null_ptr()
+        print(why(geo.Shape_area(nothing)))
+        print(why(geo.plain(1, 2)))
+
+fn main():
+    match classes():
+        Ok(_) => ()
+        Err(e) => print(f"lỗi: {e}")
+    match values():
+        Ok(_) => ()
+        Err(e) => print(f"lỗi: {e}")
+    errors()

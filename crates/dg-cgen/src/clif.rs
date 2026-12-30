@@ -488,6 +488,7 @@ _Noreturn void dg_w_panic_unreachable(void) { dg_panic_cstr(\"unreachable\"); }\
 _Noreturn void dg_w_panic_div0(const char* L) { dg_panic_div0(L); }
 _Noreturn void dg_w_panic_cast(const char* L) { dg_panic_cast(L); }
 _Noreturn void dg_w_panic_index(int64_t i, int64_t n, const char* L) { dg_panic_index(i, n, L); }\n\
+void dg_w_task_site(const char* L) { dg_loc_p = L; }\n\
 void dg_w_sb_init(dg_sb* sb, const char* L) { dg_loc_p = L; memset(sb, 0, sizeof *sb); }\n\
 void dg_w_sb_lit(dg_sb* sb, const char* p, int64_t n) { dg_sb_lit(sb, p, n); }\n\
 void dg_w_sb_finish(dg_str* out, dg_sb* sb) { *out = dg_sb_finish(sb); }\n\
@@ -664,7 +665,7 @@ static void dg_cdrop_{fid}(dg_clo* c) {{ struct dg_cenv_{fid}* e = (struct dg_ce
 ",
                     n + 1
                 );
-                format!("dg_loc_p = L; struct dg_cenv_{fid}* e = (struct dg_cenv_{fid}*)dg_alloc(sizeof *e); e->h.rc = 0; e->h.code = (dg_code)code; e->h.drop = dg_cdrop_{fid}; e->h.env = e->p; e->h.envn = {n};{init} *out = &e->h;")
+                format!("if (L) dg_loc_p = L; struct dg_cenv_{fid}* e = (struct dg_cenv_{fid}*)dg_alloc(sizeof *e); e->h.rc = 0; e->h.code = (dg_code)code; e->h.drop = dg_cdrop_{fid}; e->h.env = e->p; e->h.envn = {n};{init} *out = &e->h;")
             }
             WrapOp::ThreadScope => {
                 let (Ty::Fn(_, r) | Ty::Clo(_, r)) = &w.args[0] else {
@@ -684,7 +685,7 @@ static void dg_cdrop_{fid}(dg_clo* c) {{ struct dg_cenv_{fid}* e = (struct dg_ce
                 };
                 format!("dg_scope s; dg_scope_begin(&s); dg_scope* sp = &s; void* argv[1] = {{ &sp }}; {decl}((void (*)(void**, void*, void**))l0_a{acc}code)(l0_a{acc}env, {retp}, argv); dg_scope_end(&s); {store}")
             }
-            WrapOp::TaskSpawn => "dg_loc_p = L; dg_task_spawn(l0_a, dg_poll_x);".to_string(),
+            WrapOp::TaskSpawn => "if (L) dg_loc_p = L; dg_task_spawn(l0_a, dg_poll_x);".to_string(),
             WrapOp::JobStart if starts_loop(&w.args[0]) => {
                 "dg_loc_p = L; dg_loop_start(l0_a, dg_run_loop_x);".to_string()
             }

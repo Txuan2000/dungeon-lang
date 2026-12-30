@@ -9,16 +9,54 @@ import std.thread
 fn due_raw() -> int
 
 when os != "none":
-    ## Chạy `f` (tính toán nặng, hàm C, đọc ghi file, SQLite...) trên một thread nền rồi trả kết quả; các task khác vẫn chạy trong lúc đợi: `let n = await task.blocking(fn(): count(path))`. `f` chỉ bắt được giá trị `Send`; tối đa 64 việc chạy cùng lúc, việc thứ 65 xếp hàng. Panic trong `f` kết thúc chương trình. `main` xong thì chương trình vẫn đợi các việc đang chạy.
+    ## @internal
+    fn send_later[T](f: owned fn() -> T + Send, out: owned thread.Sender[T]):
+        start_job(fn(): out.send(f()))
+
+    ## Chạy `f` (tính toán nặng, hàm C, đọc ghi file, SQLite...) trên một thread nền rồi trả kết quả; các task khác vẫn chạy trong lúc đợi: `let n = await task.blocking(fn(): count(path))`. `f` chỉ bắt được giá trị `Send`; tối đa 64 việc chạy cùng lúc, việc thứ 65 xếp hàng. Panic trong `f` kết thúc chương trình, trừ khi gọi từ trong `catch_panic`. `main` xong thì chương trình vẫn đợi các việc đang chạy.
     async fn blocking[T](f: owned fn() -> T + Send) -> T:
         let (tx, rx) = thread.channel[T]()
-        start_job(fn(): tx.send(f()))
+        send_later(f, tx)
         return await rx.recv()
 
 when os == "none":
     ## Đích JavaScript không có thread: `f` chạy ngay tại chỗ, các task khác phải đợi.
     async fn blocking[T](f: owned fn() -> T + Send) -> T:
         return f()
+
+## @internal
+@extern("dg_task_catch_next")
+fn catch_next_raw()
+
+## Task kế tiếp được gọi không thuộc phần việc đang `catch_panic`: dùng cho task nền mà nhiều phần việc cùng dựa vào.
+## @internal
+@extern("dg_task_apart_next")
+fn apart_next_raw()
+
+## @internal
+async fn guarded[T](work: owned fn() -> task.Task[T], out: Rc[Option[T]]) -> str:
+    out.set(Some(await work()))
+    return ""
+
+## Chạy `work` và mọi task nó gọi như một phần việc riêng: panic bên trong chỉ dừng phần việc đó và trả `Err(thông điệp)`, chương trình chạy tiếp.
+## Dùng ở ranh giới giữa các phần việc độc lập, ví dụ mỗi request; lỗi dự tính trước thì trả `Result`.
+##
+##     match await task.catch_panic(fn(): handle(q)):
+##         Ok(res) => print(res)
+##         Err(why) => print("hỏng: " + why)
+##
+## Panic vẫn được in ra stderr. Giá trị của phần việc bị dừng được giải phóng hết, nhưng socket nó đang mở thì không tự đóng. Dữ liệu dùng chung có thể đang
+## sửa dở: `Rc` và `Arc` đang trong `update` lúc panic thì lần dùng sau cũng panic. Không bắt được: tràn ngăn xếp, và mọi panic trên `wasm32`.
+## Mỗi lần gọi tốn khoảng 0,7 µs. Hết bộ nhớ thật sự (hệ điều hành từ chối cấp phát) cũng bắt được, nhưng có thể để rò vài giá trị.
+async fn catch_panic[T](work: owned fn() -> task.Task[T]) -> Result[T, str]:
+    let none: Option[T] = None
+    let out = rc(none)
+    let slot = out
+    catch_next_raw()
+    let why = await guarded(work, slot)
+    match out.replace(None):
+        Some(v) => return Ok(v)
+        None => return Err(why)
 
 when os != "none" and os != "wasi":
     ## @internal

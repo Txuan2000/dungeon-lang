@@ -1,0 +1,10 @@
+# expect-panic: chỉ số ngoài phạm vi
+import c "cbits.h" as c
+
+@safe
+fn main():
+    unsafe:
+        var t = c.Timer(history=[1, 2, 3, 4], id=5)
+        c.Timer_set_history(t, 3, 9)
+        print(c.Timer_get_history(t, 3), t)
+        print(c.Timer_get_history(t, -1))

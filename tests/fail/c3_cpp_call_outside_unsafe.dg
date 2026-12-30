@@ -1,0 +1,6 @@
+# expect-error-line: 6
+# hint: gọi hàm C++ `twice` phải nằm trong khối `unsafe:`
+import cpp "cppfail.hpp" as f
+
+fn main():
+    let p = f.twice(2)

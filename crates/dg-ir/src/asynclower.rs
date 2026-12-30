@@ -33,8 +33,9 @@ pub fn lower(p: &mut Program) {
     if asyncs.is_empty() {
         return;
     }
+    let caught = crate::caught::catches_panics(p);
     for &fid in &asyncs {
-        lower_one(p, fid);
+        lower_one(p, fid, caught);
     }
     if asyncs.contains(&p.entry) && p.exports.is_empty() {
         p.entry = push_loop_entry(p, p.entry, "main".into());
@@ -629,7 +630,7 @@ fn setloc(l: &str) -> Stmt {
     ))
 }
 
-fn lower_one(p: &mut Program, fid: FuncId) {
+fn lower_one(p: &mut Program, fid: FuncId, caught: bool) {
     let empty = Func {
         name: String::new(),
         params: vec![],
@@ -718,6 +719,10 @@ fn lower_one(p: &mut Program, fid: FuncId) {
         vec![Operand::Const(Const::Str("trạng thái async hỏng".into()))],
         Ty::Never,
     )));
+    if caught {
+        let owners = crate::caught::Owners::of(&orig, lw.types);
+        body = crate::caught::one_owner_at_a_time(body, &owners, lw.types, &mut lw.locals);
+    }
     let env = lw.env.clone();
     let tx_pos = env.iter().position(|&e| e == lw.tx).unwrap();
     // The frame's capture order puts the result `Sender` first: the runtime finds the future of a task
@@ -819,6 +824,12 @@ fn lower_one(p: &mut Program, fid: FuncId) {
         lcl(clo_l),
         Rvalue::CloNew(poll_id, order.iter().map(|&j| cp(lcl(j))).collect()),
     ));
+    for &l in &orig.params {
+        let ty = &orig.locals[l].ty;
+        if caught && !ty.is_copy() {
+            body.push(Stmt::Assign(lcl(l), Rvalue::Zero(ty.clone())));
+        }
+    }
     body.push(Stmt::Eval(Rvalue::Builtin(
         Builtin::TaskSpawn,
         vec![cp(lcl(clo_l))],

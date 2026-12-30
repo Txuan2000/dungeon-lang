@@ -833,6 +833,11 @@ impl<'a> Cx<'a> {
                         }
                     }
                 }
+                for (g, w) in got.iter_mut().zip(&want) {
+                    if callee.takes_pointer_for(w, g) {
+                        *g = w.clone();
+                    }
+                }
                 self.expect_args(&format!("call `{}`", callee.name), &got, &want)?;
                 Ok(callee.ret.clone())
             }

@@ -36,7 +36,7 @@ fn Take(p: Params, u: U)
 "#;
 
 fn run(src: &str) -> (SourceMap, Result<Output, Vec<Diag>>) {
-    let cb = |h: &str| -> Result<String, String> {
+    let cb = |h: &str| -> Result<dg_front::CBinding, String> {
         match h {
             "x.h" => Ok(BINDING.into()),
             _ => Err("không tìm thấy file".into()),

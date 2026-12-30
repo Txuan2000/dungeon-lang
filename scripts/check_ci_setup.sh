@@ -22,6 +22,26 @@ if [ -n "$missing" ]; then
 fi
 echo "every CI job that runs dg has zig installed"
 
+if grep -q 'ai\.test\.js' .github/workflows/vscode.yml && ! grep -q 'npm install --global @dungeon2k/dng' .github/workflows/vscode.yml; then
+    echo "FAIL the extension tests start dg: .github/workflows/vscode.yml must install it"
+    exit 1
+fi
+for copy in README.md:npm/dg/README.md LICENSE:editors/vscode/LICENSE; do
+    if ! cmp <(tr -d '\r' <"${copy%%:*}") <(tr -d '\r' <"${copy#*:}"); then
+        echo "FAIL ${copy%%:*} and ${copy#*:} must stay the same: copy the first over the second"
+        exit 1
+    fi
+done
+echo "the published copies match and the extension tests have dg"
+
+without_headers=$(grep -lE 'for (f|file) in .*tests/panic/\*\.dg; do' scripts/check_*.sh | xargs grep -LE '"-I\$\(dirname "\$(f|file)"\)"' || true)
+if [ -n "$without_headers" ]; then
+    echo "FAIL these compile tests/panic without the folder of its C headers (-I):"
+    echo "$without_headers"
+    exit 1
+fi
+echo "scripts that compile the panic tests find their C headers"
+
 timed='a56_net_concurrent|a58_net_bytes|a58_net_full_duplex|a58_net_timeout|a60_http_server|a62_ws_server|b88_tasks_left_at_exit|c13_tasks_outlive_main'
 guessing=$(grep -lE 'import std\.(net|http|ws|fetch)' tests/run/*.dg | grep -vE "/($timed)\.dg$" |
     xargs grep -nE 'sleep_ms\(([2-9]|[0-9]{2,})\)' || true)
@@ -68,6 +88,18 @@ if grep -rnE '<std>/[a-z0-9_]+\.dg:[0-9]+' crates/*/tests tests --include=*.rs -
     exit 1
 fi
 echo "no test pins a line number inside std"
+
+if grep -nE '\(tại .*\.dg:[0-9]+' "${EXPECTED_DIR:-tests/run}"/*.out; then
+    echo "FAIL the file name in a panic depends on how the program was built; print only the text before \" (tại \""
+    exit 1
+fi
+echo "no expected output holds the path of a test"
+
+if grep -nE 'cmp -s "\$CASE\.e" ' "${RUN_ALL:-tests/run_all.sh}"; then
+    echo "FAIL debug and release print different backtraces: compare their stderr with same_messages"
+    exit 1
+fi
+echo "messages of two builds are compared without their backtraces"
 
 runtime="${RUNTIME_H:-crates/dg-cgen/runtime/dg_rt.h}"
 if ! grep -A1 '^static void dg_task_cancel_on_panic(void) {' "$runtime" | tail -n 1 | grep -qE '^ *if \(!dg_x\.on\) return;'; then

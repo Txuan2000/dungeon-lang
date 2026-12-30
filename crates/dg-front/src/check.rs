@@ -898,6 +898,33 @@ impl<'g> Cx<'g> {
             self.unify_at(i.span, &INT, &t);
         }
     }
+    fn index_in_array(&mut self, i: &Expr, element: &Ty, len: u32) {
+        let Some(at) = self.constant_int(i) else {
+            return;
+        };
+        if (0..i128::from(len)).contains(&at) {
+            return;
+        }
+        let array = self.name(&Ty::Array(Box::new(element.clone()), len));
+        self.err(
+            Diag::error(i.span, format!("chỉ số {at} ngoài phạm vi của `{array}`"))
+                .help(format!("chỉ số hợp lệ là 0 đến {}", len.saturating_sub(1))),
+        );
+    }
+    fn constant_int(&self, e: &Expr) -> Option<i128> {
+        let value = match self.t.res.get(&e.id) {
+            Some(Res::Const(c)) => &self.g.consts[*c].value,
+            _ => e,
+        };
+        match &value.kind {
+            ExprKind::Lit(Lit::Int(v)) => i128::try_from(*v).ok(),
+            ExprKind::Unary(UnOp::Neg, x) => match &x.kind {
+                ExprKind::Lit(Lit::Int(v)) => i128::try_from(*v).ok().map(|v| -v),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     fn expect(&mut self, e: &'g Expr, want: &Ty) -> Ty {
         let t = self.expr_want(e, want);
         self.unify_at(e.span, want, &t);
@@ -2550,8 +2577,9 @@ impl<'g> Cx<'g> {
                         self.index_arg(i);
                         *el
                     }
-                    Ty::Array(el, _) => {
+                    Ty::Array(el, n) => {
                         self.index_arg(i);
+                        self.index_in_array(i, &el, n);
                         *el
                     }
                     Ty::Dict(k, v) => {
@@ -2833,15 +2861,22 @@ impl<'g> Cx<'g> {
                         Some(ItemRef::Const(c)) => Some(P::Const(c)),
                         Some(_) => Some(P::Other("tên")),
                         None => {
+                            if let Some(d) = g.unusable_c_name(m, n, e.span) {
+                                self.err(d);
+                                return Some(P::Error);
+                            }
                             let mut d = Diag::error(
                                 e.span,
-                                format!("module `{}` không có `{n}`", g.modules[m].name),
+                                format!("{} không có `{n}`", module_shown(&g.modules[m])),
                             );
                             if let Some(s) =
                                 suggest(n, g.modules[m].scope.keys().map(|s| s.as_str()))
                             {
-                                d = d
-                                    .help(format!("có phải ý bạn là `{}.{s}`?", g.modules[m].name));
+                                let typed = match &base.kind {
+                                    ExprKind::Name(alias) => alias,
+                                    _ => &g.modules[m].name,
+                                };
+                                d = d.help(format!("có phải ý bạn là `{typed}.{s}`?"));
                             }
                             self.err(d);
                             Some(P::Error)
@@ -2880,7 +2915,35 @@ impl<'g> Cx<'g> {
         }
     }
 
+    fn names_in_scope(&self) -> Vec<PendingMember> {
+        let mut out: Vec<PendingMember> = vec![];
+        for (name, v) in self.scopes.iter().rev().flat_map(|s| s.iter().rev()) {
+            if !out.iter().any(|m| m.label == *name) {
+                out.push(PendingMember {
+                    label: name.clone(),
+                    kind: "variable",
+                    text: PendingHoverKind::Variable(*v),
+                });
+            }
+        }
+        out.extend(self.module_members(self.module));
+        for (name, (item, _)) in &self.g.modules[self.module].scope {
+            if matches!(item, ItemRef::Module(_)) {
+                out.push(Self::pending_text(name, "module", format!("import {name}")));
+            }
+        }
+        out
+    }
+
     fn unknown_name(&mut self, span: Span, n: &str, what: &str) {
+        if n == UNFINISHED_NAME {
+            let items = self.names_in_scope();
+            self.record_members(span, items);
+        }
+        if let Some(d) = self.g.unusable_c_name(self.module, n, span) {
+            self.err(d);
+            return;
+        }
         let mut cands: Vec<String> = self
             .scopes
             .iter()
@@ -3023,6 +3086,18 @@ impl<'g> Cx<'g> {
                 let text = format!("const {}: {}", cd.name, self.g.ty_name(&cd.ty));
                 self.record_hover(e.span, PendingHoverKind::Text(text));
                 cd.ty.clone()
+            }
+            P::Fn(f) if self.g.fns[f].is_c_global() => {
+                self.err(
+                    Diag::error(
+                        e.span,
+                        format!("`{n}` là biến toàn cục C, chỉ dùng được qua con trỏ tới nó"),
+                    )
+                    .help(format!(
+                        "trong `unsafe:`: đọc bằng `{n}().read()`, ghi bằng `{n}().write(v)`, phần tử thứ `i` của mảng bằng `{n}().offset(i).read()`"
+                    )),
+                );
+                Ty::Err
             }
             P::Fn(f) => {
                 let (ps, r) = self.fn_value(e, f, n, false);
@@ -3171,6 +3246,10 @@ impl<'g> Cx<'g> {
                         ty
                     }
                     None => {
+                        if let Some(d) = self.g.unusable_c_field(a, name, e.span) {
+                            self.err(d);
+                            return Ty::Err;
+                        }
                         let mut d = Diag::error(
                             e.span,
                             format!("struct `{}` không có field `{name}`", ad.display),
@@ -3181,6 +3260,12 @@ impl<'g> Cx<'g> {
                             suggest(name, ad.fields.iter().map(|(f, _)| f.as_str()))
                         {
                             d = d.help(format!("có phải ý bạn là `{s}`?"));
+                        }
+                        let dropped = self.g.dropped_c_fields(a);
+                        if d.help.is_none() && !dropped.is_empty() {
+                            d = d.help(format!(
+                                "binding bỏ bớt field C: {dropped}; đọc chúng bằng hàm bọc C"
+                            ));
                         }
                         self.err(d);
                         Ty::Err
@@ -4595,11 +4680,17 @@ impl<'g> Cx<'g> {
                     // a C callback parameter `fn(..)` also takes a ready `cfn(..)` value of the same signature
                     let want = match (&pt, self.inf.shallow(&t)) {
                         (Ty::Fn(ps, r), Ty::CFn(..)) => Ty::CFn(ps.clone(), r.clone()),
+                        (_, given) if fd.takes_pointer_for(p, &given) => given,
                         _ => pt.clone(),
                     };
+                    let mode = if want == pt {
+                        p.mode
+                    } else {
+                        ParamMode::Borrow
+                    };
                     self.unify_at(a.value.span, &want, &t);
-                    self.arg_mode(&a.value, p.mode, &t);
-                    excl.push((&a.value, p.mode, t));
+                    self.arg_mode(&a.value, mode, &t);
+                    excl.push((&a.value, mode, t));
                 }
                 None if varargs => {
                     let t = self.expr(&a.value);
@@ -4640,6 +4731,17 @@ impl<'g> Cx<'g> {
             self.need_unsafe(
                 e.span,
                 format!("gọi hàm C `{}` phải nằm trong khối `unsafe:`", fd.name),
+                "bọc lời gọi trong `unsafe:` bên trong một hàm `@safe`".into(),
+            );
+        } else if fd.is_unsafe
+            && self.g.modules[fd.module]
+                .c_header
+                .as_deref()
+                .is_some_and(|h| h.ends_with(crate::CPP_BINDING))
+        {
+            self.need_unsafe(
+                e.span,
+                format!("gọi hàm C++ `{}` phải nằm trong khối `unsafe:`", fd.name),
                 "bọc lời gọi trong `unsafe:` bên trong một hàm `@safe`".into(),
             );
         } else if fd.is_unsafe {
@@ -5289,10 +5391,15 @@ impl<'g> Cx<'g> {
     fn struct_ctor(&mut self, e: &'g Expr, a: AdtId, args: &'g [Arg], callee_span: Span) -> Ty {
         let ad = &self.g.adts[a];
         if ad.c_partial || ad.opaque {
-            let why = if ad.opaque {
-                "kiểu opaque, chỉ dùng qua `ptr[...]`"
-            } else {
-                "binding bỏ bớt field C không ánh xạ được (`@c_partial`)"
+            let zero = format!("{}_zero", ad.name);
+            let dropped = self.g.dropped_c_fields(a);
+            let why = match self.g.c_limit(a) {
+                Some((why, _)) => why.clone(),
+                None if ad.opaque => "kiểu opaque, chỉ dùng qua `ptr[...]`".to_string(),
+                None if dropped.is_empty() => {
+                    "binding bỏ bớt field C không ánh xạ được (`@c_partial`)".to_string()
+                }
+                None => format!("binding bỏ bớt field C: {dropped}"),
             };
             self.err(
                 Diag::error(
@@ -5300,7 +5407,10 @@ impl<'g> Cx<'g> {
                     format!("struct C `{}` không tạo được từ Dungeon", ad.display),
                 )
                 .note(ad.span, why)
-                .help("lấy giá trị từ hàm C trả về nó"),
+                .help(match self.g.modules[ad.module].scope.contains_key(&zero) {
+                    true => format!("bắt đầu từ `{zero}()` rồi ghi từng field qua hàm, hoặc lấy giá trị từ hàm C trả về nó"),
+                    false => "lấy giá trị từ hàm C trả về nó".to_string(),
+                }),
             );
             for a2 in args {
                 self.expr(&a2.value);
@@ -6000,7 +6110,7 @@ impl<'g> Cx<'g> {
                         .help("ghi kiểu cho biến");
                 } else if need == Need::Eq || need == Need::Ord {
                     d = d.help(if need == Need::Eq {
-                        "`==`/`!=` cần mọi phần của kiểu so sánh được: không có `fn`, `Rc`, `Task`, `ref struct` hay union C"
+                        "`==`/`!=` cần mọi phần của kiểu so sánh được: không có `fn`, `Rc`, `Task`, `ref struct`, union C hay struct C có field không nhập được"
                     } else {
                         "`<`, `<=`, `>`, `>=` chỉ cho số, char, str, và list/tuple/array của chúng"
                     });
@@ -6569,7 +6679,9 @@ fn display_ty(g: &Globals, ty: &Ty, generic_names: &[String]) -> String {
 }
 
 /// Builtin functions (closed table in DESIGN.md), callable when not shadowed.
-const BUILTIN_FNS: [&str; 9] = [
+pub const UNFINISHED_NAME: &str = "__dg__";
+
+pub const BUILTIN_FNS: [&str; 9] = [
     "print",
     "panic",
     "range",
@@ -7031,6 +7143,13 @@ pub fn check_export(g: &Globals, f: FnId, diags: &mut Vec<Diag>) {
                 g.ty_name(&fd.ret)
             ),
         );
+    }
+}
+
+fn module_shown(m: &ModuleInfo) -> String {
+    match &m.c_header {
+        Some(h) => crate::header_shown(h),
+        None => format!("module `{}`", m.name),
     }
 }
 

@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: gọi hàm C `Bits_get_a` phải nằm trong khối `unsafe:`
+import c "cgaps.h" as g
+
+fn read_it(b: g.Bits) -> u32:
+    return g.Bits_get_a(b)
+
+fn main():
+    print(1)

@@ -205,11 +205,12 @@ fn awaiting_tasks_are_listed_after_a_resume() {
 #[test]
 fn blocking_work_lists_the_task_that_started_it() {
     let std = include_str!("../../dg-front/std/task.dg");
-    let started = 1 + std.lines().position(|l| l.contains("start_job(")).unwrap();
+    let line_of = |text: &str| 1 + std.lines().position(|l| l.contains(text)).unwrap();
+    let (started, sent) = (line_of("start_job("), line_of("send_later(f, tx)"));
     check(
         "bt_blocking",
         "import std.task\n\nasync fn main():\n    let zero = 0\n    print(await task.blocking(fn(): 10 / zero))\n",
-        &format!("panic: chia cho 0\n  tại bt_blocking.dg:5:37\n  trong main.lambda0 (bt_blocking.dg:5)\n  gọi từ task.blocking[int].lambda0 (<std>/task.dg:{started})\n  tạo từ task.blocking[int] (<std>/task.dg:{started})\n  gọi từ main (bt_blocking.dg:5)\n"),
+        &format!("panic: chia cho 0\n  tại bt_blocking.dg:5:37\n  trong main.lambda0 (bt_blocking.dg:5)\n  gọi từ task.send_later[int].lambda0 (<std>/task.dg:{started})\n  tạo từ task.send_later[int] (<std>/task.dg:{started})\n  gọi từ task.blocking[int] (<std>/task.dg:{sent})\n  gọi từ main (bt_blocking.dg:5)\n"),
         false,
     );
 }

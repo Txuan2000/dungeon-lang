@@ -24,11 +24,14 @@ pub enum ItemRef {
     Poisoned,
 }
 
+pub const FN_ATTRIBUTES: [&str; 5] = ["safe", "test", "unchecked", "no_panic", "export_python"];
+
 pub struct ModuleInfo {
     pub name: String,
     pub scope: HashMap<String, (ItemRef, Span)>,
     /// `Some(header)`: binding module of `import c "header"`.
     pub c_header: Option<String>,
+    pub c_skipped: crate::CSkipped,
     /// C binding modules imported without alias: their names are usable bare here.
     pub bare: Vec<ModId>,
     /// Module written by the user (`import util` -> `util.dg`); named by its dotted path.
@@ -137,6 +140,18 @@ pub struct TraitDef {
 }
 
 impl FnDef {
+    pub fn is_c_global(&self) -> bool {
+        self.extern_c.as_deref().is_some_and(|s| s.starts_with('&'))
+    }
+
+    pub fn takes_pointer_for(&self, param: &ParamSig, given: &Ty) -> bool {
+        let access = self.extern_c.as_deref().and_then(dg_ir::c_access);
+        let reads = access.is_some_and(|(verb, _)| verb == "get");
+        self.c_abi
+            && (reads || param.mode == ParamMode::Inout)
+            && matches!((&param.ty, given), (Ty::Adt(wanted, _), Ty::Ptr(g)) if matches!(**g, Ty::Adt(ref got, _) if got == wanted))
+    }
+
     /// S7/S1: a std `@extern` shim (`*_raw`, `__*`) trusts its caller (bounds, NUL ends), so only std may call it.
     pub fn is_std_private(&self) -> bool {
         self.extern_c.is_some()
@@ -280,6 +295,12 @@ fn rust_header(i: &Import) -> String {
     format!("{}.h", i.path.first().map_or("", |s| s.as_str()))
 }
 
+pub const CPP_BINDING: &str = ".dg.h";
+
+fn cpp_header(i: &Import) -> String {
+    format!("{}{CPP_BINDING}", i.path.first().map_or("", |s| s.as_str()))
+}
+
 pub fn c_imports(m: &Module, t: &TargetInfo) -> Vec<(String, Span)> {
     let mut flat = vec![];
     flatten(&m.items, t, &mut flat, &mut vec![]); // `when` errors are reported by `collect`
@@ -289,6 +310,7 @@ pub fn c_imports(m: &Module, t: &TargetInfo) -> Vec<(String, Span)> {
                 Some((i.path.first().cloned().unwrap_or_default(), i.span))
             }
             ItemKind::Import(i) if i.kind == ImportKind::Rust => Some((rust_header(i), i.span)),
+            ItemKind::Import(i) if i.kind == ImportKind::Cpp => Some((cpp_header(i), i.span)),
             _ => None,
         })
         .collect()
@@ -428,6 +450,7 @@ pub const STD_MODULES: &[&str] = &["fs", "thread", "task"];
 /// `mods`: (name, module, is a C binding); C binding modules are named by their header.
 pub fn collect(
     mods: &[(String, &Module, ModKind)],
+    mut c_skipped: HashMap<String, crate::CSkipped>,
     target: &TargetInfo,
     diags: &mut Vec<Diag>,
     collect_refs: bool,
@@ -458,6 +481,7 @@ pub fn collect(
             name: name.clone(),
             scope: HashMap::new(),
             c_header: (*kind == ModKind::C).then(|| name.clone()),
+            c_skipped: c_skipped.remove(name).unwrap_or_default(),
             bare: vec![],
             user: *kind == ModKind::User,
         });
@@ -1069,12 +1093,13 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
             // a user module that failed to load was reported where it is loaded (lib.rs)
             poison(g, &local);
         }
-        ImportKind::C | ImportKind::Rust => {
+        ImportKind::C | ImportKind::Cpp | ImportKind::Rust => {
             let (header, alias) = match imp.kind {
                 ImportKind::Rust => {
                     let own = stem(&rust_header(imp)).replace('-', "_");
                     (rust_header(imp), imp.alias.clone().or(Some(own)))
                 }
+                ImportKind::Cpp => (cpp_header(imp), imp.alias.clone()),
                 _ => (
                     imp.path.first().cloned().unwrap_or_default(),
                     imp.alias.clone(),
@@ -1198,6 +1223,57 @@ impl Globals {
                     .find_map(|m| self.modules[*m].scope.get(name))
             })
             .map(|(r, _)| *r)
+    }
+
+    pub fn unusable_c_name(&self, mid: ModId, name: &str, span: Span) -> Option<Diag> {
+        let own = self.modules[mid].c_header.is_some().then_some(mid);
+        own.iter()
+            .chain(&self.modules[mid].bare)
+            .find_map(|m| self.unusable_in(*m, name, span))
+    }
+
+    fn unusable_in(&self, header: ModId, name: &str, span: Span) -> Option<Diag> {
+        let m = &self.modules[header];
+        let (why, fix) = m.c_skipped.get(name)?;
+        let header = crate::header_shown(m.c_header.as_deref().unwrap_or(&m.name));
+        Some(
+            Diag::error(
+                span,
+                format!("`{name}` của {header} không dùng được từ Dungeon: {why}"),
+            )
+            .help(fix),
+        )
+    }
+
+    pub fn unusable_c_field(&self, a: AdtId, field: &str, span: Span) -> Option<Diag> {
+        let ad = &self.adts[a];
+        self.unusable_in(ad.module, &format!("{}.{field}", ad.name), span)
+            .or_else(|| {
+                let (why, fix) = self.c_limit(a)?;
+                let msg = format!(
+                    "không đọc được field `{field}` của struct C `{}`: {why}",
+                    ad.name
+                );
+                Some(Diag::error(span, msg).help(fix))
+            })
+    }
+
+    pub fn dropped_c_fields(&self, a: AdtId) -> String {
+        let ad = &self.adts[a];
+        let prefix = format!("{}.", ad.name);
+        self.modules[ad.module]
+            .c_skipped
+            .iter()
+            .filter_map(|(name, (why, _))| {
+                Some(format!("`{}` ({why})", name.strip_prefix(&prefix)?))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub fn c_limit(&self, a: AdtId) -> Option<&(String, String)> {
+        let ad = &self.adts[a];
+        self.modules[ad.module].c_skipped.get(&ad.name)
     }
 
     /// Copy types: see `types::is_copy`, plus C structs (POD).
@@ -1832,11 +1908,14 @@ impl Globals {
                 match item {
                     Some(ItemRef::Adt(a)) if self.adts[a].opaque && !in_ptr => {
                         let n = &self.adts[a].name;
+                        let why = self
+                            .c_limit(a)
+                            .map_or(String::new(), |(why, _)| format!(": {why}"));
                         diags.push(
                             Diag::error(
                                 *span,
                                 format!(
-                                    "struct C `{n}` là kiểu opaque, chỉ dùng được sau `ptr[...]`"
+                                    "struct C `{n}` là kiểu opaque, chỉ dùng được sau `ptr[...]`{why}"
                                 ),
                             )
                             .help(format!("viết `ptr[{}]`", path.join("."))),
@@ -1860,6 +1939,15 @@ impl Globals {
                         Ty::Err
                     }
                     None => {
+                        let header = match self.lookup(mid, &path[0]) {
+                            Some(ItemRef::Module(m)) if path.len() == 2 => m,
+                            _ => mid,
+                        };
+                        let name = path.last().map_or("", String::as_str);
+                        if let Some(d) = self.unusable_c_name(header, name, *span) {
+                            diags.push(d);
+                            return Ty::Err;
+                        }
                         let mut cands: Vec<String> = self.visible_names(mid);
                         cands.extend(
                             [
@@ -2342,9 +2430,7 @@ impl Globals {
                         && f.ret.is_none()
                         && f.generics.is_empty()
                         && self_adt.is_none();
-                    if mid != MAIN {
-                        diags.push(Diag::error(a.span, "`@test` chỉ dùng trong file chính"));
-                    } else if !shape_ok {
+                    if !shape_ok {
                         diags.push(
                             Diag::error(
                                 f.span,
@@ -2400,7 +2486,7 @@ impl Globals {
                 }
                 n => diags.push(
                     Diag::error(a.span, format!("không có thuộc tính `@{n}`"))
-                        .help("có: @safe, @test, @unchecked, @no_panic, @export_python"),
+                        .help(format!("có: @{}", FN_ATTRIBUTES.join(", @"))),
                 ),
             }
         }

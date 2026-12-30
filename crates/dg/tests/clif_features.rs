@@ -215,6 +215,8 @@ fn c_callbacks_with_structs_and_panics() {
     let _ = std::fs::remove_dir_all(bad);
 }
 
+const HOLDS_OPAQUE_C_STRUCTS: [&str; 2] = ["10_c_whole_structs", "11_c_accessors"];
+
 #[test]
 fn c_dep_projects() {
     if !zig_installed() {
@@ -227,9 +229,21 @@ fn c_dep_projects() {
         .flatten()
     {
         if e.path().join("dg.toml").is_file() {
-            let (_, err, code) = same(&e.path(), &["run"], &e.path().display().to_string());
-            assert_eq!(code, Some(0), "{}: {err}", e.path().display());
+            let name = e.path().display().to_string();
             n += 1;
+            if HOLDS_OPAQUE_C_STRUCTS.iter().any(|p| name.ends_with(p)) {
+                let (c, k) = (
+                    dg(&e.path(), &["run"], &["--backend", "c"]),
+                    dg(&e.path(), &["run"], &["--backend", "clif"]),
+                );
+                let has_clif = !cfg!(all(windows, target_arch = "aarch64"));
+                assert_eq!(k.1.contains(NOTE), has_clif, "{name}: {}", k.1);
+                assert_eq!((c.0, c.2), (k.0, k.2), "{name}: {}", k.1);
+                assert_eq!(k.2, Some(0), "{name}: {}", k.1);
+                continue;
+            }
+            let (_, err, code) = same(&e.path(), &["run"], &name);
+            assert_eq!(code, Some(0), "{name}: {err}");
         }
     }
     assert!(n >= 3, "ffi projects: {n}");
@@ -319,6 +333,10 @@ fn linux_features_under_wsl() {
         .unwrap()
         .flatten()
         .filter(|e| e.path().join("dg.toml").is_file())
+        .filter(|e| {
+            let name = e.path().display().to_string();
+            !HOLDS_OPAQUE_C_STRUCTS.iter().any(|p| name.ends_with(p))
+        })
         .map(|e| (e.path(), vec!["build"]))
         .collect();
     projects.push((cb_project("cb-linux-ok", &cb_main(false)), vec!["build"]));

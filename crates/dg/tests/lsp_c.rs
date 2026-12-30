@@ -91,6 +91,24 @@ fn import_c_diagnostics_and_hover() {
         .collect();
     assert!(errors.is_empty(), "error diagnostics: {errors:?}");
 
+    let precise = src.replace("abs(c_value)", "strtold(c_value)");
+    send(
+        &mut tx,
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri.replace("a.dg", "b.dg"),"languageId":"dg","version":1,"text":precise}}}),
+    );
+    let reported = loop {
+        let m = read(&mut rx);
+        if m["method"] == "textDocument/publishDiagnostics"
+            && m["params"]["uri"].as_str().unwrap().ends_with("b.dg")
+        {
+            break m["params"]["diagnostics"].to_string();
+        }
+    };
+    assert!(
+        reported.contains("`strtold` của header C") && reported.contains("`long double`"),
+        "{reported}"
+    );
+
     let mut hover = |id: u32, line: u32, ch: u32| {
         send(
             &mut tx,

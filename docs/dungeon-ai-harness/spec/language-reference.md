@@ -328,6 +328,105 @@ Binding C ánh xạ kiểu theo bảng ngắn sau:
 | struct C | struct có `@c_type("TênC")` | Tạo bằng named argument |
 | `const char*` / `char*` | tham số `str`; kết quả trả pointer | |
 | con trỏ C | `ptr[T]` | Đọc ghi chỉ trong `unsafe:` |
+| `int m[3][4]` (tham số) | `ptr[i32]` | Con trỏ tới phần tử đầu, xếp theo hàng: `m[i][j]` là phần tử `i * 4 + j` |
+| `volatile int*` (tham số) | `ptr[i32]` | Chỉ để đưa cho C; kết quả `volatile` không nhập |
+| tham số `T*` với `T` là struct có field | `inout T` | Nhận biến `var`, hoặc `ptr[T]` do C trả về |
+| bitfield, field packed, thành viên struct ẩn danh | `T_get_f(s)`, `T_set_f(s, v)` | `s` là giá trị hoặc `ptr[T]`; không vừa bitfield thì panic; `T_zero()` tạo struct toàn 0 |
+| biến `volatile int irq;` | `irq_get()`, `irq_set(v)` | Mảng thêm chỉ số: `irq_get(i)` |
+| field kiểu struct/union không tên | struct `T_field` | `e.data.key`; đọc field của union trong `unsafe:` |
+| biến `extern int counter;` | hàm `counter() -> ptr[i32]` | Con trỏ tới biến |
+| tên trùng từ khóa (`match`) | thêm `_` (`match_`) | |
+
+Biến toàn cục C đọc ghi qua con trỏ, trong `unsafe:`; mảng toàn cục cho con trỏ tới phần tử đầu:
+
+```dg
+import c "engine.h" as e
+
+@safe
+fn bump() -> int:
+    unsafe:
+        e.counter().write(e.counter().read() + 1)
+        return e.table().offset(2).read().to_int()
+```
+
+Khai báo C không dùng được từ Dungeon (`long double`, `__int128`, số phức, SIMD, `va_list`, `_Atomic`, macro hàm, con trỏ `volatile` do C trả về...) thì
+lỗi biên dịch tại chỗ dùng nói nguyên nhân và mẫu hàm bọc C. `dg build`, `check`, `verify` in một dòng ghi chú khi header của project có khai báo như vậy;
+`dg bindgen x.h` liệt kê tất cả kèm cách làm.
+`import c` chỉ đọc header C. Header C++ nhập bằng `import cpp` (mục sau); gặp kiểu `import cpp` chưa hỗ trợ thì viết hàm bọc `extern "C"` và `import c` header C đó.
+
+### Import C++
+
+`import cpp "x.hpp" as x` đọc thẳng một header C++ và sinh binding (hàm, lớp, struct, `enum`). Phải có `as`. Header nằm cạnh file chính hoặc trong `include` của `[c-deps]`;
+mã của hàm lấy từ `sources` của `[c-deps]`, `libc++` tự được link. Lần đầu đọc một header thì chậm hơn, các lần sau dùng cache trong `~/.dg/cache/cpp`.
+Chỉ hàm chương trình dùng mới được biên dịch.
+
+```dg
+import cpp "shapes.hpp" as geo
+
+@safe
+fn area(side: float) -> Result[float, str]:
+    unsafe:
+        let sq = geo.Square_new_float(side)?
+        let a = geo.Square_area(sq)
+        geo.Square_delete(sq)
+        return a
+
+@safe
+fn total() -> Result[float, str]:
+    unsafe:
+        let mid = geo.middle(geo.Point(x=2, y=1.0), geo.Point(x=6, y=4.0))
+        return geo.sum([mid.y, 2.5])
+```
+
+`dg.toml` của ví dụ (`tests/ffi/13_import_cpp`):
+
+```toml
+[c-deps.shapes]
+path = "cpp"
+include = ["."]
+sources = ["shapes.cpp"]
+```
+
+Quy tắc:
+- Mọi hàm sinh ra chỉ gọi được trong `unsafe:`. Lớp là `ptr[Lop]`; đọc, ghi và giải phóng là việc của hàm `@safe` bọc nó.
+- Hàm C++ có thể ném ngoại lệ thì trả `Result[T, str]`: ngoại lệ được bắt trong lớp bọc và thành `Err(what())`, không bao giờ đi vào Dungeon. Hàm `noexcept` và `Lop_delete` trả thẳng `T`; ngoại lệ lọt ra thì chương trình in `panic:` và thoát mã 101.
+- Tên: `Lop_phuongthuc`, hàm tĩnh cùng dạng, hàm tự do giữ tên (tên namespace bị bỏ; hai hàm cùng tên khác namespace thì dùng đường dẫn đầy đủ nối bằng `_`, ví dụ `geo_parse` và `other_parse`).
+  Hàm nạp chồng thêm kiểu tham số vào cuối tên (`Square_new_float`, `Square_new_float_str`). Constructor là `Lop_new`, hàm hủy là `Lop_delete` (khi destructor là public). Hằng của `enum` là `const` (`Kind_Round` với `enum class Kind`, `GREEN` với `enum` thường).
+- Phương thức có cả bản thường và bản `const` với cùng tham số thì bản `const` thêm đuôi `_const` (`Cell_at`, `Cell_at_const`). Tên trùng nhau thêm `_2`; tên trùng kiểu hay hàm có sẵn của Dungeon thêm `_` (`Result_`, `panic_`).
+  `long` là `i32` trên Windows và `i64` nơi khác, nên đuôi tên của hàm nạp chồng nhận `long` khác nhau giữa các nền tảng.
+- Phương thức nhận đối tượng làm tham số đầu (`object`). Phương thức của lớp cha gọi qua `Con_as_Cha(p)` trả `ptr[Cha]` (chỉ có chiều lên lớp cha).
+- Tham số mặc định của C++ phải truyền đủ: `int plain(int a, int b = 2)` gọi là `plain(1, 2)`.
+- Chuỗi, `std::vector` và `str`/`list` được chép qua ranh giới: bản trong C++ là bản tạm của lời gọi. Chuỗi trả về có byte 0 thì `Err`; `str` truyền vào có byte 0 thì panic. Tham số tham chiếu nhận `ptr` null thì `Err`.
+- Lớp trả về theo giá trị hay `std::unique_ptr` là đối tượng cấp phát bằng `new`: gọi `Lop_delete(p)` đúng một lần. Dùng sau khi giải phóng, giải phóng hai lần, thư viện cất tham chiếu tới đối số, đối tượng dùng chung giữa thread: `dg` không kiểm; xem `DESIGN.md`.
+
+| C++ | Dungeon |
+| --- | --- |
+| `bool` | `bool` |
+| `char`, `unsigned char`, `uint8_t` / `signed char`, `int8_t` | `u8` / `i8` |
+| `short`, `int16_t` / `unsigned short`, `uint16_t` | `i16` / `u16` |
+| `int`, `int32_t` / `unsigned`, `uint32_t` | `i32` / `u32` |
+| `long` / `unsigned long` | `i32` / `u32` trên Windows và wasm32-wasi, `i64` / `u64` nơi khác |
+| `long long`, `int64_t` / `unsigned long long`, `uint64_t` | `i64` / `u64` |
+| `size_t`, `uintptr_t` / `ptrdiff_t`, `intptr_t` | `u64` / `i64` (`u32` / `i32` trên wasm32) |
+| `float` / `double` | `f32` / `float` |
+| `enum`, `enum class` | số của kiểu nền; `enum` không ghi kiểu nền dùng kiểu nhỏ nhất từ `i32` chứa được mọi hằng, giá trị ngoài phạm vi thì `Err` |
+| `std::string`, `std::string_view`, `const char*` (tham số) | `str` |
+| `std::string`, `std::string_view` (trả về) | `str` (bản chép) |
+| `char*`, `const char*` (trả về), `T*` với `T` là số, `void*` | `ptr[u8]`, `ptr[T]`, `ptr[u8]` |
+| `std::vector<T>`, `const std::vector<T>&` với `T` là số (không phải `bool`) | `list[T]` |
+| `struct` thuần (aggregate, chỉ có field số, `enum` hoặc struct thuần) | struct cùng field; truyền và trả theo giá trị; `P&` thành `inout P` |
+| lớp, `Lop&`, `const Lop&`, `Lop*` | `ptr[Lop]` |
+| `std::unique_ptr<Lop>` | `ptr[Lop]`; tham số thì hàm C++ nhận quyền sở hữu |
+| `T&` không `const` với `T` là số | `ptr[T]` |
+| `const T&` với `T` là số, `enum` hoặc struct thuần | `T` (truyền theo giá trị) |
+| `void` (trả về) | `()` |
+
+Không dùng được (lỗi biên dịch tại chỗ dùng, kèm nguyên nhân và cách bọc; `dg bindgen x.hpp` liệt kê hết):
+- template (hàm và lớp), toán tử, toán tử đổi kiểu, phương thức chỉ gọi trên giá trị tạm (`&&`), hàm `...`, biến (toàn cục và `static`), field của lớp (struct thuần thì có).
+- kiểu `std::map`, `std::function`, `std::vector<std::string>`, `std::vector<bool>`, `std::array`..., con trỏ hàm, mảng C, tham chiếu tới `std::unique_ptr`, tham chiếu không `const` tới `std::string` hay `std::vector`, tham chiếu tới con trỏ, kiểu trả về `&&`.
+- thành viên `private` và `protected`; hàm `= delete` không được sinh.
+- Hai header cùng khai báo một lớp thì cho hai kiểu riêng, không trộn con trỏ được.
+- `--target js` chưa hỗ trợ. Đích wasm32 biên dịch không có ngoại lệ C++.
 
 ### ptr[T]
 
@@ -367,7 +466,7 @@ không cho phép bỏ `unsafe:`; nó chỉ che việc unsafe ở ranh giới wra
 Hoàn thiện FFI (cú pháp riêng của dg, đặc tả chưa quy định):
 
 - Mảng cố định `array[T, N]` (field mảng của struct C, hoặc biến): literal `[1.0, 2.0, 3.0, 4.0]` khi kiểu mong
-  đợi là mảng, `a[i]` có kiểm biên, `a.len()`, `for x in a:`, `a.to_str()` cho `array[u8, N]`.
+  đợi là mảng, `a[i]` có kiểm biên (chỉ số hằng ngoài phạm vi là lỗi biên dịch), `a.len()`, `for x in a:`, `a.to_str()` cho `array[u8, N]`.
 - Union C (`@c_union` trong binding): tạo bằng đúng một field `Num(i=7)`, ghi field an toàn, đọc field
   trong `unsafe:`, hiển thị `Num(..)`.
 - Hàm C varargs (`@c_varargs`): thêm đối số số, bool, `ptr`, `str` sau tham số cố định.
@@ -432,6 +531,7 @@ Mỗi mục `[c-deps.<name>]` mô tả một dependency C: `url` lấy mã ngu�
 `sha256` kiểm tra nội dung nếu được khai báo, `path` dùng mã nguồn cục bộ thay cho
 `url`. `include` là thư mục header tương đối, `sources` là file C hoặc C++ cần biên dịch,
 `defines` là macro dạng `NAME` hoặc `NAME=VALUE`, `libs` là tên thư viện nối link.
+Với `import cpp "x.hpp" as x`, `include` phải chứa thư mục của header (hoặc header nằm cạnh file chính) và `sources` chứa file `.cpp`/`.cc`/`.cxx` cài đặt các hàm; `defines` và `include` cũng được dùng khi clang đọc header.
 Trong `[c-deps.<name>]`, có thể dùng `git = "https://github.com/o/r"` cùng `tag = "x"`
 thay cho `url`; hỗ trợ `github.com`, `gitlab.com`, `codeberg.org` và `git.sr.ht`.
 
@@ -449,12 +549,14 @@ Các bảng con theo hệ điều hành bổ sung hoặc cộng cấu hình cho 
 
 `dg add raylib` và `dg add sqlite` thêm cấu hình C dependency có sẵn; `dg add @chủ/tên[@phiên-bản]`,
 `dg add <tên> --path <thư mục>` và `dg add <tên> --git <url> --tag <tag>` thêm gói Dungeon. `dg build --deny-unsafe`
-và `dg run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`.
+và `dg run --deny-unsafe` báo lỗi nếu chương trình có khối `unsafe:`. `dg build --verify` (hoặc `[build] verify = true` trong
+`dg.toml`) chứng minh hợp đồng trước khi build: phản ví dụ làm panic thật thì dừng, điều chưa kết luận được thì cảnh báo.
 
 ### Kiểm thử
 
 Đánh dấu hàm không tham số, không trả giá trị bằng `@test`. Dùng `assert(cond)`,
-`assert(cond, msg)` và `assert_eq(a, b)`. Chạy `dg test [file] [lọc]`; mỗi test được chạy riêng,
+`assert(cond, msg)` và `assert_eq(a, b)`. Chạy `dg test [file] [lọc]`: gồm test của file
+đó và của các module trong project mà nó import (tên có dạng `libs.files.ten_test`), không gồm test của gói `[deps]`. Mỗi test được chạy riêng,
 in `test <tên> ... ok` hoặc `test <tên> ... LỖI` (stderr thụt vào 4 dấu cách), rồi tổng kết
 `kết quả: N đạt, M lỗi`.
 

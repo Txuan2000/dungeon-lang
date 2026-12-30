@@ -11,9 +11,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use rcgen::{
-    date_time_ymd, BasicConstraints, CertificateParams, CertificateRevocationListParams, DnType,
-    ExtendedKeyUsagePurpose, IsCa, KeyIdMethod, KeyPair, KeyUsagePurpose, RevokedCertParams,
-    SanType, SerialNumber,
+    date_time_ymd, BasicConstraints, CertificateParams, CertificateRevocationList,
+    CertificateRevocationListParams, CrlDistributionPoint, CrlIssuingDistributionPoint, CrlScope,
+    DnType, ExtendedKeyUsagePurpose, IsCa, KeyIdMethod, KeyPair, KeyUsagePurpose,
+    RevokedCertParams, SanType, SerialNumber,
 };
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -225,7 +226,10 @@ fn start_server_checking(
         PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
     )
     .unwrap();
-    let cfg = Arc::new(cfg);
+    listen(Arc::new(cfg))
+}
+
+fn listen(cfg: Arc<rustls::ServerConfig>) -> Server {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap().to_string();
     let app_bytes = Arc::new(AtomicUsize::new(0));
@@ -898,11 +902,25 @@ fn serial_of(who: &str) -> SerialNumber {
 }
 
 fn revocation_list(signer: &Ca, revoked: &[&str], until: i32) -> String {
+    partial_list(signer, revoked, until, None).pem().unwrap()
+}
+
+fn partial_list(
+    signer: &Ca,
+    revoked: &[&str],
+    until: i32,
+    part: Option<(&str, Option<CrlScope>)>,
+) -> CertificateRevocationList {
     CertificateRevocationListParams {
         this_update: date_time_ymd(2020, 1, 1),
         next_update: date_time_ymd(until, 1, 1),
         crl_number: SerialNumber::from(1u64),
-        issuing_distribution_point: None,
+        issuing_distribution_point: part.map(|(url, scope)| CrlIssuingDistributionPoint {
+            distribution_point: CrlDistributionPoint {
+                uris: vec![url.to_string()],
+            },
+            scope,
+        }),
         revoked_certs: revoked
             .iter()
             .map(|who| RevokedCertParams {
@@ -915,8 +933,6 @@ fn revocation_list(signer: &Ca, revoked: &[&str], until: i32) -> String {
         key_identifier_method: KeyIdMethod::Sha256,
     }
     .signed_by(&signer.cert, &signer.key)
-    .unwrap()
-    .pem()
     .unwrap()
 }
 
@@ -1303,6 +1319,375 @@ fn a_revoked_intermediate_takes_its_clients_with_it() {
     }
 }
 
+const CHECK_SERVER: &str = r#"
+import std.fetch
+
+fn list_of(name: str) -> str:
+    return "" if name == "" else must(fs.read_text(name + ".crl"))
+
+async fn visit(name: str) -> str:
+    match await net.tls_connect_crl(must(fs.read_text("addr.txt")), "localhost", must(fs.read_text("ca.pem")), list_of(name)):
+        Err(e) => return e.text()
+        Ok(s) => return await hello(s)
+    return "?"
+
+async fn fetched(name: str) -> bool:
+    var r = fetch.request("GET", "https://localhost:" + must(fs.read_text("addr.txt")).split(":")[1])
+    r.ca_pem = must(fs.read_text("ca.pem"))
+    r.crl_pem = list_of(name)
+    match await fetch.send(r):
+        Err(e) => return not e.text().starts_with("lỗi TLS: ")
+        Ok(_) => return true
+    return false
+
+async fn main():
+    for name in must(fs.read_text("lists.txt")).split(","):
+        let said = await visit(f"{name}")
+        let reached = await fetched(f"{name}")
+        print(f"{name}|{said}|{reached}")
+"#;
+
+fn start_server_with(
+    chain: &str,
+    key: &str,
+    version: &'static rustls::SupportedProtocolVersion,
+) -> Server {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[version])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            CertificateDer::pem_slice_iter(chain.as_bytes())
+                .map(|c| c.unwrap())
+                .collect(),
+            PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+        )
+        .unwrap();
+    listen(Arc::new(cfg))
+}
+
+#[test]
+fn a_revoked_server_is_not_trusted() {
+    if !zig_installed() {
+        return;
+    }
+    let (dir, root) = revocation_dir("revoked_server");
+    std::fs::write(
+        dir.join("check.dg"),
+        format!("{COMMON}{GREET}{CHECK_SERVER}"),
+    )
+    .unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    write_identity(&dir, "client", &root, ExtendedKeyUsagePurpose::ServerAuth);
+    let direct = (read("client.pem"), read("client_key.pem"));
+    let middle = sign_ca("dg chain middle", &root);
+    write_identity(&dir, "client", &middle, ExtendedKeyUsagePurpose::ServerAuth);
+    let chained = (
+        read("client.pem") + &middle.cert.pem(),
+        read("client_key.pem"),
+    );
+    let below = revocation_list(&middle, &["unused"], 2090);
+    for (list, above, below) in [
+        ("complete", "unused", below.clone()),
+        ("middle", "dg chain middle", below),
+        (
+            "leaf",
+            "unused",
+            revocation_list(&middle, &["client"], 2090),
+        ),
+    ] {
+        let text = revocation_list(&root, &[above], 2090) + &below;
+        std::fs::write(dir.join(format!("{list}.crl")), text).unwrap();
+    }
+    let unreadable = "lỗi TLS: không đọc được danh sách thu hồi (PEM, X509 CRL)";
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "check", release, backend, js);
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            for (identity, lists, accepted) in [
+                (
+                    &direct,
+                    "none,one,garbage,cut,expired,foreign,forged,",
+                    "none",
+                ),
+                (&chained, "complete,none,middle,leaf", "complete"),
+            ] {
+                let server = start_server_with(&identity.0, &identity.1, version);
+                std::fs::write(dir.join("addr.txt"), &server.addr).unwrap();
+                std::fs::write(dir.join("lists.txt"), lists).unwrap();
+                let what = format!("{release} {backend:?} js={js} {:?}", version.version);
+                let out = run(&dir, &exe, js);
+                assert_eq!(
+                    out.lines().count(),
+                    lists.split(',').count(),
+                    "{what}: {out}"
+                );
+                for line in out.lines() {
+                    let [name, said, reached] = line.split('|').collect::<Vec<_>>()[..] else {
+                        panic!("{what}: {line}");
+                    };
+                    assert_eq!(
+                        reached == "true",
+                        name == accepted || name.is_empty(),
+                        "{what}: {line}"
+                    );
+                    match name {
+                        "garbage" | "cut" | "" => assert_eq!(said, unreadable, "{what}: {line}"),
+                        _ if name == accepted => assert_eq!(said, "ECHO:chào", "{what}: {line}"),
+                        _ => assert!(said.starts_with("lỗi TLS: "), "{what}: {line}"),
+                    }
+                }
+                let expected =
+                    "chào\n".len() + out.matches("|true").count() * "GET / HTTP/1.1\r\n".len();
+                let received = server.app_bytes.load(Ordering::SeqCst);
+                assert_eq!(received, expected, "{what}: {out}");
+            }
+        }
+    }
+}
+
+const VISIT_CHECKED: &str = r#"
+import std.fetch
+
+async fn main():
+    let c = fetch.client()
+    let ca = must(fs.read_text("ca.pem"))
+    for line in must(fs.read_text("sites.txt")).split("\n"):
+        for checked in [true, false]:
+            let parts = line.split(" ")
+            var r = fetch.request("GET", "https://" + parts[1])
+            r.ca_pem = ca
+            r.check_revoked = checked
+            match await c.send(r):
+                Err(e) => print(f"{parts[0]} {checked} {not e.text().starts_with("lỗi TLS: ")}")
+                Ok(_) => print(f"{parts[0]} {checked} true")
+    c.close()
+"#;
+
+fn serve_lists(
+    lists: std::collections::HashMap<String, Vec<u8>>,
+    l: TcpListener,
+) -> Arc<AtomicUsize> {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = asked.clone();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            counter.fetch_add(1, Ordering::SeqCst);
+            let mut first = String::new();
+            let mut head = BufReader::new(s.try_clone().unwrap());
+            head.read_line(&mut first).unwrap();
+            let mut line = String::new();
+            while head.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            let path = first.split(' ').nth(1).unwrap_or("");
+            let (status, body) = match lists.get(path) {
+                Some(der) => ("200 OK", der.clone()),
+                None => ("404 Not Found", vec![]),
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = s
+                .write_all(head.as_bytes())
+                .and_then(|()| s.write_all(&body));
+        }
+    });
+    asked
+}
+
+#[test]
+fn revocation_lists_are_found_through_the_certificate() {
+    if !zig_installed() {
+        return;
+    }
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = |path: &str| format!("http://{}{path}", l.local_addr().unwrap());
+    let point = |url: String| vec![CrlDistributionPoint { uris: vec![url] }];
+    let root = make_ca("dg test CA");
+    let dir = setup("found_lists", &root.cert.pem(), "", "localhost");
+    let middle = sign_ca_listed("dg chain middle", &root, point(at("/root")));
+    let mut lists = std::collections::HashMap::new();
+    let der = |list: CertificateRevocationList| list.der().to_vec();
+    lists.insert(
+        "/root".to_string(),
+        der(partial_list(&root, &["unused"], 2090, None)),
+    );
+    let mut sites = vec![];
+    let mut servers = vec![];
+    let users = || Some(CrlScope::UserCertsOnly);
+    let mut site = |name: &str, listed: bool, list: Option<CertificateRevocationList>| {
+        let path = format!("/{name}");
+        let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        p.serial_number = Some(serial_of(name));
+        if listed {
+            p.crl_distribution_points = point(at(&path));
+        }
+        let key = KeyPair::generate().unwrap();
+        let leaf = p.signed_by(&key, &middle.cert, &middle.key).unwrap();
+        let chain = leaf.pem() + &middle.cert.pem();
+        let server = start_server_with(&chain, &key.serialize_pem(), &rustls::version::TLS13);
+        let port = server.addr.rsplit(':').next().unwrap().to_string();
+        sites.push(format!("{name} localhost:{port}/"));
+        servers.push(server);
+        if let Some(list) = list {
+            lists.insert(path, der(list));
+        }
+    };
+    let part = |revoked: &str, path: &str, scope| {
+        Some(partial_list(
+            &middle,
+            &[revoked],
+            2090,
+            Some((&at(path), scope)),
+        ))
+    };
+    site(
+        "whole",
+        true,
+        Some(partial_list(&middle, &["unused"], 2090, None)),
+    );
+    site("shard", true, part("unused", "/shard", users()));
+    site("revoked", true, part("revoked", "/revoked", users()));
+    site("other_shard", true, part("unused", "/shard", users()));
+    site(
+        "only_authorities",
+        true,
+        part("unused", "/only_authorities", Some(CrlScope::CaCertsOnly)),
+    );
+    site("not_served", true, None);
+    site("not_listed", false, None);
+    std::fs::write(dir.join("sites.txt"), sites.join("\n")).unwrap();
+    std::fs::write(dir.join("visit.dg"), format!("{COMMON}{VISIT_CHECKED}")).unwrap();
+    let asked = serve_lists(lists, l);
+    for (release, backend, js) in configs() {
+        let exe = build(&dir, "visit", release, backend, js);
+        asked.store(0, Ordering::SeqCst);
+        let out = run(&dir, &exe, js);
+        let what = format!("{release} {backend:?} js={js}: {out}");
+        let accepted: Vec<&str> = out
+            .lines()
+            .filter_map(|l| l.strip_suffix(" true true"))
+            .collect();
+        assert_eq!(accepted, ["whole", "shard"], "{what}");
+        assert_eq!(out.matches(" false true").count(), 7, "{what}");
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            7,
+            "one download for each list: {what}"
+        );
+    }
+}
+
+const BROKEN_DER: &str = r#"
+#include <stdio.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+#include "dg_crl.h"
+enum { ROOM = 1 << 16 };
+static unsigned char* before_a_wall(void) {
+#ifdef _WIN32
+    unsigned char* p = VirtualAlloc(NULL, 2 * ROOM, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    DWORD old;
+    VirtualProtect(p + ROOM, ROOM, PAGE_NOACCESS, &old);
+#else
+    unsigned char* p = mmap(NULL, 2 * ROOM, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    mprotect(p + ROOM, ROOM, PROT_NONE);
+#endif
+    return p + ROOM;
+}
+static size_t load(const char* path, unsigned char* into) {
+    FILE* f = fopen(path, "rb");
+    size_t n = fread(into, 1, ROOM, f);
+    fclose(f);
+    return n;
+}
+int main(void) {
+    static unsigned char cert[ROOM], crl[ROOM];
+    size_t nc = load("cert.der", cert), nl = load("list.der", crl);
+    unsigned char *c = before_a_wall(), *l = before_a_wall();
+    memcpy(c - nc, cert, nc);
+    memcpy(l - nl, crl, nl);
+    if (!dg_crl_covers(c - nc, nc, l - nl, nl)) return 2;
+    unsigned accepted = 0;
+    for (size_t n = 0; n < nc; n++) { memcpy(c - n, cert, n); accepted += (unsigned)dg_crl_covers(c - n, n, l - nl, nl); }
+    if (accepted) return 3;
+    memcpy(c - nc, cert, nc);
+    for (size_t n = 0; n < nl; n++) { memcpy(l - n, crl, n); accepted += (unsigned)dg_crl_covers(c - nc, nc, l - n, n); }
+    memcpy(l - nl, crl, nl);
+    for (int side = 0; side < 2; side++)
+        for (size_t i = 0; i < (side ? nl : nc); i++)
+            for (int v = 0; v < 256; v++) {
+                unsigned char* at = side ? l - nl + i : c - nc + i;
+                unsigned char was = *at;
+                *at = (unsigned char)v;
+                accepted += (unsigned)dg_crl_covers(c - nc, nc, l - nl, nl);
+                *at = was;
+            }
+    puts(accepted ? "ok" : "nothing was read");
+    return 0;
+}
+"#;
+
+#[test]
+fn broken_lists_are_never_read_past_their_end() {
+    if !zig_installed() {
+        return;
+    }
+    let dir = setup("broken_der", "", "", "");
+    let ca = make_ca("dg test CA");
+    let url = "http://lists.example.test/1";
+    let mut p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    p.crl_distribution_points = vec![CrlDistributionPoint {
+        uris: vec![url.to_string()],
+    }];
+    let key = KeyPair::generate().unwrap();
+    let cert = p.signed_by(&key, &ca.cert, &ca.key).unwrap();
+    let list = partial_list(
+        &ca,
+        &["one"],
+        2090,
+        Some((url, Some(CrlScope::UserCertsOnly))),
+    );
+    std::fs::write(dir.join("cert.der"), cert.der()).unwrap();
+    std::fs::write(dir.join("list.der"), list.der()).unwrap();
+    std::fs::write(dir.join("broken.c"), BROKEN_DER).unwrap();
+    let zig = Command::new(env!("CARGO_BIN_EXE_dg"))
+        .args(["toolchain", "install"])
+        .output()
+        .unwrap();
+    let exe = dir.join(format!("broken{}", std::env::consts::EXE_SUFFIX));
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dg-cgen/runtime");
+    let built = Command::new(String::from_utf8(zig.stdout).unwrap().trim())
+        .current_dir(&dir)
+        .args([
+            "cc",
+            "-O1",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=undefined",
+        ])
+        .args(["-DMBEDTLS_USER_CONFIG_FILE", "-I"])
+        .arg(runtime)
+        .args(["broken.c", "-o"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert_eq!(run(&dir, &exe, false), "ok\n");
+}
+
 const FRAME_SERVER: &str = r#"
 const fs = require("fs");
 const pem = { cert: fs.readFileSync("server.pem"), key: fs.readFileSync("server_key.pem") };
@@ -1388,6 +1773,10 @@ async fn main():
     print(show(await c.send(ask("GET", two + "/away", ca))))
     print(show(await c.send(ask("GET", two + "/after", ca))))
     print(show(await c.send(ask("GET", two + "/untrusted", ""))).starts_with("lỗi TLS"))
+    for port in ports:
+        var checked = ask("GET", "https://localhost:" + port + "/checked", ca)
+        checked.crl_pem = "rác"
+        print(show(await c.send(checked)).starts_with("lỗi TLS"))
     print(show(await fetch.send(ask("GET", "https://localhost:" + ports[1] + "/once", ca))).slice(0, 23))
     c.close()
 "#;
@@ -1436,7 +1825,11 @@ fn a_client_shares_one_http2_connection() {
         assert_eq!(lines[10], "kết nối đã đóng", "{what}");
         assert!(lines[11].starts_with("200 2.0 GET /away 0 "), "{what}");
         assert!(lines[12].starts_with("200 2.0 GET /after 0 "), "{what}");
-        assert_eq!(lines[13..], ["true", "200 1.1 GET /once 0 min"], "{what}");
+        assert_eq!(
+            lines[13..],
+            ["true", "true", "true", "200 1.1 GET /once 0 min"],
+            "{what}"
+        );
     }
 }
 
@@ -1628,7 +2021,12 @@ async fn main():
 "#;
 
 fn sign_ca(cn: &str, signer: &Ca) -> Ca {
+    sign_ca_listed(cn, signer, vec![])
+}
+
+fn sign_ca_listed(cn: &str, signer: &Ca, lists: Vec<CrlDistributionPoint>) -> Ca {
     let mut p = CertificateParams::new(vec![]).unwrap();
+    p.crl_distribution_points = lists;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     p.distinguished_name.push(DnType::CommonName, cn);

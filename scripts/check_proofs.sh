@@ -70,9 +70,8 @@ must_fail() {
     fi
 }
 
-failed=0
 throttle() {
-    while [ "$(jobs -rp | wc -l)" -ge "$1" ]; do wait -n || failed=$((failed + 1)); done
+    while [ "$(jobs -rp | wc -l)" -ge "$1" ]; do wait -n; done
 }
 jobs_max="${PROOF_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 for source in "$root"/tests/proofs/*.c; do
@@ -81,7 +80,7 @@ for source in "$root"/tests/proofs/*.c; do
     compile "$program" "$file"
     for name in $(grep -oE '\bproof_[a-z0-9_]+\(void\) *\{' "$work/$program-$file.i" | sed 's/(.*//' | sort -u); do
         [[ "$name" == *"$filter"* ]] || continue
-        prove "$program-$file" "$name" &
+        { prove "$program-$file" "$name" || touch "$work/failed-$name"; } &
         throttle "$jobs_max"
     done
 done
@@ -89,10 +88,11 @@ number=0
 while IFS=$'\t' read -r name edit; do
     number=$((number + 1))
     [[ "$name" == *"$filter"* ]] || continue
-    must_fail "$name" "$edit" "$number" &
+    { must_fail "$name" "$edit" "$number" || touch "$work/failed-broken-$name"; } &
     throttle "$jobs_max"
 done < "$root/tests/proofs/broken.txt"
-throttle 1
+wait
+failed="$(find "$work" -name 'failed-*' | wc -l)"
 if [ "$failed" != 0 ]; then
     echo "$failed checks failed"
     exit 1

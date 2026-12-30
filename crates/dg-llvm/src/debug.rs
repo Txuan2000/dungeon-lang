@@ -64,6 +64,7 @@ pub enum DebugFormat {
     Dwarf,
 }
 
+#[derive(Clone)]
 pub struct FuncDebug {
     subprogram: usize,
     file: usize,

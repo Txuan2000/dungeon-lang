@@ -39,8 +39,8 @@ void proof_encode_decode(void) {
     PROVE(dg_utf8_decode((const unsigned char*)out, n, &used) == c && used == n, "decodes what it encoded");
 }
 
-void proof_valid_text_is_scalars_u7(void) {
-    dg_str s = any_utf8(6);
+void proof_valid_text_is_scalars_u9(void) {
+    dg_str s = any_utf8(8);
     int64_t i = 0;
     while (i < s.len) {
         int used;
@@ -81,8 +81,8 @@ void proof_concat_shared_u4(void) {
     dg_drop_str(&a); dg_drop_str(&other); dg_drop_str(&c); dg_drop_str(&first); dg_drop_str(&second);
 }
 
-void proof_slice_u6(void) {
-    dg_str s = any_utf8(5);
+void proof_slice_u8(void) {
+    dg_str s = any_utf8(7);
     int64_t a = any_i64(), b = any_i64();
     dg_str part = dg_str_slice(s, a, b, "L");
     dg_drop_str(&s);
@@ -90,16 +90,16 @@ void proof_slice_u6(void) {
     dg_drop_str(&part);
 }
 
-void proof_at_u5(void) {
-    dg_str s = any_utf8(4);
+void proof_at_u9(void) {
+    dg_str s = any_utf8(8);
     int64_t i = any_i64();
     uint32_t c = dg_str_at(s, i, "L");
     PROVE(i >= 0 && i < s.len && c <= 0x10FFFF, "in range or panics");
     dg_drop_str(&s);
 }
 
-void proof_trim_u5(void) {
-    dg_str s = any_utf8(4);
+void proof_trim_u8(void) {
+    dg_str s = any_utf8(7);
     dg_str part = dg_str_trim(s);
     dg_drop_str(&s);
     PROVE(valid(part), "trimmed text is valid");
@@ -111,22 +111,22 @@ static void drop_parts(dg_list_str l) {
     dg_free(l.data);
 }
 
-void proof_split_u5(void) {
-    dg_str s = any_utf8(3), sep = any_utf8(2);
+void proof_split_u6(void) {
+    dg_str s = any_utf8(4), sep = any_utf8(2);
     dg_list_str l = dg_str_split(s, sep);
     dg_drop_str(&s); dg_drop_str(&sep);
     drop_parts(l);
 }
 
-void proof_lines_u4(void) {
-    dg_str s = any_utf8(3);
+void proof_lines_u6(void) {
+    dg_str s = any_utf8(5);
     dg_list_str l = dg_str_lines(s);
     dg_drop_str(&s);
     drop_parts(l);
 }
 
-void proof_chars_u5(void) {
-    dg_str s = any_utf8(4);
+void proof_chars_u9(void) {
+    dg_str s = any_utf8(8);
     dg_list_char l = dg_str_chars(s);
     PROVE(l.len <= s.len, "no more characters than bytes");
     dg_free(l.data);

@@ -4,6 +4,51 @@
 
 ## [Chưa phát hành]
 
+**Cần để ý khi nâng cấp:** struct C cần căn lề trên 16 byte nay chỉ dùng qua `ptr[...]`; trước đây giữ nó theo giá trị trong `list` có thể gây lỗi bộ nhớ.
+`==` trên struct C có field không nhập được nay là lỗi biên dịch; trước đây nó bỏ qua các field đó và có thể trả `true` sai.
+`array[T, N]` với chỉ số hằng ngoài phạm vi nay không biên dịch được, kể cả ở nhánh không bao giờ chạy tới.
+
+### Thêm
+- `dg doctor` kiểm tra môi trường không cần mạng (phiên bản, thư mục `~/.dg`, dung lượng trống, zig, bitwuzla, git/gh/node/python/gdb/lldb, `dg.toml`, `dg.lock`); chỉ exit 1 khi có vấn đề thật. `dg toolchain list|install|verify|remove` liệt kê, tải, kiểm toàn vẹn (zig: cả thư mục theo `tree_sha256` ghim sẵn) và gỡ từng thành phần, `remove --unused` dọn bản cũ và file tạm. `dg install` tải trước zig, gói và C dep của project để build offline. `dg update` không có `dg.toml` nhắc `dg self-update`.
+- `import cpp "x.hpp" as x` đọc thẳng header C++ (qua `zig c++`), không cần viết hàm bọc tay: hàm, lớp (`ptr[Lop]`, `Lop_new`, `Lop_delete`, `Con_as_Cha`), struct thuần, `enum`, `std::string`, `std::vector` của số và `std::unique_ptr`.
+  Mọi hàm sinh ra chỉ gọi được trong `unsafe:`; ngoại lệ C++ được bắt trong lớp bọc và thành `Err`. Chỉ hàm chương trình dùng mới được biên dịch; kết quả cache ở `~/.dg/cache/cpp`, lần đầu đọc một header chậm hơn.
+  Chưa hỗ trợ: template, toán tử, `std::map`, `std::function`, biến C++, `--target js`; tham số mặc định phải truyền đủ. `dg bindgen x.hpp` liệt kê phần bị bỏ qua. Mới chạy thử trên windows-x64 và linux-x64 (`tests/ffi/13_import_cpp`).
+- `import c` nhập biến toàn cục (`extern int counter;`) thành hàm trả con trỏ: `unsafe:` rồi `lib.counter().read()`, `.write(v)`; mảng dùng `.offset(i)`.
+- `import c` nhập tham số mảng nhiều chiều (`int m[3][4]` → `ptr[i32]`), tham số `volatile T*`, struct packed và struct có bitfield (giữ, truyền, trả cả struct), hàm trùng từ khóa (`match` → `match_`), và
+  macro mà chỉ C tính được (`sizeof`, tràn số không dấu, dịch phải số âm).
+- `import c` sinh hàm đọc ghi cho bitfield, field packed, thành viên của struct ẩn danh và biến `volatile`: `lib.Bits_get_a(b)`, `lib.Bits_set_a(b, 3)`, `lib.interrupts_get()`. Giá trị không vừa bitfield
+  và chỉ số ngoài mảng thì panic. `lib.Bits_zero()` tạo struct toàn số 0.
+- `import c` đặt tên cho struct/union không tên: field `data` của `Event` có kiểu `Event_data`, nên viết được `e.data.key`.
+- Tham số `T*` của hàm C nhận cả `ptr[T]`, nên con trỏ C trả về truyền lại được cho C.
+- Dùng một khai báo C không nhập được thì lỗi nói nguyên nhân và mẫu hàm bọc C. `dg build`, `check` và `verify` ghi chú khi header của project có khai báo như vậy; `dg bindgen x.h` liệt kê tất cả.
+- `import c` một header C++ hướng dẫn cách bọc bằng `extern "C"`. Thiếu mã của hàm C lúc link thì nói tên hàm và chỗ cần thêm, thay vì báo lỗi nội bộ.
+- `dg test` chạy cả `@test` trong các module của project mà file được import; tên in ra và bộ lọc có kèm đường dẫn module. Test trong gói `[deps]` không chạy.
+- `dg run|build|check|test|verify file.dg` với file nằm trong `src/` của một project dùng `dg.toml` của project đó (`[c-deps]`, `[deps]`, `[host-deps]`).
+- Đọc hoặc ghi `array[T, N]` bằng chỉ số hằng ngoài phạm vi (`a[10]` khi `N` là 5, `a[-1]`, hằng của header C) là lỗi biên dịch; trước đây chương trình build được rồi panic khi chạy.
+- `dg lsp` gợi ý theo ngữ cảnh, kể cả khi dòng đang gõ hoặc file chưa đúng cú pháp: biến và tham số trong phạm vi (kèm kiểu), module đã import, thuộc tính sau `@`, module sau `import` và `import std.`,
+  `requires`/`ensures`/`invariant`, `pass`, `dict`, `array`, `ptr`... Sau dấu chấm chỉ hiện thành viên đúng của giá trị, không còn danh sách chung.
+- Extension VS Code có mẫu cú pháp: gõ `fn`, `struct`, `match`, `for`, `test`... rồi Tab.
+- Extension VS Code 0.3.0: công cụ AI (Claude Code, Copilot, Cursor, máy khách MCP bất kỳ) điều khiển được trình soạn thảo qua hai công cụ `dungeon_api` và `dungeon_run`: tìm kiếm bằng LSP, sửa mã, chạy `dg`, cấu hình, debug.
+  Mặc định tắt; bật bằng lệnh **Dungeon: Enable AI Tools**.
+- `net.tls_connect_crl(addr, server_name, ca_pem, crl_pem)` và `fetch.Request.crl_pem`: từ chối máy chủ có chứng chỉ bị thu hồi, theo danh sách (CRL) do chương trình đưa vào. Thiếu danh sách, hết hạn hay sai chữ ký cũng từ chối.
+- `fetch.Request.check_revoked`: tự tải danh sách thu hồi từ địa chỉ ghi trong chứng chỉ, kể cả danh sách chia nhỏ như của Let's Encrypt. Mặc định tắt. Kèm `TlsStream.sent_certificates()` và
+  `crypto.certificate_revocation_urls(der)`.
+- `task.catch_panic(fn(): work())` trả `Result[T, str]`: panic bên trong chỉ dừng phần việc đó cùng các task nó gọi, giải phóng mọi giá trị của chúng, và chương trình chạy tiếp. Gồm cả panic trong
+  `task.blocking`. Trên bản release, phần tính toán trong các bài đo không chậm đi; mỗi lần bọc tốn khoảng 0,7 µs, lời gọi `async` có nhường chậm hơn khoảng 4%. Không dùng thì như cũ.
+- `http.App.catch_panics()`: handler, middleware, hàm stream hay hàm WebSocket bị panic thì chỉ request đó hỏng (500), server chạy tiếp.
+- `dg publish --submit`: tải gói lên bản phát hành GitHub trong `--url` rồi mở pull request vào registry, qua `gh` của người dùng. Không có cờ này thì vẫn không gửi gì đi.
+- Hết bộ nhớ lúc gọi một `async fn` nay báo đúng dòng gọi; trước đây bản release in dòng của lần cấp phát trước đó.
+- `dg build --verify`, hoặc `[build] verify = true` trong `dg.toml`: chứng minh hợp đồng và `@no_panic` trước khi build. Phản ví dụ làm chương trình panic thật thì không build; điều chưa
+  kết luận được thì cảnh báo và vẫn build.
+
+### Sửa
+- Mã C của `dg emit-c` kiểm chỉ số từ trái sang phải với mọi trình dịch C. Trước đây, khi hai chỉ số trong cùng một lệnh đều sai, gcc báo chỉ số bên phải còn clang báo bên trái.
+- Nhiều tiến trình `dg` cùng đọc một header C lần đầu không còn ghi đè file của nhau. Trước đây binding có thể thiếu khai báo mà không báo gì, và bản thiếu được lưu vào cache. Zig lỗi vì công cụ thì `dg` thử lại rồi báo lỗi.
+- Hàm C nhận `va_list` báo đúng nguyên nhân trên Linux x64.
+- Macro chuỗi ghép (`"a" "b"`) làm hỏng cả binding của header.
+- `dg build -g`: breakpoint ở câu lệnh đầu của hàm dừng trước khi tham số có giá trị, nên Visual Studio và VS Code báo "optimized away". Nay thấy đúng giá trị tham số.
+- Extension VS Code trên Windows khởi động được `dg` cài bằng npm (`dg.cmd`); trước đây chỉ tìm thấy `dg.exe`. Extension có icon riêng cho Marketplace và cho file `.dg`.
+
 ## [0.1.6] — 2026-12-29
 
 `async` và máy chủ HTTP chạy được trên nhiều nhân. Chương trình cũ không đổi hành vi: mặc định vẫn là một thread.

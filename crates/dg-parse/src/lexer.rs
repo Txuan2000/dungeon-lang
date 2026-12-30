@@ -44,7 +44,7 @@ pub struct Token {
     pub hi: usize,
 }
 
-const KEYWORDS: &[&str] = &[
+pub const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "struct", "enum", "trait", "impl", "for", "in", "while", "break",
     "continue", "pass", "if", "elif", "else", "match", "when", "import", "as", "unsafe", "inout",
     "owned", "ref", "async", "await", "and", "or", "not", "true", "false",

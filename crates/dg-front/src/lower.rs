@@ -2792,6 +2792,11 @@ impl<'a, 'g> Lx<'a, 'g> {
     ) -> Operand {
         let p = &fd.params[k];
         let pty = p.ty.subst(targs);
+        let at = self.ty(a);
+        if fd.takes_pointer_for(p, &at) {
+            let v = self.expr(a);
+            return self.read(v, &at);
+        }
         match pass(self.g, fd, p.mode, &pty) {
             Pass::Owned if self.t.moves.contains(&a.id) => {
                 let op = self.move_var(a);

@@ -94,7 +94,7 @@ Các cú pháp sau đã được cài đặt và thuộc về ngôn ngữ, dù c
 | Thành phần | Cú pháp | Ghi chú |
 | --- | --- | --- |
 | Hằng `const` | `const KEY: i32 = 262` | Chỉ là hằng gắn tên (binding), không phải khai báo của người dùng: xuất hiện trong binding C tự sinh. Mã Dungeon thường dùng `let` hoặc hàm trả về giá trị; viết `const` ngoài binding là lỗi |
-| Mảng độ dài cố định | `array[T, N]` | `N` là số nguyên literal > 0; kiểu Copy; `a[i]` kiểm biên, `a.len()`, `for x in a:` |
+| Mảng độ dài cố định | `array[T, N]` | `N` là số nguyên literal > 0; kiểu Copy; `a[i]` kiểm biên (chỉ số hằng ngoài phạm vi là lỗi biên dịch), `a.len()`, `for x in a:` |
 | Trả về tham chiếu | `fn first(xs: list[int]) -> ref int:` | Kết quả mượn từ tham số duy nhất kiểu reference; không cú pháp lifetime |
 | `ref struct` | `ref struct View:` + trường `item: ref T` | Chỉ sống trên stack (mục 4) |
 | Biên dịch có điều kiện | `when os == "linux" and arch == "x86_64":` | `os` và `arch` đánh giá lúc biên dịch; dùng ở top-level và trong thân hàm; `arch` nhận `x86_64`, `aarch64`, `riscv64`, `wasm32` |
@@ -260,15 +260,16 @@ Toàn bộ công cụ nằm trong file `dg`. Thư viện chuẩn và runtime đ�
 | `dg targets` | Liệt kê các target được hỗ trợ |
 | `dg lsp` | Chạy language server cho VS Code và các editor khác |
 
-Quy ước chung của các lệnh: không có `file.dg` thì `dg` dùng project, tức `dg.toml` gần nhất tìm từ thư mục hiện tại đi lên (như cargo); mã nguồn là `src/main.dg`, đường dẫn trong thông báo panic tính từ thư mục gốc project nên build từ thư mục con vẫn cho file giống từng byte. Có `file.dg` thì chạy ở chế độ một file.
+Quy ước chung của các lệnh: không có `file.dg` thì `dg` dùng project, tức `dg.toml` gần nhất tìm từ thư mục hiện tại đi lên (như cargo); mã nguồn là `src/main.dg`, đường dẫn trong thông báo panic tính từ thư mục gốc project nên build từ thư mục con vẫn cho file giống từng byte. Có `file.dg` thì chạy file đó; file nằm trong `src/` của một project vẫn dùng `dg.toml` của project ấy.
 
 Các lệnh bổ sung đã có:
 
 | Lệnh | Chức năng |
 | --- | --- |
 | `dg check [file.dg] [--json]` | Chỉ kiểm tra lỗi, không cần Zig |
-| `dg test [file.dg] [lọc]` | Chạy các hàm `@test`, mỗi test một tiến trình |
+| `dg test [file.dg] [lọc]` | Chạy các hàm `@test` của file và các module của project mà nó import, mỗi test một tiến trình |
 | `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh hợp đồng và `@no_panic` cho mọi đầu vào; exit 0 chỉ khi có hàm để kiểm và mọi hàm được chứng minh mà không cần giả định; không kiểm tính kết thúc và hết ngăn xếp; hàm còn dựa vào hàm được gọi chưa chứng minh thì báo riêng và exit 1 |
+| `dg build --verify` | Như `dg verify` rồi build; chỉ dừng khi có phản ví dụ làm panic thật, còn lại cảnh báo. Khóa `[build] verify = true` bật cho cả project |
 | `dg emit-c [file.dg] [--release]` | In mã C sinh ra |
 | `dg build --release --incremental` | Chương trình lớn: dịch lại nhanh hơn, chạy có thể chậm hơn 0–30% |
 | `dg build -g` | Kèm thông tin gỡ lỗi cho gdb, lldb, Visual Studio |
@@ -290,7 +291,7 @@ Mọi giao tiếp với ngôn ngữ khác đi qua C ABI. FFI C là nền tảng 
 | --- | --- | --- |
 | C | Dễ | Đọc header `.h` để tự sinh binding, gọi qua C ABI |
 | Rust | Vừa | Rust không có ABI ổn định; dùng hàm `extern "C"` + header do `cbindgen` sinh ra |
-| C++ | Khó | Wrapper `extern "C"`, hoặc chỉ hỗ trợ một tập con |
+| C++ | Khó | `import cpp "x.hpp" as x` đọc header bằng clang và sinh lớp bọc `extern "C"` cho một tập con (số, `bool`, `enum`, `std::string`, `std::vector` của số, struct thuần, lớp qua `ptr[..]`; ngoại lệ thành `Err`); phần còn lại (template, toán tử, `std::map`...) viết wrapper `extern "C"` tay |
 | Python gọi Dungeon | Vừa | Xuất module `.so`/`.pyd` theo C API của Python (giống PyO3) |
 | Dungeon gọi Python | Vừa | Nạp `libpython` lúc chạy; cần khai báo `[host-deps]` |
 

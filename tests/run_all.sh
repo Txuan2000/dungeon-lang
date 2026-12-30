@@ -83,23 +83,32 @@ spawn() {
     running=$((running + 1))
 }
 
+without_backtrace() { grep -avE '^  (trong|gọi từ|đợi bởi|tạo từ|… )' "$1"; }
+same_messages() { cmp -s <(without_backtrace "$1") <(without_backtrace "$2"); }
+
+fell_back() { grep -Fq 'ghi chú: backend clif chưa hỗ trợ' "$1"; }
+
 t_run() {
     local file="$1" with_release="$2" status
     tr -d '\r' <"${file%.dg}.out" >"$CASE.expected" # a CRLF checkout of the .out file must not fail the test
-    run_dg build "$file" -o "$CASE-dbg$exe" >"$CASE.e" 2>&1 && "$CASE-dbg$exe" >"$CASE.o" 2>"$CASE.e"
+    run_dg build "$file" -o "$CASE-dbg$exe" >"$CASE.be" 2>&1 && "$CASE-dbg$exe" >"$CASE.o" 2>"$CASE.e"
     status=$?
+    if fell_back "$CASE.be"; then
+        fail "$file (bản debug lùi về backend C)"
+        return
+    fi
     tr -d '\r' <"$CASE.o" >"$CASE.actual"
     if [ "$status" -eq 0 ] && cmp -s "$CASE.actual" "$CASE.expected"; then
         pass "$file"
     else
         fail "$file (exit $status)"
         diff -u "$CASE.expected" "$CASE.actual" | head -n 20
-        tr -d '\r' <"$CASE.e" | sed -n '1,20p'
+        cat "$CASE.be" "$CASE.e" 2>/dev/null | tr -d '\r' | sed -n '1,20p'
     fi
     [ "$with_release" = 1 ] || return
     run_dg build "$file" --release -o "$CASE-rel$exe" >"$CASE.re" 2>&1 && "$CASE-rel$exe" >"$CASE.ro" 2>"$CASE.re"
     status=$?
-    if [ "$status" -eq 0 ] && cmp -s "$CASE.o" "$CASE.ro" && cmp -s "$CASE.e" "$CASE.re"; then
+    if [ "$status" -eq 0 ] && cmp -s "$CASE.o" "$CASE.ro" && same_messages "$CASE.e" "$CASE.re"; then
         pass "release==debug $file"
     else
         fail "release!=debug $file (exit $status)"
@@ -109,7 +118,7 @@ t_run() {
     [ "${DG_TEST_SPLIT:-${CI:+1}}" = 1 ] || return
     run_dg build "$file" --release --incremental=300 -o "$CASE-inc$exe" >"$CASE.ie" 2>&1
     if ! grep -q 'ghi chú' "$CASE.ie" && "$CASE-inc$exe" >"$CASE.io" 2>"$CASE.ie" \
-        && cmp -s "$CASE.o" "$CASE.io" && cmp -s "$CASE.e" "$CASE.ie"; then
+        && cmp -s "$CASE.o" "$CASE.io" && same_messages "$CASE.e" "$CASE.ie"; then
         pass "incremental==debug $file"
     else
         fail "incremental!=debug $file"
@@ -145,7 +154,9 @@ t_panic() {
     run_dg run "$file" >"$CASE.o" 2>"$CASE.e"
     local status=$?
     tr -d '\r' <"$CASE.e" >"$CASE.err"
-    if [ "$status" -ne 101 ] || ! grep -Fq "$expected" "$CASE.err"; then
+    if fell_back "$CASE.err"; then
+        fail "$file (bản debug lùi về backend C)"
+    elif [ "$status" -ne 101 ] || ! grep -Fq "$expected" "$CASE.err"; then
         fail "$file (exit $status)"
         cat "$CASE.err"
     elif grep -E '^  (trong|gọi từ|tạo từ|đợi bởi) ' "$CASE.err" | grep -qvE '\([^()]+:[0-9]+\)$'; then
@@ -347,6 +358,39 @@ done < <(grep -l '^import c ' tests/run/*.dg)
 for project in tests/ffi/*/; do
     [ -d "$project" ] && matches_filter "$project" && spawn t_ffi_modes "$project"
 done
+t_build_verify() {
+    local file="$1" wanted_status="$2" wanted="$3" mode="$4" dir="$CASE-bv" args=(--verify)
+    mkdir -p "$dir/src"
+    cp "$file" "$dir/src/main.dg"
+    grep -q '^fn main' "$file" || printf '\nfn main():\n    print(1)\n' >>"$dir/src/main.dg"
+    printf '[package]\nname = "bv"\n' >"$dir/dg.toml"
+    [ "$mode" = manifest ] && { args=(); printf '\n[build]\nverify = true\n' >>"$dir/dg.toml"; }
+    [ "$mode" = cross ] && args+=(--target js)
+    (cd "$dir" && run_dg build "${args[@]}") >"$CASE.o" 2>"$CASE.e"
+    local status=$? built=0
+    if grep -q "chưa có bộ giải cho máy" "$CASE.e"; then
+        echo "SKIP build --verify $file (no solver for this machine)"
+        return
+    fi
+    grep -q "đã build:" "$CASE.e" && built=1
+    if [ "$status" -eq "$wanted_status" ] && [ "$built" -ne "$status" ] && grep -qF -- "$wanted" "$CASE.e"; then
+        pass "build --verify ($mode) $file"
+    else
+        fail "build --verify ($mode) $file (exit $status, cần $wanted_status và: $wanted)"
+        head -n 30 "$CASE.e"
+    fi
+}
+while IFS='|' read -r file status wanted mode; do
+    matches_filter "$file" && spawn t_build_verify "$file" "$status" "$wanted" "$mode"
+done <<'CASES'
+tests/verify/module_proven.dg|0|hàm được chứng minh|flag
+tests/verify/module_proven.dg|0|hàm được chứng minh|cross
+tests/verify/conditional.dg|0|không có phản ví dụ nào được xác nhận nên vẫn build|flag
+tests/verify/contracts_refuted.dg|1|không build:|flag
+tests/verify/contracts_refuted.dg|1|không build:|manifest
+tests/verify/contracts_refuted.dg|1|không build:|cross
+examples/01_hello.dg|0|nên chưa có gì được chứng minh|manifest
+CASES
 for file in tests/panic/*.dg; do
     [ -e "$file" ] && matches_filter "$file" && spawn t_panic "$file"
 done
@@ -390,7 +434,7 @@ else
     while IFS= read -r file; do
         matches_filter "$file" || continue
         spawn t_wasm "$file"
-    done < <(grep -LE '^import (c |std\.(thread|net|http|ws|process))' examples/02_fizzbuzz.dg tests/run/*.dg)
+    done < <(grep -LE '^import (c |std\.(thread|net|http|ws|process))|task\.catch_panic\(' examples/02_fizzbuzz.dg tests/run/*.dg)
 fi
 
 for file in tests/stdin/*.dg; do

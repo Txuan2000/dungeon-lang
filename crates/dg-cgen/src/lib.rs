@@ -21,10 +21,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 mod clif;
+mod panics;
 mod rtsplit;
 pub use clif::{tkey, AdtLayout, Layouts, Wrap, WrapOp, FRAME_SIZE};
 
-const RUNTIME: &str = include_str!("../runtime/dg_rt.h");
+const RUNTIME: &str = concat!(
+    include_str!("../runtime/dg_crl.h"),
+    include_str!("../runtime/dg_rt.h")
+);
+pub const CRL_RULES: &str = include_str!("../runtime/dg_crl.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
 pub const SQLITE_GLUE: &str = include_str!("../runtime/dg_sqlite.c");
 pub const DTLS_GLUE: &str = include_str!("../runtime/dg_mbedtls_dtls.c");
@@ -48,6 +53,15 @@ pub fn emit_c_with_lines(program: &dg_ir::Program, source_root: &str, release: b
     let mut g = Gen::new(program, !release);
     g.source_root = Some(source_root.to_string());
     one_line_marker_per_line(&emit_with(g, "", None))
+}
+
+fn line_before(loc: &str) -> String {
+    let mut parts: Vec<String> = loc.rsplitn(3, ':').map(str::to_string).collect();
+    if let Some(Ok(line)) = parts.get(1).map(|n| n.parse::<u32>()) {
+        parts[1] = line.saturating_sub(1).max(1).to_string();
+    }
+    parts.reverse();
+    parts.join(":")
 }
 
 fn one_line_marker_per_line(c: &str) -> String {
@@ -604,16 +618,37 @@ pub fn consumed_temps(rv: &Rvalue, temps: &HashSet<LocalId>) -> Vec<LocalId> {
 pub struct CleanupFrame {
     pub slots: Vec<LocalId>,
     pub temps: HashSet<LocalId>,
+    pub registration: Registration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Registration {
+    BeforeStatement(usize),
+    BeforeEachPanic,
 }
 
 pub fn cleanup_frames(p: &Program) -> HashMap<FuncId, CleanupFrame> {
     let mut g = Gen::new(p, false);
-    std::mem::take(&mut g.reg)
+    let entered_from_c = reached_from(p, entry_points_for_c(p));
+    let whole: Vec<_> = std::mem::take(&mut g.reg)
         .into_iter()
-        .filter_map(|id| {
-            let (slots, temps) = g.reg_slots(&p.funcs[id]);
-            (!slots.is_empty()).then_some((id, CleanupFrame { slots, temps }))
+        .map(|id| (id, g.reg_slots(&p.funcs[id])))
+        .collect();
+    let panics = panics::Panics::of(&g, p);
+    whole
+        .into_iter()
+        .map(|(id, (slots, temps))| {
+            let frame = match entered_from_c.contains(&id) {
+                true => CleanupFrame {
+                    slots,
+                    temps,
+                    registration: Registration::BeforeStatement(0),
+                },
+                false => panics.narrow(id, slots, temps),
+            };
+            (id, frame)
         })
+        .filter(|(_, frame)| !frame.slots.is_empty())
         .collect()
 }
 
@@ -656,35 +691,62 @@ fn place_root(p: &Place) -> LocalId {
     }
 }
 
-/// Functions that register their owned locals in the cleanup-frame stack: those reachable from a
-/// Python export or a C callback, i.e. the only code a panic can abort without ending the process.
-/// Other programs pay nothing (the registration keeps locals in memory, so it is not free).
-fn cleanup_funcs(p: &Program) -> HashSet<FuncId> {
-    let refs = |f: &Func| {
-        let mut v = vec![];
-        walk_stmts(&f.body, &mut |s| {
-            if let Stmt::Assign(_, rv) | Stmt::Eval(rv) = s {
-                if let Rvalue::Call(g, _)
-                | Rvalue::Closure(g, _)
-                | Rvalue::CloNew(g, _)
-                | Rvalue::CFnPtr(g) = rv
-                {
-                    v.push((*g, matches!(rv, Rvalue::CFnPtr(_))));
-                }
-            }
-        });
-        v
-    };
-    let mut work: Vec<FuncId> = p.exports.iter().map(|e| e.1).collect();
-    for f in &p.funcs {
-        work.extend(refs(f).into_iter().filter(|r| r.1).map(|r| r.0));
+fn has_bounds_check(p: &Place) -> bool {
+    match p {
+        Place::Local(_) => false,
+        Place::Index(..) => true,
+        Place::IndexU(i, ix) => {
+            has_bounds_check(i) || matches!(&**ix, Operand::Copy(p) if has_bounds_check(p))
+        }
+        Place::Deref(i) | Place::Field(i, _) | Place::VariantField(i, ..) => has_bounds_check(i),
     }
+}
+
+fn functions_used_by(f: &Func) -> Vec<(FuncId, bool)> {
+    let mut v = vec![];
+    walk_stmts(&f.body, &mut |s| {
+        if let Stmt::Assign(_, rv) | Stmt::Eval(rv) = s {
+            if let Rvalue::Call(g, _)
+            | Rvalue::Closure(g, _)
+            | Rvalue::CloNew(g, _)
+            | Rvalue::CFnPtr(g) = rv
+            {
+                v.push((*g, matches!(rv, Rvalue::CFnPtr(_))));
+            }
+        }
+    });
+    v
+}
+
+fn entry_points_for_c(p: &Program) -> Vec<FuncId> {
+    let mut out: Vec<FuncId> = p.exports.iter().map(|e| e.1).collect();
+    for f in &p.funcs {
+        out.extend(
+            functions_used_by(f)
+                .into_iter()
+                .filter(|r| r.1)
+                .map(|r| r.0),
+        );
+    }
+    out
+}
+
+fn reached_from(p: &Program, mut work: Vec<FuncId>) -> HashSet<FuncId> {
     let mut seen = HashSet::new();
     while let Some(i) = work.pop() {
         if seen.insert(i) {
-            work.extend(refs(&p.funcs[i]).into_iter().map(|r| r.0));
+            work.extend(functions_used_by(&p.funcs[i]).into_iter().map(|r| r.0));
         }
     }
+    seen
+}
+
+fn cleanup_funcs(p: &Program) -> HashSet<FuncId> {
+    let mut work = entry_points_for_c(p);
+    if dg_ir::caught::catches_panics(p) {
+        work.extend(0..p.funcs.len());
+    }
+    let mut seen = reached_from(p, work);
     seen.retain(|&i| p.funcs[i].extern_c.is_none() && !p.funcs[i].c_abi);
     seen
 }
@@ -1469,7 +1531,12 @@ static PyObject* dg_pyout_$K(const $C* v) {
                     if !*is_tuple {
                         fmt.push_str(&lit(&format!("{name}=")));
                     }
-                    fmt.push_str(&self.fmt_stmt(t, &lv, "sb"));
+                    if c_struct && matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool) {
+                        let shown = self.fmt_stmt(t, "x", "sb");
+                        fmt.push_str(&format!("{{ {} x = {lv}; {shown} }} ", self.cty(t)));
+                    } else {
+                        fmt.push_str(&self.fmt_stmt(t, &lv, "sb"));
+                    }
                 }
                 if *is_tuple && fields.len() == 1 {
                     fmt.push_str(&lit(","));
@@ -1914,6 +1981,14 @@ static PyObject* dg_pyout_$K(const $C* v) {
     }
 
     /// `DG_BT_SITE(loc) ` before a call into Dungeon code: the call site the callee records.
+    fn task_site(&self, ret: &Ty) -> String {
+        if matches!(ret, Ty::Receiver(_)) {
+            format!("dg_loc_p = {}, ", self.loc)
+        } else {
+            String::new()
+        }
+    }
+
     fn bt_site(&self) -> String {
         if self.bt {
             format!("DG_BT_SITE({}) ", self.loc)
@@ -1945,7 +2020,11 @@ static PyObject* dg_pyout_$K(const $C* v) {
             );
         }
         if let Some(loc) = f.body.iter().find_map(set_loc) {
-            o.push_str(&self.line_marker(loc).unwrap_or_default());
+            let marker = match f.name.contains(".lambda") {
+                true => self.line_marker(loc),
+                false => self.line_marker(&line_before(loc)),
+            };
+            o.push_str(&marker.unwrap_or_default());
         }
         o.push_str(&self.func_sig(id, f));
         o.push_str(" {\n");
@@ -2012,14 +2091,21 @@ static PyObject* dg_pyout_$K(const $C* v) {
         match s {
             Stmt::Assign(place, rv) => {
                 let dst = self.place(f, place);
+                let first = self.checks_in_order(f, rv);
                 let mv = self.consume(f, rv);
                 let mut pre = String::new();
                 let e = self.rvalue(f, rv, &mut pre);
                 self.sub.clear();
-                if pre.is_empty() && mv.is_empty() {
+                if has_bounds_check(place) {
+                    let v = self.fresh();
+                    let _ = writeln!(
+                        o,
+                        "{pad}{{ {first}{mv}{pre}__typeof__({dst}) {v} = {e}; {dst} = {v}; }}"
+                    );
+                } else if first.is_empty() && pre.is_empty() && mv.is_empty() {
                     let _ = writeln!(o, "{pad}{dst} = {e};");
                 } else {
-                    let _ = writeln!(o, "{pad}{{ {mv}{pre}{dst} = {e}; }}");
+                    let _ = writeln!(o, "{pad}{{ {first}{mv}{pre}{dst} = {e}; }}");
                 }
             }
             Stmt::Eval(Rvalue::Builtin(Builtin::SetLoc, ..)) => {
@@ -2028,14 +2114,15 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 self.loc = c_lit(s);
             }
             Stmt::Eval(rv) => {
+                let first = self.checks_in_order(f, rv);
                 let mv = self.consume(f, rv);
                 let mut pre = String::new();
                 let e = self.rvalue(f, rv, &mut pre);
                 self.sub.clear();
-                if pre.is_empty() && mv.is_empty() {
+                if first.is_empty() && pre.is_empty() && mv.is_empty() {
                     let _ = writeln!(o, "{pad}(void)({e});");
                 } else {
-                    let _ = writeln!(o, "{pad}{{ {mv}{pre}(void)({e}); }}");
+                    let _ = writeln!(o, "{pad}{{ {first}{mv}{pre}(void)({e}); }}");
                 }
             }
             Stmt::Drop(place) => {
@@ -2110,6 +2197,23 @@ static PyObject* dg_pyout_$K(const $C* v) {
 
     /// Declarations moving every consumed temp `rv` reads whole into a fresh copy (and zeroing the
     /// temp), so a callee that owns the value is the only frame that drops it.
+    fn checks_in_order(&mut self, f: &Func, rv: &Rvalue) -> String {
+        let checked: Vec<&Place> = rv_ops(rv)
+            .into_iter()
+            .filter_map(|op| match op {
+                Operand::Copy(p) if has_bounds_check(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        if checked.len() < 2 {
+            return String::new();
+        }
+        checked
+            .into_iter()
+            .map(|p| format!("(void)&{}; ", self.place(f, p)))
+            .collect()
+    }
+
     fn consume(&mut self, f: &Func, rv: &Rvalue) -> String {
         let mut mv = String::new();
         if !self.cur_reg {
@@ -2252,8 +2356,17 @@ static PyObject* dg_pyout_$K(const $C* v) {
 
     /// Returns a C expression; statements it needs (temp declarations) go to `pre`.
     fn rvalue(&mut self, f: &Func, rv: &Rvalue, pre: &mut String) -> String {
-        if self.allocates(f, rv) {
-            let _ = write!(pre, "dg_loc_p = {}; ", self.loc);
+        let builds_a_task = matches!(
+            rv,
+            Rvalue::CloNew(..) | Rvalue::Builtin(Builtin::ChannelNew | Builtin::TaskSpawn, ..)
+        );
+        if self.allocates(f, rv) && !(builds_a_task && self.loc == "NULL") {
+            let caller_line = if builds_a_task && self.loc == "L" {
+                "if (L) "
+            } else {
+                ""
+            };
+            let _ = write!(pre, "{caller_line}dg_loc_p = {}; ", self.loc);
         }
         self.rvalue_expr(f, rv, pre)
     }
@@ -2268,7 +2381,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
             }
             Rvalue::Builtin(b, _, ret) => match b {
                 RcNew | StrLines | StrSplit | StrChars | PtrToStr | TaskSpawn | JobStart
-                | GroupNew | GroupSpawn | Sleep => true,
+                | GroupNew | GroupSpawn | Sleep | ChannelNew => true,
                 JoinWait | DictGet | DictKeys | DictValues => {
                     self.clone_allocates(ret, &mut vec![])
                 }
@@ -2330,7 +2443,8 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 let mut a = vec![format!("({c}){acc}env")];
                 a.extend(args.iter().map(|a| self.operand(f, a).0));
                 format!(
-                    "({}(({fp})({c}){acc}code)({}))",
+                    "({}{}(({fp})({c}){acc}code)({}))",
+                    self.task_site(&ret),
                     self.bt_site(),
                     a.join(", ")
                 )
@@ -2391,7 +2505,7 @@ static PyObject* dg_pyout_$K(const $C* v) {
                     String::new()
                 };
                 let at = if at.is_empty() && self.p.funcs[*fid].extern_c.is_none() {
-                    self.bt_site()
+                    self.task_site(&self.p.funcs[*fid].ret) + &self.bt_site()
                 } else {
                     at
                 };
@@ -2550,6 +2664,9 @@ static PyObject* dg_pyout_$K(const $C* v) {
     /// types (`char*`, `const T*`) convert without warnings.
     fn c_call(&mut self, f: &Func, fid: FuncId, args: &[Operand], pre: &mut String) -> String {
         let callee = &self.p.funcs[fid];
+        if let Some((verb, place)) = callee.c_access() {
+            return self.c_access(f, callee, (verb, place), args, pre);
+        }
         let mut a = Vec::new();
         let mut frees = String::new();
         for op in args {
@@ -2565,7 +2682,11 @@ static PyObject* dg_pyout_$K(const $C* v) {
                 _ => e,
             });
         }
-        let mut call = format!("{}({})", self.func_cname(fid), a.join(", "));
+        let global = callee.extern_c.as_deref().and_then(|s| s.strip_prefix('&'));
+        let mut call = match global {
+            Some(name) => format!("(&{name})"),
+            None => format!("{}({})", self.func_cname(fid), a.join(", ")),
+        };
         if let Ty::Ptr(_) = callee.ret {
             call = format!("(({}){call})", self.cty(&callee.ret));
         }
@@ -2579,6 +2700,71 @@ static PyObject* dg_pyout_$K(const $C* v) {
         let rc = self.cty(&callee.ret);
         let _ = write!(pre, "{rc} {r} = {call}; {frees}dg_cabi_out(); ");
         r
+    }
+
+    fn c_access(
+        &mut self,
+        f: &Func,
+        callee: &Func,
+        (verb, place): (&str, &str),
+        args: &[Operand],
+        pre: &mut String,
+    ) -> String {
+        let ret = self.cty(&callee.ret);
+        if verb == "zero" {
+            return self.zero(&callee.ret);
+        }
+        let mut ops: Vec<(String, Ty)> = args.iter().map(|a| self.operand(f, a)).collect();
+        let value = (verb != "get").then(|| ops.pop()).flatten();
+        let loc = self.loc.clone();
+        let mut owner = String::new();
+        let mut lv = match place.strip_prefix('.') {
+            Some(path) => {
+                let (e, t) = ops.remove(0);
+                match &t {
+                    Ty::Ptr(inner) | Ty::Ref(inner) => {
+                        owner = self.cty(inner);
+                        format!("(({owner}*)({e}))->{path}")
+                    }
+                    _ => format!("({e}).{path}"),
+                }
+            }
+            None => place.to_string(),
+        };
+        for (i, _) in &ops {
+            let len = format!("(int64_t)(sizeof({lv}) / sizeof({lv}[0]))");
+            let _ = write!(
+                pre,
+                "if ((uint64_t)({i}) >= (uint64_t){len}) dg_panic_index({i}, {len}, {loc}); "
+            );
+            lv = format!("{lv}[{i}]");
+        }
+        let Some((value, ty)) = value else {
+            let r = self.fresh();
+            let cast = if matches!(callee.ret, Ty::Ptr(_) | Ty::CFn(..)) {
+                format!("({ret})")
+            } else {
+                String::new()
+            };
+            let _ = write!(pre, "{ret} {r} = {cast}{lv}; ");
+            return r;
+        };
+        if verb == "bits" {
+            let (t, c) = (self.fresh(), self.cty(&ty));
+            let path = &place[1..];
+            let msg = c_lit(&format!("giá trị không vừa bitfield `{path}`"));
+            let _ = write!(
+                pre,
+                "{{ {owner} {t} = {{0}}; {t}.{path} = {value}; if (({c}){t}.{path} != {value}) dg_panic_cstr_at({loc}, {msg}); }} "
+            );
+        }
+        let cast = if matches!(ty, Ty::Ptr(_)) {
+            "(void*)"
+        } else {
+            ""
+        };
+        let _ = write!(pre, "{lv} = {cast}({value}); ");
+        "0".into()
     }
 
     fn variant(&mut self, id: TypeId, v: u32, payload: &[String]) -> String {

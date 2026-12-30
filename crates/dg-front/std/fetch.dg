@@ -13,6 +13,7 @@
 
 import std.base64
 import std.bin
+import std.crypto
 import std.gzip
 import std.h2
 import std.http
@@ -57,6 +58,12 @@ struct Request:
     max_redirects: int
     ## CA (PEM) dùng thay cho kho của hệ điều hành; `""` = kho của hệ điều hành.
     ca_pem: str
+    ## Danh sách thu hồi (CRL, PEM) để từ chối server có chứng chỉ bị thu hồi, như `net.tls_connect_crl`; `""` = không kiểm tra. Khi bị chuyển
+    ## hướng, server mới cũng phải có danh sách của nơi cấp chứng chỉ cho nó.
+    crl_pem: str
+    ## `true`: tự tải danh sách thu hồi từ địa chỉ `http://` ghi trong chứng chỉ của server rồi mới kết nối; không tải được thì trả lỗi. Nơi cấp chứng
+    ## chỉ biết máy này đang tới server nào, và mỗi kết nối mới tốn thêm một lần bắt tay. `fetch.client()` giữ danh sách đã tải trong một giờ.
+    check_revoked: bool
     ## Chứng chỉ (nạp bằng `net.tls_config`) trình cho server nào đòi; không bao giờ trình cho server khác khi bị chuyển hướng.
     identity: Option[net.TlsConfig]
 
@@ -73,7 +80,7 @@ struct Url:
 
 ## Request với giới hạn mặc định, không header, không body.
 fn request(method: str, url: str) -> Request:
-    return Request(method=method, url=url, headers=[], body=[], timeout_ms=30000, max_body=16777216, max_redirects=10, ca_pem="", identity=None)
+    return Request(method=method, url=url, headers=[], body=[], timeout_ms=30000, max_body=16777216, max_redirects=10, ca_pem="", crl_pem="", check_revoked=false, identity=None)
 
 ## `GET url`.
 fn get(url: str) -> task.Task[Result[http.Response, Error]]:
@@ -172,11 +179,78 @@ fn opened(r: Request, res: http.Response) -> Result[http.Response, Error]:
             return Ok(http.Response(status=res.status, headers=headers, body=body, stream=None))
 
 ## @internal
+fn checking(r: Request, saved: Rc[list[Saved]]) -> Option[Rc[list[Saved]]]:
+    return Some(saved) if r.check_revoked else None
+
+## @internal
 fn left(at: int) -> int:
     return math.max(at - time.now_ms(), 1)
 
 ## @internal
-async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], web: int, at: int) -> Result[ws.Wire, Error]:
+struct Saved:
+    url: str
+    pem: str
+    until: int
+
+## Thời gian giữ một danh sách thu hồi đã tải (1 giờ).
+## @internal
+const LIST_MS: int = 3600000
+
+## Cỡ tối đa của một danh sách thu hồi (64 MiB).
+## @internal
+const MAX_LIST: int = 67108864
+
+## @internal
+fn pem_list(der: list[u8]) -> str:
+    let text = base64.encode(der)
+    var lines = ["-----BEGIN X509 CRL-----"]
+    var from = 0
+    while from < text.len():
+        let to = math.min(from + 64, text.len())
+        lines.push(text.slice(from, to))
+        from = to
+    lines.push("-----END X509 CRL-----\n")
+    return lines.join("\n")
+
+## @internal
+async fn list_at(url: str, saved: Rc[list[Saved]], at: int) -> Result[str, Error]:
+    for one in saved.get():
+        if one.url == url and time.now_ms() < one.until:
+            return Ok(one.pem)
+    var r = request("GET", url)
+    r.timeout_ms = left(at)
+    r.max_body = MAX_LIST
+    r.max_redirects = 3
+    let got = (await send(r))?
+    if got.status != 200:
+        return Err(Net(net.Error.Tls(f"không tải được danh sách thu hồi {url}: server trả lời {got.status}")))
+    let pem = pem_list(got.body)
+    let now = time.now_ms()
+    var kept = saved.get().filter(fn(s): now < s.until and s.url != url)
+    kept.push(Saved(url=url, pem=pem, until=now + LIST_MS))
+    saved.set(kept)
+    return Ok(pem)
+
+## @internal
+async fn server_lists(u: Url, ca_pem: str, own: int, saved: Rc[list[Saved]], at: int) -> Result[str, Error]:
+    let use_ca = 0 if ca_pem == "" else 1
+    var sent: list[list[u8]] = []
+    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, "", own, 0, net.deadline(left(at))):
+        Err(e) => return Err(Net(e))
+        Ok(s) =>
+            sent = s.sent_certificates()
+            s.close()
+    var all = ""
+    for der in sent:
+        for url in crypto.certificate_revocation_urls(der):
+            let keep = saved
+            all += (await list_at(url, keep, at))?
+    if all == "":
+        return Err(Net(net.Error.Tls("chứng chỉ máy chủ không ghi nơi tải danh sách thu hồi")))
+    return Ok(all)
+
+## @internal
+async fn open(u: Url, ca_pem: str, crl_pem: str, saved: Option[Rc[list[Saved]]], identity: Option[net.TlsConfig], web: int, at: int) -> Result[ws.Wire, Error]:
     if not u.tls:
         match await net.connect_timeout(u.addr, left(at)):
             Ok(s) => return Ok(ws.Wire.Tcp(s))
@@ -186,7 +260,14 @@ async fn open(u: Url, ca_pem: str, identity: Option[net.TlsConfig], web: int, at
     match identity:
         Some(cfg) => own = cfg.id
         None => pass
-    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, own, web, net.deadline(left(at))):
+    var lists = crl_pem
+    match saved:
+        Some(kept) =>
+            let to = u
+            let trust = ca_pem
+            lists += (await server_lists(to, trust, own, kept, at))?
+        None => pass
+    match await net.tls_connect_addr(u.addr, u.host, ca_pem, use_ca, lists, own, web, net.deadline(left(at))):
         Ok(s) => return Ok(ws.Wire.Tls(s))
         Err(e) => return Err(Net(e))
 
@@ -317,7 +398,7 @@ async fn converse(r: Request, u: Url, at: int) -> Result[http.Response, Error]:
     match write_request(r, u, "close"):
         Err(e) => return Err(e)
         Ok(bytes) =>
-            match await open(u, r.ca_pem, r.identity, 0, at):
+            match await open(u, r.ca_pem, r.crl_pem, checking(r, rc([])), r.identity, 0, at):
                 Err(e) => return Err(e)
                 Ok(io) =>
                     let sent = await io.write(bytes, left(at))
@@ -635,8 +716,9 @@ async fn start_stream(r: Request) -> Result[Stream, Error]:
         let u = parse_url(cur.url)?
         let bytes = write_request(cur, u, "close")?
         let ca = cur.ca_pem
+        let crl = cur.crl_pem
         let to = u
-        let io = (await open(to, ca, cur.identity, 0, at))?
+        let io = (await open(to, ca, crl, checking(cur, rc([])), cur.identity, 0, at))?
         let sent = await io.write(bytes, left(at))
         let same = io
         match await read_head(same, at):
@@ -728,18 +810,23 @@ struct Client:
     spots: Rc[list[Spot]]
     ## @internal
     closed: Rc[bool]
+    ## @internal
+    lists: Rc[list[Saved]]
 
 ## Client giữ kết nối; xem `Client`.
 fn client() -> Client:
-    return Client(max_connections=64, spots=rc([]), closed=rc(false))
+    return Client(max_connections=64, spots=rc([]), closed=rc(false), lists=rc([]))
 
 impl Client:
     ## `GET url`.
     fn get(self, url: str) -> task.Task[Result[http.Response, Error]]:
-        return run(request("GET", url), Some(self))
+        let r = request("GET", url)
+        task.apart_next_raw()
+        return run(r, Some(self))
 
     ## Như `fetch.send`, dùng lại kết nối khi có thể.
     fn send(self, r: Request) -> task.Task[Result[http.Response, Error]]:
+        task.apart_next_raw()
         return run(r, Some(self))
 
     ## Đóng mọi kết nối; request đang chạy và request gửi sau đó trả `Err`.
@@ -759,7 +846,7 @@ impl Client:
         match r.identity:
             Some(cfg) => own = cfg.id
             None => pass
-        let name = f"{u.tls} {u.addr} {own} {r.ca_pem}"
+        let name = f"{u.tls} {u.addr} {own} {r.check_revoked} {r.ca_pem.len()} {r.ca_pem}{r.crl_pem}"
         var kept: list[Spot] = []
         for s in self.spots.get():
             if s.name == name:
@@ -842,6 +929,7 @@ impl Link:
 
     ## @internal
     fn start_pushing(self) -> task.Task[()]:
+        task.apart_next_raw()
         return push_frames(self)
 
     ## Trao kết quả cho các request đang đợi; stream đã đóng mà không có kết quả thì request đó hỏng.
@@ -970,7 +1058,7 @@ async fn pick(c: Client, spot: Spot, u: Url, r: Request, max_age: int, at: int) 
                 spot.release()
                 continue
         spot.opening.set(true)
-        let made = await open(u, r.ca_pem, r.identity, 1, at)
+        let made = await open(u, r.ca_pem, r.crl_pem, checking(r, c.lists), r.identity, 1, at)
         spot.opening.set(false)
         let own = c
         let here = spot
@@ -994,6 +1082,7 @@ async fn connected(c: Client, spot: Spot, made: Result[ws.Wire, Error]) -> Resul
     let link = Link(io=io, conn=rc(h2.open_client(65536)), calls=rc([]), writing=rc(false), dead=rc(false))
     spot.links.update(fn(all: inout list[Link]): all.push(link))
     let reading = link
+    task.apart_next_raw()
     let running = pull_frames(reading, spot)
     return Ok(Path.Shared(link, false))
 
@@ -1008,7 +1097,7 @@ async fn carry(c: Client, r: Request, u: Url, at: int) -> Result[http.Response, 
         let spot = c.spot(r, u)
         let place = spot
         let to = u
-        let asked = Request(method=r.method, url="", headers=[], body=[], timeout_ms=0, max_body=0, max_redirects=0, ca_pem=r.ca_pem, identity=r.identity)
+        let asked = Request(method=r.method, url="", headers=[], body=[], timeout_ms=0, max_body=0, max_redirects=0, ca_pem=r.ca_pem, crl_pem=r.crl_pem, check_revoked=r.check_revoked, identity=r.identity)
         match (await pick(own, spot, to, asked, max_age, at))?:
             Shared(link, reused) =>
                 match await call(link, frame_fields(r, u), r.body, r.max_body, r.method == "HEAD", at):
@@ -1143,7 +1232,8 @@ async fn dial(r: Request, opt: ws.Options, run: owned fn(ws.Socket) -> task.Task
     let u = parse_url(asked.url)?
     let bytes = write_request(asked, u, "Upgrade")?
     let ca = asked.ca_pem
-    let io = (await open(u, ca, asked.identity, 0, at))?
+    let crl = asked.crl_pem
+    let io = (await open(u, ca, crl, checking(asked, rc([])), asked.identity, 0, at))?
     match await start_shake(io, bytes, key, opt, at):
         Err(e) =>
             io.close()

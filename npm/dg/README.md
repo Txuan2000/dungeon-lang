@@ -52,6 +52,17 @@ Binary nằm tại `target/release/dg` (hoặc `target/release/dg.exe` trên Win
 
 Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.17.1/` và kiểm tra SHA-256 trước khi giải nén. Bộ nhớ cache nằm dưới `~/.dg/cache/`: cache Zig tại `~/.dg/cache/zig/`, cache build tại `~/.dg/cache/build/`. File marker `.dg-sha256` đánh dấu một bản Zig đã được xác thực.
 
+## Cái gì cần tải
+
+`dg` là một file chạy độc lập. Các lệnh `dg check`, `dg fmt`, `dg doc`, `dg symbols`, `dg lsp` không tải gì và chạy được ngay sau khi cài `dg`. Thành phần lớn chỉ được tải khi lệnh cần tới (SHA-256 được kiểm trước khi dùng), vào `~/.dg/toolchain/`:
+
+| Thành phần | Tải về / trên đĩa | Lệnh cần nó |
+| --- | --- | --- |
+| zig `0.17.1` | khoảng 55-100 MB / khoảng 380 MB | `dg build`, `dg run`, `dg test`, `import c`/`import cpp` |
+| bitwuzla `0.11.1` | vài MB / khoảng 18 MB | `dg verify`, `dg build --verify` |
+
+`dg doctor` cho biết thiếu gì, `dg toolchain list` cho biết đã cài gì, `dg install` tải trước mọi thứ project cần để build offline.
+
 ## Các lệnh CLI
 
 | Lệnh / cờ | Mục đích | Trạng thái |
@@ -67,16 +78,22 @@ Lần chạy đầu tiên, `dg` tải Zig `0.17.1` vào `~/.dg/toolchain/zig-0.1
 | `dg new <tên>` | Tạo project với `dg.toml` và `src/main.dg` | Có |
 | `dg targets` | Liệt kê 11 target cross-compile | Có |
 | `dg --version` / `dg version` | In phiên bản `dg` và Zig ghim | Có |
-| `dg toolchain install` | Cài/chạy xác thực Zig ghim | Có, lệnh nội bộ |
+| `dg install` | Tải sẵn mọi thứ project cần (zig, gói, C dep; bitwuzla nếu `[build] verify = true`) để các lần build sau chạy offline | Có |
+| `dg doctor` | Kiểm tra môi trường, báo thiếu thành phần nào và cách lấy; không tải gì | Có |
+| `dg toolchain list` | Liệt kê zig, bitwuzla: phiên bản, trạng thái, dung lượng, bản cũ và file tạm | Có |
+| `dg toolchain install [zig\|bitwuzla\|all]` | Tải trước từng thành phần (mặc định zig, in đường dẫn) | Có |
+| `dg toolchain verify [zig\|bitwuzla]` | Kiểm tra toàn vẹn (zig: file chạy và cả thư mục; exit 1 nếu hỏng). `dg toolchain verify <file>` vẫn kiểm chữ ký phát hành | Có |
+| `dg toolchain remove <zig\|bitwuzla> \| --unused` | Gỡ một thành phần, hoặc dọn bản cũ và file tạm; không bao giờ xóa thư mục dg không tạo | Có |
 | `dg toolchain cc <file.c> [--release] [--target X] [-o out]` | Biên dịch file C bằng Zig ghim | Có, lệnh nội bộ |
 | `dg fmt [--check] [file\|thư mục...]` | Định dạng mã nguồn chuẩn | Có |
 | `dg doc [--out thư mục]` | Sinh tài liệu Markdown của thư viện chuẩn từ comment `##` trong `std/*.dg` (mặc định vào `dg-doc/`) | Có |
-| `dg test [file.dg] [lọc]` | Chạy các hàm `@test` | Có |
+| `dg test [file.dg] [lọc]` | Chạy các hàm `@test` của file và các module của project mà nó import | Có |
+| `dg build --verify` | Chứng minh hợp đồng rồi mới build: có phản ví dụ làm panic thật thì không build, điều chưa kết luận được thì cảnh báo. Bật cho cả project: `[build] verify = true` trong `dg.toml` | Có |
 | `dg verify [file.dg] [--json] [--timeout ms]` | Chứng minh `requires`, `ensures`, `invariant`, `@no_panic` cho mọi đầu vào bằng bộ giải SMT; điều kiện sai thì in phản ví dụ và chạy thử. Exit 0 chỉ khi mọi hàm được chứng minh mà không cần giả định. `--timeout` là thời gian tối đa cho mỗi câu hỏi tới bộ giải (mặc định 10000 ms); hết giờ thì điều kiện đó là "chưa kết luận được", hãy tăng lên, ví dụ `dg verify --timeout 60000` | Có |
 | `dg add <gói\|raylib\|sqlite>` | Thêm C dep có sẵn, gói `@chủ/tên` từ registry, hoặc gói từ `--path DIR` / `--git URL --tag TAG` | Có |
 | `dg update [@chủ/tên]` | Giải lại phiên bản registry và cập nhật `dg.lock` | Có |
 | `dg audit` | Kiểm tra lỗ hổng từ `dg.lock` | Có |
-| `dg publish @chủ/tên --url URL` | Kiểm và đóng gói để đăng lên registry; không tải gì lên | Có |
+| `dg publish @chủ/tên --url URL [--submit]` | Kiểm và đóng gói; `--submit` tải lên GitHub release và mở pull request vào registry (cần `gh`) | Có |
 | `dg bindgen <header.h> [--target X]` | In binding Dungeon sinh từ header C | Có |
 | `dg lsp` | Language server cho editor qua stdio | Có |
 | `dg self-update [--check]` | Cập nhật `dg` kèm kiểm tra checksum + chữ ký Ed25519 | Có |
@@ -94,12 +111,12 @@ Số đo và kết quả kiểm gần nhất nằm ở [TIEN-DO.md](TIEN-DO.md).
 | --- | --- | --- | --- |
 | 1 — Lõi ngôn ngữ | Thụt lề, `fn`, `let`/`var`, `struct`, `enum` có dữ liệu, `match` đủ trường hợp, `if/elif/else`, biểu thức `a if cond else b`, `while`, `for`, `pass`, tuple (`t.0.1`), `list`, `dict` (giữ thứ tự chèn), f-string có định dạng lồng, chuỗi `"""` và chuỗi thô `r"..."`, panic khi tràn số / vượt biên / khóa vắng | — | Xuống dòng trong `{...}` của f-string; `const` trong mã Dungeon |
 | 2 — Hệ kiểu | Suy luận kiểu cục bộ, generic (đơn hình hóa) + tham số kiểu tường minh `f[int]()`, `trait`/`impl` + method mặc định + tham số kiểu, `Option`/`Result`/`?`, `inout`/`owned`, `Rc[T]`/`Arc[T]`/`Weak[..]` (`tests/run/98_*`), `ref struct`, `-> ref T`, `@unchecked`, `when`, closure thoát, `@no_panic`, hợp đồng `requires`/`ensures`/`invariant` | `dg verify`: không mô tả `async fn`, con trỏ C, nội dung `dict` và `str`; chưa chạy trên macOS x64 và Windows ARM64 | Lifetime tường minh (cố ý không có) |
-| 3 — FFI C | `import c "x.h"`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dg.lock`, nguồn C++ qua lớp bọc `extern "C"`, `ptr[T]` + `p.cast[U]()`, `cfn(..)`, callback C, varargs, union, `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dg bindgen` | `examples/raylib_game`: CI chạy thật trên Linux (màn hình ảo); chưa chạy trên máy Mac thật | Gọi thẳng API C++ (class, template) |
-| 4 — Toolchain một binary | Đủ CLI, debug dùng Cranelift + linker ELF/PE tự viết, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile, `dg` tĩnh chạy trong `FROM scratch` (linux-x64/arm64) | N1: vẫn tải Zig để biên dịch C, làm bản release và link macOS/riscv64 (quyết định giữ) | Gói npm cho macOS và ARM64 |
-| 5 — Trải nghiệm lập trình | `@export_python`, `std.random`/`crypto`/`json`/`process`/`net` (TCP, UDP, TLS hai phía; IOCP, epoll, kqueue), `std.regex`, `std.sqlite`, `async`/`await`, `dg lsp` (gợi ý, tham chiếu, đổi tên, format, code action, inlay hint) + extension VS Code, gói `[deps]` + `dg add`/`update`/`audit`/`publish` | `dg publish` kiểm và đóng gói, không tải lên; registry duyệt gói bằng tay | Kiểm thu hồi chứng chỉ của máy chủ; TLS trên wasm |
+| 3 — FFI C | `import c "x.h"`, `[c-deps]` với `url`/`git`/`path`, SHA-256 trong `dg.lock`, nguồn C++ qua lớp bọc `extern "C"`, `import cpp "x.hpp" as x` (đọc thẳng header C++, ngoại lệ thành `Err`; chạy thử trên windows-x64 và linux-x64), `ptr[T]` + `p.cast[U]()`, `cfn(..)`, callback C, varargs, union, `array[T, N]`, `unsafe:`/`@safe`, `[permissions]` + `[build]`, `dg bindgen` | `examples/raylib_game`: CI chạy thật trên Linux (màn hình ảo); chưa chạy trên máy Mac thật | `import cpp`: template, toán tử, `std::map`/`std::function`, biến C++, `--target js` (viết hàm bọc `extern "C"` tay) |
+| 4 — Toolchain một binary | Đủ CLI, debug dùng Cranelift + linker ELF/PE tự viết, `std.thread.scope` + `channel`, `--deny-unsafe`, hardening, cross-compile, `dg` tĩnh chạy trong `FROM scratch` (linux-x64/arm64) | — | Gói npm cho macOS và ARM64 |
+| 5 — Trải nghiệm lập trình | `@export_python`, `std.random`/`crypto`/`json`/`process`/`net` (TCP, UDP, TLS hai phía; IOCP, epoll, kqueue), `std.regex`, `std.sqlite`, `async`/`await`, `task.catch_panic`, `dg lsp` (gợi ý, tham chiếu, đổi tên, format, code action, inlay hint) + extension VS Code, gói `[deps]` + `dg add`/`update`/`audit`/`publish` | Registry duyệt gói bằng tay | — |
 | 6 — Mở rộng | Release qua LLVM IR cho Windows, Linux, macOS; linker tự viết cho Windows và Linux x64/ARM64; `dg-opt`; `--target js` trên Node; `import rust` (`tests/rust_deps.rs`) và `import py` (`tests/python_call.rs`) | `import py` chỉ trao đổi dữ liệu và cần Python trên máy; `wasm32` release đi qua C | JavaScript chạy trong trình duyệt; linker riêng cho macOS (quyết định không làm) |
-| 7 — Backend web | `std.http` (định tuyến, JSON, middleware, file tĩnh, `Range`, gzip, HTTPS, HTTP/2), `std.html`, `std.fetch`, `std.pool`, `std.webrtc` (kênh dữ liệu, âm thanh, hình ảnh, TURN), ứng dụng mẫu [`examples/web_todo`](examples/web_todo/README.md) có REST API và SQLite | `std.pool` mở mỗi kết nối trên một thread; phần `async` chạy trên một thread; `std.webrtc` không nén hay giải nén âm thanh, hình ảnh | — |
-| 8 — Server game | `std.bin`, UDP, `read_bytes`/`write_bytes`, `std.ws`, tắt êm (`os.stop_signal`, `Server.drain`), `async` và máy chủ HTTP trên nhiều nhân (`task.on_threads`, `http.serve_threads`), mẫu `examples/game_server` với 1000 bot | — | — |
+| 7 — Backend web | `std.http` (định tuyến, JSON, middleware, file tĩnh, `Range`, gzip, HTTPS, HTTP/2), `std.html`, `std.fetch`, `std.pool`, `std.webrtc` (kênh dữ liệu, âm thanh, hình ảnh, TURN), ứng dụng mẫu [`examples/web_todo`](examples/web_todo/README.md) có REST API và SQLite; `app.catch_panics()` để handler panic chỉ hỏng request của nó | `std.pool` mở mỗi kết nối trên một thread; `std.webrtc` không nén hay giải nén âm thanh, hình ảnh | — |
+| 8 — Server game | `std.bin`, UDP, `read_bytes`/`write_bytes`, `std.ws`, tắt êm (`os.stop_signal`, `Server.drain`), `async` và máy chủ HTTP trên nhiều nhân (`task.on_threads`, `http.serve_threads`), mẫu `examples/game_server` với 1000 bot | — | Ưu tiên cuối cùng: mạng (TCP, TLS) trên `wasm32`, cần đích build WASI preview 2 vì preview 1 không mở được kết nối |
 
 ## Cấu trúc repository
 
@@ -144,22 +161,13 @@ cargo +nightly fuzz run parse_indent -- -max_total_time=60
 
 ## Cài extension VS Code
 
-Chạy `npm install` trong `editors/vscode/` trước, vì extension cần thư viện `vscode-languageclient`. Sau đó symlink/copy thư mục này vào thư mục extension của VS Code:
-
-- Windows: `%USERPROFILE%\.vscode\extensions\dungeon-lang`
-- macOS/Linux: `~/.vscode/extensions/dungeon-lang`
-
-Hoặc đóng gói cục bộ:
+Tìm **Dungeon Language** trong mục Extensions, hoặc chạy:
 
 ```sh
-npm install --global @vscode/vsce
-cd editors/vscode
-npm install
-vsce package
-code --install-extension dungeon-lang-0.2.0.vsix
+code --install-extension dungeon2k.dungeon-language
 ```
 
-Sau đó reload VS Code.
+Extension chạy lệnh `dg` trên PATH. Tự đóng gói từ mã nguồn: xem `editors/vscode/README.md`.
 
 ## Tài liệu
 

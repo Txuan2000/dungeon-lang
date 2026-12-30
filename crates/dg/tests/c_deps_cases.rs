@@ -293,3 +293,128 @@ fn a_callback_on_a_thread_of_c_stays_off_the_event_loop() {
     assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
     assert_eq!(text(&o.stdout), "7 true\ndone\n");
 }
+
+fn gaps(name: &str, header: &str, main: &str) -> PathBuf {
+    let m = manifest("");
+    project(
+        name,
+        &[
+            ("dg.toml", &m),
+            ("src/main.dg", main),
+            ("csrc/lib.h", header),
+            (
+                "csrc/lib.c",
+                "#include \"lib.h\"\nint value(void) { return 7; }\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn unusable_c_names_are_announced_by_build_check_and_verify() {
+    let dir = gaps(
+        "gaps-note",
+        "int value(void);\nlong double precise(long double x);\n#define TWICE(x) ((x) * 2)\n",
+        MAIN,
+    );
+    let note = "ghi chú: \"lib.h\" có 2 khai báo C không dùng được hoặc chỉ dùng được một phần (TWICE, precise)";
+    for args in [&["check"][..], &["build"], &["verify"]] {
+        let err = text(&dg(&dir, args).stderr);
+        let sorted = err.replace("(precise, TWICE)", "(TWICE, precise)");
+        assert!(sorted.contains(note), "{args:?}: {err}");
+        assert!(err.contains("`dg bindgen lib.h`"), "{args:?}: {err}");
+    }
+    let o = dg(&dir, &["run"]);
+    assert_eq!(text(&o.stdout), "7\n");
+    assert!(!text(&o.stderr).contains("khai báo C không dùng được"));
+    let listed = text(&dg(&dir, &["bindgen", "lib.h"]).stdout);
+    assert!(
+        listed.contains("# bỏ qua: precise — `long double`"),
+        "{listed}"
+    );
+    assert!(listed.contains("int TWICE_int(int x)"), "{listed}");
+}
+
+#[test]
+fn a_header_without_gaps_prints_no_note() {
+    let dir = simple("gaps-none", "int value(void) { return 1; }\n", "");
+    let err = text(&dg(&dir, &["check"]).stderr);
+    assert!(!err.contains("ghi chú"), "{err}");
+}
+
+#[test]
+fn a_function_without_c_code_names_the_function_and_the_fix() {
+    let dir = gaps(
+        "gaps-link",
+        "int value(void);\nint missing_part(void);\n",
+        "import c \"lib.h\" as l\n\n@safe\nfn main():\n    unsafe:\n        print(l.missing_part())\n",
+    );
+    for args in [
+        &["build"][..],
+        &["build", "--release"],
+        &["build", "--backend", "c"],
+    ] {
+        let o = dg(&dir, args);
+        let err = text(&o.stderr);
+        assert!(!o.status.success());
+        assert!(
+            err.contains("không tìm thấy mã của `missing_part`"),
+            "{err}"
+        );
+        assert!(
+            err.contains("`sources`") && !err.contains("lỗi nội bộ"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn a_file_under_src_uses_the_c_deps_of_its_project() {
+    let m = manifest("");
+    let entry = "import c \"lib.h\" as l\nimport c \"near.h\" as n\nimport tests.libs.files\n\n@test\n@safe\nfn same():\n    unsafe:\n        assert_eq(l.value(), 7)\n        assert_eq(n.near(), 3)\n\nfn main():\n    print(files.twice())\n";
+    let module = "import c \"lib.h\" as l\n\n@safe\nfn twice() -> int:\n    unsafe:\n        return l.value().to_int() * 2\n\n@test\nfn same():\n    assert_eq(twice(), 14)\n";
+    let dir = project(
+        "file-in-project",
+        &[
+            ("dg.toml", &m),
+            ("src/main.dg", MAIN),
+            ("src/near.h", "static inline int near(void) { return 3; }\n"),
+            ("src/other.dg", entry),
+            ("src/tests/libs/files.dg", module),
+            ("csrc/lib.h", HEADER),
+            ("csrc/lib.c", "int value(void) { return 7; }\n"),
+        ],
+    );
+    for (from, file) in [(&dir, "src/other.dg"), (&dir.join("src"), "other.dg")] {
+        let o = dg(from, &["test", file]);
+        let all = "test same ... ok\ntest tests.libs.files.same ... ok\nkết quả: 2 đạt, 0 lỗi\n";
+        assert_eq!(text(&o.stdout), all, "{}", text(&o.stderr));
+        let o = dg(from, &["test", file, "libs.files"]);
+        assert!(text(&o.stdout).ends_with("kết quả: 1 đạt, 0 lỗi\n"));
+        let o = dg(from, &["run", file]);
+        assert_eq!(text(&o.stdout), "14\n", "{}", text(&o.stderr));
+        assert!(dg(from, &["check", file]).status.success());
+        let exe = format!("other{}", std::env::consts::EXE_SUFFIX);
+        let built = fs::read_dir(from.join("build")).unwrap().flatten();
+        assert!(built.into_iter().any(|d| d.path().join(&exe).is_file()));
+    }
+    assert_eq!(run_ok(&dir), "7");
+}
+
+#[test]
+fn a_file_outside_src_does_not_read_the_project() {
+    let m = manifest("");
+    let dir = project(
+        "file-outside-src",
+        &[
+            ("dg.toml", &m),
+            ("alone.dg", "fn main():\n    print(1)\n"),
+            ("needs.dg", MAIN),
+            ("csrc/lib.h", HEADER),
+        ],
+    );
+    let o = dg(&dir, &["run", "alone.dg"]);
+    assert_eq!(text(&o.stdout), "1\n", "{}", text(&o.stderr));
+    let err = text(&dg(&dir, &["check", "needs.dg"]).stderr);
+    assert!(err.contains("nằm ngoài `src/` của project"), "{err}");
+}

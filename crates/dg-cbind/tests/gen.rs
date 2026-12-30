@@ -17,6 +17,8 @@ fn gen(zig: &str, header: &str) -> Binding {
             ptr_bits: 64,
             only: None,
             static_fns: Some(&*STATICS),
+            answers: None,
+            layouts: None,
         },
     )
 }
@@ -24,8 +26,8 @@ fn gen(zig: &str, header: &str) -> Binding {
 fn reason<'a>(b: &'a Binding, name: &str) -> &'a str {
     b.skipped
         .iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, r)| r.as_str())
+        .find(|s| s.name == name)
+        .map(|s| s.why.as_str())
         .unwrap_or("<not skipped>")
 }
 
@@ -43,9 +45,12 @@ fn check_shape(src: &str) {
             || (l.starts_with("struct ") && !l.contains('('))
             || (l.starts_with("const ") && l.contains(": ") && l.contains(" = "))
             || (l.starts_with("@extern(\"") && {
-                let name = &l[9..l.len() - 2];
+                let name = l[9..l.len() - 2].trim_start_matches('&');
                 let next = if lines[i + 1] == "@c_varargs" { 2 } else { 1 };
-                lines[i + next].starts_with(&format!("fn {name}("))
+                name.contains(':')
+                    || [format!("fn {name}("), format!("fn {name}_(")]
+                        .iter()
+                        .any(|f| lines[i + next].starts_with(f))
             })
             || (l.starts_with("fn ")
                 && (lines[i - 1].starts_with("@extern(") || lines[i - 1] == "@c_varargs"));
@@ -68,22 +73,21 @@ fn small_snapshot() {
     let interesting: Vec<String> = b
         .skipped
         .iter()
-        .filter(|(n, _)| !n.starts_with('_') && !reason(&b, n).contains("baseline"))
-        .map(|(n, r)| format!("{n}: {r}"))
+        .filter(|s| !s.name.starts_with('_') && !s.why.contains("baseline"))
+        .map(|s| format!("{}: {}", s.name, s.why))
         .collect();
-    assert_eq!(
-        interesting,
-        [
-            "match: tên trùng từ khóa Dungeon",
-            "ld_fn: kiểu không ánh xạ được: `c_longdouble`",
-            "Tagged: tên trùng với khai báo khác",
-            "vlog: kiểu không ánh xạ được: `va_list`",
-            "set_vcb: kiểu không ánh xạ được: `VCallback`",
-            "pair_cb: kiểu không ánh xạ được: `?*const fn (v: Vec2, p: [*c]Vec2, x: c_longdouble) callconv(.c) void`",
-            "SQ: macro hàm",
-            "as: tên trùng từ khóa Dungeon",
-        ]
-    );
+    assert_eq!(interesting, ["ld_fn: `long double` rộng 64, 80 hoặc 128 bit tùy nền tảng, `float` của Dungeon luôn 64 bit nên sẽ mất chính xác",
+"Tagged: tên trùng với khai báo khác",
+"vlog: `va_list` có cấu tạo khác nhau theo nền tảng và chỉ C mới tạo được",
+"set_vcb: `va_list` có cấu tạo khác nhau theo nền tảng và chỉ C mới tạo được",
+"pair_cb: `long double` rộng 64, 80 hoặc 128 bit tùy nền tảng, `float` của Dungeon luôn 64 bit nên sẽ mất chính xác",
+"SQ: macro hàm: tham số và kết quả không có kiểu",
+"ColorKind: typedef của C; trong Dungeon viết `i32`",
+"Key: typedef của C; trong Dungeon viết `u32`",
+"Callback: typedef của C; trong Dungeon viết `cfn(i32)`",
+"AudioCb: typedef của C; trong Dungeon viết `cfn(ptr[u8], u32)`",
+"Flags: typedef của C; trong Dungeon viết `u32`",
+"Mixed.ref: tên field trùng từ khóa Dungeon",]);
     for n in ["_hidden", "_Priv", "_PRIVATE"] {
         assert_eq!(reason(&b, n), "tên bắt đầu bằng `_`");
     }
@@ -104,6 +108,8 @@ fn long_and_size_follow_target() {
             ptr_bits: 32,
             only: None,
             static_fns: Some(&*STATICS),
+            answers: None,
+            layouts: None,
         },
     );
     assert!(b
@@ -144,7 +150,7 @@ fn raylib() {
     ] {
         assert!(src.contains(want), "missing:\n{want}");
     }
-    assert!(reason(&b, "SetTraceLogCallback").contains("TraceLogCallback"));
+    assert!(reason(&b, "SetTraceLogCallback").contains("va_list"));
     assert_eq!(gen(RAYLIB, "raylib.h").dg_src, *src, "not deterministic");
 }
 
@@ -165,6 +171,8 @@ fn only_filters_non_project_names() {
             ptr_bits: 64,
             only: Some(&only),
             static_fns: None,
+            answers: None,
+            layouts: None,
         },
     );
     check_shape(&b.dg_src);
@@ -187,7 +195,7 @@ fn only_filters_non_project_names() {
     }
     // project names still get their own reasons
     assert_eq!(reason(&b, "_hidden"), "tên bắt đầu bằng `_`");
-    assert_eq!(reason(&b, "match"), "tên trùng từ khóa Dungeon");
+    assert!(b.dg_src.contains("@extern(\"match\")\nfn match_("));
 }
 
 #[test]
@@ -207,7 +215,9 @@ fn union_array_and_callback_shapes() {
     ] {
         assert!(src.contains(want), "missing:\n{want}");
     }
-    assert!(!src.contains("union_unnamed") && !src.contains("    u: "));
+    assert!(!src.contains("union_unnamed"));
+    assert!(src.contains("    u: Mixed_u\n"));
+    assert!(src.contains("@c_type(\"__typeof__(((Mixed*)0)->u)\")\n@c_union\nstruct Mixed_u:\n"));
 }
 
 #[test]
@@ -224,6 +234,8 @@ fn referenced_struct_named_like_a_function_is_renamed() {
             ptr_bits: 64,
             only: Some(&only),
             static_fns: None,
+            answers: None,
+            layouts: None,
         },
     );
     assert!(
@@ -239,9 +251,9 @@ fn referenced_struct_named_like_a_function_is_renamed() {
         b.dg_src
     );
     assert!(
-        b.skipped.iter().all(|(n, _)| n != "stat"),
-        "{:?}",
-        b.skipped
+        b.skipped.iter().all(|s| s.name != "stat"),
+        "{}",
+        reason(&b, "stat")
     );
 }
 
@@ -425,6 +437,8 @@ fn body_function_needs_static() {
                 ptr_bits: 64,
                 only: None,
                 static_fns: statics,
+                answers: None,
+                layouts: None,
             },
         )
     };
@@ -433,4 +447,364 @@ fn body_function_needs_static() {
     assert!(!with(Some(&std::collections::HashSet::new()))
         .dg_src
         .contains("fn sq("));
+}
+
+const GLOBALS: &str = "\
+pub extern var counter: c_int;
+pub extern const limit: c_int;
+pub extern var interrupts: c_int;
+pub extern threadlocal var per_thread: c_int;
+pub extern var grid: [2][3]c_int;
+pub const open_table: [*c]c_int = @extern([*c]c_int, .{
+    .name = \"open_table\",
+});
+pub extern const names: [3][*c]const u8;
+pub extern var hook: ?*const fn (c_int) callconv(.c) void;
+pub extern var ref: c_int;
+pub var local_state: c_int = 3;
+";
+
+fn answered(zig: &str, answers: Option<&str>) -> Binding {
+    generate(
+        zig,
+        BASELINE,
+        &Opts {
+            header: "g.h",
+            c_long_bits: 32,
+            ptr_bits: 64,
+            only: None,
+            static_fns: None,
+            answers,
+            layouts: None,
+        },
+    )
+}
+
+#[test]
+fn a_global_is_bound_only_when_it_is_known_not_to_be_volatile() {
+    let first = answered(GLOBALS, None);
+    assert!(!first.dg_src.contains("counter"), "{}", first.dg_src);
+    assert!(reason(&first, "counter").contains("không xác định được"));
+    let asked = first.questions.concat();
+    assert_eq!(first.questions.len(), 8, "{asked}");
+    assert!(
+        asked.contains("&(grid[0][0])") && asked.contains("&(open_table[0])"),
+        "{asked}"
+    );
+    let answers = "\
+pub const dg_ask_volatile_counter: c_int = 0;
+pub const dg_ask_volatile_limit: c_int = 0;
+pub const dg_ask_volatile_interrupts: c_int = 1;
+pub const dg_ask_volatile_per_thread: c_int = 0;
+pub const dg_ask_volatile_grid: c_int = 0;
+pub const dg_ask_volatile_open_table: c_int = 0;
+pub const dg_ask_volatile_names: c_int = 0;
+pub const dg_ask_volatile_ref: c_int = 0;
+";
+    let b = answered(GLOBALS, Some(answers));
+    check_shape(&b.dg_src);
+    for want in [
+        "@extern(\"&counter\")\nfn counter() -> ptr[i32]\n",
+        "fn limit() -> ptr[i32]\n",
+        "fn per_thread() -> ptr[i32]\n",
+        "fn grid() -> ptr[i32]\n",
+        "fn open_table() -> ptr[i32]\n",
+        "fn names() -> ptr[ptr[u8]]\n",
+        "@extern(\"&ref\")\nfn ref_() -> ptr[i32]\n",
+    ] {
+        assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
+    }
+    assert!(reason(&b, "interrupts").starts_with("biến toàn cục `volatile`"));
+    for want in [
+        "@extern(\"get:interrupts\")\nfn interrupts_get() -> i32\n",
+        "@extern(\"set:interrupts\")\nfn interrupts_set(value: i32)\n",
+    ] {
+        assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
+    }
+    let read_only = format!("{answers}pub const dg_ask_const_volatile_interrupts: c_int = 1;\n");
+    let b = answered(GLOBALS, Some(&read_only));
+    assert!(b.dg_src.contains("fn interrupts_get()"));
+    assert!(!b.dg_src.contains("fn interrupts_set("), "{}", b.dg_src);
+    assert!(reason(&b, "hook").contains("con trỏ hàm"));
+    assert!(reason(&b, "local_state").contains("`static`"));
+}
+
+#[test]
+fn a_struct_that_dungeon_cannot_store_safely_stays_behind_a_pointer() {
+    let zig = "\
+pub const struct_Wide = extern struct {
+    first: c_int align(64) = 0,
+    second: c_int = 0,
+};
+pub const Wide = struct_Wide;
+// g.h:3:9: warning: struct demoted to opaque type - has bitfield
+pub const struct_Bits = opaque {};
+pub const Bits = struct_Bits;
+pub extern fn wide_make() Wide;
+pub extern fn wide_read(w: [*c]const Wide) c_int;
+pub extern fn bits_make() Bits;
+";
+    let with = |wide: &str| {
+        answered(
+            zig,
+            Some(&format!("{wide}pub const dg_ask_align_Bits: c_int = 4;\n")),
+        )
+    };
+    let small = with("pub const dg_ask_align_Wide: c_int = 16;\n");
+    assert!(small.dg_src.contains("fn wide_make() -> Wide\n"));
+    assert!(small.dg_src.contains("@c_partial\nstruct Bits\n"));
+    assert!(small.dg_src.contains("fn bits_make() -> Bits\n"));
+    for wide in ["pub const dg_ask_align_Wide: c_int = 64;\n", ""] {
+        let b = with(wide);
+        assert!(b.dg_src.contains("@c_type(\"Wide\")\nstruct Wide\n"));
+        assert!(!b.dg_src.contains("wide_make"), "{}", b.dg_src);
+        assert!(b.dg_src.contains("fn wide_read(w: ptr[Wide]) -> i32\n"));
+        assert!(reason(&b, "wide_make").contains("`ptr[Wide]`"));
+    }
+}
+
+#[test]
+fn macro_values_that_only_c_can_compute_come_from_the_answers() {
+    let zig = "\
+pub const WRAPPED = @as(c_uint, 0) - @as(c_uint, 1);
+pub const LOWEST = @compileError(\"unable to translate macro: x\");
+pub const LONG = @compileError(\"unable to translate macro: x\");
+pub const TEXT = \"a\" ++ \"b \\\"q\\\"\";
+pub const BROKEN = \"a\" ++ NAME;
+";
+    let answers = "\
+pub const dg_ask_kind_WRAPPED: c_int = 2;
+pub const dg_ask_low_WRAPPED: c_int = 2147483647;
+pub const dg_ask_mid_WRAPPED: c_int = 1;
+pub const dg_ask_high_WRAPPED: c_int = 0;
+pub const dg_ask_kind_LOWEST: c_int = 5;
+pub const dg_ask_low_LOWEST: c_int = 0;
+pub const dg_ask_mid_LOWEST: c_int = 0;
+pub const dg_ask_high_LOWEST: c_int = 2;
+pub const dg_ask_kind_LONG: c_int = 3;
+pub const dg_ask_low_LONG: c_int = 7;
+pub const dg_ask_mid_LONG: c_int = 0;
+pub const dg_ask_high_LONG: c_int = 0;
+";
+    let b = answered(zig, Some(answers));
+    for want in [
+        "const WRAPPED: u32 = 4294967295\n",
+        "const LOWEST: i64 = -9223372036854775808\n",
+        "const LONG: i32 = 7\n",
+        "const TEXT: str = \"ab \\\"q\\\"\"\n",
+    ] {
+        assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
+    }
+    assert_eq!(reason(&b, "BROKEN"), "hằng/macro không dịch được");
+}
+
+#[test]
+fn arrays_and_volatile_in_parameters_become_plain_pointers() {
+    let zig = "\
+pub const Row = [4]c_int;
+pub extern fn sum(m: [*c][4]c_int) c_int;
+pub extern fn sum_rows(m: [*c]Row) c_int;
+pub extern fn cube(m: [*c][3][4]f32) void;
+pub extern fn words(w: [*c]const [8]u8, n: c_int) void;
+pub extern fn row() [*c][4]c_int;
+pub extern fn set(p: [*c]volatile c_int) void;
+pub extern fn get(p: [*c]const volatile u8) c_int;
+pub extern fn device() [*c]volatile c_int;
+pub const struct_S = extern struct {
+    n: c_int = 0,
+    m: [*c][4]c_int = null,
+};
+pub const S = struct_S;
+";
+    let b = answered(zig, None);
+    for want in [
+        "fn sum(m: ptr[i32]) -> i32\n",
+        "fn sum_rows(m: ptr[i32]) -> i32\n",
+        "fn cube(m: ptr[f32])\n",
+        "fn words(w: ptr[u8], n: i32)\n",
+        "fn row() -> ptr[i32]\n",
+        "fn set(p: ptr[i32])\n",
+        "fn get(p: ptr[u8]) -> i32\n",
+    ] {
+        assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
+    }
+    assert!(reason(&b, "device").starts_with("con trỏ `volatile`"));
+    assert!(reason(&b, "S.m").contains("con trỏ tới mảng"));
+}
+
+#[test]
+fn every_dropped_name_says_what_to_do_instead() {
+    let zig = "\
+pub extern fn f_ld(x: c_longdouble) c_longdouble;
+pub extern fn f_wide() i128;
+pub extern fn f_va(f: [*c]const u8, ap: va_list) void;
+pub const struct___va_list_tag_1 = extern struct {
+    gp_offset: c_uint = 0,
+};
+pub extern fn f_va_linux(f: [*c]const u8, ap: [*c]struct___va_list_tag_1) void;
+pub extern fn f_cb(cb: ?*const fn ([*c]const u8, ...) callconv(.c) void) void;
+pub const v4 = @Vector(4, f32);
+pub extern fn f_v4(a: v4) v4;
+// g.h:1:1: warning: unsupported type: '_Complex double'
+
+// g.h:1:1: warning: unsupported function proto return type
+pub const f_cx = @compileError(\"unable to resolve prototype of function\");
+pub const atomic_int = @compileError(\"unable to resolve typedef child type\");
+pub extern fn f_at(p: [*c]atomic_int) void;
+pub inline fn ADD(a: anytype, b: anytype) @TypeOf(a + b) {
+    return a + b;
+}
+pub const Count = c_int;
+";
+    let b = answered(zig, None);
+    for (name, why, fix) in [
+        ("f_ld", "`long double`", "(double)f_ld(x)"),
+        ("f_wide", "`i128`", "(uint64_t)f_wide()"),
+        ("f_va", "`va_list`", "`va_list` trong C"),
+        ("f_va_linux", "`va_list`", "`va_list` trong C"),
+        ("f_cb", "callback có `...`", "vsnprintf"),
+        ("f_v4", "vector SIMD", "f_v4_ptr"),
+        ("f_cx", "`_Complex`", "creal(z)"),
+        ("f_at", "`_Atomic`", "atomic_load"),
+        (
+            "ADD",
+            "macro hàm",
+            "int ADD_int(int a, int b) { return ADD(a, b); }",
+        ),
+        ("Count", "typedef", "viết `i32` thay cho `Count`"),
+    ] {
+        let s = b.skipped.iter().find(|s| s.name == name).unwrap();
+        assert!(s.why.contains(why), "{name}: {}", s.why);
+        assert!(s.fix.contains(fix), "{name}: {}", s.fix);
+    }
+    let noted = |n: &str| b.skipped.iter().any(|s| s.name == n && s.noted);
+    assert!(noted("f_ld") && noted("ADD"));
+    assert!(!noted("Count") && !noted("v4") && !noted("atomic_int"));
+}
+
+const PORT: &str = "\
+// g.h:3:9: warning: struct demoted to opaque type - has bitfield
+pub const struct_Port = opaque {};
+pub const Port = struct_Port;
+pub extern fn Port_get_taken() c_int;
+";
+
+const PORT_LAYOUT: &str = "\
+*** Dumping AST Record Layout
+         0 | struct dg_layout_Port
+         0 |   struct Port v
+     0:0-2 |     unsigned int speed
+     0:3-3 |     const unsigned int fixed
+     1:0-3 |     int 
+         4 |     int[2] pins
+        12 |     union Port::(anonymous at g.h:7:5) 
+        12 |       int code
+        12 |       struct Port::(unnamed at g.h:9:5) half
+        12 |         short low
+        14 |         short high
+        16 |     int taken
+        20 |     Point at
+        20 |       int x
+        24 |     int[] rest
+           | [sizeof=24, align=4]
+*** Dumping AST Record Layout
+         0 | struct Other
+         0 |   int ignored
+           | [sizeof=4, align=4]
+";
+
+fn port(answers: Option<&str>, layouts: Option<&str>) -> Binding {
+    let only = ["Port", "Port_get_taken"].map(str::to_string).into();
+    generate(
+        PORT,
+        BASELINE,
+        &Opts {
+            header: "g.h",
+            c_long_bits: 32,
+            ptr_bits: 64,
+            only: Some(&only),
+            static_fns: None,
+            answers,
+            layouts,
+        },
+    )
+}
+
+#[test]
+fn members_zig_hides_are_read_and_written_through_functions() {
+    let first = port(None, None);
+    assert_eq!(first.layouts.len(), 1);
+    assert!(first.layouts[0].starts_with("struct dg_layout_Port { Port v; };"));
+    let asked = port(None, Some(PORT_LAYOUT)).questions.concat();
+    assert!(
+        asked.contains("->v.half.low) dg_ask_type_Port__half__low;"),
+        "{asked}"
+    );
+    assert!(asked.contains("->pins[0])"), "{asked}");
+    assert!(
+        !asked.contains("ignored") && !asked.contains("at.x"),
+        "{asked}"
+    );
+    let answers = "\
+pub const dg_ask_align_Port: c_int = 4;
+pub const dg_ask_type_Port__speed = c_uint;
+pub const dg_ask_type_Port__fixed = c_uint;
+pub const dg_ask_const_Port__fixed: c_int = 1;
+pub const dg_ask_type_Port__pins = [2]c_int;
+pub const dg_ask_type_Port__code = c_int;
+pub const dg_ask_type_Port__half__low = c_short;
+pub const dg_ask_type_Port__half__high = c_short;
+pub const dg_ask_type_Port__taken = c_int;
+pub const dg_ask_type_Port__rest = [*c]c_int;
+";
+    let b = port(Some(answers), Some(PORT_LAYOUT));
+    check_shape(&b.dg_src);
+    for want in [
+        "@extern(\"get:.speed\")\nfn Port_get_speed(s: Port) -> u32\n",
+        "@extern(\"bits:.speed\")\nfn Port_set_speed(s: inout Port, value: u32)\n",
+        "fn Port_get_fixed(s: Port) -> u32\n",
+        "@extern(\"set:.pins\")\nfn Port_set_pins(s: inout Port, i: int, value: i32)\n",
+        "fn Port_get_code(s: Port) -> i32\n",
+        "@extern(\"get:.half.low\")\nfn Port_get_half_low(s: Port) -> i16\n",
+        "@extern(\"zero:\")\nfn Port_zero() -> Port\n",
+    ] {
+        assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
+    }
+    assert!(!b.dg_src.contains("fn Port_set_fixed("));
+    assert!(reason(&b, "Port.taken").contains("trùng tên `Port_get_taken`"));
+    assert!(reason(&b, "Port.rest").contains("không ghi độ dài"));
+    assert!(reason(&b, "Port.half").contains("không tên"));
+    let unusable: Vec<&str> = b
+        .skipped
+        .iter()
+        .filter(|s| s.noted)
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(unusable, ["Port.taken", "Port.at", "Port.rest"]);
+}
+
+#[test]
+fn a_struct_c_refuses_to_assign_or_over_aligned_is_read_through_a_pointer() {
+    let answers = "\
+pub const dg_ask_align_Port: c_int = 4;
+pub const dg_ask_type_Port__speed = c_uint;
+";
+    let refused = format!(
+        "{PORT_LAYOUT}wrapper.h:2:9: error: cannot assign to lvalue with const-qualified data member 'fixed'\n    2 | struct dg_layout_Port {{ Port v; }}; static void dg_assign_Port(Port *a, Port *b) {{ *a = *b; }}\n"
+    );
+    let wide = answers.replace("= 4", "= 64");
+    for b in [
+        port(Some(answers), Some(&refused)),
+        port(Some(&wide), Some(PORT_LAYOUT)),
+    ] {
+        for want in [
+            "@c_type(\"Port\")\nstruct Port\n",
+            "fn Port_get_speed(s: ptr[Port]) -> u32\n",
+            "fn Port_set_speed(s: ptr[Port], value: u32)\n",
+        ] {
+            assert!(b.dg_src.contains(want), "{want}\n{}", b.dg_src);
+        }
+        assert!(!b.dg_src.contains("Port_zero"));
+        assert!(reason(&b, "Port").contains("`ptr[...]`"));
+    }
 }

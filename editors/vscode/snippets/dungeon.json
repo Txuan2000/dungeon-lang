@@ -1,0 +1,170 @@
+{
+    "Main function": {
+        "prefix": "main",
+        "description": "Program entry point",
+        "body": [
+            "fn main():",
+            "    $0"
+        ]
+    },
+    "Function": {
+        "prefix": "fn",
+        "description": "Function",
+        "body": [
+            "fn ${1:name}(${2:value}: ${3:int}) -> ${4:int}:",
+            "    $0"
+        ]
+    },
+    "Function with a contract": {
+        "prefix": "fnc",
+        "description": "Function with requires and ensures",
+        "body": [
+            "fn ${1:name}(${2:value}: ${3:int}) -> ${4:int}:",
+            "    requires ${5:value > 0}",
+            "    ensures ${6:result > 0}",
+            "    $0"
+        ]
+    },
+    "Struct": {
+        "prefix": "struct",
+        "description": "Struct",
+        "body": [
+            "struct ${1:Name}:",
+            "    ${2:field}: ${3:int}",
+            "$0"
+        ]
+    },
+    "Enum": {
+        "prefix": "enum",
+        "description": "Enum",
+        "body": [
+            "enum ${1:Name}:",
+            "    ${2:First}",
+            "    ${3:Second}(${4:int})",
+            "$0"
+        ]
+    },
+    "Trait": {
+        "prefix": "trait",
+        "description": "Trait",
+        "body": [
+            "trait ${1:Name}:",
+            "    fn ${2:method}(self) -> ${3:int}",
+            "$0"
+        ]
+    },
+    "Impl": {
+        "prefix": "impl",
+        "description": "Methods of a type",
+        "body": [
+            "impl ${1:Type}:",
+            "    fn ${2:method}(self) -> ${3:int}:",
+            "        $0"
+        ]
+    },
+    "Impl trait": {
+        "prefix": "implfor",
+        "description": "Implement a trait for a type",
+        "body": [
+            "impl ${1:Trait} for ${2:Type}:",
+            "    fn ${3:method}(self) -> ${4:int}:",
+            "        $0"
+        ]
+    },
+    "Match": {
+        "prefix": "match",
+        "description": "Match an enum",
+        "body": [
+            "match ${1:value}:",
+            "    ${2:Some(x)} => ${3:print(x)}",
+            "    _ => ${0:pass}"
+        ]
+    },
+    "If": {
+        "prefix": "if",
+        "description": "If",
+        "body": [
+            "if ${1:condition}:",
+            "    $0"
+        ]
+    },
+    "If else": {
+        "prefix": "ifelse",
+        "description": "If and else",
+        "body": [
+            "if ${1:condition}:",
+            "    ${2:pass}",
+            "else:",
+            "    ${0:pass}"
+        ]
+    },
+    "For": {
+        "prefix": "for",
+        "description": "For loop",
+        "body": [
+            "for ${1:item} in ${2:items}:",
+            "    $0"
+        ]
+    },
+    "For range": {
+        "prefix": "forr",
+        "description": "For loop over a range",
+        "body": [
+            "for ${1:i} in range(${2:0}, ${3:10}):",
+            "    $0"
+        ]
+    },
+    "While": {
+        "prefix": "while",
+        "description": "While loop",
+        "body": [
+            "while ${1:condition}:",
+            "    $0"
+        ]
+    },
+    "Test": {
+        "prefix": "test",
+        "description": "Test function",
+        "body": [
+            "@test",
+            "fn ${1:name}():",
+            "    assert_eq(${2:left}, ${3:right})$0"
+        ]
+    },
+    "Unsafe": {
+        "prefix": "unsafe",
+        "description": "Unsafe block",
+        "body": [
+            "unsafe:",
+            "    $0"
+        ]
+    },
+    "Import": {
+        "prefix": "import",
+        "description": "Import a standard module",
+        "body": [
+            "import std.${1:fs}$0"
+        ]
+    },
+    "Import C": {
+        "prefix": "importc",
+        "description": "Import a C header",
+        "body": [
+            "import c \"${1:header.h}\"$0"
+        ]
+    },
+    "Import C++": {
+        "prefix": "importcpp",
+        "description": "Import a C++ header",
+        "body": [
+            "import cpp \"${1:header.hpp}\" as ${2:name}$0"
+        ]
+    },
+    "Lambda": {
+        "prefix": "lambda",
+        "description": "Lambda",
+        "body": [
+            "fn(${1:x}: ${2:int}) -> ${3:int}: ${0:x}"
+        ]
+    }
+}

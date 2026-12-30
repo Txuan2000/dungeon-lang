@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: struct C `Locked` chỉ dùng được qua con trỏ `ptr[Locked]`
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        let l = g.locked_make()

@@ -1,5 +1,6 @@
 use super::*;
-use facts::no_panic::{inspect, runtime_function_never_panics, Bounds, Report, FIX_CALLEE};
+use dg_ir::caught::runtime_function_never_panics;
+use facts::no_panic::{inspect, Bounds, Report, FIX_CALLEE};
 use std::collections::HashMap;
 
 pub use facts::no_panic::MayPanic;

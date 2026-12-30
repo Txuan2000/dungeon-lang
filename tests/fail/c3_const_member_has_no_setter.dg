@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: Locked_set_id
+import c "cgaps.h" as g
+
+@safe
+fn main():
+    unsafe:
+        g.Locked_set_id(g.locked_shared(), 1)

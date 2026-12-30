@@ -563,6 +563,13 @@ impl Fx<'_, '_> {
         }
         Ok(())
     }
+    fn task_site(&mut self, ret: &Ty) -> R<()> {
+        if matches!(ret, Ty::Receiver(_)) {
+            let l = self.loc_ptr()?;
+            self.call_import("dg_w_task_site", &[l], None)?;
+        }
+        Ok(())
+    }
     fn enter_cleanup_frame(&mut self, slots: &[LocalId]) -> R<()> {
         let pairs = self.tmp(16 * slots.len() as u32 + 8, 8);
         for (n, &l) in slots.iter().enumerate() {
@@ -977,6 +984,7 @@ impl Fx<'_, '_> {
                         }
                     });
                 }
+                self.task_site(&callee.ret)?;
                 self.bt_site()?;
                 let id = self.cg.cfids[*fid].expect("reachable function declared");
                 let fr = self.cg.m.declare_func_in_func(id, self.b.func);
@@ -1245,6 +1253,7 @@ impl Fx<'_, '_> {
                 let mut sig = Signature::new(self.cg.cc);
                 (0..3).for_each(|_| sig.params.push(AbiParam::new(types::I64)));
                 let sr = self.b.import_signature(sig);
+                self.task_site(&ret)?;
                 self.bt_site()?;
                 self.b.ins().call_indirect(sr, code, &[env, out, argv]);
                 let r = if matches!(*ret, Ty::Unit | Ty::Never) {
