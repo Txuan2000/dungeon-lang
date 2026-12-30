@@ -584,9 +584,11 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
         dist.size / 1_000_000
     );
     let archive = tmp.join("archive");
-    let actual = download(dist.url, &archive, Some(dist.size), true)?;
+    let parts = dir.with_file_name(format!(".tmp-parts-{}", dist.sha256));
+    let actual = download(dist.url, &archive, Some(dist.size), true, Some(&parts))?;
     // S10: verify BEFORE extracting anything.
     if actual != dist.sha256 {
+        let _ = fs::remove_dir_all(&parts);
         return Err(format!(
             "SHA-256 của zig không khớp, dừng lại (có thể file bị giả mạo)\n  mong đợi: {}\n  nhận được: {actual}",
             dist.sha256
@@ -627,6 +629,7 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
             "zig {ZIG_VERSION} đã được tiến trình khác cài vào {}",
             dir.display()
         );
+        let _ = fs::remove_dir_all(&parts);
         return Ok(());
     }
     let _ = fs::remove_dir_all(dir);
@@ -636,11 +639,11 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
             return Err(format!("không đổi tên được thư mục zig: {e}"));
         }
     }
+    let _ = fs::remove_dir_all(&parts);
     eprintln!("đã cài zig {ZIG_VERSION} vào {}", dir.display());
     Ok(())
 }
 
-/// Streams `url` (https only) into `dest`; returns the SHA-256 hex of the bytes.
 const SILENT_SERVER: Duration = Duration::from_secs(60);
 
 fn http_agent(https_only: bool, status_as_error: bool, silence: Duration) -> ureq::Agent {
@@ -652,6 +655,7 @@ fn http_agent(https_only: bool, status_as_error: bool, silence: Duration) -> ure
         .timeout_send_request(Some(silence))
         .timeout_recv_response(Some(silence))
         .timeout_per_read(Some(silence))
+        .max_idle_connections_per_host(CONNECTIONS)
         .build()
         .into()
 }
@@ -727,66 +731,334 @@ fn is_passing(e: &ureq::Error) -> bool {
     match e {
         Io(e) => e.kind() != std::io::ErrorKind::TimedOut,
         HostNotFound | ConnectionFailed => true,
-        StatusCode(code) => *code >= 500,
+        StatusCode(code) => *code >= 500 || *code == 429,
         _ => false,
     }
 }
 
-fn download(url: &str, dest: &Path, size: Option<u64>, https_only: bool) -> Result<String, String> {
-    let pauses = [Duration::from_secs(1), Duration::from_secs(3)];
-    for pause in pauses {
-        match download_once(url, dest, size, https_only) {
-            Err(e) if e.passing => eprintln!("{}; thử lại sau {} giây", e.why, pause.as_secs()),
-            done => return done.map_err(|e| e.why),
-        }
-        std::thread::sleep(pause);
-    }
-    download_once(url, dest, size, https_only).map_err(|e| e.why)
+const PART: u64 = 2 << 20;
+const CONNECTIONS: usize = 8;
+
+type Reply = ureq::http::Response<ureq::Body>;
+
+struct Progress {
+    total: Option<u64>,
+    seen: Mutex<(u64, u64)>,
 }
 
-fn download_once(
+impl Progress {
+    fn new(total: Option<u64>) -> Progress {
+        Progress {
+            total,
+            seen: Mutex::new((0, 0)),
+        }
+    }
+
+    fn add(&self, bytes: u64) {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.0 += bytes;
+        let percent = self.total.map_or(0, |total| seen.0 * 100 / total.max(1));
+        if percent >= seen.1 + 10 {
+            seen.1 = percent - percent % 10;
+            eprintln!("  {}%", seen.1);
+        }
+    }
+}
+
+fn not_written(e: std::io::Error) -> Failed {
+    Failed {
+        passing: e.kind() == std::io::ErrorKind::NotFound,
+        why: format!("không ghi được file tạm: {e}"),
+    }
+}
+
+struct Source<'a> {
+    agent: ureq::Agent,
+    url: &'a str,
+}
+
+impl Source<'_> {
+    fn failed(&self, e: ureq::Error) -> Failed {
+        Failed {
+            passing: is_passing(&e),
+            why: format!("tải {} thất bại: {e}", self.url),
+        }
+    }
+
+    fn cut(&self, e: impl std::fmt::Display, passing: bool) -> Failed {
+        Failed {
+            passing,
+            why: format!("lỗi khi tải {}: {e}", self.url),
+        }
+    }
+
+    fn whole(&self) -> Result<Reply, Failed> {
+        self.agent.get(self.url).call().map_err(|e| self.failed(e))
+    }
+
+    fn range(&self, from: u64, to: u64, tag: Option<&str>) -> Result<Reply, ureq::Error> {
+        let mut ask = self
+            .agent
+            .get(self.url)
+            .header("Accept-Encoding", "identity");
+        if let Some(tag) = tag {
+            ask = ask.header("If-Range", tag);
+        }
+        ask.header("Range", format!("bytes={from}-{to}")).call()
+    }
+}
+
+fn header<'r>(reply: &'r Reply, name: &str) -> Option<&'r str> {
+    reply.headers().get(name)?.to_str().ok()
+}
+
+fn total_when_part(reply: &Reply, from: u64, asked_to: u64) -> Option<u64> {
+    if reply.status().as_u16() != 206 || header(reply, "content-encoding").is_some() {
+        return None;
+    }
+    let (range, total) = header(reply, "content-range")?
+        .strip_prefix("bytes ")?
+        .split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let total: u64 = total.parse().ok()?;
+    let whole_part =
+        start.parse() == Ok(from) && end.parse() == Ok(asked_to.min(total.checked_sub(1)?));
+    whole_part.then_some(total)
+}
+
+struct Parts<'a> {
+    source: &'a Source<'a>,
+    dir: &'a Path,
+    total: u64,
+    tag: Option<String>,
+    progress: Progress,
+}
+
+impl Parts<'_> {
+    fn count(&self) -> u64 {
+        self.total.div_ceil(PART)
+    }
+
+    fn size(&self, n: u64) -> u64 {
+        PART.min(self.total - n * PART)
+    }
+
+    fn file(&self, n: u64) -> PathBuf {
+        self.dir.join(n.to_string())
+    }
+
+    fn have(&self, n: u64) -> bool {
+        fs::metadata(self.file(n)).is_ok_and(|m| m.is_file() && m.len() == self.size(n))
+    }
+
+    fn save(&self, n: u64, reply: Reply) -> Result<(), Failed> {
+        let fresh = self.dir.join(format!("{n}.{}", uniq()));
+        let mut file = fs::File::create(&fresh).map_err(not_written)?;
+        let mut body = reply.into_body().into_reader().take(self.size(n) + 1);
+        let copied = std::io::copy(&mut body, &mut file);
+        drop(file);
+        let saved = match copied {
+            Ok(got) if got == self.size(n) => {
+                let moved = fs::rename(&fresh, self.file(n));
+                moved.or_else(|_| rename_when_free(&fresh, &self.file(n)))
+            }
+            Ok(got) => Err(std::io::Error::other(format!("đứt sau {got} byte"))),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = saved {
+            let _ = fs::remove_file(&fresh);
+            if !self.have(n) {
+                return Err(self
+                    .source
+                    .cut(&e, e.kind() != std::io::ErrorKind::TimedOut));
+            }
+        }
+        self.progress.add(self.size(n));
+        Ok(())
+    }
+
+    fn fetch(&self, n: u64) -> Result<(), Failed> {
+        let (from, to) = (n * PART, n * PART + self.size(n) - 1);
+        let reply = self.source.range(from, to, self.tag.as_deref());
+        let reply = reply.map_err(|e| self.source.failed(e))?;
+        if total_when_part(&reply, from, to) != Some(self.total) {
+            return Err(self.source.cut("máy chủ đổi file giữa lúc tải", true));
+        }
+        self.save(n, reply)
+    }
+
+    fn fetch_all(&self, first: Reply) -> Result<(), Failed> {
+        let (here, mut missing): (Vec<u64>, Vec<u64>) =
+            (0..self.count()).rev().partition(|n| self.have(*n));
+        if !here.is_empty() {
+            eprintln!("  tải tiếp, đã có {}/{} phần", here.len(), self.count());
+            self.progress.add(here.iter().map(|n| self.size(*n)).sum());
+        }
+        let workers = missing.len().min(CONNECTIONS);
+        let mut first = (missing.pop_if(|n| *n == 0)).map(|_| first);
+        let left = Mutex::new(missing);
+        let next = || left.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let work = |first: Option<Reply>| {
+            let mut n = 0;
+            let mut done = first.map(|reply| self.save(n, reply));
+            loop {
+                if let Some(Err(e)) = done {
+                    left.lock().unwrap_or_else(|e| e.into_inner()).push(n);
+                    return Some(e);
+                }
+                n = next()?;
+                done = Some(self.fetch(n));
+            }
+        };
+        let failures: Vec<Failed> = std::thread::scope(|s| {
+            let started: Vec<_> = (0..workers)
+                .map(|_| {
+                    let reply = first.take();
+                    s.spawn(|| work(reply))
+                })
+                .collect();
+            started
+                .into_iter()
+                .filter_map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                .collect()
+        });
+        if left
+            .into_inner()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let worst = failures.into_iter().min_by_key(|e| e.passing);
+        Err(worst.unwrap_or_else(|| self.source.cut("thiếu dữ liệu", true)))
+    }
+
+    fn join_into(&self, dest: &Path) -> Result<String, Failed> {
+        let mut out = fs::File::create(dest).map_err(not_written)?;
+        let mut hasher = Sha256::new();
+        for n in 0..self.count() {
+            let part = fs::read(self.file(n)).map_err(not_written)?;
+            hasher.update(&part);
+            out.write_all(&part).map_err(not_written)?;
+        }
+        Ok(hex(&hasher.finalize()))
+    }
+}
+
+fn kept_parts(dir: &Path) -> usize {
+    fs::read_dir(dir).map_or(0, |files| {
+        let names = files.flatten().map(|f| f.file_name());
+        names.filter(|n| !n.to_string_lossy().contains('.')).count()
+    })
+}
+
+/// Streams `url` (https only) into `dest`; returns the SHA-256 hex of the bytes. Large files come in
+/// parts over several connections. `keep` holds the finished parts for the next try, and is only for a
+/// file whose hash the caller knows and checks.
+fn download(
     url: &str,
     dest: &Path,
     size: Option<u64>,
     https_only: bool,
-) -> Result<String, Failed> {
-    let agent = http_agent(https_only, true, SILENT_SERVER);
-    let mut resp = agent.get(url).call().map_err(|e| Failed {
-        passing: is_passing(&e),
-        why: format!("tải {url} thất bại: {e}"),
-    })?;
-    let total = size.or_else(|| resp.body().content_length());
-    let mut reader = resp.body_mut().as_reader();
-    let disk = |e: std::io::Error| Failed::for_good(format!("không ghi được file tạm: {e}"));
-    let mut file = fs::File::create(dest).map_err(disk)?;
-    let mut hasher = Sha256::new();
-    let (mut buf, mut got, mut last_pct) = (vec![0u8; 1 << 16], 0u64, 0u64);
+    keep: Option<&Path>,
+) -> Result<String, String> {
+    let private = dest.with_extension("parts");
+    let dir = keep.unwrap_or(&private);
+    let source = Source {
+        agent: http_agent(https_only, true, SILENT_SERVER),
+        url,
+    };
+    let mut pauses = [1, 3].iter();
     loop {
-        let n = reader.read(&mut buf).map_err(|e| Failed {
-            passing: e.kind() != std::io::ErrorKind::TimedOut,
-            why: format!("lỗi khi tải {url}: {e}"),
-        })?;
-        if n == 0 {
-            break;
+        if keep.is_none() {
+            let _ = fs::remove_dir_all(dir);
         }
-        if got + n as u64 > MAX_DOWNLOAD {
-            return Err(Failed::for_good(format!(
-                "{url} lớn hơn {} MiB, dừng lại",
-                MAX_DOWNLOAD >> 20
-            )));
+        let before = kept_parts(dir);
+        let e = match download_once(&source, dest, size, dir, keep.is_some()) {
+            Err(e) => e,
+            Ok(hash) => {
+                let _ = fs::remove_dir_all(&private);
+                return Ok(hash);
+            }
+        };
+        if keep.is_some() && kept_parts(dir) > before {
+            pauses = [1, 3].iter();
+        } else if !e.passing {
+            return Err(e.why);
+        }
+        let Some(pause) = pauses.next() else {
+            return Err(e.why);
+        };
+        eprintln!("{}; thử lại sau {pause} giây", e.why);
+        std::thread::sleep(Duration::from_secs(*pause));
+    }
+}
+
+fn download_once(
+    source: &Source,
+    dest: &Path,
+    size: Option<u64>,
+    dir: &Path,
+    pinned: bool,
+) -> Result<String, Failed> {
+    let reply = match source.range(0, PART - 1, None) {
+        Err(ureq::Error::StatusCode(416)) => source.whole()?,
+        reply => reply.map_err(|e| source.failed(e))?,
+    };
+    if reply.status().as_u16() != 206 {
+        return stream(source, reply, dest, size);
+    }
+    let tag = header(&reply, "etag").filter(|t| !t.starts_with("W/"));
+    let tag = tag.map(String::from);
+    match total_when_part(&reply, 0, PART - 1) {
+        Some(total) if total > MAX_DOWNLOAD => Err(too_big(source.url)),
+        Some(total) if pinned || tag.is_some() || total <= PART => {
+            fs::create_dir_all(dir).map_err(not_written)?;
+            let parts = Parts {
+                source,
+                dir,
+                total,
+                tag,
+                progress: Progress::new(Some(total)),
+            };
+            parts.fetch_all(reply)?;
+            parts.join_into(dest)
+        }
+        _ => stream(source, source.whole()?, dest, size),
+    }
+}
+
+fn too_big(url: &str) -> Failed {
+    let limit = MAX_DOWNLOAD >> 20;
+    Failed::for_good(format!("{url} lớn hơn {limit} MiB, dừng lại"))
+}
+
+fn stream(
+    source: &Source,
+    mut reply: Reply,
+    dest: &Path,
+    size: Option<u64>,
+) -> Result<String, Failed> {
+    let progress = Progress::new(size.or_else(|| reply.body().content_length()));
+    let mut reader = reply.body_mut().as_reader();
+    let mut file = fs::File::create(dest).map_err(not_written)?;
+    let mut hasher = Sha256::new();
+    let (mut buf, mut got) = (vec![0u8; 1 << 16], 0u64);
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| source.cut(&e, e.kind() != std::io::ErrorKind::TimedOut))?;
+        if n == 0 {
+            return Ok(hex(&hasher.finalize()));
+        }
+        got += n as u64;
+        if got > MAX_DOWNLOAD {
+            return Err(too_big(source.url));
         }
         hasher.update(&buf[..n]);
-        file.write_all(&buf[..n]).map_err(disk)?;
-        got += n as u64;
-        if let Some(total) = total {
-            let pct = got * 100 / total.max(1);
-            if pct >= last_pct + 10 {
-                last_pct = pct - pct % 10;
-                eprintln!("  {last_pct}%");
-            }
-        }
+        file.write_all(&buf[..n]).map_err(not_written)?;
+        progress.add(n as u64);
     }
-    Ok(hex(&hasher.finalize()))
 }
 
 /// `~/.dg/cache/src/<sha256>`: extracted c-dep sources (may not exist yet).
@@ -903,8 +1175,11 @@ pub(crate) fn fetch_archive(
     let res = (|| {
         eprintln!("đang tải {url}...");
         let archive = tmp.join("archive");
-        let actual = download(url, &archive, None, https_only)?;
+        let keep = expected.map(|sha| root.join(format!(".tmp-parts-{sha}")));
+        let actual = download(url, &archive, None, https_only, keep.as_deref())?;
+        let forget_parts = || keep.as_ref().map(fs::remove_dir_all);
         if let Some(e) = expected.filter(|e| *e != actual) {
+            forget_parts();
             return Err(format!(
                 "SHA-256 của {url} không khớp, dừng lại (có thể file bị giả mạo)
   mong đợi: {e}
@@ -937,6 +1212,7 @@ pub(crate) fn fetch_archive(
                 Err(_) => {}
             }
         }
+        forget_parts();
         Ok((dest, actual))
     })();
     let _ = fs::remove_dir_all(&tmp);
@@ -3514,17 +3790,169 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nhalf",
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nwhole",
         ]);
-        let hash = download(&url, &dest, None, false).unwrap();
+        let hash = download(&url, &dest, None, false, None).unwrap();
         server.join().unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"whole");
         assert_eq!(hash, hex(&Sha256::digest(b"whole")));
 
         let (url, server) =
             answer_in_turn(&["HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"]);
-        let err = download(&url, &dest, None, false).unwrap_err();
+        let err = download(&url, &dest, None, false, None).unwrap_err();
         server.join().unwrap();
         assert!(err.contains("404"), "{err}");
         let _ = fs::remove_file(&dest);
+    }
+
+    struct Mirror {
+        file: Mutex<Vec<u8>>,
+        tag: Mutex<Option<&'static str>>,
+        asked: Mutex<Vec<String>>,
+        cut_first: AtomicUsize,
+        ranges: bool,
+    }
+
+    impl Mirror {
+        fn new(bytes: usize, tag: Option<&'static str>, cut_first: usize, ranges: bool) -> Mirror {
+            Mirror {
+                file: Mutex::new((0..bytes).map(|i| (i * 31 % 251) as u8).collect()),
+                tag: Mutex::new(tag),
+                asked: Mutex::new(vec![]),
+                cut_first: AtomicUsize::new(cut_first),
+                ranges,
+            }
+        }
+
+        fn serve(self) -> (String, std::sync::Arc<Mirror>) {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/x", l.local_addr().unwrap());
+            let mirror = std::sync::Arc::new(self);
+            let served = mirror.clone();
+            std::thread::spawn(move || {
+                for client in l.incoming() {
+                    let (mirror, client) = (served.clone(), client.unwrap());
+                    std::thread::spawn(move || mirror.answer(client));
+                }
+            });
+            (url, mirror)
+        }
+
+        fn answer(&self, mut client: std::net::TcpStream) {
+            let mut ask = vec![0u8; 4096];
+            let n = client.read(&mut ask).unwrap();
+            let ask = String::from_utf8_lossy(&ask[..n]).to_lowercase();
+            let of = |name: &str| {
+                ask.lines()
+                    .find_map(|l| l.strip_prefix(name))
+                    .map(str::trim)
+            };
+            let (file, tag) = (self.file.lock().unwrap().clone(), *self.tag.lock().unwrap());
+            let same = of("if-range:").is_none_or(|t| Some(t) == tag);
+            let range = of("range: bytes=").filter(|_| self.ranges && same);
+            self.asked
+                .lock()
+                .unwrap()
+                .push(range.unwrap_or("all").into());
+            let etag = tag.map_or(String::new(), |t| format!("ETag: {t}\r\n"));
+            let (head, body) = match range.and_then(|r| r.split_once('-')) {
+                Some((from, to)) => {
+                    let from: usize = from.parse().unwrap();
+                    let to = to.parse::<usize>().unwrap().min(file.len() - 1);
+                    let head = format!(
+                        "206 Partial Content\r\nContent-Range: bytes {from}-{to}/{}",
+                        file.len()
+                    );
+                    (head, &file[from..=to])
+                }
+                None => ("200 OK".into(), &file[..]),
+            };
+            let head = format!(
+                "HTTP/1.1 {head}\r\n{etag}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = client.write_all(head.as_bytes());
+            let cut = self
+                .cut_first
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+            let _ = client.write_all(if cut { &body[..body.len() / 2] } else { body });
+        }
+
+        fn requests(&self) -> usize {
+            std::mem::take(&mut *self.asked.lock().unwrap()).len()
+        }
+    }
+
+    fn download_folder(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("dg-parts-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn a_large_file_comes_in_parts_that_survive_cut_connections() {
+        let root = download_folder("cut");
+        let size = PART as usize * 5 + 77;
+        let (url, mirror) = Mirror::new(size, Some("\"a\""), 3, true).serve();
+        let file = mirror.file.lock().unwrap().clone();
+        let dest = root.join("file");
+        let hash = download(&url, &dest, None, false, None).unwrap();
+        assert!(fs::read(&dest).unwrap() == file && hash == hex(&Sha256::digest(&file)));
+        assert!(mirror.requests() >= 9);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+
+        let keep = root.join("keep");
+        download(&url, &dest, None, false, Some(&keep)).unwrap();
+        assert_eq!(mirror.requests(), 6);
+        fs::remove_file(keep.join("3")).unwrap();
+        fs::write(keep.join("1"), "short").unwrap();
+        fs::remove_file(&dest).unwrap();
+        assert_eq!(
+            download(&url, &dest, None, false, Some(&keep)).unwrap(),
+            hash
+        );
+        assert_eq!(mirror.requests(), 3);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn two_versions_of_a_file_are_never_mixed() {
+        let root = download_folder("mixed");
+        let dest = root.join("file");
+        let size = PART as usize * 2;
+        let (url, mirror) = Mirror::new(size, None, 0, true).serve();
+        download(&url, &dest, None, false, None).unwrap();
+        assert_eq!(*mirror.asked.lock().unwrap(), ["0-2097151", "all"]);
+
+        let (url, mirror) = Mirror::new(size, Some("\"a\""), 0, true).serve();
+        let source = Source {
+            agent: http_agent(false, true, SILENT_SERVER),
+            url: &url,
+        };
+        let first = source.range(0, PART - 1, None).unwrap();
+        *mirror.tag.lock().unwrap() = Some("\"b\"");
+        let parts = Parts {
+            source: &source,
+            dir: &root,
+            total: size as u64,
+            tag: Some("\"a\"".into()),
+            progress: Progress::new(None),
+        };
+        let e = parts.fetch_all(first).unwrap_err();
+        assert!(e.passing && e.why.contains("đổi file"), "{}", e.why);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_server_without_ranges_still_works() {
+        let root = download_folder("plain");
+        let (url, mirror) = Mirror::new(PART as usize * 3, Some("\"a\""), 0, false).serve();
+        let keep = root.join("keep");
+        let dest = root.join("file");
+        download(&url, &dest, None, false, Some(&keep)).unwrap();
+        assert!(fs::read(&dest).unwrap() == *mirror.file.lock().unwrap());
+        assert_eq!(mirror.requests(), 1);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
