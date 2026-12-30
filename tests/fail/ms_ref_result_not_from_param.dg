@@ -1,0 +1,9 @@
+# expect-error-line: 6
+# hint: giá trị trả về kiểu `ref` phải lấy từ tham số `xs`
+
+fn pick(xs: list[str]) -> ref str:
+    let other = ["a"]
+    return other[0]
+
+fn main():
+    print(pick(["b"]))

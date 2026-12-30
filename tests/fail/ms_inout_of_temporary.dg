@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: đối số `inout` phải là biến khai báo bằng `var`
+
+fn grow(xs: inout list[int]):
+    xs.push(1)
+
+fn main():
+    grow([1, 2])

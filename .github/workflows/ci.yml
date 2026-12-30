@@ -63,6 +63,7 @@ jobs:
       - run: bash scripts/check_host_access.sh
       - run: python3 scripts/check_runtime_globals.py
       - run: python3 scripts/test_ci_scope.py
+      - run: python3 scripts/test_check_ownership_rules.py
 
   # R-09: known-vulnerability scan of Cargo.lock (ignores live in .cargo/audit.toml, each with a reason).
   audit:
@@ -103,6 +104,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/setup
       - run: DG_TEST_WASM=1 bash scripts/ci_test.sh run-all
+      - run: python3 scripts/check_ownership_rules.py target/debug/dg
       - name: Raylib game in a virtual display
         shell: bash
         run: |

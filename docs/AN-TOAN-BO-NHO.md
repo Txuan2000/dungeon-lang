@@ -4,6 +4,8 @@ Báo cáo cho người đã biết Rust. Phạm vi: các lớp lỗi mà borrow 
 chặn (hoặc làm cho không thể xảy ra) bằng cách nào, và chỗ nào còn hở. Mọi khẳng định bên dưới có một
 chương trình trong `tests/`; các chỗ hở nằm trong `tests/msafety/known_holes/` (không chạy bởi `run_all.sh`).
 
+Luật đầy đủ, có số hiệu và test của từng luật: [`spec/OWNERSHIP.md`](spec/OWNERSHIP.md).
+
 ## 1. Mô hình trong một trang
 
 - **Giá trị, không phải tham chiếu (mutable value semantics, như Hylo/Swift).** Gán, đưa vào list/field, bắt

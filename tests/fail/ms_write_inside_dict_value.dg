@@ -1,0 +1,7 @@
+# expect-error-line: 6
+# hint: không sửa trực tiếp được bên trong phần tử dict
+
+fn main():
+    var rows: dict[str, list[int]] = {"a": [1]}
+    rows["a"].push(2)
+    print(rows.len())

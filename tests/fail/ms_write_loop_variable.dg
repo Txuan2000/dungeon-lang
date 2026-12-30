@@ -1,0 +1,8 @@
+# expect-error-line: 7
+# hint: không sửa được `word`: biến của `match`/`for` chỉ đọc
+
+fn main():
+    var words = [["a"], ["b"]]
+    for word in words:
+        word.push("c")
+    print(words.len())

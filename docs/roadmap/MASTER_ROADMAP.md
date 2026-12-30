@@ -85,7 +85,7 @@ Cột "Chặn bởi" trống nghĩa là làm ngay được. Mỗi việc là m�
 ### Phase 1. An toàn bộ nhớ và sở hữu
 
 - **Mục tiêu:** một lỗi trong bộ kiểm sở hữu không còn đi thẳng tới lỗi bộ nhớ.
-- **Hiện trạng:** luật chạy được, 330 chương trình bị từ chối đúng; 11 lỗ đã tìm và sửa, bảy trong đó lọt qua bộ kiểm; không có người gác thứ hai.
+- **Hiện trạng:** luật chạy được, 330 chương trình bị từ chối đúng; 11 lỗ đã tìm và sửa, bảy trong đó lọt qua bộ kiểm; không có người gác thứ hai. **Đã xong T1.1 và T1.2:** 27 luật ở `docs/spec/OWNERSHIP.md`, script đối chiếu với mã và test.
 - **Khoảng cách:** G-01 tới G-05.
 - **Phụ thuộc:** G0, riêng T1.1, T1.6 và T1.7 làm ngay được.
 
