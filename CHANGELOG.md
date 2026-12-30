@@ -4,6 +4,10 @@
 
 ## [Chưa phát hành]
 
+## [0.1.7] — 2026-12-30
+
+Dùng thẳng thư viện C++ và crate Rust, vẽ đồ hoạ ngay trong thư viện chuẩn, và bộ kiểm sở hữu có thêm một lớp kiểm thứ hai trong lúc phát triển `dg`.
+
 **Cần để ý khi nâng cấp:** struct C cần căn lề trên 16 byte nay chỉ dùng qua `ptr[...]`; trước đây giữ nó theo giá trị trong `list` có thể gây lỗi bộ nhớ.
 `==` trên struct C có field không nhập được nay là lỗi biên dịch; trước đây nó bỏ qua các field đó và có thể trả `true` sai.
 `array[T, N]` với chỉ số hằng ngoài phạm vi nay không biên dịch được, kể cả ở nhánh không bao giờ chạy tới.
