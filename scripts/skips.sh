@@ -7,6 +7,7 @@ skip_lines() {
 allowed_skips=(
     '^((l-)?cargo-test$|ci-)~^skipped .*(không có trên js|JS chạy .* không có thread|trên JS các thân chạy trên cùng một thread)~đích JS không có thread (theo thiết kế)~'
     '^((l-)?cargo-test$|ci-)~^skipped .*header C .* không dùng được trên target js~đích JS không hỗ trợ FFI C (theo thiết kế)~'
+    '^((l-)?cargo-test$|ci-)~^skipped .*(\(con trỏ C \(FFI\)|`Weak`) không chạy được trên đích JavaScript~đích JS không có con trỏ C và không có Weak (theo thiết kế)~'
     '^((l-)?cargo-test$|ci-)~^[a-z/]+: [0-9]+ passed, [0-9]+ skipped~dòng tổng hợp của các dòng skipped riêng lẻ ở trên~'
     '^((l-)?cargo-test$|ci-)~DG_TEST_REAL_TARBALLS not set~cài gói ký thật qua mạng: nằm trong giới hạn cố hữu~'
     '^(run-all$|ci-)~SKIP js .*\(FFI\)~đích JS không hỗ trợ FFI C (theo thiết kế)~'
