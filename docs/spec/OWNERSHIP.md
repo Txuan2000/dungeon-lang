@@ -226,7 +226,7 @@ thì chỉ gọi được trong `unsafe:`.
 Các hàm `*_raw` tin đối số của người gọi, nên chỉ `std` được dùng.
 - **Lỗi:** `là hàm nội bộ của module std`, `đây là hàm nội bộ của std`
 - **Mã:** `is_std_private`, `fn_value`, `call_fn`
-- **Từ chối:** `c49_catch_next_is_internal`, `std_extern_child_start_raw`, `std_extern_dtls_raw`, `std_extern_fn_value`, `std_extern_fs_read_file_raw`, `std_extern_interrupt_raw`, `std_extern_net_write_raw`, `std_extern_sqlite_raw`, `std_extern_term_raw`
+- **Từ chối:** `c49_catch_next_is_internal`, `std_extern_child_start_raw`, `std_extern_dtls_raw`, `std_extern_fn_value`, `std_extern_fs_read_file_raw`, `std_extern_graphics_raw`, `std_extern_interrupt_raw`, `std_extern_net_write_raw`, `std_extern_sqlite_raw`, `std_extern_term_raw`
 - **Nhận:** `c49_task_catch_panic`
 
 ## Người gác thứ hai trên IR
@@ -241,6 +241,14 @@ trong `docs/AN-TOAN-BO-NHO.md`; và IR bị làm hỏng cố ý (bỏ lệnh xó
 
 Ngoài tầm của nó: thứ tự trạng thái của một task đang treo (biến nằm trong khung task được coi là không biết), closure đã lưu có bắt `Rc` rồi gửi sang thread (kiểu của closure trong IR không ghi điều đó),
 đường giải phóng khi panic (lỗ 10), và runtime C. Các phần này do ASan và TSan trên CI giữ.
+
+## Chương trình sinh ngẫu nhiên
+
+`scripts/fuzz_ownership.py` sinh hàm có view, closure, `inout`, vòng lặp, `match` theo dạng luật cho phép, rồi thêm một đoạn cố ý sai vào bản sao của từng hàm. Hàm được nhận phải chạy đúng, không có báo cáo từ
+`owncheck` và (trên Linux) từ ASan; bản cố ý sai phải bị từ chối. Chạy ở kiểm nhanh (20 giây), job `backends` (3 phút) và `fuzz-long.yml` (30 phút).
+
+Đo ngày 30/12/2026: gỡ từng phép kiểm trong 25 phép của compiler rồi chạy bộ sinh. 23 phép bị phát hiện mất, trong đó 22 phép sau 1 tới 2 giây và O-14 sau 35 giây. Hai phép không bị phát hiện là hai nhánh "giữ khoản mượn tới hết khối" trong
+`Loan::follow` (closure nhắc tới khoản mượn, và gán khoản mượn cho biến khác): 18 chương trình viết tay để lách qua cũng không lọt, vì O-14 và O-17 đã chặn trước. Chúng được giữ làm lớp thứ hai.
 
 ## Phần do lúc chạy giữ
 

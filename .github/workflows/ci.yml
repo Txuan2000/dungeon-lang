@@ -113,6 +113,7 @@ jobs:
           (cd examples/raylib_game && ../../target/debug/dg build --target linux-x64-gnu)
           DG_TEST_GUI=1 xvfb-run -a -s '-screen 0 1280x720x24' cargo test -p dg --test milestones -- --nocapture | tee gui.log
           ! grep -q '^SKIP raylib' gui.log
+          xvfb-run -a -s '-screen 0 1280x720x24' bash scripts/check_window.sh target/debug/dg
 
   test-windows:
     needs: scope
@@ -276,6 +277,8 @@ jobs:
       - run: cargo build -p dg
       - name: New random programs do the same on every backend
         run: python3 scripts/fuzz_backends.py target/debug/dg --seconds 180 --seed "${GITHUB_RUN_ID}000" --keep different-programs
+      - name: Random programs that the ownership rules must accept or reject correctly
+        run: python3 scripts/fuzz_ownership.py target/debug/dg --seconds 180 --seed "${GITHUB_RUN_ID}000" --asan 5 --keep different-programs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: failure()
         with:
