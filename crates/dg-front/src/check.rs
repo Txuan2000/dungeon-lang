@@ -316,8 +316,6 @@ pub struct Cx<'g> {
     contract: Option<(ContractKind, VarId)>,
 }
 
-/// Check one function instance. Returns the tables (None if this instance had errors) and
-/// generic instances it needs.
 #[allow(clippy::too_many_arguments)]
 pub fn check_fn(
     g: &Globals,
@@ -328,7 +326,7 @@ pub fn check_fn(
     main_file: FileId,
     main_src: &str,
     collect_hovers: bool,
-) -> (Option<Tables>, Vec<HoverInfo>, Vec<MemberSet>) {
+) -> (Tables, Vec<HoverInfo>, Vec<MemberSet>) {
     // a default method of a trait names `Self` / the trait's parameters
     *g.alias.borrow_mut() = g.fns[f].aliases.clone();
     let r = check_fn_in(
@@ -355,7 +353,7 @@ fn check_fn_in(
     main_file: FileId,
     main_src: &str,
     collect_hovers: bool,
-) -> (Option<Tables>, Vec<HoverInfo>, Vec<MemberSet>) {
+) -> (Tables, Vec<HoverInfo>, Vec<MemberSet>) {
     let fd = &g.fns[f];
     let mut cx = Cx {
         g,
@@ -502,13 +500,8 @@ fn check_fn_in(
     cx.finalize(requests);
     let hovers = cx.finish_hovers();
     let members = cx.finish_members();
-    let had_err = cx.diags.iter().any(|d| d.severity == Severity::Error);
     diags.append(&mut cx.diags);
-    if had_err {
-        (None, hovers, members)
-    } else {
-        (Some(cx.t), hovers, members)
-    }
+    (cx.t, hovers, members)
 }
 
 fn contracts(body: &Block) -> impl Iterator<Item = (ContractKind, &Expr)> {

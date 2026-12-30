@@ -554,5 +554,6 @@ pub enum Clause {
 pub mod asynclower;
 pub mod caught;
 pub mod contract;
+pub mod owncheck;
 pub mod prune;
 pub mod validate;

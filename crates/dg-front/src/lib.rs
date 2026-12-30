@@ -273,6 +273,7 @@ pub enum Mode {
     /// checked like a program but a missing `main` is not an error. Never built or run.
     Library,
     Verify,
+    DespiteErrors,
 }
 
 /// Like `compile`/`compile_tests`/`compile_python` (by `mode`), with user-module loading.
@@ -747,7 +748,7 @@ fn run_pipeline(
         for hover in fn_hovers {
             push_hover(&mut hovers, &mut hover_spans, hover, main_file);
         }
-        tables.push(table);
+        tables.push(Some(table));
         blame_caller(&mut diags, before, i, &callers, sm);
         let known = order.len();
         for (callee, targs, span) in reqs {
@@ -767,7 +768,10 @@ fn run_pipeline(
             break;
         }
     }
-    if diags.iter().any(|d| d.severity == Severity::Error) {
+    let lower_anyway = mode == Mode::DespiteErrors
+        && tables.len() == order.len()
+        && tables.iter().all(|t| t.is_some());
+    if !lower_anyway && diags.iter().any(|d| d.severity == Severity::Error) {
         let refs = g.refs.take().unwrap_or_default();
         return (Err(finish(diags)), hovers, Extra { refs, members });
     }

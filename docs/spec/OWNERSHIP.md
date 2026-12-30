@@ -229,6 +229,19 @@ Các hàm `*_raw` tin đối số của người gọi, nên chỉ `std` đượ
 - **Từ chối:** `c49_catch_next_is_internal`, `std_extern_child_start_raw`, `std_extern_dtls_raw`, `std_extern_fn_value`, `std_extern_fs_read_file_raw`, `std_extern_interrupt_raw`, `std_extern_net_write_raw`, `std_extern_sqlite_raw`, `std_extern_term_raw`
 - **Nhận:** `c49_task_catch_panic`
 
+## Người gác thứ hai trên IR
+
+`dg_ir::owncheck` kiểm lại kết quả hạ mã mà không dùng gì của bộ kiểm ở front end: chỉ đọc IR, theo từng biến xem nó đang giữ giá trị, đã chuyển đi hay đã giải phóng,
+và mỗi tham chiếu đang trỏ vào đâu. Nó báo: đọc hoặc mượn thứ đã chuyển đi, giải phóng hai lần, bỏ sót giải phóng, ghi đè khi chưa giải phóng, dùng tham chiếu sau khi gốc
+bị sửa hay giải phóng, tham chiếu hay handle thoát ra khỏi hàm, sửa qua tham chiếu chỉ đọc, gửi `Rc` hay `ptr` sang thread khác. Có báo cáo nghĩa là **compiler có lỗi**, không phải chương trình.
+
+Bản debug của `dg` (bộ test và CI dùng bản này) chạy nó sau khi hạ mã, sau `move_last_uses`, sau khi hạ `async` và sau `dg-opt`. Bản phát hành không chạy: nó thêm khoảng 6 ms mỗi lần, bằng 40% thời gian của `dg check`.
+Test ở `crates/dg-front/tests/owncheck.rs`: mọi chương trình trong `tests/run` không có báo cáo ở cả ba bước; các chương trình `tests/fail/ms_*` được hạ mã bất chấp lỗi thì phải bị bắt lại, gồm các lỗ cũ 1, 2, 6, 7, 8, 9 và 11
+trong `docs/AN-TOAN-BO-NHO.md`; và IR bị làm hỏng cố ý (bỏ lệnh xóa sau khi move, giải phóng hai lần, dùng chung thay vì sao chép) phải bị bắt 100%.
+
+Ngoài tầm của nó: thứ tự trạng thái của một task đang treo (biến nằm trong khung task được coi là không biết), closure đã lưu có bắt `Rc` rồi gửi sang thread (kiểu của closure trong IR không ghi điều đó),
+đường giải phóng khi panic (lỗ 10), và runtime C. Các phần này do ASan và TSan trên CI giữ.
+
 ## Phần do lúc chạy giữ
 
 Các điều sau không kiểm được lúc biên dịch. Chúng dừng bằng panic có vị trí, không bao giờ thành lỗi bộ nhớ: chỉ số ngoài phạm vi, tràn số, đọc con trỏ null trong `unsafe:`,

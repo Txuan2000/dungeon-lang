@@ -538,7 +538,7 @@ fn front(
                 true => dg_ir::validate::validate(&out.program),
                 false => dg_ir::validate::validate_without_entry(&out.program),
             };
-            if let Err(errs) = valid {
+            if let Err(errs) = valid.and_then(|()| owners_agree(&out.program)) {
                 return Err(Some(format!(
                     "lỗi nội bộ của dg: IR không hợp lệ (đây là bug của compiler, không phải lỗi trong code của bạn):\n  {}",
                     errs.join("\n  ")
@@ -1063,8 +1063,16 @@ fn lower_async(p: &mut dg_ir::Program) -> Result<(), Option<String>> {
     still_valid(p, "biến async thành máy trạng thái")
 }
 
+fn owners_agree(p: &dg_ir::Program) -> Result<(), Vec<String>> {
+    match cfg!(debug_assertions) {
+        true => dg_ir::owncheck::check(p),
+        false => Ok(()),
+    }
+}
+
 fn still_valid(p: &dg_ir::Program, step: &str) -> Result<(), Option<String>> {
-    dg_ir::validate::validate(p).map_err(|e| {
+    let checked = dg_ir::validate::validate(p).and_then(|()| owners_agree(p));
+    checked.map_err(|e| {
         Some(format!(
             "nội bộ: IR sau khi {step} không hợp lệ:\n{}",
             e.join("\n")
