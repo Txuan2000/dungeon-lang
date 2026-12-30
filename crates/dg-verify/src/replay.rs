@@ -141,12 +141,14 @@ fn calling(p: &Program, name: String, f: FuncId, args: &[Value]) -> Func {
         body: vec![],
     };
     let mut given = vec![];
+    let mut held = vec![];
     for (x, v) in callee.params.iter().zip(args) {
         let o = main.operand(v);
         let ty = &callee.locals[*x].ty;
         given.push(match ty {
             Ty::Ref(t) => {
                 let x = main.local((**t).clone(), Rvalue::Use(o));
+                held.push(x);
                 let r = main.local(ty.clone(), Rvalue::Ref(Place::Local(x)));
                 main.moved(r)
             }
@@ -156,10 +158,10 @@ fn calling(p: &Program, name: String, f: FuncId, args: &[Value]) -> Func {
     let call = Rvalue::Call(f, given);
     match callee.ret {
         Ty::Unit | Ty::Never => main.body.push(Stmt::Eval(call)),
-        _ => {
-            main.local(callee.ret.clone(), call);
-        }
+        _ => held.push(main.local(callee.ret.clone(), call)),
     }
+    let ends = held.into_iter().map(|x| Stmt::Drop(Place::Local(x)));
+    main.body.extend(ends);
     main.body.push(Stmt::Return(None));
     Func {
         name,
