@@ -59,5 +59,10 @@ jobs:
         run: |
           rustup target add aarch64-pc-windows-gnullvm wasm32-wasip1
           echo DG_TEST_RUST=1 >> "$GITHUB_ENV"
+      - name: Rust crates on Linux ARM64
+        if: matrix.name == 'linux-arm64' && matrix.part == 'dg'
+        run: |
+          rustup target add aarch64-unknown-linux-musl
+          DG_TEST_RUST=1 cargo test -q -p dg --test rust_direct
       - shell: bash
         run: bash scripts/ci_test.sh ${{ matrix.part }}
