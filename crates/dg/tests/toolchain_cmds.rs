@@ -3,6 +3,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const OLD_HASH: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const HAS_A_SOLVER: bool = cfg!(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+));
 
 struct Home {
     dir: PathBuf,
@@ -100,7 +106,11 @@ fn list_names_every_state() {
     assert!(line(".tmp-zig").contains("không dùng nữa"));
     assert!(line("cũ 111111111111").contains("không dùng nữa"));
     assert!(line("bitwuzla/mine").contains("không do dg quản lý"));
-    assert!(line("bitwuzla ").contains("chưa cài"));
+    let solver = match HAS_A_SOLVER {
+        true => "chưa cài",
+        false => "không hỗ trợ máy này",
+    };
+    assert!(line("bitwuzla ").contains(solver), "{t}");
     assert!(t.contains("dg toolchain remove --unused"));
 }
 
