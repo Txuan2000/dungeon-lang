@@ -93,6 +93,9 @@ const YAML_SRC: &str = include_str!("../std/yaml.dg");
 const QR_SRC: &str = include_str!("../std/qr.dg");
 const DIFF_SRC: &str = include_str!("../std/diff.dg");
 const SQLITE_SRC: &str = include_str!("../std/sqlite.dg");
+const IMAGE_SRC: &str = include_str!("../std/image.dg");
+const FONT_SRC: &str = include_str!("../std/font.dg");
+const GRAPHICS_SRC: &str = include_str!("../std/graphics.dg");
 const SDP_SRC: &str = include_str!("../std/sdp.dg");
 const ICE_SRC: &str = include_str!("../std/ice.dg");
 const TURN_SRC: &str = include_str!("../std/turn.dg");
@@ -140,6 +143,9 @@ const STD: &[(&str, &str)] = &[
     ("qr", QR_SRC),
     ("diff", DIFF_SRC),
     ("sqlite", SQLITE_SRC),
+    ("image", IMAGE_SRC),
+    ("font", FONT_SRC),
+    ("graphics", GRAPHICS_SRC),
     ("sdp", SDP_SRC),
     ("ice", ICE_SRC),
     ("turn", TURN_SRC),

@@ -1,0 +1,283 @@
+## Ảnh trong bộ nhớ và file PNG (ISO/IEC 15948), viết hoàn toàn bằng Dungeon: file hỏng hay cố ý phá chỉ trả lỗi.
+##
+##     import std.fs
+##     import std.image
+##
+##     match fs.read_bytes("nhan-vat.png"):
+##         Ok(data) =>
+##             match image.read_png(data, 16777216):
+##                 Ok(img) => print(img.width, img.height)
+##                 Err(e) => print(e.text())
+##         Err(e) => print(e)
+##
+## `read_png` đọc mọi loại PNG (xám, bảng màu, 16 bit, xen kẽ); `write_png` ghi ảnh RGBA 8 bit.
+
+import std.gzip
+
+## Lỗi đọc ảnh: dữ liệu hỏng hoặc bị cắt, hoặc ảnh nhiều điểm hơn giới hạn.
+enum Error:
+    Broken
+    TooLarge
+
+impl Error:
+    ## Mô tả tiếng Việt.
+    fn text(self) -> str:
+        match self:
+            Broken => return "ảnh PNG hỏng"
+            TooLarge => return "ảnh PNG vượt giới hạn"
+
+## Ảnh: mỗi điểm 4 byte đỏ, lục, lam, độ đục; từ trái sang phải, từ trên xuống dưới.
+struct Image:
+    width: int
+    height: int
+    pixels: list[u8]
+
+## @internal
+const SIGNATURE: array[u8, 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+
+## @internal
+struct Header:
+    width: int
+    height: int
+    depth: int
+    kind: int
+    laced: bool
+
+## @internal
+fn word(data: list[u8], at: int) -> int:
+    return data[at].to_int() << 24 | data[at + 1].to_int() << 16 | data[at + 2].to_int() << 8 | data[at + 3].to_int()
+
+## @internal
+fn channels(kind: int) -> int:
+    match kind:
+        0 | 3 => return 1
+        2 => return 3
+        4 => return 2
+        _ => return 4
+
+## @internal
+fn header(data: list[u8]) -> Result[Header, Error]:
+    if data.len() != 13:
+        return Err(Broken)
+    let h = Header(width=word(data, 0), height=word(data, 4), depth=data[8].to_int(), kind=data[9].to_int(), laced=data[12] == 1)
+    let small = h.depth == 1 or h.depth == 2 or h.depth == 4
+    let gray = h.kind == 0 and (small or h.depth == 8 or h.depth == 16)
+    let listed = h.kind == 3 and (small or h.depth == 8)
+    let full = (h.kind == 2 or h.kind == 4 or h.kind == 6) and (h.depth == 8 or h.depth == 16)
+    if not (gray or listed or full) or h.width < 1 or h.height < 1 or h.width > 0x7FFFFFFF or h.height > 0x7FFFFFFF or data[10] != 0 or data[11] != 0 or data[12] > 1:
+        return Err(Broken)
+    return Ok(h)
+
+## @internal
+fn filled(n: int, value: u8) -> list[u8]:
+    var out: list[u8] = []
+    for _ in range(n):
+        out.push(value)
+    return out
+
+## @internal
+struct Pass:
+    left: int
+    top: int
+    across: int
+    down: int
+
+## @internal
+fn passes(laced: bool) -> list[Pass]:
+    if not laced:
+        return [Pass(left=0, top=0, across=1, down=1)]
+    var out: list[Pass] = []
+    for (left, top, across, down) in [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]:
+        out.push(Pass(left=left, top=top, across=across, down=down))
+    return out
+
+## @internal
+fn steps(size: int, from: int, by: int) -> int:
+    return (size - from + by - 1) / by if size > from else 0
+
+## @internal
+fn nearest(a: int, b: int, c: int) -> int:
+    let to_a = (b - c).abs()
+    let to_b = (a - c).abs()
+    let to_c = (a + b - 2 * c).abs()
+    if to_a <= to_b and to_a <= to_c:
+        return a
+    return b if to_b <= to_c else c
+
+## @internal
+fn unfilter(line: inout list[u8], above: list[u8], how: int, step: int) -> Result[(), Error]:
+    if how > 4:
+        return Err(Broken)
+    if how == 0:
+        return Ok(())
+    for i in range(line.len()):
+        let left = line[i - step].to_int() if i >= step else 0
+        let up = above[i].to_int()
+        let corner = above[i - step].to_int() if i >= step else 0
+        let guess = left if how == 1 else up if how == 2 else (left + up) / 2 if how == 3 else nearest(left, up, corner)
+        line[i] = ((line[i].to_int() + guess) & 255).to_u8()
+    return Ok(())
+
+## @internal
+struct Colors:
+    header: Header
+    palette: list[u8]
+    clear: list[u8]
+
+impl Colors:
+    ## @internal
+    fn sample(self, line: list[u8], n: int) -> int:
+        let depth = self.header.depth
+        if depth == 8:
+            return line[n].to_int()
+        if depth == 16:
+            return line[n * 2].to_int() << 8 | line[n * 2 + 1].to_int()
+        let bit = n * depth
+        return line[bit / 8].to_int() >> (8 - depth - bit % 8) & (1 << depth) - 1
+
+    ## @internal
+    fn hidden(self, line: list[u8], x: int, n: int) -> bool:
+        if self.clear.len() != n * 2:
+            return false
+        for c in range(n):
+            if self.sample(line, x * n + c) != self.clear[c * 2].to_int() << 8 | self.clear[c * 2 + 1].to_int():
+                return false
+        return true
+
+    ## @internal
+    fn put(self, line: list[u8], x: int, out: inout list[u8], at: int) -> Result[(), Error]:
+        let h = self.header
+        if h.kind == 3:
+            let i = self.sample(line, x)
+            if i * 3 + 2 >= self.palette.len():
+                return Err(Broken)
+            for c in range(3):
+                out[at + c] = self.palette[i * 3 + c]
+            out[at + 3] = self.clear[i] if i < self.clear.len() else 255
+            return Ok(())
+        let n = channels(h.kind)
+        let most = (1 << h.depth) - 1
+        let colors = 1 if n < 3 else 3
+        for c in range(3):
+            let v = self.sample(line, x * n + (c if colors == 3 else 0))
+            out[at + c] = (v >> 8 if h.depth == 16 else v * 255 / most).to_u8()
+        if n > colors:
+            let v = self.sample(line, x * n + colors)
+            out[at + 3] = (v >> 8 if h.depth == 16 else v).to_u8()
+        else:
+            out[at + 3] = 0 if self.hidden(line, x, n) else 255
+        return Ok(())
+
+## @internal
+fn rows(h: Header, sweep: Pass) -> (int, int, int):
+    let across = steps(h.width, sweep.left, sweep.across)
+    let down = steps(h.height, sweep.top, sweep.down) if across > 0 else 0
+    return (across, down, (across * channels(h.kind) * h.depth + 7) / 8)
+
+## @internal
+fn paint(colors: Colors, raw: list[u8]) -> Result[Image, Error]:
+    let h = colors.header
+    var pixels = filled(h.width * h.height * 4, 0)
+    let step = (channels(h.kind) * h.depth + 7) / 8
+    var at = 0
+    for sweep in passes(h.laced):
+        let (across, down, size) = rows(h, sweep)
+        var above = filled(size, 0)
+        for y in range(down):
+            var line = raw.slice(at + 1, at + 1 + size)
+            unfilter(line, above, raw[at].to_int(), step)?
+            at += 1 + size
+            for x in range(across):
+                let to = (sweep.top + y * sweep.down) * h.width + sweep.left + x * sweep.across
+                colors.put(line, x, pixels, to * 4)?
+            above = line
+    return Ok(Image(width=h.width, height=h.height, pixels=pixels))
+
+## Đọc một file PNG. Ảnh có hơn `max` điểm là `Err(TooLarge)`, kiểm trước khi cấp phát: file nhỏ không chiếm được nhiều bộ nhớ.
+fn read_png(data: list[u8], max: int) -> Result[Image, Error]:
+    if data.len() < 33:
+        return Err(Broken)
+    for i in range(8):
+        if data[i] != SIGNATURE[i]:
+            return Err(Broken)
+    var at = 8
+    var found: Option[Header] = None
+    var palette: list[u8] = []
+    var clear: list[u8] = []
+    var packed: list[u8] = []
+    var ended = false
+    while not ended:
+        if at + 12 > data.len():
+            return Err(Broken)
+        let size = word(data, at)
+        if size > data.len() - at - 12:
+            return Err(Broken)
+        let checked = data.slice(at + 4, at + 8 + size)
+        if gzip.crc32(checked).to_int() != word(data, at + 8 + size):
+            return Err(Broken)
+        let name = word(checked, 0)
+        let body = checked.slice(4, checked.len())
+        if name == 0x49484452:
+            if found.is_some():
+                return Err(Broken)
+            found = Some(header(body)?)
+        elif found.is_none():
+            return Err(Broken)
+        elif name == 0x504C5445:
+            palette = body
+        elif name == 0x74524E53:
+            clear = body
+        elif name == 0x49444154:
+            packed.extend(body)
+        elif name == 0x49454E44:
+            ended = true
+        elif name & 0x20000000 == 0:
+            return Err(Broken)
+        at += size + 12
+    let h = found.ok_or(Error.Broken)?
+    if h.width > max or h.height > max / h.width:
+        return Err(TooLarge)
+    var need = 0
+    for sweep in passes(h.laced):
+        let (_, down, size) = rows(h, sweep)
+        need += down * (size + 1)
+    match gzip.unpack_zlib(packed, need):
+        Ok(raw) =>
+            if raw.len() != need:
+                return Err(Broken)
+            return paint(Colors(header=h, palette=palette, clear=clear), raw)
+        Err(_) => return Err(Broken)
+
+## @internal
+fn put_word(out: inout list[u8], value: int):
+    for i in range(4):
+        out.push((value >> (24 - i * 8) & 255).to_u8())
+
+## @internal
+fn chunk(out: inout list[u8], name: int, body: list[u8]):
+    var checked: list[u8] = []
+    put_word(checked, name)
+    checked.extend(body)
+    put_word(out, body.len())
+    out.extend(checked)
+    put_word(out, gzip.crc32(checked).to_int())
+
+## Ghi thành file PNG. `pixels` phải có đúng `width * height * 4` byte, nếu không là panic.
+fn write_png(img: Image) -> list[u8]:
+    if img.width < 1 or img.height < 1 or img.width > 0x7FFFFFFF or img.height > 0x7FFFFFFF or img.pixels.len() != img.width * img.height * 4:
+        panic(f"ảnh {img.width}x{img.height} không khớp với {img.pixels.len()} byte")
+    var raw: list[u8] = []
+    for y in range(img.height):
+        raw.push(0)
+        raw.extend(img.pixels.slice(y * img.width * 4, (y + 1) * img.width * 4))
+    var out: list[u8] = []
+    for b in SIGNATURE:
+        out.push(b)
+    var head: list[u8] = []
+    put_word(head, img.width)
+    put_word(head, img.height)
+    head.extend([8, 6, 0, 0, 0])
+    chunk(out, 0x49484452, head)
+    chunk(out, 0x49444154, gzip.pack_zlib(raw))
+    chunk(out, 0x49454E44, [])
+    return out

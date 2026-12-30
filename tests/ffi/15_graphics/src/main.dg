@@ -1,0 +1,7 @@
+import std.graphics
+
+fn main():
+    print(graphics.open("Không có cửa sổ", 0, 100))
+    print(graphics.open("Không có cửa sổ", 100, 16385))
+    print(graphics.open("a\0b", 100, 100))
+    print(graphics.rgb(1, 2, 3).fade(4))

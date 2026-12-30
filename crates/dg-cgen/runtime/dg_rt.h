@@ -5978,6 +5978,90 @@ static void dg_sqlite_close(int64_t id) {
 #endif
 #endif
 
+#ifdef DG_GRAPHICS
+typedef struct { uint8_t* data; int64_t len, cap; } dg_graphics_bytes;
+#ifdef __wasm__
+static void dg_graphics_none(void) { dg_panic_cstr("std.graphics không có trên wasm32"); }
+static int64_t dg_graphics_open(dg_str title, int64_t w, int64_t h, dg_str* why) { (void)title; (void)w; (void)h; const char* t = "std.graphics không có trên wasm32"; dg_set_owned_str(why, dg_str_copy_n(t, (int64_t)strlen(t))); return 0; }
+static void dg_graphics_close(int64_t id) { (void)id; }
+static int64_t dg_graphics_frame(int64_t id) { (void)id; dg_graphics_none(); return 0; }
+static void dg_graphics_clear(int64_t id, int64_t rgba) { (void)id; (void)rgba; dg_graphics_none(); }
+static void dg_graphics_shape(int64_t id, int64_t kind, double a, double b, double c, double d, double e, double f, int64_t rgba) { (void)id; (void)kind; (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)rgba; dg_graphics_none(); }
+static int64_t dg_graphics_load(int64_t id, void* pixels, int64_t w, int64_t h, int64_t smooth) { (void)id; (void)pixels; (void)w; (void)h; (void)smooth; dg_graphics_none(); return -1; }
+static void dg_graphics_unload(int64_t id, int64_t image) { (void)id; (void)image; dg_graphics_none(); }
+static void dg_graphics_image(int64_t id, int64_t image, double sx, double sy, double sw, double sh, double x, double y, double w, double h, int64_t rgba) { (void)id; (void)image; (void)sx; (void)sy; (void)sw; (void)sh; (void)x; (void)y; (void)w; (void)h; (void)rgba; dg_graphics_none(); }
+static void dg_graphics_capture(int64_t id, void* pixels, int64_t* w, int64_t* h) { (void)id; (void)pixels; (void)w; (void)h; dg_graphics_none(); }
+static double dg_graphics_ask(int64_t id, int64_t what, int64_t code) { (void)id; (void)what; (void)code; dg_graphics_none(); return 0; }
+#else
+const char* dgg_open(const char* title, int64_t w, int64_t h, int64_t* id);
+int dgg_close(int64_t id);
+int dgg_frame(int64_t id);
+int dgg_clear(int64_t id, uint32_t rgba);
+int dgg_shape(int64_t id, int64_t kind, const double* in, uint32_t rgba);
+int dgg_load(int64_t id, const uint8_t* pixels, int64_t w, int64_t h, int smooth, int64_t* handle);
+int dgg_unload(int64_t id, int64_t handle);
+int dgg_image(int64_t id, int64_t handle, const double* in, uint32_t rgba);
+int dgg_seen(int64_t id, int64_t* w, int64_t* h);
+void dgg_capture(uint8_t* pixels);
+int dgg_ask(int64_t id, int64_t what, int64_t code, double* out);
+static void dg_graphics_check(int code) {
+    if (code == 0) dg_panic_cstr("cửa sổ đã đóng, hoặc không phải thread đã mở nó");
+    if (code < 0) dg_panic_cstr("ảnh đã gỡ khỏi cửa sổ, hoặc thuộc cửa sổ khác");
+}
+static int64_t dg_graphics_open(dg_str title, int64_t w, int64_t h, dg_str* why) {
+    int64_t id = 0;
+    char* c = (char*)dg_alloc((size_t)title.len + 1);
+    if (title.len > 0) memcpy(c, title.ptr, (size_t)title.len);
+    c[title.len] = 0;
+    const char* text = title.len > 0 && memchr(c, 0, (size_t)title.len) ? "tiêu đề chứa byte 0" : dgg_open(c, w, h, &id);
+    dg_free(c);
+    if (!text) return id;
+    dg_graphics_bytes said = { (uint8_t*)(uintptr_t)text, (int64_t)strlen(text), 0 };
+    dg_bin_lossy(&said, why);
+    return 0;
+}
+static void dg_graphics_close(int64_t id) { (void)dgg_close(id); }
+static int64_t dg_graphics_frame(int64_t id) {
+    int more = dgg_frame(id);
+    if (more < 0) dg_graphics_check(0);
+    return more;
+}
+static void dg_graphics_clear(int64_t id, int64_t rgba) { dg_graphics_check(dgg_clear(id, (uint32_t)rgba)); }
+static void dg_graphics_shape(int64_t id, int64_t kind, double a, double b, double c, double d, double e, double f, int64_t rgba) {
+    double in[6] = { a, b, c, d, e, f };
+    dg_graphics_check(dgg_shape(id, kind, in, (uint32_t)rgba));
+}
+static int64_t dg_graphics_load(int64_t id, void* pixels, int64_t w, int64_t h, int64_t smooth) {
+    const dg_graphics_bytes* b = (const dg_graphics_bytes*)pixels;
+    int64_t handle = -1;
+    if (w < 1 || h < 1 || w > INT32_MAX || h > INT32_MAX || b->len / 4 / w != h || b->len % 4 != 0 || b->len / 4 % w != 0) dg_panic_cstr("ảnh không có đúng width * height * 4 byte");
+    dg_graphics_check(dgg_load(id, b->data, w, h, smooth != 0, &handle));
+    return handle;
+}
+static void dg_graphics_unload(int64_t id, int64_t image) { dg_graphics_check(dgg_unload(id, image)); }
+static void dg_graphics_image(int64_t id, int64_t image, double sx, double sy, double sw, double sh, double x, double y, double w, double h, int64_t rgba) {
+    double in[8] = { sx, sy, sw, sh, x, y, w, h };
+    dg_graphics_check(dgg_image(id, image, in, (uint32_t)rgba));
+}
+static void dg_graphics_capture(int64_t id, void* pixels, int64_t* w, int64_t* h) {
+    dg_graphics_bytes* b = (dg_graphics_bytes*)pixels;
+    dg_graphics_check(dgg_seen(id, w, h));
+    int64_t n = *w * *h * 4;
+    if (b->cap < n) {
+        b->data = (uint8_t*)dg_realloc_n(b->data, n, 1);
+        b->cap = n;
+    }
+    if (n > 0) dgg_capture(b->data);
+    b->len = n;
+}
+static double dg_graphics_ask(int64_t id, int64_t what, int64_t code) {
+    double out = 0;
+    dg_graphics_check(dgg_ask(id, what, code, &out));
+    return out;
+}
+#endif
+#endif
+
 /* ---------------------------------------------------------------- std.net (TCP, non-blocking, DG_NET) */
 /* Every socket is non-blocking. The Dungeon side (std/net.dg) loops: try the operation, and on
    "not ready" (10) await `dg_net_wait(fd, ev)`, a future the event loop completes when `poll` /

@@ -1,4 +1,4 @@
-use crate::cdeps::{CDep, Resolved, Source};
+use crate::cdeps::{CDep, CEnv, HostDeps, Resolved, Source};
 use crate::{toolchain, Target};
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,59 @@ const SQLITE_DEFINES: &[&str] = &[
     "SQLITE_ENABLE_FTS5",
     "SQLITE_DQS=0",
 ];
+const GLFW_URL: &str = "https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz";
+const GLFW_SHA256: &str = "c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01";
+const X11_URL: &str = "https://github.com/allyourcodebase/x11-headers/archive/947022308236478b13fd39b638bf8a2264725751.tar.gz";
+const X11_SHA256: &str = "c7bd08f6b582317f2ed07e2ab3d293a9559824ea0f633f1e6bfc0d3c7d7c7808";
+const GRAPHICS_GLUE: &str = "dg_graphics.c";
+const GLFW_SHARED: &[&str] = &[
+    "context.c",
+    "egl_context.c",
+    "init.c",
+    "input.c",
+    "monitor.c",
+    "null_init.c",
+    "null_joystick.c",
+    "null_monitor.c",
+    "null_window.c",
+    "osmesa_context.c",
+    "platform.c",
+    "vulkan.c",
+    "window.c",
+];
+const GLFW_WINDOWS: &[&str] = &[
+    "wgl_context.c",
+    "win32_init.c",
+    "win32_joystick.c",
+    "win32_module.c",
+    "win32_monitor.c",
+    "win32_thread.c",
+    "win32_time.c",
+    "win32_window.c",
+];
+const GLFW_LINUX: &[&str] = &[
+    "glx_context.c",
+    "linux_joystick.c",
+    "posix_module.c",
+    "posix_poll.c",
+    "posix_thread.c",
+    "posix_time.c",
+    "x11_init.c",
+    "x11_monitor.c",
+    "x11_window.c",
+    "xkb_unicode.c",
+];
+const GLFW_MACOS: &[&str] = &[
+    "cocoa_init.m",
+    "cocoa_joystick.m",
+    "cocoa_monitor.m",
+    "cocoa_time.c",
+    "cocoa_window.m",
+    "nsgl_context.m",
+    "posix_module.c",
+    "posix_thread.c",
+];
+const MACOS_FRAMEWORKS: &[&str] = &["Cocoa", "IOKit", "CoreFoundation", "OpenGL"];
 const GLUE: &str = "dg_mbedtls.c";
 const DTLS_GLUE: &str = "dg_mbedtls_dtls.c";
 const READY: &str = "dg_mbedtls_ready.c";
@@ -68,12 +121,93 @@ fn part(
     }
 }
 
-pub fn objects(program: &dg_ir::Program, target: &Target) -> Result<Vec<PathBuf>, String> {
+fn draws(program: &dg_ir::Program) -> bool {
+    calls(program, "dg_graphics_")
+}
+
+pub fn target_for(program: &dg_ir::Program, target: &'static Target) -> &'static Target {
+    if draws(program) && target.triple.contains("musl") {
+        return crate::find_target(&format!("{}-gnu", target.name)).unwrap_or(target);
+    }
+    target
+}
+
+pub fn objects(
+    program: &dg_ir::Program,
+    target: &Target,
+    env: &mut CEnv,
+) -> Result<Vec<PathBuf>, String> {
     let mut objects = mbedtls(program, target)?;
     if target.arch != "wasm32" && calls(program, "dg_sqlite_") {
         objects.extend(sqlite(target)?);
     }
+    if target.arch != "wasm32" && draws(program) {
+        objects.extend(graphics(target, env)?);
+    }
     Ok(objects)
+}
+
+fn graphics(target: &Target, env: &mut CEnv) -> Result<Vec<PathBuf>, String> {
+    if target.triple.contains("musl") {
+        return Err(format!(
+            "std.graphics nạp thư viện X11 và OpenGL của máy lúc chạy nên cần bản glibc: đổi `--target {}` thành `linux-x64-gnu` hoặc `linux-arm64-gnu`",
+            target.name
+        ));
+    }
+    let host = HostDeps {
+        frameworks: match target.os {
+            "macos" => MACOS_FRAMEWORKS.iter().map(|f| f.to_string()).collect(),
+            _ => vec![],
+        },
+        ..HostDeps::default()
+    };
+    if target.os == "macos" && (!cfg!(target_os = "macos") || host.sdk().is_none()) {
+        return Err(
+            "std.graphics cho macOS cần SDK của Apple: build trên máy Mac đã chạy `xcode-select --install`".into(),
+        );
+    }
+    let (library, id) = toolchain::fetch_source(GLFW_URL, Some(GLFW_SHA256))?;
+    let (glue, glue_id) =
+        toolchain::keep_files("graphics", &[(GRAPHICS_GLUE, dg_cgen::GRAPHICS_GLUE)])?;
+    let (own, defines): (&[&str], &[&str]) = match target.os {
+        "windows" => (GLFW_WINDOWS, &["_GLFW_WIN32", "UNICODE", "_UNICODE"]),
+        "macos" => (GLFW_MACOS, &["_GLFW_COCOA", "GL_SILENCE_DEPRECATION"]),
+        _ => (GLFW_LINUX, &["_GLFW_X11", "_GNU_SOURCE"]),
+    };
+    let defines: Vec<String> = defines.iter().map(|d| d.to_string()).collect();
+    let mut include = vec!["include".to_string()];
+    if target.os == "linux" {
+        let (headers, _) = toolchain::fetch_source(X11_URL, Some(X11_SHA256))?;
+        include.push(headers.to_string_lossy().into_owned());
+    }
+    let sources = GLFW_SHARED.iter().chain(own);
+    let from = (GLFW_URL, GLFW_SHA256);
+    let mut window = part(
+        "glfw",
+        from,
+        (&library, &id),
+        sources.map(|s| format!("src/{s}")).collect(),
+        include,
+        &defines,
+    );
+    window.dep.host_flags = host.compile_flags();
+    let at = |dir: &str| library.join(dir).to_string_lossy().into_owned();
+    let drawing = part(
+        "glfw",
+        from,
+        (&glue, &glue_id),
+        vec![GRAPHICS_GLUE.into()],
+        vec![at("include"), at("deps")],
+        &defines,
+    );
+    if target.os == "windows" {
+        env.libs
+            .extend(["gdi32", "user32", "shell32"].map(String::from));
+    } else if target.os == "linux" {
+        env.libs.extend(["m", "dl", "pthread"].map(String::from));
+    }
+    env.add_host(&host);
+    toolchain::build_objects(&[window, drawing], target, true)
 }
 
 fn sqlite(target: &Target) -> Result<Vec<PathBuf>, String> {

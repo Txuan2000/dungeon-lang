@@ -170,6 +170,26 @@ fn pack_message(data: list[u8]) -> list[u8]:
     return w.out
 
 ## @internal
+fn adler32(data: list[u8]) -> int:
+    var a = 1
+    var b = 0
+    for x in data:
+        a = (a + x.to_int()) % 65521
+        b = (b + a) % 65521
+    return b << 16 | a
+
+## @internal
+fn pack_zlib(data: list[u8]) -> list[u8]:
+    var w = Writer(out=[120, 1], held=0, count=0)
+    deflate(w, data, true)
+    if w.count > 0:
+        w.bits(0, 8 - w.count)
+    let check = adler32(data)
+    for i in range(4):
+        w.out.push((check >> (24 - i * 8) & 255).to_u8())
+    return w.out
+
+## @internal
 fn store(w: inout Writer, data: list[u8]):
     var at = 0
     while true:
@@ -425,3 +445,18 @@ fn unpack_message(data: list[u8], max: int) -> Result[list[u8], Error]:
     all.extend([0, 0, 255, 255])
     var r = Reader(data=all, pos=0, held=0, count=0)
     return r.inflate(max, true)
+
+## @internal
+fn unpack_zlib(data: list[u8], max: int) -> Result[list[u8], Error]:
+    var r = Reader(data=data, pos=0, held=0, count=0)
+    let head = r.bits(8)? << 8 | r.bits(8)?
+    if head & 0x0F20 != 0x0800 or head % 31 != 0:
+        return Err(Broken)
+    let out = r.inflate(max, false)?
+    let rest = r.bits(r.count % 8)?
+    var check = 0
+    for _ in range(4):
+        check = check << 8 | r.bits(8)?
+    if rest > 255 or check != adler32(out):
+        return Err(Broken)
+    return Ok(out)

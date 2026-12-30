@@ -32,6 +32,7 @@ const RUNTIME: &str = concat!(
 pub const CRL_RULES: &str = include_str!("../runtime/dg_crl.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
 pub const SQLITE_GLUE: &str = include_str!("../runtime/dg_sqlite.c");
+pub const GRAPHICS_GLUE: &str = include_str!("../runtime/dg_graphics.c");
 pub const DTLS_GLUE: &str = include_str!("../runtime/dg_mbedtls_dtls.c");
 pub const TLS_READY: &str = include_str!("../runtime/dg_mbedtls_ready.c");
 pub const TLS_CONFIG: &str = include_str!("../runtime/dg_mbedtls_config.h");
@@ -443,6 +444,7 @@ return {cname}({args}); }}
     let python = calls_runtime("dg_py_");
     let dtls = calls_runtime("dg_dtls_");
     let sqlite = calls_runtime("dg_sqlite_");
+    let graphics = calls_runtime("dg_graphics_");
     let outside_events = ["dg_child_", "dg_term_", "dg_os_interrupt_"];
     if net || python || dtls || sqlite || outside_events.into_iter().any(calls_runtime) {
         g.threads = true;
@@ -466,6 +468,9 @@ return {cname}({args}); }}
     }
     if sqlite {
         out.push_str("#define DG_SQLITE 1\n");
+    }
+    if graphics {
+        out.push_str("#define DG_GRAPHICS 1\n");
     }
     if python {
         out.push_str("#define DG_PY 1\n");

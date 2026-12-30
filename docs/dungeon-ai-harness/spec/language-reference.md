@@ -592,6 +592,7 @@ Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `linux-x64-gnu`, `linux-arm
 | Duyệt mã nguồn, tìm trong file | `ignore` (theo `.gitignore`), `globs`, `grep`, `regex` |
 | Tiến trình, môi trường, giờ | `process` (`run`, `run_timeout`, `start(cmd, args, process.launch())` để đọc và ghi dần; phải đọc cả `out` lẫn `err`, hoặc đặt đầu ra không cần thành `process.Wiring.Nothing`, vì ống đầy sẽ làm tiến trình con đứng lại), `os`, `time` |
 | Dòng lệnh tương tác | `term`, `keys`, `editor`, `width`, `io` |
+| Đồ họa | `graphics` (cửa sổ, hình, chữ, ảnh, phím, chuột), `image` (PNG), `font` (TrueType) |
 | Dữ liệu | `json`, `yaml`, `toml`, `base64`, `bin`, `gzip`, `sqlite` (có FTS5) |
 | Văn bản | `diff`, `qr`, `html` (tạo HTML đã escape), `unicode` (tập ký tự theo loại, hệ chữ) |
 | Mạng | `fetch` (HTTP client, `stream` cho SSE), `http` (server), `ws`, `net` (TCP, UDP, TLS), `webrtc` (kênh dữ liệu, âm thanh và hình ảnh đã nén) |

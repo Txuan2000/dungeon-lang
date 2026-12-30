@@ -10,6 +10,8 @@
 `str` có byte 0 truyền cho `const char*` của C nay panic; trước đây C âm thầm chỉ nhận phần trước byte 0. Có tham số `size_t` theo sau (`strncmp(a, b, n)`) thì vẫn truyền được; độ dài kiểu `int` thì truyền `ptr[u8]`.
 
 ### Thêm
+- `std.graphics`: cửa sổ, hình vẽ có khử răng cưa, chữ, ảnh, bàn phím và chuột, không cần khai báo thư viện hay viết `unsafe:`. Ví dụ `examples/16_graphics.dg`. Chạy trên Windows và Linux (X11); macOS mới kiểm phần build. Chưa có âm thanh.
+- `std.image` đọc và ghi PNG; `std.font` đọc font TrueType (chưa có font CFF, kerning). Cả hai viết bằng Dungeon, chạy được cả khi không có cửa sổ.
 - `dg doctor` kiểm tra môi trường không cần mạng (phiên bản, thư mục `~/.dg`, dung lượng trống, zig, bitwuzla, git/gh/node/python/gdb/lldb, `dg.toml`, `dg.lock`); chỉ exit 1 khi có vấn đề thật. `dg toolchain list|install|verify|remove` liệt kê, tải, kiểm toàn vẹn (zig: cả thư mục theo `tree_sha256` ghim sẵn) và gỡ từng thành phần, `remove --unused` dọn bản cũ và file tạm. `dg install` tải trước zig, gói và C dep của project để build offline. `dg update` không có `dg.toml` nhắc `dg self-update`.
 - `import cpp "x.hpp" as x` đọc thẳng header C++ (qua `zig c++`), không cần viết hàm bọc tay: hàm, lớp (`ptr[Lop]`, `Lop_new`, `Lop_delete`, `Con_as_Cha`), struct thuần, `enum`, `std::string`, `std::vector` của số và `std::unique_ptr`.
   Mọi hàm sinh ra chỉ gọi được trong `unsafe:`; ngoại lệ C++ được bắt trong lớp bọc và thành `Err`. Chỉ hàm chương trình dùng mới được biên dịch; kết quả cache ở `~/.dg/cache/cpp`, lần đầu đọc một header chậm hơn.

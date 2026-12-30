@@ -18,6 +18,8 @@ for project in 13_import_cpp 14_import_cpp_edges; do
     "$dg" build --target linux-arm64 "tests/ffi/$project/src/main.dg" -o "$out/program" >/dev/null
     echo "ok C++ headers linux-arm64 $project"
 done
+"$dg" build --target linux-arm64-gnu examples/16_graphics.dg -o "$out/program" >/dev/null
+echo "ok window linux-arm64-gnu"
 "$dg" build --release --python --target windows-arm64 tests/python/leak.dg -o "$out/module" >/dev/null
 if grep -qa 'longjmp' "$out/module"; then
     echo "FAIL windows-arm64: a panic would unwind through LLVM frames, which have no unwind tables"

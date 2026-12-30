@@ -2287,4 +2287,11 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
   SRTP xử lý khoảng 25 µs mỗi gói 1100 byte mỗi chiều (đo trên máy phát triển, Windows). Module không nén, không giải nén; chưa có simulcast, RTX, FEC, ước lượng băng thông, giãn nhịp gửi và thương lượng lại giữa cuộc gọi.
 - **`std.ignore`, `std.globs`, `std.grep`**: thuần Dungeon. Glob chạy bằng máy trạng thái không quay lui nên mẫu hiểm độc không làm treo. `fs.entries` lấy loại và kích thước ngay từ lần liệt kê, thay cho ba lời gọi hệ điều hành mỗi file;
   không đi theo symlink hay junction. `std.grep` không tạo thread khi chạy trên JavaScript.
+- **`std.graphics`, `std.font`, `std.image`** (30/12/2026): ngoài `unsafe:` có thể gây UB không? Không. Phần C chỉ mở cửa sổ, đọc bàn phím và chuột (GLFW 3.4 đã ghim) và đưa đỉnh tam giác cho OpenGL 3.3.
+  Cửa sổ và ảnh là số hiệu có thế hệ: dùng sau `close()`/`unload()`, hay đưa ảnh sang cửa sổ khác thì panic. Mỗi lời gọi so thread đang chạy với thread đã mở cửa sổ (biến nguyên tử); khác thì panic, vì OpenGL gắn với một thread.
+  Tọa độ không hữu hạn hoặc lớn hơn 1e6 bị bỏ hay kẹp trước khi tới driver; số đỉnh của một lượt vẽ có trần và mảng không bao giờ ghi quá. Một chương trình có một cửa sổ tại một thời điểm.
+  PNG và TrueType là dữ liệu không tin được nên được đọc bằng Dungeon thuần, có kiểm biên như mọi mã khác: file hỏng trả `Err`, hoặc với glyph hỏng thì hình rỗng.
+  Không bọc raylib: `InitWindow` của nó bỏ qua lỗi mở cửa sổ rồi gọi con trỏ hàm OpenGL null, nó giữ trạng thái toàn cục không kiểm thread, và thư viện font đi kèm (stb_truetype) tự ghi là không an toàn với font lạ.
+  Phần còn phải tin: GLFW và driver đồ họa. GLFW được tải và biên dịch chỉ khi chương trình dùng tới. Linux cần X11 và liên kết với glibc; WebAssembly và macOS thiếu SDK thì `open` trả `Err` hoặc báo lỗi lúc build.
+  Đo trên máy phát triển (Windows, bản release): 200.000 hình chữ nhật 6 ms, 100.000 chữ 3 ms. Chưa có: âm thanh, tay cầm chơi game, vùng cắt, hinting, kerning, font CFF.
 - **Không có trên WebAssembly và JavaScript**: DTLS, WebRTC, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.
