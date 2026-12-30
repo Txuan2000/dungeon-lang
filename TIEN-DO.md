@@ -227,6 +227,8 @@ của đúng commit đó bằng `gh`, ký, sinh THIRD-PARTY-LICENSES.txt, `npm p
 `0.1.0-alpha.1`: `pack.sh` đã chạy trọn (04/12/2026, khóa thật), cài thử gói Windows bằng npm và gói Linux trong WSL
 đều chạy. **Đã publish `0.1.0-alpha.1` lên npm (05/12/2026)**, cài thử từ npm trên Windows chạy đúng. Cài một lệnh không cần node: `scripts/install.ps1` / `scripts/install.sh` (tải tarball
 từ registry npm, kiểm `dist.integrity` + `SHA256SUMS`, cài vào `%LOCALAPPDATA%\dg\bin` / `~/.local/bin`).
+**Đã publish `0.1.7` lên npm (30/12/2026)**, commit `410a393`, tag `v0.1.7`: CI xanh 42/42 job trên Windows, Linux và macOS cho đúng commit đó (một test socket trên Windows hỏng lần đầu vì mã lỗi 10055, chạy lại thì đạt). `import rust` và `import cpp` đọc thẳng thư viện, đồ hoạ trong `std`, `task.catch_panic`. Hai bản tải từ npm trùng từng byte với bản đã ký, `dg self-update` từ 0.1.6 chạy đúng, cài từ npm đạt trên Windows và Linux. GitHub Release kèm file zip, tar.gz và `SHA256SUMS`.
+
 **Đã publish `0.1.6` lên npm (29/12/2026)**, commit `5c9283b`, tag `v0.1.6`: CI xanh 42/42 job trên Windows, Linux và macOS cho đúng commit đó. `async` và máy chủ HTTP trên nhiều nhân. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, `dg self-update` từ 0.1.4 và cài từ npm chạy đúng trên Windows và Linux (debug + release); từ nay workflow `npm install` kiểm việc này sau mỗi bản phát hành.
 
 **Đã publish `0.1.5` lên npm (29/12/2026)**, commit `0f7b37b`, tag `v0.1.5`: CI xanh 43/43 job trên Windows, Linux và macOS cho đúng commit đó. Bản vá bốn lỗi bảo mật. Hai bản tải từ npm trùng từng byte với bản đã ký, chữ ký hợp lệ theo khóa trong bản 0.1.4, cài từ npm trên Windows chạy đúng (debug + release); gói npm Linux chưa cài thử.
