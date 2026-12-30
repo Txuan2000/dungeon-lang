@@ -172,12 +172,14 @@ jobs:
           DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps --test rust_direct
       - name: Rust crates under valgrind
         run: |
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends valgrind
           cp -r crates/dg/tests/fixtures/rust_direct "$RUNNER_TEMP/direct"
           dg="$PWD/target/debug/dg"
           cd "$RUNNER_TEMP/direct"
           "$dg" build --target linux-x64-gnu -o app
-          valgrind --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite ./app | diff - expected.out
+          valgrind --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite ./app > app.out
+          diff app.out expected.out
 
   cross:
     needs: scope
