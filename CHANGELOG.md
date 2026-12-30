@@ -4,6 +4,9 @@
 
 ## [Chưa phát hành]
 
+### Sửa
+- Trên Windows, cài zig (và tải `[c-deps]`, gói) không còn hỏng với "không đổi tên được thư mục" khi phần mềm diệt virus còn mở file vừa giải nén: `dg` đợi tối đa 2 phút thay vì thử một lần rồi xoá hết.
+
 ## [0.1.7] — 2026-12-30
 
 Dùng thẳng thư viện C++ và crate Rust, vẽ đồ hoạ ngay trong thư viện chuẩn, và bộ kiểm sở hữu có thêm một lớp kiểm thứ hai trong lúc phát triển `dg`.

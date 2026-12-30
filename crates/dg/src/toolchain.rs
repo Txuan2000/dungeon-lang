@@ -630,7 +630,7 @@ fn install(dist: &ZigDist, tmp: &Path, dir: &Path) -> Result<(), String> {
         return Ok(());
     }
     let _ = fs::remove_dir_all(dir);
-    if let Err(e) = fs::rename(&inner, dir) {
+    if let Err(e) = rename_when_free(&inner, dir) {
         // Another dg process may have finished first; ensure_zig re-checks the marker.
         if !dir.join(MARKER).is_file() {
             return Err(format!("không đổi tên được thư mục zig: {e}"));
@@ -656,12 +656,41 @@ fn http_agent(https_only: bool, status_as_error: bool, silence: Duration) -> ure
         .into()
 }
 
+const WAIT_FOR_SCANNERS: Duration = Duration::from_secs(120);
+
+fn rename_when_free(made: &Path, dir: &Path) -> std::io::Result<()> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    let started = std::time::Instant::now();
+    let mut pause = Duration::from_millis(50);
+    loop {
+        let e = match fs::rename(made, dir) {
+            Err(e) if cfg!(windows) && !dir.exists() => e,
+            done => return done,
+        };
+        if !matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION)) {
+            return Err(e);
+        }
+        if started.elapsed() > WAIT_FOR_SCANNERS {
+            let why = "một chương trình khác, thường là phần mềm diệt virus, vẫn đang mở file bên trong; đợi nó quét xong rồi chạy lại lệnh này";
+            return Err(std::io::Error::new(e.kind(), format!("{e}\n  {why}")));
+        }
+        if pause == Duration::from_millis(800) {
+            eprintln!(
+                "đang đợi phần mềm khác (thường là diệt virus) đóng các file vừa giải nén..."
+            );
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_secs(1));
+    }
+}
+
 fn put_in_place(made: &Path, dir: &Path, complete: &dyn Fn() -> bool) -> Result<(), String> {
     if complete() || fs::rename(made, dir).is_ok() || complete() {
         return Ok(());
     }
     let _ = fs::remove_dir_all(dir);
-    match fs::rename(made, dir) {
+    match rename_when_free(made, dir) {
         Err(e) if !complete() => Err(format!("không đổi tên được {}: {e}", made.display())),
         _ => Ok(()),
     }
@@ -896,7 +925,7 @@ pub(crate) fn fetch_archive(
             // move first, then seal: on unix moving a read-only (0555) dir to another parent is
             // refused (its `..` entry must be rewritten); a concurrent process that won the rename
             // has already sealed its copy.
-            match fs::rename(&inner, &dest) {
+            match rename_when_free(&inner, &dest) {
                 Ok(()) => {
                     if let Some(seal) = seal {
                         seal(&dest)?;
@@ -3496,6 +3525,37 @@ mod tests {
         server.join().unwrap();
         assert!(err.contains("404"), "{err}");
         let _ = fs::remove_file(&dest);
+    }
+
+    #[test]
+    fn a_folder_waits_until_other_programs_close_its_files() {
+        let root = std::env::temp_dir().join(format!("dg-held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let made = root.join("made");
+        fs::create_dir_all(made.join("lib")).unwrap();
+        fs::write(made.join("lib/scanned"), "x").unwrap();
+        let held = fs::File::open(made.join("lib/scanned")).unwrap();
+        assert_eq!(
+            fs::rename(&made, root.join("probe")).is_err(),
+            cfg!(windows)
+        );
+        if !cfg!(windows) {
+            fs::rename(root.join("probe"), &made).unwrap();
+        }
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            drop(held);
+        });
+        rename_when_free(&made, &root.join("kit")).unwrap();
+        scanner.join().unwrap();
+        assert!(root.join("kit/lib/scanned").is_file() && !made.exists());
+
+        fs::create_dir_all(&made).unwrap();
+        fs::write(made.join("new"), "").unwrap();
+        let started = std::time::Instant::now();
+        assert!(rename_when_free(&made, &root.join("kit")).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
