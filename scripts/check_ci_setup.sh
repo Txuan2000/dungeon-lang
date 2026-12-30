@@ -129,6 +129,22 @@ then
     exit 1
 fi
 
+unguarded=$(grep -nE 'cargo test|run_all\.sh|check_(asan|asan_tls|tsan|qemu|browsers)\.sh' "${CI_YML:-.github/workflows/ci.yml}" .github/workflows/platforms.yml | grep -v 'no_skips\.sh' || true)
+if [ -n "$unguarded" ]; then
+    echo "$unguarded"
+    echo "FAIL run these through scripts/no_skips.sh: a test that skips itself must turn the job red"
+    exit 1
+fi
+if grep -nE 'continue-on-error' .github/workflows/ci.yml | grep -vE '^[0-9]+: {8}continue-on-error: true$'; then
+    echo "FAIL a job that may fail without turning CI red checks nothing"
+    exit 1
+fi
+if grep -nE '^ +! ' .github/workflows/*.yml; then
+    echo "FAIL a line that starts with ! never stops a workflow step"
+    exit 1
+fi
+echo "CI cannot stay green when a test skips itself or a job fails"
+
 unready=$(awk '
     FNR == 1 || /^  [a-z][a-z0-9_-]*:$/ { ready = 0 }
     /apt-get update/ { ready = 1 }

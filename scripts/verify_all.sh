@@ -23,6 +23,7 @@ set -u
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root" || exit 1
+. scripts/skips.sh
 WSL_DISTRO="${WSL_DISTRO:-Ubuntu-24.04}"
 case "$(uname -s)" in Linux) on_linux=1 ;; *) on_linux=0 ;; esac
 
@@ -65,7 +66,7 @@ add fmt          host  1 'cargo fmt --all --check'
 add clippy       host  1 'cargo clippy --workspace --all-targets -- -D warnings'
 add host-access  host  1 'bash scripts/check_host_access.sh'
 add runtime-vars host  1 'python3 scripts/check_runtime_globals.py'
-add ci-setup     host  1 'bash scripts/check_ci_setup.sh && python3 scripts/test_ci_scope.py && python3 scripts/test_check_ownership_rules.py'
+add ci-setup     host  1 'bash scripts/check_ci_setup.sh && python3 scripts/test_ci_scope.py && python3 scripts/test_check_ownership_rules.py && python3 scripts/test_check_two_compilers.py && bash scripts/test_skips.sh'
 add build        host  1 'cargo build -p dg'
 add extension    host  1 'bash scripts/check_extension.sh "$DG_BIN"'
 add cargo-test   host  0 'cargo test --workspace --no-fail-fast -- --nocapture'
@@ -145,8 +146,6 @@ run_linux() {
     fi
 }
 
-skip_lines() { grep -iE '(^|[^a-z])(skip|skipped|skipping)([^a-z]|$)|bỏ qua' "$1" 2>/dev/null | grep -vE 'test result:|^test .* \.\.\. ok|[^0-9]0 skipped' | sed 's/^[[:space:]]*//' | sort -u; }
-
 run_stage() {
     local i="$1" name="${names[$1]}" log="$out/${names[$1]}.log"
     # điều kiện chạy
@@ -172,48 +171,13 @@ run_stage() {
     fi
 }
 
-# Dòng bỏ qua CÓ CHỦ ĐÍCH: không tính là chưa kiểm, vì theo thiết kế không áp dụng hoặc đã được stage khác phủ.
-# Mỗi luật: "stage-regex|line-regex|lý do|điều kiện"; điều kiện (tùy chọn) là một hàm, rỗng = luôn đúng.
+# Dòng bỏ qua CÓ CHỦ ĐÍCH nằm ở scripts/skips.sh, dùng chung với CI: "stage-regex~line-regex~lý do~điều kiện"; điều kiện là một hàm dưới đây.
 # điều kiện đọc raw[] (kết quả chạy), không đọc status[]: phân loại bên dưới có thể đã đổi status sang UNCHECKED
 declare -A raw
-host_has_node() { ! grep -qE 'node not found|node không có|node not installed' "$out/run-all.log" "$out/cargo-test.log" 2>/dev/null && [ "${raw[run-all]:-}" = PASS ] && [ "${raw[cargo-test]:-}" = PASS ]; }
+host_has_node() { ! grep -qE 'node not found|node không có|node (is )?not installed' "$out/run-all.log" "$out/cargo-test.log" 2>/dev/null && [ "${raw[run-all]:-}" = PASS ] && [ "${raw[cargo-test]:-}" = PASS ]; }
 linux_on_ci() { [ "$linux" = 0 ]; }
 gui_ran_host() { [ "${raw[gui]:-}" = PASS ]; }
 gui_ran_linux() { [ "${raw[l-gui]:-}" = PASS ]; }
-allow=(
-    '^(l-)?cargo-test$|^skipped .*wasm32|đích wasm không có std.thread (theo thiết kế)|'
-    '^(l-)?cargo-test$|^skipped .*JavaScript|đích JS không hỗ trợ FFI C (theo thiết kế)|'
-    '^(l-)?cargo-test$|^skipped .*không nạp được header C|đích wasm/JS không đọc header C (theo thiết kế)|'
-    '^(l-)?cargo-test$|^[a-z/]+: [0-9]+ passed, [0-9]+ skipped|dòng tổng hợp của các dòng skipped riêng lẻ ở trên|'
-    '^(l-)?cargo-test$|DG_TEST_REAL_TARBALLS not set|cài gói ký thật qua mạng: nằm trong giới hạn cố hữu|'
-    '^cargo-test$|WSL|chạy binary Linux: CI GitHub kiểm|linux_on_ci'
-    '^cargo-test$|no readelf|đọc ELF bằng readelf của Linux: CI GitHub kiểm|linux_on_ci'
-    '^l-|PE tests need a Windows host|test PE chỉ dành cho Windows; đã chạy ở stage host|'
-    '^run-all$|SKIP --target wasm32 .*DG_TEST_WASM|chạy trên WebAssembly: CI GitHub kiểm|'
-    '^run-all$|SKIP js .*\(FFI\)|đích JS không hỗ trợ FFI C (theo thiết kế)|'
-    '^l-|needs [Ww]indows host|test chỉ dành cho Windows; đã chạy ở stage host|'
-    '^l-|needs windows-x64 host|test chỉ dành cho Windows; đã chạy ở stage host|'
-    '^l-|windows(-x64)? \+ zig toolchain needed|test chỉ dành cho Windows; đã chạy ở stage host|'
-    '^l-|node|nhánh JS cần node: stage host đã chạy nó|host_has_node'
-    '^cargo-test$|DG_TEST_GUI=1|test mở cửa sổ: stage gui đã chạy nó|gui_ran_host'
-    '^l-cargo-test$|DG_TEST_GUI=1|test mở cửa sổ: stage l-gui đã chạy nó|gui_ran_linux'
-)
-# in ra các dòng bỏ qua KHÔNG được phép của stage $1
-open_skips() {
-    local name="$1" line rule sre lre cond ok
-    while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        ok=0
-        for rule in "${allow[@]}"; do
-            IFS='|' read -r sre lre _ cond <<<"$rule"
-            [[ "$name" =~ $sre ]] || continue
-            [[ "$line" =~ $lre ]] || continue
-            if [ -z "$cond" ] || "$cond"; then ok=1; break; fi
-        done
-        [ "$ok" = 1 ] || printf '%s\n' "$line"
-    done <"$out/$name.skips"
-}
-
 pending=()
 for i in "${!names[@]}"; do wanted "${names[$i]}" "${isfast[$i]}" "${where[$i]}" && pending+=("$i"); done
 [ "${#pending[@]}" -gt 0 ] || { echo "không có stage nào được chọn" >&2; exit 64; }
@@ -261,7 +225,7 @@ for i in "${!names[@]}"; do
     [ "${status[$n]:-}" = PASS ] || continue
     [ -s "$out/$n.skips" ] || continue
     total=$(wc -l <"$out/$n.skips" | tr -d ' ')
-    rest="$(open_skips "$n")"
+    rest="$(open_skips "$n" <"$out/$n.skips")"
     if [ -n "$rest" ]; then
         status[$n]=UNCHECKED
         note[$n]="$(printf '%s\n' "$rest" | head -n 4 | cut -c1-150 | paste -sd'|' -) ($(printf '%s\n' "$rest" | wc -l | tr -d ' ')/$total dòng bỏ qua không có chủ đích)"

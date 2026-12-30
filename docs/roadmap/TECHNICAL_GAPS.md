@@ -132,4 +132,4 @@ Mức ưu tiên theo hậu quả: P0 = hỏng bộ nhớ, bảo mật; P1 = sai 
 
 ## 5. Sổ rủi ro cũ đối chiếu lại
 
-`docs/audit/RISK_REGISTER.md` ghi R-01 tới R-16 đã sửa, riêng R-06, R-10, R-11 còn một phần. Ba phần còn lại đi vào roadmap này: R-06 → việc T0.3, R-10 (TLS trên wasm) → việc T7.6, R-11 (phạm vi fuzz) → việc T1.4 và T2.4.
+`docs/audit/RISK_REGISTER.md` ghi R-01 tới R-16 đã sửa, riêng R-10, R-11 còn một phần. Hai phần còn lại đi vào roadmap này: R-10 (TLS trên wasm) → việc T7.6, R-11 (phạm vi fuzz) → việc T1.4 và T2.4.

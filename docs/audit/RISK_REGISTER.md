@@ -150,7 +150,7 @@ Giới hạn async (chưa dùng chung với `std.thread`, task tách rời bị 
 | R-03 | ĐÃ SỬA (2d2fb0e) |
 | R-04 | ĐÃ SỬA (CI tự chạy cho mỗi PR và mỗi lần push vào `main` từ 23/12/2026) |
 | R-05 | ĐÃ SỬA (Linux dùng epoll: 2000 socket rảnh 172 ms so với 1093 ms; macOS dùng kqueue) |
-| R-06 | ĐÃ SỬA một phần (project_root không cần node; dòng SKIPPED: đếm được) |
+| R-06 | ĐÃ SỬA (mọi chỗ test tự bỏ qua vì thiếu công cụ đều in dòng `SKIPPED`; trên CI, dòng ngoài danh sách `scripts/skips.sh` làm job đỏ) |
 | R-07 | ĐÃ SỬA (CI chạy thật trên macOS x64/arm64, Linux arm64, Windows arm64, và wasm32 qua node; `tests/run` chạy dưới QEMU linux-arm64 và linux-riscv64) |
 | R-08 | ĐÃ SỬA (CHANGELOG, CONTRIBUTING; tag từ `v0.1.1`) |
 | R-09 | ĐÃ SỬA (cargo audit trong CI; serde_json cập nhật; curve25519-dalek: backend serial) |

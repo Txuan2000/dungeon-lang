@@ -64,8 +64,8 @@ Cột "Chặn bởi" trống nghĩa là làm ngay được. Mỗi việc là m�
 ### Phase 0. Nền tin được
 
 - **Mục tiêu:** kết quả "xanh" có nghĩa thật.
-- **Hiện trạng:** CI rộng, chọn job theo file, có kiểm nhanh tại máy. Ba lỗ: test tự bỏ qua vẫn tính đạt (R-06), so tái lập giữa hai hệ điều hành không chặn, không có số đo độ phủ.
-- **Khoảng cách:** phần còn lại của R-06; G-03 (một phần).
+- **Hiện trạng:** CI rộng, chọn job theo file, có kiểm nhanh tại máy. **Đã xong T0.1, T0.3, T0.4:** so tái lập Linux và Windows là job bắt buộc; test tự bỏ qua ngoài danh sách `scripts/skips.sh` làm CI đỏ (`scripts/no_skips.sh`); job `c-compilers` so gcc với clang trên `tests/run` và `tests/panic`, ở Linux và Windows. Còn thiếu số đo độ phủ.
+- **Khoảng cách:** G-03 (một phần).
 - **Phụ thuộc:** không.
 
 | Việc | Nội dung | P | File | Test | Chặn bởi |

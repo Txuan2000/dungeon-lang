@@ -63,6 +63,6 @@ jobs:
         if: matrix.name == 'linux-arm64' && matrix.part == 'dg'
         run: |
           rustup target add aarch64-unknown-linux-musl
-          DG_TEST_RUST=1 cargo test -q -p dg --test rust_direct
+          DG_TEST_RUST=1 bash scripts/no_skips.sh ci-Linux-ARM64-rust cargo test -q -p dg --test rust_direct -- --show-output
       - shell: bash
         run: bash scripts/ci_test.sh ${{ matrix.part }}

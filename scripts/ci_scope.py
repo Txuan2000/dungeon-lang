@@ -16,6 +16,7 @@ NATIVE = {
     "windows-arm64": "windows-11-arm",
 }
 BROWSERS = {"Chrome, Firefox, TURN, IPv6": "ubuntu-latest", "Safari": "macos-latest"}
+C_COMPILERS = {"Linux": "ubuntu-latest", "Windows": "windows-latest"}
 SINGLE = ["docs", "lint", "audit", "run-all-linux", "python", "cross", "scratch", "repro-linux", "repro-windows",
           "backends", "fuzz", "proofs", "sanitize", "sanitize-tls"]
 ALL = frozenset(
@@ -23,6 +24,7 @@ ALL = frozenset(
     + [f"test-linux ({p})" for p in LINUX]
     + [f"test-windows ({p})" for p in WINDOWS]
     + [f"browsers ({b})" for b in BROWSERS]
+    + [f"c-compilers ({c})" for c in C_COMPILERS]
     + [f"{n} ({p})" for n in NATIVE for p in WINDOWS])
 FILLS_CACHE = frozenset(n for n in ALL if n.endswith("(crates)"))
 
@@ -34,8 +36,9 @@ def everywhere(part: str) -> set[str]:
 CHECKED = {"docs", "lint", "audit"}
 DESKTOP = {"test-linux (crates)", "test-windows (crates)"}
 WEB = {f"browsers ({b})" for b in BROWSERS}
+TWO_COMPILERS = {f"c-compilers ({c})" for c in C_COMPILERS}
 PROGRAMS = CHECKED | everywhere("run-all") | {
-    "test-linux (crates)", "test-linux (dg)", "test-linux (compilers)", "sanitize"}
+    "test-linux (crates)", "test-linux (dg)", "test-linux (compilers)", "sanitize"} | TWO_COMPILERS
 COMMANDS = CHECKED | DESKTOP | everywhere("dg") | {"run-all-linux"}
 STD = PROGRAMS | everywhere("dg") | {"python"}
 BACKEND = (CHECKED | DESKTOP | everywhere("dg") | everywhere("compilers") | everywhere("run-all")
@@ -69,8 +72,9 @@ RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^scripts/fuzz_ownership\.py$", CHECKED | {"backends", "test-windows (dg)"}),
     (r"^scripts/check_asan_tls\.sh$", CHECKED | {"sanitize-tls"}),
     (r"^bench/http/|^scripts/check_npm_install\.sh$|^\.github/workflows/(http-bench|npm-install|vscode|fuzz-long|release-build)\.yml$", CHECKED),
+    (r"^scripts/check_two_compilers\.py$", CHECKED | TWO_COMPILERS),
     (r"^bench/", CHECKED | {"test-windows (dg)"}),
-    (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build|check_extension)\.sh$|^scripts/check_runtime_globals\.py$", CHECKED),
+    (r"^Makefile$|^scripts/(verify_all|check_ci_setup|check_drivers|check_c_warnings|check_cross_build|check_extension)\.sh$|^scripts/check_runtime_globals\.py$|^scripts/test_(skips\.sh|check_two_compilers\.py)$", CHECKED),
 ]]
 STAGES = {
     "fmt": "lint", "clippy": "lint", "host-access": "lint", "runtime-vars": "lint", "audit": "audit", "ai-harness": "docs",
@@ -158,6 +162,7 @@ def outputs(jobs: set[str]) -> dict[str, list]:
         "linux": [p for p in LINUX if f"test-linux ({p})" in jobs],
         "windows": [p for p in WINDOWS if f"test-windows ({p})" in jobs],
         "browsers": [{"name": n, "runner": r} for n, r in BROWSERS.items() if f"browsers ({n})" in jobs],
+        "c-compilers": [{"name": n, "runner": r} for n, r in C_COMPILERS.items() if f"c-compilers ({n})" in jobs],
         "native": [{"name": n, "runner": r, "part": p}
                    for n, r in NATIVE.items() for p in WINDOWS if f"{n} ({p})" in jobs],
     }

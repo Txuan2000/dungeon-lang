@@ -25,7 +25,8 @@ class Workflows(unittest.TestCase):
         ci = conditions("ci.yml")
         for name in ci_scope.SINGLE:
             self.assertEqual(ci.pop(name), f"contains(fromJSON(needs.scope.outputs.jobs), '{name}')")
-        for name, key in {"test-linux": "linux", "test-windows": "windows", "browsers": "browsers"}.items():
+        for name, key in {"test-linux": "linux", "test-windows": "windows", "browsers": "browsers",
+                          "c-compilers": "c-compilers"}.items():
             self.assertEqual(ci.pop(name), f"needs.scope.outputs.{key} != '[]'")
         self.assertEqual(set(ci), {"scope", "repro-compare"})
         self.assertEqual(conditions("platforms.yml"), {"scope": "", "native": "needs.scope.outputs.native != '[]'"})
@@ -139,6 +140,7 @@ class Jobs(unittest.TestCase):
         out = ci_scope.outputs({"test-linux (dg)", "browsers (Safari)", "macos-x64 (run-all)"})
         self.assertEqual(out["linux"], ["dg"])
         self.assertEqual(out["windows"], [])
+        self.assertEqual(out["c-compilers"], [])
         self.assertEqual(out["browsers"], [{"name": "Safari", "runner": "macos-latest"}])
         self.assertEqual(out["native"], [{"name": "macos-x64", "runner": "macos-15-intel", "part": "run-all"}])
         self.assertNotIn("\n", json.dumps(out))
@@ -207,7 +209,9 @@ class Files(unittest.TestCase):
             "crates/dg-cbind/src/cpp/emit.rs": {"run-all-linux", "test-windows (run-all)", "test-linux (crates)"},
             "tests/ffi/13_import_cpp/cpp/shapes.hpp": {"run-all-linux", "test-windows (run-all)"},
             "crates/dg-verify/src/lib.rs": {"proofs", "macos-x64 (crates)", "run-all-linux"},
-            "tests/run/01_arithmetic.dg": {"sanitize", "windows-arm64 (run-all)", "test-linux (compilers)"},
+            "scripts/check_two_compilers.py": {"c-compilers (Linux)", "c-compilers (Windows)"},
+            "scripts/skips.sh": {"cross", "python", "sanitize-tls", "macos-x64 (dg)"},
+            "tests/run/01_arithmetic.dg": {"sanitize", "c-compilers (Windows)", "windows-arm64 (run-all)", "test-linux (compilers)"},
             "tests/browser/src/page.html": {"browsers (Safari)"},
         }.items():
             self.assertLessEqual(needed, self.jobs(f), f)
