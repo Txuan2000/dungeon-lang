@@ -45,3 +45,16 @@ test("a dg in the opened folder is never picked up", windowsOnly, (t) => {
         process.chdir(before);
     }
 });
+
+test("every language that can be imported is highlighted and has a snippet", () => {
+    const parser = path.join(__dirname, "../../crates/dg-parse/src/parser.rs");
+    const imports = [...fs.readFileSync(parser, "utf8").matchAll(/if k == "(\w+)" => ImportKind::/g)].map((m) => m[1]);
+    assert.ok(imports.includes("rust"), String(imports));
+    const grammar = JSON.parse(fs.readFileSync(path.join(__dirname, "syntaxes/dungeon.tmLanguage.json"), "utf8"));
+    const highlighted = new RegExp(grammar.repository["import-c"].match);
+    const snippets = Object.values(JSON.parse(fs.readFileSync(path.join(__dirname, "snippets/dungeon.json"), "utf8")));
+    for (const language of imports) {
+        assert.strictEqual(highlighted.exec(`import ${language} "x"`)?.[1], language);
+        assert.ok(snippets.some((s) => s.body[0].startsWith(`import ${language} "`)), language);
+    }
+});

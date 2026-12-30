@@ -252,7 +252,7 @@
         },
         "import-c": {
             "name": "keyword.control.import.dungeon",
-            "match": "\\bimport\\s+(cpp|c)(?=\\s+\")",
+            "match": "\\bimport\\s+(cpp|c|rust|py)(?=\\s+\")",
             "captures": {
                 "1": {
                     "name": "keyword.control.import.dungeon"
