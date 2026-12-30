@@ -50,10 +50,10 @@ async fn main():
                     while not started.get():
                         await task.sleep_ms(1)
                     let start = time.now_ms()
-                    let drained = server.drain(5000)
+                    let drained = server.drain(60000)
                     finish.set(true)
                     await drained
-                    print("đợi request, không đợi kết nối rảnh:", time.now_ms() - start < 3000)
+                    print("đợi request, không đợi kết nối rảnh:", time.now_ms() - start < 20000)
                     let text = await answer
                     print(text.starts_with("HTTP/1.1 200"), text.to_lower().contains("connection: close"), text.ends_with("trả lời đủ"))
                     idle.close()

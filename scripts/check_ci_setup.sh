@@ -52,6 +52,12 @@ if [ -n "$guessing" ]; then
 fi
 echo "network tests wait for events, not for time"
 
+if grep -nE -- '- *[a-z0-9_]+ *<=? *[0-9]{1,4}\)' "${RUN_TESTS:-tests/run}"/*.dg | grep -E '_ms\(\)|[a-z]*[0-9] - [a-z]*[0-9] <'; then
+    echo "FAIL a busy CI machine can stand still for seconds: wait for an event, or allow at least 10000 ms"
+    exit 1
+fi
+echo "no test needs a fast machine"
+
 if grep -rnF '"-ex"' crates/dg/tests; then
     echo "FAIL pass gdb its commands with -x FILE: the gdb wrapper on GitHub's Windows machines splits -ex at spaces"
     exit 1
