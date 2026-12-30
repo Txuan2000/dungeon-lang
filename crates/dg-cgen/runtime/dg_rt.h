@@ -3656,26 +3656,30 @@ static int64_t dg_fs_stat(dg_str path, int64_t* size, int64_t* modified, dg_str*
     *modified = (int64_t)st.st_mtime * 1000;
     return 0;
 }
-static int64_t dg_fs_read_bytes(dg_str path, void* out, dg_str* err) {
+static int64_t dg_fs_read_part(dg_str path, int64_t start, int64_t max, void* out, dg_str* err) {
     DG_PC_OR_FAIL(pc, path, err);
     errno = 0;
 #ifdef _WIN32
     FILE* f = _wfopen(pc, L"rb");
+    bool lost = f && start && _fseeki64(f, start, SEEK_SET) != 0;
 #else
     FILE* f = fopen(pc, "rb");
+    bool lost = f && start && fseeko(f, (off_t)start, SEEK_SET) != 0;
 #endif
     int e = errno;
     dg_free(pc);
-    if (!f) return dg_fs_fail(path, e ? e : EIO, err);
+    if (lost) fclose(f);
+    if (!f || lost) return dg_fs_fail(path, e ? e : EIO, err);
     dg_u8s* l = (dg_u8s*)out;
     l->len = 0;
-    for (;;) {
+    while (l->len < max) {
         if (l->cap - l->len < 65536) {
             int64_t cap = l->cap * 2 < l->len + 65536 ? l->len + 65536 : l->cap * 2;
             l->data = (uint8_t*)dg_realloc_n(l->data, cap, 1);
             l->cap = cap;
         }
-        size_t n = fread(l->data + l->len, 1, (size_t)(l->cap - l->len), f);
+        int64_t want = l->cap - l->len < max - l->len ? l->cap - l->len : max - l->len;
+        size_t n = fread(l->data + l->len, 1, (size_t)want, f);
         if (n == 0) break;
         l->len += (int64_t)n;
     }
@@ -3684,6 +3688,7 @@ static int64_t dg_fs_read_bytes(dg_str path, void* out, dg_str* err) {
     fclose(f);
     return bad ? dg_fs_fail(path, e ? e : EIO, err) : 0;
 }
+static int64_t dg_fs_read_bytes(dg_str path, void* out, dg_str* err) { return dg_fs_read_part(path, 0, INT64_MAX, out, err); }
 static int64_t dg_fs_write_bytes(dg_str path, void* data, int64_t append, dg_str* err) {
     const dg_u8s* l = (const dg_u8s*)data;
     return dg_fs_put(path, l->data, l->len, append, err);

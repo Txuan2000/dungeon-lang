@@ -1,5 +1,6 @@
 ## Đọc và ghi file văn bản, duyệt thư mục. Lỗi trả về dưới dạng `fs.Error`.
 
+import std.bin
 import std.path
 
 ## Lỗi file: `NotFound(đường dẫn)` khi không tồn tại, `Io("đường dẫn: lý do")` cho lỗi khác.
@@ -89,6 +90,76 @@ fn read_bytes(path: str) -> Result[list[u8], Error]:
     if code != 0:
         return Err(to_error(code, msg))
     return Ok(data)
+
+@extern("dg_fs_read_part")
+fn read_part_raw(path: str, start: int, max: int, out: inout list[u8], err: inout str) -> int
+
+## Đọc tối đa `max` byte kể từ byte thứ `start`; danh sách rỗng khi đã tới cuối file. Dùng để xử lý file lớn hơn bộ nhớ:
+## gọi lại với `start` tăng theo số byte vừa nhận. File được mở và đóng trong từng lần gọi, nên không có gì phải đóng; mỗi lần nên xin từ 64 KiB trở lên.
+## Trong `async fn`, gọi qua `task.blocking` để không chặn các task khác.
+fn read_part(path: str, start: int, max: int) -> Result[list[u8], Error]:
+    if start < 0 or max < 1:
+        panic(f"đọc file từ byte {start}, tối đa {max} byte: vị trí phải từ 0, số byte phải từ 1")
+    var data: list[u8] = []
+    var msg = ""
+    let code = read_part_raw(path, start, max, data, msg)
+    if code != 0:
+        return Err(to_error(code, msg))
+    return Ok(data)
+
+## Các dòng của một file, đọc dần: bộ nhớ chỉ cần cho khoảng 256 KiB và dòng dài nhất.
+struct Lines:
+    path: str
+    at: int
+    rest: list[u8]
+    ready: list[str]
+    ended: bool
+
+## Đọc file văn bản từng dòng. File chỉ được mở khi gọi `next`.
+##
+##     var lines = fs.lines("log.txt")
+##     while true:
+##         match lines.next()?:
+##             Some(line) => print(line)
+##             None => break
+fn lines(path: str) -> Lines:
+    return Lines(path=path, at=0, rest=[], ready=[], ended=false)
+
+impl Lines:
+    ## Dòng kế tiếp, bỏ `\n` hoặc `\r\n`; `None` khi hết file. Đoạn không phải UTF-8 là lỗi.
+    fn next(inout self) -> Result[Option[str], Error]:
+        while true:
+            match self.ready.pop():
+                Some(line) => return Ok(Some(line.slice(0, line.len() - 1) if line.ends_with("\r") else line))
+                None => pass
+            if self.ended:
+                return Ok(None)
+            self.fill()?
+        return Ok(None)
+
+    ## @internal
+    fn fill(inout self) -> Result[(), Error]:
+        let part = read_part(self.path, self.at, 262144)?
+        self.at += part.len()
+        self.ended = part.len() == 0
+        var end = part.len()
+        while end > 0 and part[end - 1] != 10:
+            end -= 1
+        if end == 0 and not self.ended:
+            self.rest.extend(part)
+            return Ok(())
+        var whole = self.rest
+        self.rest = part.slice(end, part.len())
+        if end > 0:
+            whole.extend(part.slice(0, end - 1))
+        elif whole.len() == 0:
+            return Ok(())
+        match bin.to_text(whole, 0, whole.len()):
+            Some(text) =>
+                self.ready = text.split("\n")
+                self.ready.reverse()
+            None => return Err(Io(self.path + ": không phải văn bản UTF-8"))
+        return Ok(())
 
 ## Ghi đè file (tạo mới hoặc cắt về rỗng).
 fn write_text(path: str, text: str) -> Result[(), Error]:

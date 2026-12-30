@@ -104,6 +104,7 @@ const JS_EXTERNS: &[&str] = &[
     "dg_fs_stat",
     "dg_fs_real_path",
     "dg_fs_read_bytes",
+    "dg_fs_read_part",
     "dg_bin_text",
     "dg_bin_set",
     "dg_fs_list_dir",

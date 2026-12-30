@@ -2294,4 +2294,6 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
   Không bọc raylib: `InitWindow` của nó bỏ qua lỗi mở cửa sổ rồi gọi con trỏ hàm OpenGL null, nó giữ trạng thái toàn cục không kiểm thread, và thư viện font đi kèm (stb_truetype) tự ghi là không an toàn với font lạ.
   Phần còn phải tin: GLFW và driver đồ họa. GLFW được tải và biên dịch chỉ khi chương trình dùng tới. Linux cần X11 và liên kết với glibc; WebAssembly và macOS thiếu SDK thì `open` trả `Err` hoặc báo lỗi lúc build.
   Đo trên máy phát triển (Windows, bản release): 200.000 hình chữ nhật 6 ms, 100.000 chữ 3 ms. Chưa có: âm thanh, tay cầm chơi game, vùng cắt, hinting, kerning, font CFF.
+- **`fs.read_part`, `fs.lines`** (30/12/2026): ngoài `unsafe:` có thể gây UB không? Không. Mỗi lần gọi mở, đọc một đoạn rồi đóng file, nên không có handle nào để dùng sau khi đóng hay quên đóng. Cái giá là một lần mở file cho mỗi đoạn
+  (1 MiB mỗi đoạn: 2,7 GB/s trên máy phát triển), và file bị thay giữa hai lần gọi thì lần sau đọc file mới. `fs.lines` thuần Dungeon.
 - **Không có trên WebAssembly và JavaScript**: DTLS, WebRTC, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.

@@ -1,0 +1,4 @@
+import std.fs
+
+fn main():
+    print(fs.read_part("dg_khong_co", -1, 10))
