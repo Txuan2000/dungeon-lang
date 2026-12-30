@@ -4,6 +4,12 @@
 
 ## [Chưa phát hành]
 
+### Thêm
+- `dg` tải zig, bitwuzla, `[c-deps]` và gói theo từng phần 2 MB qua tối đa 8 kết nối. Bị ngắt giữa chừng thì lần chạy sau tải tiếp phần còn thiếu; mã SHA-256 của cả file vẫn được kiểm trước khi giải nén. Máy chủ không hỗ trợ thì tải một kết nối như cũ.
+
+### Sửa
+- Trên Windows, cài zig (và tải `[c-deps]`, gói) không còn hỏng với "không đổi tên được thư mục" khi phần mềm diệt virus còn mở file vừa giải nén: `dg` đợi tối đa 2 phút thay vì thử một lần rồi xoá hết.
+
 ## [0.1.7] — 2026-12-30
 
 Dùng thẳng thư viện C++ và crate Rust, vẽ đồ hoạ ngay trong thư viện chuẩn, và bộ kiểm sở hữu có thêm một lớp kiểm thứ hai trong lúc phát triển `dg`.
