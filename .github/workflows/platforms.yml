@@ -53,6 +53,13 @@ jobs:
           cargo build -p dg
           (cd examples/raylib_game && ../../target/debug/dg build)
           target/debug/dg build examples/16_graphics.dg -o "$RUNNER_TEMP/graphics"
+      - name: raylib for Windows x64
+        if: matrix.name == 'windows-arm64' && matrix.part == 'dg'
+        shell: bash
+        run: cargo build -p dg && cd examples/raylib_game && ../../target/debug/dg build --target windows-x64
+      - name: Install a debugger
+        if: matrix.name == 'linux-arm64' && matrix.part == 'dg'
+        run: sudo apt-get update && sudo apt-get install -y gdb
       - name: Rust targets for `import rust`
         if: matrix.name == 'windows-arm64' && matrix.part == 'dg'
         shell: bash
