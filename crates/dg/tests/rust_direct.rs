@@ -194,3 +194,28 @@ fn the_locked_versions_and_the_grant_are_required() {
     assert!(err.contains("[permissions.kit]"), "{err}");
     assert!(!d.join("rust.lock").exists());
 }
+
+#[test]
+fn a_missing_rust_target_says_how_to_add_it() {
+    let installed = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output();
+    let installed = installed.map(|o| text(&o.stdout)).unwrap_or_default();
+    if installed.is_empty() {
+        return;
+    }
+    let all = [
+        ("windows-arm64", "aarch64-pc-windows-gnullvm"),
+        ("linux-arm64", "aarch64-unknown-linux-musl"),
+        ("wasm32", "wasm32-wasip1"),
+    ];
+    let missing = |t: &&(&str, &str)| !installed.lines().any(|l| l == t.1);
+    let Some((target, triple)) = all.iter().find(missing) else {
+        return;
+    };
+    let d = project("no_target");
+    let err = text(&dg(&d, &["check", "--target", target]).stderr);
+    let want = format!("cách sửa: `rustup target add {triple}`");
+    assert!(err.contains(&want), "{err}");
+    assert!(!err.contains('\u{1b}'), "{err:?}");
+}

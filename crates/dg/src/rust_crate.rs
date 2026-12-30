@@ -236,7 +236,8 @@ impl Bridge<'_> {
     fn cargo(&self, what: &str) -> Command {
         let mut cmd = toolchain::host_tool("cargo");
         cmd.arg(what)
-            .args(["--quiet", "--target", self.triple, "--target-dir"])
+            .args(["--quiet", "--color", "never"])
+            .args(["--target", self.triple, "--target-dir"])
             .arg(self.dir.join("target"))
             .current_dir(&self.dir);
         cmd
@@ -318,7 +319,7 @@ impl Bridge<'_> {
             &self.chosen(dep),
             "--lib",
             "--message-format",
-            "json",
+            "json-render-diagnostics",
         ])
         .args(["--", "-Zunstable-options", "--output-format", "json"])
         .env("RUSTC_BOOTSTRAP", "1");
