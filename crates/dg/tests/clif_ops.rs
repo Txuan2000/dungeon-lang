@@ -1,9 +1,12 @@
 //! Inline `/ % << >>` and checked casts of the Cranelift backend against the C backend: the
 //! values at the edge of every integer type must compute the same, and every failing operation
 //! must end in exit 101 with the byte-identical message. Skipped without zig.
+#[path = "common/tools.rs"]
+mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tools::zig_installed;
 
 // (type, min expression, max, bits, signed)
 const TYPES: [(&str, &str, &str, u32, bool); 8] = [
@@ -22,19 +25,6 @@ const TYPES: [(&str, &str, &str, u32, bool); 8] = [
     ("u32", "0", "4294967295", 32, false),
     ("u64", "0", "18446744073709551615", 64, false),
 ];
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
 
 fn run(dir: &Path, name: &str, src: &str, backend: &str) -> (String, String, Option<i32>) {
     let file: PathBuf = dir.join(format!("{name}.dg"));
@@ -73,7 +63,6 @@ fn expect_panic(dir: &Path, name: &str, src: &str, msg: &str) {
 #[test]
 fn div_mod_shift_match_c() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = std::env::temp_dir().join(format!("dg-clif-ops-{}", std::process::id()));
@@ -158,7 +147,6 @@ fn div_mod_shift_match_c() {
 #[test]
 fn casts_match_c() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = std::env::temp_dir().join(format!("dg-clif-casts-{}", std::process::id()));

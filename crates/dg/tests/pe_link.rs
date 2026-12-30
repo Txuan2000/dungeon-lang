@@ -1,22 +1,13 @@
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tools::zig_installed;
 
 const LINK_NOTE: &str = "ghi chú: linker riêng không link được";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
 }
 
 #[test]
@@ -61,7 +52,6 @@ fn llvm_release_own_pe_hardened_stripped_reproducible() {
 #[test]
 fn llvm_release_for_other_targets_is_reproducible() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain needed");
         return;
     }
     let src = root().join("bench/dictcount.dg");
@@ -89,7 +79,6 @@ fn llvm_release_for_other_targets_is_reproducible() {
 #[test]
 fn debug_clif_reproducible_across_project_dirs() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain needed");
         return;
     }
     let tmp = std::env::temp_dir().join(format!("dg-clif-repro-{}", std::process::id()));

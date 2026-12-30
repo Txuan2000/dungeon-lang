@@ -2,8 +2,13 @@
 //! valid and invalid documents is fed through stdin, one per line. The program must survive every line (no
 //! crash, no panic, no stack overflow) and `to_str` of a parsed value must re-parse to the same text.
 //! Needs zig (skipped otherwise).
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::io::Write;
 use std::process::{Command, Stdio};
+use tools::zig_installed;
 
 const PROG: &str = "import std.io
 import std.json
@@ -42,23 +47,9 @@ const SEEDS: &[&str] = &[
     r#"{"é":"ü","日本":["語"]}"#,
 ];
 
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
-
 #[test]
 fn json_parse_survives_mutated_input() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig is not installed");
         return;
     }
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("json_fuzz");

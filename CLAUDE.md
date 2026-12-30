@@ -40,6 +40,8 @@
 - Chỉ nói "xong, đã kiểm hết" khi `make verify` exit 0 **và** mọi job CI được chọn cho đúng commit đó đều xanh; nếu không thì báo đúng phần chưa kiểm.
 - **Trước khi phát hành phải có một lượt CI đầy đủ xanh cho đúng commit phát hành.** PR đổi số phiên bản chạy tất cả vì có sửa `Cargo.toml`; ngoài ra CI chạy
   đầy đủ mỗi tuần, và chạy tay bằng `gh workflow run ci.yml` và `gh workflow run platforms.yml`.
+- **Test không được tự bỏ qua trong im lặng**: thiếu công cụ thì in `SKIPPED: ...` (dùng `crates/dg/tests/common/tools.rs`). CI chạy test qua `scripts/no_skips.sh`; dòng bỏ qua
+  không có trong `scripts/skips.sh` làm job đỏ. Chỉ thêm luật vào đó khi có job khác chạy đúng phần đó hoặc nó không áp dụng, và ghi lý do.
 - Lỗi mà chỉ test Rust bắt được thì thêm một ca trong `tests/run` (nếu biểu diễn được bằng chương trình Dungeon) để kiểm nhanh cũng bắt được.
 - **Tại máy chỉ kiểm Windows; Linux chỉ kiểm trên CI GitHub** (test, QEMU, ASan/UBSan/LSan, TSan, fuzz). Không bật WSL khi người dùng
   chưa yêu cầu (`verify_all.sh --linux`, `DG_TEST_WSL=1`). Chưa có CI xanh cho đúng commit đó thì nói rõ "Linux chưa kiểm".

@@ -2,11 +2,16 @@
 //! simultaneously open loopback connections on ONE thread (spec 5.5 milestone). The clients are
 //! plain std::net sockets of this test, all connected before the first byte is sent, so the server can
 //! only answer them by multiplexing. Cranelift debug build and C release build.
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+use tools::zig_installed;
 
 const CONNS: usize = 1000;
 
@@ -45,19 +50,6 @@ async fn main():
             print(f\"served {hs.len()} connections, {total} bytes\")
             l.close()
 ";
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
 
 /// Soft limit of open files (unix); the server and this test each need about CONNS + a few.
 #[cfg(any(target_os = "linux", target_os = "macos"))]

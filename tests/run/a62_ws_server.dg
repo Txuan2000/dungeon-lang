@@ -171,13 +171,13 @@ async fn main():
             let b = addr
             let last = await opened(b)
             let start = time.now_ms()
-            let stopping = server.drain(8000)
+            let stopping = server.drain(60000)
             let l1 = last
             print("server dừng:", await read_frame(l1))
             let l2 = last
             await put(l2, 8, [3, 233])
             await stopping
-            print("đợi khách trả lời rồi dừng ngay:", time.now_ms() - start < 3000)
+            print("đợi khách trả lời rồi dừng ngay:", time.now_ms() - start < 20000)
             last.close()
             print((await running).text())
             print("handler đã trả về:", left.get())

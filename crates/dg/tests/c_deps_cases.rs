@@ -196,9 +196,7 @@ fn url_dep_is_served_from_the_sealed_cache() {
     );
     let sha = sha.as_str();
     #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return;
-    };
+    let home = std::env::home_dir().unwrap();
     let cache = home.join(".dg").join("cache").join("src").join(sha);
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {

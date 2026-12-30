@@ -2,29 +2,12 @@
 //! tests/run give the same output everywhere, non-UTF-8 child output is replaced with U+FFFD, and on
 //! Windows `.bat` / `.cmd` are refused. Native backends are skipped without zig, JS and the node
 //! based cases without node.
+#[path = "common/tools.rs"]
+mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
-
-fn node_installed() -> bool {
-    Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
+use tools::{node_installed, zig_installed};
 
 fn backends() -> Vec<&'static str> {
     let mut v = vec![];

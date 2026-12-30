@@ -202,6 +202,7 @@ fn a_missing_rust_target_says_how_to_add_it() {
         .output();
     let installed = installed.map(|o| text(&o.stdout)).unwrap_or_default();
     if installed.is_empty() {
+        eprintln!("SKIPPED: rustup is not installed");
         return;
     }
     let all = [

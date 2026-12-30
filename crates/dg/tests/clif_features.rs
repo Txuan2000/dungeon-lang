@@ -2,24 +2,14 @@
 //! C callbacks with structs by value (and their panics), programs with c-deps, `dg test`.
 //! Every program runs through both backends; stdout, stderr and exit code must be identical
 //! and the clif run must not fall back. Skipped without zig.
+#[path = "common/tools.rs"]
+mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tools::zig_installed;
 
 const NOTE: &str = "ghi chú: backend clif chưa hỗ trợ";
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -82,7 +72,6 @@ fn scratch(name: &str) -> PathBuf {
 #[test]
 fn escaping_closures() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = scratch("clo");
@@ -200,7 +189,6 @@ fn main():
 #[test]
 fn c_callbacks_with_structs_and_panics() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let ok = cb_project("cb-ok", &cb_main(false));
@@ -220,7 +208,6 @@ const HOLDS_OPAQUE_C_STRUCTS: [&str; 2] = ["10_c_whole_structs", "11_c_accessors
 #[test]
 fn c_dep_projects() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let mut n = 0;
@@ -252,7 +239,6 @@ fn c_dep_projects() {
 #[test]
 fn test_mode() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     for (name, code) in [("pass", 0), ("mixed", 1)] {
@@ -285,7 +271,6 @@ fn test_mode() {
 #[test]
 fn large_stack_frame() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = scratch("frame");
@@ -380,7 +365,6 @@ fn linux_features_under_wsl() {
 )]
 fn owning_callback_matches_c() {
     if !zig_installed() {
-        eprintln!("SKIPPED: zig toolchain not installed");
         return;
     }
     let dir = scratch("cbown");

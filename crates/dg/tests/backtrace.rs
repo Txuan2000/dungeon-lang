@@ -1,29 +1,17 @@
 //! Panic backtrace (DESIGN.md "backtrace"): debug builds print the chain of active Dungeon functions
 //! after the `  tại <loc>` line; the C backend, the Cranelift backend and JS print byte-identical
 //! text; `--release` prints none (zero cost). Needs zig (skipped when not installed); JS needs node.
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use tools::{node_installed, zig_installed};
 
 /// Builds of different programs share content-addressed cache files; one build at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
-
-fn node_installed() -> bool {
-    Command::new("node").arg("--version").output().is_ok()
-}
 
 /// Writes `src` as `<name>.dg` in the test tmp dir; returns its directory and file name.
 fn prog(name: &str, src: &str) -> (PathBuf, String) {

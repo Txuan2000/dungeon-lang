@@ -1,4 +1,6 @@
-//! CLI-level checks that need no zig: `--target js` and `emit-c --release`.
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::process::Command;
 
 fn dg(args: &[&str]) -> std::process::Output {
@@ -27,7 +29,7 @@ fn the_binary_carries_the_version_that_self_update_looks_for() {
 
 #[test]
 fn run_target_js() {
-    if Command::new("node").arg("--version").output().is_err() {
+    if !tools::node_installed() {
         return;
     }
     let out = dg(&["run", "--target", "js", "tests/run/13_question_operator.dg"]);

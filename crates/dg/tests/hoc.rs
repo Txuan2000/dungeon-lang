@@ -1,8 +1,13 @@
 //! "Học Dungeon trong 30 phút" and `dg doc`: the tutorial's code is real (every ```dg block is a
 //! verbatim excerpt of an `examples/hoc` program), the examples are the corpus programs, and the
 //! generated std reference matches its golden file. Running needs zig (skipped when not installed).
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use tools::zig_installed;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -24,19 +29,6 @@ fn text(p: &Path) -> String {
 
 fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n")
-}
-
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
 }
 
 /// Single-file examples (not the module project), sorted.

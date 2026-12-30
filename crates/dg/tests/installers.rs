@@ -107,7 +107,6 @@ fn fwd(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
-/// None when this host has no `sh` (the test then does nothing).
 fn run_sh(base: &str, dir: &Path, plat: &str) -> Option<Output> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install.sh");
     Command::new("sh")
@@ -117,6 +116,7 @@ fn run_sh(base: &str, dir: &Path, plat: &str) -> Option<Output> {
         .env("DG_INSTALL_DIR", fwd(dir))
         .env("DG_VERSION", "0.1.0-alpha.1")
         .output()
+        .inspect_err(|e| eprintln!("SKIPPED: sh: {e}"))
         .ok()
 }
 

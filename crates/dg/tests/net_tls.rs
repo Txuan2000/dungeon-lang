@@ -3,6 +3,10 @@
 //! client program that connects with `net.tls_connect_ca`. Cranelift debug build, LLVM release build and the
 //! JS target (when `node` exists). macOS and static Linux use mbedTLS; Linux x64 also runs the glibc build (OpenSSL).
 //! The opt-in live test (`DG_TEST_LIVE_TLS=1`) talks to a public host through the OS trust store.
+
+#[path = "common/tools.rs"]
+mod tools;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -18,6 +22,7 @@ use rcgen::{
 };
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use tools::{node_installed, zig_installed};
 
 /// Request body: multi-byte characters, > 64 KB, so it spans many TLS records and partial reads.
 const REPEAT: usize = 8000;
@@ -136,19 +141,6 @@ async fn main():
             l.close()
 ";
 
-fn zig_installed() -> bool {
-    #[allow(deprecated)]
-    let Some(home) = std::env::home_dir() else {
-        return false;
-    };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().starts_with("zig-"))
-        })
-        .unwrap_or(false)
-}
-
 fn libssl_installed() -> bool {
     [
         "/usr/lib/x86_64-linux-gnu",
@@ -161,15 +153,6 @@ fn libssl_installed() -> bool {
     .flatten()
     .flatten()
     .any(|e| e.file_name().to_string_lossy().starts_with("libssl.so."))
-}
-
-fn node_installed() -> bool {
-    Command::new("node")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
 }
 
 struct Ca {

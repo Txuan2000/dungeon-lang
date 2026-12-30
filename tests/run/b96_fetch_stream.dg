@@ -58,7 +58,7 @@ async fn stop_midway(url: str):
                 g.spawn(stop_later(other))
                 g.spawn(expect_end(s))
             )
-            print(time.now_ms() - began < 5000)
+            print(time.now_ms() - began < 20000)
 
 async fn expect_end(s: fetch.Stream):
     print((await s.event()).is_err())

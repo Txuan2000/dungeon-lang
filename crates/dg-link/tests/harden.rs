@@ -2,22 +2,15 @@
 //! strings, init/fini ordering, archive index, GOT relaxation. Needs the pinned zig (skipped when
 //! absent); programs run under WSL on a Windows host (skipped when WSL is not usable).
 
+#[path = "../../dg/tests/common/tools.rs"]
+mod tools;
+
 use dg_link::{link_static, link_static_pie, link_stripped_static_pie, Input};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-
-fn zig() -> Option<PathBuf> {
-    #[allow(deprecated)]
-    let home = std::env::home_dir()?;
-    let exe = if cfg!(windows) { "zig.exe" } else { "zig" };
-    std::fs::read_dir(home.join(".dg").join("toolchain"))
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join(exe))
-        .find(|p| p.exists())
-}
+use tools::zig;
 
 fn zig_cmd(z: &Path) -> Command {
     let cache = z
@@ -91,6 +84,7 @@ fn host(prog: &str, args: &[&str]) -> Option<(Vec<u8>, Option<i32>)> {
                     .is_ok_and(|o| o.status.success())
         })
     {
+        eprintln!("SKIPPED: running the program needs WSL");
         return None;
     }
     let mut c;
@@ -309,7 +303,7 @@ fn without_aslr(o: &[u8]) -> String {
 #[test]
 fn static_pie_headers() {
     let Some(c) = musl_pie() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let e = &c.ours;
     assert_eq!(u16at(e, 16), 3, "ET_DYN");
@@ -357,7 +351,7 @@ fn static_pie_headers() {
 #[test]
 fn static_pie_runs_like_zig() {
     let Some(c) = musl_pie() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let (Some(a), Some(b)) = (
         run(&c.dir, "ours.out", &c.ours),
@@ -391,7 +385,7 @@ fn static_pie_runs_like_zig() {
 #[test]
 fn symbols_unwind_tables_and_debug_info() {
     let Some(c) = musl_pie() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let f = c.dir.join("symbols.out");
     std::fs::write(&f, &c.ours).unwrap();
@@ -512,7 +506,7 @@ fn stripped_pie_drops_what_nothing_reaches() {
 #[test]
 fn et_exec_has_relro_symbols_and_runs_like_zig() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let Some(l) = libc(&z, false) else {
         return eprintln!("skip: no libc");
@@ -559,7 +553,7 @@ static long sys(long n, long a) { long r; __asm__ volatile("syscall" : "=a"(r) :
 #[test]
 fn init_fini_arrays_sorted_like_ld() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = tmp("initorder");
     let src = format!(
@@ -618,7 +612,7 @@ void _start(void) {{
 #[test]
 fn merged_strings_are_deduplicated() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = tmp("strings");
     let lit = "Shared literal used by two translation units, long enough to be unique";
@@ -706,7 +700,7 @@ fn indexed_ar(members: &[(&str, &[u8], &[&str])]) -> Vec<u8> {
 #[test]
 fn archive_index_drives_extraction() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = tmp("archive");
     let fl: Vec<&str> = ["-fno-pic"].iter().chain(&FREE).copied().collect();
@@ -744,7 +738,7 @@ void _start(void) {{ sys(60, needed() + 10 * (&weakdef == 0)); }}
 #[test]
 fn got_relaxation_and_weak_undefined_in_pie() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = tmp("relax");
     let fl: Vec<&str> = ["-fPIE", "-fno-plt"].iter().chain(&FREE).copied().collect();
@@ -809,7 +803,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
 #[test]
 fn merged_data_is_split_by_piece_and_stays_aligned() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = tmp("pieces");
     let flags: Vec<&str> = ["-fPIE"].iter().chain(&FREE).copied().collect();
@@ -859,7 +853,7 @@ int classify(int x) {
 #[test]
 fn an_aarch64_program_links_and_runs() {
     let Some(z) = zig() else {
-        return eprintln!("skip: no zig");
+        return;
     };
     let dir = tmp("aarch64");
     let flags: Vec<&str> = ["-target", "aarch64-linux-musl", "-fPIE"]

@@ -2340,11 +2340,13 @@ fn cross_targets() {
             .args(["-e", "true"])
             .output()
             .is_ok_and(|o| o.status.success());
-    if !wsl {
-        eprintln!("skip: DG_TEST_WSL not set or WSL not available");
+    let runs_here = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    if !wsl && !runs_here {
+        eprintln!("SKIPPED: running the Linux program needs WSL");
         return;
     }
-    let o = exec(&exe, &[], Some(&["wsl.exe", "-e"]));
+    let through: Option<&[&str]> = (!runs_here).then_some(&["wsl.exe", "-e"]);
+    let o = exec(&exe, &[], through);
     assert_eq!(o.code, 0, "stderr: {}", o.stderr);
     assert_eq!(
         o.stdout,
@@ -2355,7 +2357,7 @@ fn cross_targets() {
         &str_stress_prog(),
         Some("x86_64-linux-musl"),
     );
-    let o = exec(&exe, &[], Some(&["wsl.exe", "-e"]));
+    let o = exec(&exe, &[], through);
     assert_eq!(
         (o.code, o.stdout.as_str()),
         (0, "chia sẻ\n"),

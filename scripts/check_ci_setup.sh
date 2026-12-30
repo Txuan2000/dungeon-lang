@@ -52,6 +52,12 @@ if [ -n "$guessing" ]; then
 fi
 echo "network tests wait for events, not for time"
 
+if grep -nE -- '- *[a-z0-9_]+ *<=? *[0-9]{1,4}\)' "${RUN_TESTS:-tests/run}"/*.dg | grep -E '_ms\(\)|[a-z]*[0-9] - [a-z]*[0-9] <'; then
+    echo "FAIL a busy CI machine can stand still for seconds: wait for an event, or allow at least 10000 ms"
+    exit 1
+fi
+echo "no test needs a fast machine"
+
 if grep -rnF '"-ex"' crates/dg/tests; then
     echo "FAIL pass gdb its commands with -x FILE: the gdb wrapper on GitHub's Windows machines splits -ex at spaces"
     exit 1
@@ -128,6 +134,22 @@ then
     echo "FAIL fuzz_backends.py must print any text on GitHub's Windows machines"
     exit 1
 fi
+
+unguarded=$(grep -nE 'cargo test|run_all\.sh|check_(asan|asan_tls|tsan|qemu|browsers)\.sh' "${CI_YML:-.github/workflows/ci.yml}" .github/workflows/platforms.yml | grep -v 'no_skips\.sh' || true)
+if [ -n "$unguarded" ]; then
+    echo "$unguarded"
+    echo "FAIL run these through scripts/no_skips.sh: a test that skips itself must turn the job red"
+    exit 1
+fi
+if grep -nE 'continue-on-error' .github/workflows/ci.yml | grep -vE '^[0-9]+: {8}continue-on-error: true$'; then
+    echo "FAIL a job that may fail without turning CI red checks nothing"
+    exit 1
+fi
+if grep -nE '^ +! ' .github/workflows/*.yml; then
+    echo "FAIL a line that starts with ! never stops a workflow step"
+    exit 1
+fi
+echo "CI cannot stay green when a test skips itself or a job fails"
 
 unready=$(awk '
     FNR == 1 || /^  [a-z][a-z0-9_-]*:$/ { ready = 0 }

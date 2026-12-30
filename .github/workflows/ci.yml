@@ -29,6 +29,7 @@ jobs:
       linux: ${{ steps.scope.outputs.linux }}
       windows: ${{ steps.scope.outputs.windows }}
       browsers: ${{ steps.scope.outputs.browsers }}
+      c-compilers: ${{ steps.scope.outputs.c-compilers }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -48,7 +49,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/setup
       - run: cmp README.md npm/dg/README.md
-      - run: cargo test -p dg --test hoc
+      - run: bash scripts/no_skips.sh ci-docs cargo test -p dg --test hoc -- --show-output
       - run: python3 docs/dungeon-ai-harness/eval/run_eval.py --self-test --dg target/debug/dg
 
   lint:
@@ -64,6 +65,9 @@ jobs:
       - run: python3 scripts/check_runtime_globals.py
       - run: python3 scripts/test_ci_scope.py
       - run: python3 scripts/test_check_ownership_rules.py
+      - run: python3 scripts/test_check_two_compilers.py
+      - run: bash scripts/test_skips.sh
+      - run: bash scripts/check_ci_setup.sh
 
   # R-09: known-vulnerability scan of Cargo.lock (ignores live in .cargo/audit.toml, each with a reason).
   audit:
@@ -93,6 +97,9 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/setup
+      - name: Install a debugger
+        if: matrix.part == 'dg'
+        run: sudo apt-get update && sudo apt-get install -y gdb
       - run: bash scripts/ci_test.sh ${{ matrix.part }}
 
   run-all-linux:
@@ -106,13 +113,11 @@ jobs:
       - run: DG_TEST_WASM=1 bash scripts/ci_test.sh run-all
       - run: python3 scripts/check_ownership_rules.py target/debug/dg
       - name: Raylib game in a virtual display
-        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xorg-dev libgl1-mesa-dev libgl1-mesa-dri
           (cd examples/raylib_game && ../../target/debug/dg build --target linux-x64-gnu)
-          DG_TEST_GUI=1 xvfb-run -a -s '-screen 0 1280x720x24' cargo test -p dg --test milestones -- --nocapture | tee gui.log
-          ! grep -q '^SKIP raylib' gui.log
+          DG_TEST_GUI=1 xvfb-run -a -s '-screen 0 1280x720x24' bash scripts/no_skips.sh ci-gui cargo test -p dg --test milestones -- --nocapture
           xvfb-run -a -s '-screen 0 1280x720x24' bash scripts/check_window.sh target/debug/dg
 
   test-windows:
@@ -161,15 +166,15 @@ jobs:
         run: |
           for v in 3.8 3.9 3.10 3.11 3.12 3.13 3.14; do
             "python$v" --version
-            DG_PYTHON="python$v" bash tests/run_all.sh target/debug/dg tests/python | tee python.log
+            DG_PYTHON="python$v" bash scripts/no_skips.sh ci-python bash tests/run_all.sh target/debug/dg tests/python | tee python.log
             grep -q 'SUMMARY pass=3 ' python.log
-            DG_PYTHON="python$v" cargo test -q -p dg --test python_call
+            DG_PYTHON="python$v" bash scripts/no_skips.sh ci-python cargo test -q -p dg --test python_call -- --show-output
           done
       - name: Rust crates
         run: |
           rustup target add x86_64-unknown-linux-musl wasm32-wasip1
           cargo install cbindgen --version 0.29.4 --locked
-          DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps --test rust_direct
+          DG_TEST_RUST=1 bash scripts/no_skips.sh ci-python cargo test -q -p dg --test rust_deps --test rust_direct -- --show-output
       - name: Rust crates under valgrind
         run: |
           sudo apt-get update
@@ -209,8 +214,8 @@ jobs:
         run: cmp linux-arm64.stdout tests/run/01_arithmetic.out
       - name: Whole tests/run suite under QEMU (arm64, riscv64)
         run: |
-          bash scripts/check_qemu.sh linux-arm64 target/debug/dg
-          bash scripts/check_qemu.sh linux-riscv64 target/debug/dg
+          bash scripts/no_skips.sh ci-cross bash scripts/check_qemu.sh linux-arm64 target/debug/dg
+          bash scripts/no_skips.sh ci-cross bash scripts/check_qemu.sh linux-riscv64 target/debug/dg
 
   # Spec §13 phase 4: the static musl dg alone in an empty FROM scratch image (no CA bundle, no /tmp, no
   # /etc) builds for linux-x64 and linux-arm64, downloading the pinned zig itself. Verified locally in WSL.
@@ -259,11 +264,9 @@ jobs:
           name: repro-hashes-${{ runner.os }}
           path: repro-hashes-${{ runner.os }}.txt
 
-  # This job compares reproducibility infrastructure that is not yet fully complete.
   repro-compare:
     needs: [repro-linux, repro-windows]
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -273,7 +276,7 @@ jobs:
       - name: Compare Linux and Windows hash files byte-for-byte
         shell: bash
         run: |
-          set -e
+          test -s repro-hashes/repro-hashes-Linux.txt
           diff -u repro-hashes/repro-hashes-Linux.txt repro-hashes/repro-hashes-Windows.txt
 
   backends:
@@ -356,7 +359,25 @@ jobs:
       - name: Build dg
         run: cargo build -p dg
       - name: Talk to real browsers
-        run: bash scripts/check_browsers.sh target/debug/dg
+        run: bash scripts/no_skips.sh ci-browsers bash scripts/check_browsers.sh target/debug/dg
+
+  c-compilers:
+    needs: scope
+    if: needs.scope.outputs.c-compilers != '[]'
+    name: c-compilers (${{ matrix.host.name }})
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(needs.scope.outputs.c-compilers) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/setup
+      - run: cargo build -p dg
+      - name: Every program does the same when gcc or clang compiles its C code
+        shell: bash
+        run: python3 scripts/check_two_compilers.py target/debug/dg
 
   sanitize:
     needs: scope
@@ -371,9 +392,9 @@ jobs:
       - name: Build dg
         run: cargo build -p dg
       - name: ThreadSanitizer over the threaded programs
-        run: bash scripts/check_tsan.sh target/debug/dg
+        run: bash scripts/no_skips.sh ci-sanitize bash scripts/check_tsan.sh target/debug/dg
       - name: AddressSanitizer, UBSan and leak check over every program
-        run: bash scripts/check_asan.sh target/debug/dg
+        run: bash scripts/no_skips.sh ci-sanitize bash scripts/check_asan.sh target/debug/dg
       - name: Fuzz the stdlib with UBSan and the allocation check
         run: FUZZ_BATCHES=5 FUZZ_ITERS=200 bash scripts/fuzz_local.sh target/debug/dg
 
@@ -388,5 +409,5 @@ jobs:
         run: cargo build -p dg
       - name: AddressSanitizer, UBSan and leak check over TLS (mbedTLS and OpenSSL)
         run: |
-          cargo test -p dg --test net_tls -- server_side a_server_can
-          bash scripts/check_asan_tls.sh target/debug/dg
+          bash scripts/no_skips.sh ci-sanitize-tls cargo test -p dg --test net_tls -- --show-output server_side a_server_can
+          bash scripts/no_skips.sh ci-sanitize-tls bash scripts/check_asan_tls.sh target/debug/dg

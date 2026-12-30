@@ -14,6 +14,12 @@ fn slow(c: Conn) -> int:
     time.sleep_ms(30)
     return c.id
 
+fn meet(c: Conn, here: thread.Sender[int], gate: thread.Receiver[bool]) -> int:
+    here.send(1)
+    match gate.next():
+        Some(_) => return c.id
+        None => return 0
+
 async fn dropped():
     let p = pool.open(2, fn(): make(), fn(c): print("đóng vì không còn ai giữ"))
     print(await p.run(fn(c): c.id))
@@ -23,14 +29,20 @@ async fn many_pools():
     for _ in range(3):
         all.push(pool.open(64, fn(): make(), fn(c): pass_by(c)))
     var jobs: list[task.Task[int]] = []
-    let start = time.now_ms()
+    let (here, arrived) = thread.channel[int]()
+    let (open, gate) = thread.channel[bool]()
     for p in all:
         for _ in range(64):
-            jobs.push(p.run(fn(c): slow(c)))
+            jobs.push(p.run(fn(c): meet(c, here, gate)))
+    var together = 0
+    for _ in range(jobs.len()):
+        together += await arrived.recv()
+    for _ in range(jobs.len()):
+        open.send(true)
     var sum = 0
     for j in jobs:
         sum += await j
-    print(sum, time.now_ms() - start < 2800)
+    print(sum, together == 192)
     print(await task.blocking(fn(): "vẫn còn chỗ"))
     for p in all:
         await p.close()
