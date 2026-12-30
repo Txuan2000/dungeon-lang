@@ -160,6 +160,20 @@
             "import cpp \"${1:header.hpp}\" as ${2:name}$0"
         ]
     },
+    "Import Rust": {
+        "prefix": "importrust",
+        "description": "Import a Rust crate listed in [rust-deps]",
+        "body": [
+            "import rust \"${1:crate}\"$0"
+        ]
+    },
+    "Import Python": {
+        "prefix": "importpy",
+        "description": "Import a Python module",
+        "body": [
+            "import py \"${1:math}\" as ${2:math}$0"
+        ]
+    },
     "Lambda": {
         "prefix": "lambda",
         "description": "Lambda",

@@ -84,7 +84,7 @@ In `editors/vscode` of the repository:
 ```sh
 npm ci
 npx @vscode/vsce package
-code --install-extension dungeon-language-0.3.0.vsix
+code --install-extension dungeon-language-0.3.1.vsix
 ```
 
 Tests: `node --test server.test.js ai.test.js` needs only Node.js. `host.test.js` runs inside a real VS Code with `dg` and the
