@@ -285,7 +285,7 @@ pub fn lower_fn(pb: &mut ProgB, f: FnId, targs: &[Ty], t: &Tables, name: String)
         };
         let l = lx.new_local(&p.name, lt);
         lx.vars[k] = Some((l, ps == Pass::Ref));
-        if ps == Pass::Ref && p.mode == ParamMode::Borrow {
+        if p.mode == ParamMode::Borrow && !g.is_copy(ty) {
             read_only.push(l);
         }
         params.push(l);

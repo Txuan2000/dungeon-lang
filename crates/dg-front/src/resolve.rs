@@ -147,9 +147,11 @@ impl FnDef {
     pub fn takes_pointer_for(&self, param: &ParamSig, given: &Ty) -> bool {
         let access = self.extern_c.as_deref().and_then(dg_ir::c_access);
         let reads = access.is_some_and(|(verb, _)| verb == "get");
-        self.c_abi
-            && (reads || param.mode == ParamMode::Inout)
-            && matches!((&param.ty, given), (Ty::Adt(wanted, _), Ty::Ptr(g)) if matches!(**g, Ty::Adt(ref got, _) if got == wanted))
+        let bytes = param.ty == Ty::Str && *given == Ty::Ptr(Box::new(Ty::Int(dg_ir::IntTy::U8)));
+        self.c_abi && bytes
+            || self.c_abi
+                && (reads || param.mode == ParamMode::Inout)
+                && matches!((&param.ty, given), (Ty::Adt(wanted, _), Ty::Ptr(g)) if matches!(**g, Ty::Adt(ref got, _) if got == wanted))
     }
 
     /// S7/S1: a std `@extern` shim (`*_raw`, `__*`) trusts its caller (bounds, NUL ends), so only std may call it.

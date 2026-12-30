@@ -894,6 +894,22 @@ function x_dg_fs_read_bytes(path, out, err) {
   try { out.o[out.k] = Array.from(fsm().readFileSync(path)); } catch (e) { return fs_fail(err, path, e); }
   return 0n;
 }
+function x_dg_fs_read_part(path, start, max, out, err) {
+  let fd;
+  try {
+    fd = fsm().openSync(path, "r");
+    const buf = Buffer.alloc(Number(max < 1048576n ? max : 1048576n));
+    const all = [];
+    while (BigInt(all.length) < max) {
+      const left = max - BigInt(all.length);
+      const n = fsm().readSync(fd, buf, 0, left < BigInt(buf.length) ? Number(left) : buf.length, start + BigInt(all.length));
+      if (n === 0) break;
+      for (let i = 0; i < n; i++) all.push(buf[i]);
+    }
+    out.o[out.k] = all;
+    return 0n;
+  } catch (e) { return fs_fail(err, path, e); } finally { if (fd !== undefined) fsm().closeSync(fd); }
+}
 function x_dg_bin_text(buf, out) {
   try {
     out.o[out.k] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(buf.o[buf.k]));

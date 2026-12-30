@@ -306,7 +306,7 @@ impl ProgB<'_> {
             c_abi: false,
             c_varargs: false,
             captures: vec![],
-            read_only: vec![],
+            read_only: vec![0, 1],
         });
         id
     }

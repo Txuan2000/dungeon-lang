@@ -538,7 +538,7 @@ fn front(
                 true => dg_ir::validate::validate(&out.program),
                 false => dg_ir::validate::validate_without_entry(&out.program),
             };
-            if let Err(errs) = valid {
+            if let Err(errs) = valid.and_then(|()| owners_agree(&out.program)) {
                 return Err(Some(format!(
                     "lỗi nội bộ của dg: IR không hợp lệ (đây là bug của compiler, không phải lỗi trong code của bạn):\n  {}",
                     errs.join("\n  ")
@@ -922,6 +922,19 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     if cmd == "check" {
         return Ok(ExitCode::SUCCESS);
     }
+    let given = target;
+    let target = match o.target {
+        Some(_) => given,
+        None => bundled::target_for(&fe.program, given),
+    };
+    if target.name != given.name && !fe.program.c_headers.is_empty() {
+        let quiet = Asked {
+            c_notes: false,
+            warned: true,
+            ..asked
+        };
+        fe = front(&input, target, &env, &pkgs, mode, quiet)?.0;
+    }
     let wanted = o.verify || input.manifest.as_ref().is_some_and(|m| m.verify);
     if cmd == "build" && wanted {
         verify::before_build(&input, target, &env, &pkgs)?;
@@ -984,7 +997,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let mut objects = toolchain::build_objects(&deps, target, o.release)?;
     cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, o.release)?;
-    objects.extend(bundled::objects(&fe.program, target)?);
+    objects.extend(bundled::objects(&fe.program, target, &mut env)?);
     if o.python {
         let built = if o.c_only {
             false
@@ -1063,8 +1076,16 @@ fn lower_async(p: &mut dg_ir::Program) -> Result<(), Option<String>> {
     still_valid(p, "biến async thành máy trạng thái")
 }
 
+fn owners_agree(p: &dg_ir::Program) -> Result<(), Vec<String>> {
+    match cfg!(debug_assertions) {
+        true => dg_ir::owncheck::check(p),
+        false => Ok(()),
+    }
+}
+
 fn still_valid(p: &dg_ir::Program, step: &str) -> Result<(), Option<String>> {
-    dg_ir::validate::validate(p).map_err(|e| {
+    let checked = dg_ir::validate::validate(p).and_then(|()| owners_agree(p));
+    checked.map_err(|e| {
         Some(format!(
             "nội bộ: IR sau khi {step} không hợp lệ:\n{}",
             e.join("\n")
@@ -1302,14 +1323,17 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
     if let Some(m) = &input.manifest {
         python::setup(&mut env, m, target, &main_dir(&input))?;
     }
-    let (mut fe, _) = front(
-        &input,
-        target,
-        &env,
-        &pkgs,
-        dg_front::Mode::Tests,
-        Asked::default(),
-    )?;
+    let tests = |target, asked| front(&input, target, &env, &pkgs, dg_front::Mode::Tests, asked);
+    let (mut fe, _) = tests(target, Asked::default())?;
+    let given = target;
+    let target = bundled::target_for(&fe.program, given);
+    if target.name != given.name && !fe.program.c_headers.is_empty() {
+        let quiet = Asked {
+            warned: true,
+            ..Asked::default()
+        };
+        fe = tests(target, quiet)?.0;
+    }
     lower_async(&mut fe.program)?;
     let c = dg_cgen::emit_c_debug(&fe.program);
     let ext = if target.os == "windows" { ".exe" } else { "" };
@@ -1318,7 +1342,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
         .join(format!("{}-test{ext}", input.stem));
     let mut objects = toolchain::build_objects(&deps, target, false)?;
     cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, false)?;
-    objects.extend(bundled::objects(&fe.program, target)?);
+    objects.extend(bundled::objects(&fe.program, target, &mut env)?);
     // Debug build: the Cranelift backend unless it cannot take the program.
     if c_only || !try_clif(&fe.program, target, &env, &objects, &out, false)? {
         toolchain::compile_c(&c, &out, target, false, &env, &objects)?;

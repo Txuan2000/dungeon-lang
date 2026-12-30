@@ -303,6 +303,11 @@ Quy tắc sinh (đầu vào là Zig do translate-c in ra):
   - **Ngoài `unsafe:` có gây UB không? Không**: chúng là hàm C (`c_abi`) nên chỉ gọi được trong `unsafe:`. Trong `unsafe:` vẫn kiểm biên chỉ số và kiểm giá trị vừa bitfield
     (thử trên một bản tạm trước khi ghi), sai thì panic ở cả debug lẫn release. Con trỏ sai vẫn là trách nhiệm của khối `unsafe:`.
 - Tham số `T*` của hàm C (`inout T`) nhận cả `ptr[T]`, để đưa lại cho C con trỏ mà C đã trả về. Chỉ áp dụng cho hàm C, tức là chỉ trong `unsafe:`.
+- `str` có byte 0 truyền cho `const char*`: C dừng ở byte 0 nên chỉ thấy phần trước nó (đường dẫn `"a.txt\0.png"` thành `"a.txt"`), vì vậy lời gọi panic trước khi sao chuỗi.
+  Ngoại lệ: sau chuỗi (hoặc sau các chuỗi liền nhau) là tham số `size_t`, như `strncmp(a, b, n)`; khi đó C nhận độ dài và thấy đủ. Độ dài kiểu `int` không được miễn vì
+  không phân biệt được với cờ (`open(path, flags)`): truyền `ptr[u8]`, kiểu mà `const char*` cũng nhận.
+  - **Ngoài `unsafe:` có gây UB không? Không**: phép kiểm chỉ đọc `len` byte của `str`; `ptr[u8]` chỉ đưa được vào hàm C, mà hàm C chỉ gọi được trong `unsafe:`.
+    Test: `tests/panic/c3_text_with_nul.dg`, `tests/run/c3_binary_text.dg`, `tests/fail/c3_byte_pointer_type.dg`.
 - Struct/union không tên làm kiểu của một field có tên → struct tên `<Struct>_<field>`, `@c_type("__typeof__(((Event*)0)->data)")`; đọc field của union vẫn phải trong `unsafe:`.
 - Bỏ qua (ghi vào `skipped` kèm nguyên nhân và cách làm, `cause.rs`): tên bắt đầu bằng `_`, tên có trong baseline, tên trùng nhau, hàm có kiểu không ánh xạ được,
   hàm `inline` không `static`, macro hàm. Struct có field không ánh xạ được → giữ field ánh xạ được + `@c_partial`, ghi `Struct.field` vào `skipped`; field tên trùng
@@ -2282,4 +2287,13 @@ một **số hiệu có thế hệ** (`thế hệ << 32 | ô`): dùng sau khi đ
   SRTP xử lý khoảng 25 µs mỗi gói 1100 byte mỗi chiều (đo trên máy phát triển, Windows). Module không nén, không giải nén; chưa có simulcast, RTX, FEC, ước lượng băng thông, giãn nhịp gửi và thương lượng lại giữa cuộc gọi.
 - **`std.ignore`, `std.globs`, `std.grep`**: thuần Dungeon. Glob chạy bằng máy trạng thái không quay lui nên mẫu hiểm độc không làm treo. `fs.entries` lấy loại và kích thước ngay từ lần liệt kê, thay cho ba lời gọi hệ điều hành mỗi file;
   không đi theo symlink hay junction. `std.grep` không tạo thread khi chạy trên JavaScript.
+- **`std.graphics`, `std.font`, `std.image`** (30/12/2026): ngoài `unsafe:` có thể gây UB không? Không. Phần C chỉ mở cửa sổ, đọc bàn phím và chuột (GLFW 3.4 đã ghim) và đưa đỉnh tam giác cho OpenGL 3.3.
+  Cửa sổ và ảnh là số hiệu có thế hệ: dùng sau `close()`/`unload()`, hay đưa ảnh sang cửa sổ khác thì panic. Mỗi lời gọi so thread đang chạy với thread đã mở cửa sổ (biến nguyên tử); khác thì panic, vì OpenGL gắn với một thread.
+  Tọa độ không hữu hạn hoặc lớn hơn 1e6 bị bỏ hay kẹp trước khi tới driver; số đỉnh của một lượt vẽ có trần và mảng không bao giờ ghi quá. Một chương trình có một cửa sổ tại một thời điểm.
+  PNG và TrueType là dữ liệu không tin được nên được đọc bằng Dungeon thuần, có kiểm biên như mọi mã khác: file hỏng trả `Err`, hoặc với glyph hỏng thì hình rỗng.
+  Không bọc raylib: `InitWindow` của nó bỏ qua lỗi mở cửa sổ rồi gọi con trỏ hàm OpenGL null, nó giữ trạng thái toàn cục không kiểm thread, và thư viện font đi kèm (stb_truetype) tự ghi là không an toàn với font lạ.
+  Phần còn phải tin: GLFW và driver đồ họa. GLFW được tải và biên dịch chỉ khi chương trình dùng tới. Linux cần X11 và liên kết với glibc; WebAssembly và macOS thiếu SDK thì `open` trả `Err` hoặc báo lỗi lúc build.
+  Đo trên máy phát triển (Windows, bản release): 200.000 hình chữ nhật 6 ms, 100.000 chữ 3 ms. Chưa có: âm thanh, tay cầm chơi game, vùng cắt, hinting, kerning, font CFF.
+- **`fs.read_part`, `fs.lines`** (30/12/2026): ngoài `unsafe:` có thể gây UB không? Không. Mỗi lần gọi mở, đọc một đoạn rồi đóng file, nên không có handle nào để dùng sau khi đóng hay quên đóng. Cái giá là một lần mở file cho mỗi đoạn
+  (1 MiB mỗi đoạn: 2,7 GB/s trên máy phát triển), và file bị thay giữa hai lần gọi thì lần sau đọc file mới. `fs.lines` thuần Dungeon.
 - **Không có trên WebAssembly và JavaScript**: DTLS, WebRTC, SQLite. Terminal và chương trình con có trên JavaScript, không có trên WebAssembly.

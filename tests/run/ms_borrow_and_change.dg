@@ -1,0 +1,29 @@
+struct Room:
+    names: list[str]
+    seats: int
+
+fn grow(xs: inout list[str], extra: str):
+    xs.push(extra)
+
+fn seat(room: inout Room) -> int:
+    room.seats += 1
+    return room.seats
+
+fn main():
+    var room = Room(names=["a"], seats=0)
+    grow(room.names, "b")
+    print(seat(room))
+    print(room.names)
+    var rows: dict[str, list[int]] = {"a": [1]}
+    var row = rows["a"]
+    row.push(2)
+    rows["a"] = row
+    print(rows["a"])
+    var words = ["x", "y"]
+    for i in range(0, words.len()):
+        words[i] = words[i] + "!"
+    for word in words:
+        var louder = word
+        louder = louder + "!"
+        print(louder)
+    print(words)

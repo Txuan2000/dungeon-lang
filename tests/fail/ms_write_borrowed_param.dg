@@ -1,0 +1,10 @@
+# expect-error-line: 5
+# hint: không sửa được `xs`: tham số mượn chỉ đọc
+
+fn add(xs: list[int]):
+    xs.push(1)
+
+fn main():
+    var xs = [0]
+    add(xs)
+    print(xs.len())

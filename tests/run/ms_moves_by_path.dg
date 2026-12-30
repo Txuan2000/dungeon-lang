@@ -1,0 +1,40 @@
+struct Gift:
+    names: list[str]
+
+fn eat(xs: owned list[str]) -> int:
+    return xs.len()
+
+fn give(xs: owned list[str], twice: bool) -> int:
+    if twice:
+        return eat(xs) * 2
+    return eat(xs)
+
+fn refill(times: int) -> int:
+    var bag = ["a"]
+    var total = 0
+    for i in range(0, times):
+        total += eat(bag)
+        bag = ["b", "c"]
+    return total + bag.len()
+
+fn stop_after_move(xs: owned list[str]) -> int:
+    while true:
+        let n = eat(xs)
+        return n
+    return 0
+
+fn put_back() -> list[str]:
+    var xs = ["x"]
+    print(eat(xs))
+    xs = ["y", "z"]
+    return xs
+
+fn main():
+    print(give(["a", "b"], true), give(["a", "b"], false))
+    print(refill(0), refill(3))
+    print(stop_after_move(["a", "b", "c"]))
+    print(put_back())
+    var gift = Gift(names=["n"])
+    let copy = gift
+    gift.names.push("m")
+    print(copy.names, gift.names)

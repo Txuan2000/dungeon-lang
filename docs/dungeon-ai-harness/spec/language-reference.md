@@ -326,7 +326,7 @@ Binding C ánh xạ kiểu theo bảng ngắn sau:
 | `float` / `double` | `f32` / `float` | Ép biến bằng `x.to_f32()` khi tham số yêu cầu |
 | `bool` | `bool` | |
 | struct C | struct có `@c_type("TênC")` | Tạo bằng named argument |
-| `const char*` / `char*` | tham số `str`; kết quả trả pointer | |
+| `const char*` / `char*` | tham số `str` hoặc `ptr[u8]`; kết quả trả pointer | `str` có byte 0 thì panic, trừ khi theo sau là `size_t` |
 | con trỏ C | `ptr[T]` | Đọc ghi chỉ trong `unsafe:` |
 | `int m[3][4]` (tham số) | `ptr[i32]` | Con trỏ tới phần tử đầu, xếp theo hàng: `m[i][j]` là phần tử `i * 4 + j` |
 | `volatile int*` (tham số) | `ptr[i32]` | Chỉ để đưa cho C; kết quả `volatile` không nhập |
@@ -592,6 +592,7 @@ Target: `linux-x64`, `linux-arm64`, `linux-riscv64`, `linux-x64-gnu`, `linux-arm
 | Duyệt mã nguồn, tìm trong file | `ignore` (theo `.gitignore`), `globs`, `grep`, `regex` |
 | Tiến trình, môi trường, giờ | `process` (`run`, `run_timeout`, `start(cmd, args, process.launch())` để đọc và ghi dần; phải đọc cả `out` lẫn `err`, hoặc đặt đầu ra không cần thành `process.Wiring.Nothing`, vì ống đầy sẽ làm tiến trình con đứng lại), `os`, `time` |
 | Dòng lệnh tương tác | `term`, `keys`, `editor`, `width`, `io` |
+| Đồ họa | `graphics` (cửa sổ, hình, chữ, ảnh, phím, chuột), `image` (PNG), `font` (TrueType) |
 | Dữ liệu | `json`, `yaml`, `toml`, `base64`, `bin`, `gzip`, `sqlite` (có FTS5) |
 | Văn bản | `diff`, `qr`, `html` (tạo HTML đã escape), `unicode` (tập ký tự theo loại, hệ chữ) |
 | Mạng | `fetch` (HTTP client, `stream` cho SSE), `http` (server), `ws`, `net` (TCP, UDP, TLS), `webrtc` (kênh dữ liệu, âm thanh và hình ảnh đã nén) |

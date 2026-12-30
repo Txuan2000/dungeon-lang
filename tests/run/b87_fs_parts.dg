@@ -1,0 +1,45 @@
+import std.fs
+
+fn every(path: str) -> Result[list[str], fs.Error]:
+    var out: list[str] = []
+    var lines = fs.lines(path)
+    while true:
+        match lines.next()?:
+            Some(line) => out.push(line)
+            None => break
+    match lines.next()?:
+        Some(line) => out.push("sau cuối: " + line)
+        None => pass
+    return Ok(out)
+
+fn lines_of(path: str, text: str) -> list[str]:
+    print(fs.write_text(path, text).is_ok())
+    return every(path).ok().expect("đọc dòng")
+
+fn all() -> Result[(), fs.Error]:
+    let path = "dg_b87_parts.txt"
+    fs.write_text(path, "0123456789")?
+    print(fs.read_part(path, 0, 4)?, fs.read_part(path, 8, 4)?, fs.read_part(path, 10, 4)?, fs.read_part(path, 9999999999, 4)?)
+    print(fs.read_part(path, 3, 9223372036854775807)?.len(), fs.read_bytes(path)?.len())
+    for text in ["", "\n", "a", "a\n", "a\nb", "a\r\nb\r\n\n", "\r\r\n", "\n\nx"]:
+        print(lines_of(path, text))
+    var big = ""
+    for i in range(30000):
+        big += f"dòng số {i}: tiếng Việt ở chỗ cắt\n"
+    let got = lines_of(path, big)
+    print(got.len(), got[29999], big.len() > 262144 * 4)
+    var same = true
+    for i in range(got.len()):
+        same = same and got[i] == f"dòng số {i}: tiếng Việt ở chỗ cắt"
+    print(same)
+    let long = "x".repeat(700000)
+    let two = lines_of(path, long + "\n" + long)
+    print(two.len(), two[0].len(), two[1] == long)
+    fs.write_bytes(path, [97, 10, 255, 10])?
+    print(every(path))
+    fs.remove(path)?
+    print(every(path), fs.read_part(path, 0, 1))
+    return Ok(())
+
+fn main():
+    print(all())

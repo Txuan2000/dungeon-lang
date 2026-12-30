@@ -214,6 +214,7 @@ impl Func {
         self.c_abi
             && match param {
                 Ty::Ref(wanted) => wanted == given,
+                Ty::Str => **given == Ty::Int(IntTy::U8),
                 Ty::Adt(_) => reads && *param == **given,
                 _ => false,
             }
@@ -553,5 +554,6 @@ pub enum Clause {
 pub mod asynclower;
 pub mod caught;
 pub mod contract;
+pub mod owncheck;
 pub mod prune;
 pub mod validate;

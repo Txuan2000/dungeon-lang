@@ -1,0 +1,388 @@
+## Cửa sổ, vẽ 2D bằng card đồ họa, ảnh, chữ (đủ dấu tiếng Việt), bàn phím và chuột. `dg` tải và biên dịch GLFW ở lần build đầu; chương trình không phải viết `unsafe` hay cài thêm gì.
+## Chạy trên Windows, Linux (X11 hoặc XWayland) và macOS, cần OpenGL 3.3. Không có trên JavaScript và WebAssembly.
+##
+##     import std.graphics
+##
+##     fn main():
+##         match graphics.open("Trò chơi", 800, 450):
+##             Ok(win) => play(win)
+##             Err(why) => print("không mở được cửa sổ:", why)
+##
+##     fn play(win: graphics.Window):
+##         var x = 100.0
+##         while win.frame():
+##             if win.key_down(graphics.Key.Right):
+##                 x += 200.0 * win.step()
+##             win.clear(graphics.rgb(20, 24, 40))
+##             win.circle(x, 225.0, 30.0, graphics.rgb(255, 200, 60))
+##         win.close()
+##
+## Tọa độ tính bằng điểm ảnh, gốc ở góc trên trái. Số quá lớn (trên một triệu) hoặc không hữu hạn thì hình đó không được vẽ.
+## Mỗi lúc chỉ mở được một cửa sổ. Dùng cửa sổ đã đóng, hoặc dùng từ thread khác thread đã mở, là panic.
+
+import std.font
+import std.image
+import std.math
+
+@extern("dg_graphics_open")
+fn open_raw(title: str, width: int, height: int, why: inout str) -> int
+
+@extern("dg_graphics_close")
+fn close_raw(id: int)
+
+@extern("dg_graphics_frame")
+fn frame_raw(id: int) -> int
+
+@extern("dg_graphics_clear")
+fn clear_raw(id: int, color: int)
+
+@extern("dg_graphics_shape")
+fn shape_raw(id: int, kind: int, a: float, b: float, c: float, d: float, e: float, f: float, color: int)
+
+@extern("dg_graphics_load")
+fn load_raw(id: int, pixels: inout list[u8], width: int, height: int, smooth: int) -> int
+
+@extern("dg_graphics_unload")
+fn unload_raw(id: int, picture: int)
+
+@extern("dg_graphics_image")
+fn image_raw(id: int, picture: int, sx: float, sy: float, sw: float, sh: float, x: float, y: float, w: float, h: float, color: int)
+
+@extern("dg_graphics_capture")
+fn capture_raw(id: int, pixels: inout list[u8], width: inout int, height: inout int)
+
+@extern("dg_graphics_ask")
+fn ask_raw(id: int, what: int, code: int) -> float
+
+## Màu: đỏ, lục, lam, và độ đục `a` (0 trong suốt, 255 đục hẳn).
+struct Color:
+    r: u8
+    g: u8
+    b: u8
+    a: u8
+
+## Màu đục hẳn.
+fn rgb(r: u8, g: u8, b: u8) -> Color:
+    return Color(r=r, g=g, b=b, a=255)
+
+impl Color:
+    ## Cùng màu với độ đục khác.
+    fn fade(self, a: u8) -> Color:
+        return Color(r=self.r, g=self.g, b=self.b, a=a)
+
+    ## @internal
+    fn code(self) -> int:
+        return self.r.to_int() << 24 | self.g.to_int() << 16 | self.b.to_int() << 8 | self.a.to_int()
+
+## Phím. `Char` nhận chữ `a` tới `z`, chữ số và dấu câu theo vị trí trên bàn phím kiểu Mỹ; `F` nhận 1 tới 12.
+enum Key:
+    Char(char)
+    F(int)
+    Left
+    Right
+    Up
+    Down
+    Space
+    Enter
+    Escape
+    Tab
+    Backspace
+    Delete
+    Home
+    End
+    PageUp
+    PageDown
+    Shift
+    Ctrl
+    Alt
+
+## Nút chuột.
+enum Button:
+    Left
+    Right
+    Middle
+
+## @internal
+fn key_codes(key: Key) -> (int, int):
+    match key:
+        Char(c) =>
+            let at = c.to_int()
+            let up = at - 32 if at >= 97 and at <= 122 else at
+            if up < 33 or up > 96 or "!\"#$%&()*+:<>?@^_".contains(f"{c}"):
+                panic(f"không có phím `{c}`")
+            return (up, up)
+        F(n) =>
+            if n < 1 or n > 12:
+                panic(f"không có phím F{n}")
+            return (289 + n, 289 + n)
+        Left => return (263, 263)
+        Right => return (262, 262)
+        Up => return (265, 265)
+        Down => return (264, 264)
+        Space => return (32, 32)
+        Enter => return (257, 335)
+        Escape => return (256, 256)
+        Tab => return (258, 258)
+        Backspace => return (259, 259)
+        Delete => return (261, 261)
+        Home => return (268, 268)
+        End => return (269, 269)
+        PageUp => return (266, 266)
+        PageDown => return (267, 267)
+        Shift => return (340, 344)
+        Ctrl => return (341, 345)
+        Alt => return (342, 346)
+
+## @internal
+fn button_code(button: Button) -> int:
+    match button:
+        Left => return 0
+        Right => return 1
+        Middle => return 2
+
+## Ảnh đã nạp vào card đồ họa của một cửa sổ. Bản sao cùng chỉ một ảnh.
+struct Picture:
+    width: int
+    height: int
+    ## @internal
+    id: int
+
+## @internal
+struct Letter:
+    x: int
+    y: int
+    width: int
+    height: int
+    left: int
+    top: int
+    advance: float
+
+## Bộ chữ ở một cỡ, đã nạp vào card đồ họa bằng `Window.face`.
+struct Face:
+    ## Khoảng cách giữa hai dòng, tính bằng điểm ảnh.
+    line: float
+    ## @internal
+    ascent: float
+    ## @internal
+    picture: Picture
+    ## @internal
+    letters: dict[int, Letter]
+
+## Cửa sổ đang mở, tạo bằng `open`. Bản sao cùng chỉ một cửa sổ.
+struct Window:
+    ## @internal
+    id: int
+
+## Mở cửa sổ cỡ `width` x `height`, người dùng kéo giãn được. `Err` nói rõ lý do, ví dụ máy không có màn hình hoặc không có OpenGL 3.3.
+fn open(title: str, width: int, height: int) -> Result[Window, str]:
+    var why = ""
+    let id = open_raw(title, width, height, why)
+    if id == 0:
+        return Err(why)
+    return Ok(Window(id=id))
+
+## @internal
+const RANGES: array[int, 18] = [32, 126, 160, 383, 416, 417, 431, 432, 768, 803, 7840, 7929, 8208, 8230, 8363, 8364, 8592, 8595]
+
+## @internal
+struct Sheet:
+    width: int
+    height: int
+    x: int
+    y: int
+    row: int
+    shapes: list[font.Glyph]
+    places: list[Letter]
+    letters: dict[int, Letter]
+
+impl Sheet:
+    ## @internal
+    fn add(inout self, f: font.Font, code: int, size: float):
+        let c = code.to_char()
+        let glyph = f.glyph(c)
+        if self.letters.contains(code) or glyph == 0:
+            return
+        let g = f.draw(glyph, size)
+        if self.x + g.width + 1 > self.width:
+            self.x = 1
+            self.y += self.row + 1
+            self.row = 0
+        let place = Letter(x=self.x, y=self.y, width=g.width, height=g.height, left=g.left, top=g.top, advance=g.advance)
+        self.letters[code] = place
+        self.places.push(place)
+        self.x += g.width + 1
+        self.row = g.height if g.height > self.row else self.row
+        self.height = self.y + self.row + 1
+        self.shapes.push(g)
+
+impl Window:
+    ## Đưa hình vừa vẽ ra màn hình, đợi nhịp màn hình, đọc bàn phím và chuột, rồi bắt đầu khung hình mới. `false` khi người dùng bấm nút đóng cửa sổ.
+    fn frame(self) -> bool:
+        return frame_raw(self.id) == 1
+
+    ## Đóng cửa sổ và giải phóng mọi ảnh, bộ chữ của nó. Đóng lần nữa không sao.
+    fn close(self):
+        close_raw(self.id)
+
+    ## Số giây giữa hai khung hình gần nhất; nhân với tốc độ để chuyển động đều trên mọi máy.
+    fn step(self) -> float:
+        return ask_raw(self.id, 2, 0)
+
+    ## Chiều rộng hiện tại.
+    fn width(self) -> float:
+        return ask_raw(self.id, 0, 0)
+
+    ## Chiều cao hiện tại.
+    fn height(self) -> float:
+        return ask_raw(self.id, 1, 0)
+
+    ## Tô cả cửa sổ một màu.
+    fn clear(self, color: Color):
+        clear_raw(self.id, color.code())
+
+    ## Hình chữ nhật đặc.
+    fn rect(self, x: float, y: float, w: float, h: float, color: Color):
+        shape_raw(self.id, 2, x, y, w, h, 0.0, 0.0, color.code())
+
+    ## Hình chữ nhật đặc, góc bo bán kính `radius`.
+    fn round_rect(self, x: float, y: float, w: float, h: float, radius: float, color: Color):
+        shape_raw(self.id, 2, x, y, w, h, radius, 0.0, color.code())
+
+    ## Viền dày `thick` nằm trong hình chữ nhật, góc bo bán kính `radius` (0 là góc vuông).
+    fn outline(self, x: float, y: float, w: float, h: float, radius: float, thick: float, color: Color):
+        shape_raw(self.id, 3, x, y, w, h, radius, thick, color.code())
+
+    ## Hình tròn đặc, tâm `(x, y)`.
+    fn circle(self, x: float, y: float, radius: float, color: Color):
+        shape_raw(self.id, 2, x - radius, y - radius, radius * 2.0, radius * 2.0, radius, 0.0, color.code())
+
+    ## Đoạn thẳng dày `thick`.
+    fn line(self, x1: float, y1: float, x2: float, y2: float, thick: float, color: Color):
+        shape_raw(self.id, 1, x1, y1, x2, y2, thick, 0.0, color.code())
+
+    ## Tam giác đặc; ghép nhiều tam giác để có hình bất kỳ.
+    fn triangle(self, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, color: Color):
+        shape_raw(self.id, 0, x1, y1, x2, y2, x3, y3, color.code())
+
+    ## Nạp ảnh vào card đồ họa. `smooth` làm mịn khi phóng to; `false` giữ ô vuông rõ nét cho ảnh pixel. `None` khi ảnh lớn hơn mức card cho phép hoặc hết bộ nhớ.
+    fn load(self, img: image.Image, smooth: bool) -> Option[Picture]:
+        var pixels = img.pixels
+        let id = load_raw(self.id, pixels, img.width, img.height, 1 if smooth else 0)
+        return Some(Picture(width=img.width, height=img.height, id=id)) if id >= 0 else None
+
+    ## Gỡ ảnh khỏi card đồ họa; vẽ ảnh đã gỡ là panic.
+    fn unload(self, picture: Picture):
+        unload_raw(self.id, picture.id)
+
+    ## Vẽ cả ảnh, góc trên trái ở `(x, y)`, phóng `scale` lần.
+    fn draw(self, picture: Picture, x: float, y: float, scale: float):
+        let w = picture.width.to_float()
+        let h = picture.height.to_float()
+        image_raw(self.id, picture.id, 0.0, 0.0, w, h, x, y, w * scale, h * scale, 0xFFFFFFFF)
+
+    ## Vẽ phần `(sx, sy, sw, sh)` của ảnh vào khung `(x, y, w, h)`, nhân với màu `tint` (trắng là giữ nguyên màu). Hợp với ảnh gồm nhiều nhân vật.
+    fn draw_part(self, picture: Picture, sx: float, sy: float, sw: float, sh: float, x: float, y: float, w: float, h: float, tint: Color):
+        image_raw(self.id, picture.id, sx, sy, sw, sh, x, y, w, h, tint.code())
+
+    ## Chuẩn bị bộ chữ cao `size` điểm ảnh từ một font, ví dụ `font.system()`. Có sẵn chữ Latin và tiếng Việt; cần chữ khác thì liệt kê trong `extra`. Chữ nét nhất khi vẽ đúng cỡ đã chuẩn bị, nên mỗi cỡ chữ là một bộ.
+    fn face(self, f: font.Font, size: float, extra: str) -> Result[Face, str]:
+        if not (size >= 1.0 and size <= 512.0):
+            return Err("cỡ chữ phải từ 1 tới 512")
+        let wide = 512 if size <= 24.0 else 1024 if size <= 64.0 else 4096
+        var sheet = Sheet(width=wide, height=1, x=1, y=1, row=0, shapes=[], places=[], letters={})
+        for i in range(RANGES.len() / 2):
+            for code in range(RANGES[i * 2], RANGES[i * 2 + 1] + 1):
+                sheet.add(f, code, size)
+        for c in extra.chars():
+            sheet.add(f, c.to_int(), size)
+        var img = image.Image(width=wide, height=sheet.height, pixels=[])
+        for _ in range(wide * sheet.height):
+            img.pixels.extend([255, 255, 255, 0])
+        for n in range(sheet.places.len()):
+            let l = sheet.places[n]
+            for y in range(l.height):
+                for x in range(l.width):
+                    img.pixels[((l.y + y) * wide + l.x + x) * 4 + 3] = sheet.shapes[n].cover[y * l.width + x]
+        match self.load(img, true):
+            Some(picture) => return Ok(Face(line=f.line * size, ascent=f.ascent * size, picture=picture, letters=sheet.letters))
+            None => return Err("bộ chữ lớn hơn mức card đồ họa cho phép")
+
+    ## Vẽ chữ, góc trên trái ở `(x, y)`; `\n` xuống dòng. Ký tự không có trong bộ chữ hiện thành ô vuông.
+    fn text(self, face: Face, s: str, x: float, y: float, color: Color):
+        let code = color.code()
+        var at = x
+        var base = math.floor(y + face.ascent + 0.5)
+        for c in s.chars():
+            if c == '\n':
+                at = x
+                base = math.floor(base + face.line + 0.5)
+                continue
+            match face.letters.get(c.to_int()):
+                Some(l) =>
+                    let w = l.width.to_float()
+                    let h = l.height.to_float()
+                    if l.width > 0:
+                        image_raw(self.id, face.picture.id, l.x.to_float(), l.y.to_float(), w, h, math.floor(at + 0.5) + l.left.to_float(), base - l.top.to_float(), w, h, code)
+                    at += l.advance
+                None =>
+                    let w = face.ascent * 0.5
+                    self.outline(at + 1.0, base - face.ascent * 0.7, w, face.ascent * 0.7, 0.0, 1.0, color)
+                    at += w + 2.0
+
+    ## Chiều rộng của dòng dài nhất trong `s` khi vẽ bằng `text`.
+    fn text_width(self, face: Face, s: str) -> float:
+        var most = 0.0
+        var at = 0.0
+        for c in s.chars():
+            if c == '\n':
+                at = 0.0
+                continue
+            match face.letters.get(c.to_int()):
+                Some(l) => at += l.advance
+                None => at += face.ascent * 0.5 + 2.0
+            most = at if at > most else most
+        return most
+
+    ## Phím đang được giữ.
+    fn key_down(self, key: Key) -> bool:
+        let (a, b) = key_codes(key)
+        return ask_raw(self.id, 8, a) != 0.0 or ask_raw(self.id, 8, b) != 0.0
+
+    ## Phím vừa được bấm trong khung hình này.
+    fn key_pressed(self, key: Key) -> bool:
+        let (a, b) = key_codes(key)
+        return ask_raw(self.id, 9, a) != 0.0 or ask_raw(self.id, 9, b) != 0.0
+
+    ## Chữ người dùng vừa gõ, đã qua bộ gõ. Mỗi chữ chỉ trả một lần.
+    fn typed(self) -> str:
+        var out = ""
+        while true:
+            let c = ask_raw(self.id, 10, 0).to_int()
+            if c == 0:
+                return out
+            out += f"{c.to_char()}"
+        return out
+
+    ## Vị trí con trỏ chuột.
+    fn mouse(self) -> (float, float):
+        return (ask_raw(self.id, 3, 0), ask_raw(self.id, 4, 0))
+
+    ## Nút chuột đang được giữ.
+    fn mouse_down(self, button: Button) -> bool:
+        return ask_raw(self.id, 6, button_code(button)) != 0.0
+
+    ## Nút chuột vừa được bấm trong khung hình này.
+    fn mouse_pressed(self, button: Button) -> bool:
+        return ask_raw(self.id, 7, button_code(button)) != 0.0
+
+    ## Con lăn chuột quay bao nhiêu nấc trong khung hình này; dương là lăn lên.
+    fn wheel(self) -> float:
+        return ask_raw(self.id, 5, 0)
+
+    ## Ảnh chụp những gì đã vẽ trong khung hình này, để lưu bằng `image.write_png` hoặc kiểm trong test. Gọi trước `frame`.
+    fn capture(self) -> image.Image:
+        var pixels: list[u8] = []
+        var width = 0
+        var height = 0
+        capture_raw(self.id, pixels, width, height)
+        return image.Image(width=width, height=height, pixels=pixels)

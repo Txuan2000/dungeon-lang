@@ -1,0 +1,97 @@
+# Hứng sao: dg run examples/16_graphics.dg
+import std.font
+import std.graphics
+import std.random
+
+struct Star:
+    x: float
+    y: float
+    speed: float
+    good: bool
+
+struct Game:
+    x: float
+    score: int
+    lives: int
+    wait: float
+    stars: list[Star]
+
+fn new_game() -> Game:
+    return Game(x=400.0, score=0, lives=3, wait=0.0, stars=[])
+
+impl Game:
+    fn update(inout self, win: graphics.Window, dt: float, rng: inout random.Rng):
+        var move = 0.0
+        move -= 1.0 if win.key_down(graphics.Key.Left) else 0.0
+        move += 1.0 if win.key_down(graphics.Key.Right) else 0.0
+        self.x += move * 520.0 * dt
+        if win.mouse_down(graphics.Button.Left):
+            self.x = win.mouse().0
+        self.x = 60.0 if self.x < 60.0 else win.width() - 60.0 if self.x > win.width() - 60.0 else self.x
+        self.wait -= dt
+        if self.wait <= 0.0:
+            self.wait = 0.55
+            let x = 40.0 + rng.next_float() * (win.width() - 80.0)
+            self.stars.push(Star(x=x, y=-20.0, speed=150.0 + rng.next_float() * 160.0, good=rng.next_int(0, 3) > 0))
+        var left: list[Star] = []
+        for i in range(self.stars.len()):
+            var s = self.stars[i]
+            s.y += s.speed * dt
+            let caught = s.y > win.height() - 70.0 and s.y < win.height() - 30.0 and (s.x - self.x).abs() < 66.0
+            if caught and s.good:
+                self.score += 1
+            elif caught or (s.good and s.y > win.height() + 20.0):
+                self.lives -= 1
+            elif s.y <= win.height() + 20.0:
+                left.push(s)
+        self.stars = left
+
+    fn draw(self, win: graphics.Window, big: graphics.Face, small: graphics.Face):
+        let white = graphics.rgb(255, 255, 255)
+        win.clear(graphics.rgb(20, 22, 50))
+        win.circle(win.width() * 0.85, 120.0, 220.0, graphics.rgb(96, 70, 220))
+        win.circle(120.0, win.height() - 40.0, 260.0, graphics.rgb(20, 120, 190))
+        win.circle(win.width() * 0.5, win.height() * 0.45, 130.0, graphics.rgb(230, 90, 140).fade(180))
+        for s in self.stars:
+            let color = graphics.rgb(255, 214, 90) if s.good else graphics.rgb(255, 90, 90)
+            win.circle(s.x, s.y, 20.0, color.fade(60))
+            win.circle(s.x, s.y, 11.0, color)
+        glass(win, self.x - 60.0, win.height() - 56.0, 120.0, 26.0, 13.0)
+        glass(win, 20.0, 20.0, 270.0, 64.0, 24.0)
+        win.text(small, f"Điểm {self.score}     Mạng {self.lives if self.lives > 0 else 0}", 44.0, 38.0, white)
+        if self.lives <= 0:
+            let title = "Hết lượt"
+            let x = win.width() / 2.0
+            glass(win, x - 210.0, 170.0, 420.0, 150.0, 36.0)
+            win.text(big, title, x - win.text_width(big, title) / 2.0, 188.0, white)
+            let hint = "Bấm Enter để chơi lại"
+            win.text(small, hint, x - win.text_width(small, hint) / 2.0, 262.0, white)
+
+fn glass(win: graphics.Window, x: float, y: float, w: float, h: float, radius: float):
+    win.round_rect(x, y + 5.0, w, h, radius, graphics.rgb(0, 0, 0).fade(50))
+    win.round_rect(x, y, w, h, radius, graphics.rgb(255, 255, 255).fade(52))
+    win.outline(x, y, w, h, radius, 1.5, graphics.rgb(255, 255, 255).fade(150))
+
+fn play(win: graphics.Window) -> Result[int, str]:
+    let letters = font.system().ok_or("máy này không có font quen thuộc")?
+    let big = win.face(letters, 46.0, "")?
+    let small = win.face(letters, 22.0, "")?
+    var rng = random.rng(random.secure_int(0, 1000000))
+    var game = new_game()
+    while win.frame():
+        let dt = win.step() if win.step() < 0.05 else 0.05
+        if game.lives > 0:
+            game.update(win, dt, rng)
+        elif win.key_pressed(graphics.Key.Enter):
+            game = new_game()
+        game.draw(win, big, small)
+    win.close()
+    return Ok(game.score)
+
+fn main():
+    match graphics.open("Hứng sao", 800, 500):
+        Err(why) => print("không mở được cửa sổ:", why)
+        Ok(win) =>
+            match play(win):
+                Ok(score) => print("điểm:", score)
+                Err(why) => print(why)

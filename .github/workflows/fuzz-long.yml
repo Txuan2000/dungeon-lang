@@ -71,6 +71,9 @@ jobs:
       - name: An hour of random programs that must do the same on every backend
         shell: bash
         run: python3 scripts/fuzz_backends.py target/debug/dg --seconds 3600 --seed "${GITHUB_RUN_ID}000" --keep different-programs
+      - name: Random programs that the ownership rules must accept or reject correctly
+        shell: bash
+        run: python3 scripts/fuzz_ownership.py target/debug/dg --seconds 1800 --seed "${GITHUB_RUN_ID}000" ${{ runner.os == 'Linux' && '--asan 5' || '' }} --keep different-programs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: failure()
         with:

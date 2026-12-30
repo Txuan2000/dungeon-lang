@@ -1,0 +1,9 @@
+# expect-panic: chuỗi truyền cho C có byte 0
+import c "string.h"
+
+@safe
+fn main():
+    unsafe:
+        print(strlen("a\0b".slice(0, 1)))
+        print(strncmp("a\0b", "a\0c", 3))
+        print(strlen("a\0b"))

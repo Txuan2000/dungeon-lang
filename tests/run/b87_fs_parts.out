@@ -1,0 +1,26 @@
+[48, 49, 50, 51] [56, 57] [] []
+7 10
+true
+[]
+true
+[""]
+true
+["a"]
+true
+["a"]
+true
+["a", "b"]
+true
+["a", "b", ""]
+true
+["\r"]
+true
+["", "", "x"]
+true
+30000 dòng số 29999: tiếng Việt ở chỗ cắt true
+true
+true
+2 700000 true
+Err(Io("dg_b87_parts.txt: không phải văn bản UTF-8"))
+Err(NotFound("dg_b87_parts.txt")) Err(NotFound("dg_b87_parts.txt"))
+Ok(0)

@@ -1,0 +1,8 @@
+# expect-error-line: 8
+# hint: cần `str`, nhận `ptr[i32]`
+import c "string.h" as c
+
+@safe
+fn main():
+    unsafe:
+        print(c.strlen(null_ptr[i32]()))

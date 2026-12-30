@@ -32,6 +32,7 @@ const RUNTIME: &str = concat!(
 pub const CRL_RULES: &str = include_str!("../runtime/dg_crl.h");
 pub const TLS_GLUE: &str = include_str!("../runtime/dg_mbedtls.c");
 pub const SQLITE_GLUE: &str = include_str!("../runtime/dg_sqlite.c");
+pub const GRAPHICS_GLUE: &str = include_str!("../runtime/dg_graphics.c");
 pub const DTLS_GLUE: &str = include_str!("../runtime/dg_mbedtls_dtls.c");
 pub const TLS_READY: &str = include_str!("../runtime/dg_mbedtls_ready.c");
 pub const TLS_CONFIG: &str = include_str!("../runtime/dg_mbedtls_config.h");
@@ -443,6 +444,7 @@ return {cname}({args}); }}
     let python = calls_runtime("dg_py_");
     let dtls = calls_runtime("dg_dtls_");
     let sqlite = calls_runtime("dg_sqlite_");
+    let graphics = calls_runtime("dg_graphics_");
     let outside_events = ["dg_child_", "dg_term_", "dg_os_interrupt_"];
     if net || python || dtls || sqlite || outside_events.into_iter().any(calls_runtime) {
         g.threads = true;
@@ -466,6 +468,9 @@ return {cname}({args}); }}
     }
     if sqlite {
         out.push_str("#define DG_SQLITE 1\n");
+    }
+    if graphics {
+        out.push_str("#define DG_GRAPHICS 1\n");
     }
     if python {
         out.push_str("#define DG_PY 1\n");
@@ -2669,8 +2674,23 @@ static PyObject* dg_pyout_$K(const $C* v) {
         }
         let mut a = Vec::new();
         let mut frees = String::new();
-        for op in args {
-            let (e, t) = self.operand(f, op);
+        let args: Vec<_> = args.iter().map(|op| self.operand(f, op)).collect();
+        for (i, (e, t)) in args.iter().enumerate() {
+            let after = args[i..].iter().find(|(_, t)| !matches!(t, Ty::Str));
+            let unless_a_length_follows = match after {
+                Some((_, Ty::Int(IntTy::U64))) => "if (sizeof(size_t) != 8) ",
+                Some((_, Ty::Int(IntTy::U32))) => "if (sizeof(size_t) != 4) ",
+                _ => "",
+            };
+            if matches!(t, Ty::Str) {
+                let _ = write!(
+                    pre,
+                    "{unless_a_length_follows}dg_c_sees_all({e}, {}); ",
+                    self.loc
+                );
+            }
+        }
+        for (e, t) in args {
             a.push(match t {
                 Ty::Str => {
                     let tmp = self.fresh();

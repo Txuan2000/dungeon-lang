@@ -83,7 +83,7 @@ fn framework_dir(sdk: &str) -> String {
 }
 
 impl HostDeps {
-    fn sdk(&self) -> Option<&'static str> {
+    pub fn sdk(&self) -> Option<&'static str> {
         let mut installed = MACOS_SDKS.iter().copied().filter(|p| Path::new(p).is_dir());
         installed.next().filter(|_| !self.frameworks.is_empty())
     }
@@ -1250,6 +1250,11 @@ impl CEnv {
 
     /// Adds the host's headers and libraries from `[host-deps]` (spec §11).
     pub fn with_host(mut self, h: &HostDeps) -> CEnv {
+        self.add_host(h);
+        self
+    }
+
+    pub fn add_host(&mut self, h: &HostDeps) {
         for i in h.include.iter().map(PathBuf::from) {
             if !self.include.contains(&i) {
                 self.include.push(i.clone());
@@ -1272,7 +1277,6 @@ impl CEnv {
                 .map_or(&[][..], |(_, l)| l);
             self.libs.extend(libs.iter().map(|l| l.to_string()));
         }
-        self
     }
 }
 

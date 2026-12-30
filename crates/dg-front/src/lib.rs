@@ -93,6 +93,9 @@ const YAML_SRC: &str = include_str!("../std/yaml.dg");
 const QR_SRC: &str = include_str!("../std/qr.dg");
 const DIFF_SRC: &str = include_str!("../std/diff.dg");
 const SQLITE_SRC: &str = include_str!("../std/sqlite.dg");
+const IMAGE_SRC: &str = include_str!("../std/image.dg");
+const FONT_SRC: &str = include_str!("../std/font.dg");
+const GRAPHICS_SRC: &str = include_str!("../std/graphics.dg");
 const SDP_SRC: &str = include_str!("../std/sdp.dg");
 const ICE_SRC: &str = include_str!("../std/ice.dg");
 const TURN_SRC: &str = include_str!("../std/turn.dg");
@@ -140,6 +143,9 @@ const STD: &[(&str, &str)] = &[
     ("qr", QR_SRC),
     ("diff", DIFF_SRC),
     ("sqlite", SQLITE_SRC),
+    ("image", IMAGE_SRC),
+    ("font", FONT_SRC),
+    ("graphics", GRAPHICS_SRC),
     ("sdp", SDP_SRC),
     ("ice", ICE_SRC),
     ("turn", TURN_SRC),
@@ -273,6 +279,7 @@ pub enum Mode {
     /// checked like a program but a missing `main` is not an error. Never built or run.
     Library,
     Verify,
+    DespiteErrors,
 }
 
 /// Like `compile`/`compile_tests`/`compile_python` (by `mode`), with user-module loading.
@@ -747,7 +754,7 @@ fn run_pipeline(
         for hover in fn_hovers {
             push_hover(&mut hovers, &mut hover_spans, hover, main_file);
         }
-        tables.push(table);
+        tables.push(Some(table));
         blame_caller(&mut diags, before, i, &callers, sm);
         let known = order.len();
         for (callee, targs, span) in reqs {
@@ -767,7 +774,10 @@ fn run_pipeline(
             break;
         }
     }
-    if diags.iter().any(|d| d.severity == Severity::Error) {
+    let lower_anyway = mode == Mode::DespiteErrors
+        && tables.len() == order.len()
+        && tables.iter().all(|t| t.is_some());
+    if !lower_anyway && diags.iter().any(|d| d.severity == Severity::Error) {
         let refs = g.refs.take().unwrap_or_default();
         return (Err(finish(diags)), hovers, Extra { refs, members });
     }

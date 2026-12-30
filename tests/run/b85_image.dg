@@ -1,0 +1,50 @@
+import std.base64
+import std.gzip
+import std.image
+
+fn show(name: str, data: list[u8], max: int):
+    match image.read_png(data, max):
+        Ok(img) => print(name, img.width, img.height, gzip.crc32(img.pixels))
+        Err(e) => print(name, e.text())
+
+fn main():
+    var seen: list[u8] = []
+    for (text, sum) in [
+        ("iVBORw0KGgoAAAANSUhEUgAAAAkAAAADAQAAAABpcRjbAAAAA3RFWHRhAGLcSaI7AAAACElEQVR4nGN02cMix1GgPygAAAAJSURBVMCg2AAACMYBxYkV3dYAAAAASUVORK5CYII=", 2245861695),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACEAAAAAGfiNUTAAAAA3RFWHRhAGLcSaI7AAAAAnRSTlM0w8/UrcUAAAAMSURBVHjaYzE5zLhvFXOCAbWWvQ4AAAAMSURBVIvho/fO/+IBL9MGnqAv788AAAAASUVORK5CYII=", 3192760351),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAA3RFWHRhAGLcSaI7AAAABnRSTlMA7gDoALnsDvQfAAAAFElEQVR4AQEeAOH/BO7ouauXo+OqPQOGO9hCB7sAAAAVSURBVInIjpxPLUUATfrXFCegrrP+9kIPm8y/P8wAAAAASUVORK5CYII=", 3591121239),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADEAIAAAERH6UDAAAAA3RFWHRhAGLcSaI7AAAAGUlEQVR4AWP8tFfRXV6A2frzn6Ny+szzWp5oT9zGOlO60QAAABpJREFUrFCmKPrrLsPRto2ruHvfJG/9H8YFAGZQEkk9F3MFAAAAAElFTkSuQmCC", 4091905102),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAkAAAAJAgMAAAHq+N4VAAAAA3RFWHRhAGLcSaI7AAAADFBMVEXlzY5G3I7Ut8J2TSpqIdMWAAAAAnRSTlNaTT6qRcsAAAAdSURBVHgBATAAz/8AUALwA0ACAAEcBCACQANAAvDAAjWA4lqrWgAAAB5JREFUAHgBNQA6AbIDHQHpVoECX8XAAQ/pSAMbDBT/3QuY1J0THAAAAABJRU5ErkJggg==", 349252177),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAUAAAACBAMAAABiRAtuAAAAA3RFWHRhAGLcSaI7AAAAMFBMVEX1sCs9xmb0W96qLMrtzStRV0EOTe5K8rNPQwoHNEfeY2wOgGyVe6aE1kMfterXQk3BFbRIAAAACHRSTlMJ4V0CTFhI8h/RYtAAAAAISURBVHjaYzBcb8Dy6xY2ogAAAAhJREFUbOcDAAt9A5R++HrYAAAAAElFTkSuQmCC", 4214965723),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAQAAAGLJk2iAAAAA3RFWHRhAGLcSaI7AAAAEElEQVR4AWNUeMTc+5zhqt1CVcZlq4CsPgAAABFJREFUaUxKNQxf6lrSn7oBAG8+CYlc3TYPAAAAAElFTkSuQmCC", 2996969561),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAA3RFWHRhAGLcSaI7AAAAJ0lEQVR4AWPybHR7X2Bw+mdwUdCdc2uvp7DkKr08E1wrr8YgHr77bOm8i4zLjlrNAAAAJ0lEQVTa7d0ihszbj2i4cqkqxzkpMMTeVO3k0G3VKlRqt3vBuvYqAO2+G1UQhymCAAAAAElFTkSuQmCC", 3011049167),
+        ("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACEAYAAAFVIeHxAAAAA3RFWHRhAGLcSaI7AAAAFklEQVR4AWMIWtkmLnk6Zj9Dut/8vXM0M9NZYIQQcQAAABZJREFUppQ+MYwW7WqUNVWVVlXtyAIA8BMMqflOaR8AAAAASUVORK5CYII=", 176587595),
+    ]:
+        let data = base64.decode(text).expect("base64")
+        match image.read_png(data, 81):
+            Ok(img) =>
+                let again = image.read_png(image.write_png(img), 81)
+                match again:
+                    Ok(b) => print(img.width, img.height, gzip.crc32(img.pixels).to_int() == sum, b.pixels == img.pixels)
+                    Err(e) => print(e.text())
+            Err(e) => print(e.text())
+        seen = data
+    show("vừa đủ điểm", seen, 4)
+    show("quá một điểm", seen, 3)
+    show("rỗng", [], 81)
+    show("cụt", seen.slice(0, seen.len() - 1), 81)
+    var broken = 0
+    for i in range(seen.len()):
+        var bad = seen
+        bad[i] = bad[i] ^ 1
+        match image.read_png(bad, 81):
+            Ok(_) => pass
+            Err(_) => broken += 1
+    print(broken == seen.len())
+    var big: list[u8] = []
+    for i in range(120 * 90 * 4):
+        big.push((i * 7 % 251).to_u8())
+    let one = image.Image(width=120, height=90, pixels=big)
+    match image.read_png(image.write_png(one), 10800):
+        Ok(back) => print(back.pixels == big)
+        Err(e) => print(e.text())

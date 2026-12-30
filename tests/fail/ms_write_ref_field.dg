@@ -1,0 +1,15 @@
+# expect-error-line: 14
+# hint: field `ref` chỉ đọc, không sửa được
+
+ref struct View:
+    item: ref list[int]
+    n: int
+
+fn first(xs: list[list[int]]) -> ref list[int]:
+    return xs[0]
+
+fn main():
+    let xs = [[1], [2]]
+    var v = View(item=first(xs), n=0)
+    v.item.push(3)
+    print(v.n)

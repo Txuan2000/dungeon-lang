@@ -1,0 +1,472 @@
+## Font TrueType (`.ttf`, `.ttc`): đọc file và tô từng chữ thành ảnh độ phủ, viết hoàn toàn bằng Dungeon. Font hỏng hay cố ý phá chỉ cho ra lỗi hoặc chữ trống.
+##
+##     import std.font
+##
+##     match font.system():
+##         Some(f) => print(f.draw(f.glyph('ế'), 32.0).width)
+##         None => print("máy này không có font quen thuộc")
+##
+## Để vẽ chữ lên cửa sổ, dùng `std.graphics`. Chưa có hinting, kerning và font đường nét CFF (`.otf`).
+
+import std.fs
+import std.math
+
+## Lỗi đọc font: không phải font TrueType hợp lệ, hoặc dùng đường nét CFF chưa đọc được.
+enum Error:
+    Broken
+    Cff
+
+impl Error:
+    ## Mô tả tiếng Việt.
+    fn text(self) -> str:
+        match self:
+            Broken => return "không phải font TrueType hợp lệ"
+            Cff => return "font dùng đường nét CFF (.otf), chỉ đọc được TrueType (.ttf, .ttc)"
+
+## Font đã đọc. Số đo tính theo phần của cỡ chữ: `ascent` 0.9 ở cỡ 20 là 18 điểm ảnh.
+struct Font:
+    ## Từ đường chân chữ lên đỉnh.
+    ascent: float
+    ## Từ đường chân chữ xuống đáy.
+    descent: float
+    ## Khoảng cách giữa hai dòng.
+    line: float
+    ## @internal
+    data: list[u8]
+    ## @internal
+    unit: float
+    ## @internal
+    glyphs: int
+    ## @internal
+    advances: int
+    ## @internal
+    wide: bool
+    ## @internal
+    loca: int
+    ## @internal
+    glyf: int
+    ## @internal
+    hmtx: int
+    ## @internal
+    cmap: int
+
+## Một chữ đã tô. `cover` có `width * height` byte, 255 là phủ kín. Góc trên trái của ảnh nằm lệch `left` điểm sang phải và `top` điểm lên trên so với chân chữ; chữ sau cách `advance`.
+struct Glyph:
+    left: int
+    top: int
+    width: int
+    height: int
+    advance: float
+    cover: list[u8]
+
+## @internal
+struct Point:
+    x: float
+    y: float
+    on: bool
+
+## @internal
+struct Table:
+    at: int
+    size: int
+
+## @internal
+struct Matrix:
+    a: float
+    b: float
+    c: float
+    d: float
+    x: float
+    y: float
+
+## @internal
+const DEEPEST: int = 6
+
+## @internal
+const MOST_PARTS: int = 256
+
+## @internal
+const MOST_PIXELS: int = 16777216
+
+## @internal
+fn u8_at(data: list[u8], at: int) -> int:
+    return data[at].to_int() if at >= 0 and at < data.len() else 0
+
+## @internal
+fn u16_at(data: list[u8], at: int) -> int:
+    return u8_at(data, at) << 8 | u8_at(data, at + 1)
+
+## @internal
+fn i16_at(data: list[u8], at: int) -> int:
+    let v = u16_at(data, at)
+    return v - 65536 if v > 32767 else v
+
+## @internal
+fn u32_at(data: list[u8], at: int) -> int:
+    return u16_at(data, at) << 16 | u16_at(data, at + 2)
+
+## @internal
+fn table(data: list[u8], base: int, name: int) -> Option[Table]:
+    for i in range(u16_at(data, base + 4)):
+        let at = base + 12 + i * 16
+        if u32_at(data, at) == name:
+            let t = Table(at=u32_at(data, at + 8), size=u32_at(data, at + 12))
+            return Some(t) if t.at + t.size <= data.len() else None
+    return None
+
+## @internal
+fn character_map(data: list[u8], at: int) -> Option[int]:
+    var best: Option[int] = None
+    for i in range(u16_at(data, at + 2)):
+        let platform = u16_at(data, at + 4 + i * 8)
+        let sub = at + u32_at(data, at + 8 + i * 8)
+        let format = u16_at(data, sub)
+        if (platform == 0 or platform == 3) and format == 12:
+            return Some(sub)
+        if (platform == 0 or platform == 3) and format == 4:
+            best = Some(sub)
+    return best
+
+## Đọc font từ nội dung file. File `.ttc` gồm nhiều font thì lấy font đầu.
+fn parse(data: owned list[u8]) -> Result[Font, Error]:
+    let base = u32_at(data, 12) if u32_at(data, 0) == 0x74746366 else 0
+    let kind = u32_at(data, base)
+    if kind == 0x4F54544F:
+        return Err(Cff)
+    if kind != 0x00010000 and kind != 0x74727565:
+        return Err(Broken)
+    let head = table(data, base, 0x68656164).ok_or(Error.Broken)?
+    let hhea = table(data, base, 0x68686561).ok_or(Error.Broken)?
+    let maxp = table(data, base, 0x6D617870).ok_or(Error.Broken)?
+    let loca = table(data, base, 0x6C6F6361).ok_or(Error.Broken)?
+    let glyf = table(data, base, 0x676C7966).ok_or(Error.Broken)?
+    let hmtx = table(data, base, 0x686D7478).ok_or(Error.Broken)?
+    let cmap = table(data, base, 0x636D6170).ok_or(Error.Broken)?
+    let map = character_map(data, cmap.at).ok_or(Error.Broken)?
+    let unit = u16_at(data, head.at + 18)
+    let advances = u16_at(data, hhea.at + 34)
+    if unit < 16 or unit > 16384 or advances == 0:
+        return Err(Broken)
+    let em = unit.to_float()
+    let ascent = i16_at(data, hhea.at + 4).to_float() / em
+    let descent = -i16_at(data, hhea.at + 6).to_float() / em
+    let line = ascent + descent + i16_at(data, hhea.at + 8).to_float() / em
+    let glyphs = u16_at(data, maxp.at + 4)
+    let wide = u16_at(data, head.at + 50) == 1
+    return Ok(Font(ascent=ascent, descent=descent, line=line, data=data, unit=em, glyphs=glyphs, advances=advances, wide=wide, loca=loca.at, glyf=glyf.at, hmtx=hmtx.at, cmap=map))
+
+impl Font:
+    ## Số thứ tự hình của ký tự; 0 (thường là ô vuông trống) khi font không có ký tự đó.
+    fn glyph(self, c: char) -> int:
+        let code = c.to_int()
+        if u16_at(self.data, self.cmap) == 12:
+            var low = 0
+            var high = u32_at(self.data, self.cmap + 12)
+            while low < high:
+                let mid = (low + high) / 2
+                let at = self.cmap + 16 + mid * 12
+                if code < u32_at(self.data, at):
+                    high = mid
+                elif code > u32_at(self.data, at + 4):
+                    low = mid + 1
+                else:
+                    return self.known(u32_at(self.data, at + 8) + code - u32_at(self.data, at))
+            return 0
+        if code > 65535:
+            return 0
+        let twice = u16_at(self.data, self.cmap + 6)
+        for i in range(twice / 2):
+            let end = self.cmap + 14 + i * 2
+            if code <= u16_at(self.data, end):
+                let start = u16_at(self.data, end + twice + 2)
+                if code < start:
+                    return 0
+                let delta = u16_at(self.data, end + twice * 2 + 2)
+                let offset = u16_at(self.data, end + twice * 3 + 2)
+                if offset == 0:
+                    return self.known(code + delta & 65535)
+                let g = u16_at(self.data, end + twice * 3 + 2 + offset + (code - start) * 2)
+                return self.known(g + delta & 65535) if g != 0 else 0
+        return 0
+
+    ## @internal
+    fn known(self, g: int) -> int:
+        return g if g < self.glyphs else 0
+
+    ## Khoảng cách từ chữ này tới chữ sau, tính theo phần của cỡ chữ.
+    fn advance(self, glyph: int) -> float:
+        let i = glyph if glyph < self.advances else self.advances - 1
+        return u16_at(self.data, self.hmtx + i * 4).to_float() / self.unit if glyph >= 0 else 0.0
+
+    ## @internal
+    fn place(self, g: int) -> (int, int):
+        if g < 0 or g >= self.glyphs:
+            return (0, 0)
+        let from = u32_at(self.data, self.loca + g * 4) if self.wide else u16_at(self.data, self.loca + g * 2) * 2
+        let to = u32_at(self.data, self.loca + g * 4 + 4) if self.wide else u16_at(self.data, self.loca + g * 2 + 2) * 2
+        return (self.glyf + from, to - from)
+
+    ## @internal
+    fn outline(self, g: int, m: Matrix, depth: int, left: inout int, out: inout list[list[Point]]):
+        let (at, size) = self.place(g)
+        if size < 10 or left <= 0:
+            return
+        left -= 1
+        let count = i16_at(self.data, at)
+        if count >= 0:
+            self.contours(at + 10, count, m, out)
+        elif depth < DEEPEST:
+            self.parts(at + 10, m, depth, left, out)
+
+    ## @internal
+    fn contours(self, at: int, count: int, m: Matrix, out: inout list[list[Point]]):
+        if count == 0:
+            return
+        let total = u16_at(self.data, at + count * 2 - 2) + 1
+        var p = at + count * 2
+        p += 2 + u16_at(self.data, p)
+        var flags: list[int] = []
+        while flags.len() < total:
+            if p >= self.data.len():
+                return
+            let f = u8_at(self.data, p)
+            p += 1
+            var times = 1
+            if f & 8 != 0:
+                times += u8_at(self.data, p)
+                p += 1
+            for _ in range(times):
+                flags.push(f)
+        var xs: list[int] = []
+        var ys: list[int] = []
+        p = self.numbers(p, flags, total, 2, 16, xs)
+        p = self.numbers(p, flags, total, 4, 32, ys)
+        var from = 0
+        for i in range(count):
+            let to = u16_at(self.data, at + i * 2) + 1
+            if to < from or to > total:
+                return
+            var points: list[Point] = []
+            for n in range(from, to):
+                let x = xs[n].to_float()
+                let y = ys[n].to_float()
+                points.push(Point(x=m.a * x + m.c * y + m.x, y=m.b * x + m.d * y + m.y, on=flags[n] & 1 == 1))
+            out.push(points)
+            from = to
+
+    ## @internal
+    fn numbers(self, at: int, flags: list[int], total: int, short: int, same: int, out: inout list[int]) -> int:
+        var p = at
+        var v = 0
+        for i in range(total):
+            let f = flags[i]
+            if f & short != 0:
+                let d = u8_at(self.data, p)
+                v += d if f & same != 0 else -d
+                p += 1
+            elif f & same == 0:
+                v += i16_at(self.data, p)
+                p += 2
+            out.push(v)
+        return p
+
+    ## @internal
+    fn parts(self, at: int, m: Matrix, depth: int, left: inout int, out: inout list[list[Point]]):
+        var p = at
+        while true:
+            let flags = u16_at(self.data, p)
+            let g = u16_at(self.data, p + 2)
+            p += 4
+            var x = 0
+            var y = 0
+            if flags & 1 != 0:
+                x = i16_at(self.data, p)
+                y = i16_at(self.data, p + 2)
+                p += 4
+            else:
+                let two = u16_at(self.data, p)
+                x = (two >> 8 ^ 128) - 128
+                y = (two & 255 ^ 128) - 128
+                p += 2
+            if flags & 2 == 0:
+                x = 0
+                y = 0
+            var n = Matrix(a=1.0, b=0.0, c=0.0, d=1.0, x=x.to_float(), y=y.to_float())
+            if flags & 8 != 0:
+                n.a = i16_at(self.data, p).to_float() / 16384.0
+                n.d = n.a
+                p += 2
+            elif flags & 64 != 0:
+                n.a = i16_at(self.data, p).to_float() / 16384.0
+                n.d = i16_at(self.data, p + 2).to_float() / 16384.0
+                p += 4
+            elif flags & 128 != 0:
+                n.a = i16_at(self.data, p).to_float() / 16384.0
+                n.b = i16_at(self.data, p + 2).to_float() / 16384.0
+                n.c = i16_at(self.data, p + 4).to_float() / 16384.0
+                n.d = i16_at(self.data, p + 6).to_float() / 16384.0
+                p += 8
+            let both = Matrix(a=m.a * n.a + m.c * n.b, b=m.b * n.a + m.d * n.b, c=m.a * n.c + m.c * n.d, d=m.b * n.c + m.d * n.d, x=m.a * n.x + m.c * n.y + m.x, y=m.b * n.x + m.d * n.y + m.y)
+            self.outline(g, both, depth + 1, left, out)
+            if flags & 32 == 0 or left <= 0:
+                return
+
+    ## Tô một hình ở cỡ `size` điểm ảnh, `size` từ 1 tới 1024 (ngoài khoảng đó là panic).
+    fn draw(self, glyph: int, size: float) -> Glyph:
+        if not (size >= 1.0 and size <= 1024.0):
+            panic(f"cỡ chữ {size} ngoài khoảng 1 tới 1024")
+        let scale = size / self.unit
+        var shape: list[list[Point]] = []
+        var left = MOST_PARTS
+        self.outline(glyph, Matrix(a=scale, b=0.0, c=0.0, d=-scale, x=0.0, y=0.0), 0, left, shape)
+        return tint(shape, self.advance(glyph) * size)
+
+## @internal
+fn tint(shape: list[list[Point]], advance: float) -> Glyph:
+    var x0 = 1.0e18
+    var y0 = 1.0e18
+    var x1 = -1.0e18
+    var y1 = -1.0e18
+    for contour in shape:
+        for p in contour:
+            x0 = p.x if p.x < x0 else x0
+            y0 = p.y if p.y < y0 else y0
+            x1 = p.x if p.x > x1 else x1
+            y1 = p.y if p.y > y1 else y1
+    if x1 < x0 or x1 - x0 > 16384.0 or y1 - y0 > 16384.0:
+        return Glyph(left=0, top=0, width=0, height=0, advance=advance, cover=[])
+    let left = math.floor(x0)
+    let top = math.floor(y0)
+    let width = (math.ceil(x1) - left).to_int() + 1
+    let height = (math.ceil(y1) - top).to_int() + 1
+    if width * height > MOST_PIXELS:
+        return Glyph(left=0, top=0, width=0, height=0, advance=advance, cover=[])
+    var area = Area(width=width + 1, height=height, x=left, y=top, sums=[])
+    for _ in range((width + 1) * height):
+        area.sums.push(0.0)
+    for contour in shape:
+        area.contour(contour)
+    var cover: list[u8] = []
+    for y in range(height):
+        var sum = 0.0
+        for x in range(width):
+            sum += area.sums[y * (width + 1) + x]
+            let full = sum.abs() * 255.0 + 0.5
+            cover.push(255 if full >= 255.0 else full.to_int().to_u8())
+    return Glyph(left=left.to_int(), top=-top.to_int(), width=width, height=height, advance=advance, cover=cover)
+
+## @internal
+struct Area:
+    width: int
+    height: int
+    x: float
+    y: float
+    sums: list[float]
+
+impl Area:
+    ## @internal
+    fn contour(inout self, points: list[Point]):
+        let n = points.len()
+        if n < 2:
+            return
+        let first = points[0]
+        let last = points[n - 1]
+        var from = first
+        if not first.on:
+            from = last if last.on else middle(first, last)
+        let start = from
+        var bend = from
+        var bent = false
+        for p in points:
+            if bent:
+                let to = p if p.on else middle(bend, p)
+                self.curve(from, bend, to)
+                from = to
+            elif p.on:
+                self.line(from, p)
+                from = p
+            bent = not p.on
+            bend = p
+        if bent:
+            self.curve(from, bend, start)
+        else:
+            self.line(from, start)
+
+    ## @internal
+    fn curve(inout self, a: Point, b: Point, c: Point):
+        let dx = a.x - 2.0 * b.x + c.x
+        let dy = a.y - 2.0 * b.y + c.y
+        let wanted = 1.0 + math.floor(math.pow((dx * dx + dy * dy) * 6.25, 0.25))
+        let count = wanted.to_int() if wanted < 64.0 else 64
+        var from = a
+        for i in range(1, count + 1):
+            let t = i.to_float() / count.to_float()
+            let u = 1.0 - t
+            let to = Point(x=u * u * a.x + 2.0 * u * t * b.x + t * t * c.x, y=u * u * a.y + 2.0 * u * t * b.y + t * t * c.y, on=true)
+            self.line(from, to)
+            from = to
+
+    ## @internal
+    fn add(inout self, x: int, y: int, v: float):
+        if x >= 0 and x < self.width and y >= 0 and y < self.height:
+            self.sums[y * self.width + x] += v
+
+    ## @internal
+    fn line(inout self, a: Point, b: Point):
+        let way = 1.0 if a.y < b.y else -1.0
+        let high = a if a.y < b.y else b
+        let low = b if a.y < b.y else a
+        let y0 = high.y - self.y
+        let y1 = low.y - self.y
+        if y0 == y1:
+            return
+        let slope = (low.x - high.x) / (y1 - y0)
+        var x = high.x - self.x
+        for y in range(math.floor(y0).to_int(), math.ceil(y1).to_int()):
+            let row = y.to_float()
+            let from = row if row > y0 else y0
+            let to = row + 1.0 if row + 1.0 < y1 else y1
+            let next = math.clamp(x + slope * (to - from), 0.0, self.width.to_float())
+            self.span(y, x if x < next else next, next if x < next else x, (to - from) * way)
+            x = next
+
+    ## @internal
+    fn span(inout self, y: int, x0: float, x1: float, d: float):
+        let first = math.floor(x0)
+        let i = first.to_int()
+        let end = math.ceil(x1).to_int()
+        if end <= i + 1:
+            let part = 0.5 * (x0 + x1) - first
+            self.add(i, y, d - d * part)
+            self.add(i + 1, y, d * part)
+            return
+        let s = 1.0 / (x1 - x0)
+        var before = 0.0
+        var done = 0.0
+        for n in range(i, end + 1):
+            let edge = (n + 1).to_float()
+            let right = edge if edge < x1 else x1
+            let area = 0.5 * s * (right - x0) * (right - x0) + edge - right
+            self.add(n, y, d * (area - before - done))
+            done = area - before
+            before = area
+
+## @internal
+fn middle(a: Point, b: Point) -> Point:
+    return Point(x=(a.x + b.x) / 2.0, y=(a.y + b.y) / 2.0, on=true)
+
+## Một font thường có sẵn của hệ điều hành và có đủ chữ tiếng Việt; `None` khi không tìm thấy font nào quen.
+fn system() -> Option[Font]:
+    var paths = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"]
+    when os == "windows":
+        paths = ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/tahoma.ttf"]
+    when os == "macos":
+        paths = ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf", "/System/Library/Fonts/Supplemental/Verdana.ttf"]
+    for path in paths:
+        match fs.read_bytes(path):
+            Ok(data) =>
+                match parse(data):
+                    Ok(f) => return Some(f)
+                    Err(_) => pass
+            Err(_) => pass
+    return None

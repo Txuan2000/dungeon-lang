@@ -40,12 +40,13 @@ COMMANDS = CHECKED | DESKTOP | everywhere("dg") | {"run-all-linux"}
 STD = PROGRAMS | everywhere("dg") | {"python"}
 BACKEND = (CHECKED | DESKTOP | everywhere("dg") | everywhere("compilers") | everywhere("run-all")
            | {"backends", "python", "cross", "scratch", "repro-linux", "repro-windows"})
-OFFLINE_STD = "diff|editor|globs|grep|html|ignore|keys|qr|regex|term|toml|unicode|width|yaml"
+OFFLINE_STD = "diff|editor|font|globs|grep|html|ignore|image|keys|qr|regex|term|toml|unicode|width|yaml"
 
 RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^crates/dg-front/std/(prelude|task|thread)\.dg$", ALL),
     (rf"^crates/dg-front/std/({OFFLINE_STD})\.dg$", STD),
     (r"^crates/dg-front/std/", STD | WEB | {"sanitize-tls"}),
+    (r"^docs/spec/|^scripts/(test_)?check_ownership_rules\.py$", CHECKED | {"docs", "run-all-linux"}),
     (r"^(docs|other-request|editors)/|^[^/]+\.md$|^(npm|examples|fuzz)/(.*/)?[^/]*\.md$", {"docs"}),
     (r"^crates/dg/src/(lsp/.*|lsp|inspect|doc|add|publish|registry|release)\.rs$|^crates/dg-fmt/|^tests/(fmt|doc)/",
      COMMANDS),
@@ -64,6 +65,8 @@ RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^scripts/fuzz_backends\.py$", CHECKED | {"backends"}),
     (r"^tests/browser/|^scripts/check_browsers\.sh$", CHECKED | WEB),
     (r"^tests/fuzz/|^scripts/(check_asan|check_tsan|fuzz_local)\.sh$", CHECKED | {"sanitize"}),
+    (r"^tests/gui/|^scripts/check_window\.sh$", CHECKED | {"run-all-linux", "test-windows (dg)"}),
+    (r"^scripts/fuzz_ownership\.py$", CHECKED | {"backends", "test-windows (dg)"}),
     (r"^scripts/check_asan_tls\.sh$", CHECKED | {"sanitize-tls"}),
     (r"^bench/http/|^scripts/check_npm_install\.sh$|^\.github/workflows/(http-bench|npm-install|vscode|fuzz-long|release-build)\.yml$", CHECKED),
     (r"^bench/", CHECKED | {"test-windows (dg)"}),
@@ -74,7 +77,7 @@ STAGES = {
     "extension": "docs",
     "run-all": "run-all-linux", "terminal": "test-windows (run-all)", "drivers": "sanitize", "c-warnings": "sanitize", "c-code": "sanitize",
     "parser": "test-windows (crates)", "std-docs": "test-linux (crates)", "samples": "test-windows (dg)", "toolchain": "test-windows (dg)",
-    "cross-build": "cross", "mac-link": "cross", "backtrace": "test-windows (dg)", "linker": "scratch",
+    "ownership": "run-all-linux", "cross-build": "cross", "mac-link": "cross", "backtrace": "test-windows (dg)", "ownership-fuzz": "backends", "linker": "scratch",
 }
 CACHE_KEY = re.compile(r"(^|/)Cargo\.(lock|toml)$|^crates/dg/src/toolchain\.rs$|^\.github/actions/setup/")
 

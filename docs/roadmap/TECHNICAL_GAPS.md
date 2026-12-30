@@ -73,7 +73,7 @@ Viết tắt: **IV** = IMPLEMENTED_AND_VERIFIED, **II** = IMPLEMENTED_BUT_INSUFF
 | Unix socket | **NI** | Không có `AF_UNIX` trong runtime |
 | Thu hồi chứng chỉ | PI | CRL, tự tải khi bật `check_revoked`; mặc định tắt; không có OCSP |
 | File: đọc, ghi cả file | IV | `std/fs.dg` |
-| File: đọc từng phần, quyền, `fsync`, theo dõi thay đổi | **NI** | Danh sách hàm `std/fs.dg`; lời gọi file là đồng bộ nên chặn vòng lặp `async` |
+| File: ghi giữ handle, quyền, `fsync`, theo dõi thay đổi | **NI** | Đã có `fs.read_part` và `fs.lines`; danh sách hàm `std/fs.dg`; lời gọi file là đồng bộ nên chặn vòng lặp `async` |
 | Dừng êm | IV | `os.stop_signal`, `Server.drain`; `crates/dg/tests/stop_signal.rs` |
 | Log, số đo vận hành, trace | **NI** | Không có module trong `std` |
 | Backtrace ở bản release | **NI** | `DG_BT` chỉ bật ở bản debug |

@@ -1,0 +1,109 @@
+import std.base64
+import std.font
+import std.graphics
+import std.image
+import std.task
+
+fn at(img: image.Image, x: int, y: int) -> list[u8]:
+    let i = (y * img.width + x) * 4
+    return img.pixels.slice(i, i + 3)
+
+fn near(a: list[u8], r: int, g: int, b: int) -> bool:
+    let want = [r, g, b]
+    for i in range(3):
+        if (a[i].to_int() - want[i]).abs() > 2:
+            return false
+    return true
+
+async fn wrong(win: graphics.Window, what: str, pic: graphics.Picture) -> bool:
+    match what:
+        "phím ơ" => return win.key_down(graphics.Key.Char('ơ'))
+        "phím F13" => return win.key_down(graphics.Key.F(13))
+        "thread khác" => return await task.blocking(fn(): win.frame())
+        "vẽ ảnh" =>
+            win.draw(pic, 0.0, 0.0, 1.0)
+            return true
+        "gỡ ảnh" =>
+            win.unload(pic)
+            return true
+        _ => return win.frame()
+
+async fn said(win: graphics.Window, what: str, pic: graphics.Picture) -> str:
+    match await task.catch_panic(fn(): wrong(win, what, pic)):
+        Ok(_) => return "không báo lỗi"
+        Err(why) => return why.split(" (tại")[0]
+
+fn shapes(win: graphics.Window):
+    win.clear(graphics.rgb(10, 20, 30))
+    win.rect(10.0, 10.0, 30.0, 30.0, graphics.rgb(255, 0, 0))
+    win.circle(80.0, 25.0, 15.0, graphics.rgb(0, 255, 0))
+    win.line(110.0, 25.0, 150.0, 25.0, 6.0, graphics.rgb(0, 0, 255))
+    win.triangle(160.0, 40.0, 175.0, 10.0, 190.0, 40.0, graphics.rgb(255, 255, 0))
+    win.outline(10.0, 50.0, 40.0, 40.0, 0.0, 5.0, graphics.rgb(255, 0, 255))
+    win.round_rect(60.0, 50.0, 40.0, 40.0, 15.0, graphics.rgb(0, 255, 255))
+    win.rect(10.0, 10.0, 30.0, 10.0, graphics.rgb(255, 255, 255).fade(128))
+    win.rect(0.0, 0.0, 1.0e300, 1.0e300, graphics.rgb(1, 2, 3))
+    win.circle(100.0, 50.0, -5.0, graphics.rgb(1, 2, 3))
+    let img = win.capture()
+    print(img.width, img.height, img.pixels.len())
+    print(near(at(img, 25, 30), 255, 0, 0), near(at(img, 25, 15), 255, 128, 128), near(at(img, 80, 25), 0, 255, 0), near(at(img, 67, 12), 10, 20, 30))
+    print(near(at(img, 130, 25), 0, 0, 255), near(at(img, 175, 30), 255, 255, 0), near(at(img, 12, 70), 255, 0, 255), near(at(img, 30, 70), 10, 20, 30))
+    print(near(at(img, 80, 70), 0, 255, 255), near(at(img, 61, 51), 10, 20, 30), near(at(img, 199, 99), 10, 20, 30))
+
+fn pictures(win: graphics.Window) -> graphics.Picture:
+    let two = image.Image(width=2, height=1, pixels=[200, 0, 0, 255, 0, 0, 200, 255])
+    let pic = win.load(two, false).expect("ảnh")
+    win.clear(graphics.rgb(0, 0, 0))
+    win.draw(pic, 10.0, 10.0, 20.0)
+    win.draw_part(pic, 1.0, 0.0, 1.0, 1.0, 100.0, 10.0, 20.0, 20.0, graphics.rgb(255, 255, 255))
+    for i in range(5000):
+        win.rect((i % 200).to_float(), 60.0 + (i / 200).to_float(), 1.0, 1.0, graphics.rgb(0, 90, 0))
+    let img = win.capture()
+    print(near(at(img, 15, 15), 200, 0, 0), near(at(img, 45, 15), 0, 0, 200), near(at(img, 110, 20), 0, 0, 200), near(at(img, 199, 84), 0, 90, 0), near(at(img, 0, 85), 0, 0, 0))
+    return pic
+
+fn letters(win: graphics.Window, f: font.Font):
+    match win.face(f, 40.0, "漢"):
+        Err(why) => print(why)
+        Ok(face) =>
+            win.clear(graphics.rgb(0, 0, 0))
+            win.text(face, "Ao\nó漢", 10.0, 5.0, graphics.rgb(250, 250, 250))
+            let img = win.capture()
+            var lit = 0
+            for i in range(img.width * img.height):
+                lit += 1 if img.pixels[i * 4] > 200 else 0
+            print(lit > 400 and lit < 1500, win.text_width(face, "Ao\nA"), win.text_width(face, ""))
+    print(win.face(f, 0.0, "").is_err())
+
+async fn main():
+    match graphics.open("Kiểm tra", 200, 100):
+        Err(why) => print("không mở được:", why)
+        Ok(win) =>
+            print(win.frame(), win.width(), win.height(), win.step())
+            print(graphics.open("hai", 50, 50))
+            shapes(win)
+            print(win.frame(), win.step() > 0.0, win.key_down(graphics.Key.Char('a')), win.key_pressed(graphics.Key.F(1)), win.mouse_down(graphics.Button.Left), win.wheel(), win.typed().len())
+            let pic = pictures(win)
+            let data = base64.decode("AAEAAAAHAAAAAAAAY21hcAAAAAAAAAB8AAAATGdseWYAAAAAAAAAyAAAANxoZWFkAAAAAAAAAaQAAAA2aGhlYQAAAAAAAAHcAAAAJGhtdHgAAAAAAAACAAAAABRsb2NhAAAAAAAAAhQAAAAQbWF4cAAAAAAAAAIkAAAABgAAAAEAAwABAAAADAAEAEAAAAAMAAAAAAAAACAAQQBvAHIA8///AAAAIABBAG8AcgDz////5v/A/5P/k/8RAAEAAAAAAAAAAAAAAAAAAgBkAAAB9AK8AAMABwAAMxEhESUzESNkAZD+wPDwArz9RFACHAAAAAIAAAAAArwCvAAHAAoAADEBMwEjJyEHEzMDASxkASx4UP7UUHjcbgK8/UTIyAEsAQ4AAAACADIAAAImAfQAAwAHAAAyECAQJCAQIDIB9P5wASz+1AH0/gxaAUAAAQAAAAABLADIAAMAADE3Mwd4tMjIyAD//wAAAAADhAOEACMAAgAAAAAACwADAQQCMDAA//8AAAAAA4QDhAAjAAUAAQABACMABQACAAIAAwACAAAAAAAAAAEAAAAAAAAAAAAAXw889QAAA+gAAAAAAAAAAAAAAAAAAAAAAAAAAAK8ArwAAAAIAAIAAAAAAAAAAQAAAyD/OABaArwAAAAAArwAAQAAAAAAAAAAAAAAAAAAAAMCWAAAArwAAAJYAAAAAAAAAAAAAAAAABQALgBCAE4AXABuAG4AAFAAAAcAAA==").expect("base64")
+            match font.parse(data):
+                Ok(f) => letters(win, f)
+                Err(e) => print(e.text())
+            for what in ["phím ơ", "phím F13", "thread khác"]:
+                let any = pic
+                print(await said(win, what, any))
+            let gone = win.load(image.Image(width=1, height=1, pixels=[1, 2, 3, 4]), true).expect("ảnh")
+            win.unload(gone)
+            let gone2 = gone
+            let any = pic
+            let pic2 = pic
+            let again = win.load(image.Image(width=1, height=1, pixels=[1, 2, 3, 4]), true).expect("ảnh")
+            print(await said(win, "vẽ ảnh", gone), await said(win, "gỡ ảnh", gone2), await said(win, "vẽ ảnh", again))
+            win.close()
+            win.close()
+            print(await said(win, "khung hình", any))
+            match graphics.open("Lần hai", 300, 80):
+                Err(why) => print(why)
+                Ok(next) =>
+                    print(next.frame(), next.width())
+                    print(await said(next, "vẽ ảnh", pic), await said(win, "khung hình", pic2))
+                    next.close()

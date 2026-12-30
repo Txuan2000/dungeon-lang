@@ -1,0 +1,4 @@
+Err("kích thước cửa sổ phải từ 1 tới 16384")
+Err("kích thước cửa sổ phải từ 1 tới 16384")
+Err("tiêu đề chứa byte 0")
+graphics.Color(r=1, g=2, b=3, a=4)

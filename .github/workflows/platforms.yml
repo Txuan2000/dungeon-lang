@@ -52,6 +52,7 @@ jobs:
         run: |
           cargo build -p dg
           (cd examples/raylib_game && ../../target/debug/dg build)
+          target/debug/dg build examples/16_graphics.dg -o "$RUNNER_TEMP/graphics"
       - name: Rust targets for `import rust`
         if: matrix.name == 'windows-arm64' && matrix.part == 'dg'
         shell: bash

@@ -85,7 +85,7 @@ Cột "Chặn bởi" trống nghĩa là làm ngay được. Mỗi việc là m�
 ### Phase 1. An toàn bộ nhớ và sở hữu
 
 - **Mục tiêu:** một lỗi trong bộ kiểm sở hữu không còn đi thẳng tới lỗi bộ nhớ.
-- **Hiện trạng:** luật chạy được, 330 chương trình bị từ chối đúng; 11 lỗ đã tìm và sửa, bảy trong đó lọt qua bộ kiểm; không có người gác thứ hai.
+- **Hiện trạng:** luật chạy được, 330 chương trình bị từ chối đúng; 11 lỗ đã tìm và sửa, bảy trong đó lọt qua bộ kiểm; **Đã xong T1.1 tới T1.4:** 27 luật ở `docs/spec/OWNERSHIP.md`, script đối chiếu với mã và test, và người gác thứ hai trên IR (`dg_ir::owncheck`) chạy trong bản debug của `dg`, và bộ sinh chương trình `scripts/fuzz_ownership.py` (gỡ 23 trong 25 phép kiểm thì bị phát hiện trong một phút, hai phép còn lại là lớp thứ hai).
 - **Khoảng cách:** G-01 tới G-05.
 - **Phụ thuộc:** G0, riêng T1.1, T1.6 và T1.7 làm ngay được.
 
@@ -99,7 +99,7 @@ Cột "Chặn bởi" trống nghĩa là làm ngay được. Mỗi việc là m�
 | T1.6 | ASan cho runtime trên Windows và macOS | P0 | `scripts/`, `platforms.yml` | Chương trình cố ý đọc ngoài biên bị báo | |
 | T1.7 | Gom các thao tác chỉ dùng trong `unsafe:` về một bảng, mỗi dòng một test | P1 | `crates/dg-front/src/check.rs` | Script đối chiếu | |
 | T1.8 | `std` tự đóng tài nguyên theo D-1 (phương án C). Nhiều PR: socket, tiến trình con, SQLite, DTLS | P1 | `std/net.dg`, `std/process.dg`, `std/sqlite.dg` | 10.000 lần thoát sớm không tăng handle | D-1 |
-| T1.9 | Rà ranh giới FFI: C, C++, Rust, Python; so kích thước và vị trí trường với trình dịch C; fuzz bộ đọc header; `import c` đang cắt âm thầm `str` có byte 0, trong khi `import cpp` panic | P1 | `crates/dg-cbind/`, `crates/dg/src/rust_dep.rs` | Header lạ không làm `dg` sập hay sinh sai kiểu | |
+| T1.9 | Rà ranh giới FFI: C, C++, Rust, Python; so kích thước và vị trí trường với trình dịch C; fuzz bộ đọc header | P1 | `crates/dg-cbind/`, `crates/dg/src/rust_dep.rs` | Header lạ không làm `dg` sập hay sinh sai kiểu | |
 | T1.10 | Người ngoài dự án rà luật và `owncheck` | P1 | Báo cáo trong `docs/audit/` | Mọi phát hiện có việc theo dõi | T1.3 |
 
 - **Bảo mật:** toàn bộ phase là bảo mật. Lỗ tìm được phải báo theo `SECURITY.md`.

@@ -1,0 +1,13 @@
+import c "string.h" as c
+import c "stdlib.h" as lib
+
+@safe
+fn main():
+    var left: list[u8] = [97, 0, 98]
+    var right: list[u8] = [97, 0, 99]
+    unsafe:
+        print(c.strncmp("a\0b", "a\0c", 3))
+        print(c.strlen(left.as_ptr()), c.strlen("ab"))
+        print(c.strcmp(left.as_ptr(), right.as_ptr()))
+        print(lib.atoi("12"))
+        print(c.memcmp(left.as_ptr(), right.as_ptr(), 3) < 0)

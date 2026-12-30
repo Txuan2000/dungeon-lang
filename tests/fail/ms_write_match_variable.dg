@@ -1,0 +1,11 @@
+# expect-error-line: 8
+# hint: không sửa được `xs`: biến của `match`/`for` chỉ đọc
+
+fn main():
+    var box: Option[list[int]] = Some([1])
+    match box:
+        Some(xs) =>
+            xs.push(2)
+        None =>
+            pass
+    print("x")
