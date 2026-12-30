@@ -12,7 +12,7 @@ mod resolve;
 mod types;
 
 pub use check::{BUILTIN_FNS, UNFINISHED_NAME};
-pub use resolve::{CPP_BINDING, FN_ATTRIBUTES};
+pub use resolve::{CPP_BINDING, FN_ATTRIBUTES, RUST_BINDING};
 
 /// Compile-time target info used by `when os == "linux":` and std layering.
 #[derive(Clone, Debug)]
@@ -88,6 +88,7 @@ const TIME_SRC: &str = include_str!("../std/time.dg");
 const WIDTH_SRC: &str = include_str!("../std/width.dg");
 const KEYS_SRC: &str = include_str!("../std/keys.dg");
 const EDITOR_SRC: &str = include_str!("../std/editor.dg");
+const FOREIGN_SRC: &str = include_str!("../std/foreign.dg");
 const DTLS_SRC: &str = include_str!("../std/dtls.dg");
 const YAML_SRC: &str = include_str!("../std/yaml.dg");
 const QR_SRC: &str = include_str!("../std/qr.dg");
@@ -138,6 +139,7 @@ const STD: &[(&str, &str)] = &[
     ("width", WIDTH_SRC),
     ("keys", KEYS_SRC),
     ("editor", EDITOR_SRC),
+    ("foreign", FOREIGN_SRC),
     ("dtls", DTLS_SRC),
     ("yaml", YAML_SRC),
     ("qr", QR_SRC),
@@ -203,6 +205,8 @@ pub type CHeaders<'a> = &'a dyn Fn(&str) -> Result<CBinding, String>;
 pub struct CBinding {
     pub source: String,
     pub skipped: CSkipped,
+    pub header: Option<String>,
+    pub foreign: bool,
 }
 
 /// C names (`f`, or `Struct.field`) that the binding left out: name to (cause, what to do instead).
@@ -213,6 +217,7 @@ impl From<&str> for CBinding {
         CBinding {
             source: source.to_string(),
             skipped: CSkipped::new(),
+            ..CBinding::default()
         }
     }
 }
@@ -364,6 +369,9 @@ fn get(name: str) -> Result[python.Value, python.Error]:
 }
 
 pub(crate) fn header_shown(h: &str) -> String {
+    if let Some(name) = h.strip_suffix(resolve::RUST_BINDING) {
+        return format!("crate Rust \"{name}\"");
+    }
     match h.strip_suffix(resolve::CPP_BINDING) {
         Some(h) => format!("header C++ \"{h}\""),
         None => format!("header C \"{h}\""),
@@ -512,6 +520,65 @@ fn run_pipeline(
             py_names.push(name);
         }
     }
+    // C bindings: one callback call per distinct header, module named by its header
+    let c_imports: Vec<(String, Span)> = mods[1..]
+        .iter()
+        .filter(|(_, _, k)| *k == resolve::ModKind::User)
+        .flat_map(|(_, m, _)| resolve::c_imports(m, target))
+        .collect();
+    let mut c_header_list: Vec<String> = vec![];
+    let mut c_skipped = HashMap::new();
+    let mut asked = std::collections::HashSet::new();
+    for (mut h, span) in c_imports {
+        if c_header_list.contains(&h) || !asked.insert(h.clone()) {
+            continue;
+        }
+        if target.os == "none" {
+            diags.push(
+                Diag::error(
+                    span,
+                    format!("{} không dùng được trên target js: thư viện C/C++ chỉ có ở chương trình native", header_shown(&h)),
+                )
+                .help("build cho target native (bỏ `--target js`), hoặc đặt import trong `when os != \"none\":` rồi dùng mã Dungeon thuần cho js"),
+            );
+            c_header_list.push(h);
+            continue;
+        }
+        let src = match c_headers {
+            Some(cb) => cb(&h),
+            None => Err("không có công cụ đọc header C trong ngữ cảnh này".into()),
+        };
+        match src {
+            Ok(binding) => {
+                if binding.foreign {
+                    unsafe_blocks.push(span);
+                }
+                h = binding.header.unwrap_or(h);
+                if c_header_list.contains(&h) {
+                    continue;
+                }
+                c_skipped.insert(h.clone(), binding.skipped);
+                let cpp = h.strip_suffix(resolve::CPP_BINDING);
+                let shown = match (cpp, h.strip_suffix(resolve::RUST_BINDING)) {
+                    (Some(cpp), _) => format!("<c++>/{cpp}.dg"),
+                    (_, Some(krate)) => format!("<rust>/{krate}.dg"),
+                    _ => format!("<c>/{h}.dg"),
+                };
+                let f = sm.add(shown, binding.source);
+                if let Some(m) = parse(sm, f, &mut diags) {
+                    mods.push((h.clone(), m, resolve::ModKind::C));
+                }
+            }
+            Err(msg) => diags.push(
+                Diag::error(span, format!("không nạp được {}: {msg}", header_shown(&h)))
+                    .help(match h.ends_with(resolve::RUST_BINDING) {
+                        true => "khai báo crate trong `[rust-deps]` của dg.toml, ví dụ `regex = \"1\"`, và cho phép cargo chạy nó",
+                        false => "kiểm tra tên header và thư mục include (`include` của `[c-deps]` trong dg.toml)",
+                    }),
+            ),
+        }
+        c_header_list.push(h);
+    }
     let mut imported: Vec<String> = mods[1..]
         .iter()
         .flat_map(|(_, m, _)| resolve::std_imports(m))
@@ -535,52 +602,6 @@ fn run_pipeline(
                 None => return (Err(finish(diags)), hovers, Extra::default()),
             }
         }
-    }
-    // C bindings: one callback call per distinct header, module named by its header
-    let c_imports: Vec<(String, Span)> = mods[1..]
-        .iter()
-        .filter(|(_, _, k)| *k == resolve::ModKind::User)
-        .flat_map(|(_, m, _)| resolve::c_imports(m, target))
-        .collect();
-    let mut c_header_list = vec![];
-    let mut c_skipped = HashMap::new();
-    for (h, span) in c_imports {
-        if c_header_list.contains(&h) {
-            continue;
-        }
-        if target.os == "none" {
-            diags.push(
-                Diag::error(
-                    span,
-                    format!("{} không dùng được trên target js: thư viện C/C++ chỉ có ở chương trình native", header_shown(&h)),
-                )
-                .help("build cho target native (bỏ `--target js`), hoặc đặt import trong `when os != \"none\":` rồi dùng mã Dungeon thuần cho js"),
-            );
-            c_header_list.push(h);
-            continue;
-        }
-        let src = match c_headers {
-            Some(cb) => cb(&h),
-            None => Err("không có công cụ đọc header C trong ngữ cảnh này".into()),
-        };
-        match src {
-            Ok(binding) => {
-                c_skipped.insert(h.clone(), binding.skipped);
-                let shown = match h.strip_suffix(resolve::CPP_BINDING) {
-                    Some(cpp) => format!("<c++>/{cpp}.dg"),
-                    None => format!("<c>/{h}.dg"),
-                };
-                let f = sm.add(shown, binding.source);
-                if let Some(m) = parse(sm, f, &mut diags) {
-                    mods.push((h.clone(), m, resolve::ModKind::C));
-                }
-            }
-            Err(msg) => diags.push(
-                Diag::error(span, format!("không nạp được {}: {msg}", header_shown(&h)))
-                    .help("kiểm tra tên header và thư mục include (`include` của `[c-deps]` trong dg.toml)"),
-            ),
-        }
-        c_header_list.push(h);
     }
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return (Err(finish(diags)), hovers, Extra::default());

@@ -165,11 +165,19 @@ jobs:
             grep -q 'SUMMARY pass=3 ' python.log
             DG_PYTHON="python$v" cargo test -q -p dg --test python_call
           done
-      - name: Rust crates as C dependencies
+      - name: Rust crates
         run: |
           rustup target add x86_64-unknown-linux-musl wasm32-wasip1
           cargo install cbindgen --version 0.29.4 --locked
-          DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps
+          DG_TEST_RUST=1 cargo test -q -p dg --test rust_deps --test rust_direct
+      - name: Rust crates under valgrind
+        run: |
+          sudo apt-get install -y --no-install-recommends valgrind
+          cp -r crates/dg/tests/fixtures/rust_direct "$RUNNER_TEMP/direct"
+          dg="$PWD/target/debug/dg"
+          cd "$RUNNER_TEMP/direct"
+          "$dg" build --target linux-x64-gnu -o app
+          valgrind --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite ./app | diff - expected.out
 
   cross:
     needs: scope

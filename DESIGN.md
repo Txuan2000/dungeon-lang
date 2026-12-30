@@ -1131,7 +1131,37 @@ lib_dirs = ["/usr/lib"]      # -L
 - `[permissions]` trong dg.toml của gói bị bỏ qua khi nó là phụ thuộc (chỉ dùng khi build riêng gói đó); quyền vẫn chỉ do project gốc cấp.
 - **Giới hạn:** tên file gói trong diag là tên ảo (không bấm mở được).
 
-### Gọi crate Rust (F13)
+### Gọi thẳng crate Rust (`[rust-deps]`)
+
+```toml
+[rust-deps]
+semver = "1"
+kit = { path = "kit", features = ["fast"] }
+
+[permissions.semver]
+run = ["cargo"]
+```
+
+`import rust "semver"` đọc mô tả JSON của `rustdoc`, sinh hai nửa: module Dungeon (`<rust>/semver.dg`) và cầu nối viết bằng Rust an toàn, rồi `cargo` build cả hai thành
+một thư viện tĩnh. Chỉ hàm chương trình dùng mới vào cầu nối cuối cùng. Mã: `crates/dg-cbind/src/rust/`, `crates/dg/src/rust_crate.rs`, `crates/dg-front/std/foreign.dg`.
+
+- **Ngoài `unsafe:` có thể gây UB không?** Không, với điều kiện crate đúng như Rust hứa (hàm không ghi `unsafe` không gây UB với bất kỳ đối số nào). Hàm Rust `unsafe` không được
+  nhập. Hàm bọc sinh ra là `@safe`, vì:
+  - Mọi dữ liệu được sao chép qua ranh giới; không tham chiếu Rust nào lọt sang Dungeon. Kiểu mượn (`&str`, `Iter<'_>`, `Match<'_>`) thành bản sao tại lúc gọi.
+  - Object Rust nằm trong bảng của thread tạo ra nó; Dungeon chỉ giữ một số. Số sai, đã đóng, đã chuyển đi, khác kiểu, của thread khác, hoặc đưa cùng object hai lần vào một lời gọi
+    cần `&mut` đều panic, không đọc bộ nhớ nào.
+  - Số được kiểm khoảng ở cả hai chiều; `enum` chỉ nhận giá trị có thật; độ dài mảng được kiểm.
+  - Panic trong Rust bị bắt ở cầu nối và thành panic Dungeon, `task.catch_panic` bắt được.
+  Phần `unsafe` bên trong crate thì `dg` không kiểm được: mỗi `import rust` được đếm như một khối `unsafe:` và `--deny-unsafe` từ chối.
+- **Bộ nhớ:** object sống tới `close()`, tới khi bị chuyển vào một hàm nhận `self`, hoặc tới khi thread kết thúc. Quên `close()` trong vòng lặp dài là giữ bộ nhớ, không phải lỗi bộ nhớ.
+- **S10:** `rust.lock` ở gốc project ghi phiên bản và hash (định dạng `Cargo.lock`); đưa nó vào git.
+- **S11:** giống `cargo = true` bên dưới: `build.rs` và macro chạy với toàn quyền, nên cần `run = ["cargo"]` cho từng crate. Chỉ project gốc khai báo được `[rust-deps]`.
+- **S15:** editor chỉ dùng kết quả đã có từ lần build trước, không chạy cargo.
+- **Không nhập được** (lỗi nói rõ lý do khi chương trình dùng tới): hàm `async`, closure, hàm có tham số kiểu không suy ra được, trait, hằng, macro, `u128`. Crate chỉ gồm trait
+  (`heck`, `sha2`) thì viết một crate nhỏ gọi nó và nhập bằng `path`.
+- Mô tả JSON của `rustdoc` là phần chưa ổn định của Rust: đã thử tới định dạng 61 (Rust 1.100). Bản mới hơn vẫn thử đọc, chỉ báo lỗi khi không đọc được hàm nào.
+
+### Gọi crate Rust qua header C (F13)
 
 ```toml
 [c-deps.shapes]

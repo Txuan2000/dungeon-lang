@@ -40,7 +40,7 @@ COMMANDS = CHECKED | DESKTOP | everywhere("dg") | {"run-all-linux"}
 STD = PROGRAMS | everywhere("dg") | {"python"}
 BACKEND = (CHECKED | DESKTOP | everywhere("dg") | everywhere("compilers") | everywhere("run-all")
            | {"backends", "python", "cross", "scratch", "repro-linux", "repro-windows"})
-OFFLINE_STD = "diff|editor|font|globs|grep|html|ignore|image|keys|qr|regex|term|toml|unicode|width|yaml"
+OFFLINE_STD = "diff|editor|font|foreign|globs|grep|html|ignore|image|keys|qr|regex|term|toml|unicode|width|yaml"
 
 RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^crates/dg-front/std/(prelude|task|thread)\.dg$", ALL),
@@ -51,7 +51,7 @@ RULES = [(re.compile(pattern), jobs) for pattern, jobs in [
     (r"^crates/dg/src/(lsp/.*|lsp|inspect|doc|add|publish|registry|release)\.rs$|^crates/dg-fmt/|^tests/(fmt|doc)/",
      COMMANDS),
     (r"^crates/dg/tests/(c_deps_cases|clif_\w+|llvm_diff)\.rs$", CHECKED | everywhere("compilers")),
-    (r"^crates/dg/tests/(python_call|rust_deps)\.rs$", CHECKED | everywhere("dg") | {"python"}),
+    (r"^crates/dg/tests/((python_call|rust_deps|rust_direct)\.rs$|fixtures/rust)", CHECKED | everywhere("dg") | {"python"}),
     (r"^crates/dg/tests/\w+\.rs$|^npm/", CHECKED | everywhere("dg")),
     (r"^crates/dg-(llvm|clif|link)/", BACKEND),
     (r"^crates/dg-cbind/", BACKEND | {"sanitize"}),
@@ -77,7 +77,7 @@ STAGES = {
     "extension": "docs",
     "run-all": "run-all-linux", "terminal": "test-windows (run-all)", "drivers": "sanitize", "c-warnings": "sanitize", "c-code": "sanitize",
     "parser": "test-windows (crates)", "std-docs": "test-linux (crates)", "samples": "test-windows (dg)", "toolchain": "test-windows (dg)",
-    "ownership": "run-all-linux", "cross-build": "cross", "mac-link": "cross", "backtrace": "test-windows (dg)", "ownership-fuzz": "backends", "linker": "scratch",
+    "ownership": "run-all-linux", "cross-build": "cross", "mac-link": "cross", "backtrace": "test-windows (dg)", "ownership-fuzz": "backends", "rust-import": "python", "linker": "scratch",
 }
 CACHE_KEY = re.compile(r"(^|/)Cargo\.(lock|toml)$|^crates/dg/src/toolchain\.rs$|^\.github/actions/setup/")
 

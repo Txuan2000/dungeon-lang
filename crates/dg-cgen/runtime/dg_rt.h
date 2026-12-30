@@ -3625,14 +3625,21 @@ static int64_t dg_fs_is_dir(dg_str path) {
     return r;
 }
 typedef struct { uint8_t* data; int64_t len, cap; } dg_u8s;
-static void dg_u8s_set(void* list, const char* b, int64_t n) {
+static void dg_items_set(void* list, const void* items, int64_t n, int64_t size) {
     dg_u8s* l = (dg_u8s*)list;
     if (l->cap < n) {
-        l->data = (uint8_t*)dg_realloc_n(l->data, n, 1);
+        l->data = (uint8_t*)dg_realloc_n(l->data, n, (size_t)size);
         l->cap = n;
     }
-    if (n > 0) memcpy(l->data, b, (size_t)n);
+    if (n > 0) memcpy(l->data, items, (size_t)n * (size_t)size);
     l->len = n;
+}
+static void dg_u8s_set(void* list, const char* b, int64_t n) { dg_items_set(list, b, n, 1); }
+static void* dg_str_start(dg_str s) { return (void*)s.ptr; }
+static dg_str dg_str_given(const void* p, int64_t n) {
+    dg_sb sb = { NULL, 0, 0 };
+    if (n > 0) dg_sb_lit(&sb, (const char*)p, n);
+    return dg_sb_finish(&sb);
 }
 static int64_t dg_bin_text(void* list, dg_str* out) {
     const dg_u8s* l = (const dg_u8s*)list;

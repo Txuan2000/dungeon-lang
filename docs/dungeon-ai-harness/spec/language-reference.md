@@ -259,7 +259,7 @@ async fn main():
 ```dg
 import std.fs                 # thư viện chuẩn
 import c "raylib.h"           # tự sinh binding từ header C (mặc định unsafe)
-import rust "mycrate"         # qua header do cbindgen sinh
+import rust "semver"          # crate Rust, khai báo ở [rust-deps]
 import py "numpy" as np       # cần [host-deps] python
 
 @export_python
@@ -269,6 +269,10 @@ fn fast_sum(xs: list[float]) -> float:
         total += x
     return total
 ```
+
+Crate Rust: khai báo `semver = "1"` trong `[rust-deps]` và `[permissions.semver] run = ["cargo"]` ở `dg.toml`, rồi `import rust "semver"` (tên có `-` thành `_`). Hàm và method gọi trực tiếp, không cần `unsafe:`;
+`Result` của Rust thành `Result[T, str]`, `Option` thành `Option`, struct và enum thành kiểu cùng tên (`semver.Version.parse("1.2.3")`). Có thêm `to_text()`, `copy()`, `equals()`, `compare()` khi kiểu đó hỗ trợ.
+Object Rust giữ bộ nhớ tới khi gọi `close()` hoặc thread kết thúc, và chỉ dùng được ở thread tạo ra nó. `dg bindgen semver` in mọi chữ ký. Không nhập được: `async`, closure, trait, hằng, macro; khi đó viết một crate nhỏ bọc lại rồi khai báo `kit = { path = "kit" }`.
 
 Thuộc tính: `@export_python`, `@safe` (wrapper an toàn quanh FFI), `@unchecked` (tắt kiểm tra tràn trong một hàm), `@no_panic` (lỗi biên dịch nếu compiler không chứng minh được hàm không panic; đọc `cách sửa` trong lỗi rồi thêm `if` trên biến cục bộ, hoặc trả `Option`/`Result`).
 

@@ -1,0 +1,37 @@
+import rust "kit"
+import rust "more-kit"
+import std.thread
+
+fn main():
+    print(kit.small(-1, -2, -3, 4, 5, 6), kit.wide(18446744073709551615, 2, -3), kit.halves(3.0, 5.0))
+    print(kit.flip(true, 'đ'), kit.flip(false, 'x'))
+    print(kit.shout("chào\0bạn").len(), kit.shout("ấm"), kit.own("ab", "cde"), kit.trimmed("  x "), kit.maybe_owned("banana"))
+    print(kit.any_text("a", "b"), kit.file_name("x/y.txt"), kit.file_name("/"))
+    print(kit.total([1, 2, 3]), kit.total([]), kit.double([4, 5]), kit.sizes([1, 2]), kit.four([1, 2, 3, 4]))
+    print(kit.glue(["a", "b"], ["c"], []), kit.words("x y z"), kit.split("1,2,,3"))
+    print(kit.half(Some(8), None), kit.half(None, Some("n")), kit.half(Some(3), Some("đ")))
+    print(kit.nested(), kit.check(true), kit.check(false))
+    print(kit.raise(kit.Level.Low), kit.raise(kit.Level.None_), kit.Level.High.to_text(), kit.Level.Low.next())
+    print(kit.same_text("a\0b\0\0") == "a\0b\0\0", kit.same_text("").len())
+    let p = kit.Point.new(1.0, 2.0)
+    let q = p.copy()
+    p.scale(3.0).add(q)
+    print(p.x(), p.y(), q.x(), p.equals(q), p.equals(p))
+    print(p.into_sum())
+    for z in kit.points(3):
+        print(z.x())
+        z.close()
+    let c = kit.Counted.new(7)
+    print(c.n(), c.close_rust(), kit.live())
+    c.close()
+    c.close()
+    print(kit.live())
+    for l in kit.lines("một\nhai"):
+        print(l.at, l.text)
+    let n = kit.Counter.up_to(2)
+    print(n.next(), n.next(), n.next())
+    print(kit.take_all("t"))
+    let far = more_kit.Point.new(9)
+    print(far.at(), more_kit.names(2), more_kit.unnamed(1, 2, 3))
+    let elsewhere = thread.scope(fn(s): s.spawn(fn(): more_kit.Point.new(4).at()).join())
+    print(elsewhere, more_kit.live())

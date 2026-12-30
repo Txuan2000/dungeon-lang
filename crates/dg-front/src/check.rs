@@ -2894,7 +2894,8 @@ impl<'g> Cx<'g> {
                                 if ad.methods.contains_key(n) || ad.gmethods.contains_key(n) {
                                     return Some(P::Assoc(a));
                                 }
-                                self.err(d);
+                                let d = d;
+                                self.err(g.unusable_member(a, n, e.span).unwrap_or(d));
                                 Some(P::Error)
                             }
                         }
@@ -5657,6 +5658,17 @@ impl<'g> Cx<'g> {
         }
         let Some((bm, params, ret, mutates)) = self.builtin_sig(&rs, m) else {
             let tn = self.name(&rs);
+            let reason = match &rs {
+                Ty::Adt(a, _) => self.g.unusable_member(*a, m, e.span),
+                _ => None,
+            };
+            if let Some(d) = reason {
+                self.err(d);
+                for a in args {
+                    self.expr(&a.value);
+                }
+                return Ty::Err;
+            }
             let mut d = Diag::error(e.span, format!("kiểu `{tn}` không có method `{m}`"));
             let mut cands: Vec<&str> = builtin_methods(&rs);
             let names: Vec<String> = match &rs {

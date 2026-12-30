@@ -293,9 +293,11 @@ fn flatten<'a>(items: &'a [Item], t: &TargetInfo, out: &mut Vec<&'a Item>, diags
     }
 }
 
-fn rust_header(i: &Import) -> String {
-    format!("{}.h", i.path.first().map_or("", |s| s.as_str()))
+fn rust_name(i: &Import) -> &str {
+    i.path.first().map_or("", |s| s.as_str())
 }
+
+pub const RUST_BINDING: &str = ".rs.h";
 
 pub const CPP_BINDING: &str = ".dg.h";
 
@@ -311,7 +313,9 @@ pub fn c_imports(m: &Module, t: &TargetInfo) -> Vec<(String, Span)> {
             ItemKind::Import(i) if i.kind == ImportKind::C => {
                 Some((i.path.first().cloned().unwrap_or_default(), i.span))
             }
-            ItemKind::Import(i) if i.kind == ImportKind::Rust => Some((rust_header(i), i.span)),
+            ItemKind::Import(i) if i.kind == ImportKind::Rust => {
+                Some((format!("{}{RUST_BINDING}", rust_name(i)), i.span))
+            }
             ItemKind::Import(i) if i.kind == ImportKind::Cpp => Some((cpp_header(i), i.span)),
             _ => None,
         })
@@ -1098,8 +1102,15 @@ fn import(g: &mut Globals, mid: ModId, imp: &Import, diags: &mut Vec<Diag>) {
         ImportKind::C | ImportKind::Cpp | ImportKind::Rust => {
             let (header, alias) = match imp.kind {
                 ImportKind::Rust => {
-                    let own = stem(&rust_header(imp)).replace('-', "_");
-                    (rust_header(imp), imp.alias.clone().or(Some(own)))
+                    let direct = format!("{}{RUST_BINDING}", rust_name(imp));
+                    let is_direct = |m: &ModuleInfo| m.c_header.as_ref() == Some(&direct);
+                    let header = match g.modules.iter().any(is_direct) {
+                        true => direct,
+                        false => format!("{}.h", rust_name(imp)),
+                    };
+                    let own = rust_name(imp).rsplit('/').next().unwrap_or("");
+                    let alias = imp.alias.clone().unwrap_or(own.replace('-', "_"));
+                    (header, Some(alias))
                 }
                 ImportKind::Cpp => (cpp_header(imp), imp.alias.clone()),
                 _ => (
@@ -1247,17 +1258,21 @@ impl Globals {
         )
     }
 
+    pub fn unusable_member(&self, a: AdtId, name: &str, span: Span) -> Option<Diag> {
+        let ad = &self.adts[a];
+        self.unusable_in(ad.module, &format!("{}.{name}", ad.name), span)
+    }
+
     pub fn unusable_c_field(&self, a: AdtId, field: &str, span: Span) -> Option<Diag> {
         let ad = &self.adts[a];
-        self.unusable_in(ad.module, &format!("{}.{field}", ad.name), span)
-            .or_else(|| {
-                let (why, fix) = self.c_limit(a)?;
-                let msg = format!(
-                    "không đọc được field `{field}` của struct C `{}`: {why}",
-                    ad.name
-                );
-                Some(Diag::error(span, msg).help(fix))
-            })
+        self.unusable_member(a, field, span).or_else(|| {
+            let (why, fix) = self.c_limit(a)?;
+            let msg = format!(
+                "không đọc được field `{field}` của struct C `{}`: {why}",
+                ad.name
+            );
+            Some(Diag::error(span, msg).help(fix))
+        })
     }
 
     pub fn dropped_c_fields(&self, a: AdtId) -> String {

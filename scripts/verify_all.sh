@@ -82,6 +82,7 @@ add std-docs     host  1 'cargo test -q -p dg --bin dg -- doc:: rust_dep:: build
 add toolchain    host  1 'cargo test -q -p dg --bin dg -- setup:: && cargo test -q -p dg --test toolchain_cmds'
 add ownership    host  1 'python3 scripts/check_ownership_rules.py "$DG_BIN"'
 add ownership-fuzz host 1 'python3 scripts/fuzz_ownership.py "$DG_BIN" --seconds 20'
+add rust-import  host  1 'cargo test -q -p dg --test rust_direct -- --nocapture'
 add samples      host  1 'cargo test -q -p dg --test milestones -- passes_its_own_tests'
 add ai-harness   host  1 'python3 docs/dungeon-ai-harness/eval/run_eval.py --self-test --dg "$DG_BIN"'
 add mac-link     host  1 'cargo test -q -p dg-opt --test corpus for_macos'

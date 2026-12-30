@@ -15,6 +15,7 @@ mod publish;
 mod python;
 mod registry;
 mod release;
+mod rust_crate;
 mod rust_dep;
 mod script;
 mod setup;
@@ -168,7 +169,7 @@ cách dùng:
   dg lsp                                           chạy language server qua stdio
   dg targets                                       liệt kê target
   dg self-update [--check]                         cập nhật dg (kiểm tra checksum + chữ ký số)
-  dg bindgen <header.h> [--target X]               in binding Dungeon sinh từ header C
+  dg bindgen <header.h|crate> [--target X]         in binding Dungeon sinh từ header C, C++ hoặc crate trong [rust-deps]
   dg install                                       cài mọi thứ project cần (zig, gói, C dep) để các lần build sau chạy offline
   dg doctor                                        kiểm tra môi trường, báo thiếu thành phần nào (không tải gì)
   dg toolchain list                                zig, bitwuzla đã cài: phiên bản, dung lượng, trạng thái
@@ -400,7 +401,8 @@ fn deps_setup(
     for r in &mut deps {
         r.dep.host_flags.extend(host.compile_flags());
     }
-    let env = CEnv::new(&base, &deps).with_host(&host);
+    let mut env = CEnv::new(&base, &deps).with_host(&host);
+    env.rust = manifest.map(|m| m.crates(&base)).unwrap_or_default();
     Ok((pkgs, env, deps))
 }
 
@@ -491,7 +493,7 @@ fn front(
         if let Some(note) = cdeps::unusable_names_note(env, h, &binding).filter(|_| asked.c_notes) {
             eprintln!("{note}");
         }
-        Ok(cdeps::for_front_end(binding))
+        Ok(cdeps::for_front_end(env, h, binding))
     };
     let mod_dir = main_dir(input);
     let modules: dg_front::ModuleLoader = &|n: &str| load_user_module(&mod_dir, pkgs, n);
@@ -997,6 +999,7 @@ fn compile_cmd(cmd: &str, args: &[String]) -> Result<ExitCode, Option<String>> {
     }
     let mut objects = toolchain::build_objects(&deps, target, o.release)?;
     cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, o.release)?;
+    rust_crate::add_wrappers(&mut env, &mut objects, &fe.program, target, o.release)?;
     objects.extend(bundled::objects(&fe.program, target, &mut env)?);
     if o.python {
         let built = if o.c_only {
@@ -1342,6 +1345,7 @@ fn test_cmd(args: &[String]) -> Result<ExitCode, Option<String>> {
         .join(format!("{}-test{ext}", input.stem));
     let mut objects = toolchain::build_objects(&deps, target, false)?;
     cpp::add_wrappers(&mut env, &mut objects, &fe.program, target, false)?;
+    rust_crate::add_wrappers(&mut env, &mut objects, &fe.program, target, false)?;
     objects.extend(bundled::objects(&fe.program, target, &mut env)?);
     // Debug build: the Cranelift backend unless it cannot take the program.
     if c_only || !try_clif(&fe.program, target, &env, &objects, &out, false)? {
@@ -1537,15 +1541,17 @@ fn bindgen_cmd(args: &[String]) -> Result<(), String> {
     let o = parse_opts(args)?;
     let header = o
         .file
-        .ok_or("cách dùng: dg bindgen <header.h> [--target X]")?;
+        .ok_or("cách dùng: dg bindgen <header.h|crate> [--target X]")?;
     let target = match &o.target {
         Some(t) => find_target(t)?,
         None => host_target()?,
     };
     let manifest = cwd_manifest(target)?;
     let (_, env, _) = deps_setup(Path::new(""), manifest.as_ref())?;
+    let crate_header = format!("{header}{}", cdeps::RUST_BINDING);
     let asked = match cdeps::is_cpp_header(&header) {
         true => format!("{header}{}", cdeps::CPP_BINDING),
+        false if env.rust.direct(&crate_header).is_some() => crate_header,
         false => header,
     };
     let b = cdeps::binding(&env, target, &asked, true)?;
