@@ -7,7 +7,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const MAX_BUILDS: u64 = 3 << 30;
 const MAX_ZIG: u64 = 2 << 30;
-const REBUILT_ON_DEMAND: [&str; 6] = ["build", "llvm", "clif", "obj", "cbind", "script"];
+const REBUILT_ON_DEMAND: [&str; 7] = ["build", "llvm", "clif", "obj", "cbind", "script", "rust"];
 
 struct Use {
     cache: PathBuf,

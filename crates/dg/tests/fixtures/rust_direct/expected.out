@@ -1,0 +1,23 @@
+9 (18446744073709551615, 3, -4) (1.5, 2.5)
+(false, 'đ') (true, 'X')
+11 ẤM 5 x bbnbnb
+a+b Some("y.txt") None
+6 0 [8, 10] [2, 3] [4, 3, 2, 1]
+ab|c| ["x", "y", "z"] ["1", "2", "", "3"]
+Some("4 ?") None Some("1 đ")
+[Some((1, ["a", "b"])), None] Ok(High) Err("Broken")
+None_ High level High None_
+true 0
+4.0 8.0 1.0 false true
+12.0
+0.0
+1.0
+2.0
+7 -7 1
+0
+0 một
+1 hai
+Some(1) Some(0) None
+"t"
+9 ["n0", "n1"] 3
+4 1

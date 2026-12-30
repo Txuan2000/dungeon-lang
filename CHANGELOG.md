@@ -4,12 +4,18 @@
 
 ## [Chưa phát hành]
 
+## [0.1.7] — 2026-12-30
+
+Dùng thẳng thư viện C++ và crate Rust, vẽ đồ hoạ ngay trong thư viện chuẩn, và bộ kiểm sở hữu có thêm một lớp kiểm thứ hai trong lúc phát triển `dg`.
+
 **Cần để ý khi nâng cấp:** struct C cần căn lề trên 16 byte nay chỉ dùng qua `ptr[...]`; trước đây giữ nó theo giá trị trong `list` có thể gây lỗi bộ nhớ.
 `==` trên struct C có field không nhập được nay là lỗi biên dịch; trước đây nó bỏ qua các field đó và có thể trả `true` sai.
 `array[T, N]` với chỉ số hằng ngoài phạm vi nay không biên dịch được, kể cả ở nhánh không bao giờ chạy tới.
 `str` có byte 0 truyền cho `const char*` của C nay panic; trước đây C âm thầm chỉ nhận phần trước byte 0. Có tham số `size_t` theo sau (`strncmp(a, b, n)`) thì vẫn truyền được; độ dài kiểu `int` thì truyền `ptr[u8]`.
 
 ### Thêm
+- `import rust "semver"` dùng thẳng crate Rust: khai báo trong `[rust-deps]`, không cần viết `extern "C"`, header hay `unsafe:`. Hàm, method, struct, enum, `String`, `Vec`, `Option`, `Result` và iterator đều qua được;
+  panic của Rust thành panic Dungeon. Phiên bản khóa trong `rust.lock`; `dg bindgen <crate>` liệt kê chữ ký và phần bị bỏ qua. Chưa hỗ trợ: `async`, closure, trait, hằng, macro, `u128`. Cách cũ qua `[c-deps] cargo = true` vẫn chạy.
 - `std.graphics`: cửa sổ, hình vẽ có khử răng cưa, chữ, ảnh, bàn phím và chuột, không cần khai báo thư viện hay viết `unsafe:`. Ví dụ `examples/16_graphics.dg`. Chạy trên Windows và Linux (X11); macOS mới kiểm phần build. Chưa có âm thanh.
 - `fs.read_part(path, start, max)` đọc một đoạn của file và `fs.lines(path)` đọc từng dòng, cho file lớn hơn bộ nhớ: đọc 4,3 GB tốn 6 MB bộ nhớ.
 - `std.image` đọc và ghi PNG; `std.font` đọc font TrueType (chưa có font CFF, kerning). Cả hai viết bằng Dungeon, chạy được cả khi không có cửa sổ.

@@ -199,6 +199,8 @@ class Files(unittest.TestCase):
             "crates/dg/src/lsp/nav.rs": both | {"test-linux (crates)"},
             "crates/dg/tests/clif_diff.rs": {"macos-arm64 (compilers)", "test-linux (compilers)"},
             "crates/dg/tests/rust_deps.rs": {"python", "windows-arm64 (dg)"},
+            "crates/dg/tests/fixtures/rust_direct/kit/src/lib.rs": {"python", "windows-arm64 (dg)"},
+            "crates/dg/src/rust_crate.rs": {"python", "windows-arm64 (dg)"},
             "crates/dg-llvm/src/lib.rs": both | {"backends", "cross", "repro-linux", "scratch", "macos-x64 (compilers)"},
             "crates/dg-jsgen/src/lib.rs": {"backends", "macos-x64 (run-all)"},
             "crates/dg-cbind/src/lib.rs": both | {"sanitize", "test-windows (compilers)"},

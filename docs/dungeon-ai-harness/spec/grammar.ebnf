@@ -1,4 +1,4 @@
-(* Dungeon grammar, matching crates/dg-parse of dg 0.1.6.
+(* Dungeon grammar, matching crates/dg-parse of dg 0.1.7.
    Lexer emits NEWLINE, INDENT, DEDENT from 4-space indentation (like Python);
    inside ( ) [ ] { } line breaks are ignored, except in the block of a multi-line lambda.
    Every comma-separated list may end with a trailing comma. *)

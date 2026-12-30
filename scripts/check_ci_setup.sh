@@ -128,3 +128,15 @@ then
     echo "FAIL fuzz_backends.py must print any text on GitHub's Windows machines"
     exit 1
 fi
+
+unready=$(awk '
+    FNR == 1 || /^  [a-z][a-z0-9_-]*:$/ { ready = 0 }
+    /apt-get update/ { ready = 1 }
+    /apt-get install/ && !/install -y "?\.\// && !ready { print FILENAME ":" FNR ": " $0 }
+' .github/workflows/*.yml)
+if [ -n "$unready" ]; then
+    echo "$unready"
+    echo "FAIL apt-get install without apt-get update in the same job: an old package list names files that are gone"
+    exit 1
+fi
+echo "every job refreshes the package list before it installs"

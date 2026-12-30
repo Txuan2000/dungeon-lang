@@ -354,7 +354,8 @@ fn c_header(uri: &Uri, header: &str) -> Result<dg_front::CBinding, String> {
     let path = uri_path(uri).ok_or("`import c` chỉ hỗ trợ file trên đĩa")?;
     let target = crate::host_target()?;
     let env = crate::cdeps::offline_env(&path, target)?;
-    crate::cdeps::binding(&env, target, header, false).map(crate::cdeps::for_front_end)
+    let made = crate::cdeps::binding(&env, target, header, false)?;
+    Ok(crate::cdeps::for_front_end(&env, header, made))
 }
 
 /// `file:///d%3A/x/a.dg` → `d:/x/a.dg` (absolute local path).

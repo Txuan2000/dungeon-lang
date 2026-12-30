@@ -383,6 +383,7 @@ fn package(pm: Manifest, dir: PathBuf) -> Package {
 fn own_script(root: &Manifest, name: &str) -> bool {
     (name == "build" && root.build_script.is_some())
         || root.c_deps.iter().any(|d| d.name == name && d.runs_code())
+        || root.rust_deps.iter().any(|d| d.name == name)
 }
 
 /// S11: a package cannot run code at build time unless the ROOT project grants `[permissions.<pkg>]`.

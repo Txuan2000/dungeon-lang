@@ -3,6 +3,7 @@
 //! `toolchain.rs`; this module only reads/writes project files.
 
 use crate::pkg::{self, Package};
+use crate::rust_crate::{self, Crates, RustDep};
 use crate::rust_dep;
 use crate::script;
 use crate::toolchain;
@@ -34,6 +35,16 @@ pub struct Manifest {
     pub limits: BTreeMap<String, toolchain::Limits>,
     /// `run = ["git"]` of `[permissions.<name>]` (S11): bare command names `build.run` may start.
     pub runs: BTreeMap<String, Vec<String>>,
+    pub rust_deps: Vec<RustDep>,
+}
+
+impl Manifest {
+    pub fn crates(&self, root: &Path) -> Crates {
+        Crates {
+            deps: self.rust_deps.clone(),
+            root: root.to_path_buf(),
+        }
+    }
 }
 
 /// One `[deps]` entry.
@@ -233,6 +244,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
     let mut deps = vec![];
     let mut registry_index = None;
     let mut c_deps = vec![];
+    let mut rust_deps: Vec<RustDep> = vec![];
     let (mut build_script, mut permissions, mut host_deps) =
         (None, BTreeMap::new(), HostDeps::default());
     let mut limits = BTreeMap::new();
@@ -269,6 +281,14 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             "c-deps" => {
                 for (dep, v) in table(v, "[c-deps]")? {
                     c_deps.push(parse_cdep(dep, table(v, &format!("[c-deps.{dep}]"))?, os)?);
+                }
+            }
+            "rust-deps" if is_dep => {
+                return Err("dg.toml: gói phụ thuộc chưa dùng được [rust-deps]; khai báo crate đó ở project gốc".into())
+            }
+            "rust-deps" => {
+                for (dep, v) in table(v, "[rust-deps]")? {
+                    rust_deps.push(RustDep::read(dep, v)?);
                 }
             }
             "build" => {
@@ -311,7 +331,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
                 return Err(unknown(
                     k,
                     "dg.toml",
-                    "package, deps, registry, c-deps, build, permissions, host-deps",
+                    "package, deps, registry, c-deps, rust-deps, build, permissions, host-deps",
                 ))
             }
         }
@@ -336,6 +356,7 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             host_deps,
             limits,
             runs,
+            rust_deps,
         });
     }
     // S11: a script needs an explicit grant, and a grant needs a script.
@@ -357,15 +378,26 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
             ));
         }
     }
+    let named = |n: &str| {
+        let other = deps.iter().any(|d| d.name == n) || c_deps.iter().any(|d| d.name == n);
+        other || scripts.contains(&n)
+    };
+    if let Some(d) = rust_deps.iter().find(|d| named(&d.name)) {
+        return Err(format!(
+            "dg.toml: `{}` trong [rust-deps] trùng tên với một mục của [deps], [c-deps] hoặc với [build], nên [permissions] sẽ cấp quyền cho cả hai; giữ một chỗ",
+            d.name
+        ));
+    }
+    scripts.extend(rust_deps.iter().map(|d| d.name.as_str()));
     if let Some(n) = permissions
         .keys()
         .find(|k| !scripts.contains(&k.as_str()) && deps.is_empty())
     {
         return Err(format!(
-            "dg.toml: [permissions.{n}] không ứng với c-dep nào có `script` hay `cargo` (hoặc [build])"
+            "dg.toml: [permissions.{n}] không ứng với c-dep nào có `script` hay `cargo`, crate nào trong [rust-deps] (hoặc [build])"
         ));
     }
-    Ok(Manifest {
+    let m = Manifest {
         name,
         version,
         deps,
@@ -378,7 +410,10 @@ fn parse_inner(text: &str, os: &str, is_dep: bool) -> Result<Manifest, String> {
         host_deps,
         limits,
         runs,
-    })
+        rust_deps,
+    };
+    rust_crate::check_grants(&m)?;
+    Ok(m)
 }
 
 fn script_path(v: &Value, ctx: &str) -> Result<String, String> {
@@ -1195,9 +1230,10 @@ pub struct CEnv {
     pub host_include: Vec<PathBuf>,
     pub frameworks: Vec<String>,
     pub python: Option<String>,
+    pub rust: Crates,
 }
 
-pub use dg_front::CPP_BINDING;
+pub use dg_front::{CPP_BINDING, RUST_BINDING};
 
 pub fn is_cpp(source: &str) -> bool {
     [".cpp", ".cc", ".cxx"].iter().any(|e| source.ends_with(e))
@@ -1214,6 +1250,7 @@ impl CEnv {
             host_include: vec![],
             frameworks: vec![],
             python: None,
+            rust: Crates::default(),
         };
         for r in deps {
             env.include
@@ -1304,6 +1341,12 @@ pub fn binding(
     header: &str,
     download: bool,
 ) -> Result<dg_cbind::Binding, String> {
+    if let Some(dep) = env.rust.direct(header) {
+        return rust_crate::binding(env, target, dep, download);
+    }
+    if let Some(name) = header.strip_suffix(RUST_BINDING) {
+        return binding(env, target, &format!("{name}.h"), download);
+    }
     if let Some(header) = header.strip_suffix(CPP_BINDING) {
         return crate::cpp::binding(env, target, header, download);
     }
@@ -1374,11 +1417,15 @@ pub fn binding(
     Ok(dg_cbind::generate(&zig_src, &baseline, &opts))
 }
 
-pub fn for_front_end(b: dg_cbind::Binding) -> dg_front::CBinding {
+pub fn for_front_end(env: &CEnv, header: &str, b: dg_cbind::Binding) -> dg_front::CBinding {
     let reasons = b.skipped.into_iter().map(|s| (s.name, (s.why, s.fix)));
+    let direct = env.rust.direct(header).is_some();
+    let old = header.strip_suffix(RUST_BINDING).filter(|_| !direct);
     dg_front::CBinding {
         source: b.dg_src,
         skipped: reasons.rev().collect(),
+        header: old.map(|name| format!("{name}.h")),
+        foreign: direct,
     }
 }
 
@@ -1753,7 +1800,9 @@ pub fn offline_env(file: &Path, target: &Target) -> Result<CEnv, String> {
     let m = parse_manifest(&text, target.os)?;
     let pkgs = pkg::resolve(&m, &root, true).unwrap_or_default();
     let deps = resolve(&m, &root, &pkgs, true)?;
-    Ok(CEnv::new(&root, &deps))
+    let mut env = CEnv::new(&root, &deps);
+    env.rust = m.crates(&root);
+    Ok(env)
 }
 
 pub fn declares_python(file: &Path, os: &str) -> bool {

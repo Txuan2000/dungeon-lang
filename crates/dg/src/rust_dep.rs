@@ -36,6 +36,11 @@ pub fn system_libs(os: &str) -> &'static [&'static str] {
     }
 }
 
+pub fn triple(target: &Target) -> Option<&'static str> {
+    let found = TRIPLES.iter().find(|(name, _)| *name == target.name);
+    found.map(|(_, triple)| *triple)
+}
+
 fn granted(m: &Manifest, dep: &CDep, tool: &str) -> bool {
     m.runs
         .get(dep.grant())
@@ -89,17 +94,13 @@ pub fn write_header(m: &Manifest, root: &Path, dep: &CDep, dir: &Path) -> Result
 
 pub fn staticlib(r: &Resolved, target: &Target, release: bool) -> Result<PathBuf, String> {
     let dep = &r.dep;
-    let triple = TRIPLES
-        .iter()
-        .find(|(name, _)| *name == target.name)
-        .map(|(_, triple)| *triple)
-        .ok_or_else(|| {
-            let name = target.name;
-            format!(
-                "c-dep `{}`: crate Rust chưa build được cho `{name}`",
-                dep.name
-            )
-        })?;
+    let triple = triple(target).ok_or_else(|| {
+        let name = target.name;
+        format!(
+            "c-dep `{}`: crate Rust chưa build được cho `{name}`",
+            dep.name
+        )
+    })?;
     let mut cmd = toolchain::host_tool("cargo");
     cmd.args(["rustc", "--lib", "--crate-type", "staticlib", "--locked"])
         .args(["--quiet", "--message-format", "json-render-diagnostics"])
@@ -111,7 +112,12 @@ pub fn staticlib(r: &Resolved, target: &Target, release: bool) -> Result<PathBuf
     }
     let hint = format!("cần cargo và `rustup target add {triple}`; crate phải có Cargo.lock");
     let text = output(cmd, dep, "cargo", &hint)?;
-    let built = text
+    kept_library(&text)?
+        .ok_or_else(|| format!("c-dep `{}`: cargo không tạo ra thư viện tĩnh", dep.name))
+}
+
+pub fn kept_library(cargo: &str) -> Result<Option<PathBuf>, String> {
+    let built = cargo
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .filter(|v| v["reason"] == "compiler-artifact")
@@ -122,15 +128,15 @@ pub fn staticlib(r: &Resolved, target: &Target, release: bool) -> Result<PathBuf
             paths
                 .map(PathBuf::from)
                 .find(|p| p.extension().is_some_and(|e| e == "a"))
-        })
-        .ok_or_else(|| format!("c-dep `{}`: cargo không tạo ra thư viện tĩnh", dep.name))?;
+        });
+    let Some(built) = built else { return Ok(None) };
     let bytes = fs::read(&built).map_err(|e| format!("{}: {e}", built.display()))?;
     let hash = &toolchain::hex(&Sha256::digest(&bytes))[..32];
     let kept = toolchain::object_dir()?.join(format!("{hash}.a"));
     if !kept.is_file() {
         toolchain::write_atomic(&kept, &bytes)?;
     }
-    Ok(kept)
+    Ok(Some(kept))
 }
 
 fn run(cmd: Command, dep: &CDep, tool: &str, hint: &str) -> Result<(), String> {

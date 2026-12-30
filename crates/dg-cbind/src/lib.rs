@@ -11,6 +11,7 @@ mod cause;
 pub mod cpp;
 mod num;
 mod probe;
+pub mod rust;
 
 use access::{Access, Owner};
 use cause::{dungeon_name, Cause};

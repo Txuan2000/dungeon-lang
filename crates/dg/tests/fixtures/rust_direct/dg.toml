@@ -1,0 +1,9 @@
+[package]
+name = "app"
+[rust-deps]
+kit = { path = "kit" }
+more-kit = { path = "more-kit" }
+[permissions.kit]
+run = ["cargo"]
+[permissions.more-kit]
+run = ["cargo"]

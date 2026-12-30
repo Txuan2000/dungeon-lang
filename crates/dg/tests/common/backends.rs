@@ -99,8 +99,10 @@ fn first_difference(a: &[u8], b: &[u8]) -> String {
 
 fn without_thread_timing(err: &str) -> Vec<String> {
     let frame = |l: &str| l.starts_with("  gọi từ ") || l.starts_with("  đợi bởi ");
+    let stuck = err.contains("panic: bế tắc: ");
     err.lines()
         .filter(|l| !(frame(l) && l.contains(".lambda")))
+        .filter(|l| !(stuck && l.starts_with("  tại ")))
         .map(|l| match l.strip_prefix("  đợi bởi ") {
             Some(waiting) => format!("  gọi từ {waiting}"),
             None => l.to_string(),
@@ -122,6 +124,18 @@ fn a_thread_that_ends_before_the_await_is_not_a_difference() {
             without_thread_timing(at_once)
         );
     }
+}
+
+#[test]
+fn either_thread_may_be_the_one_that_notices_a_deadlock() {
+    let by_worker = "panic: bế tắc: không còn task nào\n  tại a.dg:13:11\n";
+    let by_main = "panic: bế tắc: không còn task nào\n  tại b.dg:84:48\n";
+    assert_eq!(
+        without_thread_timing(by_worker),
+        without_thread_timing(by_main)
+    );
+    let other = |s: &str| without_thread_timing(&s.replace("bế tắc: ", ""));
+    assert_ne!(other(by_worker), other(by_main));
 }
 
 pub fn assert_same_output(reference: &[&str], tested: &[&str]) {

@@ -297,7 +297,7 @@ Mọi giao tiếp với ngôn ngữ khác đi qua C ABI. FFI C là nền tảng 
 
 ```dg
 import c "raylib.h"           # tự sinh binding từ header C
-import rust "mycrate"         # qua header do cbindgen sinh ra
+import rust "mycrate"         # đọc thẳng crate qua [rust-deps], hoặc header do cbindgen sinh ra
 import py "numpy" as np       # nạp libpython lúc chạy
 
 @export_python                # biên dịch thành module Python

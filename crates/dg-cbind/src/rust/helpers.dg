@@ -1,0 +1,64 @@
+import std.foreign
+
+@c_type("dgrs_one_int")
+struct dgrs_One_int:
+    value: i64
+    ok: i64
+
+@c_type("dgrs_one_u64")
+struct dgrs_One_u64:
+    value: u64
+    ok: i64
+
+@c_type("dgrs_one_float")
+struct dgrs_One_float:
+    value: float
+    ok: i64
+
+@extern("dgrs_why")
+fn dgrs_why() -> ptr[i64]
+
+@extern("dgrs_put")
+fn dgrs_put(text: ptr[u8], size: u64)
+
+@extern("dgrs_close")
+fn dgrs_close(id: i64)
+
+fn dgrs_failed():
+    unsafe:
+        let all = dgrs_why()
+        var at = 3
+        var blob = 0
+        panic(dgrs_text(all, at, blob))
+
+fn dgrs_next(all: ptr[i64], at: inout int) -> ptr[i64]:
+    unsafe:
+        if at >= all.read():
+            panic("lỗi nội bộ: câu trả lời của Rust ngắn hơn dự kiến")
+        at += 1
+        return all.offset(at - 1)
+
+fn dgrs_int(all: ptr[i64], at: inout int) -> int:
+    unsafe:
+        return dgrs_next(all, at).read()
+
+fn dgrs_u64(all: ptr[i64], at: inout int) -> u64:
+    unsafe:
+        return dgrs_next(all, at).cast[u64]().read()
+
+fn dgrs_float(all: ptr[i64], at: inout int) -> float:
+    unsafe:
+        return dgrs_next(all, at).cast[float]().read()
+
+fn dgrs_bytes(all: ptr[i64], blob: inout int, n: int, size: int) -> ptr[u8]:
+    unsafe:
+        let from = blob
+        blob += (n * size + 7) / 8 * 8
+        if n < 0 or blob > all.offset(2).read():
+            panic("lỗi nội bộ: câu trả lời của Rust ngắn hơn dự kiến")
+        return all.offset(1).cast[ptr[u8]]().read().offset(from)
+
+fn dgrs_text(all: ptr[i64], at: inout int, blob: inout int) -> str:
+    unsafe:
+        let n = dgrs_int(all, at)
+        return foreign.text_raw(dgrs_bytes(all, blob, n, 1), n)

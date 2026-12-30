@@ -19,6 +19,7 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("width", include_str!("../../dg-front/std/width.dg")),
     ("keys", include_str!("../../dg-front/std/keys.dg")),
     ("editor", include_str!("../../dg-front/std/editor.dg")),
+    ("foreign", include_str!("../../dg-front/std/foreign.dg")),
     ("dtls", include_str!("../../dg-front/std/dtls.dg")),
     ("yaml", include_str!("../../dg-front/std/yaml.dg")),
     ("qr", include_str!("../../dg-front/std/qr.dg")),

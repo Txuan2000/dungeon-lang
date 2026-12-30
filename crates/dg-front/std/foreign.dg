@@ -1,0 +1,37 @@
+## Chép dữ liệu qua ranh giới của crate Rust; mã do `import rust` sinh ra dùng, chương trình không gọi trực tiếp được.
+
+@extern("dg_str_start")
+fn start_raw(s: str) -> ptr[u8]
+
+@extern("dg_str_given")
+fn text_raw(at: ptr[u8], n: int) -> str
+
+@extern("dg_items_set")
+fn i8_raw(all: inout list[i8], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn i16_raw(all: inout list[i16], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn i32_raw(all: inout list[i32], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn int_raw(all: inout list[int], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn u8_raw(all: inout list[u8], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn u16_raw(all: inout list[u16], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn u32_raw(all: inout list[u32], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn u64_raw(all: inout list[u64], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn f32_raw(all: inout list[f32], at: ptr[u8], n: int, size: int)
+
+@extern("dg_items_set")
+fn float_raw(all: inout list[float], at: ptr[u8], n: int, size: int)
